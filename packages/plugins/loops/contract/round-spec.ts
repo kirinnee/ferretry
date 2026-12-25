@@ -46,6 +46,8 @@ export type BuiltCheck =
 export interface MakeSpecChecks {
   readonly goals: readonly SpecGoal[];
   readonly checks: readonly BuiltCheck[];
+  /** Optional spec-version-bound money allowance, never a start request setting. */
+  readonly maxUsd?: number;
 }
 
 /** The namespaces a check is judged under: what the runner ran here, and what CI reported. A name in one is never one in the other. */
@@ -187,6 +189,8 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
 /** The goals and the checks of a make spec, or EVERY thing wrong with them (so a lead fixes the spec once). */
 export const readMakeSpec = (markdown: string): Result<MakeSpecChecks, readonly string[]> => {
   const problems: string[] = [];
+  const allowance = readSpecMoney(markdown);
+  if (!allowance.ok) problems.push(...allowance.error);
   const goals = readGoals(specSectionList(markdown, 'Done when'), problems);
   const checks = readChecks(specSectionList(markdown, 'Built check'), problems);
   const known = new Set(goals.map(goal => goal.id));
@@ -196,5 +200,25 @@ export const readMakeSpec = (markdown: string): Result<MakeSpecChecks, readonly 
   for (const goal of goals)
     if (!checks.some(check => check.proves.includes(goal.id)))
       problems.push(`no check proves ${goal.id}: add \`(proves ${goal.id})\` to the check that shows it`);
-  return problems.length === 0 ? ok({ goals, checks }) : err(problems);
+  return problems.length === 0
+    ? ok({ goals, checks, ...(allowance.ok && allowance.value !== undefined ? { maxUsd: allowance.value } : {}) })
+    : err(problems);
 };
+
+/** A missing amount keeps the setting. A named but unreadable amount never silently falls back. */
+export function readSpecMoney(markdown: string): Result<number | undefined, readonly string[]> {
+  const section = specSectionList(markdown, 'Limits');
+  if (section === undefined) return ok(undefined);
+  const lines = [
+    ...section.items.map(item => ({ text: item.text, top: item.top })),
+    ...section.prose.map(text => ({ text, top: false })),
+    ...section.details.map(text => ({ text, top: false })),
+  ].filter(line => /^money\b/iu.test(wordsOf(line.text)));
+  if (lines.length === 0) return ok(undefined);
+  const [line] = lines;
+  const match = line?.top === true ? /^money\s*:\s*\$([0-9]+(?:\.[0-9]{1,2})?)\s*$/iu.exec(line.text) : null;
+  const value = match?.[1] === undefined ? Number.NaN : Number(match[1]);
+  return lines.length === 1 && Number.isFinite(value) && value > 0 && value <= 1_000_000
+    ? ok(value)
+    : err(['The spec’s Limits section must name one positive amount, for example `- money: $25`.']);
+}

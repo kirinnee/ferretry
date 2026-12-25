@@ -64,7 +64,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     createHash('sha256').update(startFingerprintText(text), 'utf8').digest('hex');
   const startFailure = (failure: { readonly code: string; readonly reason: string; readonly over?: true }): never => {
     const status =
-      failure.code === 'refused' || failure.code === 'unservable_model'
+      failure.code === 'refused' || failure.code === 'unservable_model' || failure.code === 'harness_no_member'
         ? 409
         : failure.code === 'folder'
           ? 400

@@ -4,7 +4,14 @@ import type { FerretsService } from '../../daemon/lib/ferrets/service.ts';
 import { repointRuntime } from '../../daemon/lib/ferrets/runtime-records.ts';
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, StatePort } from '@ferretry/kernel/contract';
-import { FERRET_READABLE_FOLDERS, Harnesses, JobKeeper } from '../../contract/index.ts';
+import {
+  FERRET_READABLE_FOLDERS,
+  FerretLoopRunFiles,
+  Harnesses,
+  JobKeeper,
+  LOOP_RUN_TRANSFER_FILE,
+  readTransferredLoopStamp,
+} from '../../contract/index.ts';
 import relocationFeature, {
   RelocationFence,
   relocationPortFor,
@@ -87,6 +94,7 @@ function build(options: {
   readonly namesUnreadable?: boolean;
   readonly peers?: readonly { id: string; folder: string }[];
   readonly linked?: boolean;
+  readonly stampState?: StatePort;
 }) {
   const harness = { packConversation: options.packConversation };
   const folder = sessionFolder(options.files ?? SESSION);
@@ -98,7 +106,7 @@ function build(options: {
   };
   const context = {
     kernel: {
-      state: {
+      state: options.stampState ?? {
         read: async () =>
           options.namesUnreadable
             ? { ok: false }
@@ -117,7 +125,7 @@ function build(options: {
           ? undefined
           : options.linked
             ? { state: 'idle', harness: 'claude-code', machine: 'h1', machineFolder: 'work' }
-            : { state: options.state ?? 'idle', harness: 'claude-code', folder: '/work' },
+            : { id: ID, state: options.state ?? 'idle', harness: 'claude-code', folder: '/work' },
     },
     sessionFiles: { root: () => folder },
     sessionStore: {
@@ -142,6 +150,31 @@ function build(options: {
 }
 
 describe('relocationSource lists a closed set', () => {
+  test('a promised stamp disappearing before the move read names the kept work and manual way out', async () => {
+    const state = new MemoryStateFolder().port([FerretLoopRunFiles]);
+    await state.write(FerretLoopRunFiles, { state: 'active', task: 'F12', generation: 1, home: 'home-a' }, ID);
+    const source = await build({ stampState: state })(ID);
+    expect(await source?.files()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: LOOP_RUN_TRANSFER_FILE })]),
+    );
+    await state.remove(FerretLoopRunFiles, ID);
+    await expect(source?.read({ area: 'session', path: LOOP_RUN_TRANSFER_FILE }, 1024)).rejects.toThrow(
+      'start a new ferret there yourself',
+    );
+  });
+  test('the only additional session-root file is the declared run stamp, retaining its home', async () => {
+    const state = new MemoryStateFolder().port([FerretLoopRunFiles]);
+    const stamp = { state: 'active' as const, task: 'F12', generation: 1, home: 'home-a' };
+    await state.write(FerretLoopRunFiles, stamp, ID);
+    const source = await build({ stampState: state })(ID);
+    expect(await source?.files()).toEqual(
+      expect.arrayContaining([{ area: 'session', path: LOOP_RUN_TRANSFER_FILE, size: expect.any(Number) }]),
+    );
+    const bytes = await source?.read({ area: 'session', path: LOOP_RUN_TRANSFER_FILE }, 1024);
+    if (bytes === undefined) throw new Error('no transferred stamp');
+    expect(readTransferredLoopStamp(bytes)).toEqual(stamp);
+    await expect(source?.read({ area: 'session', path: 'environment.json' }, 1024)).rejects.toThrow();
+  });
   test('launch references are names only, and missing/unreadable metadata refuses rather than claiming none', async () => {
     expect(await (await build({ names: ['MCP_TOKEN', 'ENV_TOKEN'] })(ID))?.secretNames()).toEqual([
       'MCP_TOKEN',
@@ -289,7 +322,7 @@ test('R3 ENOENT on an absent optional root is the only listing error treated as 
 });
 
 describe('relocationRestore writes a move’s session files into the NEW ferret, and only those', () => {
-  function restorer(existing: readonly string[] = [], known = true) {
+  function restorer(existing: readonly string[] = [], known = true, stampState?: StatePort) {
     const written = new Map<string, Uint8Array>();
     const folder = {
       resolve: (relative: string) =>
@@ -307,9 +340,13 @@ describe('relocationRestore writes a move’s session files into the NEW ferret,
       },
     };
     const context = {
-      kernel: { state: { read: async () => ({ ok: true, value: undefined }) } },
+      kernel: { state: stampState ?? { read: async () => ({ ok: true, value: undefined }) } },
       hooks: { contributions: () => [], provider: () => 'unavailable' },
-      registry: { get: (id: string) => (known && id === ID ? { state: 'idle', harness: 'claude-code' } : undefined) },
+      registry: {
+        get: (id: string) => (known && id === ID ? { state: 'idle', harness: 'claude-code' } : undefined),
+        put: () => {},
+      },
+      service: { exclusive: async (_id: FerretId, work: () => Promise<unknown>) => await work() },
       sessionFiles: { root: () => folder },
       sessionStore: {},
       ready: async () => {},
@@ -320,6 +357,46 @@ describe('relocationRestore writes a move’s session files into the NEW ferret,
     ) => Promise<void>;
     return { restore, written };
   }
+
+  test('a transferred ended stamp is written through StatePort and malformed bytes write nothing', async () => {
+    const state = new MemoryStateFolder().port([FerretLoopRunFiles]);
+    const w = restorer([], true, state);
+    await expect(
+      w.restore(ID, [
+        { path: 'turns/turn-001.md', bytes: text('task') },
+        { path: LOOP_RUN_TRANSFER_FILE, bytes: text('{') },
+      ]),
+    ).rejects.toThrow();
+    expect(w.written.size).toBe(0);
+    expect(await state.version(FerretLoopRunFiles, ID)).toBeUndefined();
+    await w.restore(ID, [
+      { path: LOOP_RUN_TRANSFER_FILE, bytes: text('{"format":1,"state":"ended","home":"home-a"}') },
+    ]);
+    expect(await state.read(FerretLoopRunFiles, ID)).toEqual({ ok: true, value: { state: 'ended', home: 'home-a' } });
+    await w.restore(ID, [
+      { path: LOOP_RUN_TRANSFER_FILE, bytes: text('{"format":1,"state":"ended","home":"home-a"}') },
+    ]);
+  });
+
+  test('restore cannot replace a carried active stamp with ended or a different run', async () => {
+    const state = new MemoryStateFolder().port([FerretLoopRunFiles]);
+    const active = { state: 'active' as const, task: 'F12', generation: 1, home: 'home-a' };
+    await state.write(FerretLoopRunFiles, active, ID);
+    const w = restorer([], true, state);
+    await w.restore(ID, [
+      { path: LOOP_RUN_TRANSFER_FILE, bytes: text('{"format":1,"state":"ended","home":"home-a"}') },
+    ]);
+    expect(await state.read(FerretLoopRunFiles, ID)).toEqual({ ok: true, value: active });
+    await expect(
+      w.restore(ID, [
+        { path: 'turns/new.md', bytes: text('must not be written') },
+        { path: LOOP_RUN_TRANSFER_FILE, bytes: text(JSON.stringify({ format: 1, ...active, generation: 2 })) },
+      ]),
+    ).rejects.toThrow('different runs');
+    expect(w.written.size).toBe(0);
+    expect(await state.read(FerretLoopRunFiles, ID)).toEqual({ ok: true, value: active });
+    await w.restore(ID, [{ path: LOOP_RUN_TRANSFER_FILE, bytes: text(JSON.stringify({ format: 1, ...active })) }]);
+  });
 
   test('writes each file below turns/, channel/ and attachments/ as a new file, byte for byte', async () => {
     const { restore, written } = restorer();

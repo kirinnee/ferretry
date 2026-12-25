@@ -33,5 +33,7 @@ export interface LoopsApi {
    * read it before a merge on the owner's topic grant (D18). Rejects when the task cannot be read. Additive.
    */
   judgePassed?(task: string, head: string): Promise<boolean>;
+  /** Old generations without a stored version are unknown, never evidence that the spec has not run. */
+  hasRunFor?(task: string, version: number): Promise<'yes' | 'no' | 'unknown'>;
 }
 export const LoopsPort = definePort<LoopsApi>('loops');

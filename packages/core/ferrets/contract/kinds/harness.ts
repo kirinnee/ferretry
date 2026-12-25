@@ -318,6 +318,19 @@ export type TranscriptFormatId = string;
  * cannot drift from what the harness writes.
  */
 export interface HarnessFacts {
+  /**
+   * Whether an agent of this harness can start agents of its own INSIDE it, where a loop run's money cannot see what they spend.
+   * `held`: it can, and its launch holds them back (Claude Code, Codex: switched off and proven against a made-up model). `none`:
+   * it has no tool that starts agents. NOT SAID = it cannot be held back or seen: a member of a loop run is refused on it before
+   * anything is launched, so a new harness is safe by default. Outside loops this changes nothing.
+   */
+  readonly agentsInside?: 'held' | 'none';
+  /**
+   * Its spend is written WHILE it works (a record per model call), so a limit sees it as it grows. A harness that writes it only when
+   * a whole prompt ends shows $0 for as long as the prompt runs, and Usage may keep a late report as a fresh one. NOT SAID = a member of
+   * a loop run is refused on it before anything is launched, like `agentsInside`.
+   */
+  readonly spendLive?: true;
   /** Ferrets derives this from `Harness.autoLaunchRefusal`; absent when the harness offers no Auto admission check. */
   readonly checksAutoLaunch?: true;
   /** What a person reads: "Claude Code", "Codex". */
@@ -382,6 +395,24 @@ export interface HarnessProtocolFact {
   readonly resumesTyped?: boolean;
   /** One line: the version, the date and the numbers that make `streams` true or false. */
   readonly evidence: string;
+}
+
+/**
+ * What a ferret's harness shows of the agents it started INSIDE itself (Claude Code writes each to a file of its own beside the
+ * conversation). A loop run's money counts only the ferrets Ferretry starts, so this is how Loops learns that a member spent
+ * where no transcript of the member shows. Only a file that holds a record with usage counts: a folder, an empty file or a
+ * compaction record is no agent.
+ */
+export interface HarnessInnerAgents {
+  /** How many agent files hold at least one record with usage. */
+  readonly files: number;
+  /** The newest time (epoch ms) written INSIDE such a file, never the file's date (a copy or a move writes old files with a new date). */
+  readonly lastUsageAtMs?: number;
+  /**
+   * The files could not all be read in the time allowed (or at all): what is said is what was seen so far, and NOT that there are no more.
+   * A reader that decides on money reads this as unknown, never as "no agents".
+   */
+  readonly unreadable?: true;
 }
 
 /**
@@ -688,6 +719,12 @@ export interface Harness {
    * `undefined` while no transcript is proved. Absent: this harness offers entries only ({@link transcript}).
    */
   transcriptBytes?(ferret: FerretId): Promise<HarnessTranscriptBytes | undefined>;
+  /**
+   * Additive (money of a loop run): the agents this ferret's harness started inside itself ({@link HarnessInnerAgents}), read from
+   * the files the harness keeps. With `sinceMs` the look stops at the FIRST file with usage written at or after it (nothing more is needed to
+   * know), and what was read is remembered by file and size, so a look every 15 seconds reads only what grew. `undefined`: none is proved or this harness cannot say. Reads only; a throw is read as `undefined`.
+   */
+  innerAgents?(ferret: FerretId, sinceMs?: number): Promise<HarnessInnerAgents | undefined>;
   /**
    * Additive (W2-c, RULING #27 Q9): whether a relaunch of this ferret would run on other settings of this harness's own
    * than its last start or resume did. The harness records what it launched under (in its own state, never in the

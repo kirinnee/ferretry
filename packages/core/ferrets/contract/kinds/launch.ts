@@ -45,6 +45,13 @@ export interface LaunchSpec {
    * sandbox already reads anywhere (Codex) adds nothing. Absent: nothing is pre-allowed.
    */
   readonly readable?: readonly FencedPath[];
+  /**
+   * The ferret is a member of a loop run (or a helper of one): its harness is launched WITHOUT the tools that start agents of
+   * its own, because the run's money counts only the ferrets Ferretry starts. Set by Ferrets from the loop stamp on every
+   * launch (a start, a resume, Restart CLI, a login move, a fork, a move); ABSENT for the lead and every ordinary ferret. Each
+   * harness holds back what it can, in its own spelling, and says so where it cannot.
+   */
+  readonly holdAgents?: true;
   /** What `launch.parts` takers added for this ferret. */
   readonly parts: readonly LaunchPart[];
   /**

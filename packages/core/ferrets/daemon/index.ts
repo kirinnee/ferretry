@@ -63,6 +63,8 @@ import {
   Runners,
   RUNTIME_START_KEY,
   RuntimeStart,
+  LoopStart,
+  LOOP_START_KEY,
   SitrepLines,
   StartDecide,
   AgentPinsFile,
@@ -121,6 +123,7 @@ import type { StateHomeLaunchReach } from './lib/route-security/state-home.ts';
 import { AgentPinService } from './lib/agent-pins/index.ts';
 import { DaemonStorage } from './adapters/storage/session-storage.ts';
 import { SessionFiles, type SessionFilesDeps } from './modules/session-files.ts';
+import { loopStampStore } from './lib/ferrets/loop-stamp.ts';
 import { HistoryEventSource } from './modules/fleet-events.ts';
 import { folderLister } from './lib/ferrets/folder-listing.ts';
 import { callerIsAgent } from './lib/ferrets/launch-origin.ts';
@@ -221,6 +224,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // Whether the lineage index was READ (the boot, or the background retry after one that could not): the archived list is unknown until it was.
   let lineageRead = false;
   let missingRecord = false;
+  // The ids whose RECORD could not be read at the boot load (known once `hydrated`): the roster is not whole only for them.
+  let unreadableIds: ReadonlySet<string> = new Set();
   // The pane each live record named WHEN THE DAEMON FOUND IT ON DISK: the only incarnations the boot re-attach may adopt.
   const persistedPanes = new Map<FerretId, string>();
   // Every ferret THIS daemon has opened a pane for since it booted. A pane id is not an incarnation: tmux hands the same
@@ -293,6 +298,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       });
     sessionStore.dropArchivedRows();
     if (roster.incomplete) missingRecord = true;
+    unreadableIds = roster.unreadableIds;
     for (const [ferret, pane] of roster.panes) persistedPanes.set(ferret, pane);
     const held = await kernel.state.read(FerretTokensFile);
     // An unreadable/missing token document beside existing records cannot prove no owner cut-off was held.
@@ -710,6 +716,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
     wholeRoster: () => hydrated && !missingRecord,
+    unreadableRecords: () => (hydrated ? unreadableIds : undefined),
     archived: archivedSummaryReader(kernel.state, registry),
     archivedRecord: archivedRecordReader(kernel.state, registry),
     archivedAddress: reference => {
@@ -727,7 +734,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     newId: () => mintId(kernel.clock.nowMs()),
     newName: taken =>
       DEFAULT_CALLSIGN_POOL.find(candidate => !taken(candidate)) ?? `ferret-${randomBytes(3).toString('hex')}`,
-    save: async (record: FerretRecord) => await kernel.state.write(FerretFiles, record, record.id),
+    save: async (record: FerretRecord) => {
+      const { loopRun: _run, loopRunUnreadable: _unreadable, ...stored } = record;
+      await kernel.state.write(FerretFiles, stored, stored.id);
+    },
+    loopStamp: loopStampStore(kernel.state, kernel.identity.daemonId),
+    loopStampMissing: ferret =>
+      kernel.log.warn('A missing run stamp is still held in memory until Loops repairs it.', { ferret }),
     saveTokens,
     // ONE queue and ONE cut-off fact with the lifecycle (`SessionFiles`): a start, a stop and a resume here and a
     // lifecycle's launch of the same ferret never interleave, and a cut-off is read from and written to both halves.
@@ -759,6 +772,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     after: (delayMs, fire) => kernel.clock.after(milliseconds(delayMs), fire),
     // Which harness and login a runtime starts with: Runtimes alone answers. With no Runtimes a start that names a
     // runtime is refused here, never launched signed out.
+    loopStart: () => {
+      const source = hooks.provider(LoopStart, LOOP_START_KEY);
+      return source === 'unavailable' ? undefined : source;
+    },
     runtimeStart: async (runtime, harness, mode) => {
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
       return found === 'unavailable'

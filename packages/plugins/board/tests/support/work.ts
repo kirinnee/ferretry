@@ -15,6 +15,7 @@ import {
   type SpecAsks,
   type SpecTopics,
   type TopicFields,
+  type SpecEffects,
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
@@ -54,6 +55,9 @@ export const workWorld = (
     readonly standingTopics?: boolean | 'throws' | 'raced';
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
+    readonly money?: SpecEffects['money'];
+    /** Told once for each thing the owner decided about a plan: the lead's line. */
+    readonly told?: SpecEffects['told'];
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
   } = {},
@@ -142,13 +146,11 @@ export const workWorld = (
       return { ferret: 'board', id: `A${String(900 + standingMade.indexOf(project))}` };
     },
   };
-  const spec = new SpecService(
-    workPorts,
-    board,
-    topics,
-    asks,
-    options.pause === undefined ? {} : { pause: options.pause },
-  );
+  const spec = new SpecService(workPorts, board, topics, asks, {
+    ...(options.pause === undefined ? {} : { pause: options.pause }),
+    ...(options.money === undefined ? {} : { money: options.money }),
+    ...(options.told === undefined ? {} : { told: options.told }),
+  });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
   const work = new WorkService(workPorts, board, options.startRefused);
   return { store, ports, board, work, prove, rounds, spec, raised };

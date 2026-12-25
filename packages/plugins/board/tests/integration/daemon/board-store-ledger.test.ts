@@ -4,11 +4,19 @@
  * worker, behind a thin database that refuses what a rule names, exactly as the worker's own size cap would.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { StoreDamagedError } from '@ferretry/kernel/worker-db';
-import type { Clock, WorkersPort } from '@ferretry/kernel/contract';
+import { Database } from 'bun:sqlite';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { StoreDamagedError, installSchema, openWorkerDb, schemaHash } from '@ferretry/kernel/worker-db';
+import { bunWorkers, systemClock } from '@ferretry/kernel/host';
+import type { Clock, WorkersPort, SqliteHandle } from '@ferretry/kernel/contract';
 import type { DbFailure } from '@ferretry/kernel/worker-db';
 import { type Task, type TaskId } from '../../../contract/index.ts';
-import { clipBytes } from '../../../daemon/adapters/store/card-rows.ts';
+import { clipBytes, cardRow, cardParams, eventParams } from '../../../daemon/adapters/store/card-rows.ts';
+import { INSERT_TASK_SQL, INSERT_EVENT_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
+import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
+import { BoardDbFile } from '../../../contract/board-db.ts';
 import { type BoardDb, lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore, refusalOf } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { BoardError, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
@@ -284,4 +292,66 @@ describe('the lazy database', () => {
     const idle = lazyBoardDb({ workers: failingWorkers('x'), clock: clock(() => 1) });
     await idle.close();
   });
+});
+// The 41-statement schema and hash are eeb5088d52's own store record.
+test('a filled base Board store gains only the money tail and keeps every saved row', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'fy-money-old-board-'));
+  const file = join(home, 'board.sqlite');
+  const old = new Database(file);
+  const handle: SqliteHandle = {
+    query: (sql, params = []) => old.query(sql).all(...(params as never[])) as never,
+    run: (sql, params = []) => ({ changes: old.run(sql, params as never[]).changes }),
+    transaction: work => old.transaction(work)(),
+    close: () => old.close(),
+  };
+  const base = BOARD_DB_SCHEMA.slice(0, 41);
+  expect(schemaHash(base)).toBe('dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca');
+  installSchema(handle, base, 'board.sqlite');
+  old.run('PRAGMA user_version = 1');
+  const task = boardTask({ id: 'F12', title: 'Invented old task' });
+  old.run(INSERT_TASK_SQL, cardParams(cardRow(task, () => true)) as never[]);
+  for (const event of task.history) old.run(INSERT_EVENT_SQL, eventParams(task.id, event) as never[]);
+  old.run("INSERT INTO card_links (card_id, kind, ref) VALUES ('F12', 'doc', 'invented-note')");
+  old.run("INSERT INTO counters (prefix, next) VALUES ('F', 13)");
+  old.run("INSERT INTO work_specs (task_id, version, markdown) VALUES ('F12', 1, 'Invented old spec')");
+  old.run(
+    "INSERT INTO work_spec_versions (task_id, version, markdown, at) VALUES ('F12', 1, 'Invented old spec', '2026-12-01T12:00:00Z')",
+  );
+  const tables = ['tasks', 'card_events', 'card_links', 'counters', 'work_specs', 'work_spec_versions'];
+  const before = tables.map(table => ({ table, rows: old.query(`SELECT * FROM ${table} ORDER BY 1, 2`).all() }));
+  old.close();
+  const real = bunWorkers();
+  const workers: WorkersPort = {
+    start: (url, options) =>
+      real.start(url, {
+        ...options,
+        workerData: { ferretryState: [{ file: BoardDbFile, path: file, label: 'board.sqlite' }] },
+      } as never),
+  };
+  const db = await openWorkerDb({
+    workers,
+    url: new URL('../../../daemon/adapters/store/board-db.worker.ts', import.meta.url),
+    def: BoardDbFile,
+    clock: systemClock(),
+  });
+  try {
+    let ready = await db.read('SELECT 1');
+    const until = Date.now() + 10_000;
+    while (!ready.ok && ready.error.kind === 'upgrading' && Date.now() < until) {
+      await Bun.sleep(10);
+      ready = await db.read('SELECT 1');
+    }
+    if (!ready.ok) throw new Error(ready.error.kind);
+    for (const entry of before) {
+      const rows = await db.read(`SELECT * FROM ${entry.table} ORDER BY 1, 2`);
+      expect(rows).toEqual({ ok: true, value: entry.rows });
+    }
+    expect(await db.read('SELECT * FROM work_money_approvals')).toEqual({ ok: true, value: [] });
+    const stored = await db.read<{ body: string }>("SELECT body FROM tasks WHERE id = 'F12'");
+    if (!stored.ok) throw new Error(stored.error.kind);
+    expect(stored.value[0]?.body).toBe((before[0]?.rows[0] as { body?: string })?.body);
+  } finally {
+    await db.close();
+    await rm(home, { recursive: true, force: true });
+  }
 });

@@ -1,4 +1,6 @@
 import { reserveForLogin } from './login-owned-env.ts';
+import { inheritedLoop, loopAdmission, damagedLoopMarkSentence } from './loop-admission.ts';
+import type { LoopRunMembership, LoopStartAnswer, LoopStartSource } from '../../../contract/hooks/loop-start.hook.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
 import {
   queuedOf,
@@ -126,6 +128,7 @@ import type {
   StartRequest,
 } from '../../../contract/index.ts';
 import type { CompactAt } from '../../../contract/view/compact-at.ts';
+import type { LoopStampStore, LoopStampRead } from './loop-stamp.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
 import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
@@ -199,6 +202,8 @@ export interface FerretsPorts {
   ready?(): Promise<void>;
   /** Whether the held records have finished loading AND every one was read whole: a synchronous flag, `false` until the load settles (never waits). Unbound: it is. */
   wholeRoster?(): boolean;
+  /** The ids whose record the load could not read (a synchronous read of what the boot found); `undefined` while the load has not settled. */
+  unreadableRecords?(): ReadonlySet<string> | undefined;
   /** An archived ferret's summary, read by id from its own documents (CORE-21); a read never brings it back. */
   archived?(ferret: FerretId): Promise<FerretSummary | undefined>;
   /** An archived ferret's record, read by id from its own documents; `undefined` when it is not archived, purged or unreadable. */
@@ -254,6 +259,10 @@ export interface FerretsPorts {
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
   decide(input: StartDecideInput): Promise<HookDecision>;
+  /** A mandatory, named Loops answer only for a record stamped as belonging to a run. */
+  loopStart?(): LoopStartSource | undefined;
+  loopStamp?: LoopStampStore;
+  loopStampMissing?(ferret: FerretId): void;
   /**
    * Which harness and login a runtime starts with (Runtimes' `runtime.start`). Unbound only in a unit fixture; the daemon
    * always binds it, and with no provider it answers a refusal, so a runtime-named start never launches signed out.
@@ -509,6 +518,13 @@ export interface FerretSessionPort extends SessionLaunchReads {
       }
     | undefined
   >;
+  /**
+   * Whether the first turn was ever claimed (read only, STRICT): `none` = no turn document at all; `unclaimed` = only the start's
+   * own turn 1, written by no author, whose `turn-1` effect stands `unclaimed` (nothing was typed); `doubt` = anything else. A
+   * read that fails throws, and the caller reads that as doubt. Unlike {@link firstTurnRecovery}, "no turn" and "several turns"
+   * are different answers here.
+   */
+  firstTurnClaim?(ferret: FerretId): Promise<'none' | 'unclaimed' | 'doubt'>;
   /** The first turn landed: its effect is settled, so a replay of this start never types it again. */
   settleFirstTurn?(ferret: FerretId, prompt: string): Promise<void>;
   /**
@@ -847,7 +863,8 @@ export class FerretsService
     return this.tokens.isCutOff(ferret) || (await this.ports.cutOffMark?.isCutOff(ferret)) === true;
   }
 
-  async get(ferret: FerretId): Promise<FerretSummary | undefined> {
+  async get(ferret: FerretId, options?: { readonly forLaunch: true }): Promise<FerretSummary | undefined> {
+    if (options?.forLaunch) await this.refreshLoopStamp(ferret);
     const summary = this.registry.summary(ferret) ?? (await this.ports.archived?.(ferret));
     return summary === undefined ? undefined : this.mark(summary, await this.pins());
   }
@@ -878,6 +895,31 @@ export class FerretsService
     return this.ports.wholeRoster?.() ?? true;
   }
 
+  /** See `FerretsApi.unreadableRecords`: the ids the load left out; `undefined` while it still loads (or the load failed), and for a port that cannot say. */
+  async unreadableRecords(): Promise<ReadonlySet<string> | undefined> {
+    return this.ports.unreadableRecords?.();
+  }
+
+  /** See `FerretsApi.neverLaunched`: the record's own launch facts plus the first-turn claim in the effect ledger. */
+  async neverLaunched(ferret: FerretId): Promise<boolean | 'unknown'> {
+    try {
+      const record = await this.get(ferret);
+      if (record === undefined) return 'unknown';
+      if (
+        record.machine !== undefined ||
+        (record.launchCount ?? 0) !== 0 ||
+        (record.launches?.length ?? 0) !== 0 ||
+        // A FORK already names the conversation it copied (its `spendFrom`) before its first launch; any other conversation ran.
+        (record.harnessConversation !== undefined && record.harnessConversation !== record.spendFrom?.conversation)
+      )
+        return false;
+      const claim = await this.ports.session?.firstTurnClaim?.(ferret);
+      return claim === 'none' || claim === 'unclaimed' ? true : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
   /** The start line this service waits starts in (`StartLine`); bound once at registration. */
   bindStartLine(line: StartLine): void {
     this.line = line;
@@ -895,9 +937,28 @@ export class FerretsService
     | { readonly left: NonNullable<ReturnType<StartLine['leave']>>; readonly result: Result<FerretId, StartFailure> }
     | undefined
   > {
+    const released = await this.releaseOrStay(id);
+    return released === 'stays' ? undefined : released;
+  }
+
+  /** `releaseQueued`, saying apart a member that was left in the line (`stays`: a passing money refusal) from one that was not waiting. */
+  async releaseOrStay(
+    id: FerretId,
+  ): Promise<
+    | { readonly left: NonNullable<ReturnType<StartLine['leave']>>; readonly result: Result<FerretId, StartFailure> }
+    | 'stays'
+    | undefined
+  > {
     const line = this.line;
     if (line === undefined) return undefined;
     const queued = await line.queued(id);
+    // A member of a run is asked ONCE, before it leaves the line, and starts on that answer. A passing refusal (Loops late, Usage not read,
+    // not priced yet) leaves it in the line, untouched, for the next look: a start that left the line and was refused would be ended for good.
+    const money = queued === undefined ? undefined : await this.askBeforeLeaving(id);
+    if (money === 'stays') {
+      line.waitsForMoney(id, true);
+      return 'stays';
+    }
     const left = line.release(id);
     if (left === undefined) return undefined;
     try {
@@ -913,7 +974,10 @@ export class FerretsService
                 queued.origin,
                 {
                   ferret: id,
-                  released: queued.notice === undefined ? {} : { notice: queued.notice },
+                  released: {
+                    ...(queued.notice === undefined ? {} : { notice: queued.notice }),
+                    ...(money === undefined ? {} : { money }),
+                  },
                   ...(queued.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
                 },
                 // Only while deciding: Packs sees that this candidate already occupies a place in its lead's width.
@@ -1116,6 +1180,191 @@ export class FerretsService
     return this.registry.get(ferret)?.handle as RunnerHandle | undefined;
   }
 
+  /** Trusted Loops upgrade/cleanup, under the same lifecycle queue as starts and resumes. */
+  async setLoopRun(ferret: FerretId, run: LoopRunMembership | undefined): Promise<void> {
+    await this.ports.ready?.();
+    await this.serial.run(ferret, async () => {
+      const stamp = await this.refreshLoopStamp(ferret);
+      const before = this.registry.get(ferret);
+      if (before === undefined) throw new ApiError(404, 'This ferret could not be read.', 'not_found');
+      if (before.loopRunUnreadable && run !== undefined)
+        throw new ApiError(
+          409,
+          'The run stamp cannot be read. Its work is kept: start a new ferret in its work folder yourself.',
+          'conflict',
+        );
+      const sameRun =
+        run !== undefined &&
+        before.loopRun?.task === run.task &&
+        before.loopRun.generation === run.generation &&
+        (run.home === undefined || run.home === before.loopRun.home);
+      if (!stamp.missing && sameRun) return;
+      if (before.loopRun !== undefined && run !== undefined && !sameRun)
+        throw new ApiError(409, 'This ferret already belongs to another run.', 'conflict');
+      const kept = this.ports.loopStamp === undefined ? run : await this.ports.loopStamp.write(ferret, run);
+      const current = this.registry.get(ferret);
+      if (current === undefined) throw new ApiError(404, 'This ferret could not be read.', 'not_found');
+      const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = current;
+      // Only the side file changes: the old build's ferret.json stays byte for byte.
+      this.registry.put({ ...rest, ...(kept === undefined ? {} : { loopRun: kept }) });
+    });
+  }
+
+  /** The harness and the name a person knows its runtime by, for the refusal of a harness that is no loop member. */
+  private harnessOf(ferret: FerretId): { readonly key: HarnessKey; readonly label: string } | undefined {
+    const record = this.registry.get(ferret);
+    return record === undefined ? undefined : { key: record.harness, label: record.runtime ?? record.harness };
+  }
+
+  /**
+   * Whether the ferret is a member of a run of THIS machine now (the registry's read, fresher than a record handed in), a damaged
+   * mark included (read as a member: the safe side). A mark written on ANOTHER home (a ferret moved here) is no run of this machine's:
+   * its agents are not held back for good, and Loops asks the question when it comes back into its run.
+   */
+  private isLoopMember(record: FerretRecord): boolean {
+    const live = this.registry.get(record.id) ?? record;
+    if (live.loopRunUnreadable === true) return true;
+    const run = live.loopRun;
+    if (run === undefined) return false;
+    const mine = this.ports.loopStamp?.home;
+    return run.home === undefined || mine === undefined || run.home === mine;
+  }
+
+  /** Loops refreshes the side file in this ferret's queue; ordinary reads stay in memory. */
+  async refreshLoopRun(ferret: FerretId): Promise<boolean> {
+    return await this.exclusive(ferret, async () => (await this.refreshLoopStamp(ferret)).missing === true);
+  }
+
+  private async refreshLoopStamp(ferret: FerretId): Promise<LoopStampRead> {
+    const before = this.registry.get(ferret);
+    if (this.ports.loopStamp === undefined)
+      return {
+        ...(before?.loopRun === undefined ? {} : { run: before.loopRun }),
+        ...(before?.loopRunUnreadable ? { unreadable: true } : {}),
+      };
+    const disk = await this.ports.loopStamp.read(ferret);
+    // Re-read after IO: working/stop/handle updates must never be replaced by the earlier record.
+    const current = this.registry.get(ferret);
+    // Missing is not an ended membership. Keep daemon-held authority until Loops repairs the side file.
+    const stamp =
+      disk.missing && current?.loopRun !== undefined
+        ? { ...disk, run: current.loopRun }
+        : disk.missing && current?.loopRunUnreadable
+          ? { ...disk, unreadable: true as const }
+          : disk;
+    if (disk.missing && (current?.loopRun !== undefined || current?.loopRunUnreadable))
+      this.ports.loopStampMissing?.(ferret);
+    if (
+      current !== undefined &&
+      (current.loopRun?.task !== stamp.run?.task ||
+        current.loopRun?.generation !== stamp.run?.generation ||
+        current.loopRun?.home !== stamp.run?.home ||
+        current.loopRunUnreadable !== stamp.unreadable)
+    ) {
+      const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = current;
+      this.registry.put({
+        ...rest,
+        ...(stamp.run === undefined ? {} : { loopRun: stamp.run }),
+        ...(stamp.unreadable ? { loopRunUnreadable: true } : {}),
+      });
+    }
+    return stamp;
+  }
+
+  private async loopMayStart(
+    ferret: FerretId,
+    run: LoopRunMembership | undefined,
+    by: 'start' | 'resume',
+    intent?: string,
+    unreadable = false,
+    harness?: { readonly key: HarnessKey; readonly label: string },
+  ) {
+    if (unreadable)
+      return {
+        allow: false as const,
+        refusal: { kind: 'unknown' as const },
+        sentence: damagedLoopMarkSentence(this.registry.get(ferret)?.folder),
+      };
+    if (run !== undefined && this.ports.after === undefined)
+      return { allow: false as const, sentence: 'Loops could not check this run’s money: the clock is unavailable.' };
+    // A harness that can neither be held back nor seen is no member: refused before anything is launched, from the one door all
+    // three ways in pass (a round's start, the runner's next seat, a member's own `fy new`). A mark of another home is not asked.
+    const noMember = this.loopMemberRefusal(run, harness);
+    if (noMember !== undefined)
+      return { allow: false as const, sentence: noMember, refusal: { kind: 'needs-yes' as const } };
+    const answer = await loopAdmission({
+      ferret,
+      ...(run === undefined ? {} : { run }),
+      by,
+      ...(intent === undefined ? {} : { intent }),
+      source: () => this.ports.loopStart?.(),
+      // Production always supplies the kernel clock; a stamped record without it cannot be admitted.
+      after: (ms, fire) => this.ports.after?.(ms, fire) ?? (() => {}),
+    });
+    if (run !== undefined && answer.allow && !answer.outside && by === 'start') this.pendingLoopStarts.set(ferret, run);
+    return answer;
+  }
+
+  /** The sentence when a member of THIS home's run is on a harness that cannot be trusted with a limit; `undefined` otherwise (a mark of another home is not asked). */
+  private loopMemberRefusal(
+    run: LoopRunMembership | undefined,
+    harness: { readonly key: HarnessKey; readonly label: string } | undefined,
+  ): string | undefined {
+    if (run === undefined || harness === undefined) return undefined;
+    if (run.home !== undefined && run.home !== this.ports.loopStamp?.home) return undefined;
+    return this.harnessCannotBeMember(harness);
+  }
+
+  /**
+   * One sentence when this harness is no member of a loop run, `undefined` when it may be: its registration says `held` or `none`
+   * (`HarnessFacts.agentsInside`) AND that its spend is written while it works (`spendLive`); not said means it cannot be held back or seen,
+   * or its figure comes too late. A harness this daemon does not have is not judged
+   * here (the launch refuses it for its own reason).
+   */
+  private harnessCannotBeMember(harness: { readonly key: HarnessKey; readonly label: string }): string | undefined {
+    const found = this.ports.harness(harness.key);
+    if (found === undefined) return undefined;
+    const usable = this.ports
+      .harnessKeys()
+      .flatMap(key => {
+        const each = this.ports.harness(key);
+        return each?.facts.agentsInside === 'held' && each.facts.spendLive === true ? [each.facts.displayName] : [];
+      })
+      .join(' or ');
+    const choose = usable === '' ? '' : ` Choose a ${usable} runtime.`;
+    if (found.facts.agentsInside === undefined)
+      return `${harness.label} cannot be used in a loop yet: it can start agents of its own, and we cannot see what they spend.${choose}`;
+    if (found.facts.spendLive !== true)
+      return `${harness.label} cannot be used in a loop yet: it says what it spent only at the end of a task step, so a limit would see it too late.${choose}`;
+    return undefined;
+  }
+
+  /** The one money question of a waiting member of a run, asked before it leaves the line: `stays` only for a refusal the door itself marks `passes: true`; `undefined` for an ordinary start. */
+  private async askBeforeLeaving(ferret: FerretId): Promise<LoopStartAnswer | 'stays' | undefined> {
+    const stamp = await this.refreshLoopStamp(ferret);
+    if (stamp.run === undefined || stamp.unreadable) return undefined;
+    const answer = await this.loopMayStart(ferret, stamp.run, 'start', undefined, false, this.harnessOf(ferret));
+    return !answer.allow && answer.refusal?.passes === true ? 'stays' : answer;
+  }
+
+  /** Called only while this ferret's lifecycle queue is held. A normal local end is durable before any launch. */
+  private async clearEndedLoopStamp(ferret: FerretId): Promise<void> {
+    await this.ports.loopStamp?.write(ferret, undefined);
+    const current = this.registry.get(ferret);
+    if (current !== undefined) {
+      const { loopRun: _old, loopRunUnreadable: _bad, ...outside } = current;
+      this.registry.put(outside);
+    }
+  }
+
+  private readonly pendingLoopStarts = new Map<FerretId, LoopRunMembership>();
+
+  private async releaseLoopAdmission(ferret: FerretId): Promise<void> {
+    const run = this.pendingLoopStarts.get(ferret);
+    if (run === undefined || !this.pendingLoopStarts.delete(ferret) || this.registry.get(ferret) !== undefined) return;
+    await this.ports.loopStart?.()?.release?.(ferret, run);
+  }
+
   async start(
     request: StartRequest,
     origin: LaunchOrigin,
@@ -1166,10 +1415,14 @@ export class FerretsService
         origin,
         waitsFor === undefined ? admission : { ...admission, queue: waitsFor },
       );
-      if (!result.ok) await giveBack();
+      if (!result.ok) {
+        await giveBack();
+        await this.releaseLoopAdmission(id);
+      } else this.pendingLoopStarts.delete(id);
       return result;
     } catch (error) {
       await giveBack();
+      await this.releaseLoopAdmission(id);
       throw error;
     }
   }
@@ -1284,6 +1537,47 @@ export class FerretsService
     admission: StartAdmission,
     decide?: FerretsPorts['decide'],
   ): Promise<Result<FerretId, StartFailure>> {
+    const ownStamp = await this.refreshLoopStamp(id);
+    if (origin.kind === 'agent' && origin.ferret !== undefined) await this.refreshLoopStamp(origin.ferret);
+    if (request.parent !== undefined) await this.refreshLoopStamp(request.parent);
+    if (ownStamp.unreadable)
+      return err({
+        code: 'refused',
+        reason: damagedLoopMarkSentence(this.core.registry.get(id)?.folder),
+        money: { kind: 'unknown' },
+      });
+    const membership = inheritedLoop({
+      origin,
+      ...(request.parent === undefined ? {} : { parent: request.parent }),
+      ...(admission.loopRun === undefined
+        ? {}
+        : {
+            trusted: {
+              ...admission.loopRun,
+              ...(this.ports.loopStamp === undefined
+                ? {}
+                : { home: admission.loopRun.home ?? this.ports.loopStamp.home }),
+            },
+          }),
+      record: id => this.registry.get(id as FerretId),
+    });
+    if (!membership.ok)
+      return err({
+        code: 'refused',
+        reason: membership.sentence,
+        ...(membership.refusal === undefined ? {} : { money: membership.refusal }),
+      });
+    if (
+      ownStamp.run !== undefined &&
+      membership.run !== undefined &&
+      (ownStamp.run.task !== membership.run.task ||
+        ownStamp.run.generation !== membership.run.generation ||
+        (ownStamp.run.home !== undefined &&
+          membership.run.home !== undefined &&
+          ownStamp.run.home !== membership.run.home))
+    )
+      return failed('refused', 'This start names different runs, so nothing was started.');
+    const loopRun = ownStamp.run ?? membership.run;
     // A canonical work folder goes through the same check as the anchor.
     const anchor = this.ports.folder(request.folder);
     if (!anchor.ok) return failed('folder', anchor.error);
@@ -1366,6 +1660,18 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
+        // Its own code, not a money refusal: it never clears by waiting, so the runner reads it as certain (three looks, not 45 minutes).
+        const noMember = this.loopMemberRefusal(loopRun, { key: harnessKey, label: runtimeName ?? harnessKey });
+        if (noMember !== undefined && admission.released?.money === undefined)
+          return err({ code: 'harness_no_member', reason: noMember });
+        const money =
+          admission.released?.money ?? (await this.loopMayStart(id, loopRun, 'start', admission.loopIntent, false));
+        if (!money.allow)
+          return err({
+            code: 'refused',
+            reason: money.sentence,
+            ...(money.refusal === undefined ? {} : { money: money.refusal }),
+          });
         const notice = decided.notice ?? admission.released?.notice;
         request = decided.request;
         // A start that names a past conversation REQUIRES its transcript: staged before the first write, or refused here.
@@ -1397,6 +1703,7 @@ export class FerretsService
             format: 1,
             id,
             name,
+            ...(loopRun === undefined || money.outside ? {} : { loopRun }),
             ...(request.parent === undefined ? {} : { parent: request.parent }),
             ...(request.pack === undefined ? {} : { pack: request.pack }),
             role,
@@ -1425,14 +1732,23 @@ export class FerretsService
             recordedFailed = reject;
           });
           recorded.catch(() => undefined); // read below only when detached; otherwise the start's own result carries the failure
-          const launchHere = async (running: FerretRecord) =>
-            await this.launch(running, opening.value.prompt, running.harnessConversation, 'start', undefined, {
+          const launchHere = async (running: FerretRecord): Promise<Result<FerretId, StartFailure>> => {
+            // The door was asked ONCE for this start, before its record (a start that waited in the line: before it left): a second ask
+            // here would let one slow answer from Loops end a ferret that never ran, and its request id with it.
+            if (money.outside) {
+              await this.clearEndedLoopStamp(running.id);
+              const { loopRun: _old, loopRunUnreadable: _bad, ...outside } = running;
+              running = outside;
+            }
+            return await this.launch(running, opening.value.prompt, running.harnessConversation, 'start', undefined, {
               attached: opening.value.files,
               bound: bound.value,
               ...(request.relocated === undefined ? {} : { relocated: request.relocated }),
               ...(admission.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
             });
+          };
           const launched = this.serial.run(id, async () => {
+            if (money.outside) await this.clearEndedLoopStamp(id);
             if (admission.released !== undefined) {
               // Its turn came: the record and its cause were written when it queued. A stop that came first settled it, and that stands.
               const waiting = this.registry.get(id);
@@ -1862,8 +2178,27 @@ export class FerretsService
     options: ServiceResumeOptions,
   ): Promise<Result<FerretId, StartFailure>> {
     await this.ports.ready?.();
-    const found = this.registry.get(ferret);
-    if (found === undefined) return failed('refused', `no ferret ${ferret}`);
+    const stamp = await this.refreshLoopStamp(ferret);
+    const beforeMoney = this.registry.get(ferret);
+    if (beforeMoney === undefined) return failed('refused', `no ferret ${ferret}`);
+    const money = await this.loopMayStart(
+      ferret,
+      stamp.run,
+      'resume',
+      undefined,
+      stamp.unreadable,
+      this.harnessOf(ferret),
+    );
+    if (!money.allow)
+      return err({
+        code: 'refused',
+        reason: money.sentence,
+        ...(money.refusal === undefined ? {} : { money: money.refusal }),
+      });
+    if (money.outside) {
+      await this.clearEndedLoopStamp(ferret);
+    }
+    const found = this.registry.get(ferret) ?? beforeMoney;
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
     // No folder here is the same fact as a machine there (the record's schema), and is what the launch below needs.
     if (!hasLocalFolder(found)) return resumeOnMachine();
@@ -2673,6 +3008,9 @@ export class FerretsService
       ...(prompt === undefined ? {} : { prompt }),
       ...(conversation === undefined ? {} : { harnessConversation: conversation }),
       ...(readable.length === 0 ? {} : { readable }),
+      // A member of a loop run (or a damaged mark, which is read as a member) launches without the harness's agent tools: the
+      // run's money counts only the ferrets Ferretry starts. The lead and every ordinary ferret keep them.
+      ...(this.isLoopMember(record) ? { holdAgents: true as const } : {}),
     };
     // A `launch.parts` taker receives no sign-in files: only the harness asks the kernel to link them.
     const { credential: _kept, credentialFiles: _keptFiles, ...forTakers } = base;
@@ -3598,6 +3936,10 @@ export class FerretsService
     change: FerretChangedPayload['change'],
     replacing = false,
   ): Promise<void> {
+    if (record.loopRun !== undefined && previous === undefined && this.ports.loopStamp !== undefined) {
+      const run = await this.ports.loopStamp.write(record.id, record.loopRun);
+      record = { ...record, loopRun: run };
+    }
     await this.ports.save(record);
     this.registry.put(record);
     this.ports.changed({

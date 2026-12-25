@@ -8,6 +8,13 @@
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
  *   ?theme=studio-light|studio-dark
  */
+import { useState } from 'react';
+import type { MoneyRecovery } from '@ferretry/plugin-loops/contract';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { RouterProvider } from '@ferretry/app/testing/router';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import '../../../../app/features/agenda/ask-page.css';
+import { loopsAskRenderer } from '../../../../../loops/app/features/ask-cards/renderer.tsx';
 import { createRoot } from 'react-dom/client';
 import '../../../../app/features/agenda/ask-list.css';
 import '../../../../app/features/places/places.css';
@@ -78,7 +85,95 @@ const pageOf = (rows: readonly unknown[]) => ({
   indexedAt: ago(0),
 });
 
+/** Invented three-task day stop, only under ?money=1; the real renderer is mounted through the shell boundary. */
+const moneyOn = params.get('money') === '1';
+const moneyRow = row(8, {
+  type: 'reply',
+  title: '3 tasks stopped: day limit reached',
+  from: undefined,
+  raisedBy: 'daemon',
+  urgency: 2,
+  about: { kind: 'task', ref: 'F12' },
+});
+const moneyAsk = {
+  ...moneyRow,
+  version: 1,
+  raiser: 'loops',
+  raiseKey: 'loops.money:project-day:unfiled:invented',
+  why: 'This project used $15.12 today. Its limit is $15.00 a day.',
+  context: 'Work is kept in the pine, cedar and willow folders.',
+};
+const moneyValue: MoneyRecovery = {
+  key: 'project-day:unfiled:invented',
+  scope: 'project-day',
+  sentence: moneyAsk.why,
+  resetsAtMs: Date.parse('2026-12-25T08:00:00Z'),
+  timeZone: 'America/Los_Angeles',
+  setBy: 'project',
+  runs: (
+    [
+      ['F12', 'Sort the pine ledger', 'pine'],
+      ['F13', 'Check the cedar list', 'cedar'],
+      ['F14', 'Finish the willow notes', 'willow'],
+    ] as const
+  ).map(([task, title, folder]): MoneyRecovery['runs'][number] => ({
+    task,
+    title,
+    folder: `/work/${folder}`,
+    generation: 1,
+    state: 'held',
+    sentence: moneyAsk.why,
+    usedUsd: 15.12,
+    limitUsd: 15,
+    stoppedAt: NOW - 60_000,
+    money: {
+      task,
+      generation: 1,
+      version: 1,
+      amountUsd: 3,
+      leftUsd: 3,
+      settingUsd: 3,
+      sentence: 'The day limit has been raised.',
+      allowAvailable: true,
+    },
+    hold: { ask: `loops.trip:${task}:g1:1` },
+    continuation: { kind: 'hold', ask: `loops.trip:${task}:g1:1` },
+    members: [{ id: `invented-${task}-builder`, name: 'Maple' }],
+  })),
+};
+
+const specRun = moneyValue.runs[1];
+const unreadRun = moneyValue.runs[2];
+if (specRun !== undefined && specRun.money !== undefined)
+  moneyValue.runs[1] = {
+    ...specRun,
+    recovery: 'spec',
+    usedUsd: 1.12,
+    limitUsd: 1,
+    sentence: 'Used $1.12. The spec allows $1.00.',
+    money: {
+      ...specRun.money,
+      amountUsd: 1,
+      allowAvailable: false,
+      refusal: { kind: 'needs-yes', scope: 'run', setBy: 'spec' },
+    },
+  };
+if (unreadRun !== undefined)
+  moneyValue.runs[2] = {
+    ...unreadRun,
+    state: 'unreadable',
+    sentence: 'This task could not be read. Its work is kept.',
+    money: undefined,
+    hold: undefined,
+    continuation: undefined,
+    members: [],
+  };
+
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
+  if (route === 'GET /v1/agenda/asks/:ask') return moneyAsk;
+  if (route === 'GET /v1/agenda/asks/:ask/:child') return { ...pageOf([]), next: null };
+  if (route === 'GET /v1/rounds/money-stops/:key') return moneyValue;
+  if (route === 'GET /v1/projects') return [];
   if (route === 'GET /v1/ferrets') return [];
   if (route === 'GET /v1/topics/:id')
     return {
@@ -124,7 +219,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     };
   if (empty) return pageOf([]);
   if (query?.type === 'topic') return pageOf(query.state === 'archived' ? ARCHIVED : TOPICS);
-  return pageOf(query?.state === 'answered,dismissed' ? CLOSED : OPEN);
+  return pageOf(query?.state === 'answered,dismissed' ? CLOSED : moneyOn ? [...OPEN, moneyRow] : OPEN);
 };
 
 const client = {
@@ -148,14 +243,48 @@ const runtime = {
   clearPort: { clientFor: () => undefined },
 } as unknown as AgendaRuntime;
 
-const root = document.getElementById('root');
-if (root !== null)
-  createRoot(root).render(
-    <PlacesPage
-      onOpen={() => undefined}
-      onOpenCard={() => undefined}
-      onPlace={() => undefined}
-      place={place}
-      runtime={runtime}
-    />,
+function Scene() {
+  const [opened, setOpened] = useState<string | undefined>(undefined);
+  if (!moneyOn || opened === undefined)
+    return (
+      <PlacesPage
+        onOpen={each => setOpened(each.id)}
+        onOpenCard={() => undefined}
+        onPlace={() => undefined}
+        place={place}
+        runtime={runtime}
+      />
+    );
+  // Same shell renderer boundary and scrolling AskPage as the app; no replacement money sheet.
+  const shell = {
+    runtime: {
+      surfaces: [{ id: 'loops', manifest: { ui: { renderers: [{ key: 'ask:loops' }] } } }],
+      uiHidden: () => false,
+      appHook: () => undefined,
+      subscribe: () => () => undefined,
+      version: () => 0,
+      titleOf: () => 'Loops',
+      blockedLine: () => undefined,
+      waiting: () => false,
+      connection: () => ({ kind: 'connected' }),
+      reach: () => ({}),
+      place: () => null,
+      half: () => ({
+        kind: 'ready',
+        renderers: { 'ask:loops': loopsAskRenderer(client as unknown as Pick<PluginClient, 'call'>) },
+      }),
+    },
+    views: { screens: new Map() },
+    routes: { href: () => undefined },
+    plan: { panels: () => [] },
+  } as never;
+  return (
+    <RouterProvider shell={shell}>
+      <main className="fy-main" style={{ height: '100dvh' }}>
+        <AskPage ask={opened} onBack={() => setOpened(undefined)} runtime={runtime} />
+      </main>
+    </RouterProvider>
   );
+}
+const root = document.getElementById('root');
+if (root !== null) createRoot(root).render(<Scene />);

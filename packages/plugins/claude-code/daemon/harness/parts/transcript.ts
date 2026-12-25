@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type {
+  HarnessInnerAgents,
   HarnessTranscriptBytes,
   HarnessTranscriptStamp,
   HarnessTranscriptTail,
@@ -12,6 +13,7 @@ import type { FencedPath, FerretId, RootHandle, RootStat } from '@ferretry/kerne
 import { type Instant, milliseconds, type ReplyTurn, replyTurnOf } from '@ferretry/std';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import { HOME_FILES } from '../../lib/harness/launch.ts';
+import { type InnerFileMemo, readInnerAgents } from '../../lib/harness/inner-agents.ts';
 import { scratchFolderOf } from '../../lib/harness/scratch-folder.ts';
 import { parseEntries, parseReplyEntries } from '../../lib/harness/transcript.ts';
 import {
@@ -323,9 +325,13 @@ const sha256Hex = (text: string): string => createHash('sha256').update(text, 'u
 
 export const transcriptPart = (
   core: ClaudeCore,
-): Serves<'scratchFolder' | 'transcript' | 'transcriptBytes' | 'transcriptStamp' | 'transcriptTail'> => {
+): Serves<
+  'scratchFolder' | 'transcript' | 'transcriptBytes' | 'transcriptStamp' | 'transcriptTail' | 'innerAgents'
+> => {
   /** One cursor per ferret, the newest looks only (a ferret that is gone is dropped when its transcript no longer resolves). */
   const cursors = new Map<FerretId, TailCursor>();
+  /** What each ferret's agent files showed at the last look, by file and size (see `readInnerAgents`). */
+  const innerMemo = new Map<FerretId, Map<string, InnerFileMemo>>();
   const remember = (ferret: FerretId, cursor: TailCursor): void => {
     cursors.delete(ferret);
     cursors.set(ferret, cursor);
@@ -385,6 +391,52 @@ export const transcriptPart = (
       const found = await transcriptFile(core, ferret);
       if (found === undefined) return undefined;
       return { file: found.file, size: found.stat.size, mtimeMs: Date.parse(found.stat.modified) };
+    },
+
+    /**
+     * The agents this ferret's Claude started inside itself (`Harness.innerAgents`): Claude writes each to
+     * `<conversation id>/subagents/agent-<id>.jsonl` beside the conversation. The folder alone proves nothing (half of them hold
+     * only compaction records), and neither does an empty file: only a file with a record that carries usage counts, and the time
+     * is the one written INSIDE it. One bounded look per call (`readInnerAgents`): files seen at the same size are not read again, and the look stops at the first file with usage newer than the membership.
+     */
+    async innerAgents(ferret: FerretId, sinceMs?: number): Promise<HarnessInnerAgents | undefined> {
+      try {
+        const home = claudeHome(core, ferret);
+        const named = await homeConversation(home);
+        if (named === undefined) return undefined;
+        const root = await projectsRoot(core, home);
+        const relative = `${claudeTranscriptPath(named.cwd, named.id, named.project).replace(/\.jsonl$/u, '')}/subagents`;
+        const folder = root.resolve(relative);
+        if (!folder.ok) return undefined;
+        const memo = innerMemo.get(ferret) ?? new Map<string, InnerFileMemo>();
+        innerMemo.delete(ferret);
+        innerMemo.set(ferret, memo);
+        for (const oldest of innerMemo.keys()) {
+          if (innerMemo.size <= MAX_CURSORS) break;
+          innerMemo.delete(oldest);
+        }
+        const file = (name: string) => root.resolve(`${relative}/${name}`);
+        return await readInnerAgents(
+          {
+            list: async () =>
+              (await root.stat(folder.value)) === undefined ? undefined : await root.list(folder.value),
+            size: async name => {
+              const path = file(name);
+              return path.ok ? (await root.stat(path.value))?.size : undefined;
+            },
+            tail: async (name, bytes) => {
+              const path = file(name);
+              if (!path.ok) return '';
+              return new TextDecoder().decode((await root.readTail(path.value, bytes)).bytes);
+            },
+            nowMs: () => core.deps.clock.nowMs(),
+          },
+          memo,
+          sinceMs,
+        );
+      } catch {
+        return { files: 0, unreadable: true };
+      }
     },
 
     /**

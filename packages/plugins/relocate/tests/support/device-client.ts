@@ -151,10 +151,10 @@ export async function deviceClient(url: string, daemon: string, device: string, 
     let sequence = 0;
     return {
       close: () => socket.close(),
-      request: async (method: string, path: string, body?: unknown) => {
+      request: async (method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
         // A body bigger than one record travels as ordered parts, cut by the protocol's own rule.
         const id = ++sequence;
-        const head = { t: 'req', id, method, path };
+        const head = { t: 'req', id, method, path, ...(headers === undefined ? {} : { headers }) };
         const text = body === undefined ? undefined : JSON.stringify(body);
         const parts =
           text === undefined

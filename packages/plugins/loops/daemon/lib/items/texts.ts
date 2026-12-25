@@ -4,7 +4,7 @@
  * to type; the title goes on a lock screen, so it never holds a command or any text a ferret wrote.
  */
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
-import { clipAtWord, NOTICE_LINE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { tripTitle } from '../rounds/breaker.ts';
 
 export interface WatchItemFacts {
@@ -102,6 +102,8 @@ export const heldClosedMessages = (input: {
   readonly holder: string;
   /** The task's owner ferret, when it is a ferret. */
   readonly ownerFerret?: string | undefined;
+  /** A money stop, not a held item: what is true is that the money is allowed, whatever the owner chose before. */
+  readonly money?: true;
 }): readonly HeldClosedMessage[] => {
   const { task, stage, holder, ownerFerret } = input;
   const person = input.by?.kind === 'owner';
@@ -117,6 +119,13 @@ export const heldClosedMessages = (input: {
     : text === undefined
       ? 'No reason was given.'
       : `${who}'s reason: “${text}”.`;
+  if (stage === 'work' && input.money === true)
+    return [
+      {
+        to: holder,
+        text: `${task}: the money is allowed; the task is at work. Start the rounds again with \`${SHOWN_COMMANDS.roundStart(task)}\`.`,
+      },
+    ];
   if (stage === 'work')
     return [
       {
@@ -124,8 +133,8 @@ export const heldClosedMessages = (input: {
         text: `${task}: ${person ? 'the owner chose More rounds' : `${who} moved the task back to work`}; the task is back at work. ${tail} Start the rounds again with \`${SHOWN_COMMANDS.roundStart(task)}\`.`,
       },
     ];
-  if (stage === 'parked') {
-    const parked = `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is parked.`;
+  if (stage === 'parked' || (stage === 'spec' && input.money === true)) {
+    const parked = `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is ${stage === 'spec' ? 'waiting for its new spec' : 'parked'}.`;
     // Three owners: the holder itself writes it; the person (or nobody left) is asked by the holder; another ferret is named.
     if (ownerFerret === holder)
       return [
@@ -157,3 +166,17 @@ export const heldClosedMessages = (input: {
 /** Said to the owner when something answers an item through the generic path: the item stays, and what he typed is kept in the sentence. */
 export const refusedAnswerWords = (typed: string | undefined, sentTo: string | undefined): string =>
   `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons, or with the commands it names; nothing was approved or changed.`;
+
+/** The item of a run that ended because its lead no longer exists: what happened, in the one sentence the owner reads first. */
+export const leadGoneTitle = (task: string, taskTitle: string | undefined): string => {
+  // A title is at most 50 characters (NOTICE_TITLE_LENGTH): who and what; the whole sentence is the first line under it.
+  const tail = ': rounds ended, its lead is gone';
+  return `${clipAtWord(taskTitle ?? task, NOTICE_TITLE_LENGTH - tail.length)}${tail}`;
+};
+export const leadGoneWhy = (): string =>
+  'The rounds ended, because the ferret that led this task is gone. Nobody could be told: the only message would have gone to it.';
+export const leadGoneContext = (task: string): string =>
+  [
+    `Task: ${task}. The ferret that led it no longer exists, so its rounds ended and nothing runs on it now.`,
+    'The work is kept. Give the task to another ferret; it can start the rounds again.',
+  ].join('\n');

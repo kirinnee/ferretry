@@ -1133,8 +1133,9 @@ export class DaemonBoardStore {
     machine: DaemonConnection,
     id: TaskId,
     version?: number,
+    maxUsd?: number,
   ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> {
-    return this.#port.approveSpec(machine, id, version);
+    return this.#port.approveSpec(machine, id, version, maxUsd);
   }
 
   /** Starts a new ferret on the task on the machine that holds it; the task itself moves when the feed says so. */

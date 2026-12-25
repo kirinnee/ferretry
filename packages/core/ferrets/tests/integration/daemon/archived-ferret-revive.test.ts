@@ -12,6 +12,7 @@ import {
   FerretFiles,
   type FerretId,
   type FerretRecord,
+  FerretLoopRunFiles,
   FerretWaitFiles,
 } from '../../../contract/index.ts';
 import { T0 as CONTRACT_T0 } from '../../../contract/testing/index.ts';
@@ -42,7 +43,7 @@ const record = (id: FerretId, parent?: FerretId): FerretRecord => ({
 async function world() {
   const registry = new FerretRegistry();
   const { storage, folder } = await memoryStorage({ folder: new MemoryStateFolder(), lineage: registry.lineage });
-  const files = folder.port([FerretFiles, FerretDetailsFile, FerretWaitFiles]);
+  const files = folder.port([FerretFiles, FerretDetailsFile, FerretWaitFiles, FerretLoopRunFiles]);
   for (const each of [record(LEAD), record(KID, LEAD)]) {
     await files.write(FerretFiles, each, each.id);
     await files.write(FerretDetailsFile, { title: `title of ${each.id}` } as never, each.id);

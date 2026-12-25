@@ -34,5 +34,5 @@ test('the real loops worker opens a file the old build made', async () => {
   const ready = await new Promise(resolve => worker.onMessage(resolve));
   await worker.terminate();
   rmSync(folder, { recursive: true, force: true });
-  expect(ready).toEqual({ kind: 'ready' });
+  expect(ready).toEqual({ kind: 'ready', tail: true });
 });

@@ -69,7 +69,7 @@ describe('AsksSpecAsks', () => {
     should(agenda.rounds[0]?.action.recommended).equal(SPEC_APPROVE);
   });
 
-  it('should say, for a make task only, that rounds have no money limit yet and name the real stops', async () => {
+  it('should say, for a make task only, the money limit and other real stops', async () => {
     const { raised, adapter } = view();
 
     await adapter.approval({
@@ -94,7 +94,7 @@ describe('AsksSpecAsks', () => {
       `stop after ${String(DEFAULT_ROUND_CAP)} rounds, or after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`,
     );
     should(ROUNDS_STOPS).not.containEql('deadline');
-    should(after(1)).not.containEql('Rounds have no money limit');
+    should(after(1)).not.containEql(ROUNDS_STOPS);
   });
 
   it('should word an empty intent by the task and keep the title one line', async () => {
@@ -178,7 +178,7 @@ describe('AsksSpecAsks', () => {
     should(JSON.stringify(agenda)).not.containEql('F1');
   });
 
-  it('should recommend asking every time, and say with the topic’s word that rounds have no money limit yet', async () => {
+  it('should recommend asking every time, and say with the topic’s word that money limits still apply', async () => {
     const { raised, adapter } = view();
 
     await adapter.autonomy({ topic: TOPIC });
@@ -186,7 +186,7 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     const round = agenda.rounds[0] as unknown as { after: string; action: { recommended: string; why: string } };
     should(round.action.recommended).equal(AUTONOMY_ASK);
-    should(round.action.why).containEql('Rounds have no money limit yet');
+    should(round.action.why).containEql('Money limits still apply to rounds.');
     should(round.after).containEql(ROUNDS_STOPS);
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });

@@ -1,4 +1,10 @@
-import type { FerretsApi, HarnessKey, StartRequest } from '@ferretry/core-ferrets/contract';
+import {
+  LOOP_RUN_TRANSFER_FILE,
+  readTransferredLoopStamp,
+  type FerretsApi,
+  type HarnessKey,
+  type StartRequest,
+} from '@ferretry/core-ferrets/contract';
 import type { Clock, Log } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import type { CloneCrypto, PrivateKeyHandle } from '@ferretry/std/sealing';
@@ -199,6 +205,11 @@ export class Importer {
   async #receive(bundle: OpenedBundle, request: ImportRequest): Promise<ImportResponse> {
     const { manifest } = bundle;
     const entry = (kind: string) => bundle.entries.find(candidate => candidate.kind === kind);
+    const carriedStamp = bundle.entries.find(file => file.kind === 'session' && file.path === LOOP_RUN_TRANSFER_FILE);
+    // openBundle returns one entry for every manifest entry or refuses, so a stamp the manifest names is here.
+    const stamp = carriedStamp === undefined ? undefined : readTransferredLoopStamp(carriedStamp.bytes);
+    const activeRun =
+      stamp?.state === 'active' ? { task: stamp.task, generation: stamp.generation, home: stamp.home } : undefined;
     const recorded = RecordSchema.safeParse(
       (() => {
         try {
@@ -281,6 +292,8 @@ export class Importer {
       const started = await this.deps.ferrets.start(
         this.#startRequest(record, found.runtime, tree, { bytes: conversation.bytes, relPath: conversation.path }),
         { kind: 'person' },
+        // Core persists a transferred active stamp before launch; post-launch session restore is only best effort.
+        activeRun === undefined ? undefined : { requestId: `relocate:${request.header.offerId}`, loopRun: activeRun },
       );
       if (!started.ok) throw new RelocateRefused(409, started.error.reason, 'start_refused');
       ferretExists = true;

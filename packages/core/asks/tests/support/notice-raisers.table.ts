@@ -51,6 +51,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/git-accounts/daemon/features/signed-out/notices.ts`]: {
     tests: [`${P}plugins/git-accounts/tests/unit/signed-out.test.ts`],
   },
+  [`${P}plugins/loops/daemon/lib/items/money-items.ts`]: {
+    tests: [`${P}plugins/loops/tests/unit/money-look-review.test.ts`],
+  },
   [`${P}plugins/loops/daemon/lib/items/owner-items.ts`]: {
     tests: [`${P}plugins/loops/tests/unit/owner-items.test.ts`],
   },

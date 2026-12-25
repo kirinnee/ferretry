@@ -4,6 +4,8 @@
  * the finished row). A run ENDS only through the ledger's decision (`Ledger.decide`), together with the round's close and what it tells. The words of a round itself are the round store's (`round-store.ts`).
  */
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import { runMoneyLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
+import { LEAD_GONE_REASON_LIKE } from '../../../contract/round-run.ts';
 import {
   type RoundRunConfig,
   RoundRunConfigSchema,
@@ -67,6 +69,17 @@ export class RunStore {
     return rows.map(rowOf);
   }
 
+  /** The runs the runner ended because their lead no longer exists, the newest end first (bounded): the owner is told about each. */
+  async leadGone(limit = MAX_TRIPPED): Promise<readonly RoundRunRow[]> {
+    const rows = unwrap(
+      await this.db.page<Stored>(
+        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'stopped' AND reason LIKE ? ORDER BY ended_at DESC LIMIT ?`,
+        [LEAD_GONE_REASON_LIKE, limit],
+      ),
+    );
+    return rows.map(rowOf);
+  }
+
   /**
    * Starts a run, or restarts a FINISHED one. An active run is left alone (the statement matches nothing and `started` is
    * false), so two starts of one task never make two drivers. The same request id answers the first answer.
@@ -80,6 +93,9 @@ export class RunStore {
       readonly lead: string;
       readonly config: RoundRunConfig;
       readonly at: number;
+      readonly specVersion?: number;
+      readonly specDigest?: string;
+      readonly allowedLimits?: MoneyRunLimits;
     },
   ): Promise<boolean> {
     const stamped = await this.store.write(
@@ -99,6 +115,18 @@ export class RunStore {
         {
           sql: `UPDATE rounds SET state = 'closed', ended_at = ?, rev = rev + 1 WHERE task = ? AND state != 'closed'`,
           params: [input.at, input.task],
+        },
+        // The version belongs to the start's transaction: a crash cannot leave a new generation with an unknown version.
+        {
+          sql: `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version, allowed_limits)
+            SELECT task, generation, project, started_at, ?, ?, ? FROM round_runs WHERE task = ?
+            ON CONFLICT (task, generation) DO NOTHING`,
+          params: [
+            input.specDigest ?? null,
+            input.specVersion ?? null,
+            input.allowedLimits === undefined ? null : JSON.stringify(runMoneyLimits(input.allowedLimits)),
+            input.task,
+          ],
         },
       ],
       { entity: 'round', id: input.task },

@@ -1,4 +1,5 @@
 import type { FerretRecord } from '../../../contract/index.ts';
+import { LAUNCHES_KEPT } from './launch-evidence.ts';
 
 /**
  * What a followed conversation changes in a record, from the proof the harness gave: `cleared` (a `/clear` stands between the
@@ -40,15 +41,28 @@ export function withFollowedConversation(
           },
         }
       : {};
-  const spend =
-    !change.cleared && record.spendFrom?.conversation === from
-      ? { spendFrom: { conversation: to, offset: change.size } }
-      : {};
+  const carried = !change.cleared && record.spendFrom?.conversation === from;
+  const spend = carried ? { spendFrom: { conversation: to, offset: change.size } } : {};
+  // Moving the boundary opens no launch, yet what the fork itself spent before the copy is no longer counted: one fresh launch
+  // entry (at the last launch's instant, same login) keeps Usage's reading partial instead of a whole read that is lower.
+  const mark = carried
+    ? {
+        launches: [
+          ...(record.launches ?? []),
+          {
+            at: record.launches?.at(-1)?.at ?? record.createdAt,
+            ...(record.login === undefined ? {} : { login: record.login }),
+            fresh: true,
+          },
+        ].slice(-LAUNCHES_KEPT),
+      }
+    : {};
   return {
     ...record,
     harnessConversation: to,
     ...moved,
     ...spend,
+    ...mark,
     ...(change.cleared ? { earlierConversation: true as const } : {}),
   };
 }

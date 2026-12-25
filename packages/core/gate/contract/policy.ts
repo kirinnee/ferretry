@@ -291,6 +291,9 @@ export const STEP_UP_ACT_NAMES = [
   'export-accounts',
   'import-accounts',
   'copy-accounts',
+  'approve-loop-money',
+  'extend-loop-money',
+  'detach-loop-ferret',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -334,6 +337,9 @@ export const STEP_UP_ACTS = {
   exportAccounts: act('export-accounts'),
   importAccounts: act('import-accounts'),
   copyAccounts: act('copy-accounts'),
+  approveLoopMoney: act('approve-loop-money'),
+  extendLoopMoney: act('extend-loop-money'),
+  detachLoopFerret: act('detach-loop-ferret'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -344,6 +350,9 @@ export const StepUpActSchema = z.enum(STEP_UP_ACT_NAMES).transform(name => polic
  * local check skips them, and each proof is bound to one staged subject.
  */
 export const STEP_UP_ACTS_EVERY_CALLER = [
+  STEP_UP_ACTS.approveLoopMoney,
+  STEP_UP_ACTS.extendLoopMoney,
+  STEP_UP_ACTS.detachLoopFerret,
   STEP_UP_ACTS.revealValue,
   STEP_UP_ACTS.exportAccounts,
   STEP_UP_ACTS.addTwoFactorKey,
@@ -441,8 +450,24 @@ export const PluginApprovalSubjectSchema = z.custom<`${string}@${string}`>(
   'a plugin approval is <plugin id>@<64 hex digits of its hash>',
 );
 
+/**
+ * A board task id inside a step-up subject: `F21`, `B3`, `I7`, `C12` (the Board's `TASK_ID_PATTERN`; Gate may not import Board, so the shape
+ * is written here). A bug, an infra task or a chore takes money like a feature does.
+ */
+const TASK = '[BFIC][1-9][0-9]{0,8}';
+
 /** Today's `STEP_UP_SUBJECTS`: one kind of stage per every-caller act. */
 export const STEP_UP_SUBJECTS = {
+  'approve-loop-money': z.string().regex(new RegExp(`^${TASK}:v[1-9][0-9]*:usd[1-9][0-9]*$`, 'u')),
+  'extend-loop-money': z.string().regex(new RegExp(`^${TASK}:g[1-9][0-9]*:v[1-9][0-9]*:usd[1-9][0-9]*$`, 'u')),
+  'detach-loop-ferret': z
+    .string()
+    .regex(
+      new RegExp(
+        `^(?:${TASK}:g[1-9][0-9]*:v[1-9][0-9]*:usd[1-9][0-9]*:ferret:[A-Za-z0-9_-]+|damaged:[0-9a-f]{64})$`,
+        'u',
+      ),
+    ),
   'reveal-value': OwnerValueSubjectSchema,
   'export-accounts': OwnerExportSubjectSchema,
   'add-2fa-key': TwoFactorStageIdSchema,

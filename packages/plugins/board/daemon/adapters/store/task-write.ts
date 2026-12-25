@@ -140,7 +140,19 @@ const writeHeld = async <T>(
       ? self(`write:${id}:v${version}`)
       : stampOf(stamp, { id, version, ...(decision.answer === undefined ? {} : { answer: decision.answer }) });
   const counters = reserved.map(each => counterStatement(each.prefix, each.next));
-  const own = [...host.cardStatements(task, loaded), ...specStatements(task, loaded?.task)];
+  const approval = decision.moneyApproval;
+  const own = [
+    ...host.cardStatements(task, loaded),
+    ...specStatements(task, loaded?.task),
+    ...(approval === undefined
+      ? []
+      : [
+          {
+            sql: 'INSERT INTO work_money_approvals (task_id, spec_version, spec_digest, usd, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (task_id, spec_version, spec_digest) DO UPDATE SET usd = excluded.usd, at = excluded.at',
+            params: [id, approval.version, approval.digest, approval.usd, approval.at],
+          },
+        ]),
+  ];
   // The board is still at the counter the decision read it at, or nothing below is stored.
   const held = guard.revision === undefined ? [] : [revisionGuard(id, guard.revision)];
   const tree = host.tree.statements(task, loaded?.task, held.length + counters.length + own.length);

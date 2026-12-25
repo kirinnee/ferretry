@@ -79,6 +79,8 @@ export function revivingService<Service extends object>(
     'harness',
     'turns',
     'prompt',
+    // Loops closes a run's membership by clearing the stamp: an archived helper of a long run must answer that, never 404 for ever.
+    'setLoopRun',
   ]);
   return new Proxy(service, {
     get: (target, key) => {

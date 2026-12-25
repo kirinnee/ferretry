@@ -9,6 +9,7 @@
 # THE TRUE COUNT (PR 4578): the rows of the 22 files that use .concurrent are the median over the same six runs of the time the FILE took (min of the sum of its cases and its own file time,
 # never under the longest case), measured from those runs' own JUnit; the browser gate sum is 446.0 + 10.19 = 456.2 against the cap 457. The five files PR 4583 split are not in those runs:
 # collision 20.2 and identities-parallel 18.0 are their CI case times (24h round), and the old release-guards file's 48.3 s is shared over its three parts by their measured shares (server run 4583): replaced by the next refresh.
+# ESTIMATE, places.visual.test.ts 0.4 -> 0.6 s: the 0.4 is the GitHub number already in this file (runs 51367196416 51343932523 51338716882 51327288903 51314827236 51282611629); the added 0.2 is the difference of medians of its one case on ONE server (ferretry-test-5, run nw-money-b-sec2-1224-133510-2440555, alternating before/after 3 times, load 0.7-0.8): before 0.616 / 0.621 / 0.616 s (median 0.616), after 0.794 / 0.796 / 0.803 s (median 0.796), difference 0.180 rounded up to 0.2. The first GitHub run of the PR that runs this file replaces it.
 unit	0.0	packages/app/tests/unit/arrival-script.test.ts
 unit	0.0	packages/app/tests/unit/bad-network/cap.test.ts
 unit	0.0	packages/app/tests/unit/bad-network/chat-probe.test.ts
@@ -7147,7 +7148,7 @@ int	0.3	packages/plugins/acp/tests/integration/tail-proof.test.ts
 int	0.0	packages/plugins/acp/tests/integration/transcript-hold.test.ts
 int	0.0	packages/plugins/acp/tests/integration/vault-redaction.test.ts
 int	0.9	packages/plugins/acp/tests/integration/written.test.ts
-int	0.4	packages/plugins/agenda/tests/integration/app/places.visual.test.ts
+int	0.6	packages/plugins/agenda/tests/integration/app/places.visual.test.ts
 int	0.5	packages/plugins/agenda/tests/integration/daemon/agenda.test.ts
 int	0.8	packages/plugins/agenda/tests/integration/daemon/forget.test.ts
 int	0.0	packages/plugins/agenda/tests/integration/daemon/state-adapters.test.ts

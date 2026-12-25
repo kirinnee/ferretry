@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { onTestFinished } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { FerretId, HarnessKey, StartRequest } from '@ferretry/core-ferrets/contract';
+import type { FerretId, HarnessKey, StartRequest, StartCall } from '@ferretry/core-ferrets/contract';
 import { err, ok, type Instant } from '@ferretry/std';
 import { toBase64Url } from '@ferretry/std/sealing';
 import { OfferBook } from '../../daemon/lib/offer.ts';
@@ -58,6 +58,7 @@ export interface TargetWorld {
   readonly importer: Importer;
   readonly offers: OfferBook;
   readonly started: StartRequest[];
+  readonly startCalls: (StartCall | undefined)[];
   readonly stopped: string[];
   /** What the importer asked Ferrets to restore into the new ferret, by path. */
   readonly restored: { ferret: string; path: string; bytes: Uint8Array }[];
@@ -90,6 +91,7 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
   const repo = join(machine, 'project');
   const identity = await newIdentity();
   const started: StartRequest[] = [];
+  const startCalls: (StartCall | undefined)[] = [];
   const stopped: string[] = [];
   const restored: TargetWorld['restored'] = [];
   const recorded = new Map<string, { daemonId: string; ferretId: string; at: Instant }>();
@@ -151,8 +153,9 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
         return { state: options.actualState ?? 'stopped' } as never;
       },
       harnesses: () => (options.harnesses ?? ['claude-code']) as readonly HarnessKey[],
-      start: async request => {
+      start: async (request, _origin, call) => {
         started.push(request);
+        startCalls.push(call);
         if (options.start === 'throw') throw new Error('the harness fell over');
         return options.start === 'refuse'
           ? err({ code: 'refused', reason: 'the moved conversation was refused by the harness' })
@@ -247,6 +250,7 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
     importer,
     offers,
     started,
+    startCalls,
     stopped,
     restored,
     recorded,

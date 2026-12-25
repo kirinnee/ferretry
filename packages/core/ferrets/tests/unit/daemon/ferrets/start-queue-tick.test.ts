@@ -38,8 +38,13 @@ function fixture(files: Map<string, QueuedStart>) {
     now: Date.parse('2026-12-22T10:06:00.000Z'),
     release: undefined as (() => Promise<void>) | undefined,
     failure: undefined as StartFailure | undefined,
+    /** Members the money door could not answer yet: they stay in the line. */
+    stays: new Set<string>(),
+    /** Runs while a member is being released (the machine or the signal may change meanwhile). */
+    during: undefined as (() => void) | undefined,
   };
   const released: string[] = [];
+  const shown = new Map<string, string>();
   const stopped: { ferret: string; reason: string }[] = [];
   const told: { lead: string; ferret: string; text: string }[] = [];
   const line = new StartLine({
@@ -50,7 +55,10 @@ function fixture(files: Map<string, QueuedStart>) {
     remove: async ferret => {
       files.delete(ferret);
     },
-    show: () => {},
+    show: (ferret, waiting) => {
+      if (waiting === undefined) shown.delete(ferret);
+      else shown.set(ferret, waiting.condition ?? '');
+    },
     now: () => T0,
   });
   const tick = new StartQueueTick({
@@ -61,6 +69,11 @@ function fixture(files: Map<string, QueuedStart>) {
     release: async ferret => {
       released.push(ferret);
       await state.release?.();
+      state.during?.();
+      if (state.stays.has(ferret)) {
+        line.waitsForMoney(ferretId(ferret), true);
+        return 'stays';
+      }
       const left = line.leave(ferret);
       return left === undefined
         ? undefined
@@ -77,7 +90,7 @@ function fixture(files: Map<string, QueuedStart>) {
     nowMs: () => state.now,
     log: { warn: () => {} },
   });
-  return { state, tick, line, released, stopped, told };
+  return { state, tick, line, released, stopped, told, shown };
 }
 
 const FILES = () =>
@@ -521,5 +534,116 @@ describe('a start that waited while only the CPU is busy', () => {
     f.state.leads.set('lead', 'down');
     await looks(f, 24);
     expect(f.released).toEqual([]);
+  });
+});
+
+describe('a member the money door could not answer yet', () => {
+  const OLD = () =>
+    new Map<string, QueuedStart>([
+      ['a', doc('2026-12-22T09:00:00.000Z', 'lead')],
+      ['b', doc('2026-12-22T09:01:00.000Z', 'other')],
+    ]);
+
+  test('costs no CPU slot: with only the CPU busy, the next in line starts in the same look', async () => {
+    const f = fixture(OLD());
+    f.state.leads.set('other', 'alive');
+    f.state.hold = CPU_ONLY;
+    f.state.now = Date.parse('2026-12-22T10:00:00.000Z');
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    await looks(f, 24);
+    expect(f.released).toEqual(['a', 'b']);
+    expect(f.line.has(ferretId('a'))).toBe(true);
+    expect(f.line.has(ferretId('b'))).toBe(false);
+  });
+
+  test('the same unread member does not take the slot again every minute: the others still start', async () => {
+    const f = fixture(OLD());
+    f.state.leads.set('other', 'alive');
+    f.state.hold = CPU_ONLY;
+    f.state.now = Date.parse('2026-12-22T10:00:00.000Z');
+    f.state.stays.add('a');
+    await f.tick.run(signal);
+    await looks(f, 24);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
+  test('the door is asked once per lead in a look: its other helpers are skipped after one passes', async () => {
+    const files = FILES();
+    files.set('c', doc('2026-12-22T10:02:00.000Z', 'other'));
+    const f = fixture(files);
+    f.state.leads.set('other', 'alive');
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a', 'c']);
+  });
+
+  test('g5: a member the door held says so; when the look ends at the computer’s hold it no longer says "waiting for the money check"', async () => {
+    const f = fixture(FILES());
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    await f.tick.run(signal);
+    expect(f.shown.get('a')).toContain('waiting for the money check');
+    f.state.hold = undefined;
+    await f.tick.run(signal);
+    expect(f.shown.get('a')).not.toContain('money');
+  });
+
+  test('the lead’s notice names the money check when the money door held the member last, never the memory', async () => {
+    const f = fixture(FILES());
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    await f.tick.run(signal);
+    f.state.stays.delete('a');
+    await f.tick.run(signal);
+    expect(f.told).toHaveLength(1);
+    expect(f.told[0]?.text).toContain('for the money check of its task');
+    expect(f.told[0]?.text).not.toContain('memory');
+  });
+
+  test('k4: a member the door held in THIS look keeps its words when the machine then holds; the next look that never reaches the door clears them', async () => {
+    const files = new Map<string, QueuedStart>([
+      ['a', doc('2026-12-22T10:00:00.000Z', 'lead')],
+      ['b', doc('2026-12-22T10:01:00.000Z', 'other')],
+    ]);
+    const f = fixture(files);
+    f.state.leads.set('other', 'alive');
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    f.state.during = () => {
+      f.state.hold = HELD;
+    };
+    await f.tick.run(signal);
+    expect(f.shown.get('a')).toContain('waiting for the money check');
+    f.state.during = undefined;
+    await f.tick.run(signal);
+    expect(f.shown.get('a')).not.toContain('money');
+  });
+
+  test('the machine is read again after a stay, and an aborted look stops at once', async () => {
+    const files = new Map<string, QueuedStart>([
+      ['a', doc('2026-12-22T10:00:00.000Z', 'lead')],
+      ['b', doc('2026-12-22T10:01:00.000Z', 'other')],
+    ]);
+    const f = fixture(files);
+    f.state.leads.set('other', 'alive');
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    f.state.during = () => {
+      f.state.hold = HELD;
+    };
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a']);
+    const aborting = new AbortController();
+    f.state.hold = OPEN;
+    f.state.during = () => aborting.abort();
+    await f.tick.run(aborting.signal);
+    expect(f.released).toEqual(['a', 'a']);
   });
 });

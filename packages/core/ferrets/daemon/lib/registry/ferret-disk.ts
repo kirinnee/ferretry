@@ -3,6 +3,7 @@ import {
   type FerretDetails,
   FerretDetailsFile,
   FerretFiles,
+  FerretLoopRunFiles,
   type FerretId,
   type FerretRecord,
   type FerretSummary,
@@ -34,18 +35,34 @@ export type FerretDiskRead =
   | { readonly kind: 'unreadable'; readonly file: string };
 
 /** Reads one ferret's documents by id. A missing record is `absent`; a record that cannot be read is `unreadable`. */
-export async function readFerretDocuments(state: Pick<StatePort, 'read'>, id: string): Promise<FerretDiskRead> {
+export async function readFerretDocuments(
+  state: Pick<StatePort, 'read'> & Partial<Pick<StatePort, 'version'>>,
+  id: string,
+): Promise<FerretDiskRead> {
   const record = await state.read(FerretFiles, id);
   if (!record.ok) return { kind: 'unreadable', file: record.error.file };
   if (record.value === undefined) return { kind: 'absent' };
   const unreadable: string[] = [];
-  const [details, wait] = await Promise.all([state.read(FerretDetailsFile, id), state.read(FerretWaitFiles, id)]);
+  const [details, wait, loop] = await Promise.all([
+    state.read(FerretDetailsFile, id),
+    state.read(FerretWaitFiles, id),
+    state.read(FerretLoopRunFiles, id),
+  ]);
   if (!details.ok) unreadable.push(details.error.file);
   if (!wait.ok) unreadable.push(wait.error.file);
+  const loopUnreadable =
+    !loop.ok || (loop.value === undefined && (await state.version?.(FerretLoopRunFiles, id)) !== undefined);
   return {
     kind: 'read',
     documents: {
-      record: record.value,
+      record: {
+        ...record.value,
+        ...(loopUnreadable
+          ? { loopRunUnreadable: true as const }
+          : loop.ok && loop.value?.state === 'active'
+            ? { loopRun: { task: loop.value.task, generation: loop.value.generation, home: loop.value.home } }
+            : {}),
+      },
       ...(details.ok && details.value !== undefined ? { details: details.value } : {}),
       ...(wait.ok && wait.value?.waiting !== undefined ? { waiting: wait.value.waiting } : {}),
       ...(wait.ok && wait.value?.working !== undefined ? { working: wait.value.working } : {}),

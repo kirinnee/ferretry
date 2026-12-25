@@ -43,6 +43,7 @@ import {
 } from '../../lib/settings.ts';
 import type { CodexLaunchSettingsRecord, HarnessConfig, SettingsItem } from '../../../contract/index.ts';
 import {
+  CODEX_AGENTS_OFF,
   CODEX_QUESTIONS_OFF,
   codexFixedArguments,
   codexPermissionArguments,
@@ -265,6 +266,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
         // A TUI joined to a server refuses `--add-dir`: on a protocol launch the SERVER declares the root instead.
         ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
         ...CODEX_QUESTIONS_OFF,
+        ...(spec.holdAgents === true ? CODEX_AGENTS_OFF : []),
         ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
         ...(signals ? codexSignalArguments(version, settingsFlags(items)) : []),
         // LAST: the login's own KEY stays out of the files Codex writes and the commands it runs (`keyKeepOutFlags`).

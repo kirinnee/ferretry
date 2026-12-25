@@ -52,8 +52,8 @@ const MCP_EVENING_PREFIX = 'mcp.evening:';
 /** The raise-key prefix of Accounts' "link a site to a browser identity again" ask (accounts/contract/sign-in-approval-keys.ts `identityRelinkKey`). */
 const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
 
-/** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
-const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
+/** The raise-key prefixes of Loops' own cards (a watch, a stopped loop, a money stop): only these get a card, every other Loops key keeps the ordinary buttons. */
+const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:', 'loops.money:'] as const;
 
 /** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick it, or none. */
 const slotFor = (
@@ -153,7 +153,7 @@ export const askFormFor = (
   const owned = askRendererFor(ask, from);
   if (owned === undefined) return {};
   // Loops' item says what to type in its own words: when its renderer is hidden or not there, those stored words are shown (the generic
-  // controls still cannot approve the watch or lift the hold: the page treats the card as the answer).
+  // controls still cannot approve a watch, lift a hold or allow money: the page treats the card as the answer).
   const fallback =
     ask.raiser === 'loops' ? (
       <div data-ask-fallback="loops">

@@ -183,6 +183,10 @@ const composedIsTheBaseInterface: Equal<
     | 'restoreScratch'
     | 'purgeScratch'
     | 'reading'
+    | 'setLoopRun'
+    | 'refreshLoopRun'
+    | 'neverLaunched'
+    | 'unreadableRecords'
   >
 > = true;
 

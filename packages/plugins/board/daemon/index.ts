@@ -10,6 +10,8 @@ import {
   CardMoved,
   CardMoving,
   RoundRoles,
+  RoundMoney,
+  ROUND_MONEY_KEY,
   WorkDispatch,
   type TaskRef,
   TaskProgressToolInputSchema,
@@ -86,6 +88,7 @@ export default implementDaemon(manifest, {
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
+      heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
@@ -96,11 +99,18 @@ export default implementDaemon(manifest, {
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
       conversation: () => ctx.uses.conversation.current(),
+      roundMoney: {
+        read: (project, markdown) => {
+          const source = ctx.hooks.provider(RoundMoney, ROUND_MONEY_KEY);
+          return source === 'unavailable' ? undefined : source.read(project, markdown);
+        },
+      },
       // `card.moving`: takers say yes or no to a task changing lanes, asked by the service at its one write, whatever
       // moved the task; the first no wins, with its reason.
       moving: async ({ card: task, ...rest }) => await ctx.hooks.decide(CardMoving, { task: task, ...rest }),
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
       product: 'ferretry',
+      rounds: () => ctx.hooks.contributions(RoundRoles).length > 0,
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
@@ -248,6 +258,8 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
+        // A ferret that runs again gets what the owner decided meanwhile.
+        await world.leadLines.look();
         const line = dispatchLine((await planner.tick()).dispatch);
         if (line !== undefined) kernel.log.info(line);
       },

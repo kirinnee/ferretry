@@ -5,6 +5,7 @@ import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { AgendaPort } from '@ferretry/plugin-agenda/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
+import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { definePlugin } from '@ferretry/kernel/manifest';
 import {
@@ -52,6 +53,7 @@ export default definePlugin({
     placement: PlacementPort,
     runtimes: RuntimesPort,
     decisions: DecisionPort,
+    usage: UsagePort,
   },
   provides: { loops: LoopsPort },
 

@@ -28,6 +28,8 @@ export interface RosterLoadPorts {
 export interface RosterLoad {
   /** Some record or document could not be read whole: the roster is not whole. */
   readonly incomplete: boolean;
+  /** The ids whose RECORD could not be read or was missing (the roster is not whole only for them): what `unreadableRecords` answers. */
+  readonly unreadableIds: ReadonlySet<string>;
   /** The pane each held, not-stopped record named when it was found. */
   readonly panes: ReadonlyMap<FerretId, string>;
   /** How many ferret record files were read (the boot's cost; archived ferrets are not read). */
@@ -77,6 +79,7 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   const panes = new Map<FerretId, string>();
   const seen = new Set<string>();
   let incomplete = false;
+  const unreadableIds = new Set<string>();
   // Which ferrets are read is decided first, in name order (archived ones are skipped); only the READS overlap, HYDRATE_LIMIT at
   // a time (CORE-70). The answers are then applied one by one in name order, so the registry, the panes and the
   // incomplete flags come out exactly as a serial loop built them.
@@ -89,14 +92,16 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
     toRead.push(name);
   }
   const reads = await mapLimit(toRead, HYDRATE_LIMIT, async name => await readFerretDocuments(state, name));
-  for (const read of reads) {
+  for (const [at, read] of reads.entries()) {
     if (read.kind === 'unreadable') {
       log.warn('a ferret record could not be read', { file: read.file });
       incomplete = true;
+      unreadableIds.add(toRead[at]!);
       continue;
     }
     if (read.kind === 'absent') {
       incomplete = true;
+      unreadableIds.add(toRead[at]!);
       continue;
     }
     const record = read.documents.record;
@@ -114,6 +119,7 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
       if (!seen.has(id) && !registry.lineage.isPurged(id)) registry.lineage.delete(id);
   return {
     incomplete,
+    unreadableIds,
     panes,
     recordsRead: toRead.length,
     indexed: loaded.ok ? loaded.value : 0,

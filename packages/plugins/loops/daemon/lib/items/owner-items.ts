@@ -17,18 +17,26 @@
  * the next one and never throws.
  */
 import type { AskFindQuery, AskRow, AsksApiV2, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { TASK_ID_BODY } from '@ferretry/plugin-board/contract';
 import { createHash } from 'node:crypto';
 import type { LeadStanding } from '../lead-standing.ts';
+import { tellAll } from './tell-all.ts';
 import type { MovedBy } from './texts.ts';
 import {
   heldAskKey,
   HELD_ASK_PREFIX,
   loopsAskCardOf,
+  LEAD_GONE_ASK_PREFIX,
+  leadGoneAskKey,
   OLD_TRIP_ASK_PREFIX,
+  parseLeadGoneKey,
   WATCH_ASK_PREFIX,
   watchAskKey,
 } from '../../../contract/index.ts';
 import {
+  leadGoneContext,
+  leadGoneTitle,
+  leadGoneWhy,
   heldClosedMessages,
   heldItemContext,
   heldItemTitle,
@@ -55,6 +63,10 @@ export interface WatchFacts {
   readonly lead: string;
   readonly creator: string;
 }
+
+/** A task that is finished, dropped, replaced, failed or no longer on the board has nothing left to run: no lead-gone notice stands for it. */
+const ENDED_STAGES = ['done', 'dropped', 'superseded', 'built', 'proven', 'failed'];
+const taskStillOpen = (stage: string | undefined): boolean => stage !== undefined && !ENDED_STAGES.includes(stage);
 
 export interface TrippedRun {
   readonly task: string;
@@ -87,6 +99,10 @@ export interface ItemsDeps {
   readonly runs: {
     /** The tripped runs, newest first (bounded). */
     tripped(): Promise<readonly TrippedRun[]>;
+    /** The runs that ended because their lead no longer exists, newest first (bounded). */
+    leadGone?(): Promise<readonly TrippedRun[]>;
+    /** Whether THIS run (task + generation) still stands ended because its lead is gone: asked for that one run, never read off the bounded list. */
+    leadGoneOf?(task: string, generation: number): Promise<boolean>;
     leadOf(task: string): Promise<string | undefined>;
   };
   readonly board: { hold(task: string): Promise<HoldFacts | undefined> };
@@ -103,7 +119,7 @@ const PAGE = 100;
 /** How many times one digest is asked about at most (it returns only when its folder does). */
 const MAX_ASKED = 20;
 const MAX_PAGES = 20;
-const HOLD_KEY = /^loops\.trip:(F[1-9][0-9]*):g([1-9][0-9]*):(0|[1-9][0-9]*)$/u;
+const HOLD_KEY = new RegExp(`^loops\\.trip:(${TASK_ID_BODY}):g([1-9][0-9]*):(0|[1-9][0-9]*)$`, 'u');
 
 const requestIdOf = (what: string, key: string): string =>
   `loops.${what}:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
@@ -145,6 +161,7 @@ export class OwnerItems {
     await this.each('old items could not be closed', 'old', () => this.closeOld(asks));
     await this.each('the watch items could not be looked at', 'watches', () => this.watchItems(asks));
     await this.each('the stopped-loop items could not be looked at', 'held', () => this.heldItems(asks));
+    await this.each('the lead-gone items could not be looked at', 'lead-gone', () => this.leadGoneItems(asks));
   }
 
   // ── a generic answer is refused ─────────────────────────────────────────────────────────────────────────────────────────
@@ -162,7 +179,7 @@ export class OwnerItems {
         const typed = applying.answer.text;
         let sentTo: string | undefined;
         const card = loopsAskCardOf(applying.raiseKey);
-        if (typed !== undefined && card !== undefined) {
+        if (typed !== undefined && card !== undefined && card.kind !== 'money') {
           const lead =
             card.kind === 'watch'
               ? (await this.deps.watches.read(card.task))?.lead
@@ -357,6 +374,48 @@ export class OwnerItems {
     }
   }
 
+  // ── a lead that no longer exists ────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * A run the runner ended because its lead is gone told nobody (its only message goes to the lead that is gone), so the owner is told
+   * once per run: a notice that asks nothing and says what helps. It closes when the run is no longer ended that way (given to another
+   * ferret and started again).
+   */
+  private async leadGoneItems(asks: ItemsAsks): Promise<void> {
+    const gone = (await this.deps.runs.leadGone?.()) ?? [];
+    for (const run of gone)
+      await this.each('a lead-gone item could not be raised', run.task, async () => {
+        const key = leadGoneAskKey(run.task, run.generation);
+        if ((await this.known(asks, key)) !== 'none') return;
+        const board = await this.deps.board.hold(run.task);
+        // A task that is finished, dropped or gone from the board is told to nobody: an old run is no news.
+        if (!taskStillOpen(board?.stage)) return;
+        await asks.raise(
+          {
+            kind: 'notice',
+            title: leadGoneTitle(run.task, board?.title),
+            why: leadGoneWhy(),
+            context: leadGoneContext(run.task),
+            urgency: 2,
+            about: { kind: 'task', ref: run.task },
+            raisedBy: 'daemon',
+          } satisfies RaiseInput,
+          { requestId: requestIdOf('raise', key), raiseKey: key },
+        );
+      });
+    // What is open is closed by asking about THAT run, never by its absence from the bounded list above.
+    for (const row of await this.openRows(asks, LEAD_GONE_ASK_PREFIX))
+      await this.each('a lead-gone item could not be settled', row.id, async () => {
+        const full = await asks.show(row.id);
+        const of = full?.raiseKey === undefined ? undefined : parseLeadGoneKey(full.raiseKey);
+        if (of === undefined) return;
+        const standing = (await this.deps.runs.leadGoneOf?.(of.task, of.generation)) ?? true;
+        const open = taskStillOpen((await this.deps.board.hold(of.task))?.stage);
+        if (standing && open) return;
+        await this.close(asks, row, { reason: 'withdrawn' }, 'closed-lead-gone');
+      });
+  }
+
   // ── shared ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** What stands under `key`: nothing, an open item, one the owner dismissed, or one Loops closed because it stopped being true. */
@@ -399,22 +458,7 @@ export class OwnerItems {
     await asks.close(row.id, input, { requestId: requestIdOf(what, `${row.id}:${input.reason}`) });
   }
 
-  /**
-   * Tells each ferret once under `sendId:<ferret>`. A ferret that is GONE (not found, with every record loaded) is skipped (nobody to
-   * tell); one that exists and could not be told, or whose records are not loaded yet, holds the item open for the next pass. `true`
-   * once everybody who can be told was.
-   */
   private async tellAll(ferrets: readonly (string | undefined)[], sendId: string, message: string): Promise<boolean> {
-    let all = true;
-    for (const ferret of new Set(ferrets.filter((each): each is string => each !== undefined))) {
-      const standing = await this.deps.leadStanding(ferret);
-      if (standing === 'gone') continue;
-      if (standing === 'unknown') {
-        all = false;
-        continue;
-      }
-      if (!(await this.deps.tell(ferret, `${sendId}:${ferret}`, message))) all = false;
-    }
-    return all;
+    return await tellAll(this.deps, ferrets, sendId, message);
   }
 }
