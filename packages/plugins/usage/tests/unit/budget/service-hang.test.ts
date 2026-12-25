@@ -51,11 +51,15 @@ class Clock {
 
 /** A port that can be made never to answer, and answers what it held when it is let go. */
 class Gate {
+  constructor(private readonly clock: Clock) {}
+  /** Every call answers, but only after this long on the rows' clock. */
+  delayMs = 0;
   hang = false;
   /** Only the NEXT call never answers; the ones after it do. */
   hangFirst = false;
   #held: (() => void)[] = [];
   async pass(): Promise<void> {
+    if (this.delayMs > 0) await this.clock.sleep(this.delayMs);
     if (this.hangFirst) {
       this.hangFirst = false;
       await new Promise<void>(resolve => this.#held.push(resolve));
@@ -137,7 +141,7 @@ const rig = (options: { officeSpend?: number; restored?: Readonly<Record<string,
   const clock = new Clock();
   const gates = new Map<string, Gate>();
   const gate = (name: string): Gate => {
-    const known = gates.get(name) ?? new Gate();
+    const known = gates.get(name) ?? new Gate(clock);
     gates.set(name, known);
     return known;
   };
@@ -669,4 +673,19 @@ describe('stops that never end do not take the other stops with them', () => {
     should(office[0]?.stopped).have.length(24);
     should(office[0]?.failed).have.length(0);
   });
+});
+
+describe('a read that always takes a little too long does not switch the limit off', () => {
+  for (const port of ['config', 'ferrets', 'read', 'liveSessions'] as const) {
+    it(`should stop the ferrets of a login while ${port} always answers after 6 s, and say it`, async () => {
+      const r = rig();
+      r.gate(port).delayMs = 6_000;
+      for (let at = 0; at < 6 && !r.stopped.includes('s1'); at += 1) await minute(r);
+      should(r.stopped).containEql('s1');
+      should(r.stopped).containEql('s2');
+      for (let at = 0; at < 3; at += 1) await minute(r);
+      // The wait of the other waits (the list of one login) is given more time instead: nothing old is used for it.
+      if (port !== 'liveSessions') should(r.logs.some(line => line.includes('times in a row'))).be.true();
+    });
+  }
 });
