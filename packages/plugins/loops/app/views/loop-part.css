@@ -1,4 +1,5 @@
 .fy-loop-part {
+  container-type: inline-size;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -102,4 +103,42 @@
 .fy-loop-part__track i[data-waiting] {
   background: var(--fg-soft);
   opacity: 0.55;
+}
+
+/* a phone (or a narrow side column) cannot hold six columns: each ferret becomes a small card, the role on top, the facts below it with their names */
+@container (max-width: 600px) {
+  .fy-loop-part__table thead {
+    display: none;
+  }
+  .fy-loop-part__table,
+  .fy-loop-part__table tbody {
+    display: block;
+  }
+  .fy-loop-part__table tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px var(--gap-md);
+    padding: var(--gap-sm) 0;
+    border-bottom: 1px solid var(--divider-color);
+  }
+  .fy-loop-part__table td {
+    display: flex;
+    height: auto;
+    justify-content: space-between;
+    gap: var(--gap-sm);
+    padding: 0;
+    border-bottom: 0;
+    white-space: normal;
+  }
+  .fy-loop-part__table td:first-child {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    gap: var(--gap-sm);
+    font-weight: var(--weight-medium);
+  }
+  .fy-loop-part__table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
 }
