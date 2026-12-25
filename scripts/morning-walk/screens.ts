@@ -10798,6 +10798,97 @@ async function s98u(rig: Rig, w: World): Promise<void> {
   );
 }
 
+async function s98v(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S98V',
+    'LOOKED AT: the Agenda page opened ONCE and never reloaded: the distinct texts every 250 ms for 40 s after a real question was asked',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const p = w.desk;
+      const ph = w.phone;
+      if ((process.env.MW_REAL_CLAUDE ?? '') === '') {
+        api.broken('needs MW_REAL_CLAUDE (the real program)');
+        return;
+      }
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+      let etag = '';
+      try {
+        etag = (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+      } catch {
+        etag = '';
+      }
+      await rig.api(m, 'PUT', '/v1/config/file', {
+        path: 'harness-claude-code.yaml',
+        text: 'permissionMode: auto\n',
+        etag,
+      });
+      await rig.api(m, 'POST', '/v1/config/confirm', {});
+      mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+      writeFileSync(
+        join(PROJECT, '.claude', 'settings.json'),
+        JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }),
+      );
+      await go(p, m, 'settings/warden/warden', 4500);
+      for (const want of [false, true]) {
+        const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+        if ((await sw.isChecked().catch(() => undefined)) !== want)
+          await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(600);
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3500);
+      }
+      const id = await newFerret(rig, m, 'Stand Sky', 'Wait for my next message.');
+      await sleep(6000);
+      const t0 = Date.now();
+      await rig.sayAs(m, id, 'PERMIT: echo S98 >> permit-s98.txt ## Write one line to the demo file', 'owner');
+      const secs = (t: number): string => String(Math.round((Date.now() - t) / 100) / 10);
+      // the Agenda pages are opened ONCE right after the question and then never navigated or reloaded: only the text is read, every 250 ms, for 40 s
+      await go(ph, m, 'agenda', 0);
+      await go(p, m, 'agenda', 0);
+      const seq: Record<string, { t: number; text: string }[]> = { w390: [], w1280: [] };
+      const loading: Record<string, number> = { w390: 0, w1280: 0 };
+      const showed: Record<string, boolean> = { w390: false, w1280: false };
+      const prev: Record<string, string> = { w390: '', w1280: '' };
+      const t1 = Date.now();
+      while (Date.now() - t1 < 40000) {
+        for (const [k, page] of [
+          ['w390', ph],
+          ['w1280', p],
+        ] as const) {
+          let text = '';
+          try {
+            text = flat(await page.page.evaluate(() => document.body.innerText)).slice(0, 220);
+          } catch {
+            text = '(unreadable)';
+          }
+          if (text !== prev[k]) {
+            seq[k]!.push({ t: Math.round((Date.now() - t0) / 100) / 10, text });
+            if (/loading/iu.test(text)) {
+              if (showed[k]) loading[k] = (loading[k] ?? 0) + 1;
+            } else showed[k] = true;
+            prev[k] = text;
+          }
+        }
+        await sleep(250);
+      }
+      for (const k of ['w390', 'w1280']) {
+        const list = seq[k] ?? [];
+        row(`V-changes-${k}`, `n: ${String(list.length)}`);
+        row(`V-seq-${k}`, list.map(e => `t+${String(e.t)}s: ${e.text.slice(0, 120)}`).join(' || '));
+        row(`V-back-to-loading-${k}`, `n: ${String(loading[k] ?? 0)}`);
+      }
+      api.picture(await rig.shot(ph, 'S98V-end-w390'));
+      api.picture(await rig.shot(p, 'S98V-end-w1280'));
+    },
+  );
+}
+
 // ── S99 THE PICTURE VIEWER LOADS ONLY WHEN A PICTURE IS ON SCREEN (PR 4771, geoffery; ROW-4771.md) ───────────────────────────────────
 async function s99(rig: Rig, w: World): Promise<void> {
   await rig.step(
@@ -12867,6 +12958,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S98')) await s98(rig, w);
     if (only?.includes('S98T')) await s98t(rig, w);
     if (only?.includes('S98U')) await s98u(rig, w);
+    if (only?.includes('S98V')) await s98v(rig, w);
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
@@ -12942,6 +13034,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S98')) await s98(rig, w);
     if (only?.includes('S98T')) await s98t(rig, w);
     if (only?.includes('S98U')) await s98u(rig, w);
+    if (only?.includes('S98V')) await s98v(rig, w);
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
