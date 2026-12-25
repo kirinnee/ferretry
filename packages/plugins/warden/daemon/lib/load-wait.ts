@@ -18,6 +18,8 @@ export interface LoadWait {
   /** When the wait began, in epoch milliseconds; absent when this daemon came into it and cannot know. */
   readonly since?: number;
   readonly reason: LoadWaitReason;
+  /** Only the processor is busy (`machineHold().cpuOnly`): crashed ferrets still restart, one at a time. */
+  readonly cpuOnly?: true;
 }
 
 export class LoadWaitTracker {
@@ -37,6 +39,7 @@ export class LoadWaitTracker {
       this.current = {
         ...(this.since === undefined ? {} : { since: this.since }),
         reason: strain?.load === undefined ? 'stall' : 'load',
+        ...(hold.cpuOnly === true ? { cpuOnly: true as const } : {}),
       };
       return;
     }

@@ -255,7 +255,7 @@ type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
 export type WardenJevCheck = z.infer<typeof WardenJevCheckSchema>;
 export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
-export type WardenLoadWait = z.infer<typeof WardenLoadWaitSchema>;
+type WardenLoadWait = z.infer<typeof WardenLoadWaitSchema>;
 /** One of the Warden's own open machine notices (disk or memory pressure ...). */
 export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 

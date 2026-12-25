@@ -751,13 +751,17 @@ export const WardenSelfWatchSchema = z.strictObject({
 export type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
 
 /**
- * The busy computer is holding the Warden's optional work (closer looks, login renewals, automatic restarts), since when and why: `load`
- * is the load average, `stall` a pressure stall. Absent: it is not held (or an older daemon). It goes by itself; no item, no push.
+ * The busy computer is holding the Warden's optional work: the closer looks at stuck ferrets always, and automatic restarts too unless
+ * only the processor is busy (`cpuOnly`: then crashed ferrets still restart, one at a time). Since when and why: `load` is the load
+ * average, `stall` a pressure stall. Prompts and moves go on either way. Absent: it is not held (or an older daemon). It goes by itself;
+ * no item, no push.
  */
 export const WardenLoadWaitSchema = z.strictObject({
   /** Absent when the daemon came into a busy computer and cannot know when it began: no hour is said rather than a wrong one. */
   since: InstantSchema.optional(),
   reason: z.enum(['load', 'stall']),
+  /** Only the processor is busy (memory and disk are not): the Warden still restarts crashed ferrets, one at a time. Absent otherwise. */
+  cpuOnly: z.literal(true).optional(),
 });
 export type WardenLoadWait = z.infer<typeof WardenLoadWaitSchema>;
 

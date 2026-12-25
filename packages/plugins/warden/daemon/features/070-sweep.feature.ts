@@ -219,6 +219,7 @@ function register({
           : {
               loadWait: {
                 reason: busy.reason,
+                ...(busy.cpuOnly === true ? { cpuOnly: true as const } : {}),
                 ...(busy.since === undefined ? {} : { since: instantFromEpochMs(busy.since) }),
               },
             }),

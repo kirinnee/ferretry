@@ -36,6 +36,14 @@ describe('LoadWaitTracker', () => {
     tracker.sync(busy, { load: 3 }, later);
     expect(tracker.read()?.since).toBe(later);
   });
+  it('says when ONLY the processor is busy (the hold carries cpuOnly), and not otherwise', () => {
+    const tracker = new LoadWaitTracker();
+    tracker.sync(calm, {}, 0);
+    tracker.sync({ ...busy, cpuOnly: true }, { load: 3 }, SECOND);
+    expect(tracker.read()).toEqual({ since: SECOND, reason: 'load', cpuOnly: true });
+    tracker.sync(busy, { load: 3 }, 2 * SECOND);
+    expect(tracker.read()?.cpuOnly).toBeUndefined();
+  });
   it('a stall, not the load average, is named a stall', () => {
     const tracker = new LoadWaitTracker();
     tracker.sync(calm, {}, 0);

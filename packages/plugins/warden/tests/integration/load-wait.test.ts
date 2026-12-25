@@ -80,6 +80,19 @@ describe('the busy-computer wait on the status', () => {
     w.stop();
   });
 
+  it('says only the processor when the hold carries cpuOnly, and drops it when memory or disk strain too', async () => {
+    const w = world();
+    await w.pass(60);
+    w.guard.hold = { ...busy, cpuOnly: true };
+    w.guard.strain = { load: 3.1 };
+    await w.pass(60);
+    should((await w.wait())?.cpuOnly).equal(true);
+    w.guard.hold = busy;
+    await w.pass(60);
+    should((await w.wait())?.cpuOnly).equal(undefined);
+    w.stop();
+  });
+
   it('names a pressure stall as the reason when the load average is not over its line', async () => {
     const w = world();
     await w.pass(60);

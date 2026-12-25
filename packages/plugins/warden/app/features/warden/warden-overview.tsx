@@ -144,7 +144,7 @@ export function WardenOverview({
           </p>
         )}
         <InboxLine connection={connection} attention={agenda} status={status} onNavigate={onNavigate} />
-        <LoadWaitLine wait={statusView?.loadWait} />
+        <LoadWaitLine status={statusView} />
         <OpenNotices notices={statusView?.notices} />
       </header>
 

@@ -3,11 +3,15 @@
  * daemon's status: no agenda item, no push, and it goes by itself when the computer calms down.
  */
 
-import type { WardenLoadWait } from '../../wire.ts';
+import type { WardenStatusView } from '../../wire.ts';
 import { wardenLoadWaitWords } from './warden-load-wait-model.ts';
 
-export function LoadWaitLine({ wait }: { readonly wait: WardenLoadWait | undefined }) {
-  const words = wardenLoadWaitWords(wait);
+export function LoadWaitLine({
+  status,
+}: {
+  readonly status: Pick<WardenStatusView, 'loadWait' | 'config'> | undefined;
+}) {
+  const words = status === undefined ? undefined : wardenLoadWaitWords(status);
   if (words === undefined) return null;
   return (
     <p role="status" className="m-0 text-meta leading-base text-muted" data-warden-load-wait="">
