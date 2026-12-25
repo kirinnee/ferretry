@@ -49,6 +49,7 @@ import {
   CardMoved,
   CardMoving,
   RoundRoles,
+  LoopNowSources,
   WorkDispatch,
   cap,
   formerPath,
@@ -59,9 +60,9 @@ import {
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
 } from './contract/index.ts';
+import { REVIEWS } from './contract/reviews-file.ts';
 
-// state/board/ (§9.2). A task is one file; a collection path holds one `*`.
-// The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
+// state/board/ (§9.2). A task is one file; a collection path holds one `*`. The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
 const CARDS = BoardDbFile;
 /** One file per project: whether it uses the board. Damaged = the board fails closed. */
 const BOARDS = defineState({
@@ -134,8 +135,7 @@ export default definePlugin({
   ],
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
-  // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning.
-  // Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
+  // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning. Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
   uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
   provides: { board: BoardPort },
 
@@ -1060,7 +1060,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, ANSWERS, REVIEWS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -1091,7 +1091,12 @@ export default definePlugin({
     ],
     // The live ferrets of a task's rounds, for the planner's capacity, and the takers of the scheduler's orders for work no single
     // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
-    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }, { hook: WorkDispatch }],
+    offers: [
+      { hook: CardMoving, timeoutMs: 200 },
+      { hook: RoundRoles },
+      { hook: WorkDispatch },
+      { hook: LoopNowSources },
+    ],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
@@ -1103,10 +1108,10 @@ export default definePlugin({
   doctor: ['board-store'],
   // The cards' database runs on this thread: `fyd --check` starts and stops it.
   workers: ['board-db'],
-  // `shareTrees`: the planning skill's folder is shared with every launch (`roots.share`).
+  // `shareTrees`: the planning skill's folder is shared with every launch. `work`: only the time of an uncommitted file is read (change-read.ts).
   // `checkDirectory`: the owner's home folder is resolved through its links (`resolvedHome`) so Board judges the home project as Projects does.
   permissions: {
-    roots: [],
+    roots: ['work'],
     shareTrees: true,
     network: ['api.github.com'],
     spawn: ['gh', 'git', 'ssh'],
