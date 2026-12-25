@@ -102,6 +102,16 @@ export class RunStore {
     return this.readable(rows);
   }
 
+  /** Who leads a run that is still active, an unread one included: nobody of them is stopped as the leftover of an ended run. */
+  async activeLeads(): Promise<readonly Pick<RoundRunRow, 'lead'>[]> {
+    return unwrap(
+      await this.db.page<Pick<RoundRunRow, 'lead'>>(
+        "SELECT lead FROM round_runs WHERE state = 'active' ORDER BY started_at LIMIT ?",
+        [MAX_ACTIVE],
+      ),
+    );
+  }
+
   /** The runs that ended at `since` or later, whatever ended them, the newest end first (bounded): what the Board's cards still say of them. */
   async endedSince(since: number): Promise<readonly RoundRunRow[]> {
     const rows = unwrap(

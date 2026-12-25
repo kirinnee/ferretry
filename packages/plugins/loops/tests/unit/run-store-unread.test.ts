@@ -41,6 +41,8 @@ describe('a run a newer program wrote', () => {
     await insert('F41', 'active', null, NEWER);
     await runs.active();
     await expect(runs.get('F41')).rejects.toThrow();
+    // Its lead still leads: the look at ended runs must not take it for a leftover.
+    expect(await runs.activeLeads()).toEqual([{ lead: 'fy-lead' }]);
     // A start does not take its place either: the row is still active.
     const start = { task: 'F41', project: 'unfiled', lead: 'fy-lead', config: CONFIG, at: 5 };
     expect(await runs.start('ferret:fy-lead', 'again', start)).toBe(false);

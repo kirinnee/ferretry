@@ -127,7 +127,7 @@ export function buildRounds(input: {
     limits,
     family: new RunFamily({
       ended: new EndedRuns(input.db),
-      active: async () => await runs.active(),
+      active: async () => await runs.activeLeads(),
       family: familyAdapter(input.ferrets),
       nowMs: () => kernel.clock.nowMs(),
       after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
