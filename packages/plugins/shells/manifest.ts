@@ -12,6 +12,7 @@ import {
 } from './contract/index.ts';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { LaunchParts } from '@ferretry/core-ferrets/contract';
+import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 
 /**
  * Shells (§2.3, §4.9): each ferret gets its own nix shell. NEW in 5.0, so there is no route table of today's to copy;
@@ -30,6 +31,8 @@ export default definePlugin({
   words: SHELLS_WORDS,
 
   provides: { shells: ShellsPort },
+  // Which shell a runtime's file names is Runtimes' own answer; without it a shell is the one a runtime of its name enters.
+  uses: { runtimes: RuntimesPort },
 
   actions: {
     routes: [

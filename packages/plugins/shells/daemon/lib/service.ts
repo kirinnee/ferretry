@@ -79,7 +79,7 @@ export interface ShellsDeps {
    * The `shell` a runtime's file names, when it names one (Runtimes' own field; Shells only reads it). Unbound or `undefined`: the
    * runtime names none, and the shell called by the runtime's own name (if there is one) is the one it enters.
    */
-  readonly runtimeShell?: (runtime: string) => string | undefined;
+  readonly runtimeShell?: (runtime: string) => Promise<string | undefined>;
   readonly state: StatePort;
   readonly nix: NixTool;
   readonly clock: Pick<Clock, 'now'>;
@@ -495,9 +495,28 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
     },
     async launchParts(runtime) {
       const known = new Set(items().keys());
-      const named = runtime === undefined ? undefined : deps.runtimeShell?.(runtime);
+      // Runtimes' answer may fail (it is off, slow or broken): that must never refuse a start, so it is asked here and nowhere else.
+      let named: string | undefined;
+      let unasked = false;
+      try {
+        named = runtime === undefined ? undefined : await deps.runtimeShell?.(runtime);
+      } catch (error) {
+        unasked = true;
+        log.warn('shells: which shell a runtime names could not be read', { runtime, error: String(error) });
+      }
       const name = named ?? shellNamedBy(runtime, known);
-      if (name === undefined) return [];
+      if (name === undefined) {
+        // A shell may have been meant: one sentence, never a silent start without it. With no shell on the machine none was.
+        return unasked && known.size > 0
+          ? [
+              {
+                kind: 'instruction',
+                id: 'shell-lookup',
+                text: 'Which shell this runtime enters could not be looked up just now, so you are using the tools already on this machine.',
+              },
+            ]
+          : [];
+      }
       const without = (why: string): readonly LaunchPart[] => [
         {
           kind: 'instruction',
