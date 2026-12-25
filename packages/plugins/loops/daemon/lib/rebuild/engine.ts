@@ -389,7 +389,7 @@ export class RebuildEngine {
   // ── reviewing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async reviewing(step: Step): Promise<Went> {
-    const { run, round, book } = step;
+    const { round, book } = step;
     const stood = await this.standing(step);
     if (!stood.ok) return await this.waitsFor(step, 'reviewer', `the work folder: ${stood.error}`);
     const sha = round.headSha;
