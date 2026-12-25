@@ -39,11 +39,12 @@ async function held(
   return { r, state, minutes, lead };
 }
 
-test('told once with the machine’s own sentence, tried on every look, and it goes on when the computer is calm', async () => {
+test('told once in plain words, tried on every look, and it goes on when the computer is calm', async () => {
   const { r, state, minutes, lead } = await held();
   expect(state.asked).toBe(1);
   expect(lead()).toHaveLength(1);
-  expect(lead()[0]).toContain(BUSY);
+  expect(lead()[0]).toContain('too busy to start');
+  expect(lead()[0]).toContain('you need not do anything');
   expect(lead()[0]).toMatch(ROUND_WAITS['start-refused'].words);
   await minutes(40);
   expect(state.asked).toBe(81);
@@ -59,13 +60,24 @@ test('told once with the machine’s own sentence, tried on every look, and it g
   expect(lead()).toHaveLength(1);
 });
 
-test('it is no certain refusal: missed after 45 observed minutes, not before, and the note says why', async () => {
+test('a busy computer is never a missed round: 46 minutes of it = one stuck run (the run says why, the owner gets one item), nothing missed', async () => {
   const { r, minutes } = await held();
-  await minutes(44);
+  await minutes(46);
   expect((await r.round(1))?.missed).toBeFalsy();
-  await minutes(3);
-  expect((await r.round(1))?.missed).toBe(true);
-  expect(r.fakes.notes.join('\n')).toContain('for 45 minutes');
+  expect((await r.run())?.reason ?? '').toMatch(/^Waiting since .*too busy to start another ferret/u);
+  const stuck = r.runner.stuckRuns().stuck;
+  expect(stuck).toHaveLength(1);
+  expect(stuck[0]).toMatchObject({ task: 'F12', kind: 'busy', cause: 'load' });
+});
+
+test('a full disk through the real adapter is named, and it is not a missed round either', async () => {
+  const { r, minutes } = await held({
+    code: 'runner_unavailable',
+    reason: 'The disk is nearly full; try again in a few minutes.',
+  });
+  await minutes(46);
+  expect((await r.round(1))?.missed).toBeFalsy();
+  expect((await r.run())?.reason ?? '').toContain('Free some space');
 });
 
 test('another refusal before it does not keep it silent: the lead hears the machine’s sentence too', async () => {
@@ -73,7 +85,7 @@ test('another refusal before it does not keep it silent: the lead hears the mach
   expect(lead()).toHaveLength(1);
   state.error = { code: 'runner_unavailable', reason: BUSY };
   await minutes(2);
-  expect(lead().filter(message => message.includes(BUSY))).toHaveLength(1);
+  expect(lead().filter(message => message.includes('too busy to start'))).toHaveLength(1);
 });
 
 test('three minutes overloaded and then ONE look at a harness that is being updated: not missed; it is missed after its own time', async () => {

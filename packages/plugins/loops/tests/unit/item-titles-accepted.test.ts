@@ -123,8 +123,8 @@ test('the items raised without a stop: could not save, the lead is gone, a stopp
   const asks = new StubAsksV2Store().view('loops');
   const raised = [
     { title: BLIND_TITLE, why: BLIND_STOP_SENTENCE, context: 'Every ferret that works for a loop was stopped.' },
-    { title: leadGoneTitle('F12', LONG), why: leadGoneWhy(), context: leadGoneContext('F12') },
-    { title: leadGoneTitle('F12', undefined), why: leadGoneWhy(), context: leadGoneContext('F12') },
+    { title: leadGoneTitle(LONG), why: leadGoneWhy(), context: leadGoneContext() },
+    { title: leadGoneTitle(undefined), why: leadGoneWhy(), context: leadGoneContext() },
     {
       title: heldItemTitle({ task: 'F12345', round: 0, words: '', taskTitle: LONG }),
       why: 'Nothing goes on until you choose.',

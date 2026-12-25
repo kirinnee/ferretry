@@ -136,7 +136,7 @@ export const ROUND_WAITS = {
   'start-refused': {
     where: 'runner',
     told: 'lead',
-    words: /could not start/iu,
+    words: /could not start|to start the/iu,
     wakes: 'the same request id is accepted',
     withinLooks: 1,
     end: { afterMs: 45 * MIN, becomes: 'missed' },

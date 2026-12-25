@@ -48,6 +48,8 @@ export class Fakes {
     | string
     | { readonly over: true; readonly sentence: string }
     | { readonly certain: true; readonly sentence: string }
+    /** The shape the real adapter gives for a refusal that has a code (the machine's own "overloaded" one among them). */
+    | { readonly code: string; readonly sentence: string }
     | {
         readonly kind: 'unknown' | 'later' | 'needs-yes';
         readonly scope?: 'run' | 'task-day' | 'project-day' | 'machine-day';

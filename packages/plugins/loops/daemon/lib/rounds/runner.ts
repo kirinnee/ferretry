@@ -725,32 +725,33 @@ export class RoundRunner {
       });
       // A computer that has no room now is not a failed launch: it never counts toward a missed round (it is a wait named by its cause,
       // and after 45 minutes the owner gets an item).
-      const busy = typeof started.error === 'string' ? busyCauseOf(refusal) : undefined;
+      // The computer's own refusal comes as a plain string (a fake) or as { code, sentence } (the real adapter): read the sentence in both forms.
+      const busy = busyCauseOf(refusal);
       // A busy line on the run is true only while the refusals say so.
       if (busy === undefined) await this.#failing.notBusy(run);
       else await this.#failing.busy(run, busy);
-      // A refusal that waiting never clears (no such harness, a model that cannot be served, the folder, the state home) is counted: three
-      // looks and the round is missed, for EVERY role. Any other refusal (a login or runner away for two minutes, a pack limit, a timed-out
+      // A refusal that waiting never clears (no such harness, a model that cannot be served, the folder, the state home) is missed after two
+      // minutes of it, for EVERY role. Any other refusal (a login or runner away for two minutes, a pack limit, a timed-out
       // money check) is told once and tried on every look; a round that has been refused for 45 minutes is missed.
       const certain = typeof started.error !== 'string' && 'certain' in started.error && started.error.certain === true;
       if (busy === undefined) {
-          // Observed time, never a count of looks: a look is at most 30 s. A harness that is being updated is "not installed" for a moment, so a
-          // certain refusal is missed only after two minutes of it, not after three looks (45 s).
-          const now = this.deps.nowMs();
-          const clock = certain ? this.#certainSince : this.#refusedSince;
-          const seen = clock.get(intent.requestId);
-          const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(30_000, Math.max(0, now - seen.at)));
-          clock.set(intent.requestId, { ms, at: now });
-          const limit = certain ? CERTAIN_REFUSAL_MS : ROUND_TIMES.reviewMs;
-          if (ms >= limit)
-            return await this.missed(
-              step,
-              certain
-                ? `the ${intent.role} could not be started: ${refusal}`
-                : `the ${intent.role} could not be started for 45 minutes: ${refusal}`,
-              intent.role === 'design-reviewer',
-            );
-        }
+        // Observed time, never a count of looks: a look is at most 30 s. A harness that is being updated is "not installed" for a moment, so a
+        // certain refusal is missed only after two minutes of it, not after three looks (45 s).
+        const now = this.deps.nowMs();
+        const clock = certain ? this.#certainSince : this.#refusedSince;
+        const seen = clock.get(intent.requestId);
+        const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(30_000, Math.max(0, now - seen.at)));
+        clock.set(intent.requestId, { ms, at: now });
+        const limit = certain ? CERTAIN_REFUSAL_MS : ROUND_TIMES.reviewMs;
+        if (ms >= limit)
+          return await this.missed(
+            step,
+            certain
+              ? `the ${intent.role} could not be started: ${refusal}`
+              : `the ${intent.role} could not be started for 45 minutes: ${refusal}`,
+            intent.role === 'design-reviewer',
+          );
+      }
       // A start that ran never and burnt its request id answers the same for ever: three looks of it and the round is missed, never a wait.
       const burnt = typeof started.error !== 'string' && 'over' in started.error && started.error.over === true;
       if (burnt) {

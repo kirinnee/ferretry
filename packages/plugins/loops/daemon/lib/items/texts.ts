@@ -168,15 +168,15 @@ export const refusedAnswerWords = (typed: string | undefined, sentTo: string | u
   `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons, or with the commands it names; nothing was approved or changed.`;
 
 /** The item of a run that ended because its lead no longer exists: what happened, in the one sentence the owner reads first. */
-export const leadGoneTitle = (task: string, taskTitle: string | undefined): string => {
+export const leadGoneTitle = (taskTitle: string | undefined): string => {
   // A title is at most 50 characters (NOTICE_TITLE_LENGTH): who and what; the whole sentence is the first line under it.
   const tail = ': rounds ended, its lead is gone';
-  return `${clipAtWord(taskTitle ?? task, NOTICE_TITLE_LENGTH - tail.length)}${tail}`;
+  return `${clipAtWord(taskTitle ?? 'A task', NOTICE_TITLE_LENGTH - tail.length)}${tail}`;
 };
 export const leadGoneWhy = (): string =>
   'The rounds ended, because the ferret that led this task is gone. Nobody could be told: the only message would have gone to it.';
-export const leadGoneContext = (task: string): string =>
+export const leadGoneContext = (): string =>
   [
-    `Task: ${task}. The ferret that led it no longer exists, so its rounds ended and nothing runs on it now.`,
+    `The ferret that led it no longer exists, so its rounds ended and nothing runs on it now.`,
     'The work is kept. Give the task to another ferret; it can start the rounds again.',
   ].join('\n');

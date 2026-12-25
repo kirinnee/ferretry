@@ -393,9 +393,9 @@ export class OwnerItems {
         await asks.raise(
           {
             kind: 'notice',
-            title: leadGoneTitle(run.task, board?.title),
+            title: leadGoneTitle(board?.title),
             why: leadGoneWhy(),
-            context: leadGoneContext(run.task),
+            context: leadGoneContext(),
             urgency: 2,
             about: { kind: 'task', ref: run.task },
             raisedBy: 'daemon',

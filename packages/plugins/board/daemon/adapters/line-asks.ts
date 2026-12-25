@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema, AskStateSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
-import { type AskRef, formatTaskRef, type HeldLine, type Task } from '../../contract/index.ts';
+import { type AskRef, type HeldLine, type Task } from '../../contract/index.ts';
 import type { LeadStop } from '../lib/work/lead-stop.ts';
 import { allRows, boardKeyOf } from './asks.ts';
 
@@ -44,7 +44,7 @@ export class LineAsks {
               : `${ferret ?? `The ferret of ${clipAtWord(task.title, 24)}`} has stopped.`,
           topic: AskIdSchema.parse(topic.id),
           premise: `${did} ${name}, but ${ferret ?? 'its ferret'} ${stop.code === 'gone' ? 'is gone' : 'does not run'}.`,
-          context: `Task: ${formatTaskRef(task)}\nWhy: ${stop.why}.`,
+          context: `Why: ${stop.why}.`,
           whereWeAre: `${name} waits: ${stop.why}.`,
           rounds: [
             {

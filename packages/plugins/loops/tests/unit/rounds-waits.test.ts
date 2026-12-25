@@ -70,6 +70,17 @@ describe('a computer with no room: a wait, never a missed round', () => {
     expect((await r.run())?.reason ?? null).toBeNull();
   });
 
+  test('the real shape of the refusal ({ code, sentence }) is a busy computer too', async () => {
+    const r = await rig();
+    r.fakes.startRefusal = {
+      code: 'runner_unavailable',
+      sentence: 'The machine is overloaded; try again in a few minutes.',
+    };
+    await r.ticks(4);
+    expect((await r.round(1))?.missed).toBeFalsy();
+    expect(toLead(r).filter(message => message.includes('too busy to start'))).toHaveLength(1);
+  });
+
   test('a full disk says so, and a refusal of another kind takes the busy line away', async () => {
     const r = await rig();
     r.fakes.startRefusal = 'The disk is nearly full; try again in a few minutes.';
