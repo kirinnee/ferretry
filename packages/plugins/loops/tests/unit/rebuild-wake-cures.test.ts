@@ -182,3 +182,21 @@ describe('an old builder that still lives when it is to be woken', () => {
     expect((await r.told()).some(line => line.includes('trouble with the start of the builder'))).toBe(true);
   });
 });
+
+describe('a halt of all loops', () => {
+  it('should wake nobody', async () => {
+    const r = await readyToWake();
+    let wakes = 0;
+    const plain = r.fakes.loopFerrets.wake;
+    r.fakes.loopFerrets.wake = async (ferret, words) => {
+      wakes += 1;
+      return await plain(ferret, words);
+    };
+    r.fakes.gateRefusal = 'all loops are halted';
+
+    await r.tick();
+
+    expect(wakes).toBe(0);
+    expect(r.fakes.live('builder')).toHaveLength(0);
+  });
+});

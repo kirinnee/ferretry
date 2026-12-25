@@ -555,6 +555,9 @@ export class RebuildEngine {
       if (held === 'held') return await this.keeper.launch(place, row);
       const words = await this.deps.ledger.promptOf(row);
       if (words === undefined || !(await this.holds(step))) return { kind: 'moved' } as const;
+      // A halt of all loops stops a wake as it stops a start.
+      const shut = await place.shut();
+      if (shut !== undefined) return { kind: 'waits', why: shut } as const;
       // One that still runs is stopped first: Ferrets would say the wake went out and type nothing.
       if (
         (await this.deps.ferrets.look(before)).standing === 'live' &&
