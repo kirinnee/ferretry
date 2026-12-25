@@ -270,6 +270,22 @@ describe('the one result item', () => {
     await service.tidy();
     should(world.raised).eql([]);
   });
+  it('should tell the owner thirty minutes after the finish for a ferret that never has a quiet half minute', async () => {
+    const { world, service } = rig();
+    service.moved(ID);
+    // Turns of two minutes, one right after the other: never thirty quiet seconds, never idle for long.
+    for (let minute = 0; minute < 28; minute += 2) {
+      await service.turnEnded('nova');
+      world.working = true;
+      world.now += 2 * 60_000;
+      await service.tidy();
+    }
+    should(world.raised).eql([]);
+    await service.turnEnded('nova');
+    world.now += 2 * 60_000 + 1_000;
+    await service.tidy();
+    should(world.raised).have.length(1);
+  });
   it('should start the quiet again when a new turn ends', async () => {
     const { world, service } = rig();
     service.moved(ID);
