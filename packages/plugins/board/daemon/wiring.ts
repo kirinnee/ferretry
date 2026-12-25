@@ -83,6 +83,7 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
 import { sitrepLines } from './lib/board/sitrep-lines.ts';
+import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
@@ -254,6 +255,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const switches = new BoardSwitchService(new BoardSwitchFiles(files), clock, archived);
 
   const projectBoards = new ProjectBoardService(registry, ferretProjects);
+  // Which tasks have a round run now, as Loops last said: a task at work with one stands under Doing (`round-runs.ts`).
+  const rounds = new RoundRuns(() => needs.roundRoles().length > 0);
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,
@@ -261,6 +264,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     machineId,
     now: clock.now,
     attached: topicAttached(asks),
+    rounds,
   });
   const adoption = new ProjectAdoption({
     ferrets: facts,
@@ -312,6 +316,15 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
   const names = new FerretsNames(ferrets);
+  // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
+  const reviews = new KernelReviewMarks(
+    kernel.state,
+    defs.reviews,
+    () => needs.roundRoles().length > 0,
+    async id => await store.get(id),
+    diagnostics,
+    async id => await unreviewed.owned(id),
+  );
   const service = new BoardService({
     store,
     projects: projectBoards,
@@ -321,6 +334,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     activity,
     liveness,
     asks: askLinks,
+    reviews,
+    rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
         // The job is started first: a publication that fails must not leave a written task unindexed.
@@ -347,15 +362,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     githubWatching: () => kernel.config.file(defs.config)?.github.watch ?? true,
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
-  // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
-  const reviews = new KernelReviewMarks(
-    kernel.state,
-    defs.reviews,
-    () => needs.roundRoles().length > 0,
-    async id => await store.get(id),
-    diagnostics,
-    async id => await unreviewed.owned(id),
-  );
   const workPorts = {
     store,
     clock,
@@ -367,6 +373,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
+    rounds,
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
