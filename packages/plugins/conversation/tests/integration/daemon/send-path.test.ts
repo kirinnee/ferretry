@@ -663,10 +663,13 @@ describe('BG-053 a send queued by file is ledgered native-file, with the pointer
           };
     };
 
-    await api().send(F1, { kind: 'owner' }, { message: long(400), sendId: 'send-race' });
+    // A tab keeps a short message off the direct road (it is written as a turn document), as 600 characters did before the
+    // queue's limit came down to the 500 of the direct road.
+    const short = 'FIXTURE a\tshort line';
+    await api().send(F1, { kind: 'owner' }, { message: short, sendId: 'send-race' });
 
     expect(ferrets.documents).toHaveLength(1);
-    expect(ferrets.queued.map(entry => entry.text)).toEqual([long(600)]);
+    expect(ferrets.queued.map(entry => entry.text)).toEqual([short]);
     expect(await row('send-race')).toMatchObject({ path: 'native-inline', turn: 2 });
     await host.stop();
   });
