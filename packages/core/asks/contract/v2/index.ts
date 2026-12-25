@@ -51,6 +51,8 @@ export {
   AgendaContext,
   TOPIC_ACTIVITY_KEYS,
   TopicActivity,
+  TopicsLive,
+  type TopicsLiveSource,
   type TopicActivitySource,
   type WatchActivitySource,
 } from '../context.ts';

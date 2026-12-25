@@ -23,6 +23,8 @@ import {
   TopicCreateSchema,
   TopicReplaceSchema,
   TOPIC_OWNER_WRITE_HEADER,
+  TOPIC_ROUTE_KEYS,
+  type TopicRouteKey,
   isOwner,
   requireOwner,
 } from '../../../contract/v2/index.ts';
@@ -229,4 +231,20 @@ export function topicRoutes(
       return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
     }),
   } as const;
+}
+
+/**
+ * The routes of {@link topicRoutes} cut in two: the five of the topic object (`/v1/topics…`), which the Topics plugin declares and
+ * mounts, and the rest (the agenda's), which Asks still mounts. The handlers are the same ones; only who mounts them differs.
+ */
+export function splitObjectRoutes<R extends { readonly [K in TopicRouteKey]: RouteHandler }>(
+  all: R,
+): { readonly topics: { readonly [K in TopicRouteKey]: RouteHandler }; readonly rest: Omit<R, TopicRouteKey> } {
+  const topics = Object.fromEntries(TOPIC_ROUTE_KEYS.map(key => [key, all[key]])) as {
+    readonly [K in TopicRouteKey]: RouteHandler;
+  };
+  const rest = Object.fromEntries(
+    Object.entries(all).filter(([key]) => !(TOPIC_ROUTE_KEYS as readonly string[]).includes(key)),
+  ) as Omit<R, TopicRouteKey>;
+  return { topics, rest };
 }

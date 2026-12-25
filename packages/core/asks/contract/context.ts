@@ -95,3 +95,19 @@ export const TopicActivity = defineHook('topic.activity', {
   value: z.custom<TopicActivitySource | WatchActivitySource>(),
   takers: ['board', 'loops'],
 });
+
+/**
+ * Whether the Topics plugin is on. It takes this hook while it runs and gives nothing to look at; Asks asks at EACH call and, while no
+ * one answers, reads no topic permission: a stored `own` then counts as `ask` (a merge or a plan is asked about, never let through),
+ * and the owner's autonomy answer is not applied. The rows stay as they were; on again, they are all there.
+ */
+export interface TopicsLiveSource {
+  readonly live: true;
+}
+
+export const TopicsLive = defineHook('topics.live', {
+  mode: 'provide',
+  key: z.literal('topics'),
+  value: z.custom<TopicsLiveSource>(),
+  takers: ['topics'],
+});

@@ -14,6 +14,7 @@ import { agendaAll } from '../../../cli/lib/all.ts';
 import { snapshotOf } from '../../../daemon/lib/routes/project.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
+import { topicRouteDecls } from '../../topic-route-decls.ts';
 import manifest from '../../../manifest.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 
@@ -62,7 +63,9 @@ const call = async (
   body?: unknown,
   query: Record<string, string> = {},
 ): Promise<ApiResponse> => {
-  const declared = (manifest.actions?.routes ?? []).filter(route => handlers[route.key] !== undefined);
+  const declared = [...(manifest.actions?.routes ?? []), ...topicRouteDecls].filter(
+    route => handlers[route.key] !== undefined,
+  );
   const table = new RouteTable(declared);
   const request: ApiRequest = {
     method,
