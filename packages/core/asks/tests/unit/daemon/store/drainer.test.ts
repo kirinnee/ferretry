@@ -494,7 +494,7 @@ describe('an answer whose time cannot be read may not start the ferret this try'
 describe('an accepted answer ends its row only on proof (the receipt), never on "accepted" alone', () => {
   const run = async (
     receipt: (() => Promise<unknown>) | undefined,
-    over: { hold?: boolean; lostFails?: boolean } = {},
+    over: { hold?: boolean; lostFails?: boolean; arrivedFails?: boolean } = {},
   ) => {
     const calls: string[] = [];
     const told: string[] = [];
@@ -520,6 +520,7 @@ describe('an accepted answer ends its row only on proof (the receipt), never on 
         ...(receipt === undefined ? {} : { receipt: receipt as never }),
       }),
       arrived: async () => {
+        if (over.arrivedFails === true) throw new Error('the item is locked');
         told.push('arrived');
         calls.push('arrived');
       },
@@ -581,6 +582,13 @@ describe('an accepted answer ends its row only on proof (the receipt), never on 
     expect(r.calls).toEqual(['release']);
     expect(r.told).toEqual([]);
     expect(r.warned.some(line => line.includes('could not be marked as not confirmed'))).toBe(true);
+  });
+
+  test('when the item cannot be told it arrived, the row still ends and the warning names the effect', async () => {
+    const r = await run(async () => ({ state: 'delivered' }), { arrivedFails: true });
+    expect(r.calls).toEqual(['complete']);
+    expect(r.told).toEqual([]);
+    expect(r.warned).toEqual(['asks: deliver:an_1 could not be marked as arrived: Error: the item is locked']);
   });
 
   test('a held notice says nothing on an item either way', async () => {
