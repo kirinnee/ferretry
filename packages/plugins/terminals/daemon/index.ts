@@ -17,6 +17,8 @@ import { ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
   type InputFieldValue,
+  InputFieldRaiseSchema,
+  InputRaiseSchema,
   type InputTarget,
   type InputTargetAdapter,
   type InputTargetFacts,
@@ -254,17 +256,16 @@ const TerminalPushApprovalInputSchema = PhoneApprovalAskSchema.omit({ target: tr
   name: z.string().min(1).max(80),
 });
 
-/** `terminal_request_input`'s card of one value: today's single-value terminal card. */
+/**
+ * `terminal_request_input`'s card of one value, in the VAULT'S words: the owner's page reads the request by that schema and drops one it cannot read,
+ * so a word of our own here is a box that never shows and a ferret that waits for ever.
+ */
+const { target: _target, fields: _fields, factor: _factor, source: _source, ...VaultRaise } = InputRaiseSchema.shape;
 const TerminalValueInputSchema = z.strictObject({
+  ...VaultRaise,
   name: z.string().min(1).max(80),
-  prompt: z.string().trim().min(1).max(280),
-  sensitivity: z.enum(['secret', 'private', 'code', 'plain']),
-  label: z.string().min(1).max(64).optional(),
-  submit: z.enum(['offer-owner', 'auto', 'never']).optional(),
-  expiresInSeconds: z.number().int().optional(),
-  blocking: z.boolean().optional(),
-  chain: z.string().optional(),
-  secretHint: z.string().optional(),
+  sensitivity: InputFieldRaiseSchema.shape.sensitivity,
+  label: InputFieldRaiseSchema.shape.label,
   push: z.literal(false).optional(),
 });
 
