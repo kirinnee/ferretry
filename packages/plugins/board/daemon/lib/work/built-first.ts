@@ -146,7 +146,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
   const marks =
     press === undefined
       ? ''
-      : ` He said "${press.words}" on ^${press.item}: a small plan of what that item showed him needs no second yes. So end each line under Decisions with its mark: (owner) for what stood on the item, (new) for what you added. A (new) asks him again, so add nothing you do not need.`;
+      : ` He said "${press.words}" on ^${press.item}: a small plan of what that item showed him needs no second yes. So end each line under Decisions with its mark: (owner) for what stood on the item, (new) for a detail you settled yourself. He is told of it, not asked, unless it is about money, sign-in, stored data, going live or hard to undo. What his wish did not ask for is no (new): leave it out and ask him on the item.`;
   return [
     ...(task.work.triage === undefined
       ? [

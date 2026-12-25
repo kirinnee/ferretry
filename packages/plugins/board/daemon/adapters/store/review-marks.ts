@@ -33,7 +33,25 @@ export class KernelReviewMarks implements ReviewMarks {
       );
       return { kind: 'unreadable' };
     }
-    const row = read.value?.tasks[task];
+    return await this.judge(task, read.value?.tasks[task], stands);
+  }
+
+  /**
+   * The file read ONCE, then asked as many times as there are tasks: a page of built tasks costs one read, not one each, and an unreadable
+   * file warns once. Same answers as `standing`.
+   */
+  async snapshot(): Promise<Pick<ReviewMarks, 'standing'>> {
+    if (!this.loopsOn()) return { standing: async () => ({ kind: 'off' }) };
+    const read = await this.state.read(this.file);
+    if (!read.ok) {
+      this.diagnostics.warn("the board review marks cannot be read; a task's review is not said until they can");
+      return { standing: async () => ({ kind: 'unreadable' }) };
+    }
+    const rows = read.value?.tasks ?? {};
+    return { standing: async (task, stands) => await this.judge(task, rows[task], stands) };
+  }
+
+  private async judge(task: TaskId, row: ReviewMark | undefined, stands?: number): Promise<ReviewStanding> {
     // Asked whenever no round passed the spec version that STANDS (a pass for an older version is no pass).
     if (row !== undefined && (stands === undefined || row.specVersion === stands))
       return { kind: 'passed', specVersion: row.specVersion };
