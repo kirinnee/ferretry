@@ -259,11 +259,17 @@ describe('a lead that builds before its task is at work', () => {
 
   test('an open item of the ferret that asks something (no task named) keeps the line and the question away', async () => {
     const w = await world({ stage: 'triage', triage: triage() });
-    const raised = await w.host.request('POST', '/v1/agendas', {
-      body: {
+    const f1 = w.asks.view('f1');
+    const topic = (await f1.standingTopic?.({
+      key: 'f1',
+      title: 'Pebble garden',
+      premise: 'The made-up shop.',
+    })) as never;
+    await f1.raiseAgenda?.(
+      {
         agenda: {
           title: 'Blue or green?',
-          topic: TOPIC.id,
+          topic,
           premise: 'Which colour should the card be?',
           context: 'Both work.',
           whereWeAre: 'Waiting for your pick.',
@@ -285,9 +291,8 @@ describe('a lead that builds before its task is at work', () => {
         },
         urgency: 1,
       },
-      headers: as('ferret:f1'),
-    });
-    expect(raised.status).toBeLessThan(300);
+      { requestId: 'f1-colour', raiseKey: 'f1.colour' },
+    );
     await w.turn(WISH, [{ kind: 'message', role: 'assistant', text: 'Blue or green?' } as Event]);
     expect(await w.read()).toEqual([]);
     await w.turn(WISH, []);
@@ -297,17 +302,17 @@ describe('a lead that builds before its task is at work', () => {
 
   test('a ferret that holds an open topic and an open Got it asks nothing: the line comes', async () => {
     const w = await world({ stage: 'triage', triage: triage() });
-    const topic = await w.host.request('POST', '/v1/topics', {
-      body: { topic: { title: 'Pebble garden', premise: 'The made-up shop.', tabs: [] }, urgency: 1 },
-      headers: as('ferret:f1'),
-    });
-    expect(topic.status).toBeLessThan(300);
-    const made = (topic.json() as { id?: string }).id ?? TOPIC.id;
-    const gotIt = await w.host.request('POST', '/v1/agendas', {
-      body: {
+    const f1 = w.asks.view('f1');
+    const topic = (await f1.standingTopic?.({
+      key: 'f1',
+      title: 'Pebble garden',
+      premise: 'The made-up shop.',
+    })) as never;
+    await f1.raiseAgenda?.(
+      {
         agenda: {
           title: 'The card shows the time',
-          topic: made,
+          topic,
           premise: 'It is done.',
           context: 'Look when you can.',
           whereWeAre: 'Finished.',
@@ -316,9 +321,8 @@ describe('a lead that builds before its task is at work', () => {
         },
         urgency: 1,
       },
-      headers: as('ferret:f1'),
-    });
-    expect(gotIt.status).toBeLessThan(300);
+      { requestId: 'f1-gotit', raiseKey: 'f1.gotit' },
+    );
     await w.turn(WISH, [
       { kind: 'message', role: 'assistant', text: 'It is small: the card shows the time.' } as Event,
     ]);
