@@ -20,12 +20,14 @@ describe('storage parity', () => {
     expect(manifest.data.state.map(file => [file.name, file.path, file.store, file.format])).toEqual([
       ['state', 'state.json', 'json', 1],
       ['boot-recovery', 'boot-recovery.json', 'json', 1],
+      ['stuck-work', 'stuck-work.json', 'json', 1],
       ['outages', 'outages.json', 'json', 1],
       ['reports', 'reports/*', 'opaque', 1],
       ['jev-checks', 'jev-checks/*.json', 'json', 1],
       ['remembered', 'remembered.json', 'json', 1],
       ['dialog-frames', 'dialog-frames/*', 'opaque', 1],
       ['episode-key', 'episode-key.json', 'json', 1],
+      ['stops', 'stops.json', 'json', 1],
     ]);
     expect([WARDEN_STATE.path, WARDEN_REPORTS.path, WARDEN_JEV_CHECKS.path]).toEqual([
       'state.json',

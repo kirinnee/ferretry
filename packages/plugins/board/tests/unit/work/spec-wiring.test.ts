@@ -42,6 +42,8 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
   ]);
   const raised: unknown[] = [];
   const wiring = specWiring({
+    tell: undefined,
+    lines: { judge: async () => 'tell' },
     ports: {
       store: world.store,
       clock: world.ports.clock,

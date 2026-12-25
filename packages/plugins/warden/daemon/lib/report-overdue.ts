@@ -295,8 +295,8 @@ function overdueParentMessage(
   const idle = anomaly.idleMinutes === undefined ? '' : ` for ${anomaly.idleMinutes}m`;
   return (
     `${ref} has not answered your last message and has been idle${idle}. ${why} ` +
-    `Re-ask it (\`${cli} send ${id} "<message>"\`), move it to another login (\`${cli} move ${id} --agent <runtime>\`), ` +
-    `or stop it and hand its work on (\`${cli} stop cascade ${id} --reason "<why>"\`).`
+    `Re-ask it (\`${cli} send ${id} "<message>"\`), move it to another login (\`${cli} ferret move ${id} -a <runtime>\`), ` +
+    `or stop it if its work is not needed any more (\`${cli} stop ${id} -r "<why>"\`).`
   );
 }
 

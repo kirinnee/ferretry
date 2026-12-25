@@ -134,13 +134,22 @@ describe('the words', () => {
     expect(steps).toBe(
       [
         `You changed files, but ${ref} has no plan the owner said yes to, and nobody has reviewed it. Do not build on. Keep what you wrote.`,
-        `1. \`fy task triage ${task.id} --kind make --size small --risk low\` (say the true size and risk: tiny, small, medium or large; low, medium or high). When the answer says it is at work, skip steps 2 to 4.`,
+        `1. \`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
         `2. \`fy task stage ${task.id} spec --reason "the plan comes before the code"\``,
         `3. \`fy task spec --template make > /tmp/plan-${task.id}.md\`, then fill that file in: what you built already, and what is still missing.`,
         `4. \`fy task spec ${task.id} --file /tmp/plan-${task.id}.md\` (the owner gets it by itself; raise no item).`,
         `5. Wait for the owner's yes. Then start its rounds: \`${FACTS.roundStart}\` (or another reviewer from \`fy recommend\`).`,
       ].join('\n'),
     );
+  });
+
+  test('a tiny job reads how it ends in its first step, before any order about a plan or rounds', () => {
+    const lines = builtFirstMessage('before', workTask({ stage: 'triage' }), FACTS).split('\n');
+    const first = lines.findIndex(line => line.includes('skip ALL steps below'));
+    expect(first).toBe(1);
+    expect(lines[first]).toContain('put the result on ONE item');
+    expect(lines[first]).not.toContain('fy round start');
+    expect(lines.findIndex(line => line.includes('fy round start'))).toBeGreaterThan(first);
   });
 
   test('a triaged one starts at the stage, one already in spec at the plan', () => {
