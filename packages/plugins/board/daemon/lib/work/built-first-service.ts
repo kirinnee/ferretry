@@ -29,6 +29,7 @@ import {
   turnWrites,
 } from './built-first.ts';
 import { type ItemApplied, type ItemState, LEAVE_OPEN, type OpenItem } from './no-review-service.ts';
+import type { HisPress } from './his-press.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import type { ReviewStanding } from './review-gate.ts';
 import { BoardError } from '../board/errors.ts';
@@ -79,6 +80,8 @@ export interface BuiltFirstPorts {
   };
   /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
   readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
+  /** His "Build it" that is the yes to the plan of this task already. */
+  readonly hisPress: (ferret: string, task: Task) => Promise<HisPress | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** One message to a ferret, once per key; `about` says whether it hands work over, for a ferret that is stopped by then. */
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
@@ -98,8 +101,7 @@ export class BuiltFirstService {
     if (who === undefined) return false;
     const task = await this.ports.leads(ferret);
     const kind = task === undefined ? undefined : builtFirstOf(task);
-    // HERE goes the end of a TINY task's turn (`isQuick`, at work, files changed): is it still without its item, it is told so. A tiny
-    // task never gets the messages below: `builtFirstOf` leaves out what carries the quick mark.
+    // A tiny task never gets the messages below: `builtFirstOf` leaves out what carries the quick mark.
     if (task === undefined) return false;
     // It holds an open task, so "without a task" would not be true either.
     if (kind === undefined) return true;
@@ -171,7 +173,16 @@ export class BuiltFirstService {
       if ((await this.ports.started(task.id)) !== false) return undefined;
     }
     const noRounds = here === undefined ? 'off' : here.kind === 'none' ? here.why : undefined;
-    return { ...(noRounds === undefined ? {} : { noRounds }), roundStart: await this.ports.roundStart(task, who) };
+    // Not read is not there: the steps then end with his yes, and `fy task spec` looks again.
+    const press =
+      kind === 'before'
+        ? await this.ports.hisPress(task.assignee ?? task.owner, task).catch(() => undefined)
+        : undefined;
+    return {
+      ...(noRounds === undefined ? {} : { noRounds }),
+      ...(press === undefined ? {} : { press }),
+      roundStart: await this.ports.roundStart(task, who),
+    };
   }
 
   private async askOwner(task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void> {
