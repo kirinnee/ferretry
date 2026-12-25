@@ -101,7 +101,7 @@ export interface FerretTasksPorts {
   /** Whether Loops is on: the way on after a plan names rounds only then. Absent: on. */
   readonly loopsOn?: () => boolean;
   /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
-  readonly reviews?: Pick<ReviewMarks, 'standing'>;
+  readonly reviews?: Pick<ReviewMarks, 'standing' | 'unseen'>;
   /** Whoever takes part in a task beside its own ferret: a done says what still holds it at work. Absent: nobody. */
   readonly course?: Pick<CourseRead, 'hold'>;
   /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true. */
@@ -668,7 +668,11 @@ export class FerretTasks {
         `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${asked?.key ?? standingKey(standing)}`,
         // As `stillInNew`: the done itself ended it, so the next step starts it again. Where the owner is asked instead, it waits for him.
         // A tiny, clear task is no case for the owner (nothing is asked): its ferret ended with its done, so the next step starts it.
-        { task: task.id, start: asked?.key === undefined || tinyAndClear(task.work.triage) },
+        {
+          task: task.id,
+          start:
+            asked?.key === undefined || (tinyAndClear(task.work.triage) && standingKey(standing) !== 'none-unseen'),
+        },
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);
@@ -680,12 +684,15 @@ export class FerretTasks {
     if (task.work.stage !== 'work' || this.ports.course === undefined || this.ports.tell === undefined) return;
     const hold = await this.ports.course
       .hold(task)
-      .catch(() => ({ why: courseUnreadWords(task.id), asksOwner: undefined }));
+      .catch(() => ({ why: courseUnreadWords(task.id), asksOwner: undefined, key: undefined }));
     if (hold === undefined) return;
     await this.ports.tell(
       task.owner === ferret ? ferret : task.owner,
       `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${hold.why}`,
-      `held-done-${task.id}-${new Bun.CryptoHasher('sha256').update(hold.why).digest('hex').slice(0, 16)}`,
+      `held-done-${task.id}-${new Bun.CryptoHasher('sha256')
+        .update(`${hold.key ?? ''}\n${hold.why}`)
+        .digest('hex')
+        .slice(0, 16)}`,
       { task: task.id, start: hold.asksOwner !== true },
     );
   }

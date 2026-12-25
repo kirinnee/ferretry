@@ -20,7 +20,14 @@ export interface CourseRead {
   hold(task: Task): Promise<CourseHold | undefined>;
 }
 
-export const readCourse = (sources: () => readonly TaskCourse[]): CourseRead => ({
+/** How long a hold may take to answer: it is asked while the task's write is open, and a source that hangs may not hang the board. */
+export const HOLD_WAIT_MS = 2_000;
+
+export const readCourse = (
+  sources: () => readonly TaskCourse[],
+  /** Waits that long, or until it is told to stop. Absent: a hold has all the time (tests). */
+  sleep?: (ms: number, stop: AbortSignal) => Promise<void>,
+): CourseRead => ({
   workers: async roster => {
     const rows: TaskWorker[] = [];
     for (const source of sources())
@@ -35,11 +42,23 @@ export const readCourse = (sources: () => readonly TaskCourse[]): CourseRead => 
   hold: async task => {
     const version = task.work.spec?.version;
     const asked = [{ task: task.id, ...(version === undefined ? {} : { planVersion: version }) }];
-    for (const source of sources()) {
-      const hold = (await source.holds?.(asked))?.get(task.id);
-      if (hold !== undefined) return CourseHoldSchema.parse(hold);
+    const answer = async (): Promise<CourseHold | undefined> => {
+      for (const source of sources()) {
+        const hold = (await source.holds?.(asked))?.get(task.id);
+        if (hold !== undefined) return CourseHoldSchema.parse(hold);
+      }
+      return undefined;
+    };
+    if (sleep === undefined) return await answer();
+    const answered = new AbortController();
+    const late = sleep(HOLD_WAIT_MS, answered.signal).then((): never => {
+      throw new Error('no answer in time');
+    });
+    try {
+      return await Promise.race([answer(), late]);
+    } finally {
+      answered.abort();
     }
-    return undefined;
   },
 });
 
