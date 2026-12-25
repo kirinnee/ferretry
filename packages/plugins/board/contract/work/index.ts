@@ -6,6 +6,8 @@ export * from './inquiry.ts';
 export * from './kinds.ts';
 export * from './phases.ts';
 export * from './repos.ts';
+export * from './round-spec.ts';
+export * from './round-spec-shape.ts';
 export * from './spec.ts';
 export * from './spec-facts.ts';
 export * from './supersede.ts';
