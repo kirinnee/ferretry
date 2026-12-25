@@ -147,7 +147,8 @@ describe('every example of the guide passes `fy render check` and draws', () => 
       const word = firstWord(example.info);
       // A held example is a host block that keeps its source: no container part, no animation part.
       if (isHeld(example)) expect(types).toEqual(['host']);
-      else expect(types).toContain(DRAWN_FENCES[word] as never);
+      // Mermaid is a host block of ours, not a part of Durian's.
+      else expect(types).toContain((word === 'mermaid' ? 'host' : DRAWN_FENCES[word]) as never);
     });
 
     it(`${label}: draws in the app, not as source and not as an error`, async () => {

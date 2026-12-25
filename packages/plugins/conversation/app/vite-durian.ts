@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { BunPlugin } from 'bun';
 
 /**
  * WHAT THE APP SHELL'S VITE CONFIG NEEDS TO BUILD `durian-markdown` — the hypermedia renderer's package — the way
@@ -232,6 +233,16 @@ function buildStyles(root: string): string {
   return styles;
 }
 
+/** The file an import of the package, or one of its own that is redirected, is read from; `null` for every other import. */
+function durianModule(source: string, importer: string | undefined): string | null {
+  const { root, exports } = installedPackage();
+  const redirected = redirectedImport(source, importer, root);
+  if (redirected !== null) return redirected;
+  if (source !== PACKAGE && !source.startsWith(`${PACKAGE}/`)) return null;
+  const entry = exports[source === PACKAGE ? '.' : `.${source.slice(PACKAGE.length)}`];
+  return typeof entry !== 'object' || entry.bun === undefined ? null : join(root, entry.bun);
+}
+
 const plugin = {
   name: 'fy-durian-markdown',
   // Before Vite's own resolver, which would follow the `import` condition to a `dist/` that does not exist.
@@ -255,15 +266,7 @@ const plugin = {
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       return resolved === null ? null : { id: resolved.id, moduleSideEffects: true };
     }
-    const { root, exports } = installedPackage();
-    const redirected = redirectedImport(source, importer, root);
-    if (redirected !== null) return redirected;
-    if (source === PACKAGE || source.startsWith(`${PACKAGE}/`)) {
-      const entry = exports[source === PACKAGE ? '.' : `.${source.slice(PACKAGE.length)}`];
-      if (typeof entry !== 'object' || entry.bun === undefined) return null;
-      return join(root, entry.bun);
-    }
-    return null;
+    return durianModule(source, importer);
   },
   load(id: string): string | null {
     return id === STYLES_ID ? drawnStyles(buildStyles(installedPackage().root)) : partList(id);
@@ -307,3 +310,34 @@ const workerPlugin = {
 
 /** What the shell's `vite.config.ts` registers (`plugins`, and `workerPlugin` for the Durian worker's own build), and the pin record the build test reads. */
 export const durianBuild = { plugin, workerPlugin, devWorkerUrlPlugin, pin: DURIAN_PIN } as const;
+
+/** What a file of the package's lists holds, for a Bun build ({@link partList}). A release that moves one fails the build. */
+const GENERATED_LISTS = /durian-markdown[\\/]src[\\/]parts[\\/]generated[\\/](?:registry\.ts|inline\.tsx|react\.tsx)$/u;
+const bunPartLists: BunPlugin = {
+  name: 'fy-durian-parts',
+  setup(build) {
+    build.onLoad({ filter: GENERATED_LISTS }, ({ path }) => ({
+      contents: partList(path) ?? '',
+      loader: path.endsWith('x') ? 'tsx' : 'ts',
+    }));
+  },
+};
+
+/**
+ * THE SAME PACKAGE FOR BUN'S BUNDLER. `partLists` is for the `fy` program: `fy render check` imports the parser, and Durian's whole list of
+ * parts would bring each one's own libraries (a maths engine among them) into it; the drawing engines stay, because the check reads an
+ * animation. `source` is for a browser scene of a test: every seam the Vite plugin has, so a scene draws with what the app ships.
+ */
+export const durianBun = {
+  partLists: bunPartLists,
+  source: {
+    name: 'fy-durian-source',
+    setup(build) {
+      build.onResolve({ filter: /^(?:\.\.?\/|durian-markdown(?:\/|$))/u }, ({ path, importer }) => {
+        const file = path === STYLES ? null : durianModule(path, importer);
+        return file === null ? undefined : { path: file };
+      });
+      bunPartLists.setup(build);
+    },
+  } satisfies BunPlugin,
+} as const;

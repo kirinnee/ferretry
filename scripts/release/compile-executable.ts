@@ -59,7 +59,7 @@ import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BunPlugin } from 'bun';
 import { installedPrebuild, nodeDataChannelPrebuild } from './node-datachannel-prebuild.ts';
-import { partList } from '../../packages/plugins/conversation/app/vite-durian.ts';
+import { durianBun } from '../../packages/plugins/conversation/app/vite-durian.ts';
 import { pluginRegistryFor, pluginWorkers, type WorkerHalf } from './plugin-workers.ts';
 
 interface Rewrite {
@@ -133,22 +133,6 @@ const nodeDataChannelEmbedded = (target: string | undefined): BunPlugin => ({
     });
   },
 });
-
-/**
- * Durian's list of its parts, with only the ones a message uses (`packages/plugins/conversation/app/vite-durian.ts`): `fy render check`
- * imports the parser, and the whole list would bring every part's own libraries (a maths engine among them) into the program.
- */
-const durianParts: BunPlugin = {
-  name: 'durian-parts',
-  setup(build) {
-    build.onLoad({ filter: /durian-markdown[\\/]src[\\/]parts[\\/]generated[\\/]registry\.ts$/ }, args => {
-      const contents = partList(args.path);
-      if (contents === null)
-        throw new Error(`${args.path} is no longer Durian's list of parts: read app/vite-durian.ts`);
-      return { contents, loader: 'ts' };
-    });
-  },
-};
 
 interface Options {
   readonly entry: string;
@@ -258,7 +242,7 @@ const result = await Bun.build({
   },
   define: options.define,
   external: UNUSED_OPTIONAL_MODULES,
-  plugins: [durianParts, playwrightPortable, nodeDataChannelEmbedded(options.target)],
+  plugins: [durianBun.partLists, playwrightPortable, nodeDataChannelEmbedded(options.target)],
 });
 if (!result.success) {
   for (const log of result.logs) console.error(log);
