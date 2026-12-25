@@ -104,6 +104,9 @@ const ATTACHMENTS_FOLDER = 'attachments';
 /** The journal lines that, standing after a `session.exited`, show the exit was an older death's: the ferret was brought back or stopped since. */
 const AFTER_AN_EXIT: ReadonlySet<string> = new Set(['session.resumed', 'session.restarted', 'session.stopped']);
 
+/** The two windows of the journal's end a declared wait is looked for in: the usual one, then (only when it decides nothing) a larger. */
+const WAIT_READS: readonly number[] = [64 * 1024, 4 * 1024 * 1024];
+
 export class SessionFiles {
   /** ONE gate, shared by the sends and the exit observer and the interrupted-launch reconciler (the latter
    * through the registry's own record of when a launch began, since FerretsService does not register in it). */
@@ -434,16 +437,22 @@ export class SessionFiles {
    * A wait older than the tail that is read is not seen.
    */
   private async waitingAtEnd(id: SessionId): Promise<boolean | undefined> {
-    const records = await this.deps.storage.tailRecords(id);
-    const at = records.findLastIndex(record => record.type === 'session.exited');
-    if (at < 0) return undefined;
-    if (records.slice(at + 1).some(record => AFTER_AN_EXIT.has(record.type))) return undefined;
-    let open = false;
-    for (const record of records.slice(0, at)) {
-      if (record.type === 'session.waiting') open = true;
-      else if (record.type === 'session.waiting_cleared' || AFTER_AN_EXIT.has(record.type)) open = false;
+    // Back from the last exit to the first line that DECIDES (a wait opens it; a clearing, a return or a stop closes it). The answer
+    // is proved by such a line, or by the read reaching the journal's beginning: a window that holds neither is read once more, larger
+    // and only then; one that still holds neither throws, so whoever asks keeps today's text (never a silent return on a guess).
+    for (const maxBytes of WAIT_READS) {
+      const { records, fromStart } = await this.deps.storage.tailRecordsReaching(id, maxBytes);
+      const at = records.findLastIndex(record => record.type === 'session.exited');
+      if (at < 0) return undefined;
+      if (records.slice(at + 1).some(record => AFTER_AN_EXIT.has(record.type))) return undefined;
+      for (let index = at - 1; index >= 0; index -= 1) {
+        const type = records[index]?.type;
+        if (type === 'session.waiting') return true;
+        if (type === 'session.waiting_cleared' || (type !== undefined && AFTER_AN_EXIT.has(type))) return false;
+      }
+      if (fromStart) return false;
     }
-    return open;
+    throw new Error('the journal holds no line that decides whether a wait was open');
   }
 
   /**

@@ -1148,6 +1148,34 @@ describe('the last state a ferret reported before it ended (the journal event se
     );
   });
 
+  /** Lines that decide nothing, each `kilobytes` KB wide: enough of them push everything before them out of a 64 KB window. */
+  const bulky = (count: number, kilobytes = 1): readonly Written[] =>
+    Array.from({ length: count }, (_, index) => ({
+      type: 'session.note',
+      data: { index, pad: 'x'.repeat(kilobytes * 1024) },
+      viaIndex: true as const,
+    }));
+
+  test('a wait followed by more than a 64 KB window of other lines before the exit is still open (a larger read finds it)', async () => {
+    expect(await waitedWith([waiting, ...bulky(100), exited('awaiting_user')])).toBe(true);
+  });
+
+  test('more than a 64 KB window of other lines since the last return, and no wait, is not open: still silent', async () => {
+    expect(await waitedWith([waiting, exited('awaiting_user'), resumed, ...bulky(100), exited('awaiting_user')])).toBe(false);
+    // the beginning of the journal is in the larger read: nothing decides, nothing waited
+    expect(await waitedWith([...bulky(100), exited('awaiting_user')])).toBe(false);
+  });
+
+  test("no deciding line even in the larger read, and not the journal's beginning, is not answered: the read throws, so the text is typed", async () => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    await storage.appendHistory(FERRET, 'session.waiting', {});
+    for (const event of bulky(40, 120)) await storage.append(FERRET, event.type, event.data);
+    await storage.appendHistory(FERRET, 'session.exited', { from: 'awaiting_user', status: 'failed' });
+    await expect(subject.port.waitingAtEnd?.(ferretId(FERRET))).rejects.toThrow('no line that decides');
+  });
+
   test("says nothing when there is no exit, or a line after it shows the exit is an older death's", async () => {
     expect(await waitedWith([waiting])).toBe(NOTHING);
     expect(await waitedWith([waiting, exited('awaiting_user'), resumed])).toBe(NOTHING);
