@@ -27,8 +27,8 @@ const numbered = (end: string, time: number): string => `${end}:${String(time)}`
 /** How many times one end may be asked for (a bound, never reached in practice). */
 const MAX_ASKED = 20;
 
-const taskWords = (tasks: readonly string[]): string =>
-  tasks.length === 1 ? `${tasks[0]} is` : `${tasks.join(' and ')} are`;
+/** The owner reads no task id (the item links its first task): one task is "its task", more are counted. */
+const tasksIn = (tasks: readonly string[]): string => (tasks.length === 1 ? 'its task is' : `${String(tasks.length)} tasks are`);
 
 export function leadEndedItems(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;
@@ -91,11 +91,11 @@ export function leadEndedItems(input: {
             {
               kind: 'reply',
               title: clipAtWord(
-                `${each.name} has ended, and ${each.tasks[0] ?? 'a task'} is waiting for it`,
+                `${each.name} has ended, and ${tasksIn(each.tasks)} waiting for it`,
                 NOTICE_TITLE_LENGTH,
               ),
               why: clipAtWord(why, NOTICE_LINE_LENGTH),
-              context: [`${taskWords(each.tasks)} waiting.`, `Open :${each.name}, then press Resume.`].join('\n'),
+              context: ['The rounds of the task wait for the result.', `Open :${each.name}, then press Resume.`].join('\n'),
               urgency: 2,
               ...(each.tasks[0] === undefined ? {} : { about: { kind: 'task' as const, ref: each.tasks[0] } }),
               raisedBy: 'daemon',
