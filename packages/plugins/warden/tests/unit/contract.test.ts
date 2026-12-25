@@ -90,7 +90,7 @@ describe('warden wire schemas', () => {
 describe('warden loosening (§7.2)', () => {
   test('switching a layer on, letting it stop alone or raising a cap loosens', () => {
     expect(wardenLoosens(undefined, { layers: { jev: true } })).toEqual([
-      'Jev (TypeSafe AI) may look at ferrets that look stuck: it gets the end of their screen and a short note from the Warden, may act where the Warden may, and may spend up to $0.50 a day',
+      'Jev (TypeSafe AI) gets the end of the screen of ferrets that look stuck, and a short note; it may act where the Warden may, and may spend up to $0.50 a day',
     ]);
     expect(wardenLoosens(undefined, { mayActAlone: { stop: true } })).toEqual([
       'The Warden may stop a ferret by itself',
@@ -107,7 +107,7 @@ describe('warden loosening (§7.2)', () => {
   });
   test('the layer sentences carry the NEW daily cap, also when the switch and the cap change together', () => {
     expect(wardenLoosens(undefined, { layers: { jev: true }, caps: { jevUsdPerDay: 3 } })).toEqual([
-      'Jev (TypeSafe AI) may look at ferrets that look stuck: it gets the end of their screen and a short note from the Warden, may act where the Warden may, and may spend up to $3.00 a day',
+      'Jev (TypeSafe AI) gets the end of the screen of ferrets that look stuck, and a short note; it may act where the Warden may, and may spend up to $3.00 a day',
       'Jev may spend $3.00 a day (was $0.50)',
     ]);
     expect(wardenLoosens(undefined, { layers: { llm: true } })).toEqual([

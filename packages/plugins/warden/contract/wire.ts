@@ -327,6 +327,15 @@ export function wardenNotes(written: unknown): readonly string[] {
 }
 
 /**
+ * A daily amount for a sentence the approval window shows (it hides what is past 159 characters): as written while it is short,
+ * else rounded UP to four places, so the line never says less than the file allows and the end of the sentence stays in view.
+ */
+function windowDollars(value: number): string {
+  const written = dollars(value);
+  return written.length <= 9 ? written : `$${String(Math.ceil(value * 10_000) / 10_000)}`;
+}
+
+/**
  * Which edits of `warden.yaml` LOOSEN what the warden may do or spend (§7.2): a loosening edit is held for the owner.
  * Each entry is a plain sentence naming what widened. Switching things off, lowering a cap or raising a bar never loosens.
  */
@@ -339,10 +348,10 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
     if (!was.mayActAlone[act] && now.mayActAlone[act]) out.push(MAY_ACT_ALONE_WORDS[act]);
   if (!was.layers.jev && now.layers.jev)
     out.push(
-      `Jev (TypeSafe AI) may look at ferrets that look stuck: it gets the end of their screen and a short note from the Warden, may act where the Warden may, and ${
+      `Jev (TypeSafe AI) gets the end of the screen of ferrets that look stuck, and a short note; it may act where the Warden may, and ${
         now.guard.usdPerMillionInputTokens === 0
           ? 'has no daily limit'
-          : `may spend up to ${dollars(now.caps.jevUsdPerDay)} a day`
+          : `may spend up to ${windowDollars(now.caps.jevUsdPerDay)} a day`
       }`,
     );
   if (!was.layers.llm && now.layers.llm)

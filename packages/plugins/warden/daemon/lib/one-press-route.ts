@@ -26,10 +26,11 @@ export interface OnePressSaveInput {
  * that the key can spend money.
  */
 function actWords(allow: readonly string[], loosened: readonly string[], nameJevKey: boolean): string {
-  const names = listWords(allow.map(id => `“${id}”`));
-  const loosens = loosened.length === 0 ? '' : `; this save also loosens: ${loosened.join('; ')}`;
-  const key = nameJevKey ? '; it also names the Jev key, which can spend money' : '';
-  return `allow automatic moves for ${names}${loosens}${key}`;
+  const parts: string[] = [];
+  if (allow.length > 0) parts.push(`allow automatic moves for ${listWords(allow.map(id => `“${id}”`))}`);
+  if (nameJevKey) parts.push('name the Jev key, which can spend money');
+  if (loosened.length > 0) parts.push(`this save also loosens: ${loosened.join('; ')}`);
+  return parts.join('; ');
 }
 
 export async function savePressed(input: OnePressSaveInput): Promise<PlainApiResponse> {

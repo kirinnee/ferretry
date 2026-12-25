@@ -345,7 +345,7 @@ describe('one save of the settings and the login marks, over the real stack', ()
     const answer = await m.save({ ...GIVE_ALPHA, nameJevKey: true });
 
     expect(answer.status).toBe(403);
-    expect(answer.json.error).toContain('it also names the Jev key, which can spend money');
+    expect(answer.json.error).toContain('name the Jev key, which can spend money');
   });
 
   test('a device WITHOUT the logins’ right: the mark is held, never in effect, and the settings of the same save still are', async () => {

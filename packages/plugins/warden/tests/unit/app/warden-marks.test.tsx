@@ -106,7 +106,7 @@ describe('the list at the button: one line per changed leaf, so the count is tru
   it('Jev switched on and the AI investigation switched off: both are there', () => {
     const lines = savePlan(base, withLayers({ jev: true, llm: false }), LOGINS, undefined);
     expect(lines).toHaveLength(2);
-    expect(lines.some(line => line.startsWith('Jev (TypeSafe AI) may look'))).toBe(true);
+    expect(lines.some(line => line.startsWith('Jev (TypeSafe AI) gets the end'))).toBe(true);
     expect(lines).toContain('The AI investigation is switched off.');
   });
 
