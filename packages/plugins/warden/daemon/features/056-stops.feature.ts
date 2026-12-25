@@ -63,7 +63,7 @@ function register({
           subject: stops.length === 1 ? 'A stop needs you' : `${String(stops.length)} stops need you`,
           why: clipAtWord(stops[0]?.line ?? 'a stop needs you', NOTICE_LINE_LENGTH),
           context: lines.join('\n'),
-          howToResolve: `To leave them stopped: Mark as done. To start one again: fy resume <name>. Or say what happens now: ${STOP_ACK_COMMAND} <number> "<what happens now>".`,
+          howToResolve: `Open the ferret and tell it what happens now. If it has ended, start it again: fy resume <name>. To leave it as it is: Mark as done. Or say it here: ${STOP_ACK_COMMAND} <number> "<what happens now>".`,
           needsOwner: true,
         },
         stops.map(stop => stop.key),
@@ -77,7 +77,7 @@ function register({
         subject: 'A stop needs you',
         why: clipAtWord(stop.line, NOTICE_LINE_LENGTH),
         context: stop.line,
-        howToResolve: `To leave it stopped: Mark as done. To start it again: fy resume <name>. Or say what happens now: ${STOP_ACK_COMMAND} ${String(stop.number)} "<what happens now>".`,
+        howToResolve: `Open the ferret and tell it what happens now. If it has ended, start it again: fy resume <name>. To leave it as it is: Mark as done. Or say it here: ${STOP_ACK_COMMAND} ${String(stop.number)} "<what happens now>".`,
         needsOwner: true,
       });
     },

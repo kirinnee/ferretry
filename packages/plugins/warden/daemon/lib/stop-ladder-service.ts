@@ -112,9 +112,9 @@ export class StopLadderService {
    * the Warden is off or the store cannot be written: the caller then does not act (the Warden) or reports again at its next tick (a plugin).
    */
   async report(input: StopInput): Promise<{ readonly id: number }> {
-    const parsed = StopSchema.parse(input);
     if ((await this.ports.wardenOn?.()) === false) throw new Error('the Warden is off, so it keeps no open point');
-    const stop = await this.maskedStop(parsed);
+    // Masked BEFORE the schema cuts and joins the lines: a secret on the cut, or one of several lines, would no longer look like itself.
+    const stop = StopSchema.parse(await this.maskedInput(input));
     return await this.exclusive(async () => {
       const memory = await this.load();
       const opened = reportStop(memory, stop, this.ports.nowMs());
@@ -123,12 +123,12 @@ export class StopLadderService {
     });
   }
 
-  private async maskedStop(stop: ReturnType<typeof StopSchema.parse>): Promise<ReturnType<typeof StopSchema.parse>> {
+  private async maskedInput(stop: StopInput): Promise<StopInput> {
     const mask = async (text: string) => await this.ports.mask(text);
-    const masked = {
+    return {
       ...stop,
       sentence: await mask(stop.sentence),
-      canDo: await Promise.all(stop.canDo.map(mask)),
+      canDo: await Promise.all((stop.canDo ?? []).map(mask)),
       ...(stop.subject === undefined ? {} : { subject: await mask(stop.subject) }),
       ferrets: await Promise.all(
         stop.ferrets.map(async each => ({
@@ -138,14 +138,15 @@ export class StopLadderService {
         })),
       ),
     };
-    return StopSchema.parse(masked);
   }
 
   /** The plugin says it is over by itself. */
   async settle(key: string, why: string): Promise<void> {
+    // The words of a plugin are masked like every other text of a stop; what cannot be checked is not kept.
+    const safe = await this.ports.mask(why).catch(() => 'ended');
     await this.exclusive(async () => {
       const memory = await this.load();
-      const next = settleStop(memory, key, why, this.ports.nowMs());
+      const next = settleStop(memory, key, safe, this.ports.nowMs());
       if (next !== memory) await this.ports.memory.write(next);
     });
   }
@@ -378,6 +379,16 @@ export class StopLadderService {
     // A point settled as "it did not happen" (the act failed) is no stop: the old message must still go.
     return Object.entries((await this.load()).points).some(
       ([key, point]) => key.startsWith(prefix) && !(point.state === 'settled' && point.settled === 'it did not happen'),
+    );
+  }
+
+  /**
+   * Whether a stop of these keys is still LIVE (open or waiting for the owner): then the Warden's old message for it stays quiet. A point
+   * kept from an earlier stop of the same ferret (closed, kept 30 days) says nothing about this one.
+   */
+  async hasLivePoint(prefix: string): Promise<boolean> {
+    return Object.entries((await this.load()).points).some(
+      ([key, point]) => key.startsWith(prefix) && (point.state === 'open' || point.state === 'needs-owner'),
     );
   }
 

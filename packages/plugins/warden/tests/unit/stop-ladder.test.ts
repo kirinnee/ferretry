@@ -852,6 +852,17 @@ describe('the service', () => {
     expect(r.listed.at(-1)).toEqual([]);
     expect((await r.service.read(['warden:stuck:worker']))[0]).toMatchObject({ state: 'acked', byName: 'Lead' });
   });
+  test('masks a secret BEFORE the schema cuts it: across letter 400 and over several lines, in the stop and in the settle words', async () => {
+    const r = rig();
+    const secret = 'sk-secret';
+    const long = `${'a'.repeat(395)}${secret}`;
+    await r.service.report(stopOf({ sentence: long, canDo: [`line one\n${secret}\nline three`] }));
+    await r.service.settle('warden:stuck:worker', `done with ${secret}`);
+    const stored = JSON.stringify(parseStopsMemory(r.store.memory));
+    expect(stored).not.toContain('sk-');
+    expect(stored).not.toContain('secret');
+    expect(stored).toContain('***');
+  });
   test('masks the words of an answer, and keeps none that cannot be checked', async () => {
     const r = rig();
     await r.service.report(stopOf());
@@ -863,6 +874,8 @@ describe('the service', () => {
     );
     await r.service.tick();
     expect(r.acked[0]).toMatchObject({ words: 'used *** to start it' });
+    // what the stops file holds (the point, read back whole) has no secret in any field
+    expect(JSON.stringify(await r.service.read(['warden:stuck:worker']))).not.toContain('sk-secret');
     const other = rig();
     await other.service.report(stopOf());
     other.clock.now = T0 + MIN;
@@ -1000,6 +1013,9 @@ describe('the service', () => {
     // the Warden's old message for a finished ferret stays quiet only where its point exists
     expect(await r.service.hasPoint('warden:stuck:worker')).toBe(true);
     expect(await r.service.hasPoint('warden:finished:worker:')).toBe(false);
+    // an acked (closed) point says nothing about a LATER stop of the same ferret: the old message must reach the lead then
+    expect(await r.service.hasLivePoint('warden:stuck:worker')).toBe(false);
+    expect(await r.service.hasLivePoint('second')).toBe(true);
   });
   test('the next one up sees why the one before passed the stop up', async () => {
     const r = rig();
