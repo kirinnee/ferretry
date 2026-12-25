@@ -58,10 +58,10 @@ export interface FinishedTurn {
 
 /**
  * A tool call that raises, edits, answers or notifies: a shell command running `agenda add` / `edit` / `answer` /
- * `topic agenda new` / `put` / `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
+ * `topic agenda new` / `put` (or `agenda doc new` / `put`) / `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
  */
 const RAISING_COMMAND =
-  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|notify)\b/u;
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|agenda["',\s]+doc["',\s]+(?:new|put)|notify)\b/u;
 const RAISING_TOOL = /(?:^|_)ask_owner$|^AskUserQuestion$/u;
 
 /** A tool that asks the owner itself: a `*_ask_owner` tool, the harness's question tool, or a page opened with `askOwner`. */
@@ -79,7 +79,7 @@ export const raisesAgendaItem = (event: TranscriptEvent): boolean =>
  * and narrower by `notify`: a notice passes by, the owner finds no answer in it later.
  */
 const WRITING_COMMAND =
-  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put|done|dismiss|surface|rest)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put))|task["',\s]+spec)\b/u;
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put|done|dismiss|surface|rest)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put))|agenda["',\s]+doc["',\s]+(?:new|put)|task["',\s]+spec)\b/u;
 
 export const writesOnAgenda = (event: TranscriptEvent): boolean =>
   event.kind === 'tool-call' && (asksOwnerByTool(event) || WRITING_COMMAND.test(JSON.stringify(event.call.input)));
@@ -88,7 +88,7 @@ export const writesOnAgenda = (event: TranscriptEvent): boolean =>
 const handles = (event: TranscriptEvent, id: string): boolean =>
   event.kind === 'tool-call' &&
   new RegExp(
-    `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
+    `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put|agenda\\W+doc\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
     'u',
   ).test(JSON.stringify(event.call.input));
 
