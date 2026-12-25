@@ -194,12 +194,29 @@ export class RebuildEngine {
           if (went === 'waits' && this.driving.get(task)?.again !== true) break;
         }
       } catch (error) {
-        this.deps.warn('a loop step failed', { task, error: String(error) });
+        await this.failed(task, String(error));
       } finally {
         this.driving.delete(task);
       }
     };
     this.driving.set(task, { again: false, done: drive() });
+  }
+
+  /** A step that throws (a damaged book, a store that does not answer) is tried again, and never for ever. */
+  private async failed(task: string, error: string): Promise<void> {
+    const what = 'a step of the loop';
+    this.deps.warn('a loop step failed', { task, error });
+    if (this.troubles.get(task)?.what !== what) {
+      this.troubles.set(task, { what, since: this.deps.nowMs(), now: true });
+      return;
+    }
+    if (!this.overdue(task, what)) return;
+    try {
+      const run = await this.deps.runs.get(task);
+      if (run?.state === 'active') await this.end(run, 'stopped', `${what} fails again and again: ${error}`);
+    } catch (again) {
+      this.deps.warn('a loop that fails could not be stopped yet', { task, error: String(again) });
+    }
   }
 
   // ── one step ──────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,552 @@
+import { describe, expect, it } from 'bun:test';
+import { DEFAULT_REBUILD, REBUILD_BOOKS } from '../../contract/index.ts';
+import { digestOf, facts, HEAD_0, SPEC } from '../support/rounds-facts.ts';
+import { PROVED, type Play, playOut, act, type RebuildRig, rebuildRig, sha } from '../support/rebuild-rig.ts';
+
+const seatsOf = (r: RebuildRig): string[] => r.fakes.seated.map(each => `${String(each.round)} ${each.slot}`);
+const MINUTE = 60_000;
+
+/** One review finds a proved fault in the named rounds; nobody finds anything in the others. */
+const faultIn = (...rounds: number[]): Pick<Play, 'review'> => ({
+  review: seat => ({ findings: rounds.includes(seat.round) && seat.slot === 'review:1:1' ? [PROVED] : [] }),
+});
+
+describe('a round that passes', () => {
+  it('should pass a clean build with one builder, one review and no weighing by a ferret', async () => {
+    const r = await rebuildRig();
+
+    await playOut(r, {});
+
+    expect(seatsOf(r)).toEqual(['1 builder', '1 review:1:1']);
+    expect((await r.run())?.state).toBe('passed');
+    expect(r.fakes.landed).toEqual([sha(1, 1)]);
+    expect(r.fakes.results).toEqual([`F12 ${sha(1, 1)}`]);
+    expect((await r.told()).at(-1)).toBe(`pass ${sha(1, 1)}`);
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+  });
+
+  it('should pass a round whose findings are only small notes', async () => {
+    const r = await rebuildRig();
+
+    await playOut(r, {
+      ...faultIn(1),
+      weigh: findings => ({
+        places: findings.map(each => ({ place: 'note', finding: each.id, why: 'nobody meets it', line: 'a small thing' })),
+        earlier: [],
+        keep: [],
+      }),
+    });
+
+    expect(seatsOf(r)).toEqual(['1 builder', '1 review:1:1', '1 dampener']);
+    expect((await r.run())?.state).toBe('passed');
+  });
+
+  it('should start every review seat of a risky task in one step, two makers for each area', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.task = facts({ size: 'large', risk: 'high' });
+    });
+    await r.tick();
+    await act(r, {});
+
+    await r.tick();
+
+    expect(r.fakes.live('review:').map(each => [each.slot, each.runtime])).toEqual([
+      ['review:1:1', 'codex-review'],
+      ['review:2:1', 'opus-review'],
+      ['review:1:2', 'codex-review'],
+      ['review:2:2', 'opus-review'],
+      ['review:1:3', 'codex-review'],
+      ['review:2:3', 'opus-review'],
+    ]);
+  });
+
+  it('should run with the makers that are there and say so once', async () => {
+    const r = await rebuildRig(
+      fakes => {
+        fakes.task = facts({ size: 'large', risk: 'high' });
+      },
+      { folder: '/work/lead', runtimes: { builder: 'b', reviewers: ['one'] }, loop: 'rebuild' },
+    );
+
+    await playOut(r, {});
+
+    expect((await r.run())?.state).toBe('passed');
+    expect(r.fakes.seated.filter(each => each.slot.startsWith('review:'))).toHaveLength(3);
+    expect((await r.told()).filter(text => text.includes('reviewer runtime'))).toHaveLength(1);
+  });
+
+  it('should build a tiny task without a plan: its wish is the goal, the project’s checks are its checks, one review', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.task = facts({
+        size: 'tiny',
+        risk: undefined,
+        specMarkdown: undefined,
+        specDigest: undefined,
+        specApproved: false,
+        title: 'Say hello',
+      });
+      fakes.settings = { ...DEFAULT_REBUILD, checks: ['bun test'] };
+    });
+
+    await playOut(r, {});
+
+    expect((await r.run())?.state).toBe('passed');
+    expect(seatsOf(r)).toEqual(['1 builder', '1 review:1:1']);
+    expect(r.fakes.ran).toEqual(['/loops/F12-g1: bun test']);
+    expect(r.fakes.seated[0]?.told[0]).toContain('Say hello');
+  });
+});
+
+describe('red checks', () => {
+  it('should send the same builder back twice and pass when it is green then', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.red = commit => commit !== sha(1, 3);
+    });
+
+    await playOut(r, {});
+
+    const [builder] = r.fakes.seated;
+    expect(seatsOf(r)).toEqual(['1 builder', '1 review:1:1']);
+    expect(builder?.told).toHaveLength(3);
+    expect(builder?.told[1]).toContain('red on 11cc');
+    expect(builder?.told[2]).toContain('LAST time');
+    expect((await r.run())?.state).toBe('passed');
+    expect((await r.book()).tries[0]?.sentBack).toBe(2);
+  });
+
+  it('should fail the round without any review when it is still red, and tell the next builder', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.red = commit => commit.startsWith('1');
+    });
+
+    await playOut(r, {});
+
+    expect(seatsOf(r)).toEqual(['1 builder', '2 builder', '2 review:1:1']);
+    expect(r.fakes.seated[1]?.told[0]).toContain('red on 13cc');
+    expect((await r.run())?.state).toBe('passed');
+  });
+
+  it('should try the named tools first', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.tidies = true;
+      fakes.red = commit => !commit.endsWith('d');
+    });
+
+    await playOut(r, {});
+
+    expect(r.fakes.seated[0]?.told).toHaveLength(1);
+    expect(r.fakes.landed).toEqual([`11${'d'.repeat(38)}`]);
+  });
+
+  it('should give the place to a fresh ferret when the builder cannot be woken', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.wakeRefused = 'its conversation is gone';
+      fakes.red = commit => commit === sha(1, 1);
+    });
+
+    await playOut(r, {});
+
+    expect(seatsOf(r)).toEqual(['1 builder', '1 builder', '1 review:1:1']);
+    expect(r.fakes.seated[1]?.told[0]).toContain('red on 11cc');
+    expect((await r.run())?.state).toBe('passed');
+  });
+});
+
+describe('a round that fails', () => {
+  it('should build everything again from the base, with one review that names the fault', async () => {
+    const r = await rebuildRig();
+
+    await playOut(r, { review: seat => (seat.round === 1 ? { findings: [PROVED] } : { closes: ['fnd-1'] }) });
+
+    const second = r.fakes.seated.find(each => each.round === 2 && each.slot === 'builder');
+    expect(second?.ferret).not.toBe(r.fakes.seated[0]?.ferret);
+    expect(second?.told[0]).toContain('gone: a blank name writes a row');
+    expect(second?.told[0]).toContain('the retry keeps its delay');
+    expect((await r.book()).tries.map(each => each.base)).toEqual([HEAD_0, HEAD_0]);
+    expect(r.fakes.resets).toEqual([1, 2]);
+    expect((await r.run())?.state).toBe('passed');
+  });
+
+  it('should not pass while an old need is open that nobody spoke about', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.settings = { ...DEFAULT_REBUILD, rounds: 2 };
+    });
+
+    await playOut(r, faultIn(1));
+
+    expect(seatsOf(r)).toContain('2 dampener');
+    expect((await r.run())?.state).toBe('tripped');
+  });
+
+  it('should let the weighing close an old need', async () => {
+    const r = await rebuildRig();
+
+    await playOut(r, {
+      ...faultIn(1),
+      weigh: (findings, unsettled) => ({
+        places: findings.map(each => ({ place: 'need', finding: each.id, why: 'w', mustHold: 'm' })),
+        earlier: unsettled.map(finding => ({ finding, gone: true, how: 'its test passes' })),
+        keep: [],
+      }),
+    });
+
+    expect((await r.run())?.state).toBe('passed');
+    expect((await r.round())?.n).toBe(2);
+  });
+
+  it('should close a mechanical fault with the named tools, and only on green checks', async () => {
+    const mechanical: Play['weigh'] = findings => ({
+      places: findings.map(each => ({ place: 'need', finding: each.id, why: 'w', mustHold: 'm', mechanical: true })),
+      earlier: [],
+      keep: [],
+    });
+    const green = await rebuildRig(fakes => {
+      fakes.tidies = true;
+    });
+    await playOut(green, { ...faultIn(1), weigh: mechanical });
+    expect(green.fakes.landed).toEqual([`11${'d'.repeat(38)}`]);
+    expect((await green.round())?.n).toBe(1);
+
+    const red = await rebuildRig(fakes => {
+      fakes.tidies = true;
+      fakes.settings = { ...fakes.settings, rounds: 1 };
+      fakes.red = commit => commit.endsWith('d');
+    });
+    await playOut(red, { ...faultIn(1), weigh: mechanical });
+    expect((await red.run())?.state).toBe('tripped');
+  });
+});
+
+describe('the late checks', () => {
+  it('should ask both after the third failed round and give the new design to the next builder', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.settings = { ...DEFAULT_REBUILD, rounds: 5 };
+    });
+
+    await playOut(r, { ...faultIn(1, 2, 3), redesign: 'new', weigh: (findings, old) => ({
+      places: findings.map(each => ({ place: 'need', finding: each.id, why: 'w', mustHold: 'm' })),
+      earlier: old.map(finding => ({ finding, gone: true, how: 'seen' })),
+      keep: [],
+    }) });
+
+    expect(seatsOf(r).filter(each => /checkpointer|redesign/u.test(each))).toEqual(['3 checkpointer', '3 redesign']);
+    const fourth = r.fakes.seated.find(each => each.round === 4 && each.slot === 'builder');
+    expect(fourth?.told[0]).toContain('Refuse the name where it is read.');
+    expect((await r.run())?.state).toBe('passed');
+  });
+
+  it('should stop and ask with the checkpointer’s own words, the same for the item, the Board line and the run', async () => {
+    const r = await rebuildRig();
+
+    await playOut(r, { ...faultIn(1, 2, 3), checkpoint: 'cannot-be-reached' });
+
+    const words = 'The goal cannot be reached this way: the library cannot do it';
+    const run = await r.run();
+    expect(run).toMatchObject({ state: 'tripped', reason: words });
+    expect((await r.told()).at(-1)).toBe(words);
+    expect((await r.now.all())[0]?.now).toEqual({ kind: 'ended', how: 'asked', words });
+    expect(seatsOf(r)).not.toContain('3 redesign');
+  });
+
+  it('should go on without them when they never answer', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.settings = { ...DEFAULT_REBUILD, thinkAfter: 1, rounds: 2 };
+    });
+    for (let look = 0; look < 40 && (await r.round())?.n !== 2; look += 1) {
+      await r.tick();
+      const late = r.fakes.live('checkpointer')[0] ?? r.fakes.live('redesign')[0];
+      if (late === undefined) await act(r, faultIn(1));
+      else r.fakes.advance(16 * MINUTE);
+    }
+
+    expect(seatsOf(r).filter(each => /checkpointer|redesign/u.test(each))).toEqual([
+      '1 checkpointer',
+      '1 checkpointer',
+      '1 redesign',
+      '1 redesign',
+    ]);
+    expect((await r.round())?.n).toBe(2);
+  });
+
+  it('should stop at the round limit and say what was still wrong, in plain words', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.settings = { ...DEFAULT_REBUILD, rounds: 2 };
+    });
+
+    await playOut(r, { review: () => ({ findings: [PROVED] }) });
+
+    const reason = (await r.run())?.reason ?? '';
+    expect(reason).toContain('The round limit is used up.');
+    expect(reason).toContain('still open');
+    expect(reason).not.toMatch(/need|epoch|visit/u);
+  });
+});
+
+describe('somebody who never comes back', () => {
+  it('should replace one of six reviewers once, then end the round unfinished', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.task = facts({ size: 'large', risk: 'high' });
+    });
+    await r.tick();
+    await act(r, {});
+    await r.tick();
+    const silent: Play = { review: seat => (seat.slot === 'review:2:2' ? undefined : {}) };
+    await act(r, silent);
+    r.fakes.advance(46 * MINUTE);
+
+    await r.tick();
+    expect(r.fakes.live('review:').map(each => each.slot)).toEqual(['review:2:2']);
+    expect(r.fakes.seated.filter(each => each.slot === 'review:2:2')).toHaveLength(2);
+    r.fakes.advance(46 * MINUTE);
+    await r.tick();
+
+    expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
+    expect((await r.round())?.n).toBe(2);
+    expect((await r.told()).some(text => text.includes('was not finished'))).toBe(true);
+  });
+
+  it('should stop after two unfinished rounds', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.changesNothing = true;
+    });
+
+    await playOut(r, {});
+
+    expect(await r.run()).toMatchObject({ state: 'tripped' });
+    expect(seatsOf(r)).toEqual(['1 builder', '2 builder']);
+  });
+
+  it('should end the round when the builder’s time is over', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    r.fakes.advance(91 * MINUTE);
+
+    await r.tick();
+
+    expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
+    expect(r.fakes.seated[0]?.state).toBe('ended');
+  });
+});
+
+describe('waiting', () => {
+  it('should take no time from a ferret that stands in the start line, and tell the lead once when it waits and once when it runs', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.line = 'memory';
+    });
+    for (let look = 0; look < 200; look += 1) {
+      await r.tick();
+      r.fakes.advance(MINUTE);
+    }
+    expect((await r.round())?.state).toBe('building');
+    const [builder] = r.fakes.seated;
+    if (builder !== undefined) builder.waitsFor = undefined;
+    r.fakes.advance(80 * MINUTE);
+    await r.tick();
+    await r.tick();
+
+    expect(builder?.state).toBe('live');
+    const told = await r.told();
+    expect(told.filter(text => text.includes('waits: memory'))).toHaveLength(1);
+    expect(told.filter(text => text.includes('runs now'))).toHaveLength(1);
+  });
+
+  it('should wait for ever for room, and start then', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.refusal = { kind: 'waits', why: 'the login has nothing left' };
+    });
+    for (let look = 0; look < 30; look += 1) {
+      await r.tick();
+      r.fakes.advance(60 * MINUTE);
+    }
+    expect(r.fakes.seated).toEqual([]);
+    r.fakes.refusal = undefined;
+
+    await playOut(r, {});
+
+    expect((await r.run())?.state).toBe('passed');
+  });
+
+  it('should start nobody while the brake is on', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.gateRefusal = 'all loops are halted';
+    });
+    await r.tick();
+
+    expect(r.fakes.seated).toEqual([]);
+    expect((await r.told()).join()).toContain('all loops are halted');
+  });
+});
+
+describe('an error that waiting does not cure', () => {
+  const minutes = async (r: RebuildRig, count: number): Promise<void> => {
+    for (let index = 0; index < count; index += 1) {
+      await r.tick();
+      r.fakes.advance(MINUTE);
+    }
+  };
+
+  it.each([
+    ['the work folder', (r: RebuildRig) => void (r.fakes.folderError = 'the disk is full'), 'the work folder: the disk is full'],
+    ['the base', (r: RebuildRig) => void (r.fakes.head = { ok: false, error: 'no commit' }), 'the work folder: no commit'],
+    ['a start', (r: RebuildRig) => void (r.fakes.refusal = { kind: 'error', why: 'no such program' }), 'the start of the builder: no such program'],
+  ])('should say %s once and stop the loop after ten minutes', async (_name, breakIt, words) => {
+    const r = await rebuildRig();
+    breakIt(r);
+    await minutes(r, 9);
+    expect((await r.run())?.state).toBe('active');
+
+    await minutes(r, 3);
+
+    expect(await r.run()).toMatchObject({ state: 'stopped', reason: words });
+    expect((await r.told()).filter(text => text.includes('tried again'))).toHaveLength(1);
+  });
+
+  it('should begin to count anew when it went well in between', async () => {
+    const r = await rebuildRig();
+    r.fakes.folderError = 'busy';
+    await minutes(r, 9);
+    r.fakes.folderError = undefined;
+    await minutes(r, 1);
+    r.fakes.folderError = 'busy';
+    await minutes(r, 5);
+
+    expect((await r.run())?.state).toBe('active');
+  });
+
+  it('should stop a loop whose book is damaged, and never read it as empty', async () => {
+    const r = await rebuildRig();
+    r.folder.plant(REBUILD_BOOKS, '{ not json', 'F12');
+
+    await minutes(r, 12);
+
+    expect(await r.run()).toMatchObject({ state: 'stopped' });
+    expect(r.fakes.seated).toEqual([]);
+  });
+
+  it('should try to land a passed build for ten minutes and then pass it where it is', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.landError = 'the branch is checked out';
+    });
+    for (let look = 0; look < 4; look += 1) {
+      await r.tick();
+      await act(r, {});
+    }
+    expect((await r.run())?.state).toBe('active');
+
+    await minutes(r, 12);
+
+    expect((await r.run())?.state).toBe('passed');
+  });
+});
+
+describe('the lead’s folder', () => {
+  it('should say once how many files are not in the build', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.uncommitted = 3;
+    });
+
+    await playOut(r, { review: seat => (seat.round === 1 ? { findings: [PROVED] } : { closes: ['fnd-1'] }) });
+
+    expect((await r.told()).filter(text => text.includes('3 files in your folder are not committed'))).toHaveLength(1);
+  });
+});
+
+describe('an end from outside', () => {
+  it.each<[string, (r: RebuildRig) => Promise<unknown> | unknown, string]>([
+    ['the lead stops it', async r => await r.stop('enough'), 'stopped'],
+    ['the plan changes', r => void (r.fakes.task = facts({ specMarkdown: `${SPEC}\nmore`, specDigest: digestOf(`${SPEC}\nmore`) })), 'stopped'],
+    ['the yes is taken back', r => void (r.fakes.task = facts({ specApproved: false })), 'stopped'],
+    ['the owner wants no loop', r => void (r.fakes.loop = 'no'), 'stopped'],
+    ['the task is built elsewhere', r => void (r.fakes.task = facts({ stage: 'built' })), 'completed'],
+    ['the lead is gone', r => void r.fakes.leads.clear(), 'stopped'],
+    ['the deadline passes', r => void (r.fakes.task = facts({ deadlineMs: 1 })), 'tripped'],
+  ])('should stop everybody it started when %s', async (_name, happens, state) => {
+    const r = await rebuildRig();
+    await r.tick();
+    expect(r.fakes.live()).toHaveLength(1);
+
+    await happens(r);
+    await r.tick();
+
+    expect((await r.run())?.state).toBe(state as never);
+    expect(r.fakes.live()).toEqual([]);
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+    expect(r.fakes.stopped).not.toContain('fy-lead');
+  });
+
+  it('should ask again to stop a ferret that did not, and keep its folder until then', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const ferret = r.fakes.seated[0]?.ferret ?? '';
+    r.fakes.stubborn.add(ferret);
+    await r.stop('enough');
+    await r.tick();
+    expect(r.fakes.closedFolders).toEqual([]);
+
+    r.fakes.stubborn.clear();
+    await r.tick();
+
+    expect(r.fakes.live()).toEqual([]);
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+  });
+
+  it('should leave a run alone while the lead is not known yet', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.leads.clear();
+      fakes.rosterComplete = false;
+    });
+
+    await r.tick();
+
+    expect((await r.run())?.state).toBe('active');
+    expect(r.fakes.seated).toEqual([]);
+  });
+
+  it('should go on from what was learned when the owner says "more rounds"', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.settings = { ...DEFAULT_REBUILD, rounds: 1 };
+    });
+    await playOut(r, faultIn(1));
+    expect((await r.run())?.state).toBe('tripped');
+
+    await r.start('start-2');
+    await playOut(r, { review: () => ({ closes: ['fnd-1'] }) });
+
+    const builder = r.fakes.seated.find(each => each.round === 2 && each.slot === 'builder');
+    expect(builder?.told[0]).toContain('gone: a blank name writes a row');
+    expect((await r.run())?.state).toBe('passed');
+  });
+});
+
+describe('a daemon that dies', () => {
+  const story: Play = {
+    review: seat => (seat.round === 1 ? { findings: seat.slot === 'review:1:1' ? [PROVED] : [] } : { closes: ['fnd-1'] }),
+  };
+  const setup = (fakes: { task: unknown; red: (commit: string) => boolean; settings: unknown }): void => {
+    fakes.task = facts({ size: 'medium' });
+    fakes.red = commit => commit === sha(1, 1);
+    fakes.settings = { ...DEFAULT_REBUILD, thinkAfter: 1 };
+  };
+
+  it('should end the same after a cut behind every single write and every single effect', async () => {
+    const whole = await rebuildRig(setup as never);
+    await playOut(whole, story);
+    expect((await whole.run())?.state).toBe('passed');
+    const { steps } = whole.fakes;
+    const seats = seatsOf(whole).toSorted();
+    expect(steps).toBeGreaterThan(40);
+
+    for (let cutAt = 1; cutAt <= steps; cutAt += 1) {
+      const r = await rebuildRig(fakes => {
+        setup(fakes as never);
+        fakes.cutAt = cutAt + 1;
+      });
+      await playOut(r, story);
+      const at = `cut after step ${String(cutAt + 1)} of ${String(steps)}`;
+      expect({ at, state: (await r.run())?.state }).toEqual({ at, state: 'passed' });
+      expect({ at, seats: seatsOf(r).toSorted() }).toEqual({ at, seats });
+      expect({ at, live: r.fakes.live().length, closed: r.fakes.closedFolders.length > 0 }).toEqual({ at, live: 0, closed: true });
+      expect({ at, passes: (await r.told()).filter(text => text.startsWith('pass ')).length }).toEqual({ at, passes: 1 });
+    }
+  });
+});

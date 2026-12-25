@@ -1,0 +1,373 @@
+import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import type { DbResult, WorkerDb } from '@ferretry/kernel/worker-db';
+import { err, ok } from '@ferretry/std';
+import {
+  DEFAULT_REBUILD,
+  type Finding,
+  REBUILD_BOOKS,
+  type RebuildSettings,
+  type RoundRunConfig,
+  type WeighRequest,
+} from '../../contract/index.ts';
+import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
+import { RebuildEngine } from '../../daemon/lib/rebuild/engine.ts';
+import { History } from '../../daemon/lib/rebuild/history.ts';
+import { NowSource } from '../../daemon/lib/rebuild/now.ts';
+import type { LoopFerrets, SeatRefusal, Tries } from '../../daemon/lib/rebuild/ports.ts';
+import { SeatStore } from '../../daemon/lib/rebuild/seat-store.ts';
+import { createSeatWords } from '../../daemon/lib/rebuild/words.ts';
+import { RoundStore } from '../../daemon/lib/round-store.ts';
+import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
+import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
+import { LoopsStore } from '../../daemon/lib/store.ts';
+import { HEAD_0 } from './rounds-facts.ts';
+import { Fakes } from './rounds-rig.ts';
+import { world } from './world.ts';
+
+export class Cut extends Error {}
+
+/** One made-up ferret: who it was started as, and what a test let it do. */
+export interface Seated {
+  readonly ferret: string;
+  readonly slot: string;
+  readonly round: number;
+  readonly runtime: string;
+  readonly folder: string;
+  /** The words it was started with, then the ones it was woken with. */
+  readonly told: string[];
+  state: 'live' | 'ended';
+  waitsFor?: string | undefined;
+}
+
+export const REBUILD_CONFIG: RoundRunConfig = {
+  folder: '/work/lead',
+  runtimes: { builder: 'claude-build', reviewers: ['codex-review', 'opus-review'], verifier: 'claude-weigh' },
+  loop: 'rebuild',
+};
+
+/** A 40-digit commit id a test can read: `sha(2, 1)` is what round 2's builder made in its first turn. */
+export const sha = (round: number, turn: number): string => `${String(round)}${String(turn)}`.padEnd(40, 'c');
+
+export class LoopFakes extends Fakes {
+  settings: RebuildSettings = { ...DEFAULT_REBUILD, quickFix: ['tidy it'] };
+  seated: Seated[] = [];
+  /** A start is refused with this, for as long as it is set. */
+  refusal: SeatRefusal | undefined;
+  /** Every new ferret stands in the start line with this word. */
+  line: string | undefined;
+  wakeRefused: string | undefined;
+  uncommitted = 0;
+  loop: 'yes' | 'no' | undefined;
+  /** Ferrets that do not stop when they are asked to. */
+  stubborn = new Set<string>();
+  folderError: string | undefined;
+  landError: string | undefined;
+  changesNothing = false;
+  /** What the named tools change: a new commit, or nothing. */
+  tidies = false;
+  /** Whether the checks are red on a commit. */
+  red: (commit: string) => boolean = () => false;
+  landed: string[] = [];
+  closedFolders: string[] = [];
+  resets: number[] = [];
+  results: string[] = [];
+  /** Every write and every effect counts one; the one with this number happens, and then the daemon dies. */
+  cutAt = 0;
+  steps = 0;
+  private cutNow(): void {
+    this.steps += 1;
+    if (this.steps === this.cutAt) throw new Cut(`cut after step ${String(this.steps)}`);
+  }
+  after<T>(value: T): T {
+    this.cutNow();
+    return value;
+  }
+
+  loopFerrets: LoopFerrets = {
+    start: async request => {
+      if (this.refusal !== undefined) return err(this.refusal);
+      const known = this.seated.find(each => each.ferret === `fy-${request.requestId}`);
+      if (known !== undefined) return ok({ ferret: known.ferret });
+      const [, , , round, ...slot] = request.requestId.split(':');
+      this.seated.push({
+        ferret: `fy-${request.requestId}`,
+        slot: slot.slice(0, -1).join(':'),
+        round: Number(round),
+        runtime: request.runtime,
+        folder: request.folder,
+        told: [request.prompt],
+        state: 'live',
+        waitsFor: this.line,
+      });
+      return this.after(ok({ ferret: `fy-${request.requestId}` }));
+    },
+    look: async ferret => {
+      const seen = this.seated.find(each => each.ferret === ferret);
+      if (seen === undefined) return { standing: 'gone' };
+      return seen.state === 'ended' ? { standing: 'ended' } : { standing: 'live', waitsFor: seen.waitsFor };
+    },
+    wake: async (ferret, words) => {
+      if (this.wakeRefused !== undefined) return err(this.wakeRefused);
+      const seen = this.of(ferret);
+      if (seen.state === 'ended') {
+        seen.told.push(words);
+        seen.state = 'live';
+      }
+      return this.after(ok(undefined));
+    },
+    stopAll: async ferret => {
+      if (this.stubborn.has(ferret)) return 1;
+      const seen = this.seated.find(each => each.ferret === ferret);
+      if (seen?.state === 'live') {
+        seen.state = 'ended';
+        this.stopped.push(ferret);
+      }
+      return this.after(0);
+    },
+    leadStanding: async lead => await this.ferrets.leadStanding(lead),
+  };
+
+  of(ferret: string): Seated {
+    const seen = this.seated.find(each => each.ferret === ferret);
+    if (seen === undefined) throw new Error(`nobody is called ${ferret}`);
+    return seen;
+  }
+  live(slot = ''): Seated[] {
+    return this.seated.filter(each => each.state === 'live' && each.slot.startsWith(slot));
+  }
+
+  tries: Tries = {
+    open: async (run, base) => {
+      if (this.folderError !== undefined) return err(this.folderError);
+      const path = `/loops/${run.task}-g${String(run.generation)}`;
+      return ok({
+        path,
+        reset: async n => {
+          this.resets.push(n);
+          return this.after(ok(undefined));
+        },
+        leftovers: async () => ['left.txt'],
+        squash: async message => {
+          if (this.changesNothing) return ok({ kind: 'nothing-changed' as const });
+          const round = Number(/round ([0-9]+)/u.exec(message)?.[1]);
+          const builders = this.seated.filter(each => each.slot === 'builder' && each.round === round);
+          const turns = builders.reduce((sum, each) => sum + each.told.length, 0);
+          return this.after(ok({ kind: 'commit' as const, sha: sha(round, turns) }));
+        },
+        tidy: async commit =>
+          this.after(
+            this.tidies ? ok({ kind: 'commit' as const, sha: `${commit.slice(0, 2)}${'d'.repeat(38)}` }) : ok({ kind: 'nothing-changed' as const }),
+          ),
+      });
+    },
+    land: async (run, commit) => {
+      if (this.landError !== undefined) return err(this.landError);
+      if (this.landed.at(-1) !== commit) this.landed.push(commit);
+      return this.after(ok({ branch: `loop/${run.task}` }));
+    },
+    close: async run => {
+      this.closedFolders.push(`${run.task}-g${String(run.generation)}`);
+    },
+  };
+
+  /** Counts every write that landed. */
+  cutting(db: WorkerDb): WorkerDb {
+    return {
+      ...db,
+      mutate: async mutation => {
+        const done: DbResult<never> = (await db.mutate(mutation)) as never;
+        if (done.ok) this.cutNow();
+        return done;
+      },
+    };
+  }
+}
+
+/** The engine over the real rows and the real book; only what stands outside of Loops is made up. */
+export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: RoundRunConfig = REBUILD_CONFIG) {
+  const w = await world();
+  const fakes = new LoopFakes();
+  setup?.(fakes);
+  const folder = new MemoryStateFolder(() => fakes.now);
+  const state = folder.port([REBUILD_BOOKS]);
+  const books = new BookStore({
+    read: async (...args) => await state.read(...args),
+    update: async (...args) => fakes.after(await state.update(...args)),
+  });
+  const db = fakes.cutting(w.db);
+  const loops = new LoopsStore(db);
+  const rounds = new RoundStore(loops, db);
+  const runs = new RunStore(loops, db);
+  const ledger = new Ledger(loops, db);
+  const seats = new SeatStore(loops, db);
+  const nowMs = () => fakes.now;
+  const warn = (what: string, detail: object) => void fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
+  const settings = () => fakes.settings;
+  const now = new NowSource({ runs, rounds, seats, books, ferrets: fakes.loopFerrets, settings, nowMs, warn });
+  const build = () =>
+    new RebuildEngine({
+      rounds,
+      runs,
+      ledger,
+      books,
+      seats,
+      board: fakes.board,
+      choice: { loopOf: async () => fakes.loop },
+      ferrets: fakes.loopFerrets,
+      git: fakes.git,
+      leadFolder: { uncommitted: async () => fakes.uncommitted },
+      commands: {
+        reaches: () => true,
+        open: async (_lead, path, commit) => {
+          fakes.snapshots.push(commit);
+          return ok({
+            run: async ({ command }) => {
+              fakes.ran.push(`${path}: ${command}`);
+              return fakes.red(commit)
+                ? { exitCode: 1, timedOut: false, tail: `red on ${commit.slice(0, 4)}` }
+                : { exitCode: 0, timedOut: false, tail: 'ok' };
+            },
+            close: async () => undefined,
+          });
+        },
+      },
+      limits: fakes.limits,
+      tries: fakes.tries,
+      words: createSeatWords({ ownerWords: async () => 'Please refuse a blank name.' }),
+      results: { passed: async (run, commit) => void fakes.results.push(`${run.task} ${commit}`) },
+      settings,
+      changed: task => now.changed(task),
+      nowMs,
+      warn,
+    });
+  let engine = build();
+  const start = async (id = 'start-1', at = config) =>
+    await runs.start('fy-lead', id, { task: 'F12', project: 'unfiled', lead: 'fy-lead', config: at, at: fakes.now });
+  await start();
+  /** One look, until nobody has anything more to do at once. */
+  const tick = async (): Promise<void> => {
+    await engine.tick();
+    await engine.idle();
+  };
+  return {
+    w,
+    fakes,
+    folder,
+    books,
+    rounds,
+    runs,
+    ledger,
+    seats,
+    now,
+    history: new History(rounds, books),
+    start,
+    tick,
+    /** The daemon starts again: a new engine that knows only what was written. */
+    restart: () => {
+      engine = build();
+    },
+    stop: async (reason: string) => {
+      const run = await runs.get('F12');
+      if (run !== undefined) await engine.stop(run, reason);
+    },
+    run: async () => await runs.get('F12'),
+    round: async () => await rounds.latestRound('F12'),
+    book: async () => await books.read('F12'),
+    /** What the lead was told, in order. */
+    told: async () =>
+      (await ledger.outboxOf('F12')).map(entry => (entry.message.type === 'pass' ? `pass ${entry.message.sha}` : entry.message.text)),
+  };
+}
+export type RebuildRig = Awaited<ReturnType<typeof rebuildRig>>;
+
+export const PROVED = {
+  lens: 'rules',
+  severity: 'high',
+  text: 'a blank name writes a row',
+  evidence: [{ kind: 'test', detail: 'blank.test.ts: writes a row' }],
+  outsideDiff: false,
+};
+
+/** What each made-up ferret does when its turn comes; a seat nobody names does the ordinary thing. */
+export interface Play {
+  /** `false`: the builder of this round is not finished yet. */
+  readonly build?: (seat: Seated) => boolean;
+  /** The findings one review seat sends; `undefined`: it never comes back. */
+  readonly review?: (seat: Seated) => { readonly findings?: readonly object[]; readonly closes?: readonly string[] } | undefined;
+  readonly weigh?: (findings: readonly Finding[], unsettled: readonly string[], round: number) => Omit<WeighRequest, 'sha'> | undefined;
+  readonly checkpoint?: 'go-on' | 'cannot-be-reached' | 'not-worth-it';
+  readonly redesign?: 'keep' | 'new';
+}
+
+const everyNeed: NonNullable<Play['weigh']> = (findings, unsettled) => ({
+  places: findings.map(finding => ({ place: 'need', finding: finding.id, why: 'it hurts a person', mustHold: `gone: ${finding.text}` })),
+  earlier: unsettled.map(finding => ({ finding, gone: false, how: 'it is still there' })),
+  keep: ['the retry keeps its delay'],
+});
+
+/** Every living ferret does its work once, as the verbs would write it; a cut in the middle is a daemon that died then. */
+export const act = async (r: RebuildRig, play: Play): Promise<void> => {
+  const { fakes, rounds, books } = r;
+  const run = await r.run();
+  const round = await r.round();
+  if (run === undefined || round === undefined) return;
+  const at = { generation: run.generation, round: round.n, at: fakes.now };
+  for (const seat of fakes.live()) {
+    if (seat.waitsFor !== undefined || seat.round !== round.n) continue;
+    if (seat.slot === 'builder') {
+      if (play.build?.(seat) !== false) seat.state = 'ended';
+    } else if (seat.slot.startsWith('review:')) {
+      const said = play.review === undefined ? {} : play.review(seat);
+      if (said === undefined || round.headSha === null) continue;
+      const by = { caller: seat.ferret, requestId: `f-${seat.ferret}` };
+      if ((said.findings ?? []).length > 0)
+        await rounds.submitFindings(by, { task: 'F12', round: round.n, sha: round.headSha, findings: said.findings as never });
+      await rounds.recordVerdict(
+        { caller: seat.ferret, requestId: `v-${seat.ferret}` },
+        {
+          task: 'F12',
+          round: round.n,
+          verdict: { reviewer: seat.ferret, sha: round.headSha, verdict: (said.findings ?? []).length > 0 ? 'blocked' : 'ready' },
+          addresses: (said.closes ?? []).map(finding => ({ finding, outcome: 'resolved' as const })),
+        },
+      );
+      seat.state = 'ended';
+    } else if (seat.slot === 'dampener') {
+      const { findings, unsettled } = await r.history.toWeigh(run, round);
+      const said = (play.weigh ?? everyNeed)(findings, unsettled.map(need => need.finding.id), round.n);
+      if (said === undefined || round.headSha === null) continue;
+      await books.record('F12', at, { kind: 'weighing', by: seat.ferret, answer: { ...said, sha: round.headSha } });
+      seat.state = 'ended';
+    } else if (seat.slot === 'checkpointer') {
+      const answer = play.checkpoint ?? 'go-on';
+      await books.record('F12', at, { kind: 'checkpoint', by: seat.ferret, answer: { answer, why: 'the library cannot do it' } });
+      seat.state = 'ended';
+    } else {
+      await books.record('F12', at, {
+        kind: 'redesign',
+        by: seat.ferret,
+        answer:
+          play.redesign === 'new'
+            ? { answer: 'new', why: 'two builds failed alike', page: 'Refuse the name where it is read.' }
+            : { answer: 'keep', why: 'the way is right' },
+      });
+      seat.state = 'ended';
+    }
+  }
+};
+
+/** Looks and acts in turn until the run is over; a cut daemon starts again. Answers how many looks it took. */
+export const playOut = async (r: RebuildRig, play: Play, looks = 60): Promise<number> => {
+  for (let look = 1; look <= looks; look += 1) {
+    try {
+      await r.tick();
+      if ((await r.run())?.state !== 'active') return look;
+      await act(r, play);
+    } catch (error) {
+      if (!(error instanceof Cut)) throw error;
+    }
+    if (r.fakes.steps >= r.fakes.cutAt && r.fakes.cutAt > 0) r.restart();
+    r.fakes.advance(15_000);
+  }
+  throw new Error(`the run is not over after ${String(looks)} looks: ${JSON.stringify(await r.round())}`);
+};

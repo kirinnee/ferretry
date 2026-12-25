@@ -10,6 +10,9 @@ import type { Epoch, Ledger } from '../rounds/ledger.ts';
 import type { LoopFerrets } from './ports.ts';
 import type { SeatRow, SeatStore } from './seat-store.ts';
 
+/** How exact the clock of a waiting ferret is kept: one write a minute, not one at every look. */
+const WAIT_NOTED_MS = 60_000;
+
 export interface SeatDeps {
   readonly ledger: Pick<Ledger, 'intend' | 'launched' | 'promptOf'>;
   readonly seats: SeatStore;
@@ -149,7 +152,7 @@ export class Seats {
     const seen = await ferrets.look(ferret);
     if (seen.standing !== 'live') return { kind: 'ended', ferret };
     if (seen.waitsFor !== undefined) {
-      await seats.stillWaits(row, ferret, nowMs());
+      if (nowMs() - since >= WAIT_NOTED_MS) await seats.stillWaits(row, ferret, nowMs());
       return { kind: 'waits', why: seen.waitsFor, ferret };
     }
     if (nowMs() - since <= minutes * 60_000) return { kind: 'runs', ferret };
