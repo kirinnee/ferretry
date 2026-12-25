@@ -69,7 +69,11 @@ const loginView = (over: {
   harnesses?: readonly KnownHarnessKey[];
   store?: string;
   word?: string;
+  /** The health level of a login that WAS signed in and was refused (`LoginView.ended`). */
+  ended?: boolean;
   disabled?: LoginView['disabled'];
+  /** The provider the login declares (an environment login may say it). */
+  provider?: 'anthropic' | 'openai';
 }) =>
   ({
     id: over.id ?? 'main',
@@ -77,7 +81,9 @@ const loginView = (over: {
     harnesses: over.harnesses ?? [over.harness ?? 'claude-code'],
     ...(over.store === undefined ? {} : { store: over.store }),
     status: { word: over.word ?? 'ready' },
+    ...(over.ended === true ? { ended: { signIn: 1, reason: 'rejected', since: '2026-11-08T11:00:00.000Z' } } : {}),
     ...(over.disabled === undefined ? {} : { disabled: over.disabled }),
+    ...(over.provider === undefined ? {} : { provider: over.provider }),
   }) as unknown as LoginView;
 
 interface Rig {
@@ -269,6 +275,106 @@ describe('createRuntimesApi — default runtime', () => {
   });
   it('skips an implicit fallback whose missing login cannot identify its harness', async () => {
     should(await api({ runtimes: { 'claude-default': runtimeFile({ login: 'missing' }) } }).default()).equal('main');
+  });
+});
+
+describe('createRuntimesApi — a login that ENDED keeps its derived runtime (so a ferret on it can be moved for "login ended")', () => {
+  const ended = (id: string) => loginView({ id, word: 'needs_sign_in', ended: true });
+
+  it('lists the derived runtime of an ended login, not launchable, with the sign-in reason; a login never signed in derives none', async () => {
+    const rig = api({
+      runtimes: {},
+      logins: [ended('claude-out'), loginView({ id: 'codex-new', harness: 'codex', word: 'needs_sign_in' })],
+    });
+
+    const listed = await rig.list();
+
+    should(listed.map(summary => summary.id)).deepEqual(['claude-out']);
+    should(listed[0]?.launch).deepEqual({ available: false, reason: 'Login claude-out needs sign-in' });
+  });
+
+  it('refuses a start on it with "sign in", not "unknown runtime"', async () => {
+    const rig = api({ runtimes: {}, logins: [ended('claude-out')] });
+
+    should(await rig.resolve('claude-out' as never)).deepEqual({
+      ok: false,
+      refusal: 'not_signed_in',
+      sentence: 'Login claude-out needs sign-in',
+    });
+  });
+
+  it('leaves nothing behind when the login is deleted, and when it is signed in again the runtime is simply ready', async () => {
+    should((await api({ runtimes: {}, logins: [] }).list()).map(summary => summary.id)).deepEqual([]);
+    const again = api({ runtimes: {}, logins: [loginView({ id: 'claude-out' })] });
+    should((await again.list())[0]?.launch).deepEqual({ available: true });
+  });
+
+  it('is not the default while it cannot start: a saved default on it falls to the next runtime that can', async () => {
+    const logins = [loginView({ id: 'claude-two' }), ended('claude-out')];
+
+    should(await api({ runtimes: {}, logins, defaultSetting: 'claude-out' }).default()).equal('claude-two');
+  });
+
+  it('goes, when the default cannot start, to a ready login of the SAME harness and provider before any other harness', async () => {
+    // A nameless start whose saved default is an ended Codex login: the second Codex login, not the Claude login that sorts first.
+    const logins = [
+      loginView({ id: 'claude-main' }),
+      loginView({ id: 'codex-b', harness: 'codex' }),
+      loginView({ id: 'codex-a', harness: 'codex', word: 'needs_sign_in', ended: true }),
+    ];
+    const rig = api({ runtimes: {}, logins, defaultSetting: 'codex-a' });
+
+    should(await rig.default()).equal('codex-b');
+    should(await rig.resolve(undefined)).containDeep({ ok: true });
+  });
+
+  it('is as before when no ready login has the same harness and provider: Claude Code first, a Codex login of another provider passed over', async () => {
+    const logins = [
+      loginView({ id: 'claude-main' }),
+      loginView({ id: 'codex-env', harness: 'codex', provider: 'anthropic' }),
+      loginView({ id: 'codex-a', harness: 'codex', word: 'needs_sign_in', ended: true }),
+    ];
+
+    should(await api({ runtimes: {}, logins, defaultSetting: 'codex-a' }).default()).equal('claude-main');
+    should(
+      await api({
+        runtimes: {},
+        logins: [
+          loginView({ id: 'codex-a', harness: 'codex', word: 'needs_sign_in', ended: true }),
+          loginView({ id: 'claude-main' }),
+        ],
+        defaultSetting: 'codex-a',
+      }).default(),
+    ).equal('claude-main');
+  });
+
+  it('is not the fallback default either (the fallback name claude-default on an ended login, a second login ready)', async () => {
+    const logins = [ended('claude-default'), loginView({ id: 'claude-two' })];
+
+    should(await api({ runtimes: {}, logins }).default()).equal('claude-two');
+  });
+
+  it('stays the saved default when its login is SWITCHED OFF (not ended): the start is refused, never silently sent to another login', async () => {
+    const off = loginView({ id: 'claude-off', disabled: { reason: 'billing', until: '2026-12-01' } as never });
+    const rig = api({ runtimes: {}, logins: [off, loginView({ id: 'claude-two' })], defaultSetting: 'claude-off' });
+
+    should(await rig.default()).equal('claude-off');
+    should(await rig.resolve(undefined)).containDeep({ ok: false, refusal: 'disabled' });
+  });
+
+  it('stays the fallback default when its login is SWITCHED OFF, a second login ready', async () => {
+    const off = loginView({ id: 'claude-default', disabled: { reason: 'billing', until: '2026-12-01' } as never });
+    const rig = api({ runtimes: {}, logins: [off, loginView({ id: 'claude-two' })] });
+
+    should(await rig.default()).equal('claude-default');
+    should(await rig.resolve(undefined)).containDeep({ ok: false, refusal: 'disabled' });
+  });
+
+  it('is the default when nothing else can start, so a start says "sign in" and not "no default"', async () => {
+    const rig = api({ runtimes: {}, logins: [ended('claude-out')] });
+
+    should(await rig.default()).equal('claude-out');
+    should(await rig.resolve(undefined)).containDeep({ ok: false, refusal: 'not_signed_in' });
   });
 });
 

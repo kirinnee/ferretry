@@ -77,12 +77,18 @@ describe('what the Warden sees of the ferrets the owner drives', () => {
     should(drivenSightings(sessions, NOW, options)).be.empty();
   });
 
-  it('should leave a ferret that shows no sign of life to the row that is not turned yet: no key, no word from here', () => {
+  it('should see a ferret that shows no sign of life, with its last sign and since when, and nothing more', () => {
     // Arrange
-    const sessions = [view('d1', { status: 'running', startedAt: ago(90) }, {}, { frozenAt: ago(30) })];
+    const sessions = [
+      view('d1', { status: 'running', startedAt: ago(90), lastTranscriptAt: ago(40) }, {}, { frozenAt: ago(30) }),
+    ];
 
-    // Act and assert
-    should(drivenSightings(sessions, NOW, options)).be.empty();
+    // Act
+    const seen = drivenSightings(sessions, NOW, options);
+
+    // Assert
+    should(kinds(seen)).eql(['d1:agent_frozen']);
+    should(seen[0]).containEql({ since: ago(30), lastSeen: ago(40) });
   });
 
   it('should see a wait past its time and a wait for a ferret that is gone, with what it waits for and since when', () => {

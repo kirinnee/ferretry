@@ -18,13 +18,14 @@ import type { CheckId } from './interactive-gate.ts';
 import { drivenMayRun, isDriven } from './interactive-gate.ts';
 import { detectAnomalies, type WardenAnomalyKind, type WardenDetectOptions } from './detect.ts';
 import { instantMs, pacificOf } from './time.ts';
-import type { WardenSessionView } from './types.ts';
+import { livenessLedgerOf, type WardenSessionView } from './types.ts';
 
 /** The kinds this file tells, and the row of the table each belongs to. */
 const ROW_OF_KIND = {
   dead_monitor: 'dead-monitor-and-waits',
   declared_wait_overdue: 'dead-monitor-and-waits',
   peer_wait_unanswerable: 'dead-monitor-and-waits',
+  agent_frozen: 'no-sign-of-life',
 } as const satisfies Partial<Record<WardenAnomalyKind, CheckId>>;
 
 /** What can be seen of a driven ferret. */
@@ -40,6 +41,8 @@ export interface DrivenSighting {
   readonly until?: string;
   /** What the ferret said it waits for. */
   readonly condition?: string;
+  /** For a ferret with no sign of life: the last sign of its own (a model line, a counter, a program), when the ledger knows it. */
+  readonly lastSeen?: string;
   /** The ferret it waits for, by name. */
   readonly peer?: string;
   /** Whether that ferret is still a known ferret (it has ended) or is gone altogether. */
@@ -101,6 +104,15 @@ export function drivenSightings(
       const wait = byId.get(anomaly.sessionId)?.state.waiting;
       const kind = anomaly.kind as DrivenKind;
       if (kind === 'dead_monitor') return { sessionId: anomaly.sessionId, kind };
+      if (kind === 'agent_frozen') {
+        const seen = lastSignOfLife(byId.get(anomaly.sessionId));
+        return {
+          sessionId: anomaly.sessionId,
+          kind,
+          ...(anomaly.since === undefined ? {} : { since: anomaly.since }),
+          ...(seen === undefined ? {} : { lastSeen: seen }),
+        };
+      }
       return {
         sessionId: anomaly.sessionId,
         kind,
@@ -115,6 +127,22 @@ export function drivenSightings(
           : {}),
       };
     });
+}
+
+/** The newest of the ferret's own signs the monitor kept: its model line, a counter or token moving, a program of its own. */
+function lastSignOfLife(view: WardenSessionView | undefined): string | undefined {
+  if (view === undefined) return undefined;
+  const ledger = livenessLedgerOf(view.state);
+  const newest = [
+    ledger.lastTranscriptAt,
+    ledger.lastTokenAdvanceAt,
+    ledger.lastCounterAdvanceAt,
+    ledger.lastSubprocessAt,
+  ]
+    .map(stamp => instantMs(stamp))
+    .filter((ms): ms is number => ms !== undefined)
+    .reduce<number | undefined>((best, ms) => (best === undefined || ms > best ? ms : best), undefined);
+  return newest === undefined ? undefined : new Date(newest).toISOString();
 }
 
 /** How long after a helper crashed the revive may still be about to start it (its backoff, the brake): it is not told as "ended" before. */
@@ -167,6 +195,20 @@ export function drivenWords(
       ].join('\n'),
       context: untouched,
       howToResolve: `Tell ${it} in its chat to go on without the answer, or whom to ask.`,
+    };
+  }
+  if (sighting.kind === 'agent_frozen') {
+    const seen = atWords(sighting.lastSeen);
+    return {
+      subject: `${clipName(who, 22)} shows no sign of life`,
+      why: [
+        seen === undefined
+          ? `${clipName(who, 40)} has shown no sign of life for a long while.`
+          : `${clipName(who, 40)} has shown no sign of life since ${seen}.`,
+        'No new work, no counter moving and no program of its own running.',
+      ].join('\n'),
+      context: untouched,
+      howToResolve: `Open it and look. If it hangs, press Esc there, or restart it from its page. This leaves the list when it moves.`,
     };
   }
   if (sighting.kind === 'declared_wait_overdue') {
