@@ -66,7 +66,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     {
       name: 'Decisions',
       from: 'standard',
-      hint: 'Every choice between options, each marked owner, lead, rule or new (new needs the owner).',
+      hint: 'Every choice between options, each marked owner, lead, rule or new (new: the owner is asked, or only told when he pressed "Build it"). What the wish did not ask for is no new: ask him on the item.',
     },
     { name: 'Not doing', from: 'standard', hint: 'What is out of scope, so nobody wonders.' },
     {
