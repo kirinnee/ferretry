@@ -40,6 +40,8 @@ export interface HeldQuestion {
 export const CourseHoldSchema = z.strictObject({
   /** Why it is not built yet and the ONE next step, in the source's own words. A refused move and a done that moved nothing both say it. */
   why: z.string().trim().min(1).max(1_200),
+  /** Which hold it is, when the same words may come again (a second run on one task): a done that meets a new one is told of it again. */
+  key: z.string().min(1).max(100).optional(),
   /** The source asks the owner about it already: the ferret is not started again for the next step, it waits for the owner. */
   asksOwner: z.literal(true).optional(),
 });

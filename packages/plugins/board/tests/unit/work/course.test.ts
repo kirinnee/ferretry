@@ -59,6 +59,18 @@ describe('what a plugin says of a task it takes part in', () => {
     should(await moved([{ holds: async () => new Map([[ID, { why: '' }]]) }])).match(unread);
   });
 
+  it('should not wait for a plugin that does not answer in time, and stop its clock when one does', async () => {
+    const stops: AbortSignal[] = [];
+    const sleep = (over: boolean) => async (_ms: number, stop: AbortSignal) => {
+      stops.push(stop);
+      if (!over) await new Promise(resolve => stop.addEventListener('abort', resolve));
+    };
+    const hangs: TaskCourse = { holds: async () => await new Promise(() => undefined) };
+    await should(readCourse(() => [hangs], sleep(true)).hold(task())).be.rejectedWith('no answer in time');
+    should((await readCourse(() => [holding()], sleep(false)).hold(task()))?.why).equal(WHY);
+    should(stops.map(stop => stop.aborted)).eql([true, true]);
+  });
+
   it('should ask with the version of the plan that stands', async () => {
     const seen: unknown[] = [];
     const source: TaskCourse = {
