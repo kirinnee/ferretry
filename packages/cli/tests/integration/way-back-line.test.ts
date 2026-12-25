@@ -67,7 +67,7 @@ if [ -n "$out" ]; then cp "${rel}/$name" "$out"; else cat "${rel}/$name"; fi
   );
   chmodSync(join(bin, 'curl'), 0o755);
   // The stand-in fy the way back ends by calling: it only logs, so a test can count the restarts.
-  writeFileSync(join(bin, 'fy'), `#!/bin/sh\necho "$*" >> "${join(root, 'fy.log')}"\n`);
+  writeFileSync(join(bin, 'fy'), `#!/bin/sh\necho "\$*" >> "${join(root, 'fy.log')}"\n`);
   chmodSync(join(bin, 'fy'), 0o755);
   return { root, home, bin };
 }
