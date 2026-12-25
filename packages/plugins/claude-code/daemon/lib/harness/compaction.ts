@@ -50,7 +50,7 @@ const SESSION = '"${FY_SESSION_ID:-<your session id>}"';
 export const CLAUDE_REABSORB_LINES = COMPACTION_REABSORB_LINES;
 
 /** What the summary must keep, printed before the compaction. */
-export const CLAUDE_KEEP_LINES = COMPACTION_KEEP_LINES;
+const CLAUDE_KEEP_LINES = COMPACTION_KEEP_LINES;
 
 /** `printf` argument for the ferret's own session folder: `FY_HOME` (every launch hands the pane) + the folder Ferrets keeps sessions in + the id. */
 const FOLDER = `"\${FY_HOME:-<your Ferretry home>}/${FERRET_SESSIONS_FOLDER}/\${FY_SESSION_ID:-<your session id>}"`;

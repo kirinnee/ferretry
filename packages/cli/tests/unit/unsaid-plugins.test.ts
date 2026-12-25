@@ -85,7 +85,7 @@ describe('a plugin that is off is not talked about', () => {
     // A group that is gone says that it is off; only a word nothing owns is "unknown verb".
     const group = await run(false, ['round', '--help']);
     should(group.code).equal(69);
-    should(group.err).containEql('Loops is turned off.');
+    should(group.err).containEql('Loops is turned off');
     should((await run(false, ['roundd', '--help'])).err).containEql('unknown verb');
     for (const words of [
       ['job', 'loop', '--help'],
@@ -94,7 +94,7 @@ describe('a plugin that is off is not talked about', () => {
     ]) {
       const off = await run(false, words, { environment: { FY_SESSION_ID: 'lead', FY_SESSION_TOKEN: 'fys_made-up' } });
       should(off.code).not.equal(0);
-      should(off.err).containEql('Loops is turned off.');
+      should(off.err).containEql('Loops is turned off');
       should(off.seen).eql([]);
     }
   });

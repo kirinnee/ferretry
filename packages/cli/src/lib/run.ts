@@ -288,7 +288,15 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     }
     if (forward?.kind === 'forward') resolved = resolveVerb(table, forward.tokens);
   }
-  if (resolved.kind === 'unknown') return unknownVerb(world, resolved);
+  if (resolved.kind === 'unknown') {
+    // The bare word of a group that is gone with its plugin says that it is off, as its help does. A word no verb starts with asks the daemon nothing.
+    const gone = whatIsOffAmong(table, tokens);
+    if (gone !== undefined && whatIsOffAmong(await helpTable(table, world, leading.asOwner), tokens) === undefined) {
+      io.err(`${offSentence(world, surfaces, gone)}\n`);
+      return EXIT.unavailable;
+    }
+    return unknownVerb(world, resolved);
+  }
 
   if (resolved.kind === 'subverb') {
     // A group whose every sub-verb belongs to a plugin that is off is off, not a list to choose from.
