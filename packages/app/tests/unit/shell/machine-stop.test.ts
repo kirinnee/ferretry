@@ -104,6 +104,23 @@ describe('which end state a machine is in', () => {
     expect(stopOf(runtime, 'd1')).toEqual({ kind: 'unreadable', machine: 'laptop', detail: 'the carrier dropped' });
   });
 
+  for (const [how, error] of [
+    ['alone', new RelaySessionError('too many connections (4429)', RELAY_CLOSE_CODES.rendezvousBusy)],
+    [
+      'before another carrier',
+      new RelaySessionError('relay: too many connections (4429); direct: no answer (1006)', 1006),
+    ],
+  ] as const)
+    test(`a list the relay's count of dials refused (${how}) says that it passes, not to check the machine`, async () => {
+      const runtime = await runtimeOf({ plugins: () => Promise.reject(error) });
+      const facts = stopOf(runtime, 'd1');
+      if (facts === undefined) throw new Error('no stop');
+      const page = describeStop(facts);
+      expect(page.why).toContain('passes within a minute');
+      expect(page.why).not.toContain('reachable');
+      expect(page.headline).not.toContain('Too many pages');
+    });
+
   const walked = `${'the tunnel did not answer; '.repeat(12)}relay: session limit reached (4429)`;
   for (const said of ['session limit reached', 'the relay has no place left for this page', walked])
     test(`a list no place was left to read (${said.slice(-40)}) says to close a page, not to check the machine`, async () => {

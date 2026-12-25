@@ -114,36 +114,41 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
     p.client.stop();
   }, 60_000);
 
-  test('a list only remembered stays while the relay has no place for the page: rows and calls go on, sockets wait', async () => {
-    const full = (): never => {
-      throw new RelaySessionError('session limit reached', RELAY_CLOSE_CODES.rendezvousBusy);
-    };
-    let list: () => TransportAnswer = full;
-    const transport = new FakeTransport((request: TransportRequest) =>
-      request.path === '/v1/plugins' ? list() : request.path === '/v1/board' ? full() : json({}, 404),
-    );
-    const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
-    if (remembered.kind !== 'read') throw new Error('not a list');
-    const client = new DaemonClient({ transport, surfaces: compiled, remembered });
-    const told: (string | undefined)[] = [];
-    client.onChange(() => told.push(client.inventory?.kind));
-    void client.start();
-    await wait(40_000);
-    expect(told).toEqual([]);
-    expect(client.standing('board').state).toBe('allowed');
-    // A call is answered at once, not held until a page closes.
-    await expect(client.forPackage('board').call('GET /v1/board')).rejects.toThrow(
-      'Too many pages of this machine are open',
-    );
-    expect(transport.requests.filter(sent => sent.path === '/v1/board')).toHaveLength(1);
-    client.forPackage('board').socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
-    await wait(1_000);
-    expect(transport.sockets).toHaveLength(0);
-    list = () => json(inventoryOf(compiled));
-    await until(() => transport.sockets.length === 1, 'the stream, once the list was read', 40_000);
-    expect(client.inventory?.kind).toBe('read');
-    client.stop();
-  }, 60_000);
+  test.each([
+    ['session limit reached', 'Too many pages of this machine are open'],
+    ['too many connections', 'was lost before it answered'],
+  ])(
+    'a list only remembered stays while the relay refuses the page (%s): rows and calls go on, sockets wait',
+    async (reason, sentence) => {
+      const full = (): never => {
+        throw new RelaySessionError(reason, RELAY_CLOSE_CODES.rendezvousBusy);
+      };
+      let list: () => TransportAnswer = full;
+      const transport = new FakeTransport((request: TransportRequest) =>
+        request.path === '/v1/plugins' ? list() : request.path === '/v1/board' ? full() : json({}, 404),
+      );
+      const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
+      if (remembered.kind !== 'read') throw new Error('not a list');
+      const client = new DaemonClient({ transport, surfaces: compiled, remembered });
+      const told: (string | undefined)[] = [];
+      client.onChange(() => told.push(client.inventory?.kind));
+      void client.start();
+      await wait(40_000);
+      expect(told).toEqual([]);
+      expect(client.standing('board').state).toBe('allowed');
+      // A call is answered at once, not held until a page closes.
+      await expect(client.forPackage('board').call('GET /v1/board')).rejects.toThrow(sentence);
+      expect(transport.requests.filter(sent => sent.path === '/v1/board')).toHaveLength(1);
+      client.forPackage('board').socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
+      await wait(1_000);
+      expect(transport.sockets).toHaveLength(0);
+      list = () => json(inventoryOf(compiled));
+      await until(() => transport.sockets.length === 1, 'the stream, once the list was read', 40_000);
+      expect(client.inventory?.kind).toBe('read');
+      client.stop();
+    },
+    60_000,
+  );
 
   test('an ask on its way as the ten seconds end lets the waiting sockets go when it answers', async () => {
     const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
