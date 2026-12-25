@@ -6,10 +6,12 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
-import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
+import type { TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
+import { testPluginClient } from '@ferretry/kernel/testing';
 import { createLoopPanel } from '../../app/views/loop-part.tsx';
 import { createRoundsPanel } from '../../app/views/round-detail.tsx';
 import { buildRoundVerbs } from '../../cli/lib/round-commands.ts';
+import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
 import rows from '../fixtures/old-loop-rows.json';
 import { type RebuildRig, rebuildRig } from '../support/rebuild-rig.ts';
 import { HEAD_A, HEAD_B } from '../support/rounds-facts.ts';
@@ -50,32 +52,19 @@ const left = <R extends Pick<RebuildRig, 'w'>>(r: R, tables: Tables): R => {
   return r;
 };
 
-/** The daemon's own routes, as the page and `fy` call them. */
-const clientOf = (r: RebuildRig): PluginClient =>
-  ({
-    call: async (
-      route: string,
-      init: { readonly params?: Readonly<Record<string, string>>; readonly query?: Readonly<Record<string, string>> } = {},
-    ) => {
-      const [method = '', path = ''] = route.split(' ');
-      const at = path.replaceAll(/:(\w+)/gu, (_all, name: string) => init.params?.[name] ?? '');
-      const query = new URLSearchParams(init.query ?? {}).toString();
-      const answer = await r.w.call(method, query === '' ? at : `${at}?${query}`);
-      if (answer.status !== 200) throw new Error(`${route} answered ${String(answer.status)}`);
-      return answer.json;
-    },
-  }) as unknown as PluginClient;
-
 const typed = async (r: RebuildRig, verb: 'round show' | 'round status', round?: string): Promise<string> => {
   const out: string[] = [];
   const io: TerminalIo = { out: text => out.push(text), err: text => out.push(text), isTty: false };
   const invocation = { args: ['F12'], options: round === undefined ? {} : { round } } as unknown as VerbInvocation;
-  expect(await buildRoundVerbs(clientOf(r), io)[verb](invocation)).toBe(0);
+  const client = testPluginClient(r.w.host);
+  const verbs = { ...buildRoundVerbs(client, io), ...buildRunVerbs(client, io) };
+  expect(await verbs[verb](invocation)).toBe(0);
   return out.join('');
 };
 
 const page = async (r: RebuildRig): Promise<string> => {
-  const [Rounds, Loop] = [createRoundsPanel(clientOf(r)), createLoopPanel(clientOf(r))];
+  const client = testPluginClient(r.w.host);
+  const [Rounds, Loop] = [createRoundsPanel(client), createLoopPanel(client)];
   mounted = await mount(
     <>
       <Loop subject="F12" />

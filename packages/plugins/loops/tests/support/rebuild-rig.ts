@@ -259,7 +259,8 @@ export class LoopFakes extends Fakes {
 
 /** The engine over the real rows and the real book; only what stands outside of Loops is made up. */
 export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: RoundRunConfig = REBUILD_CONFIG) {
-  const w = await world();
+  // The page reads the Board too; here it knows no task.
+  const w = await world(undefined, { board: { card: async () => undefined } });
   const fakes = new LoopFakes();
   setup?.(fakes);
   const folder = new MemoryStateFolder(() => fakes.now);
