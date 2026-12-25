@@ -29,9 +29,12 @@ const rig = (work: unknown) => {
       runs: { get: async () => run },
       board: { facts: async () => ({ task: 'F1', title: 'Add the switch', project: 'unfiled', size: 'tiny', specMarkdown: undefined }) },
     } as never,
-    books: { read: async () => book },
+    books: { read: async () => book, beginRepair: async (_task: string, row: unknown) => row, changeRepair: async () => undefined } as never,
+    seats: { endedSince: async () => [], tellAfter: async () => undefined } as never,
     tries: {} as never,
     ferrets: {} as never,
+    commands: {} as never,
+    nowMs: () => 9_000,
     settings: () => ({ checks: ['bun test'] }) as unknown as RebuildSettings,
     warn: what => void warned.push(what),
   });

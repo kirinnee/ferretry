@@ -1,13 +1,29 @@
 /**
  * "REPAIR THEM ALL": one press on a result item that lists small notes. ONE ferret gets every note and the checks, in a folder of its
- * own on the passed commit (never the lead's folder), and no loop is started. When it has ended, what it committed is put on the
- * loop's branch and the owner is handed a NEW result. The request that starts it is made of the task, the run and the time of the
- * pass the item is about, so a second press on the same result starts nothing new, and a press on an older pass does nothing.
+ * own on the passed commit (never the lead's folder), and no loop is started. When it has ended the PROGRAM commits its work, runs the
+ * project's checks on exactly that commit, and only a green one is put on the loop's branch; the owner is handed a NEW result either way.
+ *
+ * WHERE IT STANDS is a row of the book (`repairs`), written BEFORE the ferret is started and after it, so a restart finds a repair that
+ * was under way and nothing is lost or started twice. The request that starts it is made of the task, the run and the time of the pass the
+ * item is about, so a second press on the same result finds the same row and the same ferret, and a press on an older pass does nothing.
+ *
+ * A repair is no run generation: its folder and refs have names of their own (`TryRun.repair`), so the look at an ended run's folder never
+ * takes it, and it takes no run's.
  */
-import type { Book, RoundRunRow } from '../../../contract/index.ts';
+import {
+  type Book,
+  type BuiltCheck,
+  ROUND_TIMES,
+  type Repair,
+  type RoundRunRow,
+} from '../../../contract/index.ts';
+import type { RoundCommands } from '../rounds/ports.ts';
+import { runCheckpoint } from '../rounds/checkpoint.ts';
+import type { BookStore } from './book-store.ts';
 import type { LoopFerrets, SeatStart, Tries, TryRun } from './ports.ts';
 import { type ResultFacts, type ResultRecordOut, handedIn } from './results.ts';
 import { passedAt, passedSha, smallNotes } from './small-notes.ts';
+import { branchOf } from './tries.ts';
 
 export interface RepairFacts {
   readonly task: string;
@@ -25,7 +41,7 @@ export const repairWords = (facts: RepairFacts): string =>
     facts.checks.length === 0
       ? 'When you are done, run the project’s own checks.'
       : `When you are done, run these checks and make them green: ${facts.checks.join(', ')}.`,
-    'Commit your work in your folder, small commits are fine; the program takes what you commit as ONE change on the passed commit. Do not push, do not merge, do not start a loop, a review round or other ferrets.',
+    'Commit your work in your folder, small commits are fine; the program takes what you commit as ONE change on the passed commit and runs the checks on it again. Do not push, do not merge, do not start a loop, a review round or other ferrets.',
     'Finish with `fy signal done "<what you did>"` and the owner is shown a new result.',
   ].join('\n\n');
 
@@ -36,108 +52,336 @@ export type Pressed =
 
 export interface RepairDeps {
   readonly run: (task: string) => Promise<RoundRunRow | undefined>;
-  readonly book: (task: string) => Promise<Book>;
+  readonly books: Pick<BookStore, 'read' | 'beginRepair' | 'changeRepair'>;
   readonly facts: (run: RoundRunRow, sha: string) => Promise<ResultFacts>;
+  /** What the plan says to run; `undefined`: the plan cannot be read now. Only the commands that run here are used. */
+  readonly checks: (run: RoundRunRow) => Promise<readonly BuiltCheck[] | undefined>;
+  /** How long a repair ferret may run, counted from when it runs. */
+  readonly minutes: (run: RoundRunRow) => number;
   readonly tries: Pick<Tries, 'open' | 'land' | 'close'>;
-  readonly ferrets: Pick<LoopFerrets, 'start' | 'look'>;
+  readonly ferrets: Pick<LoopFerrets, 'start' | 'look' | 'stopAll' | 'leadStanding'>;
+  /** The same clean-copy runner the engine's checks use. */
+  readonly commands: RoundCommands;
   /** Hands a result to the Board; it THROWS while the Board cannot take it, and the next look tells it again. */
   readonly board: { loopResult(task: string, record: ResultRecordOut): Promise<void> };
+  /** A line for the lead, once per `kind` (the outbox's own key). */
+  readonly tellLead: (run: RoundRunRow, kind: string, text: string) => Promise<void>;
+  /** The tasks of ended runs: asked ONCE after a start, to find the repairs that were under way (as the engine finds ended runs). */
+  readonly endedTasks: () => Promise<readonly string[]>;
+  readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
-/**
- * A repair works under a generation no run ever has, so the engine's look at an ended run's folder (`close`) never takes the folder
- * of a ferret that is still repairing. The branch `loop/<task>` does not depend on the generation.
- */
-export const REPAIR_GENERATION_OFFSET = 1_000_000;
-
-interface Pending {
-  readonly task: string;
-  readonly at: number;
-  readonly sha: string;
-  readonly ferret: string;
-  readonly tryRun: TryRun;
-}
+/** The same error for this long, and a repair stops trying and says so. */
+export const REPAIR_TROUBLE_MS = 10 * 60_000;
 
 const nothing = (why: string): Pressed => ({ kind: 'nothing', why });
+const keyOf = (task: string, row: Pick<Repair, 'generation' | 'at'>): string => `${task}:${String(row.generation)}:${String(row.at)}`;
+const short = (sha: string): string => sha.slice(0, 12);
+const tryRunOf = (run: RoundRunRow, row: Pick<Repair, 'generation' | 'at'>): TryRun => ({
+  task: run.task,
+  generation: row.generation,
+  repair: row.at,
+  lead: run.lead,
+  folder: run.config.folder,
+});
+const commandsOf = (checks: readonly BuiltCheck[]): readonly string[] =>
+  checks.flatMap(check => (check.kind === 'run' ? [check.command] : []));
 
 export class RepairAll {
-  /** Repairs under way in THIS process. After a restart the owner's press replayed finds its ferret again (same request); see the report. */
-  private readonly pending = new Map<string, Pending>();
+  /** The tasks that may have a repair under way: pressed here, or found once after a start. A task with none is let go. */
+  private readonly watch = new Set<string>();
+  private seeded = false;
+  /** What goes wrong for a repair right now, and since when. Only a clock: after a restart it begins again. */
+  private readonly troubles = new Map<string, { readonly what: string; readonly since: number }>();
+  private readonly reasons = new Map<string, string>();
 
   constructor(private readonly deps: RepairDeps) {}
 
   /** The owner pressed "Repair them all" on the item of the pass made at `at`. */
   async press(task: string, at: number): Promise<Pressed> {
-    const { tries, ferrets } = this.deps;
     const run = await this.deps.run(task);
     if (run === undefined || run.state !== 'passed') return nothing('the loop has not passed');
-    const book = await this.deps.book(task);
+    const book = await this.deps.books.read(task);
     if (passedAt(book, run.generation) !== at) return nothing('a newer result has replaced this one');
-    const notes = smallNotes(book, run.generation);
-    if (notes.length === 0) return nothing('there are no small notes');
+    if (smallNotes(book, run.generation).length === 0) return nothing('there are no small notes');
     const sha = passedSha(book, run.generation);
     if (sha === undefined) return nothing('the passed commit cannot be read');
-    const tryRun: TryRun = {
-      task,
-      generation: run.generation + REPAIR_GENERATION_OFFSET,
-      lead: run.lead,
-      folder: run.config.folder,
-    };
-    const folder = await tries.open(tryRun, sha);
-    if (!folder.ok) return { kind: 'refused', why: `its folder could not be made: ${folder.error}` };
-    const facts = await this.deps.facts(run, sha);
-    const request: SeatStart = {
-      requestId: `repair:${task}:${String(run.generation)}:${String(at)}`,
-      lead: run.lead,
-      folder: folder.value.path,
-      runtime: run.config.runtimes.fixer ?? run.config.runtimes.builder,
-      title: `Repair the small notes of ${task}`,
-      prompt: repairWords({ task, title: facts.title, notes, checks: facts.checks }),
-    };
-    const started = await ferrets.start(request);
-    if (!started.ok) return { kind: 'refused', why: started.error.why };
-    this.pending.set(`${task}:${String(at)}`, { task, at, sha, ferret: started.value.ferret, tryRun });
-    return { kind: 'started', ferret: started.value.ferret };
+    // Written before anything starts: a second press, or one after a restart, finds this row and goes on from it.
+    const row = await this.deps.books.beginRepair(task, {
+      generation: run.generation,
+      at,
+      sha,
+      ferret: null,
+      startedAt: null,
+      state: 'starting',
+    });
+    this.watch.add(task);
+    if (row.state === 'working' && row.ferret !== null) return { kind: 'started', ferret: row.ferret };
+    if (row.state !== 'starting') return nothing('this result was repaired already');
+    const pressed = await this.start(run, row, book);
+    return pressed.kind === 'waiting'
+      ? nothing('it waits for room and starts by itself')
+      : pressed.kind === 'trouble'
+        ? {
+            kind: 'refused',
+            why: pressed.again
+              ? `${pressed.why}. It is tried again for ${String(REPAIR_TROUBLE_MS / 60_000)} minutes.`
+              : pressed.why,
+          }
+        : { kind: 'started', ferret: pressed.ferret };
   }
 
   /**
-   * Looks at every repair under way: one whose ferret has ended has its work put on the loop's branch and the owner is handed a new
-   * result, under the time of its pass plus one millisecond, so the same finish told again (a retry, a replayed press) is one item.
-   * A step that cannot be done now is tried again at the next look; nothing here throws.
+   * Looks at every repair that may be under way: a ferret that ended has its work committed, checked and handed in. A step that
+   * cannot be done now is tried again at the next look; nothing here throws.
    */
   async settle(): Promise<void> {
-    for (const [key, repair] of [...this.pending]) {
+    try {
+      if (!this.seeded) {
+        for (const task of await this.deps.endedTasks()) this.watch.add(task);
+        this.seeded = true;
+      }
+    } catch (error) {
+      this.deps.warn('the repairs under way could not be looked for yet', { error: String(error) });
+      return;
+    }
+    for (const task of [...this.watch]) {
       try {
-        if ((await this.deps.ferrets.look(repair.ferret)).standing === 'live') continue;
-        if (await this.finish(repair)) this.pending.delete(key);
+        await this.look(task);
       } catch (error) {
-        this.deps.warn('a repair of small notes could not be finished yet', { task: repair.task, error: String(error) });
+        this.deps.warn('a repair of small notes could not be looked at yet', { task, error: String(error) });
       }
     }
   }
 
-  private async finish(repair: Pending): Promise<boolean> {
-    const { tries } = this.deps;
-    const folder = await tries.open(repair.tryRun, repair.sha);
-    if (!folder.ok) return this.stuck(repair, 'its folder could not be opened', folder.error);
-    const squashed = await folder.value.squash(`repair the small notes of ${repair.task}`);
-    if (!squashed.ok) return this.stuck(repair, 'its work could not be committed', squashed.error);
-    if (squashed.value.kind === 'commit') {
-      const landed = await tries.land(repair.tryRun, squashed.value.sha);
-      if (!landed.ok) return this.stuck(repair, 'its commit could not be put on the loop’s branch', landed.error);
+  private async look(task: string): Promise<void> {
+    const book = await this.deps.books.read(task);
+    const open = book.repairs.filter(row => row.state !== 'done');
+    if (open.length === 0) {
+      this.watch.delete(task);
+      return;
     }
-    const words =
-      squashed.value.kind === 'commit'
-        ? 'One ferret went through the small notes and ran the project’s checks itself. What it changed is on the loop’s branch; nothing is pushed, and no review ran on it.'
-        : 'One ferret went through the small notes and changed nothing.';
-    await this.deps.board.loopResult(repair.task, handedIn(repair.at + 1, { words, checks: [] }, []));
-    await tries.close(repair.tryRun);
-    return true;
+    const run = await this.deps.run(task);
+    if (run === undefined) return;
+    for (const row of open) {
+      try {
+        await this.advance(run, row, book);
+      } catch (error) {
+        this.deps.warn('a repair of small notes could not be moved on yet', { task, error: String(error) });
+      }
+    }
   }
 
-  private stuck(repair: Pending, what: string, error: string): false {
-    this.deps.warn(`a repair of small notes: ${what}`, { task: repair.task, error });
-    return false;
+  private async advance(run: RoundRunRow, row: Repair, book: Book): Promise<void> {
+    if (row.state === 'starting' || row.state === 'working') {
+      const lead = await this.deps.ferrets.leadStanding(run.lead);
+      if (lead === 'unknown') return;
+      if (lead === 'gone') return await this.giveUp(run, row, `the lead ${run.lead} no longer exists`);
+    }
+    switch (row.state) {
+      case 'starting':
+        await this.start(run, row, book);
+        return;
+      case 'working':
+        return await this.working(run, row);
+      default:
+        return await this.report(run, row);
+    }
+  }
+
+  // ── starting ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private async start(
+    run: RoundRunRow,
+    row: Repair,
+    book: Book,
+  ): Promise<
+    | { readonly kind: 'started'; readonly ferret: string }
+    | { readonly kind: 'waiting' }
+    | { readonly kind: 'trouble'; readonly why: string; readonly again: boolean }
+  > {
+    const { tries, ferrets } = this.deps;
+    const folder = await tries.open(tryRunOf(run, row), row.sha);
+    if (!folder.ok) return await this.trouble(run, row, 'its folder could not be made', folder.error);
+    const facts = await this.deps.facts(run, row.sha);
+    const request: SeatStart = {
+      requestId: `repair:${run.task}:${String(row.generation)}:${String(row.at)}`,
+      lead: run.lead,
+      folder: folder.value.path,
+      runtime: run.config.runtimes.fixer ?? run.config.runtimes.builder,
+      title: `Repair the small notes of ${run.task}`,
+      prompt: repairWords({ task: run.task, title: facts.title, notes: smallNotes(book, row.generation), checks: facts.checks }),
+    };
+    const started = await ferrets.start(request);
+    if (!started.ok) {
+      // No room or no login just now: it goes by itself and no clock runs. Its own ferret failed: only a new request could help.
+      if (started.error.kind === 'waits') return { kind: 'waiting' };
+      if (started.error.kind === 'over') {
+        await this.settled(run, row, 'stuck', `its ferret failed at its start (${started.error.why})`);
+        return { kind: 'trouble', why: started.error.why, again: false };
+      }
+      return await this.trouble(run, row, 'its ferret could not be started', started.error.why);
+    }
+    this.troubles.delete(keyOf(run.task, row));
+    await this.deps.books.changeRepair(run.task, row, { ferret: started.value.ferret, state: 'working' });
+    return { kind: 'started', ferret: started.value.ferret };
+  }
+
+  // ── working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private async working(run: RoundRunRow, row: Repair): Promise<void> {
+    const { ferrets, books, nowMs } = this.deps;
+    if (row.ferret === null) {
+      // Written as working without a ferret cannot happen; were it so, it starts again (the same request, the same ferret).
+      await books.changeRepair(run.task, row, { state: 'starting' });
+      return;
+    }
+    const look = await ferrets.look(row.ferret);
+    if (look.standing === 'live') {
+      // Waiting in the start line costs no minutes: the clock begins when the ferret runs.
+      if (look.waitsFor !== undefined) return;
+      if (row.startedAt === null) {
+        await books.changeRepair(run.task, row, { startedAt: nowMs() });
+        return;
+      }
+      if (nowMs() - row.startedAt <= this.deps.minutes(run) * 60_000) return;
+      const left = await ferrets.stopAll(row.ferret, 'its repair ran out of time');
+      if (left > 0) {
+        this.deps.warn('a repair ferret that ran out of time could not be stopped yet', { task: run.task });
+        return;
+      }
+      await this.settled(run, row, 'timed-out');
+      return;
+    }
+    await this.ended(run, row);
+  }
+
+  /** The ferret has ended: its work is committed, checked by the program and, only when green, put on the loop's branch. */
+  private async ended(run: RoundRunRow, row: Repair): Promise<void> {
+    const { tries } = this.deps;
+    const at = tryRunOf(run, row);
+    const folder = await tries.open(at, row.sha);
+    if (!folder.ok) {
+      await this.trouble(run, row, 'its folder could not be opened', folder.error);
+      return;
+    }
+    const squashed = await folder.value.squash(`repair the small notes of ${run.task}`);
+    if (!squashed.ok) {
+      await this.trouble(run, row, 'its work could not be committed', squashed.error);
+      return;
+    }
+    if (squashed.value.kind === 'nothing-changed') return await this.settled(run, row, 'unchanged');
+    const made = squashed.value.sha;
+    // A newer run of the task began meanwhile: it owns the branch, and a commit put there now would turn its own landing away.
+    if (run.generation !== row.generation) return await this.settled(run, row, 'elsewhere', undefined, made);
+    const checks = await this.deps.checks(run);
+    if (checks === undefined) {
+      await this.trouble(run, row, 'the plan cannot be read', 'so the checks are not known');
+      return;
+    }
+    const ran = await runCheckpoint({
+      checks,
+      lead: run.lead,
+      folder: folder.value.path,
+      head: made,
+      commands: this.deps.commands,
+      nowMs: this.deps.nowMs,
+      visit: 1,
+      commandMs: ROUND_TIMES.commandMs,
+      mayRun: async () => true,
+      openIssues: [],
+    });
+    if (ran === undefined) {
+      await this.trouble(run, row, 'its checks did not run', 'they were refused');
+      return;
+    }
+    if (ran.commands.some(command => command.status !== 'pass')) return await this.settled(run, row, 'red', undefined, made);
+    const landed = await tries.land(at, made);
+    if (!landed.ok) {
+      await this.trouble(run, row, 'its commit could not be put on the loop’s branch', landed.error);
+      return;
+    }
+    await this.settled(run, row, landed.value.standsElsewhere === undefined ? 'landed' : 'elsewhere', undefined, made);
+  }
+
+  // ── ending ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** What the program decided is written down, and the result is handed in at once (or at the next look). */
+  private async settled(run: RoundRunRow, row: Repair, state: Repair['state'], why?: string, made?: string): Promise<void> {
+    const key = keyOf(run.task, row);
+    this.troubles.delete(key);
+    if (why !== undefined) this.reasons.set(key, why);
+    const next = await this.deps.books.changeRepair(run.task, row, { state, ...(made === undefined ? {} : { made }) });
+    if (next !== undefined) await this.report(run, next);
+  }
+
+  /** A step that never works is not for ever: after the same error for {@link REPAIR_TROUBLE_MS} the repair stops and says so. */
+  private async trouble(
+    run: RoundRunRow,
+    row: Repair,
+    what: string,
+    why: string,
+  ): Promise<{ readonly kind: 'trouble'; readonly why: string; readonly again: boolean }> {
+    const key = keyOf(run.task, row);
+    const held = this.troubles.get(key);
+    const text = `${what}: ${why}`;
+    if (held?.what !== what) {
+      this.troubles.set(key, { what, since: this.deps.nowMs() });
+      this.deps.warn(`a repair of small notes: ${what}`, { task: run.task, error: why });
+    } else if (this.deps.nowMs() - held.since >= REPAIR_TROUBLE_MS) await this.giveUp(run, row, text);
+    return { kind: 'trouble', why: text, again: true };
+  }
+
+  /** Stops the ferret (it may still run) and ends the repair as stuck. */
+  private async giveUp(run: RoundRunRow, row: Repair, why: string): Promise<void> {
+    if (row.ferret !== null) {
+      const left = await this.deps.ferrets.stopAll(row.ferret, 'its repair could not be finished');
+      if (left > 0) {
+        this.deps.warn('a repair ferret could not be stopped yet', { task: run.task });
+        return;
+      }
+    }
+    await this.settled(run, row, 'stuck', why);
+  }
+
+  /** The result the owner is handed, and for a landed repair the one line to the lead. Safe to do twice; the Board's refusal is tried again. */
+  private async report(run: RoundRunRow, row: Repair): Promise<void> {
+    const { tries, board } = this.deps;
+    const closed = await tries.close(tryRunOf(run, row));
+    const checks = row.state === 'landed' ? commandsOf((await this.deps.checks(run)) ?? []) : [];
+    const branch = branchOf(run.task);
+    const key = keyOf(run.task, row);
+    const kept = !closed.ok
+      ? ` Its folder could not be cleared (${closed.error}), so it stays where it is.`
+      : closed.value.kept === undefined
+        ? ''
+        : ` What it made is kept under ${closed.value.kept}.`;
+    const made = row.made === undefined ? '' : short(row.made);
+    const words = ((): string => {
+      switch (row.state) {
+        case 'landed':
+          return `${checks.length === 0 ? 'The plan has no check that runs here.' : `Its ${String(checks.length)} ${checks.length === 1 ? 'check' : 'checks'} passed.`} No review read the repair. It is one more commit on ${branch}, on top of the one that passed: ${made}.`;
+        case 'elsewhere':
+          return `One ferret went through the small notes. Nothing was put on ${branch}, because the branch has gone on or a newer run began. The repair is kept as commit ${made}. No review read it.`;
+        case 'red':
+          return `One ferret went through the small notes, but the project’s checks failed on its work. It was NOT put on ${branch}, which stays on the commit that passed. The work is kept as commit ${made}.`;
+        case 'unchanged':
+          return 'One ferret went through the small notes and changed nothing.';
+        case 'timed-out':
+          return `The repair ferret ran longer than ${String(this.deps.minutes(run))} minutes and was stopped. Nothing was put on ${branch}.${kept}`;
+        default:
+          return `The repair could not be finished: ${this.reasons.get(key) ?? 'a step did not work for ten minutes'}. Nothing was put on ${branch} and no ferret is left working on it.${kept}`;
+      }
+    })();
+    if (row.state === 'landed')
+      await this.deps.tellLead(
+        run,
+        `repair:${String(row.at)}`,
+        `A repair of the small notes of ${run.task} put one more commit on ${branch}, on top of the one that passed: ${row.made ?? ''}. It passed the project’s checks and no review read it. Take it as before: \`git merge --ff-only ${branch}\` while your branch still ends at the first commit, or \`git cherry-pick ${row.made ?? ''}\` when you already took the first one. Nothing is pushed.`,
+      );
+    await board.loopResult(run.task, handedIn(row.at + 1, { words, checks }, []));
+    await this.deps.books.changeRepair(run.task, row, { state: 'done' });
+    this.reasons.delete(key);
   }
 }

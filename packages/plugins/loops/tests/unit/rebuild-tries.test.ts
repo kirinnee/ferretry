@@ -2,10 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import {
   checkRun,
   commitRef,
+  folderName,
   identityEnv,
   landing,
   parseCommit,
   parseStatus,
+  refRoot,
   sameCommit,
   tryRef,
 } from '../../daemon/lib/rebuild/tries.ts';
@@ -26,6 +28,32 @@ describe('names that go into a ref and a folder', () => {
     expect(tryRef(run, 3, 1)).toBe('refs/ferretry/loops/F12/g2/try-3');
     expect(tryRef(run, 3, 2)).toBe('refs/ferretry/loops/F12/g2/try-3-2');
     expect(commitRef(run, 'abc')).toBe('refs/ferretry/loops/F12/g2/commit/abc');
+  });
+});
+
+describe('a repair is no run generation', () => {
+  const repair = { task: 'F12', generation: 2, repair: 4_000 };
+  test('has a folder and refs no run of the task can name, whatever its generation', () => {
+    expect(folderName(repair)).toBe('F12-repair-4000');
+    expect(refRoot(repair)).toBe('refs/ferretry/loops/F12/repair-4000');
+    expect(commitRef(repair, 'abc')).toBe('refs/ferretry/loops/F12/repair-4000/commit/abc');
+    for (const generation of [1, 2, 3, 1_000_001]) {
+      expect(folderName({ task: 'F12', generation })).not.toBe(folderName(repair));
+      expect(refRoot({ task: 'F12', generation })).not.toBe(refRoot(repair));
+    }
+    // Neither is inside the other's refs, so a look at one never lists the other.
+    expect(refRoot(repair).startsWith(`${refRoot(run)}/`)).toBe(false);
+    expect(folderName(repair)).not.toMatch(/-g[0-9]+$/u);
+  });
+  test('the run keeps its plain names', () => {
+    expect(folderName(run)).toBe('F12-g2');
+    expect(refRoot(run)).toBe('refs/ferretry/loops/F12/g2');
+  });
+  test.each([-1, 1.5, Number.NaN])('a repaired pass time of %p is refused', at => {
+    expect(checkRun({ ...repair, repair: at }).ok).toBe(false);
+  });
+  test('a pass time of 0 or more is taken', () => {
+    expect(checkRun({ ...repair, repair: 0 }).ok).toBe(true);
   });
 });
 
