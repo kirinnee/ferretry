@@ -44,6 +44,22 @@ import { TypedIdentities } from './lib/inputs/typed-identities.ts';
 import { inputRequestRoutes } from './lib/runtime/mounts/inputs.ts';
 import { inputTools } from './lib/runtime/tools/input-wait.ts';
 
+/**
+ * Who works by itself, as the service asks it: `undefined` for the owner's own ferret, else the name and job Asks describes (one that cannot be
+ * read counts as one that works by itself). The ONE reading, shared by the service and the tests that run it over a real Asks.
+ */
+export const byItselfOf =
+  (asks: Pick<AsksApiV2, 'ownerReach'>) =>
+  async (ferret: string): Promise<{ readonly name?: string; readonly job?: string } | undefined> => {
+    const reach = await asks.ownerReach?.(ferret).catch(() => undefined);
+    if (reach?.allowed === true) return undefined;
+    const who = await (asks as AsksThatDescribe).describeFerret?.(ferret).catch(() => undefined);
+    return {
+      ...(who?.name === undefined ? {} : { name: who.name }),
+      ...(who?.job === undefined ? {} : { job: who.job }),
+    };
+  };
+
 /** The read-only description Asks gives of a ferret (its callsign, and the title of its focus card), when it offers one. */
 interface AsksThatDescribe {
   describeFerret?(ferret: string): Promise<{ readonly name?: string; readonly job?: string } | undefined>;
@@ -214,15 +230,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     agenda,
     // A ferret that works by itself (Asks' one rule; one that cannot be read counts as one) has its card worded as Ferretry's own,
     // naming it and the job it serves from what the program holds. The owner's own ferret: `undefined`, its words as ever.
-    byItself: async ferret => {
-      const reach = await ctx.needs.asks.ownerReach?.(ferret).catch(() => undefined);
-      if (reach?.allowed === true) return undefined;
-      const who = await (ctx.needs.asks as AsksThatDescribe).describeFerret?.(ferret).catch(() => undefined);
-      return {
-        ...(who?.name === undefined ? {} : { name: who.name }),
-        ...(who?.job === undefined ? {} : { job: who.job }),
-      };
-    },
+    byItself: byItselfOf(ctx.needs.asks),
     nameOf: async ferret =>
       (await (ctx.needs.asks as AsksThatDescribe).describeFerret?.(ferret).catch(() => undefined))?.name,
     notifier: new InputAgentNotifierAdapter(ctx.needs.asks),
