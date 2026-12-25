@@ -230,6 +230,8 @@ async function stack() {
       serial: ports.serial,
       valid: requireValidTask,
       actorOf: (caller: never) => actorOf(caller, ports.names),
+      // Loops is not under test here: the rounds' pass is judged as it was, with no mark kept.
+      reviews: { standing: async () => ({ kind: 'off' }), mark: async () => undefined },
     } as never,
     service as never,
   );
