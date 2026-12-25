@@ -1072,8 +1072,47 @@ describe('the models a runtime was published with reach its launch', () => {
     expect(parts).toEqual([{ kind: 'env', env: { ANTHROPIC_MODEL: 'deepseek-flash[1m]', ...env } }]);
   });
 
-  it('a Claude sign-in is handed no model', async () => {
+  it('a Claude sign-in is handed no model variable: one would beat a project’s settings and move a resumed conversation', async () => {
     expect(await partsWith({})).toEqual([]);
+  });
+
+  /** The published list with one row changed, and what the launch gate does with a start on it. */
+  const startOn = async (
+    row: Record<string, unknown>,
+    start: Record<string, unknown> = {},
+    spec: Record<string, unknown> = {},
+  ) => {
+    const { host, world } = await compose();
+    await publishOnce(host);
+    const good = JSON.parse(await readFile(manifestPathOf(world), 'utf8')) as FleetManifest;
+    await writeFile(
+      manifestPathOf(world),
+      JSON.stringify({ ...good, accounts: good.accounts.map(account => ({ ...account, ...row })) }),
+    );
+    const gate = new LaunchGate({ source: launchFactsSource({ roots: world.roots }) });
+    const decision = await gate.decide({ ...(START as object), by: 'owner', ...start } as never);
+    if (!decision.allow) return decision;
+    return (await gate.parts.parts({ ...(SPEC as object), ...spec } as never)).filter(part => part.kind === 'model');
+  };
+  const CLAUDE = {
+    defaultModel: 'claude-opus-5-6',
+    models: [{ id: 'claude-opus-5-6', available: true }],
+    modelCatalog: { id: 'anthropic', label: 'Claude', customIds: false },
+  };
+
+  it('a new ferret on a Claude sign-in starts on the default the picker shows, with the window the person asked for', async () => {
+    expect(await startOn(CLAUDE)).toEqual([{ kind: 'model', model: 'claude-opus-5-6' }]);
+    const marked = {
+      ...CLAUDE,
+      defaultModel: 'claude-opus-5-6[1m]',
+      models: [{ id: 'claude-opus-5-6[1m]', available: true }],
+    };
+    expect(await startOn(marked)).toEqual([{ kind: 'model', model: 'claude-opus-5-6[1m]' }]);
+  });
+
+  it('a resume, and a start that names its own model, are handed none', async () => {
+    expect(await startOn(CLAUDE, { by: 'resume' }, { harnessConversation: 'c1' })).toEqual([]);
+    expect(await startOn(CLAUDE, { model: 'claude-sonnet-5-5' }, { model: 'claude-sonnet-5-5' })).toEqual([]);
   });
 });
 

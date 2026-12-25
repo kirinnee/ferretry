@@ -19,6 +19,11 @@ export interface SendGateway {
    */
   sendStatus(ferret: string, sendId: string, waitMs?: number): Promise<SendRecord | undefined>;
   upload(ferret: string, file: string): Promise<UploadedAttachment>;
+  /**
+   * Why a ferret that waits in the start line has not started, in the line's own sentence; `undefined` when it is not waiting
+   * there, and for an older daemon, a refusal or an error (never throws: it only makes the words of a send truer).
+   */
+  startWait?(ferret: string): Promise<string | undefined>;
   /** Parks the calling ferret until the peer replies (Ferrets' `signal waiting`). */
   parkUntilReply(
     caller: string,

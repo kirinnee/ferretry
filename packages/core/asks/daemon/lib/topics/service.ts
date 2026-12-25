@@ -3,6 +3,8 @@ import type { ChangeMark, Statement } from '@ferretry/kernel/worker-db';
 import { HELD_ANSWER_REFUSED, isHeldChangeRow } from './held-change.ts';
 import {
   type AgendaCreate,
+  type AgendaRaise,
+  AgendaRaiseSchema,
   AgendaCreateSchema,
   type AgendaRead,
   type AgendaReplace,
@@ -28,6 +30,7 @@ import {
   mergeTicks,
   withAnswerDone,
   pageOf,
+  raisedWithTabs,
   projectItem,
   requireOwner,
   type AgendaPreviousRead,
@@ -101,6 +104,7 @@ import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { comparedOfItem, comparedOfStored, inItemWords, itemTopicRequestId, optionsOf, toCompared } from './item.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
+import { clipAtWord } from './clip-at-word.ts';
 import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { insertMessage, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 
@@ -190,6 +194,8 @@ const noDocument = (id: number): AskRefusedError =>
   new AskRefusedError(`ask A${id} has no document: it is not one of the two objects`, 'invalid');
 /** The two leads of a finished item's words. An agenda object writes no version row, so the older kind's mark (finished in the newest version row) has nowhere to live: for tonight the lead is the mark. It is forgeable by typing it, which only ever protects the item; a lasting mark is a stored shape and comes with the next piece. */
 const FINISHED_LEAD = 'Finished: ';
+/** What a long result ends with when its line is cut: every word is in the item's page "What came out". */
+const RESULT_TAIL = '… The rest is in the tab What came out.';
 const UNANSWERED_LEAD = 'You did not answer this: ';
 
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
@@ -359,7 +365,7 @@ export class TopicsService {
     /** Who waits on it, when that is not the writer (a daemon part raising for a ferret). */
     waiter?: string,
     /** `plugin`: the writer is a plugin acting as itself on a topic that is somebody else's (the board asking its question on the topic a task belongs to). */
-    options: { readonly plugin?: boolean; readonly near?: boolean } = {},
+    options: { readonly plugin?: boolean; readonly near?: boolean; readonly tabs?: AgendaRaise['tabs'] } = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = AgendaCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -374,12 +380,18 @@ export class TopicsService {
       (options.plugin === true && who.raisedBy === 'daemon');
     if (!mayWrite) throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${parsed.agenda.topic}`);
     const { agenda } = parsed;
+    const tabbed = options.tabs === undefined ? undefined : raisedWithTabs(agenda, options.tabs);
     const write: ObjectWrite = {
       kind: 'agenda',
       title: agenda.title,
       premise: agenda.premise,
-      context: agenda.context,
-      document: { whereWeAre: agenda.whereWeAre, rounds: agenda.rounds, links: agenda.links },
+      context: tabbed?.context ?? agenda.context,
+      document: {
+        whereWeAre: agenda.whereWeAre,
+        rounds: agenda.rounds,
+        links: agenda.links,
+        ...(tabbed === undefined ? {} : { page: tabbed.page }),
+      },
       topicId: topic.id,
       urgency: parsed.urgency,
       ...(parsed.request === undefined
@@ -404,27 +416,39 @@ export class TopicsService {
       waiter === undefined &&
       options.plugin !== true &&
       parsed.request === undefined;
-    return await this.#created(by, requestId, digestOf('agenda.create', parsed), write, who, {
-      wake: topic.kind === 'topic' ? topic.id : undefined,
-      raiseKey,
-      ...(near
-        ? {
-            near: {
-              reason: parsed.newItem?.reason,
-              scope: agenda.topic,
-              sentence: async () => {
-                const verdict = nearItem(
-                  { title: agenda.title, ask: agenda.premise, from: by, card: agenda.topic },
-                  await this.nearOpen(by, 'agenda', agenda.topic),
-                );
-                return verdict === undefined
-                  ? undefined
-                  : nearSentence(verdict, `^${verdict.item.id}`, 'fy', verdict.item.page === true ? 'item' : 'agenda');
+    return await this.#created(
+      by,
+      requestId,
+      digestOf('agenda.create', tabbed === undefined ? parsed : { ...parsed, tabs: options.tabs }),
+      write,
+      who,
+      {
+        wake: topic.kind === 'topic' ? topic.id : undefined,
+        raiseKey,
+        ...(near
+          ? {
+              near: {
+                reason: parsed.newItem?.reason,
+                scope: agenda.topic,
+                sentence: async () => {
+                  const verdict = nearItem(
+                    { title: agenda.title, ask: agenda.premise, from: by, card: agenda.topic },
+                    await this.nearOpen(by, 'agenda', agenda.topic),
+                  );
+                  return verdict === undefined
+                    ? undefined
+                    : nearSentence(
+                        verdict,
+                        `^${verdict.item.id}`,
+                        'fy',
+                        verdict.item.page === true ? 'item' : 'agenda',
+                      );
+                },
               },
-            },
-          }
-        : {}),
-    });
+            }
+          : {}),
+      },
+    );
   }
 
   /**
@@ -432,7 +456,7 @@ export class TopicsService {
    * answer) finds the agenda the key made and returns it, so the same question is never asked twice and never conflicts with itself.
    * Created like any agenda (`createAgenda`: the topic must be open, the writer the topic's own raiser).
    */
-  async raiseAgenda(caller: string, input: AgendaCreate, meta: RaiseMeta): Promise<AskId> {
+  async raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta): Promise<AskId> {
     const parsed = RaiseMetaSchema.parse(meta);
     const key = parsed.raiseKey;
     if (key === undefined) throw new AskRefusedError('an agenda a plugin raises names its raiseKey', 'invalid');
@@ -442,15 +466,16 @@ export class TopicsService {
     };
     const known = await found();
     if (known !== undefined) return known;
+    const { tabs, ...create } = AgendaRaiseSchema.parse(input);
     try {
       return (
         await this.createAgenda(
           caller,
-          input,
+          create,
           { requestId: parsed.requestId, ...(parsed.by === undefined ? {} : { by: parsed.by }) },
           key,
           undefined,
-          { plugin: true },
+          { plugin: true, tabs },
         )
       ).id;
     } catch (error) {
@@ -998,7 +1023,7 @@ export class TopicsService {
     const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
     const lead = kept ?? (answered ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
     const words = `${lead}${text}`;
-    const where = words.length > MAX_PART ? clipText(words, MAX_PART) : words;
+    const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
     // A result that does not fit in a line keeps every word in a page of the item.
     const item = {
       topic: read.topic,

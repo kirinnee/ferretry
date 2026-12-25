@@ -1,6 +1,7 @@
-import { headerValue, type RouteHandler } from '@ferretry/kernel/contract';
+import { headerValue, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
 import {
   parseTaskRef,
+  type OpenWorkWire,
   type TaskId,
   type WorkApproveRequest,
   WorkApproveRequestSchema,
@@ -33,6 +34,8 @@ export interface WorkSubsystem {
   approve(id: TaskId, request: WorkApproveRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   /** Where approval stands now (nothing written): the label and the button of a screen. */
   specState(id: TaskId, caller: BoardCaller): Promise<WorkSpecState>;
+  /** The open-work list a plan must say how it fits (`fy task spec <id> --open-work`); nothing written. `undefined`: this plan is not asked. */
+  openWork(id: TaskId, options?: { readonly all?: boolean }): Promise<OpenWorkWire | undefined>;
   supersede(
     id: TaskId,
     request: WorkSupersedeRequest,
@@ -71,14 +74,22 @@ export const workSubsystem = (
     approve: WorkSubsystem['approve'];
     approvalState: WorkSubsystem['specState'];
     supersede: WorkSubsystem['supersede'];
+    /** The task's open-work list; `undefined` for a task whose plan is not asked how it fits. */
+    openWork(id: TaskId, options?: { readonly all?: boolean }): Promise<OpenWorkWire | undefined>;
   },
 ): WorkSubsystem => ({
-  triage: (id, request, caller, requestId) => work.triage(id, request, caller, requestId),
+  triage: async (id, request, caller, requestId) => {
+    const moved = await work.triage(id, request, caller, requestId);
+    // A make task that goes on to its spec is handed the open work its plan must fit: no extra command is needed to see it.
+    const openWork = moved.route === 'spec' ? await spec.openWork(id) : undefined;
+    return openWork === undefined ? moved : { ...moved, openWork };
+  },
   move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
   hold: (id, request, caller, requestId) => work.hold(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
   approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),
   specState: (id, caller) => spec.approvalState(id, caller),
+  openWork: (id, options) => spec.openWork(id, options),
   supersede: (id, request, caller, requestId) => spec.supersede(id, request, caller, requestId),
 });
 
@@ -116,6 +127,10 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
     'GET /v1/board/tasks/:taskId/spec': async call => {
       const caller = boardCaller(call);
       const id = pathTaskId(call);
+      // `?openWork=1` (or `all`) reads the open-work list instead of where the yes stands: a page that never asks for it never sees it.
+      const wanted = queryValue(call.request, 'openWork');
+      if (wanted !== undefined)
+        return await answer(async () => ({ openWork: (await work.openWork(id, { all: wanted === 'all' })) ?? null }));
       return await answer(async () => await work.specState(id, caller));
     },
     'POST /v1/board/tasks/:taskId/spec/approve': async call => {

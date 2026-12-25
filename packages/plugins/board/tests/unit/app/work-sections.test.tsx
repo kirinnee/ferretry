@@ -113,14 +113,24 @@ describe('a Work task’s detail', () => {
 });
 
 describe('the owner’s yes on a spec', () => {
-  it('says beside the button, for a make task only, that rounds have no money limit yet (the agenda ask says the same words)', async () => {
+  it('says beside the button, for a make task only, the real stops of rounds and nothing about money (the agenda ask says the same words)', async () => {
     const make = await open(specTask());
     expect(make.querySelector('.fy-work-approve__note')?.textContent).toBe(ROUNDS_STOPS);
+    expect(make.querySelector('.fy-work-approve__note')?.textContent).not.toMatch(/money/u);
     expect(make.querySelector('.fy-work-approve')?.textContent).toContain('Approve version');
     await view?.unmount();
     const other = await open(specTask({}, { kind: 'find-out' }));
     expect(approveButtons(other)).toHaveLength(1);
     expect(other.querySelector('.fy-work-approve__note')).toBeNull();
+    await view?.unmount();
+    // Decided no loop: no rounds build it, so no stop of rounds is named; the line itself stands under the version.
+    const line = 'Loop: no. A mistake here is easy to see.';
+    const alone = await open(specTask(), {
+      specState: async () => specState({ reasons: [{ code: 'no-loop', text: line }] }) as never,
+    });
+    expect(approveButtons(alone)).toHaveLength(1);
+    expect(alone.querySelector('.fy-work-approve__note')).toBeNull();
+    expect(alone.querySelector('[data-section="spec"]')?.textContent).toContain(line);
   });
 
   it('is offered from the daemon’s answer, and posts that version', async () => {
