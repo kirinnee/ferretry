@@ -420,7 +420,7 @@ describe('a message a send-now cut off is never typed again by the tracker', () 
   const cutOff = (overrides: Partial<SendRecord> = {}) => {
     const stops = new InterruptCauseLog();
     const built = parts(target(), [pane({ promptReady: true })], {}, undefined, undefined, stops);
-    built.ledger.records.set('send-0', {
+    built.ledger.records.set(overrides.sendId ?? 'send-0', {
       sendId: 'send-0',
       acceptedAt: at('2026-08-01T11:59:00.000Z'),
       acceptedTurn: 3,
