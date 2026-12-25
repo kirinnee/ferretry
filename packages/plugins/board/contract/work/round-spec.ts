@@ -104,7 +104,7 @@ const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u202
  * the check `lint `, which GitHub treats as another check than `lint`); a command or a goal is read trimmed.
  */
 /** A run of this many spaces or tabs in a plan is refused before any pattern reads a line: no real plan holds even eight in a row. */
-export const LONG_SPACE_RUN = /[ \t]{201}/u;
+export const LONG_SPACE_RUN = /[^\S\n]{201}/u;
 export const LONG_SPACE_RUN_SENTENCE = 'a line holds more than 200 spaces or tabs in a row: take them out';
 
 const unticked = (value: string, exact = false): string => {

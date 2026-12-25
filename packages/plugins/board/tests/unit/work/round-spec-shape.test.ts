@@ -535,6 +535,31 @@ describe('shapeMakeSpec: a code block of commands under Built check', () => {
   });
 });
 
+describe('shapeMakeSpec: the line under a command in ticks is looked at too', () => {
+  test('"never run by a ferret" under the command, indented, as a sub-item or on the next line, leaves the line as written and refused', () => {
+    for (const under of ['\n  never run by a ferret', '\n  - never run by a ferret', '\nnever run by a ferret']) {
+      const plan = spec('- G1: a', `- \`make deploy\`${under}`);
+      expect(shapeMakeSpec(plan).markdown).not.toContain('- run:');
+      expect(readMakeSpec(shapeMakeSpec(plan).markdown).ok).toBe(false);
+      const refusal = readyForRounds(plan).refusal ?? '';
+      expect(refusal.split('\n').filter(line => line.trimStart().startsWith('- run: make deploy'))).toEqual([]);
+    }
+  });
+
+  test('a closed-list sentence under the command stays a command and keeps its words; a run: line keeps any detail', () => {
+    const shaped = shapeMakeSpec(spec('- G1: a', '- `bun test`\n  all tests pass'));
+    expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
+    expect(shaped.markdown).toContain('all tests pass');
+    const written = shapeMakeSpec(spec('- G1: a', '- run: bun test\n  Kirin reads the result on Friday'));
+    expect(checksOf(written.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
+  });
+
+  test('the refusal for a block over which a sentence says no never offers it as run lines', () => {
+    const refusal = readyForRounds(spec('- G1: a', 'Never run this:\n\n```\nmake deploy\n```')).refusal ?? '';
+    expect(refusal).not.toContain('make deploy');
+  });
+});
+
 describe('shapeMakeSpec: a run of more than 200 spaces is refused before any pattern reads the line (its speed is in the perf tier)', () => {
   test('150 spaces in a check line change none of its words', () => {
     const spaces = ' '.repeat(150);
@@ -552,6 +577,14 @@ describe('shapeMakeSpec: a run of more than 200 spaces is refused before any pat
       error: ['a line holds more than 200 spaces or tabs in a row: take them out'],
     });
     expect(readyForRounds(plan).refusal).toBe('a line holds more than 200 spaces or tabs in a row: take them out');
+  });
+
+  test('201 blanks of any kind (non-breaking, wide, form feed) are refused like spaces', () => {
+    for (const blank of ['\u00a0', '\u3000', '\f']) {
+      const plan = spec('- G1: a', `- run: bun test${blank.repeat(201)}x (proves G1)`);
+      expect(shapeMakeSpec(plan)).toEqual({ markdown: plan, changes: [] });
+      expect(readMakeSpec(plan).ok).toBe(false);
+    }
   });
 
   test('the command inside a line keeps its own spaces and its goals', () => {

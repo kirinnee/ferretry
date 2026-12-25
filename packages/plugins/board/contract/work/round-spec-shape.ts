@@ -348,11 +348,22 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
   const found = specSectionLocated(markdown, 'Built check') ?? [];
   continued(found, line => checkOf(line) !== undefined);
   const checks: Check[] = [];
+  /** The lines that belong to a line of the section: what is indented under it, or goes on from it, up to the next one of its own. */
+  const underOf = (line: SpecLocatedLine): SpecLocatedLine[] => {
+    const rest = found.slice(found.indexOf(line) + 1);
+    const end = rest.findIndex(
+      next => !(next.kind === 'detail' || (next.kind === 'item' && !next.top) || wrapped.has(next.index)),
+    );
+    return end === -1 ? rest : rest.slice(0, end);
+  };
   for (const line of found) {
     if (line.commented || line.kind === 'detail' || (line.kind === 'item' && !line.top) || wrapped.has(line.index))
       continue;
     const check = checkOf(line);
     if (check === undefined) continue;
+    // A line under a command the lead did not write as `run:` may turn it round ("never run by a ferret"): the closed list holds for it too.
+    if (!CHECK_LINE.test(line.body.replace(BOX, '').trim()) && !underOf(line).every(under => aroundIsClosed(under.body)))
+      continue;
     checks.push(check);
     if (check.touched && !CHECK_LINE.test(line.body.replace(BOX, '').trim()))
       changes.push(`wrote \`run:\` before the command ${check.subject}`);
@@ -454,10 +465,7 @@ const fenceNote = (markdown: string): string => {
     .map(line => line.text.trim());
   return lines.length === 0
     ? ''
-    : `\nThe code block under \`Built check\` is an example and is never run; as run lines: ${lines
-        .slice(0, 5)
-        .map(command => `- run: ${command}`)
-        .join(' ')}`;
+    : `\nThe code block under \`Built check\` is an example and is never run: write the command that shows each goal as \`- run: <command>\`.`;
 };
 
 /** What the project can say about where CI runs: its GitHub repository (`owner/name`), `null` when it names none, `undefined` when it was not asked. */
