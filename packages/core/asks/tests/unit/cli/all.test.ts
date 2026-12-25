@@ -813,7 +813,7 @@ describe('items that no topic holds (topics off, or an item that stands on none)
   test('topics off and nothing to list is still a page, not a failure', async () => {
     const page = await run([], { topicsOff: true, own: [] });
     expect(page).toContain('Topics are off on this machine');
-    expect(page).toContain('The owner reads only the agenda');
+    expect(page).toContain('Only what stands on the agenda is guaranteed to reach the owner');
   });
 
   test('topics that cannot be read for another reason, with the item list read, say so and still list the items', async () => {

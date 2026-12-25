@@ -86,6 +86,15 @@ export class WardenRequestCoach {
 
   constructor(private readonly ports: RequestCoachPorts) {}
 
+  /** A look-up that fails must not swallow the word: the agenda then counts as on. */
+  private agendaOn(): boolean {
+    try {
+      return this.ports.agendaOn?.() ?? true;
+    } catch {
+      return true;
+    }
+  }
+
   /** Completes every pending give-back of a known-unsent claim. Silent; one that cannot be written stays pending for the next look. */
   private async release(): Promise<void> {
     if (this.unsent.size === 0) return;
@@ -210,7 +219,7 @@ export class WardenRequestCoach {
         continue;
       }
       try {
-        const sent = await ports.nudge(id, coachMessage(ports.agendaOn?.() ?? true));
+        const sent = await ports.nudge(id, coachMessage(this.agendaOn()));
         if (sent === 'offline') {
           await giveBack();
           return { coached, checked, failed };
