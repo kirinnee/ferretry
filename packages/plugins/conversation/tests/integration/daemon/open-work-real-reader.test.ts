@@ -147,6 +147,24 @@ test('background work from before the last start is dead and ignored in a whole 
   expect(await openWorkOf(file, timeOf(400))).toBe('none');
 });
 
+test('cut twice before a word was said since the last start: the older background run is NOT ignored (open), nothing was said after the resume line', async () => {
+  n = 0;
+  const file = asked('go') + background('b1', 'bx1') + said('waiting') + thoughts(996);
+  expect(await openWorkOf(file, timeOf(1_000))).toBe('open');
+});
+
+test('the same with an own answer AFTER the resume line: the older run died with its process (none)', async () => {
+  n = 0;
+  const file = asked('go') + background('b1', 'bx1') + said('waiting') + thoughts(996) + said('after the restart');
+  expect(await openWorkOf(file, timeOf(1_000))).toBe('none');
+});
+
+test('a finished ferret with a whole small transcript and no answer after the resume line is still none, as in commit 1', async () => {
+  n = 0;
+  const file = asked('go') + said('done');
+  expect(await openWorkOf(file, timeOf(100))).toBe('none');
+});
+
 test('a /clear anywhere in the transcript says open: background work goes on in the file before it', async () => {
   n = 0;
   const file = asked('<command-name>/clear</command-name><command-message>clear</command-message>') + said('hello');
