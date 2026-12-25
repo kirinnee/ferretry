@@ -214,7 +214,7 @@ const renderProgressParts = (parts: ReturnType<typeof writtenProgressParts>): st
     )
     .join('\n\n');
 
-const agendaList = (refs: readonly AskRef[]): string => refs.map(formatAskRef).join(', ');
+const questionList = (refs: readonly AskRef[]): string => refs.map(formatAskRef).join(', ');
 
 /** The terms table: the term column is as wide as the longest term, the meaning follows. */
 export function renderTermsTable(terms: TaskView['terms']): string {
@@ -279,7 +279,7 @@ export function renderTask(task: TaskView, children: readonly TaskView[], names:
   if (linkRows.length > 0) lines.push(...section('Links', linkRows.join('\n')));
   if (task.files.length > 0) lines.push(...section('Files', task.files.join('\n')));
   // The agenda items that carry the task: its asks ride them, the task only names them.
-  if (task.openAsks.length > 0) lines.push(...section('On the agenda', agendaList(task.openAsks)));
+  if (task.openAsks.length > 0) lines.push(...section('Questions', questionList(task.openAsks)));
 
   const history = task.history.map(
     event =>

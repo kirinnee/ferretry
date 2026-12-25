@@ -104,7 +104,7 @@ describe('SpecController.spec', () => {
     should(output.lines[0]).containEql('spec version 3 written: waiting for the owner');
     // The owner is asked once: the ferret does not raise a second item because the Board's is a moment late.
     should(output.lines[0]).containEql('The Board asks the owner itself, now, with its own item "Approve the plan: …"');
-    should(output.lines[0]).containEql('raise no item of your own about this, and wait for the answer');
+    should(output.lines[0]).containEql('ask nothing about it yourself, and wait for the answer');
     // The Board does not try a failed question again: then the ferret asks, or nobody ever does.
     should(output.lines[0]).containEql(
       'Only if the history in `fy task show F7` says that this question could not be raised',

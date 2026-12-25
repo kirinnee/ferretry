@@ -44,7 +44,7 @@ class FakeWork {
   }
 }
 
-const controller = (files: Record<string, string> = {}, loopsOff = false) => {
+const controller = (files: Record<string, string> = {}, loopsOff = false, agendaOff = false) => {
   const gateway = new FakeWork();
   const output = new CapturingOutput();
   const work = new WorkController({
@@ -52,6 +52,7 @@ const controller = (files: Record<string, string> = {}, loopsOff = false) => {
     output,
     binary: 'fy',
     loopsOff: async () => loopsOff,
+    agendaOff: async () => agendaOff,
     files: {
       readText: async path => {
         const text = files[path];
@@ -178,6 +179,19 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).containEql('It lies in the folder, not committed');
     should(output.lines[0]).containEql('Commit it');
     should(output.lines[0]).containEql('rules allow it. If the owner asked for a loop and none could run here');
+  });
+
+  it('should say no word of an agenda or an item there while the Agenda is off: the result goes in the last message', async () => {
+    const { gateway, output, work } = controller({}, false, true);
+    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
+
+    await work.triage('F7', { ...FLAGS, size: 'tiny' });
+
+    should(output.lines[0]).containEql(
+      'then say the result in your last message, in plain words: it is shown to the owner on the task',
+    );
+    should(output.lines[0]).containEql('say so in that message: "You asked for a loop.');
+    should(output.lines[0]).not.match(/agenda|item/iu);
   });
 
   it('should say no word of a loop there while Loops is off', async () => {
