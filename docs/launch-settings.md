@@ -618,10 +618,17 @@ items and the messages it still owes a reply to. The **fixed layer** puts two mo
 
 - `PreCompact` (manual and auto) prints what the summary must keep — assignment, topic ids, agenda item ids, owed
   messages, PR links;
-- `SessionStart` with the matcher `compact` prints, once the compaction is done, what to read again:
-  `fy logs <session> --turn 1`, `fy topic ls`, `fy topic show <id>`, `fy topic agenda show <id>`, `fy agenda ls` and
+- `SessionStart` with the matcher `compact` prints, once the compaction is done, what to read again (and a second group, matcher `clear`, below):
+  the file `<session folder>/turns/turn-001.md` (the first turn; `fy logs --turn` does not find it), `fy topic ls`, `fy topic show <id>`, `fy topic agenda show <id>`, `fy agenda ls` and
   `fy agenda show <id>`, `fy transcript <session> --tail` and `fy reply <id> <text>`. The only value it reads is
   `FY_SESSION_ID`; it prints no credential and always exits 0. Core's own words name no Board verb: the work switch (`work:` in `config/plugins.yaml`) can turn Board off. While Board is on it hands every launch (a lead's and a sub-ferret's) a `compaction` launch part in its own words (`plugins/board/daemon/lib/compaction.ts`), and the payloads then carry the task lines too: the task id and status to keep, the re-read step (`fy task show <task id>`, the editable form, `fy board status`) numbered after the assignment, and the word "task" in the re-read sentence. With Board on the payload is word for word the one before the switch; with Board off it is core's alone. The task is also in Board's own instruction (`board.md`, and `board-helper.md` for a sub-ferret) in the system prompt.
+
+- `SessionStart` with the matcher `clear` prints the same page after a `/clear` (which keeps nothing, not even a summary), opening
+  with "Your context was cleared…" instead of "You were just compacted…". It is a second group beside the `compact` one and nothing
+  else changed: there is **no** group for `resume` or `startup` (a resumed conversation comes back whole, the earlier page included;
+  a first start has its assignment as its first turn), so each of the four sources prints the page once or not at all. A Codex ferret
+  gets nothing after a `/clear`: its four hooks only report and none prints, so it is a declared gap
+  ([session-compaction.md](session-compaction.md)).
 
 Both are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**. A Codex ferret
 gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with Board's lines added the same way) through Codex's own

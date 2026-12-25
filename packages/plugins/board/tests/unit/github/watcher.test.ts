@@ -21,6 +21,7 @@ import type { TranscriptEvent } from '../../../daemon/lib/board/transcript-event
 import { boardTask, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT, world } from '../board/support.ts';
 import { triage } from '../work/fixtures.ts';
 import { answer, HEAD_SHA, prNode, prUrl, REPO, SHA } from './support.ts';
+import { MemoryReviewMarks } from '../../support/review-marks.ts';
 
 const RELEASE: ReleasedIn = { version: '4.110.0', tag: 'v4.110.0', at: '2026-10-30T09:30:00Z' };
 
@@ -1336,6 +1337,7 @@ describe('GitHubWatcher: no other write is admitted between its cache writes and
         serial: subject.ports.serial,
         valid: requireValidTask,
         actorOf: caller => actorOf(caller, subject.ports.names),
+        reviews: new MemoryReviewMarks(),
       },
       service,
     );
@@ -1350,6 +1352,7 @@ describe('GitHubWatcher: no other write is admitted between its cache writes and
         serial: subject.ports.serial,
         valid: requireValidTask,
         actorOf: caller => actorOf(caller, subject.ports.names),
+        reviews: new MemoryReviewMarks(),
       },
       service,
     );

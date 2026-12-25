@@ -8,10 +8,10 @@
  * drawn is `BoardTask`, `BoardLane`, `BoardCountsBar` and `BoardFilterBar`, which the phone and the side pane reuse.
  */
 
-import { type BoardActivityFilter, type BoardProjectId, WORK_LANES } from '../../contract/index.ts';
+import { type BoardActivityFilter, type BoardProjectId, UNFILED_PROJECT_ID, WORK_LANES } from '../../contract/index.ts';
 import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyFerret, Loading } from '@ferretry/app/ui';
+import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
 import { useNow } from '@ferretry/app/ui';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -35,6 +35,7 @@ import {
   type BoardGroupOf,
   type BoardViewId,
   taskPlaces,
+  unnamedProjects,
   laneNames,
   parseBoardView,
 } from '../lib/board-view.ts';
@@ -215,12 +216,20 @@ export function BoardPage({
   const now = useNow(fixedNow);
   const names = useMemo(() => ferretNamer(callsigns), [callsigns]);
 
+  const unnamed = useMemo(
+    () =>
+      unnamedProjects(
+        [...board.model.groups, ...closed.model.groups, ...dropped.model.groups],
+        daemonId => (projects.get(daemonId)?.projects ?? null) !== null,
+      ),
+    [board.model, closed.model, dropped.model, projects],
+  );
   const projectNames = useMemo(() => {
-    const byId = new Map<string, string>();
+    const byId = new Map<string, string>([[UNFILED_PROJECT_ID, 'Unfiled'], ...unnamed]);
     for (const state of projects.values())
       for (const project of state.projects ?? []) byId.set(project.id, project.name);
     return byId;
-  }, [projects]);
+  }, [projects, unnamed]);
   const projectName = useCallback(
     (group: BoardGroupOf): string => projectNames.get(group.projectId) ?? group.projectId.slice(0, 8),
     [projectNames],
@@ -483,6 +492,18 @@ export function BoardPage({
             splitsAgents={model.splitsAgents}
           />
         </>
+      )}
+      {board.machines.map(machine =>
+        machine.heldAt === null ? null : (
+          <StaleMark
+            className="py-1"
+            key={machine.daemonId}
+            missing={`What changed on ${machine.machine} since then is not here yet.${unnamed.size === 0 ? '' : ' Project names are not kept on this device.'}`}
+            now={now}
+            refreshed={false}
+            savedAt={machine.heldAt}
+          />
+        ),
       )}
       {board.machines
         .filter(machine => machine.status === 'error' && !(newerFile && machine.error === NEWER_FILE_WORDS))
