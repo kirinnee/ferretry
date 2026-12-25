@@ -317,14 +317,18 @@ other logins never notice. A login with no version in effect at all (its first f
 the runtimes that name it. The one thing a login still withholds is a variable of its version in effect that looks like a raw
 secret: the login then keeps no variables for a home (names only, never a value), a change that would write a home with a
 stand-in is refused naming `config/logins/<id>.yaml`, and no wrapper, home or manifest is ever written with a stand-in. Settings ›
-Runtimes says it for both states in the same words, comparing the file with the logins the page has loaded (each of those has a
-version in effect): `config/logins/<id>.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config
-confirm. Until then the version before it is used.` or `has a mistake in line N. Correct it in Settings › Files. Until then the last
-good version is used.`; for a login that is not in that list (its first file waits or is broken, or the record of what was in
-effect was lost) a broken file says `No version of it is in effect, so no ferret can start on this login until then.` and a waiting
-one `Until then this file is not used, so no ferret can start on this login.` (the request stays in Settings › Files whether or not a
-page has it open). A held removal reads `Taking away config/logins/<id>.yaml waits for your yes.`; no write holds a removal of a
-login file today, so that sentence is kept for the change that makes it so.
+Runtimes says it for both states in ONE box, `Login files that need you`: a line per login by its name, worst first (a login no ferret
+can use, then a broken file whose last good version is used, then a change that waits, then a removal that waits; by name inside one
+kind), each with an Open link to THAT file in Settings › Files (`/d/<daemon>/settings/kernel/files?file=logins/<id>.yaml`: Settings ›
+Files answers the file the address names, once, and only when the machine has it: the editor for a file with a mistake, the held
+request, with its row in focus and Confirm one Tab away, for a file that waits, also when the status no longer lists the file: a held
+removal of it is still a request). Only what cannot be done is in the
+danger colour. It compares the file with the logins the page has loaded (each of those has a version in effect): `amber: A change waits
+for your yes. Until then the old version is used.` or `birch: Mistake in line N. The last good version is used.`; for a login that is
+not in that list (its first file waits or is broken, or the record of what was in effect was lost) `cedar: No ferret can use this
+login. Mistake in line N.` and `spare: No ferret can use this login until you confirm its file.` (the request stays in Settings › Files
+whether or not a page has it open). A held removal reads `Its removal waits for your yes. Until then it stays.`; no write holds a
+removal of a login file today, so that sentence is kept for the change that makes it so.
 
 The watcher reads a fingerprint of the tree (size, modification time and inode per file) when one of the
 tree's directories reports a file event, and every 30 seconds anyway for an event the platform lost — once

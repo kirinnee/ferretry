@@ -103,8 +103,12 @@ function BreakablePath({ path }: { readonly path: string }) {
 /** Joins a file's path onto the config directory, for "Open file path". */
 const absoluteConfigPath = (directory: string, path: string): string => `${directory.replace(/\/+$/u, '')}/${path}`;
 
+/** The id of a held request's row: the app's own deep-link row id, so the row is focusable (`tabIndex` -1). */
+const heldRowId = (path: string): string => `settings-held-${path}`;
+
 function PendingRow({
   pending,
+  landed,
   state,
   discardState,
   onConfirm,
@@ -112,6 +116,8 @@ function PendingRow({
   onReview,
 }: {
   readonly pending: ConfigPending;
+  /** The request an address named: the row says so, beside its name. */
+  readonly landed: boolean;
   readonly state: ConfirmState;
   readonly discardState: ConfirmState;
   readonly onConfirm: () => void;
@@ -121,6 +127,8 @@ function PendingRow({
   return (
     <SettingRow
       name={pending.path}
+      settingId={`held-${pending.path}`}
+      {...(landed ? { hint: <span className="font-semibold text-accent">This is the request you opened.</span> } : {})}
       wide
       dataAttributes={{ 'data-config-pending': pending.path }}
       control={() => (
@@ -195,11 +203,14 @@ export function ConfigFilesPanel({
   write,
   confirming,
   discarding,
+  looking = null,
   onConfirm,
   onDiscard,
   onEdit,
 }: {
   readonly view: ConfigStatusView;
+  /** The held request an address named, when one did. */
+  readonly looking?: string | null;
   readonly write: ClipboardWriter;
   /** Each held edit's confirmation, by path. */
   readonly confirming: Readonly<Record<string, ConfirmState>>;
@@ -242,6 +253,7 @@ export function ConfigFilesPanel({
               <PendingRow
                 key={pending.path}
                 pending={pending}
+                landed={looking === pending.path}
                 state={confirming[pending.path] ?? IDLE}
                 discardState={discarding[pending.path] ?? IDLE}
                 onConfirm={() => onConfirm(pending)}
@@ -295,6 +307,16 @@ type StatusLoad =
   | { readonly status: 'ready'; readonly view: ConfigStatusView }
   | { readonly status: 'failed'; readonly sentence: string };
 
+/**
+ * The file an address asks for (`?file=logins/work.yaml`): another screen's link to ONE file, such as Settings › Runtimes' card of login
+ * files. A file with a held request lands on that request's ROW (its name in focus, Confirm one Tab away: Confirm acts at the first
+ * press, so a second Enter on the link that brought the person here must never reach it); any other file opens its editor.
+ */
+const requestedFile = (): string | null => {
+  const asked = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('file');
+  return asked === null || asked === '' ? null : asked;
+};
+
 /** Settings › Files for one daemon: the status read, kept fresh, and the editor sheet over it. */
 export function ConfigFilesSurface({
   client,
@@ -309,6 +331,23 @@ export function ConfigFilesSurface({
   // passkey again after a Cancel; a read the page makes by itself never does.
   const pressed = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
+  // The file the address names opens once, when the status says the machine has it: an address cannot open a path nobody has.
+  const asked = useRef<string | null>(requestedFile());
+  const [looking, setLooking] = useState<string | null>(null);
+  useEffect(() => {
+    if (load.status !== 'ready' || asked.current === null) return;
+    const wanted = asked.current;
+    asked.current = null;
+    if (load.view.pending.some(held => held.path === wanted)) setLooking(wanted);
+    else if (load.view.files.some(file => file.path === wanted)) setEditing(wanted);
+  }, [load]);
+  // The held request the address names: its row scrolled into view and focused (never its Confirm button).
+  useEffect(() => {
+    if (looking === null) return;
+    const row = document.getElementById(heldRowId(looking));
+    row?.scrollIntoView?.({ block: 'center' });
+    row?.focus();
+  }, [looking]);
   const [confirming, setConfirming] = useState<Readonly<Record<string, ConfirmState>>>({});
   const [discarding, setDiscarding] = useState<Readonly<Record<string, ConfirmState>>>({});
 
@@ -365,6 +404,7 @@ export function ConfigFilesSurface({
           write={write}
           confirming={confirming}
           discarding={discarding}
+          looking={looking}
           onConfirm={confirmPending}
           onDiscard={discardPending}
           onEdit={setEditing}
