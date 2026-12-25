@@ -73,12 +73,38 @@ describe('the words of a loop state', () => {
       'Round 1 of 5. Waits for the loops to go on',
     );
     // a reason that names an id is not said; the judge has no seat and says what it did
-    expect(nowWords({ ...seat, waitsFor: 'the lead mxzhzgsw-5c316bce' }, nobody)).toBe(
+    expect(nowWords({ ...seat, waitsFor: 'the lead mx000000-00000000' }, nobody)).toBe(
       'Round 1 of 5. The builder comes next',
     );
     expect(nowWords({ ...seat, role: 'judge' }, nobody)).toBe('Round 1 of 5. The judge judges it');
     // a ferret that sits there but has no name still works
     expect(nowWords({ ...seat, ferrets: ['x'] }, nobody)).toBe('Round 1 of 5. The builder builds');
+  });
+
+  test('"of N" stands only when the loop handed over its own cap; else the card says only which round', () => {
+    const base: Extract<LoopNow['now'], { kind: 'working' }> = {
+      kind: 'working',
+      round: 2,
+      role: 'reviewer',
+      ferrets: ['a'],
+    };
+    expect(nowWords({ ...base, of: 3 }, names({ a: 'Nova' }))).toBe('Round 2 of 3. Nova reviews');
+    expect(nowWords(base, names({ a: 'Nova' }))).toBe('Round 2. Nova reviews');
+    expect(nowWords({ ...base, role: 'builder', ferrets: [] }, nobody)).toBe('Round 2. The builder comes next');
+  });
+
+  test('many workers are counted, and a line too long for the card is cut at a word', () => {
+    const many = ['a', 'b', 'c', 'd', 'e'];
+    expect(
+      nowWords(
+        { kind: 'working', round: 2, of: 6, role: 'reviewer', ferrets: many },
+        names({ a: 'Nova', b: 'Theo', c: 'Ann', d: 'Bo', e: 'Cy' }),
+      ),
+    ).toBe('Round 2 of 6. Nova, Theo and 3 more review');
+    const long = nowWords({ kind: 'ended', how: 'passed', words: `Passed. ${'word '.repeat(100)}` }, nobody);
+    expect(long.length).toBeLessThanOrEqual(280);
+    expect(long.endsWith('…')).toBe(true);
+    expect(long).not.toContain('wor…');
   });
 
   test('the checkpointer and the redesign say what they really do', () => {
@@ -96,7 +122,7 @@ describe('the words of a loop state', () => {
     expect(callNameOf('', 'f1')).toBeUndefined();
     expect(callNameOf('interactive', 'f1')).toBeUndefined();
     expect(callNameOf('f1', 'f1')).toBeUndefined();
-    expect(callNameOf('mxzhzgsw-5c316bce', 'other')).toBeUndefined();
+    expect(callNameOf('mx000000-00000000', 'other')).toBeUndefined();
   });
 
   test('an ended loop whose sentence names a task or a session says it plainly: a card has no ids', () => {
@@ -106,7 +132,7 @@ describe('the words of a loop state', () => {
       'The loop passed',
     );
     expect(
-      nowWords({ kind: 'ended', how: 'stopped', words: 'the lead mxzhzgsw-5c316bce no longer exists' }, nobody),
+      nowWords({ kind: 'ended', how: 'stopped', words: 'the lead mx000000-00000000 no longer exists' }, nobody),
     ).toBe('The loop stopped');
     expect(nowWords({ kind: 'ended', how: 'passed', words: 'Passed in F rounds' }, nobody)).toBe('Passed in F rounds');
   });
