@@ -76,14 +76,14 @@ export function pausedSentence(
         ? `This daemon does not have ${title}. ${TELL_SOMEONE}`
         : `This daemon does not have ${title}: update the daemon, then try again (\`${binary} daemon restart\`).`;
     case 'off':
-      // Board and Agenda come on together with the one `work` switch. `plugin on` is the one command for every state of
+      // Board, Agenda and Topics come on together with the one `work` switch. `plugin on` is the one command for every state of
       // the file: it writes `work: on` when needed and restarts the daemon, because the daemon picks its plugins at boot.
       if (inPane)
         return WORK_PLUGINS.includes(id)
-          ? `${title} is off until Work is turned on (Board and Agenda come on together). ${TELL_SOMEONE}`
+          ? `${title} is off until Work is turned on (Board, Agenda and Topics come on together). ${TELL_SOMEONE}`
           : `${title} is turned off. ${TELL_SOMEONE}`;
       return WORK_PLUGINS.includes(id)
-        ? `${title} is off until you turn Work on: \`${binary} plugin on ${id}\` (Board and Agenda come on together; it restarts the daemon).`
+        ? `${title} is off until you turn Work on: \`${binary} plugin on ${id}\` (Board, Agenda and Topics come on together; it restarts the daemon).`
         : `${title} is turned off: turn it on with \`${binary} plugin on ${id}\`.`;
     case 'different':
       return inPane

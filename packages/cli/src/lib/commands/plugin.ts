@@ -3,14 +3,13 @@ import { DaemonRefusal, EXIT, errorText, ShellError } from '../errors.ts';
 import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
 import {
-  offNotYetSentence,
   planSwitch,
+  shownOnSwitch,
   SIMPLE_MODE_ON_NOTE,
   simpleModeOf,
   skeletonSentence,
   switchedPluginsText,
   waitingInTerminal,
-  WORK_PLUGINS,
 } from '@ferretry/kernel/contract';
 import { KERNEL, PutSchema, readFile, waitingSentences, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
@@ -145,7 +144,7 @@ function switchedText(
   return edit.kind === 'text' ? edit.text : undefined;
 }
 
-/** The plugins' titles as a sentence: "Board and Agenda". */
+/** The plugins' titles as a sentence: "Board, Agenda and Topics". */
 const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
   const titles = ids.map(id => ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.title ?? id);
   return titles.length < 2
@@ -292,10 +291,11 @@ async function writePlugins(
   to: 'on' | 'off',
 ): Promise<number> {
   const { io, identity } = ctx.world;
-  // Turning one work plugin on turns Work on, so Board and Agenda both start; only `ids` are checked afterwards.
-  const { ids, shown, together } = plan;
+  // Turning one work plugin on turns Work on, so Board, Agenda and Topics all start; only `ids` are checked afterwards.
+  const { ids, together } = plan;
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
+    const shown = shownOnSwitch(plan, file.text);
     const text = switchedText(ctx, file.text, ids, to);
     // Simple mode on: the loader ignores every `plugins:` line, so a switch is written (or already is) and changes nothing yet.
     const simple = simpleModeOf(file.text) === true;
@@ -322,9 +322,7 @@ async function writePlugins(
         io.out(`Turned ${titleList(ctx, ids)} ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`);
         return EXIT.ok;
       }
-      io.out(
-        `Turned ${titleList(ctx, ids)} ${to}.${together ? ` ${titleList(ctx, WORK_PLUGINS)} come on together.` : ''}\n`,
-      );
+      io.out(`Turned ${titleList(ctx, ids)} ${to}.${together ? ` ${titleList(ctx, shown)} come on together.` : ''}\n`);
       return restartOrSay(ctx, ids, to, shown, false);
     } catch (error) {
       if (!(error instanceof DaemonRefusal) || error.status !== 409) throw error;
@@ -360,7 +358,6 @@ async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number
       throw new ShellError(
         `${entry.facts.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
       );
-    if (refusal.kind === 'not-yet') throw new ShellError(offNotYetSentence(entry.facts.title));
     if (refusal.kind === 'needed-by')
       throw new ShellError(
         `${entry.facts.title} is needed by ${refusal.ids.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,

@@ -772,8 +772,9 @@ async function bootLocked(
         (workOn || !WORK_PLUGINS.includes(id)) && (!startsOff.has(id) || yamlEnabled(id));
       const fallback = (id: string): boolean =>
         isCore(id) ||
-        // A plugin split out of Asks is not in a set an older build wrote: it stays ON there unless the owner's own line says `off`.
-        ((accepted.has(id) || (SPLIT_OUT_PLUGINS.includes(id) && pluginsYaml?.plugins[id] !== 'off')) &&
+        // A plugin split out of Asks is not in a set an older build wrote: it stays ON there unless the owner's own line says `off`, and that
+        // line wins over a set that names it, too: nothing needs such a plugin, so a fall back is never a reason to turn it on against his word.
+        ((SPLIT_OUT_PLUGINS.includes(id) ? pluginsYaml?.plugins[id] !== 'off' : accepted.has(id)) &&
           mayRecover(id) &&
           simpleKeeps(id));
       const kept = planWith(fallback);
