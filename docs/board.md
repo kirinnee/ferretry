@@ -2072,7 +2072,7 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
   - The triage says tiny or small, low risk with no tag, and nothing open that blocks; it is the plan's first version; and nothing but "it was
     his wish" makes the plan his to approve, judged as if it held no new decision (one would hide the softer reasons, such as his pinned suggestion).
   - Neither what he pressed nor the plan's Goal, Done when, Decisions or files speak of sign-in, money, stored data, going live or no way back,
-    whatever risk the ferret wrote down (the words are one list, `never-small.ts`; it judges a PLAN here, never whether a task is tiny).
+    whatever risk the ferret wrote down, and no part of the plan speaks of money: a price may stand only under Approach (the words are one list, `never-small.ts`; it judges a PLAN here, never whether a task is tiny).
   - A new decision in the plan (marked `(new)`, or not marked at all) says it in words, and speaks of nothing kept, overwritten or paid for, no
     code of others and nothing sent out. Then **it is told, not asked**: the history and the item he pressed say "Decided on the way: Only - and \_
     are allowed.", and he can write "change it" there. Without a press a new decision asks him, as ever.
