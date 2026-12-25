@@ -18,12 +18,15 @@ import { isChatRoute, routeDaemon } from './nav-targets.ts';
 import type { Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
+import { LaunchLinks } from './launch-link-taps.tsx';
 import { InAppLinks } from './in-app-links.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { DaemonHomePage, DaemonListPage, DaemonSettingsPage, DeviceSettingsPage, NotFoundPage } from './pages.tsx';
 import { PageScrollRegion } from '../scroll/page-scroll-region.tsx';
 import { FrameRootContext } from './frame-root.tsx';
 import { NameThisMachine } from './name-machine.tsx';
+import { distinctDaemonName } from '../daemons/machine-names.ts';
+import { PageLines } from '../ui/page-lines.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
@@ -162,6 +165,13 @@ export function Frame() {
   // The frame root, handed to the shell's own overlays (the machine picker, S10) so they draw above every plugin sheet.
   const [frameRoot, setFrameRoot] = useState<HTMLElement | null>(null);
   const [mainEl, setMainEl] = useState<HTMLElement | null>(null);
+  /** The machine a page line is about: gone once it is unpaired or refuses this device, unnamed while it is the one on screen or the only one. */
+  const whereIs = (id: string): string | null | undefined => {
+    const paired = runtime.daemons.get(id);
+    if (paired === undefined || runtime.isRefused(id)) return undefined;
+    const everyone = runtime.daemons.snapshot().daemons;
+    return id === daemon || everyone.length === 1 ? null : distinctDaemonName(paired, everyone);
+  };
   return (
     <FrameRootContext.Provider value={frameRoot}>
       <UnsavedChangesGuard>
@@ -236,8 +246,12 @@ export function Frame() {
           {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
       raises it, and only the machine on screen may raise a background one (G95, G105). */}
           <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
+          {/* What came of an act whose menu, drawer or popover may be shut by now. */}
+          <PageLines whereIs={whereIs} />
           {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
           <InAppLinks />
+          {/* A link tapped with the installed app open is opened here, inside the unsaved-changes guard (S3). */}
+          {runtime.launchLinks === undefined ? null : <LaunchLinks inbox={runtime.launchLinks} />}
         </div>
       </UnsavedChangesGuard>
     </FrameRootContext.Provider>

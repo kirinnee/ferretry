@@ -146,6 +146,7 @@ function transcriptMembers(
           ? { entries: await current.read(ferret), covered: true }
           : await current.readCovering(ferret, since);
       },
+      newerConversations: async since => (await reader().newerConversations?.(ferret, since)) ?? [],
       follow: signal => reader().follow(ferret, signal),
       find: async entry => await reader().find(ferret, entry),
     },

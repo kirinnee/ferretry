@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
-import { ApiError, type ApiRequest } from '@ferretry/kernel/contract';
+import { deviceStanding, ferretStanding, ownerStanding, wardenStanding } from '@ferretry/core-gate/contract/testing';
+import { ApiError, type ApiRequest, type FerretId } from '@ferretry/kernel/contract';
 import should from 'should';
 import { z } from 'zod';
 import { FleetCredentialRefusal } from '../../../daemon/lib/credentials/credentials-service.ts';
@@ -125,6 +126,34 @@ describe('loginRoutes', () => {
       body: { allowInference: true },
     });
     should(asked).eql(['check claude-you', 'test glm false', 'test glm true']);
+  });
+
+  it('should tell a check whether a person pressed it: the owner at the machine and a paired device do, nothing else', async () => {
+    const people: boolean[] = [];
+    const routes = loginRoutes(
+      subsystem({
+        check: async (id, _governance, person) => {
+          people.push(person);
+          return login({ id });
+        },
+      }),
+    );
+    const f1 = 'f1' as FerretId;
+    const press = async (standing: object) =>
+      await call(routes, 'POST /v1/logins/:loginId/check', { path: '/v1/logins/you/check', body: {}, standing });
+    for (const standing of [ownerStanding('ui'), ownerStanding('cli'), deviceStanding('phone')]) await press(standing);
+    should(people.splice(0)).eql([true, true, true]);
+
+    for (const standing of [
+      ferretStanding(f1),
+      wardenStanding(f1),
+      // The machine's own access, used by a ferret: Gate names the ferret behind it.
+      { ...ownerStanding(), actor: ferretStanding(f1).actor },
+      { credential: { kind: 'authenticated', tokenClass: 'connector', grant: 'g1' } },
+      {},
+    ])
+      await press(standing);
+    should(people).eql([false, false, false, false, false]);
   });
 
   it('should refuse a field a client still sends to the empty check body', async () => {

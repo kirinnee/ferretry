@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import should from 'should';
 import { ensureDom } from '@ferretry/app/testing';
 
@@ -31,10 +32,11 @@ const inertContext = (canvas: HTMLCanvasElement): CanvasRenderingContext2D => {
   }) as unknown as CanvasRenderingContext2D;
 };
 
-const realGetContext = HTMLCanvasElement.prototype.getContext;
+let putContextBack: () => void = () => {};
 let engine: typeof import('../../../../app/render/fy-render-chart-engine.ts');
 let chartJs: typeof import('chart.js');
 beforeAll(async () => {
+  putContextBack = rememberOwn(HTMLCanvasElement.prototype, 'getContext');
   // Chart.js and Hammer.js read `window` while they load, so they are imported only once the DOM exists.
   HTMLCanvasElement.prototype.getContext = function getContext(this: HTMLCanvasElement) {
     return inertContext(this);
@@ -45,7 +47,7 @@ beforeAll(async () => {
 
 // Every other suite in this process gets the DOM's own canvas back.
 afterAll(() => {
-  HTMLCanvasElement.prototype.getContext = realGetContext;
+  putContextBack();
 });
 
 const theme: ResolvedTheme = {

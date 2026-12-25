@@ -107,7 +107,7 @@ export interface CheckWrite {
 }
 
 /** The wakes one watch may hold unsent: the newest are kept. */
-const MAX_UNSENT_WAKES = 20;
+export const MAX_UNSENT_WAKES = 20;
 
 const CountSchema = z.object({ n: z.number().int() });
 

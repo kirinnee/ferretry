@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import {
   SettingField,
   SettingFieldset,
@@ -53,6 +54,27 @@ describe('SettingSaveBar', () => {
     expect([saves, discards]).toEqual([1, 1]);
   });
 
+  it('is sticky from the first edit until clean again: unsaved, saving, failed and saved all stay in the window', async () => {
+    const states: readonly [
+      string,
+      boolean,
+      { dirty: boolean; saving?: boolean; saved?: boolean; error?: string | null },
+    ][] = [
+      ['clean', false, { dirty: false }],
+      ['dirty', true, { dirty: true }],
+      ['saving', true, { dirty: true, saving: true }],
+      ['failed', true, { dirty: true, error: 'Not saved' }],
+      ['saved', true, { dirty: false, saved: true }],
+    ];
+    for (const [state, expected, props] of states) {
+      mounted = await mount(<SettingSaveBar {...props} onSave={noop} onDiscard={noop} />);
+      expect(bar(mounted.container).getAttribute('data-state')).toBe(state);
+      expect(bar(mounted.container).className.includes('sticky'), state).toBe(expected);
+      await mounted.unmount();
+      mounted = undefined;
+    }
+  });
+
   it('keeps Save off for a form that cannot be saved as typed, while Discard stays on', async () => {
     mounted = await mount(<SettingSaveBar dirty blocked onSave={noop} onDiscard={noop} />);
     expect(button(mounted.container, 'Save').disabled).toBe(true);
@@ -73,6 +95,43 @@ describe('SettingSaveBar', () => {
     expect(must(mounted.container.querySelector('[role=alert]'), 'the alert').textContent).toBe(
       'The machine refused it.',
     );
+  });
+});
+
+describe('SettingSaveBar: a refusal with nothing unsaved can still be cleared', () => {
+  it('failed and not dirty: the Discard button is on, reads Dismiss, and its press hands the page the dismissal', async () => {
+    let discards = 0;
+    const Page = () => {
+      const [error, setError] = useState<string | null>('The machine refused it.');
+      return (
+        <SettingSaveBar
+          dirty={false}
+          error={error}
+          onSave={noop}
+          onDiscard={() => {
+            discards += 1;
+            setError(null);
+          }}
+        />
+      );
+    };
+    mounted = await mount(<Page />);
+    expect(bar(mounted.container).getAttribute('data-state')).toBe('failed');
+    expect(button(mounted.container, 'Dismiss').disabled).toBe(false);
+    expect(button(mounted.container, 'Save').disabled, 'there is nothing to save').toBe(true);
+    await interact(() => button(mounted?.container as HTMLElement, 'Dismiss').click());
+    expect(discards).toBe(1);
+    expect(bar(mounted.container).getAttribute('data-state')).toBe('clean');
+    expect(button(mounted.container, 'Discard changes').disabled).toBe(true);
+  });
+
+  it('failed AND dirty keeps the page’s own Discard words; saving keeps it off even with a refusal shown', async () => {
+    mounted = await mount(<SettingSaveBar dirty error="Refused." discardLabel="Undo" onSave={noop} onDiscard={noop} />);
+    expect(button(mounted.container, 'Undo').disabled).toBe(false);
+    await mounted.unmount();
+    mounted = await mount(<SettingSaveBar dirty={false} saving error="Refused." onSave={noop} onDiscard={noop} />);
+    expect(bar(mounted.container).getAttribute('data-state')).toBe('saving');
+    expect(button(mounted.container, 'Discard changes').disabled).toBe(true);
   });
 });
 

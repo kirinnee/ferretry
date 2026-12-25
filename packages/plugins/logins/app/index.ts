@@ -9,6 +9,7 @@ import { HomeLeftPanel } from './home/home-left-panel.tsx';
 import { HomePausedPanel } from './home/home-paused-panel.tsx';
 import { HomeSignedOutPanel } from './home/home-signed-out-panel.tsx';
 import { FerretSignInPanel, needsInputOf } from './views/ferret-sign-in-panel.tsx';
+import { ShowSignInPanel } from './views/show-sign-in-panel.tsx';
 import { tokenLoginPanels } from './views/token-login.tsx';
 import { AddLoginPanel, LocalModelsSurface, LoginSignInPanel, SignInsTab } from './views.tsx';
 
@@ -68,6 +69,13 @@ export default implementApp(manifest, {
         createElement(FerretSignInPanel, {
           client,
           toolAsks: needsInputOf({ ...props }),
+          ...(props.subject === undefined ? {} : { ferret: props.subject }),
+        }),
+      // Beside the transcript row of a `fy show sign-in`: the card that command promised the ferret's owner.
+      'show-sign-in': props =>
+        createElement(ShowSignInPanel, {
+          client,
+          entry: ({ ...props } as { readonly entry?: unknown }).entry,
           ...(props.subject === undefined ? {} : { ferret: props.subject }),
         }),
       // A harness's first-run "Sign in" page offers a slot each; the sign-in drawn there is this one.

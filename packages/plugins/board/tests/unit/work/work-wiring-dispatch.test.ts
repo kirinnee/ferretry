@@ -219,7 +219,12 @@ test('a lead is told through the board’s own words, and a helper’s stop goes
     ),
   ]);
   await r.job.tick();
-  expect(r.said.told[0]).toEqual(['lead', expect.stringContaining('gave you task &F1'), 'work-lead:F1:1']);
+  expect(r.said.told[0]).toEqual([
+    'lead',
+    expect.stringContaining('gave you task &F1'),
+    'work-lead:F1:1',
+    { task: 'F1', start: true },
+  ]);
   await r.dispatch.ferrets.stop('h-1' as never, 'polite', 'why');
   expect(r.said.stops).toEqual([['h-1', 'polite', 'why']]);
 });

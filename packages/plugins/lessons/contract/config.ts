@@ -53,6 +53,8 @@ export function lessonsLoosens(before: LessonsFile | undefined, after: LessonsFi
 
 /** The settings nothing reads, in the words {@link lessonsLoosens} uses, each with its key. */
 const NOT_IN_EFFECT_WORDS = {
+  enabled: 'whether lesson mining is on (enabled)',
+  intervalMinutes: 'the minutes between lesson runs (intervalMinutes)',
   maxMinersPerRun: 'how many lesson miners one run may start (maxMinersPerRun)',
   minSpawnGapMinutes: 'the minutes between two lesson miners (minSpawnGapMinutes)',
 } as const;
@@ -66,15 +68,15 @@ export const LESSONS_CONFIG = defineConfig({
   schema: LessonsFileSchema,
   axis: 'configure',
   loosens: lessonsLoosens,
-  // Nothing reads these two (a scan starts one miner per batch and never waits between them; docs/learning.md), so naming a
+  // Nothing reads these four (nothing schedules a scan, and a scan starts one miner per batch and never waits between them; docs/learning.md), so naming a
   // value that is not the default promises a limit that is not there.
   notes: written => {
-    const file = (written ?? {}) as Partial<Record<'maxMinersPerRun' | 'minSpawnGapMinutes', unknown>>;
+    const file = (written ?? {}) as Partial<Record<keyof typeof NOT_IN_EFFECT_WORDS, unknown>>;
     return notInEffectYet(
-      (['maxMinersPerRun', 'minSpawnGapMinutes'] as const)
+      (['enabled', 'intervalMinutes', 'maxMinersPerRun', 'minSpawnGapMinutes'] as const)
         .filter(key => file[key] !== undefined && file[key] !== DEFAULT_LESSONS_CONFIG[key])
         .map(key => NOT_IN_EFFECT_WORDS[key]),
-      'What limits a scan today: how many ferrets one run reads (maxFerretsPerRun) and how many go into one batch (batchSize).',
+      'A scan starts only when somebody starts one, with mining on or off. What limits a scan today: how many ferrets one run reads (maxFerretsPerRun) and how many go into one batch (batchSize).',
     );
   },
 });

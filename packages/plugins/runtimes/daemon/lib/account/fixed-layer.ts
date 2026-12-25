@@ -337,12 +337,13 @@ const entry = (
 ): FixedEntry => ({ purpose, target, path, key: target === 'launch' ? path.join(' ') : settingsKey(path), value });
 
 /**
- * Changing Ferretry's own settings — the short form of the "Set up Ferretry" skill. The whole skill is
+ * Changing Ferretry's own settings: what a person sees and hears is asked for by a button in the chat (`fy setting`,
+ * docs/chat-settings.md), the rest is files — the short form of the "Set up Ferretry" skill. The whole skill is
  * one command away (`fy config guide`), so it is not in every prompt; these are the rules an agent must
  * not learn too late.
  */
 export const SET_UP_FERRETRY_INSTRUCTION = (fy: string): string =>
-  `Ferretry settings: this machine's logins, MCP servers, skills, profiles, runtimes and its Warden, Learning, Voice and Pack settings are YAML files (\`${fy} config path\`). Before changing any, read \`${fy} config guide\` and follow it: never write a secret value into a file (the owner runs \`${fy} secret set NAME\`; then \${secret:NAME}), run \`${fy} config check\` after every edit, and an edit that loosens what the machine may spend or what agents may do waits for the owner — tell them; never work around it.`;
+  `Ferretry settings: when the owner asks to CHANGE how Ferretry looks, sounds or works (not when they only ask about it), run \`${fy} setting find <words>\`, then \`${fy} setting set <name> <value>\` as its own command: they get a button in the chat, and nothing changes until they press it. The rest are YAML files: read \`${fy} config guide\` first, run \`${fy} config check\` after every edit. Never write a secret value into a file (the owner runs \`${fy} secret set NAME\`; then \${secret:NAME}); an edit that loosens spend or what agents may do waits for the owner: tell them, never work around it.`;
 
 /**
  * AGENDA MODE — a per-FERRET section (docs/agenda.md): this ferret keeps the owner's agendas, each ONE channel of

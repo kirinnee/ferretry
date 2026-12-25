@@ -65,6 +65,8 @@ export interface NeedsSaid {
   readonly failed?: string;
   /** What is drawn is not known to be all of it yet (a copy from last time, a read still out). */
   readonly reading?: true;
+  /** A ferret just asked something and its line is not told yet (its first minute): the page says so instead of "nothing". */
+  readonly held?: true;
   /** The lines that stand. */
   readonly drawn?: number;
   /** How many open asks on the owner those lines stand for, for the one place that only knows how MANY asks wait (Asks, with Agenda off). */
@@ -75,6 +77,8 @@ export interface NeedsTotal {
   readonly count: number;
   /** At least one plugin has not answered yet. */
   readonly reading: boolean;
+  /** At least one ferret just asked something and its line is not told yet. */
+  readonly held: boolean;
   /** What could not be checked ("sign-ins"), in the order it was said. */
   readonly failed: readonly string[];
 }
@@ -82,7 +86,7 @@ export interface NeedsTotal {
 type Say = (id: string, answer: NeedsAnswer | null) => void;
 
 const NOBODY: ReadonlyMap<string, NeedsAnswer> = new Map();
-const NOTHING: NeedsTotal = { count: 0, reading: false, failed: [] };
+const NOTHING: NeedsTotal = { count: 0, reading: false, held: false, failed: [] };
 const SayContext = createContext<Say | undefined>(undefined);
 const TotalContext = createContext<NeedsTotal>(NOTHING);
 const AnswersContext = createContext<ReadonlyMap<string, NeedsAnswer>>(NOBODY);
@@ -97,6 +101,7 @@ export function totalOf(
 ): NeedsTotal {
   let count = 0;
   let reading = false;
+  let held = false;
   const failed: string[] = [];
   for (const answer of new Map([...expected, ...answers]).values()) {
     if (answer === undefined) reading = true;
@@ -104,10 +109,11 @@ export function totalOf(
     else {
       count += answer.drawn ?? 0;
       if (answer.reading === true) reading = true;
+      if (answer.held === true) held = true;
       if (answer.failed !== undefined && !failed.includes(answer.failed)) failed.push(answer.failed);
     }
   }
-  return { count, reading, failed };
+  return { count, reading, held, failed };
 }
 
 export function NeedsBoard({
@@ -159,7 +165,7 @@ export function NeedsBoard({
 export function useNeeds(id: string, answer: NeedsAnswer): void {
   const say = useContext(SayContext);
   const plain = typeof answer !== 'object';
-  const { failed, reading, asks, drawn } = typeof answer === 'object' ? answer : { drawn: answer };
+  const { failed, reading, held, asks, drawn } = typeof answer === 'object' ? answer : { drawn: answer };
   useEffect(() => {
     if (say === undefined) return undefined;
     say(
@@ -169,12 +175,13 @@ export function useNeeds(id: string, answer: NeedsAnswer): void {
         : {
             ...(failed === undefined ? {} : { failed }),
             ...(reading === undefined ? {} : { reading }),
+            ...(held === undefined ? {} : { held }),
             ...(drawn === undefined ? {} : { drawn }),
             ...(asks === undefined ? {} : { asks }),
           },
     );
     return () => say(id, null);
-  }, [say, id, plain, drawn, failed, reading, asks]);
+  }, [say, id, plain, drawn, failed, reading, held, asks]);
 }
 
 /** What every OTHER place has said so far (`<plugin>.<panel>`), for a place whose own line depends on it. A place never waits for itself. */

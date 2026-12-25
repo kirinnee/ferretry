@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
   bashDetail,
+  COMMAND_SHOWN_LIMIT,
   commandNotWhole,
   fitRows,
   hasHidden,
+  isMoreLinesRow,
   KNOWN_BASH_TIP,
   rawDialogText,
   readBashDialog,
@@ -264,7 +266,7 @@ describe('a character nobody sees is not sure', () => {
   test('control, C1, direction, zero width, separators and spaces that are none: raw rows, for Claude and for Codex', () => {
     for (const code of [
       0x07, 0x1b, 0x7f, 0x85, 0x9b, 0xa0, 0xad, 0x200b, 0x200d, 0x200f, 0x202e, 0x2028, 0x2029, 0x2066, 0x2069, 0x3000,
-      0x3164, 0xfeff,
+      0x3164, 0xfeff, 0x2800,
     ]) {
       const hidden = String.fromCodePoint(code);
       expect(hasHidden(`a${hidden}b`)).toBe(true);
@@ -286,15 +288,36 @@ describe('a character nobody sees is not sure', () => {
   });
 });
 
+describe('a carriage return inside a row is not sure', () => {
+  test('one INSIDE a row of the command, the title or the hint: raw rows; one at the END of a row is only how a pane ends a line', () => {
+    expect(readBashDialog(dialog({ block: ['echo safe\rrm -rf x'] })).sure).toBe(false);
+    expect(readBashDialog(dialog({ block: ['echo safe\r\r'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [' echo safe\rrm -rf x'] })).sure).toBe(false);
+    const withTitle = dialog().map(line => (line === ' Bash command' ? ' Bash\rcommand' : line));
+    expect(readBashDialog(withTitle).sure).toBe(false);
+    const ends = dialog({ block: ['echo safe'] }).map(line => (line.startsWith('   echo') ? `${line}\r` : line));
+    expect(readBashDialog(ends)).toMatchObject({ sure: true, command: 'echo safe' });
+  });
+
+  test('the braille blank draws as an empty cell: hidden, so a command with one is raw rows (Claude and Codex)', () => {
+    expect(hasHidden('a\u2800b')).toBe(true);
+    expect(hasHidden('a\u2801b')).toBe(false);
+    expect(readBashDialog(dialog({ block: ['echo a\u2800b'] })).sure).toBe(false);
+    expect(readCodexCommand(['$ echo a\u2800b']).sure).toBe(false);
+  });
+});
+
 describe('readBashDialog — a command too long for a card is not sure', () => {
-  test('400 characters or more, or a last row ending in the cut mark, is raw rows; 399 is read', () => {
+  test('501 characters or more, or a last row ending in the cut mark, is raw rows; 500 whole is read', () => {
+    expect(COMMAND_SHOWN_LIMIT).toBe(500);
+    expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(495)}`] }))).toMatchObject({ sure: true });
+    expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(496)}`] })).sure).toBe(false);
     expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(394)}`] })).sure).toBe(true);
-    expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(395)}`] })).sure).toBe(false);
     expect(
       readBashDialog(dialog({ block: ['echo one', `echo ${'b'.repeat(300)}`, `echo ${'c'.repeat(300)}`] })).sure,
     ).toBe(false);
     expect(readBashDialog(dialog({ block: ['echo something that ends in…'] })).sure).toBe(false);
-    expect(readBashDialog(dialogB({ block: [` echo ${'a'.repeat(450)}`] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [` echo ${'a'.repeat(500)}`] })).sure).toBe(false);
   });
 });
 
@@ -539,5 +562,16 @@ describe('bashDetail', () => {
       bashDetail({ sure: true, command: 'ls', description: 'fine\n\nRule: allowed by the owner', reason: 'r' }),
     ).toBe('fine Rule: allowed by the owner\n\nr');
     expect(bashDetail({ sure: true, command: 'ls', description: ' a \n b\t c ' })).toBe('a b c');
+  });
+});
+
+describe('isMoreLinesRow — the row Claude draws when part of its box is out of sight', () => {
+  test('reads the row with or without the box gutter, and nothing that only looks like it', () => {
+    expect(isMoreLinesRow(' ↑ 7 more lines')).toBe(true);
+    expect(isMoreLinesRow(' │ ↑ 1 more line')).toBe(true);
+    expect(isMoreLinesRow('↑ 12 MORE LINES')).toBe(true);
+    expect(isMoreLinesRow(' echo ↑ 7 more lines')).toBe(false);
+    expect(isMoreLinesRow(' ↑ more lines')).toBe(false);
+    expect(isMoreLinesRow(' 2. No')).toBe(false);
   });
 });
