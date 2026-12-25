@@ -7,7 +7,7 @@
  */
 
 import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
-import { type ApprovalReason, type RiskTag, specSectionList } from '../../../contract/index.ts';
+import { type ApprovalReason, newDecisionsIn, type RiskTag, specSectionList } from '../../../contract/index.ts';
 
 export interface PlanItemInput {
   /** The task's name, in one line. */
@@ -38,6 +38,8 @@ const NAME_LENGTH = 48;
 /** How many goals the first screen lists, and how long one may be: the rest is in the tab. */
 const GOALS_SHOWN = 5;
 const GOAL_LENGTH = 140;
+/** How many of the decisions marked new it names: a yes is the yes to them, so they are read here and not only in the tab. */
+const DECISIONS_SHOWN = 3;
 /** Room kept in every tab for the program's own lines and a code block closed and opened again. */
 const TAB_ROOM = MAX_ITEM_TAB_BODY - 500;
 const LINE_ROOM = TAB_ROOM / 2;
@@ -97,10 +99,43 @@ const REASON_WORDS: Readonly<Partial<Record<string, string>>> = {
   'step-without-undo': 'It has a step that names no way back.',
 } satisfies Partial<Record<ApprovalReason['code'], string>>;
 
-const reasonLines = (input: PlanItemInput): readonly string[] => [
+const reasonLines = (input: PlanItemInput, named: boolean): readonly string[] => [
   ...input.riskTags.flatMap(tag => RISK_WORDS[tag] ?? []),
-  ...input.reasons.flatMap(code => REASON_WORDS[code] ?? []),
+  ...input.reasons.filter(code => !named || code !== 'new-decision').flatMap(code => REASON_WORDS[code] ?? []),
 ];
+
+/** One line of a list, letter for letter. A word before the text keeps one that starts like a list, a heading or a quote from being read as one. */
+const listed = (text: string): string =>
+  `- ${asWritten(clipAtWord(text, GOAL_LENGTH)).replace(/^(\d*)([-+>#.)])/u, '$1\\$2')}`;
+
+/** Why to look before the yes, and WHICH decisions are new, in the plan's own words: "a decision you have not made" alone says nothing. */
+const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
+  const decided = input.reasons.includes('new-decision')
+    ? newDecisionsIn(input.markdown).filter(words => words.trim() !== '')
+    : [];
+  const reasons = reasonLines(input, decided.length > 0);
+  if (reasons.length + decided.length === 0) return [];
+  const more = decided.length - DECISIONS_SHOWN;
+  const which =
+    decided.length === 0
+      ? []
+      : [
+          decided.length === 1
+            ? 'The plan makes a decision you have not made yet:'
+            : `The plan makes ${String(decided.length)} decisions you have not made yet:`,
+        ];
+  return [
+    `**Before you say yes:** ${[...reasons, ...which].join(' ')}`,
+    ...(decided.length === 0
+      ? []
+      : [
+          [
+            ...decided.slice(0, DECISIONS_SHOWN).map(listed),
+            ...(more > 0 ? [`- and ${String(more)} more, in the tab Plan`] : []),
+          ].join('\n'),
+        ]),
+  ];
+};
 
 const whatWillBeDone = (markdown: string): string => {
   const goals = goalsOf(markdown);
@@ -110,10 +145,7 @@ const whatWillBeDone = (markdown: string): string => {
   return [
     'The plan says this will be done:',
     '',
-    // A word before the text keeps a goal that starts like a list, a heading or a quote from being read as one.
-    ...goals
-      .slice(0, GOALS_SHOWN)
-      .map(goal => `- ${asWritten(clipAtWord(goal, GOAL_LENGTH)).replace(/^(\d*)([-+>#.)])/u, '$1\\$2')}`),
+    ...goals.slice(0, GOALS_SHOWN).map(listed),
     ...(more > 0 ? [`- and ${String(more)} more, in the tab Plan`] : []),
   ].join('\n');
 };
@@ -196,7 +228,6 @@ export const planItemWords = (input: PlanItemInput): PlanItemWords => {
   const name = `“${clipAtWord(input.name, NAME_LENGTH)}”`;
   const lead = `The plan for ${name}: `;
   const goal = clipAtWord(input.goal, PREMISE_LENGTH - lead.length);
-  const reasons = reasonLines(input);
   const tabs = planTabs(input.markdown);
   const where = tabs.length === 1 ? 'the tab Plan' : `the tabs ${tabs.map(tab => tab.title).join(' and ')}`;
   return {
@@ -205,7 +236,7 @@ export const planItemWords = (input: PlanItemInput): PlanItemWords => {
       ...(input.fits === undefined ? [] : [asWritten(input.fits)]),
       whatWillBeDone(input.markdown),
       ...(input.loop === undefined ? [] : [asWritten(input.loop)]),
-      ...(reasons.length === 0 ? [] : [`**Before you say yes:** ${reasons.join(' ')}`]),
+      ...beforeYouSayYes(input),
     ].join('\n\n'),
     context: `Say whether this is what you want. The whole plan is in ${where}.`,
     tabs,

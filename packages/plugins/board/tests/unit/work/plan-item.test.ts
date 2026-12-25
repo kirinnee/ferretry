@@ -119,6 +119,48 @@ describe('the words of "Approve the plan"', () => {
     );
   });
 
+  const deciding = (...rows: readonly string[]) =>
+    words({
+      markdown: plan(['the seeds are sorted'], ['', '## Decisions', '', ...rows.map(row => `- ${row}`)].join('\n')),
+      reasons: ['new-decision'],
+    }).whereWeAre;
+
+  it('should name the decision that is new, in the words of the plan, and none that was made before', () => {
+    should(deciding('Sort by month, not by name (new)', 'Keep the paper list (rule)')).endWith(
+      '**Before you say yes:** The plan makes a decision you have not made yet:\n\n- Sort by month, not by name',
+    );
+  });
+
+  it('should name three at most and count the rest, after the other reasons', () => {
+    const rows = ['one page', 'a green cover', 'beans first', 'no pictures', 'a big font'].map(row => `${row} (new)`);
+    should(deciding(...rows.slice(0, 3))).endWith(
+      'The plan makes 3 decisions you have not made yet:\n\n- one page\n- a green cover\n- beans first',
+    );
+    should(deciding(...rows)).endWith('- one page\n- a green cover\n- beans first\n- and 2 more, in the tab Plan');
+    const both = words({
+      markdown: plan(['the seeds are sorted'], '\n## Decisions\n\n- one page (new)'),
+      riskTags: ['data'],
+      reasons: ['new-decision', 'crossed-bound'],
+    });
+    should(both.whereWeAre).endWith(
+      '**Before you say yes:** It changes stored data. It goes past a limit you agreed to before. The plan makes a decision you have not made yet:\n\n- one page',
+    );
+    should(() => taken(both)).not.throw();
+  });
+
+  it('should cut a long decision at a word, show its marks as written, and name none when the plan asks for another reason', () => {
+    const long = deciding(`${'word '.repeat(60)}(new)`, '# a heading_ [x](y) (new)')
+      .split('\n')
+      .slice(-2);
+    should(long[0]?.length).be.belowOrEqual(145);
+    should(long[1]).startWith('- \\# a heading\\_ \\[x](y)');
+    const other = words({
+      markdown: plan(['the seeds are sorted'], '\n## Decisions\n\n- one page (new)'),
+      reasons: ['crossed-bound'],
+    });
+    should(other.whereWeAre).endWith('**Before you say yes:** It goes past a limit you agreed to before.');
+  });
+
   it('should say nothing about money or a limit by itself', () => {
     should(JSON.stringify(words({ markdown: plan(['the seeds are sorted']) }))).not.match(/money|limit|cost/iu);
   });
