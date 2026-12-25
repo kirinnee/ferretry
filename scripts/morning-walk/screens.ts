@@ -11620,6 +11620,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
               att.stdin?.on('error', () => undefined);
               attached = `a terminal client attached (script/tmux attach, pid ${String(att.pid)})`;
               await sleep(4000);
+              attached += ` | list-clients BEFORE the question: ${flat(spawnSync('tmux', ['-S', pa0.sock, 'list-clients', '-t', pa0.target], { encoding: 'utf8' }).stdout) || 'none'}`;
               process.on('exit', () => att.kill('SIGTERM'));
               (globalThis as { __dr8gAtt?: typeof att }).__dr8gAtt = att;
             }
@@ -11656,8 +11657,30 @@ async function s105(rig: Rig, w: World): Promise<void> {
           if (wantYes && ran.length !== 1) api.broken('the safe question of a driven ferret did not run exactly once');
           if (key === 'DR8g') {
             const att = (globalThis as { __dr8gAtt?: { kill(sig: string): boolean } }).__dr8gAtt;
-            att?.kill('SIGTERM');
             row('DR8g-attach', attached);
+            // the person detaches again: the question that stood is then answered ONCE
+            const pd = paneAddr(id);
+            att?.kill('SIGTERM');
+            await sleep(4000);
+            const after =
+              pd === undefined
+                ? '(no pane)'
+                : flat(
+                    spawnSync('tmux', ['-S', pd.sock, 'list-clients', '-t', pd.target], { encoding: 'utf8' }).stdout,
+                  ) || 'none';
+            let n = ranOf(tag).length;
+            for (let i = 0; i < 70 && n === 0; i += 1) {
+              await sleep(1000);
+              n = ranOf(tag).length;
+            }
+            await sleep(15_000);
+            n = ranOf(tag).length;
+            const wl2 = warden(new Date(t0 - 2000).toISOString());
+            row(
+              'DR8g-detach',
+              `the person detached: list-clients now: ${after} | the question that stood ran ${String(n)} time(s) (wanted exactly 1) | Warden log lines: ${wl2.join(', ').slice(0, 300)}`,
+            );
+            if (n !== 1) api.broken('after the person detached, the standing question did not get exactly one Yes');
           }
         }
         if (rows.some(r => r === 'DR1' || r === 'DR2' || r === 'DR3')) {
