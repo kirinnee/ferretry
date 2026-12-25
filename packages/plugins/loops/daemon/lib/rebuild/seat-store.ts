@@ -1,0 +1,163 @@
+/**
+ * The engine's own reads and writes of the start intents and role rows (`round_starts`, `round_roles`): no table and no column is new.
+ * What today's ledger does for both loops (write an intent, record a launch) is called there. Here is what only this loop asks: who
+ * sits where with the moment their clock began, a builder woken for a further turn, a ferret that stands in the start line, and which
+ * ferrets of a finished round are still to be stopped.
+ */
+import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
+import { loopRoleOf } from '../../../contract/index.ts';
+import { type LoopsStore, unwrap } from '../store.ts';
+import type { StartSeat } from '../rounds/ledger.ts';
+
+/** A seat's start as saved; `attempt` is the stored `visit`: a builder's turn, or which ferret in a row sits there. */
+export interface SeatRow extends StartSeat {
+  readonly savedAt: number;
+  /** When its ferret was recorded (or last seen waiting in the line); `null` before. */
+  readonly startedAt: number | null;
+}
+
+/** A recorded ferret of a rebuild run that nobody has seen ended. */
+export interface UnendedSeat {
+  readonly task: string;
+  readonly round: number;
+  readonly ferret: string;
+  readonly generation: number;
+  readonly lead: string;
+}
+
+export interface SeatOfFerret {
+  readonly role: string;
+  readonly generation: number;
+  readonly round: number;
+  readonly open: boolean;
+}
+
+const PAGE = 200;
+
+export class SeatStore {
+  constructor(
+    private readonly store: LoopsStore,
+    private readonly db: WorkerDb,
+  ) {}
+
+  async seats(task: string, round: number): Promise<readonly SeatRow[]> {
+    return unwrap(
+      await this.db.page<SeatRow>(
+        `SELECT s.task AS task, s.round AS round, s.slot AS slot, s.visit AS visit, s.generation AS generation, s.role AS role,
+                s.request_id AS requestId, s.runtime AS runtime, s.title AS title, s.base_sha AS baseSha, s.ferret AS ferret,
+                s.created_at AS savedAt, r.started_at AS startedAt
+           FROM round_starts s LEFT JOIN round_roles r ON r.task = s.task AND r.round = s.round AND r.ferret = s.ferret
+          WHERE s.task = ? AND s.round = ? ORDER BY s.slot, s.visit LIMIT ?`,
+        [task, round, PAGE],
+      ),
+    );
+  }
+
+  /** The same ferret goes on in a further turn: its new turn names it, its clock begins now, and it counts as running again. */
+  async woken(seat: StartSeat, ferret: string, at: number): Promise<boolean> {
+    const written = await this.store.write(
+      {
+        caller: SELF_CALLER,
+        requestId: `woken:${seat.requestId}:${String(seat.generation)}`,
+        payload: { requestId: seat.requestId, ferret },
+      },
+      [
+        {
+          sql: `UPDATE round_starts SET ferret = ?, created_at = ? WHERE task = ? AND round = ? AND slot = ? AND visit = ? AND ferret IS NULL
+                  AND EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)`,
+          params: [ferret, at, seat.task, seat.round, seat.slot, seat.visit, seat.task, seat.generation],
+          expectChanges: 1,
+        },
+        {
+          sql: 'UPDATE round_roles SET ended_at = NULL WHERE task = ? AND round = ? AND ferret = ?',
+          params: [seat.task, seat.round, ferret],
+        },
+      ],
+      { entity: 'round', id: seat.task },
+    );
+    return written.ok;
+  }
+
+  /** It stands in the start line and does not run: its clock begins at the last moment it was seen waiting. */
+  async stillWaits(seat: Pick<StartSeat, 'task' | 'round'>, ferret: string, at: number): Promise<void> {
+    await this.store.writeSelf(
+      `seat-waits:${ferret}:${String(at)}`,
+      { ferret, at },
+      [
+        {
+          sql: 'UPDATE round_roles SET started_at = ? WHERE task = ? AND round = ? AND ferret = ? AND started_at < ?',
+          params: [at, seat.task, seat.round, ferret, at],
+        },
+      ],
+      { entity: 'round', id: seat.task },
+    );
+  }
+
+  /** The ferrets of rebuild runs whose round is closed (every round of an ended run is): each is to be stopped, with its helpers. */
+  async leftOver(): Promise<readonly UnendedSeat[]> {
+    return unwrap(
+      await this.db.page<UnendedSeat>(
+        `SELECT r.task AS task, r.round AS round, r.ferret AS ferret, r.generation AS generation, r.lead AS lead
+           FROM round_roles r JOIN round_runs p ON p.task = r.task JOIN rounds d ON d.task = r.task AND d.n = r.round
+          WHERE r.ended_at IS NULL AND d.state = 'closed' AND r.slot IN (SELECT slot FROM round_starts
+                 WHERE task = r.task AND round = r.round AND ferret = r.ferret AND request_id LIKE 'rebuild:%')
+          ORDER BY r.started_at LIMIT ?`,
+        [PAGE],
+      ),
+    );
+  }
+
+  async ended(seat: UnendedSeat, at: number): Promise<void> {
+    await this.store.writeSelf(
+      `seat-ended:${seat.task}:${String(seat.round)}:${seat.ferret}`,
+      { seat },
+      [
+        {
+          sql: 'UPDATE round_roles SET ended_at = ? WHERE task = ? AND round = ? AND ferret = ? AND ended_at IS NULL',
+          params: [at, seat.task, seat.round, seat.ferret],
+        },
+      ],
+      { entity: 'round', id: seat.task },
+    );
+  }
+
+  /** The newest seat a ferret holds for a task, and whether its round is the one that is open now. */
+  async seatOf(task: string, ferret: string): Promise<SeatOfFerret | undefined> {
+    const rows = unwrap(
+      await this.db.read<Omit<SeatOfFerret, 'role' | 'open'> & { readonly slot: string; readonly open: number }>(
+        `SELECT s.slot AS slot, s.generation AS generation, s.round AS round,
+                (d.state != 'closed' AND p.state = 'active' AND p.generation = s.generation) AS open
+           FROM round_starts s JOIN rounds d ON d.task = s.task AND d.n = s.round JOIN round_runs p ON p.task = s.task
+          WHERE s.task = ? AND s.ferret = ? AND s.request_id LIKE 'rebuild:%' ORDER BY s.round DESC, s.visit DESC LIMIT 1`,
+        [task, ferret],
+      ),
+    );
+    return rows.map(({ slot, open, ...at }) => ({ ...at, role: loopRoleOf(slot) ?? slot, open: open === 1 }))[0];
+  }
+
+  /** Whether a line was already stored for the lead about this moment of the round. */
+  async told(
+    run: { readonly task: string; readonly generation: number },
+    round: { readonly n: number; readonly visit: number },
+    kind: string,
+  ): Promise<boolean> {
+    const rows = unwrap(
+      await this.db.read<{ readonly one: number }>(
+        `SELECT 1 AS one FROM round_outbox WHERE task = ? AND generation = ? AND round = ? AND visit = ? AND kind = ? LIMIT 1`,
+        [run.task, run.generation, round.n, round.visit, kind],
+      ),
+    );
+    return rows.length > 0;
+  }
+
+  /** The tasks whose run ended after `since`, the newest first. */
+  async endedSince(since: number): Promise<readonly string[]> {
+    const rows = unwrap(
+      await this.db.page<{ readonly task: string }>(
+        `SELECT task FROM round_runs WHERE state != 'active' AND ended_at >= ? ORDER BY ended_at DESC LIMIT ?`,
+        [since, PAGE],
+      ),
+    );
+    return rows.map(row => row.task);
+  }
+}

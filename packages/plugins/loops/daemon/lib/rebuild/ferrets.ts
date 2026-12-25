@@ -1,0 +1,67 @@
+/** The engine's ferrets, over the Ferrets port. */
+import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/contract';
+import { err, ok } from '@ferretry/std';
+import type { LoopFerrets, LoopParts, SeatLook } from './ports.ts';
+
+const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret as FerretId });
+
+/** Refusals that go by themselves: the start rules said not now, or the login has nothing left. */
+const WAITS: readonly string[] = ['refused', 'login_unavailable'];
+
+type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete'>;
+
+export function loopFerrets(ferrets: Port, today: LoopParts['ferrets']): LoopFerrets {
+  const look = async (ferret: string): Promise<SeatLook> => {
+    // Asked first: a roster that is still loading after a restart does not know the ferret yet, which is no sign that it ended.
+    const complete = (await ferrets.rosterComplete?.()) !== false;
+    const seen = await ferrets.get(ferret as FerretId);
+    if (seen === undefined) return { standing: complete ? 'gone' : 'live' };
+    if (seen.state === 'stopped') return { standing: await today.standing(ferret) };
+    // Only a ferret that has not begun waits for the machine: one that runs may say "waiting" about its own work.
+    return seen.state === 'starting' && seen.waiting?.condition !== undefined
+      ? { standing: 'live', waitsFor: seen.waiting.condition }
+      : { standing: 'live' };
+  };
+  /** The ferret and everybody below it, the ferret first: a lead that runs could start another helper. */
+  const tree = (ferret: string): readonly string[] => [
+    ferret,
+    ...ferrets.children(ferret as FerretId).flatMap(child => tree(child)),
+  ];
+  return {
+    start: async request => {
+      const started = await ferrets.start(
+        {
+          parent: request.lead as FerretId,
+          role: 'helper',
+          runtime: request.runtime,
+          folder: request.folder,
+          prompt: request.prompt,
+          by: 'loop',
+          mayWait: true,
+          options: { mode: 'auto', title: request.title },
+        },
+        agent(request.lead),
+        { requestId: request.requestId },
+      );
+      if (started.ok) return ok({ ferret: started.value });
+      const { error } = started;
+      if (error.code === 'failed' && error.over === true) return err({ why: error.reason, kind: 'over' });
+      return err({ why: error.reason, kind: WAITS.includes(error.code) ? 'waits' : 'error' });
+    },
+    look,
+    wake: async (ferret, words) => {
+      const woken = await ferrets.resume(ferret as FerretId, words, { origin: agent(ferret), automatic: true });
+      return woken.ok ? ok(undefined) : err(woken.error.reason);
+    },
+    stopAll: async (ferret, reason) => {
+      let left = 0;
+      for (const each of tree(ferret)) {
+        if ((await look(each)).standing !== 'live') continue;
+        await ferrets.stop(each as FerretId, 'polite', reason);
+        if ((await look(each)).standing === 'live') left += 1;
+      }
+      return left;
+    },
+    leadStanding: async lead => await today.leadStanding(lead),
+  };
+}

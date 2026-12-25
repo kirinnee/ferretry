@@ -96,6 +96,7 @@ import {
 } from './prompts.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
 import type { RunStore } from './run-store.ts';
+import type { LoopElsewhere } from '../rebuild/ports.ts';
 
 export interface RunnerDeps {
   readonly rounds: RoundStore;
@@ -108,6 +109,8 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
+  /** The rebuild loop (`../rebuild/`): it steps and stops the runs it owns; this runner only delivers their lines. */
+  readonly elsewhere?: LoopElsewhere | undefined;
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
 }
@@ -316,6 +319,7 @@ export class RoundRunner {
   /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
     for (const run of await this.deps.runs.active()) {
+      if (this.deps.elsewhere?.owns(run) === true) continue;
       try {
         await this.step(run);
       } catch (error) {
@@ -492,7 +496,8 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
-      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
+      const moved = JSON.parse(built) as { moved: boolean; reason?: string };
+      text = (await this.deps.elsewhere?.passWords(entry, message.sha, moved)) ?? this.passText(entry, moved, message);
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
@@ -1319,6 +1324,7 @@ export class RoundRunner {
 
   /** The lead's own stop (`fy round stop`): every live role is asked to stop and the run ends `stopped`. */
   async stopRun(run: RoundRunRow, reason: string): Promise<void> {
+    if (this.deps.elsewhere?.owns(run) === true) return await this.deps.elsewhere.stop(run, reason);
     await this.end(run, 'stopped', reason);
   }
 
