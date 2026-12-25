@@ -89,7 +89,7 @@ const fitsLine = (told: SpecTold): string => {
 };
 
 /** What the task's lead is told, in one or two plain sentences. */
-const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean): string => {
+const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop: boolean): string => {
   const ref = formatTaskRef({ id: told.task.id });
   const plan = `the spec of ${ref} (version ${String(told.version)})`;
   if (told.verb === 'approve') {
@@ -105,12 +105,14 @@ const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean): string
           : `The owner approved ${plan}: the board starts it.`
       }${also}`;
     // "Go on with it" was read as "build it yourself": the ferret that starts the rounds is told that step.
-    if (rounds && startsItsRounds(told.task))
+    if (rounds && startsItsRounds(told.task)) {
+      // The owner said yes to a plan that says "no loop": an order to start rounds would undo that word, and rounds cost money.
+      const approved = `The owner approved ${plan}${noLoop ? ', with no loop' : ''}`;
+      const step = noLoop ? 'build it yourself, run its checks and report.' : roundsByHand(told.task);
       return `${
-        blocked
-          ? `The owner approved ${plan}: it still waits for ${waiting}. When it is free, ${roundsByHand(told.task)}`
-          : `The owner approved ${plan}: now ${roundsByHand(told.task)}`
+        blocked ? `${approved}: it still waits for ${waiting}. When it is free, ${step}` : `${approved}: now ${step}`
       }${also}`;
+    }
     return `${
       blocked
         ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`
@@ -133,7 +135,10 @@ export function specWiring(wiring: SpecWiringPorts) {
    */
   const told = async (event: SpecTold): Promise<void> => {
     const boardStarts = wiring.dispatching?.() === true;
-    const line = leadLine(event, boardStarts, wiring.rounds?.inUse() === true);
+    // Read now, not when the plan was written. A decision that cannot be read is no "no loop": the line is then as without one.
+    const decision = await wiring.ports.loops?.of(event.task.id).catch(() => undefined);
+    const noLoop = decision !== undefined && decision !== 'unreadable' && decision.loop === 'no';
+    const line = leadLine(event, boardStarts, wiring.rounds?.inUse() === true, noLoop);
     const lead = event.task.owner;
     const { tell } = wiring;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {
