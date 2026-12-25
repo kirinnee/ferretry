@@ -231,6 +231,15 @@ export default definePlugin({
       }),
     ],
     agentTools: [
+      tool('secret_request', {
+        minimum: 'authenticated',
+        caller: 'any',
+        capability: INPUT_USE_TERMINAL,
+        audit: { skip: 'it only raises a card for the owner; the card, its answer and every write are audited' },
+        guard: 'secrets',
+        summary:
+          'ask the owner for several secrets (and a few ordinary answers) on ONE card: they type each, it goes straight to the Vault, you never see a value',
+      }),
       tool('input_wait', {
         minimum: 'authenticated',
         caller: 'any',

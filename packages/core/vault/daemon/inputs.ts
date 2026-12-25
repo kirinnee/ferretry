@@ -104,7 +104,7 @@ export interface Inputs {
   /** The owner's input routes, by the keys `manifest.ts` declares: Vault's build spreads them into its `routes`. */
   readonly routes: ReturnType<typeof inputRequestRoutes>;
   /** The agent tools, by the names `manifest.ts` declares (`input_wait`): spread into Vault's `tools`. */
-  readonly tools: { readonly input_wait: ToolHandler };
+  readonly tools: { readonly input_wait: ToolHandler; readonly secret_request: ToolHandler };
   /** The kernel-bound `InputHolds` Vault provides as `inputHolds`. */
   readonly holds: BoundInputHolds;
   /** Reads the owner's dismissals of an input card, from a durable cursor: at boot and on every wake-up from Asks. Never throws. */

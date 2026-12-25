@@ -212,9 +212,13 @@ export function inputRequestRoutes(service: InputRequestService) {
       const caller = ownerOf(call);
       // A paste into the secret store changes it, so it needs what `POST /v1/secrets` needs as well.
       const target = service.targetOf(ferretOf(call), requestOf(call))?.kind;
-      const intoStore = target === 'secret';
+      // A card of many secrets writes the store once per row, under ONE unlock and ONE spent step-up for the press.
+      const intoStore = target === 'secret' || target === 'secrets';
       const refused = intoStore
-        ? refusedSecretWrite(call, 'allow a paste into the secret store')
+        ? refusedSecretWrite(
+            call,
+            target === 'secrets' ? 'save secrets into the secret store' : 'allow a paste into the secret store',
+          )
         : target === 'page'
           ? refusedPageInput(call)
           : undefined;

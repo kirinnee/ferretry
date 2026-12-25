@@ -32,6 +32,14 @@ const TYPE_OF_STATE: Readonly<Record<InputRequestRecord['state'], InputEvent['ty
 
 /** The request as the record keeps it: what the ferret asked for, with the card's own words and no value. */
 function raiseOf(request: InputRequest): InputRaise {
+  // A card of rows names them in its target, nothing else: its fields are those rows, never a second list.
+  if (request.target.kind === 'secrets')
+    return {
+      target: request.target,
+      prompt: request.prompt,
+      submit: request.submit,
+      ...(request.chain === undefined ? {} : { chain: request.chain }),
+    };
   return {
     target: request.target,
     prompt: request.prompt,
@@ -80,6 +88,9 @@ export class InputStateJournal implements InputJournal {
       ferret: sessionId,
       raise,
       state: event.state,
+      ...(request?.results === undefined && current?.results === undefined
+        ? {}
+        : { results: request?.results ?? current?.results }),
       ...(event.reason === undefined ? {} : { reason: event.reason }),
       raisedAt: (current?.raisedAt ?? request?.raisedAt ?? event.at) as InputRequestRecord['raisedAt'],
       expiresAt: (event.expiresAt ?? current?.expiresAt ?? event.at) as InputRequestRecord['expiresAt'],

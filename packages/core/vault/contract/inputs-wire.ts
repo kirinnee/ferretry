@@ -496,7 +496,7 @@ export const ReadInputSensitivitySchema = z.preprocess(
 );
 
 /** The kinds of place a value can go: a terminal, a page, or the secret store. */
-export const InputTargetKindSchema = z.enum(['terminal', 'page', 'secret']);
+export const InputTargetKindSchema = z.enum(['terminal', 'page', 'secret', 'secrets']);
 
 /** The longest label an agent may give a field ("Email", "Password"). */
 export const INPUT_FIELD_LABEL_MAX_LENGTH = 60;

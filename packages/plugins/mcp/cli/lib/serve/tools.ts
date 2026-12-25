@@ -253,6 +253,38 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
     ),
   },
   {
+    name: 'secret_request',
+    description: `Ask the owner for secrets they TYPE, all in ONE card (up to 12 rows): know you need several (a token, a key, a password)? Ask ALL of them here, never one card each. A secret row names the secret (and a scope: machine, project or ferret); the owner types it, it goes straight to the Vault, you are never shown it but can use it as \${secret:NAME}. An empty row is "not given". Add ordinary rows (text, yesno, one) for plain answers you may read. Returns ${INPUT_CARD}; then input_wait.`,
+    inputSchema: object(
+      {
+        prompt: INPUT_PROMPT,
+        rows: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 12,
+          items: object(
+            {
+              id: { type: 'string', description: 'A short lowercase word, unique on the card.' },
+              kind: { type: 'string', enum: ['secret', 'text', 'yesno', 'one'] },
+              name: { type: 'string', description: 'secret: the secret NAME (A-Z, 0-9, _).' },
+              scope: {
+                type: 'string',
+                enum: ['machine', 'project', 'ferret'],
+                description: 'secret: where it applies; none = your project, else the machine.',
+              },
+              why: { type: 'string', description: 'secret: one line, what it is for.' },
+              label: { type: 'string', description: 'text, yesno, one: the question.' },
+              options: { type: 'array', items: { type: 'string' }, description: 'one: 2 to 12 choices.' },
+            },
+            ['id', 'kind'],
+          ),
+        },
+        expiresInSeconds: INPUT_OPTIONS.expiresInSeconds,
+      },
+      ['prompt', 'rows'],
+    ),
+  },
+  {
     name: 'input_wait',
     description: `Wait for the owner to answer your input (${INPUT_CARD}): where it stands, then the screen with the value masked. Never the value.`,
     inputSchema: object(

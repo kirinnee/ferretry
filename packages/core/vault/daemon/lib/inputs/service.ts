@@ -71,6 +71,7 @@ import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
+import { deliverSet, raiseSet, redactedTarget, RESTORED_SET_TARGET, type SetHost, setTellOf } from './secret-set.ts';
 import { CODE_REJECTION_LIMIT, CodeRejections } from './code-rejections.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
@@ -172,7 +173,7 @@ const MAX_STEP = 16;
 /** Who moved a page a card waits on: `site` (its own redraw or redirect) or `ferret` (it acted, or this could not be told). */
 export type PageMovedBy = 'site' | 'ferret';
 
-interface Held {
+export interface Held {
   request: InputRequest;
   /**
    * What the FERRET reads while a grant fills its card on its own (secrev-1282b F1): the request as it stood when the
@@ -366,6 +367,11 @@ export class InputRequestService {
 
   /** The agent raises. Nothing in `raise` was observed; everything in the answer and the card was. */
   async raise(sessionId: string, raise: InputRaise): Promise<InputAgentView> {
+    // A card of many secrets and ordinary rows: its rows are its fields, and `secret-set.ts` does the rest.
+    if (raise.target.kind === 'secrets') {
+      await this.sweep();
+      return await this.lock.run(sessionId, async () => await raiseSet(this.setHost(), sessionId, raise));
+    }
     guardFields(raise.target, inputRaiseFields(raise));
     if (raise.target.kind === 'secret' && raise.source === undefined)
       throw new InputRequestError(
@@ -1077,6 +1083,23 @@ export class InputRequestService {
     return this.view(held);
   }
 
+  /** What `secret-set.ts` borrows from this service: its request map, journal, audit, finish and view. Nothing else. */
+  private setHost(): SetHost {
+    return {
+      deps: this.deps,
+      held: this.held,
+      raising: this.raising,
+      guardRate: (sessionId, target, now) => this.guardRate(sessionId, target, now),
+      noteRaise: (sessionId, now) => this.noteRaise(sessionId, now),
+      journal: (request, kind, reason, submitted, deliveryId) =>
+        this.journal(request, kind, reason, submitted, deliveryId),
+      record: (request, event, actor, detail) => this.record(request, event, actor, detail),
+      finish: (held, state, reason, by, options) => this.finish(held, state, reason, by, options),
+      view: held => this.view(held),
+      auditOf: request => this.auditOf(request),
+    };
+  }
+
   /** The requests still open, newest last: for one session or, with none named, for all. Owner only. */
   async list(caller: InputCaller, sessionId?: string): Promise<readonly InputRequest[]> {
     requireOwner(caller);
@@ -1180,6 +1203,7 @@ export class InputRequestService {
       ...request,
       prompt,
       fields,
+      target: await redactedTarget(this.deps.redact, request.target),
       ...(saved === undefined ? {} : { saved }),
     };
     if (facts === undefined) return withSaved;
@@ -1373,6 +1397,7 @@ export class InputRequestService {
         held.deliveries.delete(body.deliveryId);
         throw error;
       }
+      if (held.request.target.kind === 'secrets') return await deliverSet(this.setHost(), held, body, owner);
       // The owner is told in the owner's words when Browsers' page target refused the Send (ruling #42 SF1).
       return await this.attempt(held, body, owner).catch((error: unknown) => {
         throw inOwnerWords(error, held.request.target.kind);
@@ -1689,7 +1714,53 @@ export class InputRequestService {
     return held.shot;
   }
 
+  /**
+   * A card of rows after a restart: its rows lived only in the journal's words, so it cannot be drawn again. A pending one ends
+   * as interrupted and a written-to one as outcome unknown, each told to the ferret with "some rows may be saved"; a finished
+   * one comes back as its state, like any other.
+   */
+  private async reviveSet(event: InputEvent, now: number): Promise<void> {
+    if (this.held.has(event.requestId) || event.expiresAt === undefined) return;
+    const final = FINAL.has(event.state);
+    const writing = event.type === INPUT_JOURNAL_EVENT_TYPES.delivering;
+    if (final ? Date.parse(event.expiresAt) <= now - FINISHED_KEPT_MS : !writing && Date.parse(event.expiresAt) <= now)
+      return;
+    const prompt = await this.deps.agenda.promptOf(event.sessionId, event.agendaItemId);
+    if (prompt === undefined && !final && !writing) return;
+    const request: InputRequest = {
+      id: event.requestId,
+      sessionId: event.sessionId,
+      agendaItemId: event.agendaItemId,
+      target: RESTORED_SET_TARGET,
+      prompt: prompt ?? 'input request',
+      sensitivity: 'secret',
+      fields: [restoredField('secret')],
+      submit: event.submit ?? 'offer-owner',
+      raisedAt: event.at,
+      expiresAt: event.expiresAt,
+      state: final ? event.state : 'pending',
+    };
+    const held: Held = {
+      request,
+      names: [request.target.key],
+      checkFailures: 0,
+      rebinds: 0,
+      deliveries: new Map(),
+      waiters: new Set(),
+      upgraded: new Set(),
+      ...(final && event.reason === 'outcome_unknown' ? { reason: event.reason } : {}),
+    };
+    this.held.set(request.id, held);
+    if (final) return;
+    await this.finish(held, 'cancelled', writing ? 'outcome_unknown' : 'interrupted', undefined, {
+      closeCard: true,
+      tellAgent: true,
+      uncertain: writing,
+    });
+  }
+
   private async revive(event: InputEvent, now: number): Promise<void> {
+    if (event.target.kind === 'secrets') return await this.reviveSet(event, now);
     if (event.type === INPUT_JOURNAL_EVENT_TYPES.delivering) return await this.interrupt(event);
     if (FINAL.has(event.state)) return await this.revived(event, now);
     if (event.type !== INPUT_JOURNAL_EVENT_TYPES.requested || event.expiresAt === undefined) return;
@@ -2918,6 +2989,7 @@ export class InputRequestService {
       ...(request.outcome === undefined
         ? {}
         : { submitted: request.outcome.submitted, source: request.outcome.source }),
+      ...(request.results === undefined ? {} : { results: request.results }),
       ...(held.reason === 'outcome_unknown' ? { reason: held.reason, note: OUTCOME_UNKNOWN_AGENT_NOTE } : {}),
       ...(request.state === 'delivered' && held.saved !== undefined ? { note: held.saved } : {}),
       ...(pending && page?.challenge !== undefined
@@ -3098,7 +3170,7 @@ function targetUnsettled(kind: InputTarget['kind']): InputRequestError {
 }
 
 const surfaceWord = (kind: InputTarget['kind']): string =>
-  kind === 'terminal' ? 'terminal' : kind === 'secret' ? 'secret store' : 'page';
+  kind === 'terminal' ? 'terminal' : kind === 'secret' || kind === 'secrets' ? 'secret store' : 'page';
 
 /** The host of an origin the browser reported, or the origin itself when it does not parse. */
 function hostOf(origin: string): string {
@@ -3603,6 +3675,7 @@ function tellOf(
   const surface = surfaceWord(kind);
   const tool = `${named}_request_input`;
   if (kind === 'secret') return storeTellOf(request, state, reason, uncertain, unsettled);
+  if (kind === 'secrets') return setTellOf(request, state, reason);
   if (uncertain)
     return `${request.agendaItemId} was interrupted while the owner's value was going into %${named}:${key}; it may be partly or fully typed there. Read the ${surface} before you act at once; if you still need a value, raise a fresh ${tool}, or ask the owner to take over the ${surface}.`;
   if (state === 'delivered' && request.outcome?.by.kind === 'sign-in-rule')
