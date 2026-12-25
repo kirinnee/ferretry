@@ -1,0 +1,197 @@
+/**
+ * How "built before the task is at work" meets the board's ports (docs/board.md). It lives here and not in `wiring.ts`, which a
+ * feature does not grow: that file calls this once and hands it the turn ends, its clock and the owner's answers.
+ */
+import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import {
+  formatTaskRef,
+  type RoundRolesSource,
+  type Task,
+  type TaskId,
+  type TaskRef,
+  type WorkStageRequest,
+} from '../contract/index.ts';
+import { GitChangeRead } from './adapters/change-read.ts';
+import { ConversationLedger } from './adapters/owner-said.ts';
+import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
+import { type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
+import { KeyedSerial } from './lib/projects/serial.ts';
+import { BuiltFirstService, parseBuiltFirstEntry, type TurnFerret } from './lib/work/built-first-service.ts';
+import { type ItemApplied, LEAVE_OPEN, REVIEW_IT } from './lib/work/no-review-service.ts';
+import type { RoundsHere } from './lib/work/no-rounds.ts';
+import { finished } from './lib/work/no-rounds.ts';
+import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
+
+/** How much of a task's history is read to count in. */
+const HISTORY = 200;
+
+export interface BuiltFirstNeeds {
+  readonly kernel: Pick<KernelPorts, 'spawn' | 'roots'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder'>;
+  readonly store: { get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined> };
+  readonly machineId: () => string | undefined;
+  readonly focus: {
+    focusOf(ferret: string): Promise<TaskRef | null>;
+    skipOf(ferret: string): Promise<unknown>;
+  };
+  /** The open tasks a ferret owns or is assigned. */
+  readonly heldBy: (
+    ferret: string,
+  ) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee' | 'createdAt' | 'work'>[]>;
+  readonly boardOn: (ferret: string) => Promise<boolean>;
+  readonly conversation: () => Pick<ConversationApi, 'sends' | 'ownerWords'> | undefined;
+  readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
+  readonly standing: (task: Task) => Promise<ReviewStanding>;
+  readonly roundRoles: () => readonly RoundRolesSource[];
+  /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
+  readonly unreviewed: {
+    readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder'>;
+    readonly topicOf: (task: Task) => Promise<string>;
+    readonly rounds: (task: Task) => Promise<RoundsHere>;
+    readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
+  };
+  readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
+  readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
+  readonly warn: (message: string) => void;
+}
+
+const quoted = (word: string): string => (/^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
+
+export function builtFirstWiring(needs: BuiltFirstNeeds) {
+  const git = new GitChangeRead(needs.kernel.spawn);
+  const serial = new KeyedSerial();
+  const read = async (id: TaskId): Promise<Task | undefined> => await needs.store.get(id, { tail: HISTORY });
+  const open = (task: Task | undefined): task is Task => task !== undefined && task.dropped === null && !finished(task);
+
+  /** The task the ferret is on, when it holds it itself; with none open, the newest `make` task it holds. */
+  const leads = async (ferret: string): Promise<Task | undefined> => {
+    const ref = await needs.focus.focusOf(ferret);
+    if (ref !== null && (ref.machineId === undefined || ref.machineId === needs.machineId())) {
+      const focused = await read(ref.id);
+      if (open(focused)) return effectiveAssignee(focused) === ferret ? focused : undefined;
+    }
+    const [newest] = (await needs.heldBy(ferret))
+      .filter(task => task.work.kind === 'make' && effectiveAssignee(task) === ferret)
+      .toSorted((one, other) => Date.parse(other.createdAt) - Date.parse(one.createdAt));
+    const held = newest === undefined ? undefined : await read(newest.id);
+    return open(held) ? held : undefined;
+  };
+
+  const ferretOf = async (ferret: string): Promise<TurnFerret | undefined> => {
+    const id = FerretIdSchema.safeParse(ferret);
+    if (!id.success) return undefined;
+    const [found, place] = await Promise.all([needs.ferrets.get(id.data), needs.ferrets.workFolder(id.data)]);
+    const folder = place?.folder ?? found?.folder;
+    if (found === undefined) return undefined;
+    // A helper is known without its folder: its turns are never checked.
+    if (found.parent !== undefined) return { name: found.name, folder: folder ?? '/', helper: true };
+    return folder === undefined
+      ? undefined
+      : { name: found.name, folder, helper: false, ...(found.runtime === undefined ? {} : { runtime: found.runtime }) };
+  };
+
+  const ledger = new ConversationLedger(needs.conversation);
+
+  const service = new BuiltFirstService({
+    ferret: ferretOf,
+    openedByFerretry: async (ferret, opener) => await ledger.openedByFerretry(ferret, opener),
+    ownerOn: async (ferret, task) => await ledger.ownerOn(ferret, task),
+    boardOn: needs.boardOn,
+    skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
+    tail: needs.tail,
+    leads,
+    get: read,
+    changedSince: async (ferret, folder, since) => {
+      const id = FerretIdSchema.parse(ferret);
+      const change = await git.read(folder, since, [], needs.kernel.roots.root('work', { ferret: id }));
+      return change.kind === 'read' ? [...change.uncommitted, ...change.files.map(file => file.path)] : [];
+    },
+    standing: needs.standing,
+    rounds: needs.unreviewed.rounds,
+    started: async task => await needs.roundRoles()[0]?.started?.(task),
+    roundStart: async (task, who) => {
+      const names =
+        (await needs
+          .roundRoles()[0]
+          ?.runtimes?.()
+          .catch(() => undefined)) ?? [];
+      const builder = who.runtime;
+      const reviewer = builder === undefined ? undefined : names.find(name => name !== builder);
+      return roundStartLine(task.id)
+        .replace('<path>', () => quoted(who.folder))
+        .replace('<builder-runtime>', placeholder => builder ?? placeholder)
+        .replace('<reviewer-runtime>', placeholder => reviewer ?? placeholder);
+    },
+    items: {
+      raise: async (entry, task, kind, name, facts) => {
+        const ref = formatTaskRef(task);
+        const plan = kind === 'before';
+        const none = facts.noRounds;
+        await needs.unreviewed.asks.raise(entry, {
+          task,
+          topic: await needs.unreviewed.topicOf(task),
+          about: 'Built, nobody looked',
+          premise: `${name} built something that nobody reviewed.`,
+          context: [
+            `Task: ${ref}`,
+            plan
+              ? `${name} changed files in its folder, but ${ref} has no plan you said yes to.`
+              : `Your yes to the plan of ${ref} stands, but its rounds were never started.`,
+            `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
+          ].join('\n'),
+          whereWeAre: `${ref} stands where it was, and nobody else is looking at it.`,
+          presses: [
+            {
+              id: REVIEW_IT,
+              label: 'Have it reviewed',
+              detail: plan
+                ? none === undefined
+                  ? 'You get a short plan for your yes, then somebody else builds and checks it.'
+                  : `You get a short plan for your yes. No review can run here: ${none === 'off' ? 'rounds are switched off' : NO_ROUNDS_REASON[none]}.`
+                : 'Somebody else builds it from the plan and checks it.',
+            },
+            { id: LEAVE_OPEN, label: 'Leave it', detail: 'Nothing moves, and nothing is taken back.' },
+          ],
+          recommended: REVIEW_IT,
+          why: 'Only the ferret that wrote it has seen it.',
+          after: `${name} is told what you pressed.`,
+        });
+      },
+      state: async entry => await needs.unreviewed.asks.state(entry),
+      openUnder: async prefix => await needs.unreviewed.asks.openUnder(prefix),
+    },
+    note: needs.note,
+    tell: needs.tell,
+    warn: needs.warn,
+  });
+
+  return {
+    /** Whether this rule judged the turn (see {@link BuiltFirstService.turnEnded}); one turn end of a ferret at a time. */
+    turnEnded: async (ferret: string): Promise<boolean> =>
+      await serial.run(ferret, async () => await service.turnEnded(ferret)),
+    tidy: async (): Promise<void> => await service.tidy(),
+    /** Before a stage move is written: what the review gate asks first, then whether a move to work stands on the owner's own word. */
+    beforeMove: async (id: TaskId, request: WorkStageRequest, caller: BoardCaller): Promise<boolean> => {
+      await needs.unreviewed.beforeMove(id, request, caller);
+      return caller.kind === 'ferret' && (await service.onHisWord(caller.ferret, id, request.stage, request.reason));
+    },
+    /** An answer to one of these items; `undefined` when the entry is another's. */
+    apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
+      const asked = parseBuiltFirstEntry(entry);
+      if (asked === undefined) return undefined;
+      const { effect, text, choice } = answer.answer;
+      if (effect !== 'choose') {
+        if (committed && effect !== 'dismiss' && text !== undefined)
+          await service.wrote(asked.id, text, answer.answerId);
+        return 'applied';
+      }
+      if (!isOwner(answer.by)) return { refused: 'only the owner answers this', kind: 'final' };
+      if (choice !== REVIEW_IT && choice !== LEAVE_OPEN)
+        return { refused: 'that is not one of the answers this question offers', kind: 'final' };
+      return await service.answered(asked, choice, answer.answerId, committed);
+    },
+  };
+}

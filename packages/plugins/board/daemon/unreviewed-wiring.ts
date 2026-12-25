@@ -59,6 +59,7 @@ export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: 
 
 /** How the owner gets reviews here, for each reason there are none. */
 const HOW_TO_GET_REVIEWS: Readonly<Record<NoRoundsWhy, string>> = {
+  'no-plan': 'Have it reviewed: you get a short plan for your yes first, because the reviewers check against it.',
   'one-runtime': 'To get reviews here, add a second runtime in Settings.',
   'no-git': 'To get reviews here, the folder has to be a git repository.',
   'empty-part': 'The work of the tasks it was split into is reviewed there, on its own.',
@@ -67,6 +68,7 @@ const HOW_TO_GET_REVIEWS: Readonly<Record<NoRoundsWhy, string>> = {
 /** Why no review can run, for the owner. An empty part is only as empty as this folder and the task's links show. */
 const WHY: Readonly<Record<NoRoundsWhy, string>> = {
   ...NO_ROUNDS_REASON,
+  'no-plan': 'you said to begin without a plan, so there is nothing to review it against',
   'empty-part': 'no commit was found for its own part of the plan',
 };
 
@@ -156,28 +158,40 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
         whereWeAre: `${ref} waits at work until you accept it, or until a review can run.`,
         presses: [
           { id: ACCEPT, label: 'Accept without a review', detail: 'It counts as built on your word.' },
-          { id: LEAVE_OPEN, label: 'Leave it open', detail: `It stays at work, and ${again}.` },
+          ...(why === 'no-plan'
+            ? [
+                {
+                  id: REVIEW_IT,
+                  label: 'Have it reviewed',
+                  detail: 'You get a short plan for your yes, then somebody else builds and checks it.',
+                },
+              ]
+            : [{ id: LEAVE_OPEN, label: 'Leave it open', detail: `It stays at work, and ${again}.` }]),
         ],
-        recommended: LEAVE_OPEN,
+        recommended: why === 'no-plan' ? REVIEW_IT : LEAVE_OPEN,
         why:
           why === 'empty-part'
             ? 'It may have worked in another folder that is not linked to the task, so look before you accept it.'
             : 'Nobody but its own ferret has checked it, so look at it yourself before you accept it.',
-        after: 'Accept moves the task to Built and tells its ferret. Leave it open changes nothing.',
+        after:
+          why === 'no-plan'
+            ? 'Accept moves the task to Built and tells its ferret. Have it reviewed sends its ferret to write the plan.'
+            : 'Accept moves the task to Built and tells its ferret. Leave it open changes nothing.',
       });
     },
     state: async entry => await asks.state(entry),
     openUnder: async prefix => await asks.openUnder(prefix),
   };
 
+  const rounds = roundsHere({
+    childrenOf: async ids => await needs.ports.store.childrenOf(ids),
+    change: needs.change,
+    oneRuntime: async () => await needs.roundRoles()[0]?.oneRuntime?.(),
+  });
   const service = new NoReviewService({
     get: async id => await needs.ports.store.get(id),
     standing: needs.standing,
-    rounds: roundsHere({
-      childrenOf: async ids => await needs.ports.store.childrenOf(ids),
-      change: needs.change,
-      oneRuntime: async () => await needs.roundRoles()[0]?.oneRuntime?.(),
-    }),
+    rounds,
     change: needs.change,
     otherwiseRefused: needs.otherwiseRefused,
     items,
@@ -188,6 +202,10 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   });
 
   return {
+    /** For the other rule about work nobody looked at (`built-first-wiring.ts`): the same item, topic and look. */
+    asks,
+    topicOf,
+    rounds,
     /** For the review gate: why no review can run for a task, only while the owner has the item that asks him about it. */
     owned: async (id: TaskId): Promise<NoRoundsWhy | undefined> => service.owned(id),
     /** Before a ferret's stage move: raises what the owner has to be asked, so the refusal that follows is true. */
@@ -220,7 +238,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
       }
       if (!isOwner(answer.by)) return { refused: 'only the owner accepts work without a review', kind: 'final' };
       const choice = answer.answer.choice;
-      if (choice !== ACCEPT && choice !== LEAVE_OPEN)
+      if (choice !== ACCEPT && choice !== (item.why === 'no-plan' ? REVIEW_IT : LEAVE_OPEN))
         return { refused: 'that is not one of the answers this question offers', kind: 'final' };
       return await service.answered(item, choice, answer.answerId, committed);
     },

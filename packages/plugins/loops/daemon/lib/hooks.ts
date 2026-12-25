@@ -9,7 +9,7 @@ import { roundRolesSource } from './rounds/round-roles-source.ts';
 import { workDispatchTaker } from './rounds/work-dispatch-taker.ts';
 
 export function buildHooks(input: {
-  readonly rounds: Pick<RoundStore, 'unendedRoles'>;
+  readonly rounds: Pick<RoundStore, 'unendedRoles' | 'latestRoundMeta'>;
   readonly runs: { get(task: string): Promise<RoundRunRow | undefined> };
   readonly runner: { stopRun(run: RoundRunRow, reason: string): Promise<void> };
   /** The ids of the tasks whose watch is active. */
