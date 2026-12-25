@@ -1078,25 +1078,47 @@ describe('a revive that has nothing to type writes no turn (the silent return of
 describe('the last state a ferret reported before it ended (the journal event session.exited)', () => {
   const NOTHING = undefined;
 
-  const exitedWith = async (events: readonly { readonly type: string; readonly data: unknown }[]) => {
+  type Written = { readonly type: string; readonly data: unknown; readonly viaIndex?: true };
+
+  /** The events as the program writes them: the settle's end and a resume go through `appendHistory`, which does not touch the index. */
+  const exitedWith = async (events: readonly Written[]) => {
     const kernel = await wired();
     const { subject, storage } = await files(kernel.roots);
     await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
-    for (const event of events) await storage.append(FERRET, event.type, event.data);
+    for (const event of events)
+      if (event.viaIndex === true) await storage.append(FERRET, event.type, event.data);
+      else await storage.appendHistory(FERRET, event.type, event.data);
     return await subject.port.exitedFrom?.(ferretId(FERRET));
   };
 
+  const filler = (count: number): readonly Written[] =>
+    Array.from({ length: count }, (_, index) => ({ type: 'session.note', data: { index }, viaIndex: true as const }));
+  const exited = (from: string): Written => ({ type: 'session.exited', data: { from, status: 'failed' } });
+  const resumed: Written = { type: 'session.resumed', data: { automatic: true } };
+
   test('is the status the latest session.exited said the ferret was in', async () => {
-    expect(
-      await exitedWith([
-        { type: 'session.exited', data: { from: 'running', status: 'failed' } },
-        { type: 'session.exited', data: { from: 'awaiting_user', status: 'failed' } },
-      ]),
-    ).toBe('awaiting_user');
+    expect(await exitedWith([exited('running'), exited('awaiting_user')])).toBe('awaiting_user');
+    expect(await exitedWith([exited('awaiting_user'), exited('running')])).toBe('running');
   });
 
   test('is unknown when there is no session.exited, or it names no status', async () => {
     expect(await exitedWith([])).toBe(NOTHING);
     expect(await exitedWith([{ type: 'session.exited', data: { status: 'failed' } }])).toBe(NOTHING);
+  });
+
+  test('finds the exit written by appendHistory behind 300 indexed events (the index does not count it)', async () => {
+    expect(await exitedWith([...filler(300), exited('awaiting_user')])).toBe('awaiting_user');
+  });
+
+  test('is unknown when the ferret was resumed after its exit: that exit is an older death\'s', async () => {
+    expect(await exitedWith([exited('awaiting_user'), resumed])).toBe(NOTHING);
+  });
+
+  test('is unknown for a cut ferret whose own exit event is missing: the older exit at rest has a resume after it', async () => {
+    expect(await exitedWith([exited('awaiting_user'), resumed, ...filler(3)])).toBe(NOTHING);
+  });
+
+  test('is unknown after the owner stopped it: a stop is not a state it ended in', async () => {
+    expect(await exitedWith([exited('awaiting_user'), { type: 'session.stopped', data: {} }])).toBe(NOTHING);
   });
 });
