@@ -274,6 +274,8 @@ export interface HostAdapters {
     judge?: ConfigJudge,
     /** The key of every config etag, derived from the daemon's identity (`config/etag.ts`); absent, a per-service one. */
     etagKey?: Uint8Array,
+    /** The plugins that are off without a line of their own (`Manifest.startsOff`). */
+    startsOff?: ReadonlySet<string>,
   ) => HostConfig;
   /** Starts the hosted processes (the Tail host) at boot; absent, none starts. */
   readonly hosted?: HostedAdapters;
@@ -655,10 +657,12 @@ async function bootLocked(
   phases.mark('config');
   // Gate's judge is read live: Admission is bound after build, and an absent or throwing one holds the edit.
   const judgeAdmission: { current?: Admission } = {};
+  const startsOff = new Set(manifests.filter(manifest => manifest.startsOff === true).map(manifest => manifest.id));
   const config = adapters.config(
     manifests.flatMap(manifest => (manifest.data?.config ?? []).map(def => ({ plugin: manifest.id, def }))),
     configWriteJudge(() => judgeAdmission.current),
     await configEtagKey(identity),
+    startsOff,
   );
   await config.reload();
   // The modeline of every file points an editor at its schema, so the schemas are there once a daemon serves.
@@ -679,7 +683,7 @@ async function bootLocked(
   const chatSet = new Set(manifests.filter(manifest => manifest.chatSet === true).map(manifest => manifest.id));
   const simpleKeeps = (id: string): boolean => pluginsYaml?.simple !== 'on' || chatSet.has(id);
   const yamlEnabled = (id: string): boolean =>
-    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id)));
+    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id), startsOff.has(id)));
   const planWith = (on: (id: string) => boolean) => {
     const planned = HookEngine.plan(
       manifests.filter(manifest => on(manifest.id)),
@@ -762,9 +766,11 @@ async function bootLocked(
     else if (accepted !== undefined) {
       // The last accepted set may predate the `work` switch, so it can never turn a work plugin on by itself: with
       // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
+      // Nor does it turn on a plugin that starts off: only the owner's line does.
       const workOn = pluginsYaml?.work === 'on';
-      const fallback = (id: string): boolean =>
-        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && simpleKeeps(id));
+      const mayRecover = (id: string): boolean =>
+        (workOn || !WORK_PLUGINS.includes(id)) && (!startsOff.has(id) || yamlEnabled(id));
+      const fallback = (id: string): boolean => isCore(id) || (accepted.has(id) && mayRecover(id) && simpleKeeps(id));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
         const turnedOff = manifests.filter(
