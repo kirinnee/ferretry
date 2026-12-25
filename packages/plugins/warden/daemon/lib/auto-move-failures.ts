@@ -212,9 +212,10 @@ function autoMoveFailedWords(
     const turn = rows.some(row => row.midTurn && row.never !== true);
     why =
       count === 1 && only?.never === true
-        ? `It stays where it is until its limit resets${ahead(only) === undefined ? '' : ` (${timed(only)})`}. This chat cannot move to another login. The reason is below.`
+        ? // An ended login has no limit to reset: it waits to be signed in again.
+          `It stays where it is until ${only.trigger === 'login_ended' ? 'its login is signed in again' : `its limit resets${ahead(only) === undefined ? '' : ` (${timed(only)})`}`}. This chat cannot move to another login. The reason is below.`
         : rows.every(row => row.never === true)
-          ? 'They stay where they are until their limits reset. These chats cannot move to another login. The reasons are below.'
+          ? `They stay where they are${rows.every(row => row.trigger === 'login_ended') ? ' until their login is signed in again' : rows.some(row => row.trigger === 'login_ended') ? '' : ' until their limits reset'}. These chats cannot move to another login. The reasons are below.`
           : count === 1
             ? turn
               ? only?.candidate === undefined
