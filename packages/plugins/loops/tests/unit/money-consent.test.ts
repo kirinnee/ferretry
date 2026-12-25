@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
+import { STEP_UP_SUBJECTS } from '@ferretry/core-gate/contract';
 import { moneyRoutes } from '../../daemon/money-routes.ts';
 import { moneyConsentSubject, type MoneySnapshot } from '../../contract/money.ts';
 
@@ -40,6 +41,20 @@ function world(shown = snapshot, names: Readonly<Record<string, string>> = {}) {
     detach: routes['POST /v1/rounds/:task/money/detach'],
   };
 }
+
+describe('z5: the passkey subjects the money routes build fit the gate for any board task', () => {
+  test.each(['F12', 'B12', 'I3', 'C7'])("%s: allow and detach subjects pass the gate's own pattern", task => {
+    const c = { generation: 1, version: 3, amountUsd: 25 };
+    expect(STEP_UP_SUBJECTS['extend-loop-money'].safeParse(moneyConsentSubject(task, c)).success).toBe(true);
+    expect(
+      STEP_UP_SUBJECTS['detach-loop-ferret'].safeParse(`${moneyConsentSubject(task, c)}:ferret:invented`).success,
+    ).toBe(true);
+  });
+  test('an id that is no board task is refused by the same pattern', () => {
+    const c = { generation: 1, version: 3, amountUsd: 25 };
+    expect(STEP_UP_SUBJECTS['extend-loop-money'].safeParse(moneyConsentSubject('X12', c)).success).toBe(false);
+  });
+});
 
 describe('only the paired person can end a money hold', () => {
   test('admin tokens and ferret sessions cannot allow or detach, even with a claimed proof', async () => {
