@@ -16,6 +16,7 @@ import {
   needsOwnerWords,
   pluginName,
   STOP_OWNER_CARD_LOOKS,
+  STOP_STEP_MS,
   stopQuestion,
   StopSchema,
   type NeedsOwnerWhy,
@@ -93,6 +94,8 @@ export type StopCaller = { readonly kind: 'owner' } | { readonly kind: 'ferret';
 
 export class StopLadderService {
   private chain: Promise<unknown> = Promise.resolve();
+  /** When a parent first could not be asked (held, or no confirmed delivery): after one step he is passed over like one who did not answer. */
+  private readonly unaskable = new Map<string, number>();
 
   constructor(private readonly ports: StopLadderPorts) {}
 
@@ -114,7 +117,8 @@ export class StopLadderService {
   async report(input: StopInput): Promise<{ readonly id: number }> {
     if ((await this.ports.wardenOn?.()) === false) throw new Error('the Warden is off, so it keeps no open point');
     // Masked BEFORE the schema cuts and joins the lines: a secret on the cut, or one of several lines, would no longer look like itself.
-    const stop = StopSchema.parse(await this.maskedInput(input));
+    // ... and once more after it: the schema drops hidden characters, which can make a secret whole again.
+    const stop = StopSchema.parse(await this.maskedInput(StopSchema.parse(await this.maskedInput(input))));
     return await this.exclusive(async () => {
       const memory = await this.load();
       const opened = reportStop(memory, stop, this.ports.nowMs());
@@ -257,13 +261,18 @@ export class StopLadderService {
         const message = await this.ports.mask(stopQuestion(items as readonly StopQuestionItem[], question.parent.name));
         await this.ports.ask(question.parent.id, message, sendIdOf(question.parent.id, question.numbers, memory));
         memory = await this.put(markAsked(memory, question, this.ports.nowMs()), nowMs);
+        this.unaskable.delete(question.parent.id);
       } catch (error) {
         this.ports.journal.record('fleet.warden_stop_question_unsent', {
           parent: question.parent.id,
           message: error instanceof Error ? error.message : String(error),
         });
         // A person-driven ferret that cannot be written to is gone past at once: the owner's item must not wait a step for it.
-        if (question.parent.person === true) {
+        const since = this.unaskable.get(question.parent.id) ?? this.ports.nowMs();
+        this.unaskable.set(question.parent.id, since);
+        // One who cannot be asked (held, or no confirmed delivery) holds the way up for one step, not for the 30 minutes.
+        if (question.parent.person === true || this.ports.nowMs() - since >= STOP_STEP_MS) {
+          this.unaskable.delete(question.parent.id);
           memory = markPassedOver(memory, question);
           await this.ports.memory.write(memory).catch(() => undefined);
         }
@@ -372,14 +381,6 @@ export class StopLadderService {
         },
       };
     return next;
-  }
-
-  /** Whether any point (live or not) was opened for the keys that start like this: the Warden's old message for it then stays quiet. */
-  async hasPoint(prefix: string): Promise<boolean> {
-    // A point settled as "it did not happen" (the act failed) is no stop: the old message must still go.
-    return Object.entries((await this.load()).points).some(
-      ([key, point]) => key.startsWith(prefix) && !(point.state === 'settled' && point.settled === 'it did not happen'),
-    );
   }
 
   /**
