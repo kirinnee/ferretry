@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { LoopResult, RepairPressed, Task, TaskId } from '../../../contract/index.ts';
+import { type LoopResult, MAX_TASK_NOTE_LENGTH, type RepairPressed, type Task, type TaskId } from '../../../contract/index.ts';
 import {
   closingWords,
   finishOf,
@@ -541,6 +541,20 @@ describe('a loop hands its result in', () => {
     const other = rig({ ...job(), askedBy: 'ferret' } as never);
     should(await other.service.handIn(ID, PASS)).match({ raised: false });
     should(gone.world.raised.concat(other.world.raised)).eql([]);
+  });
+  it('should write every small note on the task before the item, whole lines and once, so whoever repairs them can read them', async () => {
+    const { world, service } = rig();
+    const notes = Array.from({ length: 50 }, (_, index) => `${String(index)} ${'x'.repeat(390)}`);
+    await service.handIn(ID, { ...PASS, notes });
+    await service.handIn(ID, { ...PASS, notes });
+    should(world.noted.map(each => each.text).join('\n').split('\n').filter(line => line.startsWith('- '))).eql(notes.map(note => `- ${note}`));
+    for (const each of world.noted) should(each.text.length).be.belowOrEqual(MAX_TASK_NOTE_LENGTH);
+    should(new Set(world.noted.map(each => each.requestId)).size).equal(world.noted.length);
+    // A note that cannot be written does not keep the result from the owner.
+    const down = rig();
+    down.world.noteFails = true;
+    should(await down.service.handIn(ID, { ...PASS, notes: ['one'] })).eql({ raised: true });
+    should(down.world.warned).have.length(1);
   });
   it('should give the press to the repairer WITH the time of its pass, and say nothing on the task when it started', async () => {
     const { world, service } = rig();

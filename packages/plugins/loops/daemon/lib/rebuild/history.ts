@@ -62,12 +62,16 @@ export class History {
     const weighings = facts.rounds.flatMap(
       each => facts.book.weighings.find(at => at.generation === each.generation && at.round === each.round) ?? [],
     );
+    const judged = facts.book.checkpoints.findLast(
+      each => each.generation === last.generation && each.round === last.round,
+    )?.answer;
     return reviewText({
       keep: weighings.at(-1)?.weighing.keep ?? [],
       needs: openNeeds(facts),
       settled: settledNeeds(facts),
       red: redOf(checkpointOf(await this.rounds.round(task, last.round))),
       design: designOf(facts.book, facts.rounds),
+      goOn: judged?.answer === 'go-on' ? judged.why : undefined,
       showCommand: SHOWN_COMMANDS.roundShow(task),
     });
   }

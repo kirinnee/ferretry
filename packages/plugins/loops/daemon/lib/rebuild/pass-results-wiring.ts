@@ -94,6 +94,7 @@ export function resultsWiring(input: {
     ferrets: input.ferrets,
     commands: input.commands,
     board: boardFor(true),
+    kick: () => input.kernel.jobs.kick(REPAIR_JOB),
     shut: async run => {
       const gate = await parts.limits.gate(run.project);
       return gate.open ? undefined : gate.reason;

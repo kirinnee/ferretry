@@ -259,6 +259,8 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
   checkpointer: async facts =>
     join([
       start(facts, 'checkpointer', await owner.ownerWords(facts.task, STORED_ROLE.checkpointer)),
+      // The words above ask for a judgement of the approach; this one reads no code, and its no stops the loop.
+      'Of all that, you judge only whether going on is worth it and the goals can be reached, never the design: the design check reads the code for that.',
       `${String(facts.rounds.length)} rounds have been built. Answer ONE question about the GOALS, not about the code (you read none): can they still be reached, and is it still worth it?`,
       stories(facts.task, 'WHAT EACH ROUND CAME TO:', facts.rounds, false),
       'Answer with one of: `go-on` (the goals can be reached and are worth it), `cannot-be-reached` (as asked they cannot be met), `not-worth-it` (going on costs more than the goals give). The last two stop the loop and ask the owner, and the owner reads your words: write them plainly, in one or two sentences, no jargon.',

@@ -145,7 +145,8 @@ export const passWords =
     );
     const facts = await deps.board.facts(entry.task);
     const plan = facts === undefined ? undefined : planOf(facts, deps.settings(facts.project));
-    const pick = `\`git cherry-pick ${sha}\``;
+    // Twelve letters are enough for git, and the 28 saved leave room for what GitHub still has to show.
+    const pick = `\`git cherry-pick ${sha.slice(0, 12)}\``;
     const [take, where] = !landed.ok
       ? [pick, ` It could not be put on its own branch (${landed.error}): it is kept under \`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`.`]
       : landed.value.standsElsewhere !== undefined

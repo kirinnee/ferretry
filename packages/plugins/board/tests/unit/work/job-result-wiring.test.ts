@@ -1,6 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { AnswersFile, RepairPressed, ResultRepairTaker, Task, TaskId } from '../../../contract/index.ts';
+import {
+  type AnswersFile,
+  MAX_TASK_NOTE_LENGTH,
+  type RepairPressed,
+  type ResultRepairTaker,
+  type Task,
+  type TaskId,
+} from '../../../contract/index.ts';
 import { checkItemWords } from '@ferretry/core-asks/contract/v2/testing';
 import { AnswerFeed } from '../../../daemon/adapters/answer-feed.ts';
 import { type ResultNeeds, resultWiring } from '../../../daemon/job-result-wiring.ts';
@@ -88,7 +95,7 @@ describe('the result item of a loop, as the board wires it', () => {
     should((seen.items[0]?.item.presses as { id: string }[]).map(press => press.id)).eql(['got-it', 'repair-all']);
     seen.repairs = undefined;
     await wiring.apply('result:F1:5000', choose('repair-all'), true);
-    should(seen.noted[0]?.text).containEql('nobody repairs small notes on this machine');
+    should(seen.noted.at(-1)?.text).containEql('nobody repairs small notes on this machine');
   });
 
   it('should refuse the press before it is recorded while nobody repairs, so the item stays and no press is lost', async () => {
@@ -103,7 +110,7 @@ describe('the result item of a loop, as the board wires it', () => {
     const broken = rig(async () => await Promise.reject(new Error('the book is locked')));
     for (const _time of [1, 2]) should(await broken.wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
     should([...broken.seen.told.keys()]).eql(['result-repair-a1']);
-    should(broken.seen.told.get('result-repair-a1')).match(/^nova: .*the book is locked.*you repair the small notes/u);
+    should(broken.seen.told.get('result-repair-a1')).match(/^nova: Repair the small notes of &F1 yourself: .*fy task show F1.*Why: the book is locked$/u);
     should(new Set(broken.seen.noted.map(each => each.requestId))).eql(new Set(['repair-a1']));
     should(broken.seen.noted[0]?.text).match(/could not start: .*the book is locked.*Its ferret was asked/u);
 
@@ -117,6 +124,15 @@ describe('the result item of a loop, as the board wires it', () => {
     should(await deaf.wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
     should(deaf.seen.warned[0]).containEql('could not be told');
     should(deaf.seen.noted[0]?.text).not.containEql('was asked');
+  });
+
+  it('should stay short enough to be sent, with what to do first, however long the reason is', async () => {
+    const { seen, wiring } = rig(async () => await Promise.reject(new Error('git said no\n'.repeat(400))));
+    should(await wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
+    const told = seen.told.get('result-repair-a1') ?? '';
+    should(told.length).be.belowOrEqual(300);
+    should(told).startWith('nova: Repair the small notes');
+    should(seen.noted[0]?.text.length ?? 0).be.belowOrEqual(MAX_TASK_NOTE_LENGTH);
   });
 
   it('should only note a press the program goes on with by itself, or that is over: two must not repair the same notes', async () => {

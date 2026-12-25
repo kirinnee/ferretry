@@ -166,6 +166,7 @@ describe('"Repair them all"', () => {
       told: [] as { kind: string; text: string }[],
       warned: [] as string[],
       endedAsked: 0,
+      kicked: 0,
     };
     const world = {
       run: run({ state: 'passed' }) as RoundRunRow | undefined,
@@ -242,22 +243,28 @@ describe('"Repair them all"', () => {
       tellLead: async (_run, kind, text) => void seen.told.push({ kind, text }),
       endedTasks: async () => (seen.endedAsked += 1, ['F1']),
       nowMs: () => world.now,
+      kick: () => void (seen.kicked += 1),
       warn: what => void seen.warned.push(what),
     };
     return { seen, world, deps, held: () => held, make: () => new RepairAll(deps) };
+  };
+  /** Pressed, and the job has looked once: its ferret is started, or could not be. */
+  const begun = async (repair: RepairAll): Promise<void> => {
+    await repair.press('F1', 2_000);
+    await repair.settle();
   };
   /** A repair pressed, whose ferret has ended: the state every finishing row starts from. */
   const ended = async () => {
     const it = rig();
     const repair = it.make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     it.world.standing = 'ended';
     return { ...it, repair };
   };
 
   it('starts ONE ferret in a folder of its own on the passed commit, never the lead’s folder', async () => {
     const { seen, make } = rig();
-    expect(await make().press('F1', 2_000)).toEqual({ kind: 'started', ferret: 'f-fix' });
+    await begun(make());
     expect(seen.opened).toEqual([{ generation: 2, repair: 2_000, base: SHA }]);
     expect(seen.started[0]).toMatchObject({ lead: 'lead-1', folder: '/home-worktrees/loops/F1-repair-2000', runtime: 'fx' });
     expect(seen.started[0]?.folder).not.toBe('/w/x');
@@ -266,7 +273,7 @@ describe('"Repair them all"', () => {
   it('never names a folder or refs a run can have: its generation is the pass’s own and the pass time names it', async () => {
     const { seen, make, world } = rig();
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     world.standing = 'ended';
     await repair.settle();
     for (const each of [...seen.opened, ...seen.closed]) expect(each).toMatchObject({ generation: 2, repair: 2_000 });
@@ -274,19 +281,27 @@ describe('"Repair them all"', () => {
 
   it('writes the row BEFORE it starts the ferret, and the ferret after', async () => {
     const { seen, held, make } = rig();
-    await make().press('F1', 2_000);
+    await begun(make());
     expect(seen.rowsAtStart).toEqual([[{ state: 'starting', ferret: null }]]);
     expect(held().repairs).toEqual([
       { generation: 2, at: 2_000, sha: SHA, ferret: 'f-fix', startedAt: null, state: 'working' },
     ]);
   });
 
+  it('answers a press as soon as it is written down: the folder and the ferret are the job’s work, and it is asked to look', async () => {
+    const { seen, held, make } = rig();
+    expect(await make().press('F1', 2_000)).toEqual({ kind: 'waits', why: 'its ferret starts in a moment' });
+    expect(held().repairs).toHaveLength(1);
+    expect([seen.kicked, seen.opened, seen.started]).toEqual([1, [], []]);
+  });
+
   it('is one repair for a second press, and the same ferret', async () => {
     const { seen, held, make } = rig();
     const repair = make();
     const first = await repair.press('F1', 2_000);
-    const second = await repair.press('F1', 2_000);
-    expect(second).toEqual(first);
+    expect(await repair.press('F1', 2_000)).toEqual(first);
+    await repair.settle();
+    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'started', ferret: 'f-fix' });
     expect(held().repairs).toHaveLength(1);
     expect(seen.started).toHaveLength(1);
   });
@@ -294,8 +309,7 @@ describe('"Repair them all"', () => {
   it('goes on after a restart in the middle of the start: the row stands, a fresh object starts the SAME request', async () => {
     const { seen, held, world, make } = rig();
     world.startThrows = true;
-    // The row stands, so this is no lost press: it is answered as one that is tried again, never thrown.
-    expect(await make().press('F1', 2_000)).toEqual({ kind: 'refused', why: expect.stringMatching(/went down.*tried again for 10 minutes/u) });
+    await begun(make());
     expect(held().repairs[0]).toMatchObject({ state: 'starting', ferret: null });
     world.startThrows = false;
     const fresh = make();
@@ -310,7 +324,7 @@ describe('"Repair them all"', () => {
     const { seen, held, world, deps, make } = rig();
     world.startThrows = true;
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     world.now += 10 * MINUTE;
     await repair.settle();
     expect(held().repairs[0]?.state).toBe('done');
@@ -318,22 +332,22 @@ describe('"Repair them all"', () => {
     // No ferret ever worked on it: the lead is asked instead, once.
     await repair.settle();
     expect(seen.told).toHaveLength(1);
-    expect(seen.told[0]?.text).toContain('you repair the small notes');
+    expect(seen.told[0]?.text).toMatch(/^Repair the small notes yourself: .*in the notes of F1\. Why: .*went down/u);
     expect(seen.handed[0]?.record.words).toContain('was asked to repair them');
 
     deps.books.read = async () => await Promise.reject(new Error('the book is damaged'));
     await expect(make().press('F1', 2_000)).rejects.toThrow('damaged');
   });
 
-  it('answers in words when even its trouble cannot be written down: the row stands and goes on by itself', async () => {
+  it('goes on by itself when even its trouble could not be written down: the row stands', async () => {
     const { world, held, deps, make } = rig();
     const change = deps.books.changeRepair.bind(deps.books);
     deps.books.changeRepair = async () => await Promise.reject(new Error('the disk is full'));
     const repair = make();
-    expect(await repair.press('F1', 2_000)).toMatchObject({ kind: 'refused', why: expect.stringContaining('tried again') });
+    await begun(repair);
     world.startThrows = true;
     world.now += 10 * MINUTE;
-    expect(await repair.press('F1', 2_000)).toMatchObject({ kind: 'refused', why: expect.stringContaining('tried again') });
+    await repair.settle();
     expect(held().repairs[0]?.state).toBe('starting');
     deps.books.changeRepair = change;
     world.startThrows = false;
@@ -345,7 +359,7 @@ describe('"Repair them all"', () => {
     const { seen, world, make } = rig();
     world.startRefusal = 'waits';
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     world.lead = 'gone';
     await repair.settle();
     expect(seen.told).toEqual([]);
@@ -394,10 +408,11 @@ describe('"Repair them all"', () => {
     });
   });
 
-  it('says why when the folder cannot be made, and tries again for ten minutes', async () => {
-    const { world, held, make } = rig();
+  it('tries again for ten minutes when the folder cannot be made, and says why in the log', async () => {
+    const { seen, world, held, make } = rig();
     world.openRefused = true;
-    expect(await make().press('F1', 2_000)).toMatchObject({ kind: 'refused', why: expect.stringContaining('the base is gone') });
+    await begun(make());
+    expect(seen.warned).toEqual(['a repair of small notes: its folder could not be made']);
     expect(held().repairs[0]?.state).toBe('starting');
   });
 
@@ -405,7 +420,7 @@ describe('"Repair them all"', () => {
     const { seen, world, held, make } = rig();
     world.startRefusal = 'waits';
     const repair = make();
-    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'waits', why: 'there is no room or no login for one more ferret now' });
+    await begun(repair);
     world.now += 3 * 60 * MINUTE;
     await repair.settle();
     expect(seen.handed).toEqual([]);
@@ -418,18 +433,19 @@ describe('"Repair them all"', () => {
   it('ends at once, with a result, when its own ferret failed at its start', async () => {
     const { seen, world, make } = rig();
     world.startRefusal = 'over';
-    expect(await make().press('F1', 2_000)).toMatchObject({ kind: 'refused' });
+    await begun(make());
     expect(seen.handed).toHaveLength(1);
     expect(seen.handed[0]?.record.words).toContain('could not be finished');
     expect(seen.told.map(each => each.kind)).toEqual(['repair:2000']);
   });
 
-  it('does not promise another try when its ferret failed and only the Board could not hear it yet', async () => {
+  it('starts no second ferret when its own failed and only the Board could not hear it yet', async () => {
     const { seen, world, make } = rig();
     world.startRefusal = 'over';
     world.boardDown = true;
     const repair = make();
-    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'refused', why: 'no room' });
+    await begun(repair);
+    expect(seen.handed).toEqual([]);
     world.boardDown = false;
     await repair.settle();
     expect(seen.handed).toHaveLength(1);
@@ -439,7 +455,7 @@ describe('"Repair them all"', () => {
   it('hands in nothing while its ferret runs', async () => {
     const { seen, make } = rig();
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     await repair.settle();
     expect(seen.handed).toEqual([]);
   });
@@ -524,7 +540,7 @@ describe('"Repair them all"', () => {
   it('knows its ferret while it is at work, also after a restart, so one the computer took down is waited for', async () => {
     const { world, deps, make } = rig();
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     expect(await repair.holds('f-fix')).toBe(true);
     expect(await repair.holds('f-other')).toBe(false);
 
@@ -543,7 +559,7 @@ describe('"Repair them all"', () => {
   it('stops a ferret that runs longer than its minutes, counted from when it RUNS, and says so', async () => {
     const { seen, world, held, make } = rig();
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     // In the start line: no minutes pass.
     world.waitsFor = 'room';
     world.now += 10 * 60 * MINUTE;
@@ -567,7 +583,7 @@ describe('"Repair them all"', () => {
   it('keeps waiting for a ferret that cannot be stopped yet, and says nothing meanwhile', async () => {
     const { seen, world, make } = rig();
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     await repair.settle();
     world.now += 91 * MINUTE;
     world.stopLeft = 1;
@@ -584,7 +600,7 @@ describe('"Repair them all"', () => {
   ])('says after ten minutes that a ferret still runs when it cannot be stopped: %s', async (_name, why) => {
     const { seen, world, held, make } = rig();
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     await repair.settle();
     if (why.startsWith('it ran')) world.now += 91 * MINUTE;
     else world.lead = 'gone';
@@ -634,7 +650,7 @@ describe('"Repair them all"', () => {
   it('ends with a result and a stopped ferret when the lead is gone, and waits while the roster is not known', async () => {
     const { seen, world, make } = rig();
     const repair = make();
-    await repair.press('F1', 2_000);
+    await begun(repair);
     world.lead = 'unknown';
     await repair.settle();
     expect(seen.stopped).toEqual([]);

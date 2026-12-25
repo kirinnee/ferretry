@@ -206,8 +206,9 @@ describe('the one review', () => {
       needs: needs(2),
       red: [{ name: 'local:test', tail: '1 fail' }],
       design: { answer: 'new', why: 'two owners of one fact', page: 'One table owns the limit.' },
+      goOn: 'one more build can do it',
     });
-    const order = ['One table owns the limit.', 'fault 1', 'fault 2', '1 fail', 'the form keeps', 'an empty name'];
+    const order = ['One table owns the limit.', 'one more build can do it', 'fault 1', 'fault 2', '1 fail', 'the form keeps', 'an empty name'];
     const places = order.map(words => text.indexOf(words));
     expect(places.every(place => place >= 0)).toBe(true);
     expect([...places].sort((a, b) => a - b)).toEqual(places);

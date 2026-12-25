@@ -26,6 +26,8 @@ export const reviewText = (input: {
   /** Checks that were red, with the end of what they said (a round that failed before any review). */
   readonly red: readonly { readonly name: string; readonly tail: string }[];
   readonly design: RedesignRequest | undefined;
+  /** Why the checkpointer said that the goals can still be reached; absent when it was not asked after that round. */
+  readonly goOn?: string | undefined;
   readonly showCommand: string;
 }): string => {
   const place = ({ file, line }: Finding): string =>
@@ -40,7 +42,8 @@ export const reviewText = (input: {
   );
   const red = input.red.map(check => `- ${check.name}\n${check.tail}`);
   const hold = [...input.keep, ...input.settled].map(each => `- ${each}`);
-  let left = REVIEW_BUDGET - design.length;
+  const goOn = input.goOn === undefined ? [] : [`THE GOALS CAN STILL BE REACHED, as another ferret judged after the last round: ${input.goOn}`];
+  let left = REVIEW_BUDGET - design.length - goOn.join('').length;
   let cut = 0;
   /** Needs first, then red checks, then what must stay: when room runs out, the least weighty is what is only counted. */
   const fit = (lines: readonly string[]): readonly string[] =>
@@ -55,6 +58,7 @@ export const reviewText = (input: {
   const [keptNeeds, keptRed, keptHold] = [fit(needs), fit(red), fit(hold)];
   return [
     design,
+    ...goOn,
     ...(keptNeeds.length === 0 ? [] : [`WHAT WAS WRONG, the weightiest first:\n${keptNeeds.join('\n')}`]),
     ...(keptRed.length === 0 ? [] : [`CHECKS THAT STAYED RED:\n${keptRed.join('\n')}`]),
     ...(keptHold.length === 0 ? [] : [`WHAT WAS RIGHT AND MUST STAY RIGHT:\n${keptHold.join('\n')}`]),

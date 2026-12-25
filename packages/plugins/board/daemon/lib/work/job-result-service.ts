@@ -6,7 +6,16 @@
  *
  * Nothing is stored: the item's raise key says which finish it is about, so a repeat, a retry or a restart ends in the same one item.
  */
-import { formatTaskRef, type LoopResult, type LoopResultHanded, type RepairPressed, type Task, type TaskId } from '../../../contract/index.ts';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+import {
+  formatTaskRef,
+  MAX_TASK_NOTE_LENGTH,
+  type LoopResult,
+  type LoopResultHanded,
+  type RepairPressed,
+  type Task,
+  type TaskId,
+} from '../../../contract/index.ts';
 import { effectiveAssignee } from '../board/index.ts';
 import {
   closingWords,
@@ -24,6 +33,17 @@ import {
 
 /** What the task says of a press that started no ferret yet, before the reason. */
 const NOT_STARTED = { waits: 'waits and starts by itself', nothing: 'did nothing', refused: 'could not start' } as const;
+
+/** The small notes as notes of the task: whole lines, as many to a note as it holds. The item shows only the first of them. */
+const noteTexts = (notes: readonly string[]): readonly string[] => {
+  const texts: string[] = [];
+  for (const note of notes) {
+    const last = texts.at(-1);
+    if (last !== undefined && last.length + note.length + 3 <= MAX_TASK_NOTE_LENGTH) texts[texts.length - 1] = `${last}\n- ${note}`;
+    else texts.push(`Small notes of the loop:\n- ${note}`);
+  }
+  return texts;
+};
 
 export interface ResultPorts {
   readonly get: (id: TaskId) => Promise<Task | undefined>;
@@ -150,7 +170,12 @@ export class ResultService {
     if (task === undefined) return { raised: false, why: `there is no task ${formatTaskRef({ id })}` };
     if (!isHisJob(task)) return { raised: false, why: 'it is not an ask of the owner, so its lead tells the result' };
     const entry = passEntry(id, result.at);
-    if (!(await this.ports.items.known(entry)))
+    if (!(await this.ports.items.known(entry))) {
+      // Before the item: whoever is told to repair them reads them here, also when Loops is off by then.
+      for (const [index, text] of noteTexts(result.notes).entries())
+        await this.ports.note(id, text, `result-notes-${id}-${String(result.at)}-${String(index)}`).catch((error: unknown) => {
+          this.ports.warn(`the small notes of ${id} could not be written on the task: ${String(error)}`);
+        });
       await this.ports.items.raise(
         entry,
         {
@@ -166,6 +191,7 @@ export class ResultService {
         },
         task,
       );
+    }
     return { raised: true };
   }
 
@@ -180,7 +206,7 @@ export class ResultService {
     const { pressed, isTaken } = await this.press(id, at);
     if (pressed.kind === 'started') return pressed;
     const isHanded = !isTaken && (await this.handToFerret(id, pressed.why, answerId));
-    const said = `"Repair them all" ${NOT_STARTED[pressed.kind]}: ${pressed.why}${isHanded ? '. Its ferret was asked to repair them.' : ''}`;
+    const said = `"Repair them all" ${NOT_STARTED[pressed.kind]}: ${clipAtWord(pressed.why, 1_000)}${isHanded ? '. Its ferret was asked to repair them.' : ''}`;
     await this.ports.note(id, said, `repair-${answerId}`).catch((error: unknown) => {
       this.ports.warn(`the answer to a press on ${id} could not be written: ${String(error)}`);
     });
@@ -206,7 +232,8 @@ export class ResultService {
       const ref = formatTaskRef(task);
       await this.ports.tell(
         task,
-        `The owner pressed "Repair them all" on the result of ${ref}, and the program could not start it: ${why}. So you repair the small notes: they stand on that result item and in \`fy round show ${id}\`.`,
+        // What to do first, the reason last and short: a message taller than the box of a ferret is typed and never sent.
+        `Repair the small notes of ${ref} yourself: the owner pressed "Repair them all", and the program could not start it. They are in the notes of the task: \`fy task show ${id}\`. Why: ${clipAtWord(why.replace(/\s+/gu, ' '), 90)}`,
         `result-repair-${answerId}`,
       );
       return true;

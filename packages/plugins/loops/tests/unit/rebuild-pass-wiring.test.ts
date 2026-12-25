@@ -21,9 +21,10 @@ const book: Book = {
 
 const rig = (work: unknown, isBookLocked = false) => {
   const jobs: { id: string }[] = [];
+  const kicked: string[] = [];
   const warned: string[] = [];
   const wiring = resultsWiring({
-    kernel: { jobs: { add: (job: { id: string }) => void jobs.push(job) } } as never,
+    kernel: { jobs: { add: (job: { id: string }) => void jobs.push(job), kick: (id: string) => void kicked.push(id) } } as never,
     board: () => (work === undefined ? undefined : ({ work } as never)),
     parts: {
       runs: { get: async () => run },
@@ -38,7 +39,7 @@ const rig = (work: unknown, isBookLocked = false) => {
     settings: () => ({ checks: ['bun test'] }) as unknown as RebuildSettings,
     warn: what => void warned.push(what),
   });
-  return { wiring, jobs, warned };
+  return { wiring, jobs, kicked, warned };
 };
 
 describe('the result wiring of the rebuild loop', () => {
@@ -77,11 +78,12 @@ describe('the result wiring of the rebuild loop', () => {
   });
 
   it('registers one small job that finishes repairs, answers an old press in words, and throws only for one that was not written down', async () => {
-    const { wiring, jobs } = rig({});
+    const { wiring, jobs, kicked } = rig({});
     expect(jobs.map(job => job.id)).toEqual(['loops-repair-results']);
     expect(await wiring.repair.repair('F1', 1)).toMatchObject({ kind: 'nothing', why: 'a newer result has replaced this one' });
-    // Written down, but nothing here can start it: an answer, for the job goes on with it.
-    expect(await wiring.repair.repair('F1', 4_500)).toMatchObject({ kind: 'refused', why: expect.stringContaining('tried again') });
+    // Written down: an answer at once, whatever else is broken here, and the job is asked to go on with it.
+    expect(await wiring.repair.repair('F1', 4_500)).toMatchObject({ kind: 'waits' });
+    expect(kicked).toEqual(['loops-repair-results']);
     await expect(rig({}, true).wiring.repair.repair('F1', 4_500)).rejects.toThrow('the book is locked');
   });
 });
