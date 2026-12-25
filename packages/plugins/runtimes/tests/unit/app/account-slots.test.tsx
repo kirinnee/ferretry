@@ -38,6 +38,25 @@ const settle = async (): Promise<void> => {
   });
 };
 
+/** What the panel draws once its lazy half has loaded: the tiles, the page's own sentence, the typed fallback, or the closed box. */
+const DRAWN = '[data-runtime-tile], [data-none], input#agent-fallback, [role="combobox"]';
+
+/** The REAL clock in ms: the page clock moves with every `settle`, so a real wait is measured with this. */
+const realNow = (): bigint => process.hrtime.bigint() / 1_000_000n; // not-a-budget: the end of a wait for a lazy panel, not a speed limit
+
+/**
+ * Waits until the panel has drawn something, one turn of 1 ms at a time (the real-wait guard counts only waits over 1 ms), and
+ * gives up after 5 s on the real clock: a panel's lazy import is later than any fixed number of turns on a full server, and
+ * each turn is its own `act`, because React hands a resolved import to the tree only when an `act` ends.
+ */
+const untilDrawn = async (view: Mounted): Promise<void> => {
+  const end = realNow() + 5_000n;
+  while (view.container.querySelector(DRAWN) === null && realNow() < end)
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1));
+    });
+};
+
 const READS = {
   'GET /v1/runtimes': runtimeCatalog(runtimeView({ wrapper: 'claude-a' }), runtimeView({ wrapper: 'codex-b' })),
   'GET /v1/logins': loginList(loginView('login-claude-a'), loginView('login-codex-b', 'needs_sign_in')),
@@ -96,6 +115,7 @@ const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Recor
   );
   const view = await mount(element);
   mounted.push(view);
+  await untilDrawn(view);
   await settle();
   // The page re-renders with the draft the panel proposed, as a real page does.
   await view.render(

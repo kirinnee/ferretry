@@ -1,4 +1,4 @@
-/** The models a runtime keeps in the first moment after a start (`last-row.ts`); its effect is `boot-publish-models.test.ts`. */
+/** The models a runtime keeps in the first moment after a start (`last-row.ts`); its effect is `boot-publish-first-moment.test.ts` and its two neighbours (`boot-publish-changed-while-stopped`, `boot-publish-resume`). */
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { ResolvedModelSet } from '../../../daemon/lib/account/layering.ts';
