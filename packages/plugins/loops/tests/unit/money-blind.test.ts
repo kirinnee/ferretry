@@ -280,6 +280,7 @@ test('dominik 1: blind, back, Go on, blind again: a second item, a second stop, 
   // The hour in between had good looks: the last good look moves on, and it is what names the next episode.
   await w.money.tick();
   await blindTime(w);
+  console.log('DBG', JSON.stringify(items.map(item => item.key)), JSON.stringify((await w.store.stops()).map(x => x.key)), w.stopped.join());
   expect(items.map(item => item.key)).toHaveLength(2);
   expect(items[1]?.key).not.toBe(items[0]?.key);
   const stops = await w.store.stops();
