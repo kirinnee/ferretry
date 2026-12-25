@@ -11,7 +11,7 @@ import type { SettingsItem } from './wire.ts';
 
 /** A config key that decides where a key goes: the provider choice, a provider's table, a base URL, its key variable or its query. */
 const ADDRESS_KEY =
-  /^(?:model_provider|model_providers(?:\..*)?)$|(?:^|\.)(?:[a-z_]*base_url|env_key|query_params(?:\..*)?)$/u;
+  /^model_providers(?:\..*)?$|(?:^|\.)(?:model_provider|[a-z_]*base_url|env_key|query_params(?:\..*)?)$|^mcp_servers\.[^.]+\.(?:url|bearer_token_env_var|(?:env_)?http_headers(?:\..*)?)$/u;
 
 interface Fact {
   readonly key: string;
@@ -24,7 +24,7 @@ interface Fact {
 function factOf(key: string, raw: string): Fact | undefined {
   if (!ADDRESS_KEY.test(key)) return undefined;
   const value = raw.trim().replace(/^(["'])(.*)\1$/su, '$2');
-  if (!/base_url$/u.test(key)) return { key, value };
+  if (!/(?:base_url|\.url)$/u.test(key)) return { key, value };
   const place = readKeyAddress(value);
   return { key, value: place.identity, host: place.host ?? UNREADABLE_ADDRESS };
 }

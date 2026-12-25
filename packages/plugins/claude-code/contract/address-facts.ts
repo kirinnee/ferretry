@@ -1,10 +1,11 @@
 /**
  * WHERE A CLAUDE CODE SETTINGS ITEM SENDS A KEY. A settings item is selected by a profile, so its `env` block reaches EVERY login's
- * key: a variable that is an address (by its NAME or by its VALUE, whatever it is called) and a variable made to hold a key both
- * pick where a key goes and which one. An address is compared by what it parses to, never by its text. Pure; a sentence says the host
+ * key: a variable that is an address (by its NAME or by its VALUE, whatever it is called), a connection setting that moves a key
+ * without being an address (one name list, in `@ferretry/std`) and a variable made to hold a key all pick where a key goes and which
+ * one. Places are compared VARIABLE by variable, by what an address parses to and never by its text. Pure; a sentence says the host
  * or the variable's name, never a value.
  */
-import { isKeyVariableName, keyAddressesIn, UNREADABLE_ADDRESS } from '@ferretry/std';
+import { isKeyVariableName, isProxyVariableName, keyAddressesIn, UNREADABLE_ADDRESS } from '@ferretry/std';
 import type { SettingsItem } from './wire.ts';
 
 type Item = Pick<SettingsItem, 'settings'>;
@@ -26,13 +27,21 @@ const keyVariables = (env: Readonly<Record<string, string>>): ReadonlyMap<string
 export function settingsAddressSentences(before: Item | undefined, after: Item): readonly string[] {
   const was = envOf(before);
   const now = envOf(after);
-  const had = new Set(keyAddressesIn(was).map(place => place.identity));
+  const had = new Map(keyAddressesIn(was).map(place => [place.slot, place.identity]));
   const addresses = keyAddressesIn(now)
-    .filter(place => !had.has(place.identity))
-    .map(place => `a Claude Code setting would send a login's key to ${place.host ?? UNREADABLE_ADDRESS}`);
+    .filter(place => had.get(place.slot) !== place.identity)
+    .map(place =>
+      place.setting === undefined
+        ? `a Claude Code setting would send a login's key to ${place.host ?? UNREADABLE_ADDRESS}`
+        : `a Claude Code setting sets the connection setting ${place.setting}, which can send a login's key somewhere else (the value is not said)`,
+    );
   const oldKeys = keyVariables(was);
   const keys = [...keyVariables(now)]
     .filter(([name, value]) => oldKeys.get(name) !== value)
     .map(([name]) => `a Claude Code setting sets the key variable ${name}, so another key reaches the login's address`);
-  return [...new Set([...addresses, ...keys])];
+  const nowSlots = new Set(keyAddressesIn(now).map(place => place.slot));
+  const removed = [...had.keys()]
+    .filter(slot => isProxyVariableName(slot) && !nowSlots.has(slot))
+    .map(slot => `a Claude Code setting removes ${slot}, so a login's key may go through a proxy it did not before`);
+  return [...new Set([...addresses, ...keys, ...removed])];
 }
