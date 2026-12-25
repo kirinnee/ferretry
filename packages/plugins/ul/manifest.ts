@@ -8,7 +8,7 @@ const WORDS_GUARD = { none: 'a word and what it means, as a ferret or the owner 
 
 /**
  * UL (ubiquitous language): what the uncommon words of a text mean, shown where the word stands. A word lives in a NAMESPACE (an item, a
- * topic, a project); the nearest one wins. This plugin keeps the words and gives them to the shell's one door (`prose.words`), so no page
+ * topic, a project); the nearest one wins. This plugin keeps the words and gives them to the shell's one door (`ul.words`), so no page
  * knows it: switched off, every text is plain and no ferret is told about it (docs/ul.md).
  */
 export default definePlugin({

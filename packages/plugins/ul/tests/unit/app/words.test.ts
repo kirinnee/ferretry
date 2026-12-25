@@ -75,7 +75,7 @@ describe('the words of a shown text', () => {
 
   test('the half gives the shell its one door', () => {
     const { hooks } = (half as unknown as { shell: { hooks: Record<string, (context: unknown) => unknown> } }).shell;
-    expect(Object.keys(hooks)).toEqual(['prose.words']);
-    expect(hooks['prose.words']?.({ client: {}, daemon: 'd' })).toMatchObject({ read: expect.any(Function) });
+    expect(Object.keys(hooks)).toEqual(['ul.words']);
+    expect(hooks['ul.words']?.({ client: {}, daemon: 'd' })).toMatchObject({ read: expect.any(Function) });
   });
 });

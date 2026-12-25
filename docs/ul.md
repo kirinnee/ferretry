@@ -29,5 +29,5 @@ With UL off, the advice an item gets on its writing still names unexplained capi
 ## The door
 
 A page says only what it shows: `<ShownTextProvider shown={{ item: 'A12' }}>` (`@ferretry/app`). Every prose text below asks
-`useShownWords`, which reads the one app hook `prose.words`. The words a page hands over itself (a task's own terms) stand first. With nobody behind the
+`useShownWords`, which reads the one app hook `ul.words`. The words a page hands over itself (a task's own terms) stand first. With nobody behind the
 hook, or a page that says nothing, no read is made. The list stays the same object until a word changes, so a long text is not read again.

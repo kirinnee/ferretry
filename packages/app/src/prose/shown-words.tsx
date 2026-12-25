@@ -8,7 +8,7 @@ import type { ProseTerm } from './prose-view.tsx';
  * topic); whoever keeps words gives the app hook {@link PROSE_WORDS_HOOK}, and every text under the page asks it. Nobody there, or a page
  * that says nothing: no read is made and the text is drawn exactly as it was.
  */
-export const PROSE_WORDS_HOOK = 'prose.words' as const;
+export const PROSE_WORDS_HOOK = 'ul.words' as const;
 
 /** What a text belongs to, by its ids on this machine. */
 export interface ShownText {

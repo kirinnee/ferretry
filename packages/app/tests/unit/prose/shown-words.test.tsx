@@ -62,7 +62,7 @@ const draw = async (provided: Record<string, unknown>, shown: ShownText | undefi
 describe('the words of a shown text', () => {
   test('come from the plugin that keeps them, live, and it is asked for this item only', async () => {
     const plugin = keeper();
-    await draw({ 'prose.words': plugin.value }, { item: 'A12', stamp: '3' });
+    await draw({ 'ul.words': plugin.value }, { item: 'A12', stamp: '3' });
     expect(seen.at(-1)).toEqual([NAS]);
     expect(plugin.asked).toEqual([{ item: 'A12', stamp: '3' }]);
     await interact(() => plugin.change([]));
@@ -79,7 +79,7 @@ describe('the words of a shown text', () => {
       { ...BED, aliases: ['Nas', 'beds'] },
     ]);
     const own = [OWN];
-    await draw({ 'prose.words': plugin.value }, { topic: 'A7' }, own);
+    await draw({ 'ul.words': plugin.value }, { topic: 'A7' }, own);
     // The page's own NAS wins, in any case; a name that is taken goes alone and its word stays.
     expect(seen.at(-1)).toEqual([OWN, { ...BED, aliases: ['beds'] }]);
     await interact(() => plugin.change([]));
@@ -88,13 +88,13 @@ describe('the words of a shown text', () => {
 
   test('a page that says nothing, a plugin that is off and a value of another shape ask nothing and explain nothing', async () => {
     const plugin = keeper();
-    await draw({ 'prose.words': plugin.value }, undefined);
+    await draw({ 'ul.words': plugin.value }, undefined);
     expect([seen.at(-1), plugin.asked.length]).toEqual([undefined, 0]);
     await mounted?.unmount();
     await draw({}, { item: 'A12' });
     expect(seen.at(-1)).toBeUndefined();
     await mounted?.unmount();
-    await draw({ 'prose.words': { read: 'no' } }, { item: 'A12' });
+    await draw({ 'ul.words': { read: 'no' } }, { item: 'A12' });
     expect(seen.at(-1)).toBeUndefined();
   });
 });
