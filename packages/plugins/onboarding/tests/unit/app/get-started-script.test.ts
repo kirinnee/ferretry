@@ -295,7 +295,8 @@ describe('the stamped page', () => {
     expect(docLines).toContain(nixUpdateWithCopy(entry));
     expect(docLines).toContain(nixBackToCopy(entry));
     for (const sentence of [
-      'It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.',
+      'It asks nothing. Ferrets go on running. It first gets the new version, then stops Ferretry, copies and starts it again. Nothing new = nothing stopped.',
+      'Ferretry is away while the copy is made: some seconds with a small folder, 1 to 2 minutes with 30 GB, longer on a slow disk. Each copy, also the one on the way back, is as big as the folder. The line starts it only when twice that is free, and it never deletes an older copy.',
       'It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.',
       'The app in your browser stays new. If it then asks for an update, it cannot use the older version: only `fy` in the terminal works until you update again.',
       'A browser or phone you removed since the copy can get in again, and one you paired since then must be paired again. When you are back, look with `fy device ls` and remove what should not be there with `fy device revoke <id>`.',
