@@ -34,6 +34,9 @@ interface Own {
   title: string;
   waiting?: 'owner' | 'ferret' | 'snoozed';
   topic?: string;
+  /** He answered it and the ferret has not closed it (his words are `said`). */
+  answered?: { said: string };
+  request?: boolean;
 }
 
 function world(
@@ -51,14 +54,34 @@ function world(
           agendas: extra.own.map(item => ({
             id: item.id,
             title: item.title,
-            state: 'open',
-            waiting: item.waiting ?? 'owner',
-            at: '2026-12-20T09:00:00.000Z',
+            state: item.answered === undefined ? 'open' : 'answered',
+            waiting: item.answered === undefined ? (item.waiting ?? 'owner') : 'ferret',
+            at: item.answered === undefined ? '2026-12-20T09:00:00.000Z' : '2026-12-23T21:30:00.000Z',
             ...(item.topic === undefined ? {} : { topic: item.topic }),
+            ...(item.request === true ? { request: true } : {}),
           })),
         };
       }
       if (route === 'GET /v1/topics' && extra.topicsOff === true) throw new Error('409 topics are off on this machine');
+      const answeredOwn =
+        route === 'GET /v1/agendas/:id'
+          ? extra.own?.find(each => each.id === request?.params?.id && each.answered)
+          : undefined;
+      if (answeredOwn?.answered !== undefined)
+        return {
+          agenda: {
+            title: answeredOwn.title,
+            premise: 'Pick one.',
+            rounds: [
+              {
+                reply: {
+                  at: '2026-12-23T21:30:00.000Z',
+                  answer: { effect: 'choice', choice: answeredOwn.answered.said },
+                },
+              },
+            ],
+          },
+        };
       if (route === 'GET /v1/ferrets/:ferretId/agenda') return board;
       if (route === 'GET /v1/topics')
         return {
@@ -760,6 +783,31 @@ describe('items that no topic holds (topics off, or an item that stands on none)
     expect(page).toContain('2 open items on no topic');
     expect(page).toContain('Topics are off on this machine');
     expect(page).not.toContain('You hold no open topics or items');
+  });
+
+  test('with topics off an item he answered and the ferret has not closed is on the page with his words, counted as waiting on YOU', async () => {
+    const page = await run([], {
+      topicsOff: true,
+      own: [
+        { id: 'A401', title: 'Which day?', answered: { said: 'Friday' } },
+        { id: 'A402', title: 'Open one' },
+      ],
+    });
+    expect(page).toContain('Items on no topic that he answered, newest first (your turn):');
+    expect(page).toContain('A401  Which day?  · answered 2026-12-23 21:30Z');
+    expect(page).toContain('his answer: choice "Friday"');
+    expect(page).toContain('1 answered by him and waiting on YOU');
+    expect(page).toContain('Done with an answered item?');
+    expect(page).toContain('A402  Open one  · asked, no answer yet');
+    expect(page.indexOf('A401')).toBeLessThan(page.indexOf('A402'));
+  });
+
+  test('a Request is on the page, marked as one, with topics off and with topics on (it blocks the ferret)', async () => {
+    const off = await run([], { topicsOff: true, own: [{ id: 'A501', title: 'May I deploy?', request: true }] });
+    expect(off).toContain('A501  [Request]  May I deploy?  · asked, no answer yet');
+    const on = await run(SIX, { own: [{ id: 'A502', title: 'May I delete?', request: true }] });
+    expect(on).toContain('A502  [Request]  May I delete?');
+    expect(on).toContain('1 open item on no topic');
   });
 
   test('topics off and nothing to list is still a page, not a failure', async () => {
