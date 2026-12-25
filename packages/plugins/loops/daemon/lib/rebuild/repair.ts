@@ -429,7 +429,8 @@ export class RepairAll {
         `repair:${String(row.at)}`,
         `A repair of the small notes of ${run.task} put one more commit on ${branch}, on top of the one that passed: ${row.made ?? ''}. It passed the project’s checks and no review read it. Take it as before: \`git merge --ff-only ${branch}\` while your branch still ends at the first commit, or \`git cherry-pick ${row.made ?? ''}\` when you already took the first one. Nothing is pushed.`,
       );
-    await board.loopResult(run.task, handedIn(row.at + 1, { words, checks }, []));
+    // Its own time (never the pass's: the Board keeps one item for a time, and a repair's must be a new one), the same on every telling.
+    await board.loopResult(run.task, handedIn(row.at + 1, { words, checks }, [], row.state === 'landed' ? 'landed' : 'not-landed'));
     await this.deps.books.changeRepair(run.task, row, { state: 'done' });
     this.reasons.delete(key);
     this.quiet.delete(key);

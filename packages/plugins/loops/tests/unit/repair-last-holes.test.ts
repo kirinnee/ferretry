@@ -205,6 +205,7 @@ describe('the checks of a repair', () => {
     world.exit = 1;
     await repair.settle();
     expect(seen.handed[0]?.words).toContain('checks failed on its work');
+    expect(seen.handed[0]).toMatchObject({ repair: 'not-landed', at: 2_001 });
   });
 
   it('6 stay green in the row while the branch cannot be moved: they run once, not at every look', async () => {
@@ -219,6 +220,9 @@ describe('the checks of a repair', () => {
     await repair.settle();
     expect(seen.ranOn).toEqual(['unit']);
     expect(seen.landed).toEqual([MADE]);
+    // The result says it is a repair that landed, under a time of its own, so the Board raises a NEW item and never the pass's.
+    expect(seen.handed).toHaveLength(1);
+    expect(seen.handed[0]).toMatchObject({ repair: 'landed', at: 2_001 });
   });
 
   it('4 are followed by a new question: a run that began meanwhile keeps the branch', async () => {
