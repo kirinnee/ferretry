@@ -119,6 +119,7 @@ function register({
       return delivered;
     },
     note: (what, detail) => kernel.log.info(what, detail),
+    noteState: (what, detail) => kernel.log.info(what, detail),
     warn: (what, detail) => kernel.log.warn(what, detail),
   });
   const takeSample = async (

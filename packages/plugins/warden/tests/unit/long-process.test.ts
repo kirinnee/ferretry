@@ -438,3 +438,80 @@ describe('a command that only waits for something far away', () => {
     expect(last?.kind === 'sure' && last.sentence).toContain('it only waits for something elsewhere');
   });
 });
+
+describe('a gap between whole looks does not make the service forget the command', () => {
+  // jayde's second walk (a busy server, an idle ferret): the whole looks came more than two minutes apart now and then, the kept answer
+  // had run out, the command was forgotten and began again, so look 1 came every 15 minutes and look 2 never.
+  const whole = { subprocessKey: 'pid:9', pane: 'sleeping', treeCpuMs: 1000, subprocessName: 'sleep' };
+  const screenOnly = { pane: 'sleeping' };
+  it('a screen-only look after the kept answer ran out stops holding but keeps the state: the word still comes at look 2', async () => {
+    const told: string[] = [];
+    const service = new LongProcessService({
+      tell: async input => {
+        told.push(input.sentence);
+        return true;
+      },
+    });
+    const at = async (minute: number, sample: Parameters<typeof service.look>[1]) =>
+      await service.look({ id: 'a', mode: 'auto' }, sample, T0 + minute * MIN, false);
+    await at(0, whole);
+    await at(5, screenOnly);
+    await at(15, whole);
+    await at(20, screenOnly);
+    await at(45, whole);
+    expect(told.length).toBe(1);
+  });
+  it('a whole look that says no command runs still forgets it', async () => {
+    const service = new LongProcessService({ tell: async () => true });
+    await service.look({ id: 'a' }, whole, T0, false);
+    await service.look({ id: 'a' }, { subprocessAlive: false }, T0 + MIN, false);
+    const again = await service.look({ id: 'a' }, whole, T0 + 16 * MIN, false);
+    expect(again).toBe(true);
+  });
+});
+
+describe('a command that is not the youngest at every look keeps its looks', () => {
+  // Terminals names the YOUNGEST running command: every short one Claude starts (a status line, a hook) is the youngest for one look.
+  const sleeping = { subprocessKey: 'pid:9', pane: 'sleeping', treeCpuMs: 1000, subprocessName: 'sleep' };
+  const blip = (minute: number) => ({
+    subprocessKey: `pid:${String(100 + minute)}`,
+    pane: 'sleeping',
+    treeCpuMs: 20,
+    subprocessName: 'sh',
+  });
+  const walk = async (sampleAt: (minute: number) => Parameters<LongProcessService['look']>[1], minutes: number) => {
+    const told: string[] = [];
+    const states: string[] = [];
+    const service = new LongProcessService({
+      tell: async input => {
+        told.push(input.sentence);
+        return true;
+      },
+      noteState: (_what, detail) => void states.push(detail.why),
+    });
+    for (let minute = 0; minute <= minutes; minute += 1)
+      await service.look({ id: 'a', mode: 'auto' }, sampleAt(minute), T0 + minute * MIN, false);
+    return { told, states };
+  };
+  it('a dead sleep with a younger command seen every few minutes is still told at look 2 (45 minutes)', async () => {
+    const { told } = await walk(minute => (minute % 5 === 2 ? blip(minute) : sleeping), 50);
+    expect(told.length).toBe(1);
+    expect(told[0]).toContain('`sleep`');
+  });
+  it('one look that sees no command in between changes nothing', async () => {
+    const { told } = await walk(minute => (minute === 20 || minute === 30 ? { subprocessAlive: false } : sleeping), 50);
+    expect(told.length).toBe(1);
+  });
+  it('a command really gone says nothing', async () => {
+    const { told } = await walk(minute => (minute < 10 ? sleeping : { subprocessAlive: false }), 120);
+    expect(told).toEqual([]);
+  });
+  it('one that comes back after the parking time begins again: no word at 45 minutes', async () => {
+    const { told } = await walk(minute => (minute > 0 && minute < 20 ? { subprocessAlive: false } : sleeping), 50);
+    expect(told).toEqual([]);
+  });
+  it('the journal says why a state started, went aside or came back', async () => {
+    const { states } = await walk(minute => (minute === 3 ? blip(minute) : sleeping), 6);
+    expect(states).toEqual(['new command', 'another command', 'new command', 'another command', 'came back']);
+  });
+});
