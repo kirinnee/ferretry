@@ -42,6 +42,9 @@ beforeAll(async () => {
   // A round runs in its lead's own work folder: the one beside the daemon's home.
   folder = dirname(daemon.home);
   id = await onALoop();
+  expect(await runState(id)).toBe('active');
+  // The update: the same home, on a daemon that has Loops off where nobody said yes.
+  await restartWith('work: on\n');
 });
 afterAll(async () => await daemon?.dispose());
 
@@ -93,9 +96,6 @@ const onALoop = async (): Promise<string> => {
 
 describe('Loops starts off', () => {
   it('after an update a home that never said yes has it off, and a running loop is all there when it is switched on', async () => {
-    expect(await runState(id)).toBe('active');
-
-    await restartWith('work: on\n');
     const before = loopRows();
     expect(JSON.stringify(before)).toContain(id);
     const off = await daemon.fy('owner', ['round', 'status', id]);
