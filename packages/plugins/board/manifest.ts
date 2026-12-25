@@ -1160,7 +1160,7 @@ export default definePlugin({
     { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
     { id: 'tasks-agenda', text: 'instructions/tasks-agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
     { id: 'tasks-chat', text: 'instructions/tasks-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
-    { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead' } },
+    { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead', withPlugin: 'topics' } },
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],
   doctor: ['board-store'],

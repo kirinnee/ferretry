@@ -57,7 +57,7 @@ describe('agenda contributes FY_AGENDA to launch.parts (ports-pending: [contribu
     }
   });
 
-  test('after a compaction a lead reads its rules, topics and items; a helper and a lead with agenda mode off read their rules alone', async () => {
+  test('after a compaction a lead reads its rules and items; a helper and a lead with agenda mode off read their rules alone', async () => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: 'f1' as FerretId });
     ferrets.add({ id: 'f2' as FerretId });
@@ -66,12 +66,12 @@ describe('agenda contributes FY_AGENDA to launch.parts (ports-pending: [contribu
       const source = contributions.find(each => each.id === 'agenda-compaction')?.item;
       if (source === undefined) throw new Error('no compaction part');
       const part = (extra: object) => ({ kind: 'compaction', ...extra }) as never;
-      expect(await source.parts(spec('f1'))).toEqual([RULES_COMPACTION, ...HELD_COMPACTION].map(part));
+      expect(await source.parts(spec('f1'))).toEqual([RULES_COMPACTION, HELD_COMPACTION].map(part));
       expect(await source.parts(spec('f1', 'helper'))).toEqual([part(RULES_COMPACTION)]);
       await api?.setMode('f2' as FerretId, false);
       expect(await source.parts(spec('f2'))).toEqual([part(RULES_COMPACTION)]);
-      const words = JSON.stringify(RULES_COMPACTION);
-      expect(words).not.toMatch(/topic|item/u);
+      expect(JSON.stringify(RULES_COMPACTION)).not.toMatch(/topic|item/u);
+      expect(JSON.stringify(HELD_COMPACTION)).not.toMatch(/topic/u);
     } finally {
       await host.stop();
     }

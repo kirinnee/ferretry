@@ -2,7 +2,7 @@ import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import { compactionExtrasOf } from '@ferretry/core-ferrets/contract';
 import { claudeCompactionHooks } from '../../daemon/lib/harness/compaction.ts';
 
-/** What Agenda hands the launch of a lead, in the words Agenda owns (`plugins/agenda/daemon/lib/launch-parts.ts`). */
+/** What Agenda and Topics hand the launch of a lead, in the words each owns (`daemon/lib/launch-parts.ts` and `daemon/launch-parts.ts`). */
 export const AGENDA_ADDS: readonly LaunchPart[] = [
   {
     kind: 'compaction',
