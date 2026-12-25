@@ -9,7 +9,7 @@
  *
  * ONE ITEM PER CASE. The case is the plan's version, the reason and the newest commit, all in the item's raise key, so nothing is
  * stored here: said again, the same case finds its item. "Leave it open" is an answer to that case only: a new commit or another
- * reason brings the question back, once. When a review has become possible meanwhile, the open item closes itself.
+ * reason brings the question back, once. For one of the four that nobody else has looked at (`unseen`) it leaves the item open. When a review has become possible meanwhile, the open item closes itself.
  */
 import { formatTaskRef, type Task, type TaskId, tinyAndClear, type WorkStageRequest } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError, BoardUnavailableError } from '../board/index.ts';
@@ -295,6 +295,11 @@ export class NoReviewService {
           continue;
         }
         const standing = await this.ports.standing(task);
+        // "Nobody else has looked" is not true any more.
+        if (parsed.why === 'unseen' && standing.kind === 'passed' && standing.specVersion === parsed.version) {
+          await item.close('Somebody else has looked at it and it passed, so this needs no answer any more.');
+          continue;
+        }
         if (standing.kind !== 'none' || standing.noRounds === 'unseen') continue;
         // Loops came back, but nobody reviews an act: he still has the question.
         if (parsed.why === 'unseen' && !needsRounds(task)) continue;
@@ -322,6 +327,8 @@ export class NoReviewService {
     const task = await this.ports.get(id);
     if (task === undefined || task.dropped !== null) return { refused: 'that task is gone', kind: 'gone' };
     const waiting = waits(task, asked.version);
+    if (choice === LEAVE_OPEN && asked.why === 'unseen' && waiting && !committed)
+      return await this.staysOpen(task, asked);
     if (choice === LEAVE_OPEN) {
       if (committed && waiting) await this.leftOpen(task, asked, answerId);
       return 'applied';
@@ -385,6 +392,35 @@ export class NoReviewService {
       `no-review-${answerId}`,
       true,
     );
+  }
+
+  /**
+   * One of the four that nobody else has looked at: the owner must not lose sight of it, so "Leave it open" leaves the ITEM open too. Said before
+   * the press is recorded, it keeps the same item (no second one, no notice), and Accept can be pressed on it later. The task and its ferret
+   * hear of it once per case.
+   */
+  private async staysOpen(task: Task, asked: NoReviewCase): Promise<ItemApplied> {
+    const once = `${task.id}-v${String(asked.version)}-${asked.at}`;
+    await this.ports
+      .note(
+        task.id,
+        'the owner leaves it open: nobody else has looked at it yet, and the question stays with the owner',
+        `board.no-review-stays.${once}`,
+      )
+      .then(
+        async () =>
+          await this.ports.tell(
+            task,
+            `The owner leaves ${formatTaskRef(task)} open for now: it stays at work, and the question stays with the owner. Ask nothing about it yourself.`,
+            `no-review-stays-${once}`,
+            false,
+          ),
+      )
+      .catch((error: unknown) => this.ports.warn(said(error)));
+    return {
+      refused: 'It stays open, and this stays here. Press Accept it when you have looked.',
+      kind: 'final',
+    };
   }
 
   private async leftOpen(task: Task, asked: NoReviewCase, answerId: string): Promise<void> {
