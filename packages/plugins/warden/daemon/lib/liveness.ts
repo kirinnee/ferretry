@@ -295,6 +295,15 @@ export function foldLivenessSample(
   };
 }
 
+/**
+ * Whether a ferret's whole look is due: none was taken yet, or the last one is at least `everyMs` old LESS half a look. A round
+ * that starts a few milliseconds early, or a whole look stamped late in its round, must not push the next one a full look
+ * further (45 s in place of 30, 90 in place of 60). Pure.
+ */
+export function wholeLookDue(lastMs: number | undefined, nowMs: number, everyMs: number, tickMs: number): boolean {
+  return lastMs === undefined || nowMs - lastMs >= everyMs - tickMs / 2;
+}
+
 export interface ReflexSettings {
   /** No life-sign of any kind for this long earns one nudge. */
   readonly nudgeAfterSeconds: number;

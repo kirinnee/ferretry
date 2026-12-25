@@ -1,7 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { livenessTargets, modelEvidence, transcriptDigest } from '../fleet.ts';
-import type { LivenessSample } from '../lib/liveness.ts';
+import { type LivenessSample, wholeLookDue } from '../lib/liveness.ts';
 import { waitingOnOwner } from '../lib/sus.ts';
 import { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
 import {
@@ -52,15 +52,37 @@ function register({
   // is over and no program ran at its last full look): where the cost of 100 ferrets is. Facts a screen-only look does not carry are
   // absent, which the monitor reads as "not seen this look", never as "nothing there". The 10 s dialog look sees every question.
   const lastFull = new Map<string, { readonly atMs: number; readonly running: boolean }>();
+  // The transcript is read again only when it MOVED: Conversation's stamp of the proved file (its token, size and time of change: one stat,
+  // no read) is what the last complete read was made at. A stamp that is the same = the file was not written to or replaced, so the
+  // last fingerprint and the model's time still stand (a ferret at rest writes nothing, and its two reads fall away). No stamp (it cannot
+  // be statted, no transcript proved, the port is absent) or a read that was not whole = read as today, never "the same as last time".
+  const transcriptSeen = new Map<
+    string,
+    { readonly stamp: string; readonly hash: string; readonly model: { readonly at?: string } | undefined }
+  >();
+  const transcriptFacts = async (
+    ferret: FerretId,
+  ): Promise<{ readonly hash: string | undefined; readonly model: { readonly at?: string } | undefined }> => {
+    const stamp = await conversation.transcriptStamp?.(ferret).catch(() => undefined);
+    const seen = stamp === undefined ? undefined : transcriptSeen.get(ferret);
+    if (seen !== undefined && seen.stamp === stamp) return { hash: seen.hash, model: seen.model };
+    const [hash, model] = await Promise.all([
+      transcriptDigest(conversation, ferret),
+      modelEvidence(conversation, ferret),
+    ]);
+    if (stamp !== undefined && hash !== undefined && model !== undefined)
+      transcriptSeen.set(ferret, { stamp, hash, model });
+    else transcriptSeen.delete(ferret);
+    return { hash, model };
+  };
   /** The whole look: the screen, the process tree, the transcript and what the model wrote. The ladder's fresh look before it acts is always this one. */
   const fullSample = async (target: { readonly id: string }): Promise<LivenessSample> => {
     const pane = terminals();
     if (pane === undefined) return {};
     const ferret = target.id as FerretId;
-    const [sample, transcriptHash, model] = await Promise.all([
+    const [sample, { hash: transcriptHash, model }] = await Promise.all([
       pane.liveness(ferret).catch((): LivenessSample => ({})),
-      transcriptDigest(conversation, ferret),
-      modelEvidence(conversation, ferret),
+      transcriptFacts(ferret),
     ]);
     return {
       ...sample,
@@ -68,7 +90,10 @@ function register({
       ...(model === undefined ? {} : { model }),
     };
   };
-  const takeSample = async (target: { readonly id: string; readonly turnState?: string }): Promise<LivenessSample> => {
+  const takeSample = async (
+    target: { readonly id: string; readonly turnState?: string },
+    options?: { readonly whole?: boolean },
+  ): Promise<LivenessSample> => {
     const pane = terminals();
     if (pane === undefined) return {};
     const ferret = target.id as FerretId;
@@ -76,10 +101,16 @@ function register({
     const last = lastFull.get(target.id);
     const atRest = waitingOnOwner(target.turnState as never, false) && last?.running !== true;
     const everyMs = (atRest ? WARDEN_REST_FULL_LOOK_SECONDS : WARDEN_FULL_LOOK_SECONDS) * 1000;
-    if (last !== undefined && now - last.atMs < everyMs)
+    if (
+      options?.whole !== true &&
+      last !== undefined &&
+      !wholeLookDue(last.atMs, now, everyMs, WARDEN_LIVENESS_TICK_SECONDS * 1000)
+    )
       return await pane.liveness(ferret, { screenOnly: true }).catch((): LivenessSample => ({}));
     const sample = await fullSample(target);
-    lastFull.set(target.id, { atMs: now, running: sample.subprocessAlive === true });
+    // A whole look whose process list could not be read does not count as one: the next look tries again.
+    if (sample.subprocessAlive !== undefined)
+      lastFull.set(target.id, { atMs: now, running: sample.subprocessAlive === true });
     return sample;
   };
   const liveness = new WardenLivenessMonitor(
@@ -90,6 +121,7 @@ function register({
         );
         const present = new Set(targets.map(target => target.id));
         for (const id of lastFull.keys()) if (!present.has(id)) lastFull.delete(id);
+        for (const id of transcriptSeen.keys()) if (!present.has(id)) transcriptSeen.delete(id);
         return targets;
       },
       sample: takeSample,

@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { LivenessSample } from '@ferretry/plugin-terminals/contract';
+import { wholeLookDue } from '../../daemon/lib/liveness.ts';
 import { livenessHost } from './parity/liveness-host.ts';
 
 // The cost of a look: every 15 s only the SCREEN is taken; the whole look (process tree, transcript, model) comes every
@@ -15,8 +16,8 @@ const running: LivenessSample = { pane: '❯ ', paneHash: 'same', subprocessAliv
 
 describe('how much each look of the Warden reads', () => {
   it('should take the screen alone between whole looks, and a whole look every 30 s, for a working ferret', async () => {
-    // Arrange
-    const host = livenessHost({ sample: () => still });
+    // Arrange: a screen that moves (a ferret quiet for ninety seconds is looked at whole every look, tested below).
+    const host = livenessHost({ sample: screen });
     const disarm = host.arm();
 
     // Act: four units of 30 s = eight looks of 15 s.
@@ -83,5 +84,67 @@ describe('how much each look of the Warden reads', () => {
 
     // Assert
     should(kinds).not.containEql('agent_frozen');
+  });
+
+  it('should read the transcript again only when its stamp moved, and nothing while it stands still', async () => {
+    // Arrange: a ferret at work whose file is not written to.
+    let stamp: string | undefined = 'file-1:100:t1';
+    const host = livenessHost({ sample: screen, stamp: () => stamp });
+    const disarm = host.arm();
+
+    // Act: four whole looks with the stamp standing still, then the file grows, then one more.
+    await host.ticks(4);
+    const before = host.tailReads();
+    stamp = 'file-1:160:t2';
+    await host.ticks(2);
+    const after = host.tailReads();
+    disarm();
+
+    // Assert: one read for the first look, none while it stood still, one for the move.
+    should(before).equal(1);
+    should(after).equal(2);
+  });
+
+  it('should read again when the file was REPLACED (a new token) or has the same size and a newer time', async () => {
+    // Arrange
+    let stamp: string | undefined = 'file-1:100:t1';
+    const host = livenessHost({ sample: screen, stamp: () => stamp });
+    const disarm = host.arm();
+
+    // Act
+    await host.ticks(2);
+    stamp = 'file-2:100:t1';
+    await host.ticks(2);
+    stamp = 'file-2:100:t2';
+    await host.ticks(2);
+    disarm();
+
+    // Assert: first read, the replaced file, the newer time.
+    should(host.tailReads()).equal(3);
+  });
+
+  it('should read at every whole look when the stamp cannot be taken', async () => {
+    // Arrange: no stamp (it cannot be statted), and a moving screen.
+    const host = livenessHost({ sample: screen, stamp: () => undefined });
+    const disarm = host.arm();
+
+    // Act: four whole looks.
+    await host.ticks(4);
+    disarm();
+
+    // Assert: as today, every whole look reads.
+    should(host.tailReads()).equal(4);
+  });
+
+  it('should count a round that came a few milliseconds early as on time, and not before half a look', () => {
+    // Arrange / Act / Assert: a whole look every 30 s at a look every 15 s.
+    should(wholeLookDue(undefined, 0, 30_000, 15_000)).equal(true);
+    should(wholeLookDue(0, 29_990, 30_000, 15_000)).equal(true);
+    should(wholeLookDue(0, 22_500, 30_000, 15_000)).equal(true);
+    should(wholeLookDue(0, 22_499, 30_000, 15_000)).equal(false);
+    should(wholeLookDue(0, 15_000, 30_000, 15_000)).equal(false);
+    // At rest, 60 s.
+    should(wholeLookDue(0, 59_990, 60_000, 15_000)).equal(true);
+    should(wholeLookDue(0, 45_000, 60_000, 15_000)).equal(false);
   });
 });

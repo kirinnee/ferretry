@@ -71,8 +71,13 @@ export interface LivenessTarget {
 export interface WardenLivenessPorts {
   /** Every ferret this daemon runs, warden sessions excluded. */
   targets(): Promise<readonly LivenessTarget[]>;
-  /** One look at a ferret. Total: what could not be read is left undefined. */
-  sample(target: LivenessTarget): Promise<LivenessSample>;
+  /**
+   * One look at a ferret. Total: what could not be read is left undefined. `whole` asks for the whole look (the process tree, the
+   * transcript and what the model wrote too) where a cheaper one would do for a ferret nobody waits on: a ferret with an open
+   * Escape episode, or one quiet for ninety seconds, is judged on what it read, and a look without the model counts as one that could not
+   * read it. Absent or false: the port may take the screen alone.
+   */
+  sample(target: LivenessTarget, options?: { readonly whole?: boolean }): Promise<LivenessSample>;
   nowMs(): number;
   /** Whether a nudge Mailbox accepted but had only queued has since been DELIVERED (its ledger's fate). Absent: it never is. */
   receipt?(sessionId: string, sendId: string): Promise<boolean>;
@@ -157,6 +162,9 @@ const MISSED_LOOKS_SECONDS = 90;
 /** A ferret whose signals are mixed is asked about (when there is a model to ask) after this long quiet, not only at the nudge. */
 const JUDGE_AFTER_QUIET_SECONDS = 120;
 
+/** A ferret quiet for this long is looked at whole at every look, so what it is judged on is no older than one look. */
+const WHOLE_LOOK_AFTER_QUIET_SECONDS = 90;
+
 /** An `unsure` answer (or a failed call) is asked again after this long. */
 const JUDGE_UNSURE_AGAIN_SECONDS = 300;
 
@@ -210,6 +218,8 @@ export class WardenLivenessMonitor {
 
   /** Until when no quiet question is asked about a ferret, because no model answered the last one. */
   private readonly judgeUnavailableUntil = new Map<string, number>();
+  /** How long each ferret had been quiet at its last look: a ferret quiet for ninety seconds is looked at whole, so a question or a nudge never rests on a stale read. */
+  private readonly lastQuiet = new Map<string, number>();
 
   /**
    * `tickSeconds` is how often a look runs; `judgingSeconds` the unit every short window is measured in (default: the look);
@@ -389,6 +399,7 @@ export class WardenLivenessMonitor {
       ...this.paces.keys(),
       ...this.watchedEpisodes.keys(),
       ...this.judgeUnavailableUntil.keys(),
+      ...this.lastQuiet.keys(),
     ])) {
       if (present.has(id) || starting.has(id)) continue;
       this.tracks.delete(id);
@@ -399,6 +410,7 @@ export class WardenLivenessMonitor {
       this.marks.delete(id);
       this.watchedEpisodes.delete(id);
       this.judgeUnavailableUntil.delete(id);
+      this.lastQuiet.delete(id);
     }
     // Reflex messages/frozen marks are the parent's. Holds protect only open ladder episodes.
     const episodeSteps = new Map<string, () => void>();
@@ -409,10 +421,15 @@ export class WardenLivenessMonitor {
       // A ferret that waits on its owner is looked at every Nth look (one value, WARDEN_IDLE_LOOK_SECONDS); the others every look.
       if (everyNth > 1 && waitingOnOwner(target.turnState, false) && this.looks % everyNth !== 0) continue;
       if (!this.firstLookAt.has(target.id)) this.firstLookAt.set(target.id, nowMs);
-      const sample = await this.ports.sample(target).catch((): LivenessSample => ({}));
+      const watch = interrupted?.get(target.id);
+      // A ferret that waits on its owner is quiet by nature and judged on nothing it reads: only the others are looked at whole when quiet.
+      const whole =
+        watch !== undefined ||
+        (!waitingOnOwner(target.turnState, false) &&
+          (this.lastQuiet.get(target.id) ?? 0) >= WHOLE_LOOK_AFTER_QUIET_SECONDS);
+      const sample = await this.ports.sample(target, { whole }).catch((): LivenessSample => ({}));
       const launchMs = this.launchedAt.get(target.id);
       this.launchedAt.delete(target.id);
-      const watch = interrupted?.get(target.id);
       let previous = this.tracks.get(target.id);
       if (watch?.at !== undefined) this.watchedEpisodes.set(target.id, watch.at);
       else if (this.watchedEpisodes.delete(target.id)) {
@@ -509,6 +526,7 @@ export class WardenLivenessMonitor {
         suspended,
       });
       this.tracks.set(target.id, step.track);
+      this.lastQuiet.set(target.id, step.assessment.quietSeconds);
       // Watched only when the look SAW something: a ferret whose screen and transcript both could not be
       // read is exactly the one nothing is watching.
       if (sample.paneHash !== undefined || sample.transcriptHash !== undefined) this.missedLooks.delete(target.id);

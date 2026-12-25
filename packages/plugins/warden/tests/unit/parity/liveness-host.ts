@@ -24,6 +24,8 @@ export interface LivenessHostOptions {
   readonly sample?: (look: number) => LivenessSample;
   /** The transcript cannot be read (Conversation refuses), so the only evidence is the pane's. */
   readonly transcript?: 'unreadable';
+  /** Conversation's one-stat stamp of the transcript, read at every whole look (absent: the port offers none). The tail is read again only when it moves. */
+  readonly stamp?: () => string | undefined;
   /** Terminals off: no look at any pane. */
   readonly terminalsOff?: boolean;
   /** Browsers off, or the fake that closes leftovers (default: one that closes one). */
@@ -71,6 +73,18 @@ export function livenessHost(options: LivenessHostOptions = {}) {
           },
         }
       : base;
+  let tailReads = 0;
+  const reading =
+    options.stamp === undefined
+      ? conversation
+      : {
+          ...conversation,
+          transcriptStamp: async () => options.stamp?.(),
+          transcriptEvents: async (...args: Parameters<typeof base.transcriptEvents>) => {
+            tailReads += 1;
+            return await base.transcriptEvents(...args);
+          },
+        };
   let looks = 0;
   /** What each look asked of Terminals: the whole look (the process tree too) or the screen alone. */
   const kinds: Array<'full' | 'screen'> = [];
@@ -89,7 +103,7 @@ export function livenessHost(options: LivenessHostOptions = {}) {
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     ferrets,
-    conversation,
+    conversation: reading,
     asks: fakeAsks(),
     usage: () => undefined,
     board: () => undefined,
@@ -108,6 +122,8 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     /** The daemon log lines the Warden's journal wrote (`kernel.log.info`). */
     logged: fake.logged,
     looks: () => looks,
+    /** How many times the transcript's tail was read as events (once for every look that read it; needs the `stamp` option). */
+    tailReads: () => tailReads,
     /** The kind of every look so far, in order. */
     lookKinds: (): readonly ('full' | 'screen')[] => kinds,
     /** Arms the subsystem: the sweep timer and the liveness tick. */
