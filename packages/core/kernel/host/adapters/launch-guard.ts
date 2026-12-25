@@ -49,6 +49,8 @@ export interface LaunchGuardOptions {
   readonly binary?: string;
   /** The running program's `argv0` and `execPath`. Default: the process's. */
   readonly program?: { readonly argv0: string; readonly execPath: string };
+  /** The running program's main module (`Bun.main`): `/$bunfs/…` for a compiled daemon. Default: the process's. */
+  readonly main?: string;
 }
 
 /**
@@ -59,7 +61,10 @@ export interface LaunchGuardOptions {
 function findClient(
   binary: string | undefined,
   program: { readonly argv0: string; readonly execPath: string },
+  main: string,
 ): string | undefined {
+  // A daemon run from source has the runtime's own folder as its folder (`~/.bun/bin`): an installed client beside it would be taken as ours.
+  if (!main.startsWith('/$bunfs/')) return undefined;
   if (binary === undefined || binary === '' || binary.includes('/')) return undefined;
   const beside = join(launchedFolder(program), binary);
   return isAbsolute(beside) ? beside : undefined;
@@ -85,7 +90,7 @@ export function launchGuardFor(options: LaunchGuardOptions): () => HostLaunchGua
   const program = options.program ?? { argv0: process.argv0, execPath: process.execPath };
   return () => {
     const searchPath = environment['PATH'];
-    const clientProgram = findClient(options.binary, program);
+    const clientProgram = findClient(options.binary, program, options.main ?? Bun.main);
     return Object.freeze({
       active,
       ...(searchPath === undefined ? {} : { searchPath }),

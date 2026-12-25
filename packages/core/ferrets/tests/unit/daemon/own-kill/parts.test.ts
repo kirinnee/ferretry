@@ -158,6 +158,8 @@ describe('the pkill, killall and fy launch part', () => {
     await source.parts({} as never);
     client = '/nix/profile/bin/fy';
     await source.parts({} as never);
+    // A third launch with nothing changed writes nothing and asks whether all three files are still there.
+    await source.parts({} as never);
     expect(p.published.filter(f => f.name === 'fy').map(f => f.text)).toEqual([
       fyText(CLIENT),
       fyText('/nix/profile/bin/fy'),

@@ -174,7 +174,16 @@ describe('the client program a daemon belongs to', () => {
     environment: { PATH: '/usr/local/bin:/usr/bin' },
     canonical: noLinks,
     temporaryRoots: roots,
+    main: '/$bunfs/root/fyd',
   };
+
+  test('a daemon run from SOURCE has the runtime’s folder as its own: a client installed beside bun is never taken as ours', () => {
+    const program = { argv0: '/home/u/.bun/bin/bun', execPath: '/home/u/.bun/bin/bun' };
+    expect(
+      launchGuardFor({ ...base, binary: 'fy', program, main: '/home/u/src/ferretry/main.ts' })().clientProgram,
+    ).toBeUndefined();
+    expect(launchGuardFor({ ...base, binary: 'fy', program })().clientProgram).toBe('/home/u/.bun/bin/fy');
+  });
 
   test('beside the running daemon: the install’s link (argv0) stands in the answer, not the store path behind it', () => {
     const guard = launchGuardFor({
