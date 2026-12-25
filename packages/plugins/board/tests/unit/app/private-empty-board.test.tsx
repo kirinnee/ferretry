@@ -43,7 +43,7 @@ it('offers private tasks only in an empty filtered view, including Archive, and 
       expect(searches.at(-1)).toContain('agents=1');
       await view.render(page(must(searches.at(-1), 'the changed filter')));
       const normal =
-        kind === 'archive' ? 'Nothing closed yet.' : phone ? 'No task in this project right now.' : 'No tasks match.';
+        kind === 'archive' ? 'Nothing closed yet.' : 'No tasks match.';
       await settleUntil(() => root.textContent?.includes(normal) === true, 'normal empty state', interact);
       expect(root.querySelector('[data-private-empty]')).toBeNull();
       const lane = kind === 'archive' ? 'done' : 'new';
@@ -145,11 +145,11 @@ it('makes no offer where it cannot know: one phone lane, or a machine that faile
   };
   const base = `project=${PROJECT}&agents=0`;
 
-  // A phone narrowed to the empty Spec lane: the project holds a public task in New, so the base words stand.
+  // A phone narrowed to the empty Spec lane: the project holds a public task in New, so only the lane is said to be empty.
   let root = await mount1(`${base}&view=kanban&at=spec`, true, [boardTask('F1', { visibility: 'public' })]);
   await settleUntil(
-    () => root.textContent?.includes('No task in this project right now.') === true,
-    'base words',
+    () => root.textContent?.includes('Nothing in Spec') === true,
+    'the lane’s own words',
     interact,
   );
   expect(root.querySelector('[data-private-empty]')).toBeNull();
