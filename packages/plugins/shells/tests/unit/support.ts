@@ -147,6 +147,8 @@ export function shellsHarness(
     zone?: string;
     /** The `shell` each runtime's own file names, by runtime name (Runtimes' field). Left out: no runtime file names one. */
     runtimeShells?: Readonly<Record<string, string>>;
+    /** Runtimes' answer fails (it is off or broken) instead of naming a shell. */
+    runtimeShellFails?: true;
   } = {},
 ) {
   const warned: Array<{ message: string; fields: unknown }> = [];
@@ -170,7 +172,14 @@ export function shellsHarness(
     log,
     ...(options.client === undefined ? {} : { client: options.client }),
     ...(options.zone === undefined ? {} : { zone: options.zone }),
-    ...(options.runtimeShells === undefined ? {} : { runtimeShell: runtime => options.runtimeShells?.[runtime] }),
+    ...(options.runtimeShells === undefined && options.runtimeShellFails === undefined
+      ? {}
+      : {
+          runtimeShell: async (runtime: string) => {
+            if (options.runtimeShellFails) throw new Error('runtimes is not answering');
+            return options.runtimeShells?.[runtime];
+          },
+        }),
   });
   return { service, tree, state, nix, published, warned };
 }
