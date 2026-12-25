@@ -116,6 +116,9 @@ function rig(
     rejected?: boolean;
     /** The questions that stand open from before (a restart): copied into the new rig. */
     standing?: Rig['proposed'];
+    /** Asks cannot be read (every read of the approvals throws), or the closing of a question fails. */
+    approvalsThrow?: boolean;
+    withdrawThrow?: boolean;
   } = {},
 ): Rig {
   const state: Rig = {
@@ -132,6 +135,7 @@ function rig(
   state.proposed.push(...(options.standing ?? []));
   const service = new WardenAutoMoveService({
     approvals: async (id, from, _since, askId) => {
+      if (options.approvalsThrow === true) throw new Error('asks unreadable');
       const proposed = state.proposed.find(entry => entry.sessionId === id && entry.proposal.from === from);
       const row =
         proposed === undefined
@@ -184,6 +188,7 @@ function rig(
       state.resumed.push(sessionId);
     },
     withdraw: async (sessionId, from) => {
+      if (options.withdrawThrow === true) throw new Error('asks closed nothing');
       state.withdrawn.push(`${sessionId}|${from}`);
     },
     launchOf: async () => ({ model: 'exact-model' }),
@@ -1754,5 +1759,59 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     should(alive.withdrawn).have.length(1);
     should(again.proposed).have.length(1);
     should(again.proposed[0]?.proposal.episode).not.equal(first.proposed[0]?.proposal.episode);
+  });
+
+  it('should keep the question open when Asks cannot be read or the closing fails, and ask nothing new', async () => {
+    // Arrange
+    const first = rig(world(), onDead(names));
+    await first.service.run({ fleet, config: unmarked(), nowMs: NOW });
+
+    // Act: Asks unreadable at a look; the login alive but the closing fails at another
+    const unread = rig(world(), onDead(names), {
+      ledger: first.ledger,
+      standing: first.proposed,
+      approvalsThrow: true,
+    });
+    await unread.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+    const stuck = rig(world({ dead: { ended: undefined } }), onDead(names), {
+      ledger: first.ledger,
+      standing: first.proposed,
+      withdrawThrow: true,
+    });
+    await stuck.service.run({ fleet, config: unmarked(), nowMs: NOW + 120_000 });
+
+    // Assert
+    should(unread.proposed).have.length(1);
+    should((unread.ledger as AutoMoveMemory).loginNo).be.undefined();
+    should(stuck.withdrawn).deepEqual([]);
+    should((stuck.ledger as AutoMoveMemory).sessions.f0?.proposed).not.be.undefined();
+  });
+
+  it('should take the No for the end named by its raise key only, and never an older end for this one', async () => {
+    // Arrange: a No whose key names the sign-in the login has now, and one that names an older sign-in
+    const rejected = (episode: string) => ({
+      sessions: {
+        f0: {
+          proposed: {
+            at: new Date(NOW).toISOString(),
+            from: 'claude-4-wrapper',
+            trigger: 'login_ended',
+            raiseKey: `warden-move.f0.claude-4-wrapper.claude-2-wrapper.login_ended.${episode}`,
+            rejected: true,
+            rejectedAt: new Date(NOW + 1_000).toISOString(),
+          },
+        },
+      },
+    });
+
+    // Act
+    const current = rig(world(), onDead(names), { ledger: rejected('e3') });
+    await current.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+    const older = rig(world(), onDead(names), { ledger: rejected('e2') });
+    await older.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(Object.keys((current.ledger as AutoMoveMemory).loginNo ?? {})).deepEqual(['claude-4-wrapper|e3']);
+    should((older.ledger as AutoMoveMemory).loginNo).be.undefined();
   });
 });
