@@ -953,6 +953,7 @@ autoMigrate:
   a hard list:** a ferret goes to a login on it or nowhere, however much room another login has — a login
   you did not list is never a candidate. When nothing qualifies
   the owner is told once, in one line naming every login tried and why it was refused.
+- **One question for a login that ended.** When the source or a target is not marked "Allow automatic moves", the first ferret of an ended login asks you ONE question ("Move X to Y?"); the other ferrets of the same end wait behind it, and each one's lead is told once. A **Yes** moves every one of them onto the login you said Yes to, each once, without asking again; a **No** leaves them all where they are until the login is signed in and ends anew. The question closes by itself when the login is signed in again before you answered, and a Yes in that very minute moves nothing and says the login works again. A restart in between keeps all of it (the memory is in the ledger).
 - **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and
   investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
   `mayActAlone.resume` is on, and never under something of yours). The same one notice says when, in Pacific time.
