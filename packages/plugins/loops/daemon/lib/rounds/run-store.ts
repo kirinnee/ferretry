@@ -3,7 +3,7 @@
  * run; a finished one is read, never edited back to `active` (a lead who wants more rounds starts the task again, which replaces
  * the finished row). A run ENDS only through the ledger's decision (`Ledger.decide`), together with the round's close and what it tells. The words of a round itself are the round store's (`round-store.ts`).
  */
-import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
 import {
   type RoundRunConfig,
   RoundRunConfigSchema,
@@ -29,6 +29,8 @@ const COLUMNS = `task, project, lead, state, reason, config, started_at AS start
 const MAX_ACTIVE = 200;
 /** The most tripped runs one pass of the owner's items looks at (a hold is looked at while its run is among the newest ones). */
 const MAX_TRIPPED = 200;
+/** The most ended runs one look at "where are the loops" names. */
+const MAX_ENDED = 200;
 
 const rowOf = (stored: Stored): RoundRunRow => ({
   ...stored,
@@ -46,11 +48,45 @@ export class RunStore {
     return rows[0] === undefined ? undefined : rowOf(rows[0]);
   }
 
+  /**
+   * The line of a run that does not move ("Stuck since ..." / "Waiting since ..."), set or cleared with `null`. Only a reason that is empty or
+   * already such a line is ever replaced: the reason another wait wrote is not touched, and a run that ended keeps what ended it. `true` when
+   * the run's reason is now what was asked.
+   */
+  async setReason(
+    run: { readonly task: string; readonly generation: number },
+    reason: string | null,
+    requestId: string,
+  ): Promise<boolean> {
+    await this.store.write(
+      { caller: SELF_CALLER, requestId, payload: { task: run.task, reason } },
+      [
+        {
+          sql: `UPDATE round_runs SET reason = ? WHERE task = ? AND generation = ? AND state = 'active' AND (reason IS NULL OR reason LIKE 'Stuck since%' OR reason LIKE 'Waiting since%')`,
+          params: [reason, run.task, run.generation],
+        },
+      ],
+      { entity: 'round', id: run.task },
+    );
+    return ((await this.get(run.task))?.reason ?? null) === reason;
+  }
+
   async active(): Promise<readonly RoundRunRow[]> {
     const rows = unwrap(
       await this.db.page<Stored>(
         `SELECT ${COLUMNS} FROM round_runs WHERE state = 'active' ORDER BY started_at LIMIT ?`,
         [MAX_ACTIVE],
+      ),
+    );
+    return rows.map(rowOf);
+  }
+
+  /** The runs that ended at `since` or later, whatever ended them, the newest end first (bounded): what the Board's cards still say of them. */
+  async endedSince(since: number): Promise<readonly RoundRunRow[]> {
+    const rows = unwrap(
+      await this.db.page<Stored>(
+        `SELECT ${COLUMNS} FROM round_runs WHERE state != 'active' AND ended_at >= ? ORDER BY ended_at DESC LIMIT ?`,
+        [since, MAX_ENDED],
       ),
     );
     return rows.map(rowOf);
