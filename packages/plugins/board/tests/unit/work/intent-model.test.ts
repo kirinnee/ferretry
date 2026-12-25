@@ -482,16 +482,23 @@ describe('a crash at EVERY call of a tick, before it and after it, converges to 
   // (load about 90; each of the 8 took 0.5 s quiet). At 32 tests each holds every 16th point, a quarter of the work of one of the 8.
   // Share s takes the points s, s + SHARES, s + 2 x SHARES ... so the tests together hold EVERY point from 1 to the last call, in both modes.
   const SHARES = 16;
+  // A limit of its own, because the default one measures the server here: at a load above 300 one share took 6,786 ms while its siblings took 0.1 to 2 s,
+  // with no expectation failed. It is pure computing, so it cannot hang on anything outside; the slow-file gate (30 s a file) still counts its real time.
+  const SHARE_LIMIT_MS = 60_000;
   for (const mode of ['before', 'after'] as const)
     for (let share = 1; share <= SHARES; share += 1)
-      test(`every crash point leaves the invariant true and the same tasks held as the run that never crashed (${mode}, share ${String(share)} of ${String(SHARES)})`, async () => {
-        const clean = await run(undefined, 'none');
-        expect(clean.calls).toBeGreaterThan(20);
-        for (let point = share; point <= clean.calls; point += SHARES) {
-          const crashed = await run(point, mode);
-          expect(shape(crashed.world)).toBe(shape(clean.world));
-        }
-      });
+      test(
+        `every crash point leaves the invariant true and the same tasks held as the run that never crashed (${mode}, share ${String(share)} of ${String(SHARES)})`,
+        async () => {
+          const clean = await run(undefined, 'none');
+          expect(clean.calls).toBeGreaterThan(20);
+          for (let point = share; point <= clean.calls; point += SHARES) {
+            const crashed = await run(point, mode);
+            expect(shape(crashed.world)).toBe(shape(clean.world));
+          }
+        },
+        SHARE_LIMIT_MS,
+      );
 });
 
 describe('4059 r1 GPT 4: the quiescence cap oracle counts a start that holds its place by its key before any ferret exists', () => {
