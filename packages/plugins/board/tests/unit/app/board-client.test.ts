@@ -105,7 +105,7 @@ describe('the board read', () => {
     const again = await port.find(laptop, query, lane);
     expect(asked).toEqual([undefined, '"a"']);
     expect(again.tasks.map(entry => entry.id)).toEqual(first.tasks.map(entry => entry.id));
-    expect((await port.peekFind(laptop, query, lane))?.tasks.map(entry => entry.id)).toEqual(['F1']);
+    expect((await port.peekFind(laptop, query, lane))?.body.tasks.map(entry => entry.id)).toEqual(['F1']);
     // Another page of the same lane is another read: it holds nothing yet.
     expect(await port.peekFind(laptop, query, lane, 'c2')).toBeUndefined();
   });
@@ -119,7 +119,7 @@ describe('the board read', () => {
     const port = clientBoardPort(client as never);
     expect(await port.peekCounts(laptop, query)).toBeUndefined();
     await port.counts(laptop, query);
-    expect((await port.peekCounts(laptop, query))?.lanes[PROJECT]).toEqual({ implement: 3 });
+    expect((await port.peekCounts(laptop, query))?.body.lanes[PROJECT]).toEqual({ implement: 3 });
   });
 
   it('reads a person’s press live: the held read has no way to ask for the passkey', async () => {
