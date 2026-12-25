@@ -74,4 +74,18 @@ describe('a helper that may still run', () => {
     expect(runningHelpers([...launched, finished('a1'), finished('b2'), finished('c3')])).toEqual([]);
     expect(runningHelpers([])).toEqual([]);
   });
+
+  it('should count a finished helper spoken to again as running until its second notice, in the order of the records', () => {
+    const first = [launch('a1', { isAsync: true }), finished('a1')];
+
+    expect(runningHelpers(first)).toEqual([]);
+    expect(runningHelpers([...first, { type: 'user', toolUseResult: { resumedAgentId: 'a1' } }])).toEqual(['a1']);
+    expect(runningHelpers([...first, { type: 'user', toolUseResult: { revivedAgentId: 'a1' } }])).toEqual(['a1']);
+    expect(
+      runningHelpers([...first, { type: 'user', toolUseResult: { resumedAgentId: 'a1' } }, finished('a1')]),
+    ).toEqual([]);
+    // A notice BEFORE the launch does not end it; a resumed id with a bad type is no start.
+    expect(runningHelpers([finished('a1'), launch('a1', { isAsync: true })])).toEqual(['a1']);
+    expect(runningHelpers([{ type: 'user', toolUseResult: { resumedAgentId: 5 } }])).toEqual([]);
+  });
 });

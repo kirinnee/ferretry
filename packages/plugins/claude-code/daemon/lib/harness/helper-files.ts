@@ -22,33 +22,40 @@ const TASK_ID = /<task-id>([A-Za-z0-9_-]+)<\/task-id>/gu;
 const asObject = (value: unknown): Json | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : undefined;
 
-/** The helpers a transcript's lines started in the BACKGROUND (a launch answered `async_launched`): they run beyond the turn that started them. */
-function backgroundLaunched(records: readonly (Json | undefined)[]): ReadonlySet<string> {
-  const launched = new Set<string>();
-  for (const record of records) {
-    const result = asObject(record?.toolUseResult);
-    if (
-      result !== undefined &&
-      typeof result.agentId === 'string' &&
-      (result.isAsync === true || result.status === 'async_launched')
-    )
-      launched.add(result.agentId);
+/**
+ * The helpers a record STARTS to run: a launch answered `async_launched` (it runs beyond the turn that started it), and a finished
+ * helper spoken to AGAIN (the result of the message that wakes it holds `resumedAgentId`, or `revivedAgentId`: measured, the same id runs a
+ * second time and writes its finished notice again at its end).
+ */
+function started(record: Json | undefined): readonly string[] {
+  const result = asObject(record?.toolUseResult);
+  if (result === undefined) return [];
+  const ids: string[] = [];
+  if (typeof result.agentId === 'string' && (result.isAsync === true || result.status === 'async_launched'))
+    ids.push(result.agentId);
+  for (const key of ['resumedAgentId', 'revivedAgentId'] as const) {
+    const id = result[key];
+    if (typeof id === 'string') ids.push(id);
   }
-  return launched;
+  return ids;
 }
 
-/** The helpers a transcript holds a finished notice for: the harness writes `<task-notification><task-id>ID</task-id>…` when one ends (or is stopped). */
-function notified(records: readonly (Json | undefined)[]): ReadonlySet<string> {
-  const ended = new Set<string>();
-  for (const record of records) {
-    if (record === undefined) continue;
-    for (const match of JSON.stringify(record).matchAll(TASK_ID)) if (match[1] !== undefined) ended.add(match[1]);
-  }
-  return ended;
+/** The helpers a record holds a finished notice for: the harness writes `<task-notification><task-id>ID</task-id>…` when one ends (or is stopped). */
+function ended(record: Json | undefined): readonly string[] {
+  if (record === undefined) return [];
+  return [...JSON.stringify(record).matchAll(TASK_ID)].flatMap(match => (match[1] === undefined ? [] : [match[1]]));
 }
 
-/** The background helpers started in these records and not ended in any of them: a helper that still runs (or was cut off). Sorted. */
+/**
+ * The helpers that run now, or were cut off without a notice. The records are read IN ORDER and each id keeps its LAST word: a start
+ * (launch or spoken to again) makes it run, a finished notice ends it, so a helper finished once and spoken to again runs until its
+ * second notice. A notice is read after the starts of the same record. Sorted.
+ */
 export function runningHelpers(records: readonly (Json | undefined)[]): readonly string[] {
-  const ended = notified(records);
-  return [...backgroundLaunched(records)].filter(id => !ended.has(id)).sort();
+  const running = new Set<string>();
+  for (const record of records) {
+    for (const id of started(record)) running.add(id);
+    for (const id of ended(record)) running.delete(id);
+  }
+  return [...running].sort();
 }

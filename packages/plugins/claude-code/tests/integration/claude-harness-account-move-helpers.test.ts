@@ -347,6 +347,16 @@ describe('what is refused, before anything is written and before a pane is stopp
     expect(await build().resumeRefusal?.(spec({ account: B }), SOURCE)).toMatch(/2 helpers that may still be running/u);
   });
 
+  test('a FINISHED helper spoken to again (the same id runs a second time) is refused until its second notice, then it moves', async () => {
+    const again = { ...turn(5, 'user'), uuid: 'r-a1', toolUseResult: { resumedAgentId: 'a1' } };
+    await seed([...owned, launchOf('a1'), finishedOf('a1'), again]);
+    await seedHelper('a1');
+    await refusedWith(/1 helper that may still be running/u, await tree());
+
+    await seed([...owned, launchOf('a1'), finishedOf('a1'), again, { ...finishedOf('a1'), uuid: 'f2-a1' }]);
+    expect(await build().resumeRefusal?.(spec({ account: B }), SOURCE)).toBeUndefined();
+  });
+
   test('a helper launched by a helper that never reported finished is found in the helper file too', async () => {
     await seed([...owned, launchOf('a1'), finishedOf('a1')]);
     await seedHelper('a1');
