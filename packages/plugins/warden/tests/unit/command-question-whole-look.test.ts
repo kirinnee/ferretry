@@ -43,14 +43,14 @@ const RULE = '─'.repeat(100);
 const FENCE = '╌'.repeat(100);
 
 /** The pane 2.1.353 draws for one Bash question, with an optional reason line (the real "Dangerous rm" one sits there). */
-const pane = (command: string, reason?: string): string =>
+const pane = (command: string, reason?: string, description = 'Say ok'): string =>
   [
     '● Bash(made-up)',
     '  ⎿  Waiting…',
     '',
     RULE,
     ' Bash command',
-    ' Say ok',
+    ...(description === '' ? [] : [` ${description}`]),
     FENCE,
     ` ${command}`,
     FENCE,
@@ -239,5 +239,96 @@ describe('a Claude command question of a ferret that works alone, through the wh
     const run = look(frame353(), readOf(SHORT), { goneAfterReads: 1 });
     await run.once();
     should(run.pressed).eql([]);
+  });
+});
+
+describe('the three answers, for a ferret that works alone, through the whole look', () => {
+  const NOTE = 'Left for you: not on the short list.';
+
+  it('YES: a command on the short list, once', async () => {
+    const run = look(pane('git status', undefined, ''), readOf('git status'));
+    await run.once();
+    await run.once();
+    should(run.pressed).eql(['Enter']);
+  });
+
+  describe('NO (Esc and the hint): only a command that is dangerous by its PROGRAM', () => {
+    for (const command of [
+      'rm -rf build',
+      'rmdir old',
+      'shred notes.txt',
+      'unlink a',
+      'trash a',
+      'sudo ls',
+      'doas ls',
+      'su root',
+      'pkexec ls',
+      'git clean -fd',
+      'find . -name x -delete',
+      'git push --force origin main',
+      'git push -f origin main',
+      'git push --force-with-lease origin main',
+      'git push origin +main',
+      'git push --delete origin old',
+      'git push --mirror',
+      'ls && rm -rf build',
+      'ls | rm x',
+      'cat .env',
+      'cat .env.local',
+      'cat ~/.ssh/id_rsa',
+      'cat server.pem',
+      'cat private.key',
+      'cat credentials.json',
+      'cat auth.json',
+    ])
+      it(`${command}: Esc once, one hint, never a Yes`, async () => {
+        const run = look(pane(command), readOf(command));
+        await run.once();
+        await run.once();
+        should(run.pressed).eql(['Escape']);
+        should(run.nudges).have.length(1);
+      });
+  });
+
+  describe('EVERYTHING ELSE stands: no key, nothing typed, ONE row, handed back to the notice', () => {
+    for (const command of [
+      'git log --grep rm',
+      'bun run clean',
+      'rg shred docs',
+      'bun test token.test.ts',
+      'cat clean.md',
+      'echo hi >> notes.txt',
+      'curl -s https://example.com',
+      'bun install',
+      'python3 build.py',
+      'bash -c "echo hi"',
+      'make build',
+      'git push origin main',
+    ])
+      it(`${command}: never an Esc, never a Yes`, async () => {
+        const run = look(pane(command), readOf(command));
+        const first = await run.once();
+        const second = await run.once();
+        const third = await run.once();
+        should(run.pressed).eql([]);
+        should(run.nudges).eql([]);
+        should(run.acts).eql([{ action: 'refuse_command', outcome: 'held', detail: NOTE }]);
+        should(first.left).have.length(1);
+        should(second.left).have.length(1);
+        should(third.left).have.length(1);
+      });
+
+    it('a safe command with a description under it is not the short list: it stands (and is no Esc)', async () => {
+      const run = look(pane('git status'), readOf('git status', 'Say ok'));
+      await run.once();
+      should(run.pressed).eql([]);
+      should(run.nudges).eql([]);
+    });
+  });
+
+  it('a question that is both (rm inside a pipeline of other things): NO wins over standing', async () => {
+    const run = look(pane('make build && rm -rf out'), readOf('make build && rm -rf out'));
+    await run.once();
+    should(run.pressed).eql(['Escape']);
   });
 });
