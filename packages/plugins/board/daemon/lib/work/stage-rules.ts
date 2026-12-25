@@ -277,6 +277,7 @@ export const stagedWork = (
   }
   const context = phaseContextOf(work.triage, {
     ...specFactsOf(work),
+    unplanned: work.spec?.approved === undefined,
     resumeTo: work.resumeTo ?? null,
     assumptions: discovery.assumptions,
     discoveryOutcome: discovery.outcome,

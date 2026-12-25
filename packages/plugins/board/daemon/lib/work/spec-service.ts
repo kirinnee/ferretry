@@ -816,6 +816,10 @@ export class SpecService {
    * has no word yet. A task with no topic has none to ask; a question that cannot be raised is a note, never a failed move.
    */
   async topicWord(task: Task, caller: BoardCaller): Promise<void> {
+    const spec = task.work?.spec;
+    // The owner let it begin while a written plan still waited for his yes: that question is over.
+    if (task.work?.stage === 'work' && spec !== undefined && spec.approved === undefined)
+      await this.asks.withdraw(specEntry(task.id, spec.version), 'withdrawn').catch(() => undefined);
     try {
       const topic = (await this.topTask(task)).work?.topic;
       if (topic === undefined) return;

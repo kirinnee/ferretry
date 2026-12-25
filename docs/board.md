@@ -1080,7 +1080,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 
 - **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
   it. A helper never triages (that is its lead's call); it moves only a task it holds.
-- **The one way back to a plan.** A `make` task at work with the `quick` mark (it was tiny, or nobody triaged it) may go back to `spec`,
+- **The one way back to a plan.** A `make` task at work with the `quick` mark (it was tiny, or nobody triaged it), or begun on the owner’s "no plan", may go back to `spec`,
   with a reason: `fy task stage <id> spec --reason "…"`. The mark goes, so from there it takes its spec, the yes and its rounds like every
   other task. A task with an approved spec does not go back: that plan is superseded, with the owner's words.
 - **Triage** (`TriageRecordSchema`) gives a task with no block its first one: `kind`, stage `triage`, the record, and discovery's
@@ -1912,7 +1912,7 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
   waits for its yes is no case: the owner has it. A quick task needs no rounds and is none either.
 - **What it reads: one message with numbered steps and the commands filled in.** `before`: keep what you wrote, do not build on, write
   the plan (`fy task stage … spec`, `fy task spec --template make`, `fy task spec … --file`), wait for the yes. `work`: the
-  `fy round start` line with the folder, its own runtime as builder and another one as reviewer. Where no review can run
+  `fy round start` line with the folder, its own runtime as builder and the first other one that can launch now as reviewer (or one from `fy recommend`: quota is not known here). Where no review can run
   (`WhyNoRounds`, rounds switched off) the words say so instead; at work that is said once, and the item is the one of
   `no-review-service.ts`.
 - **At most two messages for one task and one case, then ONE item for the owner**: "nova built something that nobody reviewed.", with
@@ -1924,7 +1924,18 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
   the plan's own file, never an edit that failed). For a shell command that writes (`cat > file`, `sed -i`), git is asked once what
   changed since the turn began, and a file counts when the command names it. GAP: a script that writes files it does not name on its
   command line is not seen.
-- **Never** for a helper or a round role, a turn that another message of Ferretry's opened, a board that is off, a ferret with a skip.
+- **The owner says: no plan** (`owner-go.ts`). His own "just do it, no plan" in the chat is his yes to begin. The ferret records it with
+  his exact words in the reason of the move: `fy task stage <id> work --reason 'the owner said: "just do it, no plan"'`. The Board takes
+  it only when the quote says so (no plan, without a plan, just do it) and stands in a message the OWNER wrote to this ferret since the task was made, or
+  in the one it was made from. A ferret's message, a notice of Ferretry's, an answer Asks delivered (its title and questions are the ferret's words),
+  a question of his ("why is there no plan?") and words after a "do not" never count; not found is refused.
+  It replaces the plan, not the look of somebody else: no round can run without a plan (`no-plan`), so built raises the item of
+  `no-review-service.ts`, with **Accept without a review** and **Have it reviewed** (his ferret writes the plan after all: the task may go
+  back to `spec`). GAP: what he typed straight into the ferret's own terminal is in no ledger, so it is not found.
+- **Whoever opened the turn.** A turn that changed files counts after a message of Ferretry's too: the Board's own line about a new task
+  (`it is triaged before a helper starts on it`) opens most of them. A turn OUR message opened counts without an edit, also when the harness
+  wrapped it as a paste or was only handed a file to read. There is no loop: two messages at most, then one item.
+- **Never** for a helper or a round role, a board that is off, a ferret with a skip.
   Whether a round was started comes from the round runner (`RoundRolesSource.started`); when nobody can say, nothing is said.
 
 ## The turn-end check
