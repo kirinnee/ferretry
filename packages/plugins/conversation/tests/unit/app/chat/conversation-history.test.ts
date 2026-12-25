@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { JsonValueSchema } from '@ferretry/std';
 import type { ObjectView } from '@ferretry/app';
-import { ConversationHistory, GONE_ROWS_MS } from '../../../../app/chat/conversation-history.ts';
+import {
+  AHEAD_ROWS,
+  type ConversationPage,
+  ConversationHistory,
+  GONE_ROWS_MS,
+} from '../../../../app/chat/conversation-history.ts';
 import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
 
 const row = (id: string): ChatLogRow => ({
@@ -516,5 +521,128 @@ describe('log history joined with the shared sync store', () => {
     expect(history.get()).toMatchObject({ history: 'error', error: 'invented host unavailable' });
     await history.loadOlder();
     expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('a chat opened again on a slow link: what came after the kept rows is asked for over the connection that stands first', () => {
+  const kept = (ids: string[], generation = 0): ObjectView => ({
+    ...view(ids, ids.length, generation),
+    status: 'stale',
+  });
+  /** A history whose page reads are answered by hand. */
+  const asked = () => {
+    const queries: unknown[] = [];
+    const answers: { give(value: ConversationPage): Promise<void>; refuse(): Promise<void> }[] = [];
+    const history = new ConversationHistory({
+      page: async query => {
+        queries.push(query);
+        return await new Promise((resolve, reject) => {
+          answers.push({
+            give: async value => {
+              resolve(value);
+              await Bun.sleep(0);
+            },
+            refuse: async () => {
+              reject(new Error('invented refusal'));
+              await Bun.sleep(0);
+            },
+          });
+        });
+      },
+    });
+    return { history, queries, answers };
+  };
+  const ids = (history: ConversationHistory): string[] => history.get().rows.map(row => row.id);
+
+  test('the new rows are drawn behind the kept ones, the "as of" mark stays, and it is asked once', async () => {
+    const { history, queries, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS }]);
+    expect(AHEAD_ROWS).toBe(20);
+    await answers[0]?.give(page(['c', 'd']));
+    expect(ids(history)).toEqual(['a', 'b', 'c', 'd']);
+    expect(history.get()).toMatchObject({ status: 'stale', heldAt: 100, error: null });
+    expect(history.get().holes.size).toBe(0);
+    // The link comes and goes: Device Sync brings what is new from here on.
+    history.accept(view(['a', 'b', 'c', 'd', 'e']));
+    history.accept({ ...kept(['a', 'b', 'c', 'd', 'e']), value: JsonValueSchema.parse(['a', 'e', 'f'].map(row)) });
+    expect(queries).toHaveLength(1);
+  });
+
+  test('live rows over the same ones are drawn once, and the live content of a row is the one shown', async () => {
+    const { history, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    await answers[0]?.give(page(['c']));
+    const live = ['a', 'b', 'c', 'd'].map(id => ({ ...row(id), ...(id === 'c' ? { text: 'Invented c, whole' } : {}) }));
+    history.accept({ ...view(['a']), value: JsonValueSchema.parse(live) });
+    expect(ids(history)).toEqual(['a', 'b', 'c', 'd']);
+    expect(history.get().rows[2]?.text).toBe('Invented c, whole');
+    expect(history.get()).toMatchObject({ status: 'live', heldAt: undefined });
+  });
+
+  test('an answer that comes after the live rows changes nothing', async () => {
+    const { history, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    history.accept(view(['a', 'b', 'c', 'd']));
+    const before = history.get();
+    await answers[0]?.give(page(['c']));
+    expect(history.get()).toBe(before);
+  });
+
+  test('a version with no row between the kept rows and the new ones is no hole', async () => {
+    const { history, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    await answers[0]?.give(page(['d']));
+    expect(ids(history)).toEqual(['a', 'b', 'd']);
+    expect(history.get().holes.size).toBe(0);
+  });
+
+  test('more than one page, another epoch, rows out of order, an empty page and a refusal leave the chat as it was', async () => {
+    const answered: ConversationPage[] = [
+      page(['c', 'd'], '1.100'),
+      { ...page(['c']), head: { epoch: 2, seq: 9 } },
+      { ...page(['c']), head: null },
+      page(['d', 'c']),
+      page(['b', 'c']),
+      page([]),
+    ];
+    for (const answer of [...answered, undefined]) {
+      const { history, queries, answers } = asked();
+      history.accept(kept(['a', 'b']));
+      const before = history.get();
+      await (answer === undefined ? answers[0]?.refuse() : answers[0]?.give(answer));
+      expect(history.get()).toBe(before);
+      expect(queries).toHaveLength(1);
+    }
+  });
+
+  test('a wipe, a log written anew and leaving the chat fence an answer still on its way', async () => {
+    const wiped = asked();
+    wiped.history.accept(kept(['a']));
+    wiped.history.accept({ ...view([], 0, 1), status: 'loading', value: undefined, version: undefined });
+    await wiped.answers[0]?.give(page(['b']));
+    expect(ids(wiped.history)).toEqual([]);
+    const anew = asked();
+    anew.history.accept(kept(['a']));
+    anew.history.accept({ ...kept(['x']), version: { epoch: 2, seq: 1 } });
+    await anew.answers[0]?.give(page(['b']));
+    expect(ids(anew.history)).toEqual(['x']);
+    const left = asked();
+    left.history.accept(kept(['a']));
+    left.history.stop();
+    left.history.start();
+    await left.answers[0]?.give(page(['b']));
+    expect(ids(left.history)).toEqual(['a']);
+  });
+
+  test('nothing is asked for a chat with no kept rows, nor for one that opens on live rows and loses its link later', () => {
+    const empty = asked();
+    empty.history.accept({ ...view([], 0), status: 'loading', value: undefined, version: undefined });
+    empty.history.accept(kept([]));
+    expect(empty.queries).toEqual([]);
+    const live = asked();
+    live.history.accept(view(['a']));
+    live.history.accept(kept(['a', 'b']));
+    expect(live.queries).toEqual([]);
   });
 });

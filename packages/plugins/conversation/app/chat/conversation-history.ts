@@ -15,6 +15,8 @@ export interface ConversationQuery {
   readonly beforeId?: string;
   readonly after?: string;
   readonly afterId?: string;
+  /** The most rows of the page; absent, the most the machine gives. */
+  readonly max?: number;
 }
 export interface ConversationAround extends ConversationPage {
   readonly hit: string;
@@ -64,6 +66,12 @@ interface Hole {
  */
 export const GONE_ROWS_MS = 5_000;
 
+/**
+ * How many rows a chat opened again asks for ahead of its live ones. Few: everything else the page reads waits behind them on the
+ * same connection, and a chat with more new rows than this gets none of them, so a full page would be paid for nothing.
+ */
+export const AHEAD_ROWS = 20;
+
 /** History lives beside the shared sync object, never in its cache or its resume version. */
 export class ConversationHistory {
   readonly #listeners = new Set<() => void>();
@@ -88,6 +96,8 @@ export class ConversationHistory {
   #pending: Promise<void> | undefined;
   readonly #holes = new Map<string, Hole>();
   #stopped = false;
+  /** The one ask of {@link #askAhead} was made, or the live rows were there first. */
+  #aheadOver = false;
 
   constructor(private readonly deps: HistoryDeps) {}
   readonly get = (): ConversationHistoryView => this.#view;
@@ -158,6 +168,7 @@ export class ConversationHistory {
     if (this.#stopped || object === this.#object) return;
     const previous = this.#object;
     this.#object = object;
+    if (object.status === 'live') this.#aheadOver = true;
     const { absent, missing } = this.#view;
     // A reader that has only just started has the log and no row of it yet: that is not the log being back.
     if (
@@ -263,6 +274,36 @@ export class ConversationHistory {
     });
     for (const [id, hole] of this.#holes)
       if (!previousHoles.has(id) && hole.pending === undefined) void this.fillGap(id);
+    if (object.status === 'stale') void this.#askAhead();
+  }
+
+  /**
+   * THE NEW MESSAGE GOES FIRST. A chat opened again draws the rows this device kept; its live rows come over a connection of
+   * their own, dialled only when the first one has answered. On a slow link that is many seconds, so what came after the kept
+   * rows is asked for ONCE per opened chat, over the connection that stands first.
+   *
+   * Device Sync stays the truth. This only adds rows behind the kept ones, and only when they are the whole rest of the same
+   * log: more than {@link AHEAD_ROWS}, another epoch, a refusal, or an answer that comes after the live rows changes nothing here. It
+   * says nothing about the chat being current, so the "as of" mark stays; and the live rows merge over these by version.
+   */
+  async #askAhead(): Promise<void> {
+    if (this.#aheadOver) return;
+    const newest = this.#view.rows.findLast(row => row.damaged === undefined && !this.#holes.has(row.id));
+    if (newest === undefined) return;
+    this.#aheadOver = true;
+    const generation = this.#generation;
+    const page = await this.deps.page({ afterId: newest.id, max: AHEAD_ROWS }).catch(() => undefined);
+    if (page === undefined || page.below === 'more' || page.rows.length === 0) return;
+    if (this.#stopped || generation !== this.#generation || this.#object?.status !== 'stale') return;
+    if (page.head === null || page.head.epoch !== this.#epoch) return;
+    let last = newest.version;
+    for (const row of page.rows) {
+      const { epoch, seq } = row.version;
+      if (row.damaged !== undefined || epoch < last.epoch || (epoch === last.epoch && seq <= last.seq)) return;
+      last = row.version;
+    }
+    // The kept row goes with them: the machine said that they follow it, also where a version between them has no row.
+    this.#say(this.#insert([newest, ...page.rows]));
   }
 
   readonly fillGap = (id: string, press?: ReadPress): Promise<void> => {
