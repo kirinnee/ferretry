@@ -20,6 +20,7 @@ import {
   type TaskId,
   type TaskView,
   type RoundRolesSource,
+  type TaskCourse,
   type FocusTask,
   type OrphanedTasks,
   BoardQuerySchema,
@@ -88,6 +89,7 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
 import { sitrepLines } from './lib/board/sitrep-lines.ts';
+import { readCourse } from './lib/work/course.ts';
 import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
@@ -97,6 +99,7 @@ import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
+import { unseenRead } from './lib/work/unseen.ts';
 import { builtFirstWiring } from './built-first-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
@@ -136,6 +139,8 @@ export interface BoardWiringNeeds {
   readonly product: string;
   /** Whoever runs the rounds (Loops); empty while it is off. */
   readonly roundRoles: () => readonly RoundRolesSource[];
+  /** Whoever takes part in a task beside its own ferret (`board.course`); empty: nobody. */
+  readonly course: () => readonly TaskCourse[];
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
@@ -278,6 +283,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Whether Loops is on: the ONE fact behind every word of a loop, a round or a second look.
   const loopsOn = (): boolean => needs.roundRoles().length > 0;
   const rounds = new RoundRuns(loopsOn);
+  const course = readCourse(needs.course, async (ms, stop) => await kernel.clock.sleep(milliseconds(ms), stop));
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,
@@ -342,6 +348,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const names = new FerretsNames(ferrets);
   // Loop or no loop, decided at triage (`state/board/loops.json`): a task decided no loop is held back by nothing.
   const loops = new KernelLoopDecisions(kernel.state, defs.loops, loopsOn, diagnostics);
+  // One of the four and nobody to look: every way to the end asks this one question.
+  const unseen = unseenRead({ loopsOn, kept: async id => await loops.kept(id), get: async id => await store.get(id) });
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
   const reviews = new KernelReviewMarks(
     kernel.state,
@@ -351,6 +359,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     async id => await unreviewed.owned(id),
     loops,
+    unseen,
   );
   const service = new BoardService({
     store,
@@ -362,6 +371,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     liveness,
     asks: askLinks,
     reviews,
+    unseen,
     loopsOn,
     rounds,
     changes: {
@@ -401,6 +411,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
+    course,
     rounds,
     loops,
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
@@ -617,12 +628,15 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       conversation: needs.conversation,
       tail: tailEvents,
       roundRoles: needs.roundRoles,
+      openOn: course.open,
       tell: tellFerret,
       warn: diagnostics.warn,
     },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
-    resultTold: async id => await service.resultTold(id),
+    resultTold: async id => {
+      if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);
+    },
     // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),
     ownerAskedLoop: async task => {
@@ -662,6 +676,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     bin: 'fy',
     tell: tellFerret,
     reviews,
+    course,
     loopsOn,
     unreviewed: unreviewed.afterDone,
   });

@@ -33,7 +33,6 @@ const world = async () => {
             {
               id: 'rounds',
               item: {
-                liveRoles: async () => [],
                 oneRuntime: async () => {
                   if (machine.down) throw new Error('Runtimes is not up');
                   return machine.oneRuntime;

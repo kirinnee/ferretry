@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { UNENDED_ROLES_MAX } from '../../daemon/lib/round-store.ts';
+import { courseSource } from '../../daemon/lib/course-source.ts';
 import { runtimesHere } from '../../daemon/lib/rounds/adapters.ts';
 import { roundRolesSource } from '../../daemon/lib/rounds/round-roles-source.ts';
 import { world } from '../support/world.ts';
@@ -29,12 +30,16 @@ test('the runtimes of the machine are read with whether each can launch now, and
   );
 });
 
+const course = (
+  roles: readonly unknown[],
+  watched: () => Promise<readonly string[]> = async () => [],
+  run: (task: string) => Promise<unknown> = async () => undefined,
+) => courseSource({ unendedRoles: async () => roles as never }, watched, { get: run as never });
+
 describe('the round roles Loops gives the board', () => {
   test('answers a {task, ferret, project} row for each role ferret in the roster, and only those', async () => {
-    const source = roundRolesSource({
-      unendedRoles: async () => [role('F1', 'a'), role('F1', 'b', 'Q'), role('F2', 'gone')] as never,
-    });
-    expect(await source.liveRoles(new Set(['a', 'b']))).toEqual([
+    const source = course([role('F1', 'a'), role('F1', 'b', 'Q'), role('F2', 'gone')]);
+    expect(await source.workers?.(new Set(['a', 'b']))).toEqual([
       { task: 'F1', ferret: 'a', project: 'P' },
       { task: 'F1', ferret: 'b', project: 'Q' },
     ]);
@@ -42,13 +47,13 @@ describe('the round roles Loops gives the board', () => {
 
   test('throws when the list is full: part of an answer is no answer', async () => {
     const full = Array.from({ length: UNENDED_ROLES_MAX }, (_, i) => role('F1', `f${i}`));
-    const source = roundRolesSource({ unendedRoles: async () => full as never });
-    await expect(source.liveRoles(new Set(['f0']))).rejects.toThrow('full');
+    const source = course(full);
+    await expect(source.workers?.(new Set(['f0'])) as Promise<unknown>).rejects.toThrow('full');
   });
 
   const here = (...names: readonly string[]) => names.map(name => ({ name, usable: true }));
   test('says one runtime is all there is only when it was read, and nothing when nobody gave it the runtimes', async () => {
-    const rounds = { unendedRoles: async () => [] as never };
+    const rounds = {};
     const asked = async (names: readonly string[]) =>
       await roundRolesSource(rounds, async () => here(...names)).oneRuntime?.();
     expect(await asked([])).toBe(true);
@@ -65,7 +70,6 @@ describe('the round roles Loops gives the board', () => {
     const known = new Map([['F1', { task: 'F1', n: 1, state: 'closed' }]]);
     const source = roundRolesSource(
       {
-        unendedRoles: async () => [] as never,
         latestRoundMeta: async task => known.get(task) as never,
       },
       async () => [...here('claude-a', 'codex-b'), { name: 'codex-signed-out', usable: false }],
@@ -74,35 +78,62 @@ describe('the round roles Loops gives the board', () => {
     expect(await source.started?.('F2')).toBe(false);
     expect(await source.runtimes?.()).toEqual(['claude-a', 'codex-b']);
     // Nobody gave it the rounds: it does not guess.
-    expect(roundRolesSource({ unendedRoles: async () => [] as never }).started).toBeUndefined();
+    expect(roundRolesSource({}).started).toBeUndefined();
   });
 
-  test('names the tasks a watch runs on, and does not guess when nobody gave it the watches', async () => {
-    const rounds = { unendedRoles: async () => [] as never };
-    expect(await roundRolesSource(rounds, undefined, async () => ['F7']).watched?.()).toEqual(['F7']);
-    expect(roundRolesSource(rounds).watched).toBeUndefined();
+  test('names the tasks a watch runs on, and lets a failure to read them through', async () => {
+    expect(await course([], async () => ['F7']).open?.()).toEqual(['F7']);
+    const down = course([], async () => {
+      throw new Error('db down');
+    });
+    await expect(down.open?.() as Promise<unknown>).rejects.toThrow('db down');
+  });
+
+  test('holds only a task a loop has really taken, and names the way out', async () => {
+    const runs = new Map([
+      ['F1', { state: 'active', generation: 2 }],
+      ['F2', { state: 'stopped' }],
+    ]);
+    const held = await course([], undefined, async task => runs.get(task)).holds?.([
+      { task: 'F1', planVersion: 1 },
+      { task: 'F2' },
+      { task: 'F3' },
+    ]);
+    expect([...(held ?? [])]).toEqual([
+      [
+        'F1',
+        {
+          why: 'a loop works on &F1 now and moves it to built when it passes: wait for its word, or end the loop first (fy round stop F1)',
+          key: 'run-2',
+        },
+      ],
+    ]);
   });
 
   test('lets a store failure through for the board to read as unknown capacity', async () => {
-    const source = roundRolesSource({
-      unendedRoles: async () => {
-        throw new Error('db down');
+    const source = courseSource(
+      {
+        unendedRoles: async () => {
+          throw new Error('db down');
+        },
       },
-    });
-    await expect(source.liveRoles(new Set())).rejects.toThrow('db down');
+      async () => [],
+      { get: async () => undefined },
+    );
+    await expect(source.workers?.(new Set()) as Promise<unknown>).rejects.toThrow('db down');
   });
 });
 
 describe('Loops contributes its round roles to the board’s hook', () => {
-  test('the daemon half answers board.round-roles with one source, “loops”', async () => {
+  test('the daemon half answers board.course with one source, “loops”', async () => {
     const w = await world();
-    const [contribution] = w.contribution('board.round-roles') as {
+    const [contribution] = w.contribution('board.course') as {
       id: string;
-      item: { liveRoles: unknown; watched(): Promise<unknown> };
+      item: { workers: unknown; open(): Promise<unknown> };
     }[];
     expect(contribution?.id).toBe('loops');
-    expect(typeof contribution?.item.liveRoles).toBe('function');
-    expect(await contribution?.item.watched()).toEqual([]);
+    expect(typeof contribution?.item.workers).toBe('function');
+    expect(await contribution?.item.open()).toEqual([]);
     await w.host.stop();
   });
 });
@@ -123,14 +154,11 @@ describe('Loops takes the board’s scheduler orders', () => {
 
 describe('a role of a round that has closed (E6h item 1)', () => {
   test('is answered with open: false, so the board keeps its place but does not let it fill the run’s reservation; an open round’s role has no such key', async () => {
-    const source = roundRolesSource({
-      unendedRoles: async () =>
-        [
-          { ...role('F1', 'old'), open: 0 },
-          { ...role('F1', 'new'), open: 1 },
-        ] as never,
-    });
-    expect(await source.liveRoles(new Set(['old', 'new']))).toEqual([
+    const source = course([
+      { ...role('F1', 'old'), open: 0 },
+      { ...role('F1', 'new'), open: 1 },
+    ]);
+    expect(await source.workers?.(new Set(['old', 'new']))).toEqual([
       { task: 'F1', ferret: 'old', project: 'P', open: false },
       { task: 'F1', ferret: 'new', project: 'P' },
     ]);

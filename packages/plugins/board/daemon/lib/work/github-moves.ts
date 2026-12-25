@@ -198,6 +198,8 @@ export const githubMoved = async (
   applied: PrUpdateOutcome,
   context: Pick<TaskContext, 'now' | 'actor'>,
   waiting: (held: Task) => Promise<readonly Waiting[]>,
+  /** One of the four that nobody else has looked at (`unseen.ts`): a pull request closed unmerged does not finish it; a merge is a look. */
+  unseen?: (held: Task) => Promise<boolean>,
 ): Promise<PrUpdateOutcome> => {
   const current = applied.task ?? task;
   // A quick task whose helper already signalled done (while a PR was open) and that has no open PR left finishes in this write,
@@ -205,6 +207,7 @@ export const githubMoved = async (
   // The same dependency rule as a stage move applies: with a dependency still open nothing is built or finished here (the done stays
   // recorded, and it is finished when the dependency settles: `BoardService.afterWrite`, or this tick's next look).
   if (quickDoneOwed(current)) {
+    if (!mergedAll(current) && (await unseen?.(current)) === true) return applied;
     let finished = current;
     for (const step of quickFinish(current, context.now, true, await waiting(current)) ?? [])
       finished = withEvent(
@@ -243,9 +246,9 @@ export const githubUpdated = async (
   task: Task,
   update: PrUpdate,
   context: TaskContext,
-  ports: DependencyPorts,
+  ports: DependencyPorts & { readonly unseen?: (task: Task) => Promise<boolean> },
   cacheOnly = false,
 ): Promise<PrUpdateOutcome> => {
   const applied = applyPrUpdate(task, update, context);
-  return cacheOnly ? applied : await githubMoved(task, applied, context, held => waitingOn(held, ports));
+  return cacheOnly ? applied : await githubMoved(task, applied, context, held => waitingOn(held, ports), ports.unseen);
 };
