@@ -128,6 +128,8 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
   waitMinutes: z.number().int().min(1).max(60),
   maxMovesPerHour: z.number().int().min(1).max(6),
   minHeadroomPercent: z.number().int().min(0).max(90),
+  /** A login whose tightest fresh window is used this much has its idle ferrets moved at turn end; 100 = off (only a usage limit moves one). */
+  nearLimitPercent: z.number().int().min(50).max(100),
 });
 /**
  * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens is moved to a login with
@@ -143,6 +145,7 @@ export const DEFAULT_WARDEN_AUTO_MOVE = {
   waitMinutes: 10,
   maxMovesPerHour: 1,
   minHeadroomPercent: 20,
+  nearLimitPercent: 95,
 } as const;
 
 /**
@@ -455,6 +458,12 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
     ...(before.targets.length > 0 && after.targets.length === 0
       ? ['The Warden may move ferrets onto any ready login of the same kind']
       : []),
+    // A lower number moves ferrets off a login earlier, and more often: more authority, so the owner confirms it. Raising it, or 100, is a tightening.
+    ...(after.nearLimitPercent < before.nearLimitPercent
+      ? [
+          `A ferret is moved off a login once it is ${String(after.nearLimitPercent)}% used (was ${String(before.nearLimitPercent)}%)`,
+        ]
+      : []),
     ...(after.minHeadroomPercent < before.minHeadroomPercent
       ? [
           `A login needs only ${String(after.minHeadroomPercent)}% left to be moved onto (was ${String(before.minHeadroomPercent)}%)`,
@@ -750,6 +759,21 @@ export const WardenSelfWatchSchema = z.strictObject({
 });
 export type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
 
+/**
+ * The busy computer is holding the Warden's optional work: the closer looks at stuck ferrets always, and automatic restarts too unless
+ * only the processor is busy (`cpuOnly`: then crashed ferrets still restart, one at a time). Since when and why: `load` is the load
+ * average, `stall` a pressure stall. Prompts and moves go on either way. Absent: it is not held (or an older daemon). It goes by itself;
+ * no item, no push.
+ */
+export const WardenLoadWaitSchema = z.strictObject({
+  /** Absent when the daemon came into a busy computer and cannot know when it began: no hour is said rather than a wrong one. */
+  since: InstantSchema.optional(),
+  reason: z.enum(['load', 'stall']),
+  /** Only the processor is busy (memory and disk are not): the Warden still restarts crashed ferrets, one at a time. Absent otherwise. */
+  cpuOnly: z.literal(true).optional(),
+});
+export type WardenLoadWait = z.infer<typeof WardenLoadWaitSchema>;
+
 /** One of the Warden's own open notices about the machine (disk or memory pressure ...), in the words the Inbox shows. */
 export const WardenOpenNoticeSchema = z.strictObject({
   id: z.string().min(1),
@@ -802,6 +826,8 @@ export const WardenStatusViewSchema = z.looseObject({
   jevChecks: z.array(WardenJevCheckSchema).optional(),
   /** Whether Warden's own sweep is running as it should. Absent from an older daemon: nothing is said, as before. */
   selfWatch: WardenSelfWatchSchema.optional(),
+  /** Whether a busy computer holds the Warden's optional work right now, and since when. Absent from an older daemon: nothing is said. */
+  loadWait: WardenLoadWaitSchema.optional(),
   /**
    * The Warden's own OPEN machine notices (owner view only). Absent means "not read" (a ferret's view, or Asks could not be
    * read), NEVER "none": a surface that says "no notifications" must have an array, empty or not.

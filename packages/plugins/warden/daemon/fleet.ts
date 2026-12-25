@@ -278,7 +278,18 @@ export async function exchangeSends(conversation: ConversationApi, ferret: Ferre
     if (listed.nextCursor === undefined || listed.nextCursor === null) break;
     cursor = listed.nextCursor;
   }
-  return withBatchMembers(sends, (await conversation.queue(ferret)).messages);
+  const queued = (await conversation.queue(ferret)).messages;
+  // The label a message was sent with lives on the queue's copy of it (the ledger does not hold it).
+  const labels = new Map(
+    queued.flatMap(message => (message.label === undefined ? [] : [[message.id, message.label] as const])),
+  );
+  return withBatchMembers(
+    sends.map(send => {
+      const label = send.sendId === undefined ? undefined : labels.get(send.sendId);
+      return label === undefined ? send : { ...send, label };
+    }),
+    queued,
+  );
 }
 
 /** What the sweep reads of the liveness monitor for one ferret (today's `wardenFleetSession` overlay, `fyd.ts`). */
