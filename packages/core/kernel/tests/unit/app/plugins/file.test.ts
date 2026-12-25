@@ -8,11 +8,13 @@ describe('what a text says', () => {
     expect([...directionsOf('')]).toEqual([
       ['board', 'off'],
       ['agenda', 'off'],
+      ['topics', 'off'],
     ]);
     expect(Object.fromEntries(directionsOf('work: on\nplugins:\n  agenda: off\n  voice: on\n  gate: off\n'))).toEqual({
       agenda: 'off',
       voice: 'on',
       board: 'on',
+      topics: 'on',
     });
   });
   it('a work line that is off wins over the plugin’s own line; simple mode and a broken file say nothing', () => {

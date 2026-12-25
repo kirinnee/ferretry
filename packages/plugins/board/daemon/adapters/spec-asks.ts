@@ -80,7 +80,7 @@ export class AsksSpecAsks implements SpecAsks {
     await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {
       agenda: {
         title: `Approve the plan: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
-        topic: AskIdSchema.parse(draft.topic.id),
+        ...(draft.topic === undefined ? {} : { topic: AskIdSchema.parse(draft.topic.id) }),
         premise,
         context,
         whereWeAre,
@@ -199,7 +199,8 @@ export class AsksSpecAsks implements SpecAsks {
 
   private async raise(entry: string, input: AgendaRaise): Promise<void> {
     const key = boardKeyOf(entry);
-    // A build with no topics has nothing to raise on: the spec still stands, and `fy task approve` says the yes.
-    await this.asks.raiseAgenda?.(input, { requestId: requestIdOf('spec', key), raiseKey: key });
+    // Never dropped without a word: the spec still stands, a note on its task says this, and `fy task approve` says the yes.
+    if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
+    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key });
   }
 }

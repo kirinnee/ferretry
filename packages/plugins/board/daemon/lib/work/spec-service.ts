@@ -97,6 +97,8 @@ export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
 
 export interface SpecTopics {
+  /** Whether topics are switched off on this machine: the owner is then asked with no topic, never not at all. */
+  off(): boolean;
   /** The topic's fields; `undefined` for an id that is no live topic (or a build with no topics): read as no word and no pins. */
   fieldsOf(topic: AskRef): Promise<TopicFields | undefined>;
   /**
@@ -108,8 +110,8 @@ export interface SpecTopics {
 
 export interface SpecApprovalDraft {
   readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind' | 'triage'> };
-  /** The topic the agenda is raised on: the task's own top task's. */
-  readonly topic: AskRef;
+  /** The topic the agenda is raised on: the task's own top task's. None: topics are off, and the question stands on none. */
+  readonly topic: AskRef | undefined;
   readonly version: number;
   /** The stored text of exactly that version: what the owner is shown is what the yes is for. */
   readonly markdown: string;
@@ -270,6 +272,9 @@ const roundsNote = (changes: readonly string[], after = ''): string =>
 
 /** Why a tiny plan is taken at once. */
 const TINY_PLAN_TAKEN = 'it is tiny, low risk and clear: its short plan is taken at once';
+
+/** Why the plan of a ferret's own idea comes to the owner where topics are off: there is no topic whose word it could be. */
+const AGENT_PLAN_ASKS = 'a ferret’s own idea: its plan comes to the owner';
 
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
@@ -1012,9 +1017,11 @@ export class SpecService {
     const reasons = result.reasons.map(reason =>
       always !== undefined && reason.code === 'topic-asks'
         ? { ...reason, text: `it is about ${always.what}: such a task always comes to the owner` }
-        : reason.code === 'tiny-with-loop'
-          ? { ...reason, text: TINY_PLAN_TAKEN }
-          : reason,
+        : reason.code === 'topic-asks' && this.topics.off()
+          ? { ...reason, text: AGENT_PLAN_ASKS }
+          : reason.code === 'tiny-with-loop'
+            ? { ...reason, text: TINY_PLAN_TAKEN }
+            : reason,
     );
     return { approver: result.approver, reasons, besidesNew, topic, autonomy: word };
   }
@@ -1102,7 +1109,8 @@ export class SpecService {
 
   /**
    * The owner's yes is asked on his agenda ON THE TASK'S TOPIC, and the topic's own word once. Both are idempotent by their entry.
-   * A task with no topic has no agenda to ask on: its decision block stands and `fy task approve` as the owner says the yes. A
+   * With topics OFF it is asked on no topic, and the task is put on none. With topics on, a task that no topic could be made for asks
+   * nothing: its decision block stands and `fy task approve` as the owner says the yes. A
    * question that cannot be raised never takes the spec down with it: the spec is written, so a note on the task says what failed.
    * Answers whether the owner's yes was asked for: not when it failed, and not when this plan needs none.
    */
@@ -1111,19 +1119,20 @@ export class SpecService {
     if (spec === undefined) return false;
     if (task.work?.stage !== 'spec' || spec.approved !== undefined) return false;
     let decided = await this.decide(task, spec.markdown ?? '');
-    if (decided.topic === undefined && decided.approver === 'owner') {
+    const topicsOff = this.topics.off();
+    if (decided.topic === undefined && decided.approver === 'owner' && !topicsOff) {
       // Not started from a topic of its own: the project's one standing approvals topic carries it (the top task holds the topic).
       if (await this.putOnStandingTopic(task, caller)) {
         const placed = (await this.ports.store.get(task.id)) ?? task;
         decided = await this.decide(placed, spec.markdown ?? '');
       }
     }
-    if (decided.topic === undefined) {
+    if (decided.topic === undefined && !topicsOff) {
       if (decided.approver === 'owner')
         await this.noteFailure(
           task.id,
           caller,
-          `spec version ${String(spec.version)} needs the owner's yes but no topic could be made to ask it on: say the yes with fy task approve`,
+          `spec version ${String(spec.version)} needs the owner's yes, but the question could not be raised (no topic could be made for it): say the yes with fy task approve`,
         );
       return false;
     }
@@ -1254,7 +1263,8 @@ export class SpecService {
         return;
       }
       const fields = await this.topics.fieldsOf(topic);
-      if (fields?.autonomy !== undefined) return;
+      // Nothing read (topics are off, the topic is gone, Asks is down) is not "no word yet": nothing could apply the answer.
+      if (fields === undefined || fields.autonomy !== undefined) return;
       // Asked once: the agenda of the topic's word, in whatever state it stands (open, answered, closed without a pick), is never raised again,
       // and the whole board is not read for it.
       if (await this.asks.raised(autonomyEntry(topic))) return;

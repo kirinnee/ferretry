@@ -13,12 +13,15 @@ import { as, boot, makeTask } from './harness.ts';
 const TOPIC = { ferret: 'f1', id: 'A7' };
 const TINY = { triage: triage({ size: 'tiny', quick: true }), spec: undefined };
 
-const world = async (work: Record<string, unknown> = {}, title = 'Change the paint price') => {
+/** What git answers in the ferret's folder: no git at all, unless a row says otherwise. */
+const NO_GIT = { stdout: '', stderr: 'fatal: not a git repository', exitCode: 128 as number | null, signal: null };
+
+const world = async (work: Record<string, unknown> = {}, title = 'Change the paint price', git = NO_GIT) => {
   const base = await boot({
     store: new StubAsksV2Store(),
     through: withAgendas,
-    // No git at all: what was changed cannot be read, and the owner is asked all the same.
-    spawn: () => ({ stdout: '', stderr: 'fatal: not a git repository', exitCode: 128, signal: null }),
+    // What was changed cannot be read, and the owner is asked all the same.
+    spawn: () => ({ ...git }),
   });
   const made = await makeTask(base.host, { title });
   const write = async (change: (task: Task) => object): Promise<void> => {
@@ -204,6 +207,34 @@ describe('a task about one of the four, with Loops switched off', () => {
     await w.sweep();
     expect(await w.stage()).toBe('work');
     expect(w.items().map(item => item.state)).toEqual(['open']);
+    await w.press('accept');
+    expect(await w.stage()).toBe('built');
+    await w.host.stop();
+  });
+
+  test('its folder is gone, or has no git: the owner is asked at the first word', async () => {
+    const gone = { ...NO_GIT, stderr: "fatal: cannot change to '/gone': No such file or directory" };
+    for (const [git, why] of [
+      [gone, 'cannot'],
+      [NO_GIT, 'no git'],
+    ] as const) {
+      const w = await world({}, undefined, git);
+      expect((await w.move('built')).status).toBe(409);
+      expect(w.items()).toHaveLength(1);
+      expect(w.items()[0]?.context).toMatch(new RegExp(`What changed cannot be read: .*${why}`, 'u'));
+      await w.host.stop();
+    }
+  });
+
+  test('git never answers: asked again once, then the owner is asked and Accept works', async () => {
+    const w = await world({}, undefined, { ...NO_GIT, stderr: '', exitCode: null });
+    const first = await w.move('built');
+    expect(first.status).toBe(503);
+    expect(first.body).toContain('cannot be read right now (git took too long)');
+    expect(w.items()).toHaveLength(0);
+    for (const again of [1, 2]) expect((await w.move('built')).status, String(again)).toBe(409);
+    expect(w.items()).toHaveLength(1);
+    expect(w.items()[0]?.context).toContain('What changed cannot be read: git did not answer, twice.');
     await w.press('accept');
     expect(await w.stage()).toBe('built');
     await w.host.stop();

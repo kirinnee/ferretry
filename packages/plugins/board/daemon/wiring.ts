@@ -51,7 +51,7 @@ import {
 } from './adapters/projects/index.ts';
 import { ConversationMessages } from './adapters/messages.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
-import { startRefusal } from './adapters/may-start.ts';
+import { ownersStop, startRefusal } from './adapters/may-start.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
@@ -641,6 +641,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       roundRoles: needs.roundRoles,
       openOn: course.open,
       tell: tellOutcome,
+      deaf: async ferret => {
+        const to = await messages.deaf(ferret);
+        return to === undefined ? undefined : { ferret: to, byOwner: await ownersStop(ferrets, to).catch(() => false) };
+      },
       warn: diagnostics.warn,
     },
     unreviewed,

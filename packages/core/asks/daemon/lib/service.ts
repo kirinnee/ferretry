@@ -242,7 +242,7 @@ function refuseObject(row: AskDb, verb: string, via: 'agenda' | undefined): void
     );
   if (row.kind === 'agenda' && AGENDA_REFUSES.has(verb))
     throw new AskRefusedError(
-      `${ref} is an agenda: reply through POST /v1/agendas/${ref}/answer (fy topic agenda answer), which checks the reply against the round`,
+      `${ref} is an agenda: reply through POST /v1/agendas/${ref}/answer (fy agenda doc answer), which checks the reply against the round`,
       'invalid',
     );
 }
@@ -722,10 +722,10 @@ export class AsksService {
     const found = parsed.success ? await readDocument(this.#deps.store, idNumber(parsed.data)) : undefined;
     if (found === undefined) return undefined;
     requireOwnerOrRaiser(by, found.row.raiser);
-    // An agenda has its own document (`fy agenda show --yaml` reads the item, `fy topic agenda show` the old shape): this one is for the other asks.
+    // An agenda has its own document (`fy agenda show --yaml` reads the item, `fy agenda doc show` the old shape): this one is for the other asks.
     if (found.row.kind === 'agenda')
       throw new AskRefusedError(
-        `${ref} is an agenda made the old way (no about, where or need): read it with \`fy topic agenda show ${ref} --yaml\``,
+        `${ref} is an agenda made the old way (no about, where or need): read it with \`fy agenda doc show ${ref} --yaml\``,
         'invalid',
       );
     return found.read;

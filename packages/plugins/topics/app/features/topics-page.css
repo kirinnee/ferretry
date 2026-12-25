@@ -1,0 +1,37 @@
+/* THE LIST OF TOPICS. Tokens only; a row is at least 44px high on every width. */
+.fy-topics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-topics__row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  width: 100%;
+  min-height: 2.75rem;
+  padding: var(--gap-sm) var(--gap-md);
+  background: var(--surface);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-panel);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fy-topics__title {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.fy-topics__summary {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-topics__meta {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
