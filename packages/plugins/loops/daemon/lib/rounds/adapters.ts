@@ -223,7 +223,11 @@ export const limitsAdapter = (sources: LimitSources): RoundLimits => ({
     machine: (sources.machine() ?? DEFAULT_MACHINE_LOOP_CEILING).concurrentRuns,
     project: (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).concurrentRuns,
   }),
-  roleMs: project => (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).run.minutes * 60_000,
+  // A project file that does not NAME `run.minutes` bounds no role (its own clock, 90 or 45 minutes, is the only one).
+  roleMs: project => {
+    const named = sources.project(project)?.run.minutes;
+    return named === undefined ? Number.POSITIVE_INFINITY : named * 60_000;
+  },
 });
 
 // ── git head and commands ───────────────────────────────────────────────────────────────────────────────────────────────
