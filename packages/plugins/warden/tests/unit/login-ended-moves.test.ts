@@ -1602,6 +1602,9 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     // The first ferret's own line (its login does not allow the move) and one per ferret that waits behind the question: the same keys at every look.
     should(new Set(r.leads.map(lead => lead.causeKey)).size).equal(10);
     should(r.leads.filter(lead => lead.causeKey.includes(':waits:open:')).length % 9).equal(0);
+    // The ferrets that wait behind the question are no second notice to the owner ("4 ferrets could not switch logins"): their lines are for the lead alone.
+    should(r.leads.filter(lead => lead.causeKey.includes(':waits:')).every(lead => lead.leadOnly === true)).be.true();
+    should(r.notices).deepEqual([]);
   });
 
   it('should move all ten onto the login the owner said Yes to, each ONCE, and ask nothing more', async () => {
@@ -1644,6 +1647,10 @@ describe('ONE question for a login that ended, not one per ferret', () => {
 
     // Assert
     should(said.moves).deepEqual([]);
+    should(
+      said.leads.filter(lead => lead.causeKey.includes(':waits:no:')).every(lead => lead.leadOnly === true),
+    ).be.true();
+    should(said.notices).deepEqual([]);
     should(said.proposed.length).equal(1);
     should(again.moves).deepEqual([]);
     should(again.proposed).have.length(1);
@@ -1813,5 +1820,32 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     // Assert
     should(Object.keys((current.ledger as AutoMoveMemory).loginNo ?? {})).deepEqual(['claude-4-wrapper|e3']);
     should((older.ledger as AutoMoveMemory).loginNo).be.undefined();
+  });
+
+  it('should leave the terminal’s own sign-in out of the question: no question and ONE line to the lead that no login could take it', async () => {
+    // Arrange: the only other login is the terminal's own
+    const base = world();
+    const hostOnly = {
+      ...base,
+      runtimes: [
+        ...base.runtimes.filter(each => each.credential.id === 'claude-4-login'),
+        runtime('claude-host', { credential: { id: 'claude-host-login', store: 'host' } }),
+      ],
+      credentials: [
+        login('claude-4-login', { ended: ENDED }),
+        login('claude-host-login', { store: 'host', ...measured(20) }),
+      ],
+    } as ReturnType<typeof world>;
+    const r = rig(hostOnly, onDead(['f0']));
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: unmarked(), nowMs: NOW });
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(r.proposed).deepEqual([]);
+    should(r.moves).deepEqual([]);
+    // One line for the ferret, said at each look but one key: the lead's own dedupe tells it once.
+    should(new Set(r.leads.map(lead => lead.causeKey)).size).equal(1);
   });
 });
