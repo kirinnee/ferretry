@@ -163,7 +163,7 @@ describe('the words for a write, the settings and the brake', () => {
     };
     expect(renderSettings(base)).toBe('machine ceiling (no file: the defaults)\n  usdPerDay: 50\n');
     expect(renderSettings({ ...base, scope: 'unfiled', file: 'valid', outcome: 'applied' })).toBe(
-      'project unfiled (file valid)\n  usdPerDay: 50\nsaved.\n',
+      'project unfiled (file valid)\n  usdPerDay: 50\n  run.minutes: not set (a builder has 90 minutes, a reviewer 45)\nsaved.\n',
     );
     expect(renderSettings({ ...base, outcome: 'held', sentences: ['usdPerDay goes up from 50 to 80'] })).toContain(
       '  - usdPerDay goes up from 50 to 80',

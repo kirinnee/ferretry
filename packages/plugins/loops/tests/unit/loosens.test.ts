@@ -101,7 +101,11 @@ describe("a project's loop settings: raising is held, lowering applies", () => {
 
   test('a raise at any depth is held', () => {
     expect(judgeProject(settings(), settings({ concurrentRuns: 8 }))).toEqual(['concurrentRuns goes up from 4 to 8']);
-    expect(judgeProject(settings(), settings({ run: { minutes: 60 } }))).toEqual(['run.minutes goes up from 30 to 60']);
+    expect(judgeProject(settings({ run: { minutes: 30 } }), settings({ run: { minutes: 60 } }))).toEqual([
+      'run.minutes goes up from 30 to 60',
+    ]);
+    // nothing was named: a number written now is a new cap, a tightening for the rounds (a role keeps its own clock under it)
+    expect(judgeProject(settings(), settings({ run: { minutes: 60 } }))).toEqual([]);
     expect(judgeProject(settings(), settings({ perLoop: { usdPerDay: 50 } }))).toEqual([
       'perLoop.usdPerDay goes up from 5 to 50',
     ]);
