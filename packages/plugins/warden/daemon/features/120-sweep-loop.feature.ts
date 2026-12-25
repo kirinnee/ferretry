@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { recordCommittedDeclines } from '../lib/lead-answer-feed.ts';
 import { StateLeadAnswerCursor } from '../adapters/state-store.ts';
 import { milliseconds } from '@ferretry/std';
@@ -74,6 +76,23 @@ function register({
       nowMs,
     },
   );
+
+  // THROWAWAY (quick look B): the small look every 15 s while QL_SMALL_LOOK=1, one at a time, no model, nothing acted on.
+  if (process.env.QL_SMALL_LOOK === '1') {
+    let looking = false;
+    const out = join(process.env.QL_OUT ?? '/tmp', 'looks.jsonl');
+    kernel.clock.every(milliseconds(15_000), () => {
+      if (looking) return;
+      looking = true;
+      void late.service
+        .smallLook()
+        .then(r => appendFileSync(out, JSON.stringify(r) + '\n'))
+        .catch(e => appendFileSync(out, JSON.stringify({ error: String(e) }) + '\n'))
+        .finally(() => {
+          looking = false;
+        });
+    });
+  }
 
   return {
     bindings: { loop },

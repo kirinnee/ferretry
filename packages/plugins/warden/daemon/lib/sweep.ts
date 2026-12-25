@@ -751,6 +751,9 @@ export class BlessingTracker {
 /** How many agenda boards one sweep reads at once. */
 const BOARD_READ_LIMIT = 8;
 
+/** THROWAWAY (quick look B): file reads the look makes, by kind. */
+export const QL_READS = { ledger: 0, stat: 0, queue: 0, inputCandidates: 0, inboxCandidates: 0 };
+
 export class WardenSweepService {
   private readonly ports: WardenSweepPorts;
   /** Why the machine item was last refused, until it lands again: said once, not on every sweep that repeats it. */
@@ -1380,6 +1383,60 @@ export class WardenSweepService {
   }
 
   /** The settings in effect, and nothing else — cheap enough to read on every session event. */
+  /** THROWAWAY (quick look B): the small look, no model, nothing acted on. Every ferret counts as a candidate (worst case). */
+  async smallLook(): Promise<Record<string, unknown>> {
+    const ms: Record<string, number> = {};
+    const cpu: Record<string, number> = {};
+    const timed = async <T>(name: string, work: () => Promise<T>): Promise<T> => {
+      const t = performance.now();
+      const c = process.cpuUsage();
+      try {
+        return await work();
+      } finally {
+        const d = process.cpuUsage(c);
+        ms[name] = Math.round((performance.now() - t) * 100) / 100;
+        cpu[name] = Math.round((d.user + d.system) / 10) / 100;
+      }
+    };
+    const before = { ...QL_READS };
+    const io0 = (await Bun.file('/proc/self/io').text().catch(() => '')).match(/syscr: (\d+)/)?.[1];
+    const t0 = performance.now();
+    const c0 = process.cpuUsage();
+    const nowMs = this.ports.nowMs();
+    const fleet = await timed('fleet', async () => await this.ports.fleet.fleet());
+    const asAuto = fleet.map(s => ({ ...s, config: { ...s.config, mode: 'auto' as const } })) as unknown as typeof fleet;
+    const dead = await timed('dead_and_restart_due', async () => {
+      const state = parseWardenRuntimeState(await this.ports.state.read());
+      resolveReviveWatch(state, fleet, nowMs);
+      return fleet.filter(s => s.state.status === 'failed').length;
+    });
+    await timed('login_state', async () => {
+      const stored = await this.storedConfig();
+      await this.resolveLogin(stored.config);
+    });
+    const stuck = await timed('unsent_text', async () => await this.detectStuck(asAuto, nowMs));
+    const inbox = await timed('stuck_queue', async () => await this.detectInbox(asAuto, nowMs));
+    const d0 = process.cpuUsage(c0);
+    const io1 = (await Bun.file('/proc/self/io').text().catch(() => '')).match(/syscr: (\d+)/)?.[1];
+    return {
+      at: new Date().toISOString(),
+      wallMs: Math.round((performance.now() - t0) * 100) / 100,
+      cpuMs: Math.round((d0.user + d0.system) / 10) / 100,
+      parts: ms,
+      partsCpuMs: cpu,
+      ferrets: fleet.length,
+      dead,
+      stuckInput: stuck.length,
+      stuckInbox: inbox.flags.length,
+      reads: {
+        ledger: QL_READS.ledger - before.ledger,
+        queueStat: QL_READS.stat - before.stat,
+        queue: QL_READS.queue - before.queue,
+      },
+      syscallsRead: io0 !== undefined && io1 !== undefined ? Number(io1) - Number(io0) : null,
+    };
+  }
+
   async currentConfig(): Promise<WardenConfig> {
     return parseStoredWardenConfig(await this.ports.config.read()).config;
   }
@@ -2837,6 +2894,7 @@ export class WardenSweepService {
     const retracted = new Map<string, string>();
     for (const candidate of candidates) {
       const sends = await port.sends(candidate.config.id).catch(() => undefined);
+      QL_READS.ledger += 1;
       if (sends === undefined) continue;
       ledgers.set(candidate.config.id, sends);
       // &B153: delivered text the harness took back is invisible to the ledger; only its box shows it.
@@ -2974,12 +3032,14 @@ export class WardenSweepService {
         at => ({ at }),
         () => undefined,
       );
+      QL_READS.stat += 1;
       if (written === undefined) {
         unread.add(id);
         continue;
       }
       if (written.at === undefined || nowMs - written.at > INBOX_STALE_QUEUE_MS) continue;
       const messages = await port.queue(id).catch(() => undefined);
+      QL_READS.queue += 1;
       if (messages === undefined) {
         unread.add(id);
         continue;
@@ -2987,6 +3047,7 @@ export class WardenSweepService {
       // A queue with nothing waiting needs no ledger read.
       if (!messages.some(message => message.state === 'queued' || message.state === 'typing')) continue;
       const sends = await port.sends(id).catch(() => undefined);
+      QL_READS.ledger += 1;
       if (sends === undefined) {
         unread.add(id);
         continue;
