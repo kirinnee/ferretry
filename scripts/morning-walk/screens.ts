@@ -12961,12 +12961,12 @@ async function s110(rig: Rig, w: World): Promise<void> {
         await make(
           'h-done',
           'said done (fy signal done): NEVER pushed',
-          'PERMIT: fy signal done "my part is finished" ## sd1',
+          "PERMIT: fy signal done 'my part is finished' ## sd1",
         );
         await make(
           'h-wait',
           'waits (fy signal waiting): NEVER pushed',
-          'PERMIT: fy signal waiting "waiting for the lead to decide" ## sw1',
+          "PERMIT: fy signal waiting 'waiting for the lead to decide' ## sw1",
         );
         await make(
           'h-ask',
