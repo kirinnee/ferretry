@@ -6,6 +6,7 @@ import {
   type TriageRecord,
   TINY_TEMPLATE_NAME,
   requiredSections,
+  triageDepth,
   specTemplate,
   tinyAndClear,
   tinySpecTemplate,
@@ -33,9 +34,8 @@ const THREE_LINES = [
   '## Goal',
   'the typo in the help line is gone',
   '## Done when',
-  'G1: `fy task --help` prints the word right',
+  '- G1: `fy task --help` prints the word right',
   '## Built check',
-  '- G1: the help line prints the word right',
   '- run: bun test packages/cli/tests/unit/help.test.ts (proves G1)',
   '',
 ].join('\n');
@@ -43,6 +43,20 @@ const THREE_LINES = [
 /** The owner's own task standing at spec, as the owner's own idea (so, without this rule, his yes is asked). */
 const atSpec = (record: TriageRecord, over: Partial<Task> = {}): Task =>
   boardTask({ askedBy: 'person', work: { kind: 'make', stage: 'spec', triage: record, topic: TOPIC }, ...over });
+
+/** The plan of a task that is NOT tiny and clear: every section its depth asks for, filled (the three lines would be refused at once). */
+const fullPlan = (record: TriageRecord): string =>
+  [
+    '# Spec',
+    ...requiredSections(record.kind, triageDepth(record)).flatMap(name => [
+      `## ${name}`,
+      name === 'Decisions' ? '- keep it as it is [rule]' : 'something said',
+      '',
+    ]),
+    '## Fits with the open work',
+    '- nothing fits: the other tasks here are about other things',
+    '',
+  ].join('\n');
 
 const said = (loop: 'yes' | 'no', by: 'ferret' | 'owner' = 'ferret'): LoopDecision => ({
   loop,
@@ -111,7 +125,11 @@ describe('the spec of a tiny make task with "loop: yes"', () => {
 describe('what keeps the plan and the yes as they were', () => {
   const asked = async (record: TriageRecord, loops: MemoryLoopDecisions | undefined, over: Partial<Task> = {}) => {
     const world = workWorld([atSpec(record, over)], loops === undefined ? {} : { loops });
-    const answer = await world.spec.write(F1, { markdown: THREE_LINES }, LEAD);
+    const answer = await world.spec.write(
+      F1,
+      { markdown: tinyAndClear(record) ? THREE_LINES : fullPlan(record) },
+      LEAD,
+    );
     return { answer, world };
   };
 
