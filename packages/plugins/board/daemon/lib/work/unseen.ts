@@ -24,6 +24,17 @@ const onHisWord = (task: Task): boolean => task.work.spec?.approved === undefine
 const ENDED: ReadonlySet<string> = new Set(['built', 'proven', 'done', 'superseded', 'dropped']);
 const MAX_CLIMB = 32;
 
+/** Whether the task is a part (at any depth) of a task about one of the four that has not ended: such a part is judged with the whole, whatever its own title says. */
+export const partOfTheFour = async (task: Task, get: (task: TaskId) => Promise<Task | undefined>): Promise<boolean> => {
+  for (let at = task, climbed = 0; at.parent !== null && climbed < MAX_CLIMB; climbed += 1) {
+    const parent = await get(at.parent.id as TaskId);
+    if (parent === undefined) return false;
+    if (oneOfTheFour(parent) && !ENDED.has(parent.work.stage)) return true;
+    at = parent;
+  }
+  return false;
+};
+
 export interface UnseenPorts {
   readonly loopsOn: () => boolean;
   readonly kept: (task: TaskId) => Promise<LoopDecision | 'unreadable' | undefined>;
@@ -41,11 +52,5 @@ export const unseenRead =
       if (decision.by === 'owner') return false;
     } else if (ports.loopsOn()) return false;
     // A helper's part of such a task is looked at with the whole: the owner is asked once, at the end of the task it belongs to.
-    for (let at = task, climbed = 0; at.parent !== null && climbed < MAX_CLIMB; climbed += 1) {
-      const parent = await ports.get(at.parent.id as TaskId);
-      if (parent === undefined) break;
-      if (oneOfTheFour(parent) && !ENDED.has(parent.work.stage)) return false;
-      at = parent;
-    }
-    return true;
+    return !(await partOfTheFour(task, ports.get));
   };
