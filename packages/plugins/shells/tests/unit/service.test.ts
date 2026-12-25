@@ -117,6 +117,22 @@ describe('adding a shell', () => {
     expect(!result.ok && result.refusal).toMatchObject({ status: 422, code: SHELL_CODES.invalid });
     expect(h.tree.calls).toEqual([]);
   });
+
+  test('with no connection to GitHub the plain sentence comes first, then nix’s own words, and nothing is written', async () => {
+    const h = shellsHarness();
+    const said =
+      "error: unable to download 'https://api.github.com/repos/me/shells/commits/main': Could not resolve host: api.github.com (6)";
+    h.nix.flakeMetadata = async () => err(said);
+    const result = await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+    const sentence = !result.ok ? result.refusal.sentence : '';
+    expect(sentence.startsWith('No connection to GitHub, nothing was changed. ')).toBe(true);
+    expect(sentence).toContain(said);
+    expect(h.tree.calls).toEqual([]);
+    // Another failure keeps nix's own words alone: no claim about the network that nothing said.
+    h.nix.flakeMetadata = async () => err('error: attribute web missing');
+    const other = await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+    expect(!other.ok && other.refusal.sentence).not.toContain('No connection to GitHub');
+  });
 });
 
 describe('preview', () => {
@@ -249,6 +265,39 @@ describe('launch parts (Q18: a ferret enters a shell only when its runtime names
     expect(parts).toEqual([{ kind: 'shell', name: 'web', env: { PATH: '/nix/store/x/bin:/usr/bin', GIT_SSL: 'x' } }]);
     await h.service.launchParts('web');
     expect(h.nix.builds).toBe(1);
+  });
+
+  describe('the runtime file’s own `shell` field', () => {
+    test('a runtime enters the shell its file names, whatever the runtime is called', async () => {
+      const h = withWeb({ runtimeShells: { 'night-owl': 'web' } });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      expect(await h.service.launchParts('night-owl')).toEqual([
+        { kind: 'shell', name: 'web', env: { PATH: '/nix/store/x/bin:/usr/bin', GIT_SSL: 'x' } },
+      ]);
+      // a runtime whose file names none still gets nothing, and the shell called by another runtime's name is not theirs
+      expect(await h.service.launchParts('other')).toEqual([]);
+    });
+
+    test('the field wins over a shell called by the runtime’s own name', async () => {
+      const h = withWeb({ runtimeShells: { web: 'api' } });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      await h.service.add({ name: 'api', item: ShellItemSchema.parse(webItem) });
+      expect((await h.service.launchParts('web')).map(part => (part.kind === 'shell' ? part.name : part.kind))).toEqual(
+        ['api'],
+      );
+    });
+
+    test('a shell the file names that does not exist (removed, or never added) is said in words, never silently without it', async () => {
+      const h = withWeb({ runtimeShells: { web: 'gone' } });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      const parts = await h.service.launchParts('web');
+      expect(parts).toHaveLength(1);
+      expect(parts[0]).toMatchObject({ kind: 'instruction' });
+      const said = parts[0]?.kind === 'instruction' ? parts[0].text : '';
+      expect(said).toContain('The shell "gone" was meant for this ferret but no shell of that name exists now');
+      expect(said).toContain('the shells there are: web');
+      expect(h.nix.builds).toBe(0);
+    });
   });
 
   describe('a shell that brings a program of the ferret’s own client’s name', () => {

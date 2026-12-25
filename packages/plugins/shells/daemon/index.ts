@@ -1,5 +1,7 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import type { ConfigCollectionDef } from '@ferretry/kernel/contract';
+import { RUNTIME_ITEMS, type RuntimeFile } from '@ferretry/plugin-runtimes/contract';
 import manifest from '../manifest.ts';
 import { nixTool } from './adapters/nix.ts';
 import { lockKeeper } from './lib/lock-keeper.ts';
@@ -16,6 +18,12 @@ export default implementDaemon(manifest, {
   build: ({ kernel }) => {
     const service = createShellsService({
       config: kernel.config,
+      runtimeShell: runtime =>
+        (
+          kernel.config.collection(RUNTIME_ITEMS as ConfigCollectionDef<RuntimeFile>).get(runtime) as
+            | RuntimeFile
+            | undefined
+        )?.shell,
       state: kernel.state,
       nix: nixTool(kernel.spawn, nixLocator(kernel)),
       clock: kernel.clock,

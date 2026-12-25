@@ -368,6 +368,20 @@ test('real get preserves an Antigravity runtime channel; cached channel reads ne
   expect(await bare.api.channel(RuntimeIdSchema.parse('custom'))).toBeUndefined();
 });
 
+test('a runtime file that names a shell is read like any other: the shell field is no longer refused as unsupported', async () => {
+  const f = await fixture({
+    key: 'antigravity',
+    signIn: 'machine',
+    files: {
+      custom: { harness: 'antigravity', login: 'antigravity', profile: 'plain', shell: 'web' },
+    },
+  });
+  const read = await f.api.get(RuntimeIdSchema.parse('custom'));
+  expect(String(read?.id)).toBe('custom');
+  expect(JSON.stringify(read)).not.toContain('not supported by Ferretry yet');
+  expect(await f.api.resolve(RuntimeIdSchema.parse('custom'))).toMatchObject({ ok: true });
+});
+
 test('native runtime names are refused before they can become file paths, with a usable suggestion', async () => {
   const f = await fixture();
   for (const name of ['custom/', '../outside', 'Bad Name']) {
