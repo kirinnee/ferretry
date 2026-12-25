@@ -38,6 +38,10 @@ const rowsOf = (r: Pick<RebuildRig, 'w'>): Tables => {
   );
 };
 
+/** All of a row but these cells. */
+const without = (row: Row | undefined, ...names: readonly string[]): Row =>
+  Object.fromEntries(Object.entries(row ?? {}).filter(([name]) => !names.includes(name)));
+
 /** A computer that has these rows of an older program and nothing else. */
 const left = <R extends Pick<RebuildRig, 'w'>>(r: R, tables: Tables): R => {
   r.w.db.exec('DELETE FROM round_runs');
@@ -113,14 +117,20 @@ describe('a loop of the kind that is gone', () => {
 
     const after = rowsOf(r);
     for (const [table, rows] of Object.entries(before)) {
-      // Only the run itself says something new: its end.
-      if (table !== 'round_runs') expect(after[table], table).toEqual(expect.arrayContaining([...rows]));
+      // Only the run and its open round say something new: that they are over.
+      if (table === 'round_runs' || table === 'rounds') continue;
+      for (const row of rows) expect(after[table] ?? [], table).toContainEqual(row);
     }
     const [run] = before.round_runs ?? [];
     const [ended] = after.round_runs ?? [];
     expect(after.round_runs).toHaveLength(1);
-    expect({ ...ended, state: run?.state, reason: run?.reason, ended_at: run?.ended_at }).toEqual({ ...run });
+    expect(without(ended, 'state', 'reason', 'ended_at')).toEqual(without(run, 'state', 'reason', 'ended_at'));
     expect(ended?.state).toBe('stopped');
+    const [open] = before.rounds ?? [];
+    const [closed] = after.rounds ?? [];
+    expect(after.rounds).toHaveLength(1);
+    expect(without(closed, 'state', 'ended_at', 'rev')).toEqual(without(open, 'state', 'ended_at', 'rev'));
+    expect(closed?.state).toBe('closed');
     expect(await typed(r, 'round show')).toContain('fnd-1  iss-1  high rules');
     const shown = await page(r);
     expect(shown).toContain('an update took this older kind of loop away');
