@@ -56,7 +56,7 @@ export class RebuildStart {
   }
 
   async start(caller: LoopCaller, requestId: string, rawTask: string, body: RoundStartRequest): Promise<RoundRunRow> {
-    const { runs, choice, ferrets, limits, commands, settings, nowMs, kick } = this.deps;
+    const { runs, choice, ferrets, limits, commands, nowMs, kick } = this.deps;
     const facts = await this.facts(rawTask);
     const { task, project } = facts;
     const request = RoundStartRequestSchema.parse(body);

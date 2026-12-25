@@ -71,7 +71,10 @@ describe('putting a task on the rebuild loop', () => {
   });
 
   it.each([
-    ['tiny', 'fy task spec --template tiny, fill it in, fy task spec F12 --file <path> (three parts, no yes is asked for)'],
+    [
+      'tiny',
+      'fy task spec --template tiny, fill it in, fy task spec F12 --file <path> (three parts, no yes is asked for)',
+    ],
     ['medium', 'fy task spec --template make, fill it in, fy task spec F12 --file <path>. Then'],
   ] as const)('should start no %s task without a plan, and name the one step before it', async (size, step) => {
     const { start } = await starting(fakes => {

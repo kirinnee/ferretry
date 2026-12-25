@@ -477,7 +477,21 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(tiny.out).toContain('## Built check');
     expect((await type('taskTemplate', 'make')).out).toContain('## Done when');
     const triaged = await fy(
-      ['task', 'triage', ids.watch, '--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'yes', '--loop-why', 'asked for'],
+      [
+        'task',
+        'triage',
+        ids.watch,
+        '--kind',
+        'make',
+        '--size',
+        'tiny',
+        '--risk',
+        'low',
+        '--loop',
+        'yes',
+        '--loop-why',
+        'asked for',
+      ],
       'lead',
     );
     expect(triaged.code, `${triaged.err}${triaged.out}`).toBe(0);
