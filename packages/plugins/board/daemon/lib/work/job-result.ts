@@ -71,14 +71,18 @@ export const resultWords = (record: ResultRecord): { readonly premise: string; r
   };
 };
 
-/** The presses of a result item: "Got it", and "Repair them all" only when there are small notes to repair. */
+/**
+ * The presses of a result item: "Got it", and "Repair them all" only when there are small notes and somebody here repairs them. A press
+ * nobody takes would still count as the answer, and the notes would be gone.
+ */
 export const GOT_IT = 'got-it';
 export const REPAIR_ALL = 'repair-all';
 export const resultPresses = (
   record: Pick<ResultRecord, 'notes'>,
+  canRepair: boolean,
 ): readonly { readonly id: string; readonly label: string; readonly detail: string }[] => [
   { id: GOT_IT, label: 'Got it', detail: 'You have read it.' },
-  ...(record.notes.length === 0
+  ...(record.notes.length === 0 || !canRepair
     ? []
     : [{ id: REPAIR_ALL, label: 'Repair them all', detail: 'One ferret fixes every small note, with no loop, and you are shown a new result.' }]),
 ];

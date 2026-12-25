@@ -349,9 +349,10 @@ describe('the words and presses of a loop’s result', () => {
     should(context).containEql('- note 15').and.not.containEql('- note 16');
     should(context).endWith('...and 5 more.');
   });
-  it('should offer "Repair them all" beside "Got it" only when there are notes', () => {
-    should(resultPresses({ notes: NOTES }).map(press => press.id)).eql(['got-it', 'repair-all']);
-    should(resultPresses({ notes: [] }).map(press => press.id)).eql(['got-it']);
+  it('should offer "Repair them all" beside "Got it" only when there are notes and somebody repairs', () => {
+    should(resultPresses({ notes: NOTES }, true).map(press => press.id)).eql(['got-it', 'repair-all']);
+    should(resultPresses({ notes: [] }, true).map(press => press.id)).eql(['got-it']);
+    should(resultPresses({ notes: NOTES }, false).map(press => press.id)).eql(['got-it']);
   });
   it('should key a pass by its time, under the prefix every result of the task shares', () => {
     should(passEntry(ID, 5)).equal('result:F1:5');

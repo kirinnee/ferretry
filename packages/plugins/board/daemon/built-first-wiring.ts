@@ -8,7 +8,7 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
   formatTaskRef,
-  type RepairPressed,
+  type ResultRepairTaker,
   type RoundRolesSource,
   type Task,
   type TaskId,
@@ -70,7 +70,7 @@ export interface BuiltFirstNeeds {
   };
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** Whoever repairs the small notes of a loop's result: the first taker of `board.result-repair`. */
-  readonly repair?: (task: TaskId, at: number) => Promise<RepairPressed | undefined>;
+  readonly repairer?: () => ResultRepairTaker | undefined;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
 }
@@ -223,7 +223,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
-    ...(needs.repair === undefined ? {} : { repair: needs.repair }),
+    ...(needs.repairer === undefined ? {} : { repairer: needs.repairer }),
     note: needs.note,
   });
 
