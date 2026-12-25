@@ -89,10 +89,6 @@ export const unreadableWardenConfig: WardenConfig = {
 export const UNREADABLE_WARDEN_SENTENCE =
   'Ferretry cannot read warden.yaml, so your Warden settings do not count right now. Until it is fixed the Warden moves, restarts, stops and nudges no ferret, answers no prompt and starts no paid check. It still watches and tells the leads. Settings › Files shows what is wrong.';
 
-/** The sentence while a first `warden.yaml` (or one whose kept copy is lost) WAITS for the owner's yes: nothing is in effect, so the same state runs. */
-export const WAITING_WARDEN_SENTENCE =
-  'warden.yaml waits for your yes, and no earlier settings are kept. Until you answer, the Warden moves, restarts, stops and nudges no ferret, answers no prompt and starts no paid check.';
-
 export interface StoredWardenConfig {
   readonly config: WardenConfig;
   /** Non-empty exactly when the stored document could not be used as written. */

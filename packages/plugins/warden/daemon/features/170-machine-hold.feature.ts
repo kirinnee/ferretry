@@ -55,7 +55,7 @@ function register({
         try {
           syncLoad();
           await pressureNotice.sync(kernel.loop?.machineHold?.(), kernel.loop?.machineStrain?.());
-          await settingsNotice.sync(configStore.cannotRead());
+          await settingsNotice.sync(configStore.unread() !== undefined);
         } catch (error) {
           kernel.log.warn('warden: the machine pressure notice could not be updated', { error: String(error) });
         } finally {
