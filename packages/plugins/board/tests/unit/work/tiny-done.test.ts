@@ -104,7 +104,8 @@ const rig = () => {
     held: [ID] as TaskId[],
     items: [item()] as OwnItem[],
     change: read(),
-    watched: [] as readonly string[] | undefined,
+    watched: [] as readonly string[],
+    unread: false,
     asked: [] as string[],
     takes: true,
     finished: [] as TaskId[],
@@ -125,7 +126,10 @@ const rig = () => {
       if (world.fails) throw new Error('asks is down');
       return world.items;
     },
-    watched: async () => world.watched,
+    watched: async () => {
+      if (world.unread) throw new Error('nobody can say');
+      return world.watched;
+    },
     change: async () => world.change,
     sayNotCommitted: async each => {
       world.asked.push(each.id);
@@ -216,8 +220,9 @@ describe('a tiny task that ends by itself', () => {
   it('should stay while a watch runs on it or nobody can say, after a start too, and end once none does', async () => {
     const { world, service } = rig();
     world.atWork = [task()];
-    world.watched = undefined;
+    world.unread = true;
     await service.tidy();
+    world.unread = false;
     world.watched = [ID];
     await service.tidy();
     should(world.finished).eql([]);

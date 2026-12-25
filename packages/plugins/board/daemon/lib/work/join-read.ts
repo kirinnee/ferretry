@@ -1,7 +1,7 @@
 /** Snapshot and authenticated caller facts feed the read-only join simulation. */
-import type { RoundRole, Task, TaskId } from '../../../contract/index.ts';
+import type { TaskWorker, Task, TaskId } from '../../../contract/index.ts';
 import type { WorkJoinReport, WorkJoinReplacement } from '../../../contract/work-join.ts';
-import { type BoardCaller, type BoardStanding } from '../board/authority.ts';
+import type { BoardCaller, BoardStanding } from '../board/authority.ts';
 import { requireStanding } from '../board/task-actions.ts';
 import { BoardError, BoardUnavailableError } from '../board/errors.ts';
 import { joinIntent, type JoinBoard, type JoinTrains } from './join.ts';
@@ -9,7 +9,7 @@ import { joinIntent, type JoinBoard, type JoinTrains } from './join.ts';
 interface WorkJoinPorts {
   readonly board: (intent: TaskId) => Promise<JoinBoard>;
   readonly running: () => Promise<ReadonlySet<string>>;
-  readonly roles: (live: ReadonlySet<string>) => Promise<readonly RoundRole[]>;
+  readonly roles: (live: ReadonlySet<string>) => Promise<readonly TaskWorker[]>;
   readonly standing: (caller: BoardCaller, task: Task) => Promise<BoardStanding>;
   readonly now: () => string;
   readonly trains: JoinTrains;
@@ -37,7 +37,7 @@ export class WorkJoinRead {
       marks.push({ task: id, by: intent, reason, source: standing === 'owner-human' ? 'owner' : 'lead' });
     }
     const live = await this.ports.running();
-    let roles: readonly RoundRole[] = [];
+    let roles: readonly TaskWorker[] = [];
     if (marks.length > 0) {
       try {
         roles = await this.ports.roles(live);
