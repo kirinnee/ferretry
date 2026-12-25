@@ -89,6 +89,7 @@ packages/plugins/connections/tests/unit/relay/discovery.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/dh-theme.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/durian-asks.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/durian-main-thread.test.ts
+packages/plugins/conversation/tests/unit/app/hypermedia/old-messages.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/parts.test.tsx
 packages/plugins/conversation/tests/unit/app/render/fy-render-opt-in.test.ts
 packages/plugins/git-accounts/tests/unit/gh-shim-security.test.ts

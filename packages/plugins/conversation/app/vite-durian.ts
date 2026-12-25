@@ -94,6 +94,7 @@ function installedPackage(): Installed {
 const insideDurian = (importer: string, root: string): boolean => importer.startsWith(root + sep);
 
 /** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). Each path is written whole: knip follows no built one. */
+const FRAME_BOX = fileURLToPath(new URL('./hypermedia/durian-shims/frame-box.ts', import.meta.url));
 const HELD_ENGINES = fileURLToPath(new URL('./hypermedia/durian-shims/held-engines.ts', import.meta.url));
 const PAGE_MARKDOWN = fileURLToPath(new URL('./hypermedia/durian-shims/page-markdown.ts', import.meta.url));
 const TEXT_WIDTH = fileURLToPath(new URL('./hypermedia/durian-shims/text-width.ts', import.meta.url));
@@ -115,6 +116,8 @@ const REDIRECTS: readonly (readonly [importers: readonly string[], targets: read
   [['core/chipw.ts'], ['core/scene'], TEXT_WIDTH],
   // The renderer runs on the page and the reader in the worker: this one import put markdown-it on the page as well.
   [['react/markdown.tsx'], ['markdown', 'parts/gallery/open-image'], PAGE_MARKDOWN],
+  // The room inside a bordered box, measured and written again for every message: it styled each one twice (header of the stand-in).
+  [['react/table-more.ts'], ['ui/frame-box'], FRAME_BOX],
   // The strict entry names every part, and the package says some of them have effects: a bundler keeps them, with the 3D engine.
   [
     ['react/strict.tsx'],

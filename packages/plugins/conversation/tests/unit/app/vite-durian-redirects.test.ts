@@ -9,6 +9,7 @@ import { describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
+import * as frameBox from '../../../app/hypermedia/durian-shims/frame-box.ts';
 import * as heldEngines from '../../../app/hypermedia/durian-shims/held-engines.ts';
 import * as pageMarkdown from '../../../app/hypermedia/durian-shims/page-markdown.ts';
 import * as textWidth from '../../../app/hypermedia/durian-shims/text-width.ts';
@@ -115,9 +116,18 @@ describe('the renderer the page holds', () => {
     expect([...(used.get(shim('page-markdown.ts')) ?? [])].filter(name => !(name in pageMarkdown))).toEqual([]);
     expect([...(used.get(shim('text-width.ts')) ?? [])].filter(name => !(name in textWidth))).toEqual([]);
     expect([...(used.get(shim('undrawn-parts.ts')) ?? [])].filter(name => !(name in undrawnParts))).toEqual([]);
+    expect([...(used.get(shim('frame-box.ts')) ?? [])].filter(name => !(name in frameBox))).toEqual([]);
     expect(used.has(shim('undrawn-parts.ts'))).toBe(true);
     expect(used.has(shim('page-markdown.ts'))).toBe(true);
     expect(used.has(shim('text-width.ts'))).toBe(true);
+  });
+
+  it('measures no room around a message: that wrote on its root and styled every message twice', () => {
+    expect(files).toContain('react/table-more.ts');
+    expect(files).not.toContain('ui/frame-box.ts');
+    expect(used.has(shim('frame-box.ts'))).toBe(true);
+    expect(frameBox.roomOf().framed).toBe(false);
+    expect(frameBox.docRoomJob()()).toBeUndefined();
   });
 });
 

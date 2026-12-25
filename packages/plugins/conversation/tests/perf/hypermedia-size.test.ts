@@ -133,6 +133,12 @@ describe('the transcript bundle', () => {
     expect(real.firstModules.some(path => path.endsWith('hypermedia/durian-shims/text-width.ts'))).toBe(true);
   });
 
+  test('the page measures no room around a message (it styled every message twice at 1280 px)', () => {
+    const found = [...real.firstModules, ...real.lazy.flatMap(chunk => chunk.modules)];
+    expect(found.some(path => durianModule(path) === 'src/ui/frame-box.ts')).toBe(false);
+    expect(found.some(path => path.endsWith('hypermedia/durian-shims/frame-box.ts'))).toBe(true);
+  });
+
   test('no YAML reader is in the first load: no part a message draws reads YAML', () => {
     expect(real.firstModules.filter(path => /\/node_modules\/yaml\//u.test(path))).toEqual([]);
   });
