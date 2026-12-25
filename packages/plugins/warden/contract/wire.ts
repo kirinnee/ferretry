@@ -16,7 +16,7 @@ import {
 import { InstantSchema, NonNegativeFiniteSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contract';
-import { DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
+import { DEFAULT_DECISION_ENDPOINT, DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
 import { WARDEN_JEV_KEY_REFERENCE } from './jev-key.ts';
 import { OnePressReportSchema, WardenAutoMoveLoginsSchema } from './one-press.ts';
 import {
@@ -341,6 +341,18 @@ export function wardenNotes(written: unknown): readonly string[] {
   return parts.length === 0 ? [] : [parts.join(' ')];
 }
 
+/** Where the Warden's own Jev checks go: the named address, else TypeSafe's own. */
+const jevAddress = (endpoint: string | undefined): string => endpoint ?? DEFAULT_DECISION_ENDPOINT;
+
+/** An address by its host only (an address can hold a key in its path, and the sentence is logged as written). */
+const hostOf = (endpoint: string | undefined): string => {
+  try {
+    return new URL(jevAddress(endpoint)).host;
+  } catch {
+    return 'an address that is not readable';
+  }
+};
+
 /**
  * A daily amount for a sentence the approval window shows (it hides what is past 159 characters): as written while it is short,
  * else rounded UP to four places, so the line never says less than the file allows and the end of the sentence stays in view.
@@ -391,6 +403,16 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   if (now.guard.threshold < was.guard.threshold)
     out.push(
       `Jev’s word that a ferret can be left alone, or is stuck, counts from ${percent(now.guard.threshold)} sure (was ${percent(was.guard.threshold)})`,
+    );
+  if (jevAddress(now.guard.endpoint) !== jevAddress(was.guard.endpoint))
+    out.push(
+      hostOf(now.guard.endpoint) === hostOf(was.guard.endpoint)
+        ? `Jev checks may go to another path on ${hostOf(now.guard.endpoint)}`
+        : `Jev checks may go to ${hostOf(now.guard.endpoint)}, which then gets your Jev key and the end of ferrets’ screens`,
+    );
+  if (now.guard.model !== was.guard.model)
+    out.push(
+      `Jev checks may ask the model ${now.guard.model}, which can cost more than Ferretry counts (was ${was.guard.model})`,
     );
   if (!was.autoMove.enabled && now.autoMove.enabled) out.push(AUTO_MOVE_WORDS);
   if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour)
