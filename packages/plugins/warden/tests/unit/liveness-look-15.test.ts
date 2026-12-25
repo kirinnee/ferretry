@@ -76,7 +76,7 @@ describe('the values', () => {
       WARDEN_LIVENESS_JUDGING_SECONDS,
       WARDEN_IDLE_LOOK_SECONDS,
       WARDEN_LOOP_DETECTOR_TICK_SECONDS,
-    ]).eql([15, 30, 15, 30]);
+    ]).eql([15, 30, 30, 30]);
   });
 });
 

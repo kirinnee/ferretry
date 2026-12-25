@@ -65,9 +65,16 @@ export const WARDEN_LIVENESS_JUDGING_SECONDS = 30;
 
 /**
  * How often a ferret that waits on its owner (its turn is over) is looked at. Equal to the look = every ferret every look.
- * If 15 s costs more than 5 percent of one core for 100 ferrets, this becomes 30: the idle ones are looked at every second look.
+ * Measured by umar (100 ferrets, a busy server): a full round at 15 s is about 40 percent of one core, so the idle ones are looked at
+ * every second look (30 s); 15 here would look at all of them every look.
  */
-export const WARDEN_IDLE_LOOK_SECONDS = 15;
+export const WARDEN_IDLE_LOOK_SECONDS = 30;
+
+/** The full look (process tree, transcript) of every ferret: every 30 s; the 15 s looks between take the screen alone. */
+export const WARDEN_FULL_LOOK_SECONDS = 30;
+
+/** The same for a ferret at rest (its turn is over and no program ran at the last full look): the 100 idle ones are where the cost is. */
+export const WARDEN_REST_FULL_LOOK_SECONDS = 60;
 
 /** How often the loop detector runs: its own clock, not the look's (it reads 200 events per ferret in the Warden's one queue). */
 export const WARDEN_LOOP_DETECTOR_TICK_SECONDS = 30;

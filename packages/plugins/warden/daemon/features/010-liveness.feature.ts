@@ -2,14 +2,17 @@ import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { livenessTargets, modelEvidence, transcriptDigest } from '../fleet.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
+import { waitingOnOwner } from '../lib/sus.ts';
 import { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
 import {
   type WardenContext,
   type WardenBindings,
   stopwatch,
+  WARDEN_FULL_LOOK_SECONDS,
   WARDEN_IDLE_LOOK_SECONDS,
   WARDEN_LIVENESS_JUDGING_SECONDS,
   WARDEN_LIVENESS_TICK_SECONDS,
+  WARDEN_REST_FULL_LOOK_SECONDS,
 } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -44,13 +47,20 @@ function register({
   // watching. It runs only while Terminals is on: off, no ferret is looked at, Ferrets' own account stands in (a
   // running ferret counts as watched) and `dead_monitor`, `sus_*` and `agent_frozen` do not run.
   /** One look at a ferret: its own pane, the transcript's growth, and what the MODEL wrote (by author). Total. */
-  const takeSample = async (target: { readonly id: string }): Promise<LivenessSample> => {
+  // A look every 15 s takes the SCREEN alone (about 2 ms a ferret, the work counters and the footer are on it). The full look — the process
+  // tree and the two reads of the transcript, about 60 ms a ferret — comes every 30 s, and every 60 s for a ferret at rest (its turn
+  // is over and no program ran at its last full look): where the cost of 100 ferrets is. Facts a screen-only look does not carry are
+  // absent, which the monitor reads as "not seen this look", never as "nothing there". The 10 s dialog look sees every question.
+  const lastFull = new Map<string, { readonly atMs: number; readonly running: boolean }>();
+  /** The whole look: the screen, the process tree, the transcript and what the model wrote. The ladder's fresh look before it acts is always this one. */
+  const fullSample = async (target: { readonly id: string }): Promise<LivenessSample> => {
     const pane = terminals();
     if (pane === undefined) return {};
+    const ferret = target.id as FerretId;
     const [sample, transcriptHash, model] = await Promise.all([
-      pane.liveness(target.id as FerretId).catch((): LivenessSample => ({})),
-      transcriptDigest(conversation, target.id as FerretId),
-      modelEvidence(conversation, target.id as FerretId),
+      pane.liveness(ferret).catch((): LivenessSample => ({})),
+      transcriptDigest(conversation, ferret),
+      modelEvidence(conversation, ferret),
     ]);
     return {
       ...sample,
@@ -58,12 +68,30 @@ function register({
       ...(model === undefined ? {} : { model }),
     };
   };
+  const takeSample = async (target: { readonly id: string; readonly turnState?: string }): Promise<LivenessSample> => {
+    const pane = terminals();
+    if (pane === undefined) return {};
+    const ferret = target.id as FerretId;
+    const now = nowMs();
+    const last = lastFull.get(target.id);
+    const atRest = waitingOnOwner(target.turnState as never, false) && last?.running !== true;
+    const everyMs = (atRest ? WARDEN_REST_FULL_LOOK_SECONDS : WARDEN_FULL_LOOK_SECONDS) * 1000;
+    if (last !== undefined && now - last.atMs < everyMs)
+      return await pane.liveness(ferret, { screenOnly: true }).catch((): LivenessSample => ({}));
+    const sample = await fullSample(target);
+    lastFull.set(target.id, { atMs: now, running: sample.subprocessAlive === true });
+    return sample;
+  };
   const liveness = new WardenLivenessMonitor(
     {
-      targets: async () =>
-        await Promise.all(
+      targets: async () => {
+        const targets = await Promise.all(
           livenessTargets(await fleetNow()).map(async target => ({ ...target, launch: await launchKey(target.id) })),
-        ),
+        );
+        const present = new Set(targets.map(target => target.id));
+        for (const id of lastFull.keys()) if (!present.has(id)) lastFull.delete(id);
+        return targets;
+      },
       sample: takeSample,
       // A nudge Mailbox only queued has landed when its send says `delivered`; anything else is not a receipt.
       receipt: async (ferret, sendId) =>
@@ -107,7 +135,7 @@ function register({
   };
 
   return {
-    bindings: { takeSample, liveness, monitorOn },
+    bindings: { takeSample: fullSample, liveness, monitorOn },
     lifecycleOrder: 1,
     arm: (stopped: () => boolean) => {
       // The liveness monitor's own tick (today's): one at a time — a slow tick is skipped over, never stacked. A quiet
