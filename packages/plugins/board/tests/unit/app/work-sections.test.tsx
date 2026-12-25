@@ -54,6 +54,47 @@ const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort>
 const sections = (root: ParentNode): string[] =>
   [...root.querySelectorAll('[data-section]')].map(node => node.getAttribute('data-section') ?? '');
 
+const WHEN = '2026-08-01T09:00:00.000Z';
+const NOVA = { kind: 'ferret', ferret: 'mvudnuly-ec442385', name: 'nova' };
+const sleeping = (over: Record<string, unknown>) =>
+  boardTask('F1', {
+    laneId: 'parked',
+    lane: 'parked',
+    work: {
+      kind: 'make',
+      stage: 'work',
+      snooze: { since: WHEN, by: NOVA, why: 'the new logo comes first', ends: [{ kind: 'release' }], ...over },
+    },
+  });
+const asleep = (root: ParentNode): string =>
+  must(root.querySelector('[data-section="snooze"]'), 'the sleeping part').textContent ?? '';
+
+describe('a sleeping task', () => {
+  it('says first what it waits for, who set it and why, and has no button for it', async () => {
+    const root = await open(sleeping({}));
+    expect(asleep(root)).toContain('Waits until the next release');
+    expect(asleep(root)).toContain('Snoozed by nova: the new logo comes first');
+    expect(root.querySelectorAll('[data-section="snooze"] button')).toHaveLength(0);
+  });
+
+  it('names every end when there are several, and says when none can come any more', async () => {
+    const ends = [
+      { kind: 'merged', repo: 'o/r', number: 41 },
+      { kind: 'done', task: 'F9' },
+    ];
+    const root = await open(sleeping({ ends, toldAt: WHEN }));
+    expect([...root.querySelectorAll('[data-section="snooze"] li')].map(node => node.textContent)).toEqual([
+      'pull request 41 is merged',
+      '&F9 is done',
+    ]);
+    expect(asleep(root)).toContain('This can no longer happen');
+  });
+
+  it('a task that is awake has no such section', async () => {
+    expect(sections(await open(boardTask('F1')))).not.toContain('snooze');
+  });
+});
+
 const answered = (task: ReturnType<typeof boardTask>) => ({
   task,
   made: [],

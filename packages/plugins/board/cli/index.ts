@@ -54,7 +54,7 @@ const first = (invocation: VerbInvocation): string => invocation.args[0] ?? '';
  */
 export default implementCli(manifest, {
   build: context => {
-    const { client, io } = context;
+    const { client, io, clock } = context;
     const extras = extrasOf(context, io);
     const output = outputOf(io);
     const gateway = new ClientBoardGateway(client);
@@ -69,6 +69,7 @@ export default implementCli(manifest, {
       ownFerret: own,
       environment: extras.env !== undefined,
       related: new RelatedCheck(gateway, output, own),
+      nowMs: clock === undefined ? undefined : () => clock.nowMs(),
     });
     const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const work = new WorkController({
@@ -249,6 +250,20 @@ export default implementCli(manifest, {
             kind: text(invocation, 'kind'),
             on: text(invocation, 'on'),
           });
+        }),
+        'task snooze': verb(async invocation => {
+          await board.snooze(first(invocation), {
+            ...withJson(invocation),
+            until: text(invocation, 'until'),
+            untilMerged: text(invocation, 'until-merged'),
+            untilDone: text(invocation, 'until-done'),
+            untilRelease: text(invocation, 'until-release'),
+            why: text(invocation, 'why'),
+            asked: text(invocation, 'asked'),
+          });
+        }),
+        'task wake': verb(async invocation => {
+          await board.wake(first(invocation), withReason(invocation));
         }),
         'task depend': verb(async invocation => {
           await board.depend(first(invocation), invocation.args[1] ?? '', {

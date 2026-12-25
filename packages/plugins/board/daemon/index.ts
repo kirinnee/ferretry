@@ -100,6 +100,11 @@ export default implementDaemon(manifest, {
       // moved the task; the first no wins, with its reason.
       moving: async ({ card: task, ...rest }) => await ctx.hooks.decide(CardMoving, { task: task, ...rest }),
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
+      // A taker knows how many ferrets a run holds only while the run is active.
+      roundsRun: async task => {
+        const held = ctx.hooks.contributions(WorkDispatch).map(async each => await each.item.startFerrets?.(task));
+        return (await Promise.all(held)).some(count => count !== undefined);
+      },
       product: 'ferretry',
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.

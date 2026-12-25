@@ -39,8 +39,11 @@ export interface AlertAbout {
 export interface BoardAlertPorts {
   /** How the session takes messages, as the send path reads it; `undefined` when it cannot be read. */
   mode(ferret: string): Promise<InteractionMode | undefined>;
-  /** Sends the alert to the session through the ordinary send path, as the Board's; `about` says what becomes of it when the session is stopped. */
-  send(ferret: string, message: string, about?: AlertAbout): Promise<void>;
+  /**
+   * Sends the alert to the session through the ordinary send path, as the Board's; `about` says what becomes of it when the session is
+   * stopped. One send id is delivered once, however often it is sent.
+   */
+  send(ferret: string, message: string, about?: AlertAbout, sendId?: string): Promise<void>;
   /**
    * Sends a task's REMINDER: as {@link send}, but one key per task, so it replaces the one still waiting in the same
    * queue instead of piling up behind it.
@@ -69,7 +72,7 @@ export class BoardAlerts {
     ferret: string,
     message: string,
     about?: TaskId,
-    options?: { readonly start?: boolean; readonly surface?: boolean },
+    options?: { readonly start?: boolean; readonly surface?: boolean; readonly sendId?: string },
   ): Promise<BoardAlertOutcome> {
     const mode = await this.ports.mode(ferret).catch(() => undefined);
     if (mode !== undefined && boardOnly(mode)) {
@@ -81,6 +84,7 @@ export class BoardAlerts {
       ferret,
       message,
       about === undefined ? undefined : { task: about, start: options?.start ?? true },
+      options?.sendId,
     );
     return 'sent';
   }

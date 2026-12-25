@@ -83,7 +83,9 @@ export function BoardTask({
   }).filter(segment => density === 'page' || !segment.optional);
   // What holds a task back or asks something of the owner is never clipped off the meta line: it has a row of its own.
   const isBadge = (segment: BoardSegment): boolean =>
-    segment.key.startsWith('badge-') || (segment.key === 'blocked' && task.badges?.includes('blocked') === true);
+    segment.key.startsWith('badge-') ||
+    segment.key === 'snooze' ||
+    (segment.key === 'blocked' && task.badges?.includes('blocked') === true);
   const badges = segments.filter(isBadge);
   const meta = segments.filter(segment => !isBadge(segment));
   return (

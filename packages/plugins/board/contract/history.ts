@@ -7,6 +7,7 @@
  */
 import type { TaskEvent } from './wire.ts';
 import { formatTaskRef } from './refs.ts';
+import { SNOOZE_KIND } from './work-blocks.ts';
 
 /** How a lane id or a session id reads to whoever is shown the line. */
 export type BoardNamer = (id: string) => string;
@@ -42,8 +43,10 @@ export function describeTaskEvent(event: TaskEvent, lane: BoardNamer, names: Boa
     case 'undepended':
       return `no longer depends on ${formatTaskRef(event.task)}: ${event.reason}`;
     case 'blocked':
+      if (event.kind === SNOOZE_KIND) return `snoozed: ${event.reason}`;
       return `blocked${event.kind === undefined ? '' : ` (${event.kind})`}: ${event.reason}`;
     case 'unblocked':
+      if (event.kind === SNOOZE_KIND) return `woke: ${event.reason ?? 'by hand'}`;
       return `unblocked${event.kind === undefined ? '' : ` (${event.kind})`}${event.reason === null ? '' : `: ${event.reason}`}`;
     case 'field-edited':
       return `edited ${event.field}`;

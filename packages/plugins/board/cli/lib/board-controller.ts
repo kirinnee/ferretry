@@ -26,12 +26,15 @@ import {
   buildAdoptAction,
   buildAssignAction,
   type BlockKindOptions,
+  type SnoozeOptions,
   buildBlockAction,
   buildBoardCreateRequest,
   buildBoardQuery,
   buildClaimAction,
   buildClarifyAction,
   buildDependAction,
+  buildSnoozeAction,
+  buildWakeAction,
   buildDropAction,
   buildEditAction,
   buildFileAction,
@@ -125,6 +128,8 @@ export interface BoardControllerDependencies {
   readonly environment?: boolean;
   /** Asks the daemon whether a new task duplicates one; absent, creates are never checked. */
   readonly related?: RelatedCheck | undefined;
+  /** Now, for a time typed as "Mon 9 AM"; absent when this fy has no clock, and then such a time is refused. */
+  readonly nowMs?: (() => number) | undefined;
 }
 
 /**
@@ -134,6 +139,10 @@ export interface BoardControllerDependencies {
  */
 export class BoardController {
   constructor(private readonly deps: BoardControllerDependencies) {}
+
+  private nowMs(): number {
+    return this.deps.nowMs?.() ?? refuse('this fy has no clock to read a time against');
+  }
 
   private get gateway(): BoardGateway {
     return this.deps.gateway;
@@ -390,6 +399,19 @@ export class BoardController {
     options: BoardCommonOptions & { readonly reason?: string; readonly kind?: string; readonly on?: string },
   ) {
     await this.perform('unblock', requireTaskRef(idText), options, buildUnblockAction(options.reason, options));
+  }
+
+  async snooze(idText: string, options: BoardCommonOptions & SnoozeOptions) {
+    await this.perform(
+      'snooze',
+      requireTaskRef(idText),
+      options,
+      buildSnoozeAction(options, () => this.nowMs()),
+    );
+  }
+
+  async wake(idText: string, options: BoardCommonOptions & { readonly reason?: string }) {
+    await this.perform('wake', requireTaskRef(idText), options, buildWakeAction(options.reason));
   }
 
   async depend(

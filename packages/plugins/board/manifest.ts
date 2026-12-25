@@ -817,6 +817,32 @@ export default definePlugin({
           { flag: '--on <task>', help: 'with --kind: the task it waited on' },
         ],
       }),
+      verb('task snooze', {
+        summary: 'put a task to sleep until a time or until something happens; the first end wakes it',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--why <why>', help: 'why it waits, in one sentence (required)' },
+          { flag: '--until <time>', help: 'a time in this computer\'s zone: "Mon 9 AM", "28 Dec 9:00", "in 3h"' },
+          { flag: '--until-merged <url>', help: 'a GitHub pull request is merged' },
+          { flag: '--until-done <task>', help: 'another task is done' },
+          { flag: '--until-release <version>', help: 'the project releases this version or a higher one, or "next"' },
+          {
+            flag: '--asked <words>',
+            help: "the owner's own words that put it off, exactly as they wrote them to you or your lead",
+          },
+        ],
+      }),
+      verb('task wake', {
+        summary: 'wake a snoozed task now',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--reason <why>', help: 'why now' },
+        ],
+      }),
       verb('task depend', {
         summary: 'a task waits on another until it ships, is released, or another kind of event',
         args: [

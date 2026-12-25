@@ -74,6 +74,7 @@ import {
   type RepositoryPoll,
 } from './query.ts';
 import { compareArguments, MAX_COMPARES_PER_PR, releaseCandidates, releasedIn, tagContains } from './releases.ts';
+import { SnoozeSeen, type SnoozeWant } from './snooze-seen.ts';
 import { createdPrUrls, TRANSCRIPT_EVENTS_SCANNED } from './transcript.ts';
 import { type ProjectRemote, readProjectRemotes, type UnfiledRefiler } from './unfiled.ts';
 import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
@@ -168,6 +169,8 @@ export class GitHubWatcher {
     Task['id'],
     { readonly session: string; readonly stamp: string; readonly work: FerretWork }
   >();
+  /** What GitHub said about the things snoozed tasks wait for. */
+  readonly snoozes = new SnoozeSeen();
   private remotes: { readonly at: number; readonly projects: readonly ProjectRemote[] } | undefined;
   /** A settle of the clash queue a tick owes: set when it failed, retried on every tick until it succeeds (the writes it follows are already stored). */
   private owed = false;
@@ -223,8 +226,9 @@ export class GitHubWatcher {
     const watched = await this.unarchived(tasks.filter(task => isWatched(task) && !isSettled(task)));
     const projects = await this.projectRemotes(nowMs);
     const candidates = await this.candidates(watched, projects);
-    const polls = this.polls(watched, candidates);
-    const fresh = this.freshRepositories(watched);
+    const wants = this.snoozes.wants(watched, projects);
+    const polls = this.polls(watched, candidates, wants);
+    const fresh = this.freshRepositories(watched, this.snoozes.unknown(wants));
     const { answers, reachable, polled } = await this.poll(polls, nowMs, fresh);
     // How many tasks hold each PR: one that only THIS task holds, under an older spec version, may be linked again for the spec that stands.
     const holders = new Map<string, number>();
@@ -389,6 +393,7 @@ export class GitHubWatcher {
   private polls(
     watched: readonly Task[],
     candidates: ReadonlyMap<string, TaskCandidates>,
+    wants: readonly SnoozeWant[],
   ): ReadonlyMap<string, RepositoryPoll> {
     const polls = new Map<string, { repo: string; numbers: Set<number>; branches: Set<string>; releases: boolean }>();
     const entry = (repo: string) => {
@@ -407,6 +412,11 @@ export class GitHubWatcher {
       }
       for (const candidate of candidates.get(task.id)?.branches ?? [])
         entry(candidate.repo).branches.add(candidate.branch);
+    }
+    for (const want of wants) {
+      const poll = entry(want.repo);
+      if ('number' in want) poll.numbers.add(want.number);
+      else poll.releases = true;
     }
     for (const key of this.offset.keys()) if (!polls.has(key)) this.offset.delete(key);
     return new Map(
@@ -443,7 +453,10 @@ export class GitHubWatcher {
    * polled at once rather than when its cadence next comes round, so a PR linked after it merged moves its
    * task within one tick. Each PR gets that one early look, whatever GitHub answers.
    */
-  private freshRepositories(watched: readonly Task[]): ReadonlyMap<string, readonly string[]> {
+  private freshRepositories(
+    watched: readonly Task[],
+    unknown: readonly SnoozeWant[],
+  ): ReadonlyMap<string, readonly string[]> {
     const fresh = new Map<string, string[]>();
     for (const task of watched) {
       for (const pr of prHistory(task)) {
@@ -454,6 +467,11 @@ export class GitHubWatcher {
         if (asked === undefined) fresh.set(repository, [key]);
         else asked.push(key);
       }
+    }
+    for (const want of unknown) {
+      const repository = repoKey(want.repo);
+      const key = 'number' in want ? prKey(want.repo, want.number) : `${repository} releases`;
+      if (!this.looked.has(key)) fresh.set(repository, [...(fresh.get(repository) ?? []), key]);
     }
     return fresh;
   }
@@ -494,6 +512,7 @@ export class GitHubWatcher {
       this.warned.delete(`repo:${key}`);
       this.offset.set(key, (this.offset.get(key) ?? 0) + poll.numbers.length);
       answers.set(key, answer);
+      this.snoozes.learn(poll.repo, answer);
       const open = [...answer.prs.values(), ...[...answer.branches.values()].flat()].some(
         pr => pr.observation.state === 'open',
       );

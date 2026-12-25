@@ -89,6 +89,10 @@ import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
+import { SnoozeAsks } from './adapters/snooze-asks.ts';
+import { AsksSpecTopics } from './adapters/spec-topics.ts';
+import { SnoozeKeeper, taskStandings } from './lib/work/snooze-keeper.ts';
+import { presenceOf } from './lib/board/activity.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
@@ -123,6 +127,8 @@ export interface BoardWiringNeeds {
   readonly moving: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moving']>;
   /** Publishes `board.card-moved` once a lane change landed. */
   readonly moved: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moved']>;
+  /** Whether review rounds run on a task now: asked before it is put to sleep. */
+  readonly roundsRun?: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['roundsRun']>;
   readonly product: string;
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
@@ -339,6 +345,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     threads: new AsksThreads(asks),
     moving: needs.moving,
     moved: needs.moved,
+    ...(needs.roundsRun === undefined ? {} : { roundsRun: needs.roundsRun }),
     archived,
     stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
     schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
@@ -462,8 +469,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const watch = githubWatchJob({
     alerts: {
       mode: async ferret => await messages.mode(ferret),
-      send: async (ferret, message, about) => {
-        await messages.send(ferret, message, `board-alert-${kernel.ids.mint('alert')}`, about);
+      send: async (ferret, message, about, sendId) => {
+        await messages.send(ferret, message, sendId ?? `board-alert-${kernel.ids.mint('alert')}`, about);
       },
       remind: async (ferret, message, task) => {
         await messages.remind(ferret, message, task, kernel.ids.mint('reminder'));
@@ -529,11 +536,39 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
   });
 
+  const topics = new AsksSpecTopics(asks, async project => (await projectBoards.project(project))?.name ?? project);
+  const snoozeAsks = new SnoozeAsks({
+    asks,
+    standing: async project => await topics.standing(project),
+    get: async id => await store.get(id),
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'owner' }, requestId),
+  });
+  const snoozes = new SnoozeKeeper({
+    candidates: async () => (await store.read('open')).cards,
+    write: async (id, decide) => await store.write(id, decide),
+    changed: tasks => {
+      for (const task of tasks) kernel.events.publish(BoardChanged, { projectId: task.projectId, taskIds: [task.id] });
+    },
+    now: () => clock.now(),
+    factsFor: async task => ({
+      ...watch.watcher.snoozes.factsFor(task),
+      task: await taskStandings(task, async id => await store.get(id)),
+    }),
+    alive: async ferret => presenceOf(await roster(), ferret) === 'alive',
+    // Only a word, never an order to start: a ferret that stops at this very moment finds it as a note on the task.
+    say: async (ferret, line, sendId, task) =>
+      (await watch.alerts.send(ferret, line, task, { start: false, surface: false, sendId })) === 'sent',
+    ask: async (task, snooze, reasons) => await snoozeAsks.raise(task, snooze, reasons),
+    questions: async () => await snoozeAsks.open(),
+    settle: async (task, since) => await snoozeAsks.settle(task, since),
+    diagnostics,
+  });
   const sweep = new BoardSweep({
     board: service,
     sessions: liveness,
     guard: liveness,
     stack,
+    snoozes,
     memory: sweepMemory,
     nudges: {
       // A stale task's nudge is a reminder (one per task, replacing the one still waiting); a go-ahead is said once.
@@ -622,6 +657,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
     const specAnswer = await specs.apply(entry, answer, committed);
     if (specAnswer !== undefined) return specAnswer;
+    const snoozeAnswer = await snoozeAsks.apply(entry, answer, committed);
+    if (snoozeAnswer !== undefined) return snoozeAnswer;
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };
