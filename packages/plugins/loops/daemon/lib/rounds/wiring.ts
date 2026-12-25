@@ -57,18 +57,15 @@ export interface RoundsWiring {
   readonly judged: (task: string, head: string) => Promise<boolean>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
-<<<<<<< bee493bddc40c1c0ba99b9b8140073baf9183ec1
   readonly rebuild: RebuildWiring;
   readonly loopRead: LoopReadService;
+  /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
+  readonly loopNow: LoopNow;
 }
 
 /** A plugin that may be off, or come later: asked at each use. */
 interface Late<Api> {
   current(): Api | undefined;
-=======
-  /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
-  readonly loopNow: LoopNow;
->>>>>>> 9a6ba4d56571c8da5466792f4225892cc4cec86a
 }
 
 export function buildRounds(input: {
@@ -93,16 +90,11 @@ export function buildRounds(input: {
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
-<<<<<<< bee493bddc40c1c0ba99b9b8140073baf9183ec1
   const board = boardAdapter(() => uses.board.current());
-  const ferrets = ferretsAdapter(needs.ferrets);
-=======
-  const board = boardAdapter(input.board);
-  const ferrets = ferretsAdapter(input.ferrets, {
+  const ferrets = ferretsAdapter(needs.ferrets, {
     nowMs: () => kernel.clock.nowMs(),
     isMember: ferret => input.rounds.isActiveMember(ferret),
   });
->>>>>>> 9a6ba4d56571c8da5466792f4225892cc4cec86a
   const limits = limitsAdapter({
     reconciler: input.reconciler,
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
@@ -131,18 +123,15 @@ export function buildRounds(input: {
     commands,
     wake: wakeAdapter(() => uses.conversation.current(), warn),
     limits,
-<<<<<<< bee493bddc40c1c0ba99b9b8140073baf9183ec1
     elsewhere: rebuild.elsewhere,
-=======
     family: new RunFamily({
       ended: new EndedRuns(input.db),
       active: async () => await runs.active(),
-      family: familyAdapter(input.ferrets),
+      family: familyAdapter(needs.ferrets),
       nowMs: () => kernel.clock.nowMs(),
       after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
       warn,
     }),
->>>>>>> 9a6ba4d56571c8da5466792f4225892cc4cec86a
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
@@ -194,7 +183,6 @@ export function buildRounds(input: {
       (await uses.asks.current()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-<<<<<<< bee493bddc40c1c0ba99b9b8140073baf9183ec1
   const loopRead = buildLoopRead({
     kernel,
     runner: { runs },
@@ -203,15 +191,5 @@ export function buildRounds(input: {
     uses,
     waitsFor: rebuild.waitsFor,
   });
-  return { service, runner, detail, runs, rebuild, loopRead, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
-=======
-  return {
-    service,
-    runner,
-    detail,
-    runs,
-    loopNow,
-    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
-  };
->>>>>>> 9a6ba4d56571c8da5466792f4225892cc4cec86a
+  return { service, runner, detail, runs, rebuild, loopRead, loopNow, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
 }
