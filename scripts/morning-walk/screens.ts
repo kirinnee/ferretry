@@ -12961,22 +12961,22 @@ async function s110(rig: Rig, w: World): Promise<void> {
         await make(
           'h-done',
           'said done (fy signal done): NEVER pushed',
-          "PERMIT: fy signal done 'my part is finished' ## sd1",
+          "PERMIT: fy signal done 'my part is finished'",
         );
         await make(
           'h-wait',
           'waits (fy signal waiting): NEVER pushed',
-          "PERMIT: fy signal waiting 'waiting for the lead to decide' ## sw1",
+          "PERMIT: fy signal waiting 'waiting for the lead to decide'",
         );
         await make(
           'h-ask',
           'asked its lead an open question and rests: NEVER pushed',
-          `PERMIT: fy send ${lead} 'Question: do you want A or B for the next step?' ## sq1`,
+          `PERMIT: fy send ${lead} 'Question: do you want A or B for the next step?'`,
         );
         await make(
           'h-reported',
           'wrote its lead a message after its last order: NEVER pushed',
-          `PERMIT: fy send ${lead} 'report: step one is finished' ## sr1`,
+          `PERMIT: fy send ${lead} 'report: step one is finished'`,
         );
       }
       if (!rest)
