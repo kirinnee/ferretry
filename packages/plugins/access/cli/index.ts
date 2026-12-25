@@ -3,6 +3,7 @@ import manifest from '../manifest.ts';
 import { desktopBrowserOpener } from './adapters/pair/browser-opener.ts';
 import { QrCodeTerminal } from './adapters/pair/qr-terminal.ts';
 import { ProcessTerminalSize } from './adapters/pair/screen.ts';
+import { typedCommand } from './lib/pair/typed-command.ts';
 import { sweepPairingRedirectState } from './adapters/pairing-redirect-sweep.ts';
 import { IntlLocalTime } from './adapters/passkey/local-time.ts';
 import { deviceVerbs } from './lib/device/commands.ts';
@@ -55,7 +56,11 @@ export default implementCli(manifest, {
           state === undefined ? undefined : { state, make: page => gateway.redirect(page) },
         ),
         redirectSweeper: { sweep: async () => void (await sweepPairingRedirectState(state, host.clock.now())) },
-        binaryName: BINARY_NAME,
+        binaryName: typedCommand(BINARY_NAME, {
+          typed: process.argv0,
+          program: process.execPath,
+          found: Bun.which(BINARY_NAME) ?? undefined,
+        }),
       });
     };
 
