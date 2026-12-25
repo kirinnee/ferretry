@@ -4,9 +4,9 @@
  * runtimes, skills), so a sentence reads the same wherever it is held. Pure and total.
  *
  * EVERYTHING IS SHOWN, OR THERE IS NO ALLOW. Nothing is hidden, cut or counted here: every changed key stands in the words with
- * its whole value, and words too long for a card say that it cannot be allowed there. The kernel (`held-for-agents.ts`)
- * passes every sentence through its own masking afterwards and takes the Allow away from one it hides a value in. That is why a
- * value stands as `name=value` between curved quotes: the kernel's rule for a value after a credential name reads exactly that.
+ * its whole value, however long. Whether they can be shown is the kernel's to say, in ONE place (`held-for-agents.ts`): words that are
+ * too long or that it hides a value in become `plain` and have no Allow. That is why a value stands as `name=value` between
+ * curved quotes: the kernel's rule for a value after a credential name reads exactly that.
  */
 
 /** One hold, said twice: `words` for the owner (what is set, whole), `plain` (which keys) for when the words cannot be shown. */
@@ -15,17 +15,31 @@ export interface HeldSaying {
   readonly plain: string;
 }
 
-/** The longest words a card carries beside an Allow; the kernel judges no text above 2,000 letters. */
-const WORDS_SHOWN = 1900;
-/** What longer words say instead: the kernel gives a sentence with these words no Allow. */
-const TOO_LONG = ' (too long to show here, so you cannot allow it here: open the file and add it yourself)';
+/**
+ * What a reader does not see or takes for something else: controls, format characters (zero width, direction), every character
+ * a font may leave out, the empty braille cell, every blank but the plain space, and a curved quote, which on a card is always ours.
+ */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800“”]|(?! )\p{Zs}/gu;
+const byNumber = (text: string): string =>
+  text
+    .split('')
+    .map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .join('');
+/** Text as JSON writes it, with every such character written by its number. */
+const escaped = (value: unknown): string => (JSON.stringify(value) ?? 'null').replace(UNSEEN, byNumber);
 
-/** Text as JSON writes it, with a curved quote written by its number: a curved quote on a card is always ours. */
-const escaped = (value: unknown): string =>
-  (JSON.stringify(value) ?? 'null').replace(/“/gu, '\\u201c').replace(/”/gu, '\\u201d');
-
-/** A text a sentence can carry as it is: no blank, no quote of any kind and no backslash, so its end is where it seems to be. */
-const standsBare = (text: string): boolean => /^[^\s"'`“”\\]+$/u.test(text);
+/** Whether a text reads as a switch, a number, a list or nothing (`false`, `7`, `[]`), so that without quotes it would look like one. */
+const readsAsValue = (text: string): boolean => {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** A text a sentence can carry as it is: nothing in it but signs everybody sees, so its end is where it seems to be. */
+const standsBare = (text: string): boolean =>
+  /^[^\s"'`\\]+$/u.test(text) && text.search(UNSEEN) < 0 && !readsAsValue(text);
 
 /** A value as a sentence shows it: a plain word bare, everything else the way JSON writes it. */
 const shown = (value: unknown): string => (typeof value === 'string' && standsBare(value) ? value : escaped(value));
@@ -98,7 +112,7 @@ const leadOf = (before: unknown, after: unknown): string =>
   before === undefined ? 'a new' : after === undefined ? 'a deleted' : 'a changed';
 
 /** One hold from everything that changed; empty when nothing did. */
-export function heldSaying(
+function heldSaying(
   subject: string,
   before: unknown,
   after: unknown,
@@ -112,8 +126,7 @@ export function heldSaying(
     .slice(0, 8)
     .map(name => (/^[A-Za-z0-9_.-]{1,40}$/u.test(name) ? name : 'a setting with an unusual name'))
     .join(', ')}${names.length > 8 ? ' and more' : ''}`;
-  const words = `${lead} ${said.join('; ')}`;
-  return [{ words: words.length <= WORDS_SHOWN ? words : `${plain}${TOO_LONG}`, plain }];
+  return [{ words: `${lead} ${said.join('; ')}`, plain }];
 }
 
 /**

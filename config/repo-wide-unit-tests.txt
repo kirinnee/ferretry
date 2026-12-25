@@ -65,8 +65,10 @@ packages/core/gate/tests/unit/daemon/warden-routes-caller.test.ts
 packages/core/gate/tests/unit/daemon/watch-routes-admission.test.ts
 packages/core/kernel/tests/unit/host-config/agent-held-programs.test.ts
 packages/core/kernel/tests/unit/contract/hosted-app-accepted.test.ts
+packages/core/kernel/tests/unit/host-config/agent-held-settings.test.ts
 packages/core/kernel/tests/unit/host-config/agent-reach-table.test.ts
 packages/core/kernel/tests/unit/host-config/program-hold-after-update.test.ts
+packages/core/kernel/tests/unit/host-config/settings-hold-after-update.test.ts
 packages/core/kernel/tests/unit/host/launch-guard.test.ts
 packages/core/kernel/tests/unit/public-web/permission.test.ts
 packages/core/kernel/tests/unit/testing/test-daemon-usage.test.ts

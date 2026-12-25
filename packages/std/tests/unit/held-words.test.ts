@@ -17,7 +17,6 @@ const policy: SettingsPolicy = {
   ]),
   flagsThatWait: words => words.filter(word => word !== '--fine'),
 };
-const NOT_HERE = 'you cannot allow it here';
 /** The words of one held edit; an edit that holds nothing fails the test here. */
 const wordsOf = (held: readonly { readonly words: string }[]): string => {
   expect(held).toHaveLength(1);
@@ -42,7 +41,7 @@ describe('every changed key stands whole in the words', () => {
 
   test('a new file names every key it holds, a deleted one every key that goes', () => {
     expect(wordsOf(heldUnlessHarmless('login', undefined, { store: 'environment', env: { A: '1', B: 'x y' } }))).toBe(
-      'a new login sets “store=environment”; sets “env.A=1”; sets “env.B="x y"”',
+      'a new login sets “store=environment”; sets “env.A="1"”; sets “env.B="x y"”',
     );
     expect(wordsOf(heldUnlessHarmless('login', { store: 'host' }, undefined))).toBe(
       'a deleted login takes out “store=host”',
@@ -57,11 +56,23 @@ describe('every changed key stands whole in the words', () => {
     expect(wordsOf(settings(undefined, { statusLine: { command } }))).toContain(JSON.stringify(command));
   });
 
-  test('words too long for a card say that it cannot be allowed there, and name the keys', () => {
-    const held = settings(undefined, { statusLine: { command: 'a'.repeat(2000) } });
-    expect(wordsOf(held)).toContain(NOT_HERE);
-    expect(wordsOf(held)).toContain('statusLine');
-    expect(wordsOf(held).length).toBeLessThan(400);
+  test('however long: the kernel alone says what is too long for a card', () => {
+    const command = 'a'.repeat(5000);
+    expect(wordsOf(settings(undefined, { statusLine: { command } }))).toContain(command);
+  });
+
+  test('a text that reads as a switch or a number stands in quotes, so a change of kind is seen', () => {
+    for (const text of ['false', 'null', '7', '-1.5', '[]', '{}', '[1]'])
+      expect(wordsOf(settings({ a: JSON.parse(text) }, { a: text }))).toContain(
+        `sets “a="${text}"” (it was “a=${text}”)`,
+      );
+  });
+
+  test('a character nobody sees is written by its number', () => {
+    for (const unseen of [0x00a0, 0x115f, 0x200b, 0x202e, 0x2028, 0x2800, 0x3000, 0x3164, 0xfeff, 0xffa0]) {
+      const words = wordsOf(settings(undefined, { a: `x${String.fromCodePoint(unseen)}y` }));
+      expect(words).toContain(`“a="x\\u${unseen.toString(16).padStart(4, '0')}y"”`);
+    }
   });
 
   test('nothing in the file can pass for a border of ours: curved quotes, plain quotes, line breaks, odd keys', () => {

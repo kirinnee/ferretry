@@ -98,8 +98,9 @@ async function boot(): Promise<{ started: StartedDaemon; root: string }> {
     seed: async home => await write(home, OWNER_CONFIG),
   });
   daemon = started;
-  // The rig boots once on an empty home before it seeds: the seeded MCP server file waits for the owner, who confirms it as at the machine.
-  await confirmProgram(started, 'mcp/acme.yaml');
+  // The rig boots once on an empty home before it seeds: the seeded files wait for the owner, who confirms them as at the machine.
+  for (const path of ['profiles/default.yaml', 'runtimes/claude-default.yaml', 'mcp/acme.yaml'])
+    await confirmProgram(started, path);
   ok(
     await call(started, 'POST', '/v1/projects', { kind: 'existing-folder', path: root }),
     'registering the project',

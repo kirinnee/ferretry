@@ -187,6 +187,19 @@ async function boot(): Promise<void> {
   }
   if (!ready) throw new Error(`fyd never became ready:\n${logs.slice(-3000)}`);
   admin = (await readFile(path.join(home, 'state/gate/admin-token'), 'utf8')).trim();
+  // A profile or a runtime found on the disk waits for the owner: these are the owner's own.
+  const asOwner = { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' };
+  const status = (await (await fetch(`${env.FY_URL}/v1/config/status`, { headers: asOwner })).json()) as {
+    pending: { path: string; etag: string }[];
+  };
+  for (const { path: file, etag } of status.pending) {
+    const answer = await fetch(`${env.FY_URL}/v1/config/confirm`, {
+      method: 'POST',
+      headers: asOwner,
+      body: JSON.stringify({ path: file, etag }),
+    });
+    if (!answer.ok) throw new Error(`confirming ${file} answered ${String(answer.status)}`);
+  }
 }
 
 /** `work: on` through the config route as the host's admin token (the person at the machine), then a restart: the plugins are chosen at boot. */

@@ -1218,6 +1218,28 @@ environment variables set (never a value), the hook's event and command, and whe
 removal or edit leaves the last approved version in effect, so a launch (new ferret, restart, revive) still carries the guard.
 **A held program shows its key as `••••`, and only the key.** A value after a credential word (`Authorization`, `Bearer`, `Basic`, an API-key, token, secret or password name followed by `=` or `:` or a flag of that name, `-u name:`, `NAME_TOKEN=` before a command) is hidden whatever it looks like, because the shared rule goes by a value's length and look; the rest of the command stays, and the sentence says `a value is hidden, the whole command is in <file> on this machine and the app's file view may hide it too` (the file view hides by the shared rule, which goes by a value's look; the file on disk has it). A name counts only when it ENDS in the credential word (`MY_TOKEN`, `--api-key`, `x.password`): `GIT_ASKPASS=`, `credential.helper=`, `--password-command=`, `--keyserver=`, `monkey=` and `--author=` start a program or name a place, so they are shown as written. A text over 2,000 characters, or a name or host over 64, is cut or not read, so one file cannot hold the daemon up. A command that uses the shell (a `$` or a backtick) beside a hidden value says the hidden value may be run. A command that differs from the one in effect only in the hidden value says `the hidden value changed`. What is hidden is hidden only when it is plain key letters (letters, digits, `_ ~ + = -`, or a signed token starting `eyJ`) and at most 200 characters: an address, a path, a word with a dot, a comma, a space, a semicolon, a quote or a substitution there is NOT passed off as a key, so a ferret cannot put a program behind a credential word to keep it off the owner's screen. Such a command is shown as its program and the file, says it **cannot be allowed from here**, and has no confirm: the owner reads the file and, to use it, discards the hold and adds it themselves in the app or with `fy`, which needs no confirmation. One function writes every place that shows the text (the request, the list, the notice, `fy`, the ferret's own answer and the daemon log line); no held text is written to the security log today. **An update never stops or asks for a program already in use, and there is no rule for it.** The build before wrote an accepted record (`{etag, text}`) for every file it had in effect, at every load, whoever wrote the file (the app, a hand edit, a ferret's shell) and however long ago, so after the update every program in use still has a record with its own etag and stays in effect with no press and no line. A file with **no** record (written while no daemon ran, or the records are gone) is judged as new and **waits for the owner**, shown with its sentence; the daemon log names it once (`warn`, kind and paths). A record that is deleted or cannot be read counts as no record, never as a new home, so a lost or damaged record store leaves every program waiting, not silently on and not silently off, and a load that accepts nothing writes no snapshot. The price, said plainly: a lost store makes the owner press once per file (one confirmation for all is not built: a declared GAP), and the hold stops a ferret that uses the tools and files as meant, not a program that rewrites the owner's own records on the same account. For a **hook** that cost is sharper: a hook that is a guard (a `PreToolUse` check) whose record is deleted by a shell on the same account is OFF until the owner presses, where the build before took it in again; it is inside the same declared limit, and a person at the machine sees it waiting at once. The names do not reach the security log yet: that needs a kernel event Gate records, so it comes with the contract round that also says which ferret changed which file (a declared GAP). **A new or changed MCP or hook file written onto the disk by hand waits for the owner**, because the disk cannot say who wrote it: confirm it with `fy config confirm <file>` at the machine or in the app (a ferret's own shell is the same write, and that is the point). Every way the daemon itself writes these two folders (the app and `fy` pages, an import, a catalogue or registry install, the first set-up, a copy to another account) goes through the daemon as the person's act, so none of them waits; nothing in an update, a backup or a machine move writes them on the disk. What else in a ferret's reach can start a program and is **not** held, each a declared GAP, is listed below.
 
+`claude-code/settings/<name>.yaml`, `codex/settings/<name>.yaml`, `profiles/<name>.yaml` and `runtimes/<name>.yaml` are held for an
+**agent** through the same `heldForAgents`. A settings file is the harness's own document, so a hook, a status line, a key helper, a
+`notify` or an address in its `env` stands there as well, and a profile and a runtime decide which of all these files a ferret runs
+with. The rule is **everything waits but a short list, never a list of bad keys**: a new harness version adds keys, and one nobody
+here knows waits.
+
+- **Settings files:** every key and every launch flag waits, taking one out and deleting the file too (a deny rule goes with
+  it). The short list is `settings-hold.ts` of each plugin: a model name, how long it thinks, colours, keys, what the screen
+  shows. Each entry has its one line why it can start nothing, load nothing and point nowhere, and a check of its value, so
+  `model: "x; y"` waits. `outputStyle`, `language` and a `custom:` theme are not on it: they bring instructions or a file. The flags are
+  read by the launch's own rule (`launchFlagsKept`), so there is one reading; a word of no flag waits, because the launch joins the
+  words of all settings files before it reads them.
+- **Profiles:** a layer pulled in, taken out or moved, and every other key. A list of models and `compactAt` pass.
+- **Runtimes:** every key but `label` and `compactAt`; a new one and a deletion too. Switching one **off** waits like switching
+  it on: with the default off, a start can fall to another login. `runtimes.yaml` is not held: it can only name a runtime that is
+  in effect, and a ferret can already start that by its name.
+
+**All shown, or no Allow.** The words name every changed key with its whole new and old value; nothing is cut or counted. Where the
+kernel hides a value, or the words are too long for a card, the change cannot be allowed there. **The disk cannot say who wrote a
+file**, so one you edit in an editor waits too: allow it in the app or with `fy config confirm <file>`. Nothing that is in effect
+when Ferretry is updated waits. A login's file is not covered here yet.
+
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
 only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.
 
@@ -1282,13 +1304,13 @@ the file.
 - The fleet's own files apply as written; a component or profile change is not judged for loosening for the
   OWNER, because it changes what an agent runs with, which every editor may already change. An AGENT's add or change of
   an MCP server, a Claude Code hook, a Codex hook or an instructions file is held (above).
-- Things in a ferret's reach that can still start a program and are NOT held (each a declared GAP, listed so nobody believes
-  the hold above is whole): a Claude Code or Codex **settings** item (`settings` is the harness's own document, so a
-  `statusLine`, `apiKeyHelper`, `hooks` or `notify` command in it runs; `flags` are held only when they set the permission
-  mode), a **skill** named in `skills/<name>.yaml` (its scripts), a **profile** that pulls any of these in
-  (`profiles/` is `neverLoosens`). An agent with a shell can also write the files by hand today, switch on or off (the
-  kill-switch note: "a kill switch, not a boundary"): a hand edit of an MCP server or a Claude Code hook is held at the next
-  load, not stopped.
+- Things in a ferret's reach that can still start a program or move a key and are NOT held (each a declared GAP, listed so nobody
+  believes the hold above is whole): a login's `env`, address and provider (`logins/<id>.yaml`), and a **skill** named in
+  `skills/<name>.yaml` (its scripts, and what its `SKILL.md` allows). The routing prompt in `packs.yaml` is text every Pack ferret is told.
+  A line in `vault.yaml` that names no secret reaches every command run with one, so a ferret that writes that file on the disk can
+  change what such a command loads. A name a command reads (`$NAME`) can be set in a place Ferretry does not write, and a script a command names can change later. An
+  agent with a shell can also write the files by hand today, switch on or off (the kill-switch note: "a kill switch, not a
+  boundary"): a hand edit of a held file waits at the next load, it is not stopped.
 - A reviewed change in the app is made against the configuration IN EFFECT. If `machine.yaml` holds a
   loosening that is waiting, a change saved from the app that still loosens waits with it (rule 3); one that loosens
   nothing takes effect and drops the waiting edit — confirm or revert it first.

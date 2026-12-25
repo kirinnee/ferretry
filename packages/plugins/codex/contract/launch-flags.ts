@@ -39,7 +39,7 @@ const OWNED: ReadonlyMap<string, FlagShape> = new Map<string, FlagShape>([
 ]);
 
 /** A `-c` key with its quotes and blanks removed (`"approval_policy"`, `mcp_servers . "ferretry"`). */
-const keyOf = (assignment: string): string => {
+export const configKeyOf = (assignment: string): string => {
   const equals = assignment.indexOf('=');
   return (equals > 0 ? assignment.slice(0, equals) : '').replace(/["'\s]/gu, '');
 };
@@ -90,11 +90,18 @@ function flagWord(word: string): { readonly name: string; readonly attached: str
 }
 
 /** The item's words as flag items: the plain word right after a flag is its value, every other plain word is refused. */
-function flagItems(words: readonly string[]): readonly FlagItem[] {
+function readWords(words: readonly string[]): {
+  readonly items: readonly FlagItem[];
+  readonly refused: readonly string[];
+} {
   const items: FlagItem[] = [];
+  const refused: string[] = [];
   for (let at = 0; at < words.length; at++) {
     const flag = flagWord(words[at] as string);
-    if (flag === undefined) continue;
+    if (flag === undefined) {
+      refused.push(words[at] as string);
+      continue;
+    }
     let value = flag.attached;
     const next = words[at + 1];
     if (value === undefined && next !== undefined && next !== '--' && flagWord(next) === undefined) {
@@ -103,8 +110,13 @@ function flagItems(words: readonly string[]): readonly FlagItem[] {
     }
     items.push({ name: flag.name, value });
   }
-  return items;
+  return { items, refused };
 }
+
+const flagItems = (words: readonly string[]): readonly FlagItem[] => readWords(words).items;
+
+/** The words of this list that belong to no flag. In one settings item alone the launch refuses them, but it joins the words of all items first. */
+export const wordsOfNoFlag = (words: readonly string[]): readonly string[] => readWords(words).refused;
 
 /** An item as ONE word with its value attached, so nothing that follows it can be taken for its value or for the item. */
 const spelled = ({ name, value }: FlagItem): string =>
@@ -114,7 +126,7 @@ const spelled = ({ name, value }: FlagItem): string =>
 function owned({ name, value }: FlagItem): boolean {
   const shape = OWNED.get(name);
   if (shape === undefined) return false;
-  return shape !== 'config' || value === undefined || ownedConfigKey(keyOf(value));
+  return shape !== 'config' || value === undefined || ownedConfigKey(configKeyOf(value));
 }
 
 /** The item's words as the launch passes them: flag-shaped words only, in order, except a flag the launch decides. */
@@ -130,7 +142,7 @@ function switchesOf(words: readonly string[]): ReadonlySet<string> {
   for (const { name, value } of flagItems(words)) {
     if (PERMISSION_FLAGS.has(name)) found.add(name);
     if (OWNED.get(name) !== 'config' || value === undefined) continue;
-    const key = keyOf(value);
+    const key = configKeyOf(value);
     if (ownedConfigKey(key)) found.add(`-c ${key}`);
   }
   return found;

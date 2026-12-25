@@ -66,11 +66,18 @@ function flagWord(word: string): { readonly name: string; readonly attached: str
 }
 
 /** The item's words as flag items: the plain word right after a flag is its value, every other plain word is refused. */
-function flagItems(words: readonly string[]): readonly FlagItem[] {
+function readWords(words: readonly string[]): {
+  readonly items: readonly FlagItem[];
+  readonly refused: readonly string[];
+} {
   const items: FlagItem[] = [];
+  const refused: string[] = [];
   for (let at = 0; at < words.length; at++) {
     const flag = flagWord(words[at] as string);
-    if (flag === undefined) continue;
+    if (flag === undefined) {
+      refused.push(words[at] as string);
+      continue;
+    }
     let value = flag.attached;
     const next = words[at + 1];
     if (value === undefined && next !== undefined && next !== '--' && flagWord(next) === undefined) {
@@ -79,8 +86,13 @@ function flagItems(words: readonly string[]): readonly FlagItem[] {
     }
     items.push({ name: flag.name, value });
   }
-  return items;
+  return { items, refused };
 }
+
+const flagItems = (words: readonly string[]): readonly FlagItem[] => readWords(words).items;
+
+/** The words of this list that belong to no flag. In one settings item alone the launch refuses them, but it joins the words of all items first. */
+export const wordsOfNoFlag = (words: readonly string[]): readonly string[] => readWords(words).refused;
 
 /** An item as ONE word with its value attached, so nothing that follows it can be taken for its value or for the item. */
 const spelled = ({ name, value }: FlagItem): string =>
