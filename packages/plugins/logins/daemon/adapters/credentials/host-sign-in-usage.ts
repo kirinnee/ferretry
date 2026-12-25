@@ -1,10 +1,11 @@
 /**
  * WHAT IS LEFT on the person's OWN sign-in (`store: host`), read with that sign-in's own token: the owner allowed exactly
- * this one use of it ("Yes, only for that"). One bodyless GET to the login's own company, and nothing else: never a prompt,
+ * this one use of it: for a person's add, sign-in and Check now ("Yes, only for that"), and, on 2026-12-25, for the Warden's move
+ * ("May the Warden read how much is left on your terminal's sign-in, when a ferret needs another login?": yes). One bodyless GET to the login's own company, and nothing else: never a prompt,
  * never a refresh, never a write to the person's file, and never on a timer, a list read or a start. The moments it
  * happens are the callers' (`CredentialStatusService.readHostUsage`): a person's Check now, a finished sign-in, a login
  * file that appears (at most once in 10 minutes for each tool, because a ferret can write a file too), and the Warden's move (just
- * before it moves a ferret between two marked logins, at most once a minute for each login).
+ * before it moves a ferret between two marked logins, at most once a minute for each tool).
  *
  * The text of the file and the token exist inside {@link readHostSignInUsage}, for one read. Only percentages, reset times
  * and the instant come back: no digest of the material, no provider body, no caught message.

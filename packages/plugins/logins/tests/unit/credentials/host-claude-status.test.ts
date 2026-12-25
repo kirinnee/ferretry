@@ -335,10 +335,11 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
     should(JSON.stringify(view)).not.containEql('token');
   });
 
-  it('should read it at most once a minute for each login, a second ask together or within the minute is no read', async () => {
+  it('should read it at most once a minute for each TOOL, a second ask together, within the minute, or by another login of the tool is no read', async () => {
     const { service, asked, at } = world();
     await Promise.all([service.readForMove(hostSubject('one')), service.readForMove(hostSubject('one'))]);
     await service.readForMove(hostSubject('one'));
+    await service.readForMove(hostSubject('another-claude-login'));
     should(asked).eql(['host:claude']);
     at(NOW + MINUTE - 1);
     await service.readForMove(hostSubject('one'));
