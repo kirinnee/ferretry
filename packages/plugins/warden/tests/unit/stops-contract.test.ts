@@ -259,8 +259,10 @@ describe('the words of the question a parent gets', () => {
   };
   test('say who stopped what and why, what can be done, how long there is, and the lines that answer; names only', () => {
     const text = stopQuestion([item], 'lead');
-    expect(text).toContain('lead: a stop to take over.');
-    expect(text).toContain('3. worker was stopped by Warden: it was stuck for an hour.');
+    expect(text).toContain('lead: a stop needs your answer.');
+    // the Warden's own stop says it all in its sentence: no prefix that says it twice
+    expect(text).toContain('3. it was stuck for an hour.');
+    expect(text).not.toContain('stopped by Warden');
     expect(text).toContain('   - start it again');
     expect(text).toContain(
       'Answer within 10 minutes of this message, or it goes to the next one up (the owner within 30 minutes of the stop):',
@@ -268,7 +270,11 @@ describe('the words of the question a parent gets', () => {
     expect(text).toContain('fy warden ack 3 "<what happens now>"');
     expect(text).toContain('fy warden ack 3 --needs-owner "<why>"');
     expect(text).not.toContain('--usd');
-    expect(text).toContain('An ack starts nothing by itself');
+    expect(text).toContain('Your answer starts nothing by itself');
+    expect(text).toContain('(it goes to the next one up, and to the owner when nobody is left)');
+    // the next one up sees why the one before passed it up
+    const up = stopQuestion([{ ...item, passedUp: { name: 'Lead', words: 'only you can raise it' } }], 'boss');
+    expect(up).toContain('   Lead passed it up: "only you can raise it"');
   });
   test('say who it was, also for a loop paused by another plugin', () => {
     const text = stopQuestion(
@@ -291,8 +297,8 @@ describe('the words of the question a parent gets', () => {
     );
     expect(text).not.toContain('loops:');
     expect(named).toContain('3. the nightly build was paused by Loops: over the limit.');
-    const more = stopQuestion([{ ...item, ferrets: ['a', 'b'], moreFerrets: 3 }], 'lead');
-    expect(more).toContain('3. a, b and 3 more was stopped by Warden');
+    const more = stopQuestion([{ ...item, by: 'loops', ferrets: ['a', 'b'], moreFerrets: 3 }], 'lead');
+    expect(more).toContain('3. a, b and 3 more was stopped by Loops');
   });
   test('are ONE message for several stops, saying what is owner-only, money, and finished work', () => {
     const text = stopQuestion(
@@ -311,8 +317,8 @@ describe('the words of the question a parent gets', () => {
       ],
       'lead',
     );
-    expect(text).toContain('3 stops to take over.');
-    expect(text).toContain('4. worker was stopped by Warden (finished work): it finished its work.');
+    expect(text).toContain('lead: 2 stops need your answer.');
+    expect(text).toContain('4. it finished its work.');
     expect(text).toContain('"handled" does not take it from the owner');
     // the answer lines name only the stops that need an answer
     expect(text).toContain('fy warden ack 3 5 "<what happens now>"');
@@ -320,6 +326,10 @@ describe('the words of the question a parent gets', () => {
   });
   test('say, for finished work only, that no answer is needed and offer no ack line', () => {
     const text = stopQuestion([{ ...item, finished: true }], 'lead');
+    expect(text).toContain('lead: a finished ferret was stopped. Nothing to do.');
+    expect(stopQuestion([{ ...item, finished: true }, { ...item, id: 4, finished: true }], 'lead')).toContain(
+      'lead: 2 finished ferrets were stopped. Nothing to do.',
+    );
     expect(text).toContain('Finished work, told once: no answer is needed.');
     expect(text).not.toContain('fy warden ack');
   });
@@ -331,7 +341,7 @@ describe('the words of the question a parent gets', () => {
       'lead asked for you: "look at it"',
     );
     expect(needsOwnerWords({ by: 'nobody-acked', asked: ['lead', 'boss'] })).toBe(
-      'nobody took it over (asked lead, boss; 30 minutes at most)',
+      'nobody took it over (asked lead, boss: no answer)',
     );
     expect(
       needsOwnerWords({
@@ -342,7 +352,10 @@ describe('the words of the question a parent gets', () => {
         ],
       }),
     ).toBe('nobody could be asked (lead: ended; boss: at its limit)');
-    expect(needsOwnerWords({ by: 'nobody-acked', asked: [] })).toBe('nobody took it over within 30 minutes');
+    expect(needsOwnerWords({ by: 'nobody-acked', asked: [] })).toBe('nobody took it over in time');
+    expect(needsOwnerWords({ by: 'nobody-can', passedOver: [{ name: 'lead', state: 'in-this-stop' }] })).toBe(
+      'nobody could be asked (lead: stopped too)',
+    );
     expect(needsOwnerWords({ by: 'no-parent' })).toBe('it has no parent to ask');
   });
   test('say, on a page, whether a stop is open, taken over, or settled, with no time in the sentence', () => {
