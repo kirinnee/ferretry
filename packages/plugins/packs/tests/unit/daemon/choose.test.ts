@@ -56,6 +56,14 @@ describe('which model --auto starts on', () => {
     }
   });
 
+  test('a model the prompt names that cannot run: the refusal gives its own reason', () => {
+    const answer = choose([
+      option('a', { named: 1, ready: false, refusal: { code: 'not_logged_in', message: 'a-rt needs signing in.' } }),
+    ]);
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.sentence).toContain('a-rt needs signing in.');
+  });
+
   test('a model the prompt forbids is never taken, and the refusal says it was left out', () => {
     const answer = choose([option('astra', { forbidden: true })]);
     expect(answer).toMatchObject({ ok: false });
