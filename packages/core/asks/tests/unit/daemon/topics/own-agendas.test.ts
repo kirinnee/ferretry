@@ -187,10 +187,10 @@ describe('GET /v1/agendas?ferret= over the real store', () => {
 
   test('the topic list is walked page by page: a ferret whose topics stand after the first 200 of the machine is found', async () => {
     on = true;
-    // 205 topics of another ferret fill the first page of the list; this ferret's one stands behind them.
+    // The list runs newest first, so the late ferret's topic is made BEFORE the 205 of another ferret: they fill the first page and it stands behind.
+    const late = await makeTopic('The late topic of the late ferret', agentIn('f-late'));
     for (let at = 0; at < 205; at++)
       await makeTopic(`Filler topic ${at.toString(36).padStart(3, 'z')}`, agentIn('f-filler'));
-    const late = await makeTopic('The late topic of the late ferret', agentIn('f-late'));
     const read = await own(agentIn('f-late'), 'f-late');
     expect(read.topics?.map(each => each.id)).toEqual([late.id]);
     expect(read.topicsMore).toBeUndefined();

@@ -4,6 +4,7 @@ import { BackgroundViews } from './background.tsx';
 import { DeviceViews } from './device-views.tsx';
 import { PhoneTitleBar } from './phone-title-bar.tsx';
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { isPlaceOf } from '../layout/engine.ts';
 import { DEFAULT_LAYOUT } from '../layout/layout.ts';
 import { CommandBar } from '../ui/command-bar.tsx';
 import { useAppViewport } from '../ui/hooks/use-app-viewport.ts';
@@ -120,9 +121,7 @@ function ShellCommandBar(props: {
         daemons,
         daemon,
         // A machine's own places are the ones THAT machine has on; a device-wide place (a `/` path) is no machine's.
-        screens: [...views.screens.values()].filter(
-          screen => screen.path.startsWith('/') || offeredOn(daemon, screen.plugin),
-        ),
+        screens: [...views.screens.values()].filter(screen => isPlaceOf(screen, daemon, offeredOn)),
         routes,
         navigate: href => leave(() => router.navigate(href)),
       }),
