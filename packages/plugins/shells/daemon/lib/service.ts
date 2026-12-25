@@ -75,6 +75,11 @@ export type LockRefresh =
 
 export interface ShellsDeps {
   readonly config: ConfigPort;
+  /**
+   * The `shell` a runtime's file names, when it names one (Runtimes' own field; Shells only reads it). Unbound or `undefined`: the
+   * runtime names none, and the shell called by the runtime's own name (if there is one) is the one it enters.
+   */
+  readonly runtimeShell?: (runtime: string) => string | undefined;
   readonly state: StatePort;
   readonly nix: NixTool;
   readonly clock: Pick<Clock, 'now'>;
@@ -121,12 +126,25 @@ export interface ShellsService {
 }
 
 /**
- * The shell a runtime names. A runtime file has no `shell` field yet, so a shell is named by its runtime: the shell
- * called `claude-default` is the one runtime `claude-default` enters (Q18, option b: only when a runtime names one).
- * This is the one place that changes when Runtimes' contract gains the field.
+ * The shell a runtime names without the field: a shell is named by its runtime, so the shell called `claude-default` is the
+ * one runtime `claude-default` enters (Q18, option b: only when a runtime names one). A runtime file's own `shell` field wins
+ * over this (`ShellsDeps.runtimeShell`); this stays for a runtime that has none, so what worked before still does.
  */
 const shellNamedBy = (runtime: string | undefined, names: ReadonlySet<string>): string | undefined =>
   runtime !== undefined && names.has(runtime) ? runtime : undefined;
+
+/** What nix says when it could not reach the network at all (a name that does not resolve, a refused or timed-out connection). */
+const NO_CONNECTION =
+  /could(?: not|n't) (?:resolve host|connect)|failed to connect|connection (?:refused|timed out|reset)|network is unreachable|temporary failure in name resolution|name or service not known|resolving timed out|timeout was reached|unable to download .*\((?:6|7|28)\)/iu;
+
+/**
+ * A shell is looked up on GitHub (a `github:` flake, or nixpkgs itself); with no connection a person is told that first, in
+ * plain words and with the one fact that matters (nothing was changed), and only then what nix itself said.
+ */
+const unreached = (what: string, error: string, onGitHub: boolean): string =>
+  onGitHub && NO_CONNECTION.test(error)
+    ? `No connection to GitHub, nothing was changed. ${what}: ${error}`
+    : `${what}: ${error}`;
 
 export function createShellsService(deps: ShellsDeps): ShellsService {
   const { config, state, nix, clock, events, log, client, zone } = deps;
@@ -223,13 +241,14 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
           `${base} names no revision, so it could change under you. Add the revision to the address, or say floating: true to be asked again whenever it changes.`,
         );
       const metadata = await nix.flakeMetadata(base);
-      if (!metadata.ok) return refuse(422, SHELL_CODES.invalid, `${base}: ${metadata.error}`);
+      if (!metadata.ok)
+        return refuse(422, SHELL_CODES.invalid, unreached(base, metadata.error, base.startsWith('github:')));
       facts = metadata.value;
     } else {
       nixpkgs = item.nixpkgs;
       if (nixpkgs === undefined) {
         const metadata = await nix.defaultNixpkgs();
-        if (!metadata.ok) return refuse(422, SHELL_CODES.invalid, `nixpkgs: ${metadata.error}`);
+        if (!metadata.ok) return refuse(422, SHELL_CODES.invalid, unreached('nixpkgs', metadata.error, true));
         nixpkgs = { rev: metadata.value.rev, narHash: metadata.value.narHash };
       }
     }
@@ -475,7 +494,9 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
       return { kind: 'made' };
     },
     async launchParts(runtime) {
-      const name = shellNamedBy(runtime, new Set(items().keys()));
+      const known = new Set(items().keys());
+      const named = runtime === undefined ? undefined : deps.runtimeShell?.(runtime);
+      const name = named ?? shellNamedBy(runtime, known);
       if (name === undefined) return [];
       const without = (why: string): readonly LaunchPart[] => [
         {
@@ -484,6 +505,13 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
           text: `The shell "${name}" was meant for this ferret but ${why}, so you are using the tools already on this machine.`,
         },
       ];
+      // The runtime's file names a shell that is not there (removed, or never added): said in words, never silently without it.
+      if (named !== undefined && !known.has(named)) {
+        const there = [...known].sort();
+        return without(
+          `no shell of that name exists now (${there.length === 0 ? 'there are no shells' : `the shells there are: ${there.join(', ')}`})`,
+        );
+      }
       try {
         const facts = await nix.facts();
         if (!facts.present) return without('nix is not installed');

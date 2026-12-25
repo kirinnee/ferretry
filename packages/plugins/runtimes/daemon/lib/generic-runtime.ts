@@ -387,7 +387,6 @@ export class GenericRuntimes {
     const registered = this.require(file.harness ?? '');
     if (this.deps.kernel.config.fileState(runtimeItems, name).state === 'invalid')
       return refused(`Runtime ${name} could not be read`);
-    if (file.shell !== undefined) return unsupported(registered.label);
     const machine = registered.runtime.signIn === 'machine';
     if (machine) {
       const holder = this.machineHolder(registered.key);
