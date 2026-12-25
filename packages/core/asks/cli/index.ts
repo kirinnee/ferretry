@@ -65,6 +65,10 @@ export default implementCli(manifest, {
     // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
     const ferret = text(ctx.env?.FY_SESSION_ID);
     const topics = sentence(() => new TopicsController(client as never, terminal, ferret === undefined, ferret));
+    // The agenda verbs run by their home's name (`fy agenda doc …`): the sentences they print name that one.
+    const docs = sentence(
+      () => new TopicsController(client as never, terminal, ferret === undefined, ferret, 'agenda doc'),
+    );
     const requests = sentence(() => new RequestsController(client as never, terminal));
     // A removed verb still reads its options (an unknown one is named), then says what to run instead.
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
@@ -130,6 +134,36 @@ export default implementCli(manifest, {
         ),
         'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
         'topic agenda answer <id>': topics((c, v) =>
+          c.answerAgenda(id(v), {
+            ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
+            ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
+            ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
+            ...(word(v, 'text') === undefined ? {} : { text: word(v, 'text') as string }),
+            ...(word(v, 'match') === undefined ? {} : { match: word(v, 'match') as string }),
+            ...(word(v, 'values') === undefined ? {} : { values: word(v, 'values') as string }),
+            ...(v.options.later === true
+              ? { later: true as const }
+              : word(v, 'later') === undefined
+                ? {}
+                : { later: word(v, 'later') as string }),
+          }),
+        ),
+        'agenda doc new': docs((c, v) => c.newAgenda(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
+        'agenda doc show <id>': docs((c, v) =>
+          c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true),
+        ),
+        'agenda doc put <id>': docs((c, v) =>
+          c.putAgenda(
+            id(v),
+            word(v, 'file'),
+            (word(v, 'stillTrue') ?? word(v, 'still-true') ?? '')
+              .split(',')
+              .map(name => name.trim())
+              .filter(name => name !== ''),
+          ),
+        ),
+        'agenda doc ls': docs((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
+        'agenda doc answer <id>': docs((c, v) =>
           c.answerAgenda(id(v), {
             ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
             ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
