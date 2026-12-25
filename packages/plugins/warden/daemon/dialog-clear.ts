@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ConfigPort } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi, HarnessForm } from '@ferretry/core-ferrets/contract';
 import { type DialogRule, WARDEN_DIALOG_RULES } from '../contract/dialog-rules.ts';
@@ -63,6 +64,13 @@ const mayHaveTyped = (typed: { readonly ok: boolean; readonly error?: unknown } 
  */
 export type SayHint = (sessionId: string, text: string, sendId: string) => Promise<unknown>;
 
+/**
+ * The send id of ONE hint: the ferret and a DIGEST of the hint's key (a rule id and a dialog id could pass 128 characters, which a send
+ * refuses, and a refusal is swallowed: no hint). No key: an id of its own.
+ */
+export const hintSendId = (sessionId: string, key: string | undefined): string =>
+  `warden-hint-${sessionId.slice(0, 64)}-${key === undefined ? crypto.randomUUID() : createHash('sha256').update(key).digest('hex').slice(0, 32)}`;
+
 export function ferretClearPane(
   ferrets: Pick<FerretsApi, 'harness' | 'prompt'> & Partial<Pick<FerretsApi, 'handle'>>,
   mayNudge?: (sessionId: string) => Promise<boolean>,
@@ -118,11 +126,7 @@ export function ferretClearPane(
       if (say === undefined) return;
       void (async () => {
         if (mayNudge !== undefined && !(await mayNudge(sessionId))) return;
-        await say(
-          sessionId,
-          text,
-          key === undefined ? `warden-hint-${crypto.randomUUID()}` : `warden-hint-${sessionId}-${key}`,
-        );
+        await say(sessionId, text, hintSendId(sessionId, key));
       })().catch(() => undefined);
     },
   };
