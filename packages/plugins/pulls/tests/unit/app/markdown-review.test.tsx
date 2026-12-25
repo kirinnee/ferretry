@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ensureDom, interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { PullFilesView, CommittedMarkdown } from '../../../app/features/diff/index.ts';
 import { RenderedDiff } from '../../../app/features/diff/rendered-diff.tsx';
@@ -65,9 +66,11 @@ const viewport = (width: number): void => {
  * reads, so it is set on exactly that element and not on the window: another file in the same process can never change it.
  */
 let original: (() => DOMRect) | undefined;
+let putRectBack: (() => void) | undefined;
 const resizeTo = async (width: number): Promise<void> => {
   ensureDom();
   original ??= HTMLElement.prototype.getBoundingClientRect;
+  putRectBack ??= rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   const keep = original;
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
     return this.hasAttribute('data-rendered-file')
@@ -95,7 +98,8 @@ const sidesOf = (root: Element): string[] =>
   [...root.querySelectorAll('[data-rendered-side]')].map(side => side.getAttribute('data-rendered-side') ?? '');
 
 afterEach(() => {
-  if (original !== undefined) HTMLElement.prototype.getBoundingClientRect = original;
+  putRectBack?.();
+  putRectBack = undefined;
   original = undefined;
   try {
     window.localStorage.clear();

@@ -29,6 +29,7 @@
  */
 import type { EnvironmentLoginTemplate, LoginView } from '@ferretry/plugin-logins/contract';
 import type { ModelSetFile, ProfileFile, RuntimeFile } from '../../../contract/index.ts';
+import { suffixedRuntimeName } from '../../../contract/derived-name.ts';
 import { builtinProfileLayers, pinnedProfileName, starterModelSet } from './builtin-autonomous.ts';
 import { supportedKindOfKey, supportedKinds } from '../harness-kind.ts';
 import { type HarnessKind, harnessKeyOfKind } from '../manifest.ts';
@@ -147,18 +148,6 @@ function harnessToRun(
   return drives.find(harness => installed.includes(harness));
 }
 
-/** The longest a runtime name may be (`RuntimeNameSchema`). */
-export const MAX_NAME = 64;
-
-/** Five lowercase base-36 characters from a 32-bit FNV-1a of `text`: short, stable, and the same on every machine. */
-export function stableSuffix(text: string): string {
-  let hash = 0x811c9dc5;
-  for (const char of text) {
-    hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193) >>> 0;
-  }
-  return hash.toString(36).padStart(5, '0').slice(-5);
-}
-
 /**
  * The name a login's runtime gets, a pure function of THAT login's own id and of what is already named: the login's id when
  * nothing holds it, else `<id>-<suffix>` where the suffix is derived from the id alone. Nothing about any OTHER login enters
@@ -169,7 +158,7 @@ export function stableSuffix(text: string): string {
 export function derivedRuntimeName(id: string, isTaken: (name: string) => boolean): string | undefined {
   if (!isRuntimeName(id)) return undefined;
   if (!isTaken(id)) return id;
-  const suffixed = `${id.slice(0, MAX_NAME - 6)}-${stableSuffix(id)}`;
+  const suffixed = suffixedRuntimeName(id);
   return isRuntimeName(suffixed) && !isTaken(suffixed) ? suffixed : undefined;
 }
 

@@ -88,7 +88,14 @@ export type ToolDialogReading =
       readonly detail?: string;
       readonly mcp: boolean;
     }
-  | { readonly sure: false; readonly mcp: boolean; readonly raw: readonly string[] };
+  | {
+      readonly sure: false;
+      readonly mcp: boolean;
+      /** The rows as they stand, the dashed rules and empty rows left out (they carry nothing a person decides on). */
+      readonly raw: readonly string[];
+      /** A value drawn over several rows: the call and its arguments only, and the card says why only Deny is offered. */
+      readonly severalLines?: true;
+    };
 
 const blank = (row: string | undefined): boolean => row === undefined || row.trim() === '';
 
@@ -108,7 +115,15 @@ function steady(rawRows: readonly string[]): string[] {
   return rows.map(row => row.slice(Math.min(shared, row.length - row.trimStart().length)));
 }
 
-const unsure = (mcp: boolean, rows: readonly string[]): ToolDialogReading => ({ sure: false, mcp, raw: rows });
+const unsure = (mcp: boolean, rows: readonly string[]): ToolDialogReading => ({
+  sure: false,
+  mcp,
+  raw: rows.filter(row => !isFence(row) && !blank(row)),
+});
+
+/** What the card says where a value of several lines leaves only Deny: the true reason, not a cut. */
+export const SEVERAL_LINES =
+  'This value has several lines, and Ferretry cannot tell yet if they are shown exactly: allow it in the terminal, or deny it here.';
 
 const isFence = (row: string): boolean => FENCE.test(row.trim());
 
@@ -229,7 +244,9 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
   }
   const shown = dropEdgeBlanks(args);
   const broken = brokenValues(shown);
-  if (broken === undefined) return unsure(mcp, rows);
+  // A value of several rows that is not allowed (its name cannot be read, or it is the name of a program that runs it): only Deny,
+  // and the card says the true reason. The call and its arguments are what is allowed: they are the rows kept, whole.
+  if (broken === undefined) return { sure: false, mcp, raw: [call, ...shown.filter(row => !blank(row))], severalLines: true };
   const what = [name, ...shown].join('\n');
   const detail = noteOf(said, harness, fenced, claudeCut, broken ? BREAKS_NOTE : undefined);
   if (detail === null || what.length > WHAT_LIMIT || (detail?.length ?? 0) > DETAIL_LIMIT) return unsure(mcp, rows);

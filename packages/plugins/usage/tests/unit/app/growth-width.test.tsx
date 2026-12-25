@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { interact, mount } from '@ferretry/app/testing';
 import { GrowthChart } from '../../../app/features/context/growth-chart.tsx';
 import { contextAnalysis } from './support/context-analysis.ts';
@@ -8,6 +9,7 @@ for (const initiallyEmpty of [false, true]) {
     const dom = await mount(<div />);
     await dom.unmount();
     const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
     const originalObserver = globalThis.ResizeObserver;
     let notify: ((entries: ResizeObserverEntry[]) => void) | undefined;
     let observed = 0;
@@ -43,7 +45,7 @@ for (const initiallyEmpty of [false, true]) {
       expect(view.container.querySelector('svg')?.getAttribute('width')).toBe('512');
     } finally {
       await view?.unmount();
-      HTMLElement.prototype.getBoundingClientRect = originalRect;
+      putRectBack();
       globalThis.ResizeObserver = originalObserver;
     }
     expect(disconnected).toBe(1);

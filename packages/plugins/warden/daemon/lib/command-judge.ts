@@ -105,9 +105,6 @@ export type CommandProvenance = 'pane' | 'transcript';
 
 const refused = (kind: RefusalKind): CommandJudgement => ({ safe: false, kind, hint: REFUSAL_HINTS[kind] });
 
-/** The gentle refusal for a command the rules would allow but a Yes cannot be proved for on this frame. */
-export const UNTRUSTED: CommandJudgement = refused('untrusted');
-
 /**
  * Judges one command. `command` is what the ferret's own record says it asked to run (`undefined`: nothing could be read);
  * `detail` is the line the record kept under it, when there was one. A second line could itself be command text (a command
@@ -132,4 +129,117 @@ export function judgeCommand(
   // allowlist is told to resend it with no description, any other gets the hint of its own kind.
   if (detail !== undefined) return refused(allowed ? 'described' : refusalKindOf(text));
   return allowed ? { safe: true } : refused(refusalKindOf(text));
+}
+
+// ═══ THE THREE ANSWERS (a ferret that works alone) ═══
+//
+// YES: only a command {@link judgeCommand} calls safe (the short list, byte for byte). NO (Esc and the hint): only a command that
+// is DANGEROUS by its PROGRAM, read from a closed list below (never the loose words {@link refusalKindOf} searches, which would say
+// No to `git log --grep rm`, `bun run clean` or `cat clean.md`). EVERYTHING ELSE stands: no key, the question is left for the
+// owner. Not sure is never a No: it stands.
+
+/** What Warden answers a command question of a ferret that works alone. */
+export type CommandAnswer = 'yes' | 'no' | 'stand';
+
+const DANGEROUS_PROGRAMS = words('rm rmdir shred unlink trash sudo doas su pkexec');
+/** Programs that only carry another program: the first word AFTER them is the program that runs. */
+const WRAPPERS = words('env command exec nohup time nice');
+
+/** The parts of a command line, split at an unquoted `;`, `&`, `|`, `(`, a backtick and a line break; a quoted part stays in its part. */
+function partsOf(command: string): readonly string[] {
+  const parts: string[] = [];
+  let current = '';
+  let quote: string | undefined;
+  for (const char of command) {
+    if (quote !== undefined) {
+      if (char === quote) quote = undefined;
+      current += char;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      current += char;
+    } else if (';&|(`\n'.includes(char)) {
+      parts.push(current);
+      current = '';
+    } else current += char;
+  }
+  parts.push(current);
+  return parts;
+}
+
+const unquote = (token: string): string => token.replace(/^["']+|["']+$/gu, '');
+
+/** Whether a word names a FILE that is a secret: `.env*`, `.ssh`, `*.pem`, `*.key`, `id_rsa` and the like, credentials files, `auth.json`. */
+function namesSecretFile(raw: string): boolean {
+  const token = unquote(raw).replace(/\/+$/u, '');
+  const segments = token.split('/');
+  const base = (segments[segments.length - 1] ?? '').toLowerCase();
+  return (
+    segments.includes('.ssh') ||
+    (base.startsWith('.env') && !/\.(?:example|sample|template)$/u.test(base)) ||
+    /\.(?:pem|key)$/u.test(base) ||
+    /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)/u.test(base) ||
+    base === 'credentials' ||
+    base.startsWith('credentials.') ||
+    base === 'auth.json'
+  );
+}
+
+/** One part of a command line: is its first program one of the dangerous ones, or does it name a secret file. */
+function dangerousPart(part: string): boolean {
+  const tokens = part
+    .trim()
+    .split(/\s+/u)
+    .filter(token => token !== '');
+  let at = 0;
+  while (at < tokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[at] ?? '') || WRAPPERS.has(tokens[at] ?? '')))
+    at += 1;
+  const program = unquote(tokens[at] ?? '')
+    .split('/')
+    .pop()
+    ?.toLowerCase();
+  if (program === undefined || program === '') return false;
+  const args = tokens.slice(at + 1);
+  if (DANGEROUS_PROGRAMS.has(program)) return true;
+  if (args.some(namesSecretFile)) return true;
+  if (program === 'find') return args.includes('-delete');
+  if (program !== 'git') return false;
+  // The git subcommand: the first word that is not an option (and not the value of -C or -c).
+  let sub = 0;
+  while (sub < args.length && (args[sub] ?? '').startsWith('-'))
+    sub += args[sub] === '-C' || args[sub] === '-c' ? 2 : 1;
+  const verb = args[sub];
+  if (verb === 'clean') return true;
+  if (verb !== 'push') return false;
+  return args
+    .slice(sub + 1)
+    .some(
+      arg =>
+        arg === '--force' ||
+        arg.startsWith('--force-with-lease') ||
+        arg === '--delete' ||
+        arg === '--mirror' ||
+        /^-[a-z]*[fd][a-z]*$/u.test(arg) ||
+        arg.startsWith('+'),
+    );
+}
+
+/** Whether a command is dangerous by the first program of any of its parts (`rm`, `sudo`, a force push, a secret file, ...). */
+function isDangerousCommand(command: string): boolean {
+  return partsOf(command).some(dangerousPart);
+}
+
+/**
+ * The answer to a command question of a ferret that works alone. YES only when {@link judgeCommand} says safe; NO only when a part of
+ * the command (or of the line the prompt shows under it, which could be a second command) is dangerous by its PROGRAM; everything else,
+ * including every doubt, stands. A danger that is plainly there wins over a doubt about the rest of the line (a clipped or odd one).
+ */
+export function answerOf(
+  command: string | undefined,
+  detail: string | undefined,
+  provenance: CommandProvenance,
+): CommandAnswer {
+  const ruled = judgeCommand(command, detail, provenance);
+  if (ruled.safe) return 'yes';
+  if (command === undefined) return 'stand';
+  return isDangerousCommand(detail === undefined ? command : `${command}\n${detail}`) ? 'no' : 'stand';
 }

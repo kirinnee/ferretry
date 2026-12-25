@@ -560,6 +560,8 @@ export function WardenConfigSurface({
       {...(onNavigate === undefined ? {} : { onNavigate })}
       onDiscard={() => {
         setLoaded(current => (current === null ? current : { ...current, draft: current.view.config }));
+        // The refusal belongs to the draft being put back: a clean bar must not keep it.
+        setError(null);
         setSaved(false);
         setSavedHeld(false);
         setHeldWords([]);

@@ -7,7 +7,7 @@
  * one request several ways.
  */
 
-import { commandNotWhole } from '@ferretry/core-ferrets/contract';
+import { SEVERAL_LINES, commandNotWhole } from '@ferretry/core-ferrets/contract';
 import {
   type PermissionAnswerRequest,
   PermissionAnswerRequestSchema,
@@ -159,6 +159,35 @@ export interface PermissionWords {
   readonly reason?: string;
 }
 
+/** One part of a tool call's note, as the card draws it. */
+export type NoteBlock =
+  | { readonly kind: 'server'; readonly rows: string }
+  | { readonly kind: 'claude'; readonly text: string }
+  | { readonly kind: 'plain'; readonly text: string };
+
+const SERVER_LEAD = 'The server says:\n';
+const CLAUDE_LEAD = 'Claude Code says: ';
+
+/**
+ * A tool call's note in the parts the pane reader wrote it in: the server's own words (every row behind a mark, the label on its
+ * own line), then Claude's own lines. The card draws the server's words in a block of their own and Claude's lines OUTSIDE it, so
+ * a row a server wrote to look like Claude's can never stand where Claude's own line does. A note with neither lead is ONE plain
+ * part, whole.
+ */
+export const noteBlocks = (note: string): readonly NoteBlock[] => {
+  const parts = note.split('\n\n');
+  if (!parts.some(part => part.startsWith(SERVER_LEAD) || part.startsWith(CLAUDE_LEAD)))
+    return [{ kind: 'plain', text: note }];
+  return parts.map(
+    (part): NoteBlock =>
+      part.startsWith(SERVER_LEAD)
+        ? { kind: 'server', rows: part.slice(SERVER_LEAD.length) }
+        : part.startsWith(CLAUDE_LEAD)
+          ? { kind: 'claude', text: part.slice(CLAUDE_LEAD.length) }
+          : { kind: 'plain', text: part },
+  );
+};
+
 /**
  * What a run's `detail` holds besides its command: what the agent wrote, then an empty line, then what the harness says
  * (`bashDetail` in the pane reader writes it so). Nothing else is drawn from it, and never as the command.
@@ -170,6 +199,14 @@ const notesOf = (request: PermissionRequest): { readonly says?: string; readonly
   return { ...(says === '' ? {} : { says }), ...(reason === '' ? {} : { reason }) };
 };
 
+/**
+ * A value of several rows: the pane reader says the true reason as the first row of the detail, and the rows of the call after it.
+ * The card draws that sentence as its own paragraph, OUTSIDE the box of rows (it is not a part of the request), and then needs no
+ * second reason beside it.
+ */
+export const severalLinesReason = (request: PermissionRequest): boolean =>
+  request.detail === SEVERAL_LINES || request.detail?.startsWith(`${SEVERAL_LINES}\n`) === true;
+
 /** The request as a sentence about `agent`, split where the command or path begins. */
 export const permissionWords = (agent: string, request: PermissionRequest): PermissionWords => {
   if (request.action === 'other') {
@@ -178,6 +215,14 @@ export const permissionWords = (agent: string, request: PermissionRequest): Perm
   }
   // A program without a terminal (ACP, harness key `acp:…`) says its own reason on a question that asks nothing it can show: what it
   // sent besides stays a note, as before. Claude's pane rows stand as they are, in a raw block.
+  if (commandUnreadable(request) && severalLinesReason(request)) {
+    const rows = (request.detail as string).slice(SEVERAL_LINES.length).replace(/^\n/u, '');
+    return {
+      lead: `${agent} wants to ${permissionPhrase(request)}`,
+      reason: SEVERAL_LINES,
+      ...(rows === '' ? {} : { raw: rows }),
+    };
+  }
   if (commandUnreadable(request) && (request.action === 'run' || !request.harness.startsWith('acp:')))
     return {
       lead: `${agent} wants to ${permissionPhrase(request)}`,

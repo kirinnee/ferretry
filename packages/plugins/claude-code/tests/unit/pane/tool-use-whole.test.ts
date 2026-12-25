@@ -202,6 +202,32 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
     should(denied(nameless)).be.true();
   });
 
+  it('a value of three short lines (real 2.1.353 frames of two made-up servers): Allow, the rows as they stand, and the note says line breaks may differ', () => {
+    for (const name of ['mcpml-120x24', 'mcpml-save-120x24']) {
+      const pane = real(name);
+      const request = parsePermissionPrompt(pane);
+      should(request?.what).match(/\n\s*│ line one\n\s*│ line two\n\s*│ line three$/u);
+      should(request?.detail).startWith('Line breaks may differ from what is sent.');
+      should(allowed(pane)).be.true();
+      should(denied(pane)).be.true();
+    }
+  });
+
+  it('the same three rows under a name that runs: only Deny, and the card says the true reason with every row whole, no rule, no "hidden"', () => {
+    const pane = real('mcpml-120x24').replace(' body:', ' query:');
+    should(pane).not.equal(real('mcpml-120x24'));
+    const request = parsePermissionPrompt(pane);
+    should(request?.what).be.undefined();
+    should(request?.detail).startWith(
+      'This value has several lines, and Ferretry cannot tell yet if they are shown exactly: allow it in the terminal, or deny it here.',
+    );
+    for (const row of ['title: "three lines"', 'query:', 'line one', 'line two', 'line three']) should(request?.detail).containEql(row);
+    should(request?.detail).not.containEql('hidden');
+    should(request?.detail).not.containEql('╌');
+    should(allowed(pane)).be.false();
+    should(denied(pane)).be.true();
+  });
+
   it('a value over 500 characters: only Deny', () => {
     should(allowed(real('mcplong-120x24'))).be.false();
     should(denied(real('mcplong-120x24'))).be.true();
