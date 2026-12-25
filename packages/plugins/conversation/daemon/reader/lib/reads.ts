@@ -521,6 +521,20 @@ export class TranscriptReadService {
     limit: number | undefined,
     requireIntegrity = false,
   ): Promise<TranscriptEventTail> {
+    return (await this.transcriptEventsWhole(sessionId, limit, requireIntegrity)).tail;
+  }
+
+  /**
+   * {@link transcriptEvents} and whether it is the WHOLE transcript: read with integrity, from byte zero, and holding fewer RAW
+   * records than the limit. The limit counts the parser's records (usage lines, turn marks and reasoning included) while the
+   * events returned are fewer, so only the raw count says whether the window was cut; and a read that is complete only reached
+   * the END of the file, which a file wider than its read window never gets back from. `whole` is false for anything less.
+   */
+  async transcriptEventsWhole(
+    sessionId: string,
+    limit: number | undefined,
+    requireIntegrity = false,
+  ): Promise<{ readonly tail: TranscriptEventTail; readonly whole: boolean }> {
     const tail = boundedLimit(limit, DEFAULT_LOG_TAIL, MAX_LOG_TAIL, 'limit');
     const result = await this.transcript.tail(sessionId, tail, requireIntegrity);
     if (result.kind === 'unresolved')
@@ -549,11 +563,16 @@ export class TranscriptReadService {
         views.push(...(await eventView(event, scrub, turns[at] ?? {})));
       return views;
     });
+    const whole =
+      requireIntegrity && result.integrity?.fromStart === true && result.integrity.complete && result.events.length < tail;
     return {
-      v: 1,
-      ferret: sessionId as FerretId,
-      events,
-      ...(result.conversation === undefined ? {} : { conversation: result.conversation }),
+      tail: {
+        v: 1,
+        ferret: sessionId as FerretId,
+        events,
+        ...(result.conversation === undefined ? {} : { conversation: result.conversation }),
+      },
+      whole,
     };
   }
 
