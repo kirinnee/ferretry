@@ -324,6 +324,8 @@ export function harness(
     readonly guard?: readonly (JevScript | Error)[];
     /** The REAL guard factory of a feature's wiring in place of the scripted one (a test about what a real call is charged). */
     readonly guardPort?: WardenSweepPorts['guard'];
+    /** The one dollar stop for every Jev ask, bound to the sweep as the feature binds it. */
+    readonly spend?: WardenSweepPorts['spend'];
     readonly evidence?: (
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
@@ -411,6 +413,7 @@ export function harness(
   const ports: WardenSweepPorts = {
     ...(options.investigationsHeld === undefined ? {} : { investigationsHeld: options.investigationsHeld }),
     ...(options.jevHeld === undefined ? {} : { jevHeld: options.jevHeld }),
+    ...(options.spend === undefined ? {} : { spend: options.spend }),
     guard:
       options.guardPort ??
       (settings => {
