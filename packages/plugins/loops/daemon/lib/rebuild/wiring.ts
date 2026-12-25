@@ -58,6 +58,8 @@ export interface RebuildWiring {
   readonly now: NowSource;
   /** Something was said or somebody ended: look now. Never throws, never waits. */
   readonly kick: () => void;
+  /** Every look under way is over. */
+  readonly idle: () => Promise<void>;
 }
 
 /** The Board's own answer to "with or without a loop"; a Board that cannot say leaves it open, as today. */
@@ -150,5 +152,6 @@ export function buildRebuild(input: {
     stopWords: async run => stopWords(run, await books.read(run.task)),
     now,
     kick,
+    idle: async () => await engine.idle(),
   };
 }

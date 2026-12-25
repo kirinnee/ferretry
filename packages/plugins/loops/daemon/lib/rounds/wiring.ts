@@ -49,6 +49,7 @@ export interface RoundsWiring {
   readonly judged: (task: string, head: string) => Promise<boolean>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
+  readonly rebuild: RebuildWiring;
 }
 
 export function buildRounds(input: {

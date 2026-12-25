@@ -13,7 +13,7 @@ import {
   LOOP_CEILING_CONFIG,
   LOOP_PROJECTS_CONFIG,
   LOOPS_CONFIG,
-  LOOPS_STORE,
+  LOOPS_STATE,
   LoopsPort,
   WATCH_CONFIG,
 } from './contract/index.ts';
@@ -65,7 +65,7 @@ export default definePlugin({
   instructions: [{ id: 'loops', text: 'instructions/loops.md', when: { role: 'lead' } }],
 
   data: {
-    state: [LOOPS_STORE],
+    state: [...LOOPS_STATE],
     config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
     ...data,
   },
