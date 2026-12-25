@@ -24,6 +24,7 @@ import { loopFerrets } from './ferrets.ts';
 import { History } from './history.ts';
 import { leadFolder } from './lead-folder.ts';
 import { NowSource } from './now.ts';
+import { type RepairTaker, resultsWiring } from './pass-results-wiring.ts';
 import type { LoopChoice, LoopElsewhere, LoopParts } from './ports.ts';
 import { missingRuntimes } from './runtimes-here.ts';
 import { type SeatOfFerret, SeatStore } from './seat-store.ts';
@@ -60,6 +61,8 @@ export interface RebuildWiring {
   readonly waitsFor: (ferret: string) => Promise<string | undefined>;
   /** Contributed to the Board (`board.loop-now`). */
   readonly now: NowSource;
+  /** Takes "Repair them all" from the Board (`board.result-repair`). */
+  readonly repair: RepairTaker;
   /** Something was said or somebody ended: look now. Never throws, never waits. */
   readonly kick: () => void;
   /** Every look under way is over. */
@@ -112,14 +115,14 @@ export function buildRebuild(input: {
   const history = new History(rounds, books);
   const shared = { ...parts, rounds, books, seats, ferrets, choice, settings, nowMs, warn };
   const now = new NowSource(shared);
+  const { results, repair } = resultsWiring({ kernel, board: () => uses.board.current(), parts, books, tries, ferrets, settings, warn });
   const engine = new RebuildEngine({
     ...shared,
     commands: checksIn(host),
     leadFolder: leadFolder(host),
     tries,
     words: createSeatWords({ ownerWords: async () => undefined }),
-    // The Board's result item is raised from the passed run itself; nothing of the loop's own is kept here.
-    results: { passed: async () => undefined },
+    results,
     changed: task => now.changed(task),
   });
   kernel.jobs.add({
@@ -157,6 +160,7 @@ export function buildRebuild(input: {
     stopWords: async run => stopWords(run, await books.read(run.task)),
     waitsFor: async ferret => (await ferrets.look(ferret)).waitsFor,
     now,
+    repair,
     kick,
     idle: async () => await engine.idle(),
   };

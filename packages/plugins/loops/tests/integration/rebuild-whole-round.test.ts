@@ -108,6 +108,7 @@ async function whole() {
   const players: Player[] = [];
   const sent: string[] = [];
   const passed: { sha: string }[] = [];
+  const results: { words: string }[] = [];
   const ferrets = {
     rosterComplete: async () => true,
     get: async (id: string) => {
@@ -162,6 +163,10 @@ async function whole() {
         passed.push(given);
         return ok({});
       },
+      loopResult: async (_task: string, result: { words: string }) => {
+        results.push(result);
+        return ok({});
+      },
     },
   };
   const store = new LoopsStore(db);
@@ -202,7 +207,7 @@ async function whole() {
     await jobs.get('loops-rounds')?.();
     now += 15_000;
   };
-  return { lead, wt, picture, wiring, records, players, sent, passed, warnings, tick };
+  return { lead, wt, picture, wiring, records, players, sent, passed, results, warnings, tick };
 }
 type Whole = Awaited<ReturnType<typeof whole>>;
 
@@ -293,6 +298,7 @@ describe('a whole loop with its real parts', () => {
     expect(git(w.lead, 'rev-parse', 'loop/F12^')).toBe(git(w.lead, 'rev-parse', 'HEAD'));
     expect(git(w.lead, 'ls-tree', '-r', '--name-only', commit).split('\n')).toEqual(['forgotten.txt', 'greeting.txt', 'read.me']);
     expect(w.passed).toEqual([{ sha: commit, specVersion: 1 }] as never);
+    expect(w.results).toEqual([expect.objectContaining({ words: expect.stringContaining('one round'), notes: [] })]);
     expect(existsSync(join(w.wt, 'loops', 'F12-g1'))).toBe(false);
     const told = w.sent.join('\n');
     expect(told).toContain('1 file in your folder is not committed');

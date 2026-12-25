@@ -461,6 +461,41 @@ describe('an error that waiting does not cure', () => {
   });
 });
 
+describe('the result of a pass', () => {
+  const passes = async (r: RebuildRig): Promise<void> => {
+    for (let look = 0; look < 4; look += 1) {
+      await r.tick();
+      await act(r, {});
+    }
+  };
+
+  it('should be handed in before the loop ends, and again when the Board was not ready', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.resultError = 'not ready yet';
+    });
+    await passes(r);
+    expect((await r.run())?.state).toBe('active');
+
+    r.fakes.resultError = undefined;
+    await r.tick();
+
+    expect((await r.run())?.state).toBe('passed');
+    expect(r.fakes.results).toEqual([`F12 ${sha(1, 1)}`]);
+  });
+
+  it('should never turn a pass into a stop', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.resultError = 'the Board is damaged';
+    });
+    await passes(r);
+    r.fakes.advance(11 * MINUTE);
+    await r.tick();
+
+    expect((await r.run())?.state).toBe('passed');
+    expect((await r.told()).filter(text => text.includes('the loop passes without it'))).toHaveLength(1);
+  });
+});
+
 describe('the lead’s folder', () => {
   it('should say once how many files are not in the build', async () => {
     const r = await rebuildRig(fakes => {

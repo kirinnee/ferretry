@@ -6,6 +6,11 @@
  * What loosens: a number going DOWN tightens (fewer rounds, fewer minutes, fewer sends back, thinking earlier). Everything else
  * is held for the owner: more of any number, how many makers and areas (more review costs more, fewer checks less), the loop
  * used, which loop, and every command list (a command runs as the lead, so a list is one value and never quoted).
+ *
+ * The two files are judged differently. The machine file is compared with the defaults a missing block means. A project's block
+ * REPLACES the machine's values key by key, and the project's own file cannot see the machine's, so a default is no yardstick
+ * for it: every key of the project's block that is new or changed is held, except a number that goes down from the number this
+ * same file had.
  */
 import { MachineLoopCeilingSchema, ProjectLoopSettingsSchema } from './limits.ts';
 import { type LooseningRules, loosenings, settingsLoosens } from './loosens.ts';
@@ -33,7 +38,7 @@ export const REBUILD_RULES: LooseningRules = {
   ],
 };
 
-/** The numbers and words a block that says nothing stands for, so a first file is judged against what held before it. */
+/** The numbers and words a block that says nothing stands for, so a machine file is judged against what held before it. */
 const { engine, loop, rounds, makers, areas, thinkAfter, sentBack, minutes, quickFix, checks } = DEFAULT_REBUILD;
 const STANDING: Required<RebuildWritten> = {
   engine,
@@ -64,6 +69,30 @@ export const rebuildLoosens = (
   return loosenings({ build: was }, { build: now }, REBUILD_RULES);
 };
 
+/** The value at a path that starts with `build` ("build.minutes.builder"), read inside the block itself. */
+const valueAt = (block: unknown, path: string): unknown =>
+  path
+    .split('.')
+    .slice(1)
+    .reduce<unknown>((at, key) => (typeof at === 'object' && at !== null ? (at as Record<string, unknown>)[key] : undefined), block);
+
+/**
+ * A project file's block, judged on that file alone: a key that is new, changed or dropped is held; only a number that goes down
+ * from this file's own number applies at once. A key that was absent has no number of this file to go down from, so it is held
+ * even when it is a number (it would replace the machine's, which may be lower).
+ */
+export const projectBuildLoosens = (
+  before: { readonly build?: RebuildWritten | undefined } | undefined,
+  after: { readonly build?: RebuildWritten | undefined } | undefined,
+): readonly string[] => {
+  const was = { build: before?.build };
+  const now = { build: after?.build };
+  const added = REBUILD_RULES.lower
+    .filter(path => valueAt(was.build, path) === undefined && valueAt(now.build, path) !== undefined)
+    .map(path => `${path} was added`);
+  return [...loosenings(was, now, REBUILD_RULES), ...added].sort();
+};
+
 /** What the rebuild loop uses: the project's value, else the machine's, else the default. */
 export const readRebuild = (
   machine: { readonly build?: RebuildWritten | undefined } | undefined,
@@ -78,11 +107,11 @@ const withoutBlock = <Doc extends { readonly build?: unknown }>(doc: Doc | undef
 
 /** A settings file: the old keys by the old rule, the block by its own, so one never reads the other's paths as "changed". */
 export const settingsFileLoosens =
-  (rules: LooseningRules, defaults: unknown) =>
+  (rules: LooseningRules, defaults: unknown, block: typeof rebuildLoosens) =>
   (
     before: { readonly build?: RebuildWritten | undefined } | undefined,
     after: { readonly build?: RebuildWritten | undefined } | undefined,
   ): readonly string[] => [
     ...settingsLoosens(rules, defaults)(withoutBlock(before), withoutBlock(after)),
-    ...rebuildLoosens(before, after),
+    ...block(before, after),
   ];

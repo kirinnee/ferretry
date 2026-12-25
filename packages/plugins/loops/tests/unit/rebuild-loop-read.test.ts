@@ -85,7 +85,7 @@ describe('the loop read of one task', () => {
   it('never turns a fact it does not know into a 0', () => {
     const answer = read({ rounds: [{ meta: meta(1), roles: [role(1, 'builder', 'f-b', 5)] }] });
     const seat = answer.rounds[0]?.seats[0];
-    expect(seat).toMatchObject({ model: null, tokens: null, usdMicros: null, context: null, to: null, waiting: null });
+    expect(seat).toMatchObject({ model: null, tokens: null, usdMicros: null, context: null, partial: false, to: null, waiting: null });
   });
 
   it('carries what is known: model, what it waits for, tokens, money and the fullest context', () => {
@@ -98,6 +98,7 @@ describe('the loop read of one task', () => {
           tokens: { input: 900, cached: 800, output: 50 },
           usdMicros: 1_250_000,
           context: { tokens: 70_000, window: 200_000 },
+          partial: true,
         },
       }),
     });
@@ -109,6 +110,7 @@ describe('the loop read of one task', () => {
       tokens: { input: 900, cached: 800, output: 50 },
       usdMicros: 1_250_000,
       context: { tokens: 70_000, window: 200_000 },
+      partial: true,
     });
   });
 
@@ -142,7 +144,7 @@ describe('the loop read of one task', () => {
     const answer = read({ book, rounds: [{ meta: meta(1), roles: [] }] });
     expect(answer.rounds[0]?.decided).toEqual([
       'The builder was sent back 2 times for red checks.',
-      'Weighed: 1 need, 1 small note, 1 merged.',
+      'Weighed: 1 must be fixed, 1 small note, 1 merged.',
       'Worth going on: go on. close',
       'Approach: kept. sound',
     ]);

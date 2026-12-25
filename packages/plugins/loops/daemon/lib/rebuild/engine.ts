@@ -624,11 +624,18 @@ export class RebuildEngine {
     const landed = await this.deps.tries.land(tryRunOf(run), sha);
     if (!landed.ok) {
       if (!this.overdue(run.task, 'the branch for the passed commit'))
-        return await this.trouble(step, 'the branch for the passed commit', landed.error);
+        return await this.trouble(step, 'the branch for the passed commit', landed.error, 'the loop passes without it');
       // It passed all the same: the words of the pass name where the commit is kept (`start.ts`).
       this.deps.warn('the passed commit could not be put on its branch', { task: run.task, error: landed.error });
     }
-    await this.deps.results.passed(run, sha);
+    try {
+      await this.deps.results.passed(run, sha);
+    } catch (error) {
+      if (!this.overdue(run.task, 'the result for the owner'))
+        return await this.trouble(step, 'the result for the owner', String(error), 'the loop passes without it');
+      // A build that passed is never turned into a stop because its result could not be shown.
+      this.deps.warn('the result of a passed loop could not be handed in', { task: run.task, error: String(error) });
+    }
     await this.deps.ledger.decide(run, epochOf(step), { state: 'passed', reason: `passed on ${sha}`, at: this.deps.nowMs() }, [
       {
         round: round.n,
@@ -801,8 +808,11 @@ export class RebuildEngine {
     return held?.what === what && this.deps.nowMs() - held.since >= TROUBLE_MS;
   }
 
-  /** Something is wrong that waiting may not cure: told once, tried again at every look, and after {@link TROUBLE_MS} the loop stops. */
-  private async trouble(step: Step, what: string, why: string): Promise<Went> {
+  /**
+   * Something is wrong that waiting may not cure: told once, tried again at every look, and after {@link TROUBLE_MS} the loop stops
+   * (unless the caller goes on by itself then, and says so in `then`).
+   */
+  private async trouble(step: Step, what: string, why: string, then = 'the loop stops'): Promise<Went> {
     const { run, round } = step;
     if (this.overdue(run.task, what)) {
       this.troubles.delete(run.task);
@@ -814,7 +824,7 @@ export class RebuildEngine {
     await this.tell(
       step,
       `trouble:${what}`,
-      `Round ${String(round.n)}: ${what}: ${why}. It is tried again for ${String(TROUBLE_MS / 60_000)} minutes, then the loop stops.`,
+      `Round ${String(round.n)}: ${what}: ${why}. It is tried again for ${String(TROUBLE_MS / 60_000)} minutes, then ${then}.`,
     );
     return 'waits';
   }

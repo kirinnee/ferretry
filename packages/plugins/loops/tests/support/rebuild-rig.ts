@@ -77,6 +77,8 @@ export class LoopFakes extends Fakes {
   closedFolders: string[] = [];
   resets: number[] = [];
   results: string[] = [];
+  /** The Board cannot take a result yet. */
+  resultError: string | undefined;
   /** Every write and every effect counts one; the one with this number happens, and then the daemon dies. */
   cutAt = 0;
   steps = 0;
@@ -244,7 +246,12 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
       limits: fakes.limits,
       tries: fakes.tries,
       words: createSeatWords({ ownerWords: async () => 'Please refuse a blank name.' }),
-      results: { passed: async (run, commit) => void fakes.results.push(`${run.task} ${commit}`) },
+      results: {
+        passed: async (run, commit) => {
+          if (fakes.resultError !== undefined) throw new Error(fakes.resultError);
+          fakes.results.push(`${run.task} ${commit}`);
+        },
+      },
       settings,
       changed: task => now.changed(task),
       nowMs,
