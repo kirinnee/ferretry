@@ -25,6 +25,7 @@ import {
   hasNoAllowRow,
   DENY_ONLY_SENTENCE,
   commandUnreadable,
+  noteBlocks,
   offeredOptions,
   permissionWords,
   requestOptionWords,
@@ -82,6 +83,34 @@ export interface CardProps {
   readonly onSettled?: () => void;
 }
 
+/**
+ * A call's note, line breaks kept. The server's words stand in a block of their own, visibly apart and labelled, and Claude's own
+ * lines stand outside it: a row a server wrote as "Claude Code says: …" is a row INSIDE its block, never Claude's line.
+ */
+function PermissionNote({ note }: { readonly note: string }) {
+  const blocks = noteBlocks(note);
+  const [only] = blocks;
+  if (only?.kind === 'plain' && blocks.length === 1) return <p data-permission-note="">{note}</p>;
+  return (
+    <div data-permission-note="">
+      {blocks.map(block =>
+        block.kind === 'server' ? (
+          <figure className="fy-prompt-card__server" data-permission-server-says="" key={`server: ${block.rows}`}>
+            <figcaption>The server says</figcaption>
+            <pre>{block.rows}</pre>
+          </figure>
+        ) : block.kind === 'claude' ? (
+          <p data-permission-claude-says="" key={`claude: ${block.text}`}>
+            <strong>Claude Code says:</strong> {block.text}
+          </p>
+        ) : (
+          <p key={`plain: ${block.text}`}>{block.text}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
 export function PermissionCard({
   client,
   ferret,
@@ -117,7 +146,7 @@ export function PermissionCard({
         )}
       </p>
       {words.says === undefined ? null : <p data-permission-says="">The agent says: {words.says}</p>}
-      {words.note === undefined ? null : <p data-permission-note="">{words.note}</p>}
+      {words.note === undefined ? null : <PermissionNote note={words.note} />}
       {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
       {words.raw === undefined ? null : <pre data-permission-raw="">{words.raw}</pre>}
       {denyOnly ? (

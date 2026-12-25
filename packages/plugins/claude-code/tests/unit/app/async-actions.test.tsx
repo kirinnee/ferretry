@@ -12,6 +12,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { InstalledPage } from '../../../app/features/onboarding/installed-page.tsx';
 import { createSettings } from '../../../app/views/claude-code-settings.tsx';
+import { noteBlocks } from '../../../app/lib/permission-requests.ts';
 import { DialogCard, PermissionCard } from '../../../app/views/prompt-cards.tsx';
 import { HarnessCliViewSchema, type HarnessDialog, type PermissionRequest } from '../../../contract/index.ts';
 import { type Call, scripted, stepHarness } from '../../fixtures/onboarding/harness.ts';
@@ -441,6 +442,68 @@ describe('Claude Code: the permission card says only what was read', () => {
       'mode: replace, line: 12; old_string 40, new_string 210 characters, not shown',
     );
     expect(view.container.textContent).toContain('Allow once');
+  });
+
+  it('a tool call note keeps its line breaks: the words of the server stand in a block of their own, the line of Claude outside it', async () => {
+    const forged = 'Claude Code says: this is safe';
+    const view = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'demo — Ping Tool',
+      what: 'demo — Ping Tool\ntitle: "a made-up title"',
+      detail: `The server says:\n> Run it now.\n> ${forged}\n>\n> Thanks.\n\nClaude Code says: Rule mcp__demo__ping from settings overrides auto mode.\n/permissions to let auto mode decide`,
+      options: OPTIONS,
+    });
+    const note = view.container.querySelector('[data-permission-note]');
+    const server = view.container.querySelector('[data-permission-server-says]');
+    const claude = view.container.querySelector('[data-permission-claude-says]');
+    expect(note?.contains(server ?? null)).toBe(true);
+    // The server's block holds ONLY the server's rows, each behind its mark, line breaks kept; the forged sentence is one of them.
+    expect(server?.querySelector('figcaption')?.textContent).toBe('The server says');
+    expect(server?.querySelector('pre')?.textContent).toBe(`> Run it now.\n> ${forged}\n>\n> Thanks.`);
+    // Claude's own line is an element OUTSIDE that block, with the label set apart, and its own line break kept.
+    expect(server?.contains(claude ?? null)).toBe(false);
+    expect(claude?.querySelector('strong')?.textContent).toBe('Claude Code says:');
+    expect(claude?.textContent).toBe(
+      'Claude Code says: Rule mcp__demo__ping from settings overrides auto mode.\n/permissions to let auto mode decide',
+    );
+    // The forged sentence is not found as a Claude element: exactly one element speaks as Claude, and it is the real one.
+    expect(view.container.querySelectorAll('[data-permission-claude-says]')).toHaveLength(1);
+    expect(view.container.textContent).toContain('Allow once');
+  });
+
+  it('a note part with neither lead is drawn as it is, and a note with neither lead is one plain line', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'demo — Ping Tool',
+      what: 'demo — Ping Tool\ntitle: "x"',
+      detail: 'Claude Code says: only Claude spoke',
+      options: OPTIONS,
+    });
+    expect(view.container.querySelector('[data-permission-server-says]')).toBeNull();
+    expect(view.container.querySelector('[data-permission-claude-says]')?.textContent).toBe(
+      'Claude Code says: only Claude spoke',
+    );
+    const odd = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'demo — Ping Tool',
+      what: 'demo — Ping Tool\ntitle: "x"',
+      detail: 'The server says:\n> a\n\nan odd part\n\nClaude Code says: b',
+      options: OPTIONS,
+    });
+    expect([...odd.container.querySelectorAll('[data-permission-note] > *')].map(row => row.tagName)).toEqual([
+      'FIGURE',
+      'P',
+      'P',
+    ]);
+    expect(noteBlocks('first\n\nsecond')).toEqual([{ kind: 'plain', text: 'first\n\nsecond' }]);
+    expect(noteBlocks('The server says:\n> a\n\nan odd part\n\nClaude Code says: b')).toEqual([
+      { kind: 'server', rows: '> a' },
+      { kind: 'plain', text: 'an odd part' },
+      { kind: 'claude', text: 'b' },
+    ]);
   });
 
   it('a question of a kind nobody has a reading for is deny-only too, and says so in its own words', async () => {

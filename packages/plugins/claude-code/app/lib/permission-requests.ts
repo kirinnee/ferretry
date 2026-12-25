@@ -159,6 +159,35 @@ export interface PermissionWords {
   readonly reason?: string;
 }
 
+/** One part of a tool call's note, as the card draws it. */
+export type NoteBlock =
+  | { readonly kind: 'server'; readonly rows: string }
+  | { readonly kind: 'claude'; readonly text: string }
+  | { readonly kind: 'plain'; readonly text: string };
+
+const SERVER_LEAD = 'The server says:\n';
+const CLAUDE_LEAD = 'Claude Code says: ';
+
+/**
+ * A tool call's note in the parts the pane reader wrote it in: the server's own words (every row behind a mark, the label on its
+ * own line), then Claude's own lines. The card draws the server's words in a block of their own and Claude's lines OUTSIDE it, so
+ * a row a server wrote to look like Claude's can never stand where Claude's own line does. A note with neither lead is ONE plain
+ * part, whole.
+ */
+export const noteBlocks = (note: string): readonly NoteBlock[] => {
+  const parts = note.split('\n\n');
+  if (!parts.some(part => part.startsWith(SERVER_LEAD) || part.startsWith(CLAUDE_LEAD)))
+    return [{ kind: 'plain', text: note }];
+  return parts.map(
+    (part): NoteBlock =>
+      part.startsWith(SERVER_LEAD)
+        ? { kind: 'server', rows: part.slice(SERVER_LEAD.length) }
+        : part.startsWith(CLAUDE_LEAD)
+          ? { kind: 'claude', text: part.slice(CLAUDE_LEAD.length) }
+          : { kind: 'plain', text: part },
+  );
+};
+
 /**
  * What a run's `detail` holds besides its command: what the agent wrote, then an empty line, then what the harness says
  * (`bashDetail` in the pane reader writes it so). Nothing else is drawn from it, and never as the command.
