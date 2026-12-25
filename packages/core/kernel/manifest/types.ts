@@ -143,8 +143,11 @@ export interface ScreenDecl<Id extends string = string> {
     readonly label: string;
     readonly icon?: string;
     readonly order: number;
-    /** A plugin whose own place already holds this one: the entry shows only on a machine where that plugin is off. */
-    readonly insteadOf?: string;
+    /**
+     * Another plugin's place (`<plugin>.<screen>`, as a layout names it) that already holds this one: the entry stands where that place
+     * stands and shows only on a machine where its plugin is off.
+     */
+    readonly insteadOf?: `${string}.${string}`;
   };
   /** `none`: the screen is drawn WITHOUT the shell's chrome (no drawer, bottom nav, side column, title bar or command bar); first-run setup. */
   readonly chrome?: 'none';
