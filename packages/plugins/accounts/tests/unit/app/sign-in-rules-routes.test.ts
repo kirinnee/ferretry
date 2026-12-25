@@ -176,7 +176,7 @@ describe('a rule staged at the machine', () => {
       `POST /v1/sign-in-rules/stages/${STAGE_ID}/commit`,
     ]);
     expect(asked[0]).toBe(STAGE_ID);
-    expect(asked[1]).toBe("Ferretry types kirin's sudo password for any ferret on kirin-box, without asking.");
+    expect(asked[1]).toBe("Ferretry types sam's sudo password for any ferret on studio-box, without asking.");
     expect(rows).toEqual(['Machine', 'Types', 'Who', 'Until', 'Uses']);
     expect(warnings).toEqual([SIGN_IN_RULE_ROOT_WARNING, SIGN_IN_RULE_TERMINAL_RESIDUAL]);
   });

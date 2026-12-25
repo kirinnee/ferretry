@@ -340,7 +340,7 @@ describe('a session parked on the usage-limit dialog, over real storage', () => 
     incarnation: 'i1',
     runtimeGeneration: 1,
     name: 'limited',
-    agent: 'claude-liftoff',
+    agent: 'claude-office',
     harness: 'claude',
     modelHint: 'opus',
     mode: 'auto',
@@ -380,8 +380,8 @@ describe('a session parked on the usage-limit dialog, over real storage', () => 
     const after = await storagePaneLimits(storage, nowMs);
 
     // Assert
-    should([...limits.keys()]).deepEqual(['claude-liftoff']);
-    should(limits.get('claude-liftoff')?.spend).be.true();
+    should([...limits.keys()]).deepEqual(['claude-office']);
+    should(limits.get('claude-office')?.spend).be.true();
     should(after.size).equal(0);
     should(((await storage.readState(ID)) as { status: string }).status).equal('running');
   });

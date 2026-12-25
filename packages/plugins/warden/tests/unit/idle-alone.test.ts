@@ -112,7 +112,7 @@ describe('who is a candidate (every exclusion is quiet, the minutes are exact)',
   });
 
   const quiet: readonly (readonly [string, WardenSessionView])[] = [
-    ['a ferret Kirin drives (interactive)', idle(30, { mode: 'interactive' })],
+    ['a ferret Sam drives (interactive)', idle(30, { mode: 'interactive' })],
     ['a ferret at its usage limit', idle(30, { state: { status: 'rate_limited' } })],
     ['a ferret that is working', idle(30, { state: { turnState: 'working' } })],
     ['a ferret parked on a question', idle(30, { state: { turnState: 'needs-input' } })],

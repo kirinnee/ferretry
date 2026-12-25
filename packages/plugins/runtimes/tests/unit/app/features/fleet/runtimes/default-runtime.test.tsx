@@ -70,12 +70,12 @@ const AGENTS: RuntimeCatalog = {
       credential: { id: 'claude-work', store: 'ferretry', label: 'work', status: 'needs_sign_in' },
     }),
     runtime({
-      name: 'claude-atomi',
-      credential: { id: 'claude-atomi', store: 'ferretry', label: 'atomi', status: 'ready' },
+      name: 'claude-acorn',
+      credential: { id: 'claude-acorn', store: 'ferretry', label: 'acorn', status: 'ready' },
       disabled: { source: 'runtime', until: InstantSchema.parse('2026-11-04T00:00:00.000Z') },
     }),
     runtime({
-      name: 'codex-kirin',
+      name: 'codex-sam',
       harness: 'codex',
       credential: { id: 'codex', store: 'host', status: 'ready' },
     }),
@@ -91,7 +91,7 @@ const LOGINS = LoginListSchema.parse({
   ...CREDENTIALS,
   logins: [
     ...CREDENTIALS.logins,
-    credential({ id: 'claude-atomi', label: 'atomi' }),
+    credential({ id: 'claude-acorn', label: 'acorn' }),
     credential({ id: 'claude-plain', label: 'plain' }),
   ],
 });
@@ -100,8 +100,8 @@ const LOGINS = LoginListSchema.parse({
 const SHOWN = {
   default: 'Claude · personal (Claude Code)',
   work: 'Claude · work (Claude Code)',
-  atomi: 'Claude · atomi (Claude Code)',
-  kirin: 'ChatGPT (Codex)',
+  acorn: 'Claude · acorn (Claude Code)',
+  sam: 'ChatGPT (Codex)',
   plain: 'Claude · plain (Claude Code)',
 } as const;
 
@@ -249,13 +249,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     );
     expect(control.querySelector('[data-default-runtime-hint]')?.textContent).toBe('Used when nothing else is picked.');
     // The list's own order: the default, those that can start, those that need something, those switched off.
-    expect(await optionTexts(view.container)).toEqual([
-      SHOWN.default,
-      SHOWN.kirin,
-      SHOWN.plain,
-      SHOWN.work,
-      SHOWN.atomi,
-    ]);
+    expect(await optionTexts(view.container)).toEqual([SHOWN.default, SHOWN.sam, SHOWN.plain, SHOWN.work, SHOWN.acorn]);
     expect(shown(view.container), 'the pick waits in the box').toBe(SHOWN.plain);
   });
 
@@ -270,18 +264,18 @@ describe('Default for new agents on the Runtimes tab', () => {
       await closeBox(select(container));
       return rows;
     };
-    expect(await off(view.container)).toEqual([SHOWN.atomi]);
+    expect(await off(view.container)).toEqual([SHOWN.acorn]);
 
     // Its box is drawn by a notice here, so it shows the default itself and not a pick that waits.
-    const held = await open({ machine: machine({ defaultRuntime: 'claude-atomi', notices: ['A note.'] }) });
+    const held = await open({ machine: machine({ defaultRuntime: 'claude-acorn', notices: ['A note.'] }) });
     expect(await off(held.container)).toEqual([]);
-    expect(shown(held.container)).toBe(SHOWN.atomi);
+    expect(shown(held.container)).toBe(SHOWN.acorn);
   });
 
   it('names a CLI that is not installed, in the picked runtime’s badge and not in its option', async () => {
     const view = await open({
       machine: machine({
-        defaultRuntime: 'codex-kirin',
+        defaultRuntime: 'codex-sam',
         notices: ['A note.'],
         tools: [
           { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
@@ -290,7 +284,7 @@ describe('Default for new agents on the Runtimes tab', () => {
       }),
     });
 
-    expect(await optionTexts(view.container)).toContain(SHOWN.kirin);
+    expect(await optionTexts(view.container)).toContain(SHOWN.sam);
     expect(view.container.querySelector('[data-default-runtime-state]')?.textContent).toBe('Codex not installed');
   });
 
@@ -307,7 +301,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     const view = await open({ calls, refreshes });
     await reach(view);
 
-    await choose(select(view.container), SHOWN.kirin);
+    await choose(select(view.container), SHOWN.sam);
 
     expect(must(view.container.querySelector('[data-default-runtime-undo]'), 'keep').textContent).toBe(
       'Keep ' + SHOWN.default,
@@ -316,7 +310,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     await click(view.container, '[data-change-submit]');
 
     // The wire carries every machine setting together, so a change of the default can never clobber the rest.
-    expect(machineChanges(calls)).toEqual([{ ...UNCHANGED_SETTINGS, defaultRuntime: 'codex-kirin' }]);
+    expect(machineChanges(calls)).toEqual([{ ...UNCHANGED_SETTINGS, defaultRuntime: 'codex-sam' }]);
     // limits.yaml owns agentControl: this save must never carry it (the daemon refused the whole change).
     expect(machineChanges(calls)[0]).not.toHaveProperty('agentControl');
     expect(refreshes).toEqual(['refresh']);
@@ -330,7 +324,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
     expect(reloadAsks()).toBe(false);
     await reach(view);
-    await choose(select(view.container), SHOWN.kirin);
+    await choose(select(view.container), SHOWN.sam);
     expect(must(view.container.querySelector('[data-unsaved-hint]'), 'hint').textContent).toBe('Unsaved changes');
     expect(reloadAsks()).toBe(true);
     await click(view.container, '[data-test-back]');
@@ -348,7 +342,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     const left: string[] = [];
     const view = await open({ left });
     await reach(view);
-    await choose(select(view.container), SHOWN.kirin);
+    await choose(select(view.container), SHOWN.sam);
     await click(view.container, '[data-change-submit]');
     expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
     expect(reloadAsks()).toBe(false);
@@ -452,9 +446,9 @@ describe('The Default badge and Make default on the runtimes list', () => {
     // A runtime has no autonomous/interactive property, so nothing is badged for it.
     expect(view.container.querySelector('[data-runtime-kind-badge]')).toBeNull();
     // A switched-off runtime carries no Default badge: its switch and its note already say it.
-    expect(card('claude-atomi').querySelector('[data-runtime-default-badge]')).toBeNull();
-    expect(card('claude-atomi').querySelector('[data-runtime-disabled-badge]')).toBeNull();
-    expect(card('claude-atomi').textContent).not.toMatch(/disabled/i);
+    expect(card('claude-acorn').querySelector('[data-runtime-default-badge]')).toBeNull();
+    expect(card('claude-acorn').querySelector('[data-runtime-disabled-badge]')).toBeNull();
+    expect(card('claude-acorn').textContent).not.toMatch(/disabled/i);
     // The wrapping is the stylesheet's (the unit tier lays nothing out): the badges wrap under the name and the name is never cut.
     const css = readFileSync(
       join(import.meta.dir, '../../../../../../app/features/fleet/runtimes/runtime-list.css'),
@@ -464,15 +458,15 @@ describe('The Default badge and Make default on the runtimes list', () => {
     expect(css).not.toContain('text-overflow: ellipsis');
     // The off note appears only for a switched-off runtime.
     expect(card('claude-work').querySelector('[data-disable-note]')).toBeNull();
-    expect(card('claude-atomi').querySelector('[data-disable-note]')).not.toBeNull();
+    expect(card('claude-acorn').querySelector('[data-disable-note]')).not.toBeNull();
   });
 
   it('offers Make default in the ⋯ menu of each non-default runtime, not on the default or a switched-off one', async () => {
     const view = await open();
 
-    for (const name of ['claude-default', 'claude-atomi'])
+    for (const name of ['claude-default', 'claude-acorn'])
       expect((await openRuntimeMenu(view.container, name)).has('make-default')).toBe(false);
-    for (const name of ['claude-work', 'codex-kirin', 'claude-plain'])
+    for (const name of ['claude-work', 'codex-sam', 'claude-plain'])
       expect((await openRuntimeMenu(view.container, name)).get('make-default')?.textContent).toContain('Make default');
   });
 

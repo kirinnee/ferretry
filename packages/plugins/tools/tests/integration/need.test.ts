@@ -22,7 +22,7 @@ import { manifest, skill } from '../unit/support.ts';
 import { asksStandIn, ferretsStandIn, vaultStandIn } from './stand-ins.ts';
 
 const PROJECT = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
-const OTHER = { id: '22222222-2222-4222-8222-222222222222', name: 'liftoff', path: '/work/liftoff' };
+const OTHER = { id: '22222222-2222-4222-8222-222222222222', name: 'office', path: '/work/office' };
 
 const gate = definePlugin({
   id: 'gate',
@@ -124,7 +124,7 @@ async function call(host: RunningHost, method: string, path: string, caller: 'fe
 /** The package is on the machine because another project installed it: a package nothing installs is not kept. */
 async function addElsewhere(host: RunningHost) {
   const added = await call(host, 'POST', '/v1/tools/installs', 'owner', {
-    project: 'liftoff',
+    project: 'office',
     as: 'work',
     package: { manifest: manifest({ bin: 'aws', secrets: [], setup: { kind: 'none' } }), skill: skill() },
     skipSignIn: true,
@@ -160,7 +160,7 @@ describe('a ferret asks for a tool on a real host', () => {
     expect(shown?.why).toContain('list the buckets');
     // Asking installs nothing.
     expect((await call(host, 'GET', '/v1/tools', 'owner')).json.installs.map((row: any) => row.project.name)).toEqual([
-      'liftoff',
+      'office',
     ]);
 
     // The Tools page lists it by names only, and no longer once it is answered.

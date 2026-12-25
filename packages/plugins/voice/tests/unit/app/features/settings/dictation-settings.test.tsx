@@ -440,7 +440,7 @@ describe('<DictationSettings>', () => {
     const view = await mount(
       <DictationSettings
         {...settingsProps({
-          settings: { ...DEFAULT_STT_SETTINGS, userContext: 'We ship ferretry with nitroso and diene.' },
+          settings: { ...DEFAULT_STT_SETTINGS, userContext: 'We ship ferretry with lantern and meadow.' },
           update: patch => patches.push(patch),
         })}
       />,

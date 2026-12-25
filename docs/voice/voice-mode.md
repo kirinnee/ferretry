@@ -553,7 +553,7 @@ first output must be `<voice>one short line</voice>`, before you call any tool, 
 always will; the fall-back for a reply with no closed line is still Read aloud of the whole reply (see [the tag](reply-voice.md#voice-lines-the-words-a-reply-marks-as-spoken)).
 
 **How it was run.** A throwaway 5.0 daemon on port 7480 (its own `FY_HOME`, limits off, outside `ferretry_fleet.slice`), built from this
-branch so the ferret got the real `voice` instruction section; one fresh lead ferret per turn on `claude-atomi`, working in a tiny
+branch so the ferret got the real `voice` instruction section; one fresh lead ferret per turn on `claude-acorn`, working in a tiny
 synthetic project (a CSV, a small TypeScript service, a log, notes, a two-commit git repo). Each ferret first answered a plain "reply
 ready" opener, then `fy send` typed `(voice) <words>` into it verbatim, exactly as the voice stream sends it
 (`daemon/lib/stream/session.ts`). The harness transcript was then read and each turn scored with the merged grammar, `splitVoice`

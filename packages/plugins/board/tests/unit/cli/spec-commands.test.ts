@@ -112,6 +112,18 @@ describe('SpecController.spec', () => {
     should(output.lines[0]).containEql('ask the owner yourself');
   });
 
+  it('should put the next step on a line of its own, after a plan and after a yes, when the daemon names one', async () => {
+    const { gateway, output, spec } = controller({ 'spec.md': 'x' });
+    const next = 'Now start the rounds of &F7 and build nothing yourself: fy round start F7 …';
+    gateway.answer = answerOf('approved', { next }, { kind: 'make', stage: 'work' });
+
+    await spec.spec('F7', { file: 'spec.md' });
+    await spec.approve('F7', {});
+
+    for (const line of output.lines) should(line.split('\n').at(-1)).equal(next);
+    should(output.lines).have.length(2);
+  });
+
   it('should say a spec that needs no yes is approved and the task has moved on, and name the lead’s yes', async () => {
     const { gateway, output, spec } = controller({ 'spec.md': 'x' });
     gateway.answer = answerOf(

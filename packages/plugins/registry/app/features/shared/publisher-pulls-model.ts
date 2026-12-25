@@ -133,7 +133,7 @@ export const removedEverythingSentence = (label: string, done: RemovedEverything
     ? `Nothing was removed from ${label}.`
     : `Removed ${done.removed} ${done.removed === 1 ? 'item' : 'items'} from ${label}.`;
 
-/** "Plugins from kirin-box are blocked on this machine." / "...on laptop and box." */
+/** "Plugins from studio-box are blocked on this machine." / "...on laptop and box." */
 export function blockedLine(label: string, machineNames: readonly string[], several: boolean): string {
   if (machineNames.length === 0) return '';
   const where = several ? machineNames.map(revealHidden).join(' and ') : 'this machine';
