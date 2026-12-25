@@ -12936,8 +12936,9 @@ async function s110(rig: Rig, w: World): Promise<void> {
       };
       const t0 = Date.now();
       // MW_IA_SET=rest: only ferrets that HAVE reported (done / waiting / asked its lead / wrote its lead) + the plain silent one as control
-      const rest = process.env.MW_IA_SET === 'rest';
-      if (!rest)
+      const rest = process.env.MW_IA_SET === 'rest' || process.env.MW_IA_SET === 'both';
+      const both = process.env.MW_IA_SET === 'both';
+      if (!rest || both)
         await make(
           'h-err',
           'turn ended in an error, sent nothing: ONE push with the error named, then (it answers) nothing more',
@@ -13043,7 +13044,7 @@ async function s110(rig: Rig, w: World): Promise<void> {
         for (const [key, h] of Object.entries(made)) {
           const chat = (await rig.api(m, 'GET', `/v1/${chatPath(h.id)}`)).text;
           const pushes = count(chat, /The Warden checked on you/giu);
-          const said = `pushes ${String(pushes)} | error words '${/error of the service/iu.test(chat) ? 'yes' : 'no'}'`;
+          const said = `pushes ${String(pushes)} | error words '${/error of the service/iu.test(chat) ? 'yes' : 'no'}' | load ${(loadavg()[0] ?? 0).toFixed(1)} on ${String(cpus().length)} cores`;
           if (last[key] !== said) {
             api.seen(`+${String(minute)} min ${key}: ${said}`);
             last[key] = said;
