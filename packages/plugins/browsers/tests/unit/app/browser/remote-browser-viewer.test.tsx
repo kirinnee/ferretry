@@ -921,9 +921,11 @@ describe('RemoteBrowserViewer input', () => {
       ),
     );
     expect(captured.has(7)).toBe(true);
-    expect(focusRequests).toEqual(['focus']);
     expect(touchPrevented).toBe(true);
+    // The keyboard opens when the finger was a tap, which is known when it is lifted.
+    expect(focusRequests).toEqual([]);
     run(() => canvas.props.onPointerUp(pointerEvent({ currentTarget: target, pointerId: 7, buttons: 0 })));
+    expect(focusRequests).toEqual(['focus']);
     expect(captured.has(7)).toBe(false);
 
     run(() => canvas.props.onPointerDown(pointerEvent({ button: 2, buttons: 2, currentTarget: target, pointerId: 8 })));
@@ -933,6 +935,133 @@ describe('RemoteBrowserViewer input', () => {
     expect(released).toEqual([7, 8]);
     expect(focusRequests).toEqual(['focus']);
     expect(socket.inputs().at(-1)).toMatchObject({ type: 'mouseReleased', button: 'right' });
+  });
+
+  describe('one finger', () => {
+    /** Each step is one finger event: what happened, where, and with which finger. */
+    const play = (props: Record<string, unknown>, steps: [on: string, x: number, y: number, id?: number][]) => {
+      const focused: string[] = [];
+      const { canvas, socket } = interactive({ onTouchInputFocus: () => focused.push('focus'), ...props });
+      const step = ([on, clientX, clientY, pointerId = 1]: (typeof steps)[number]) =>
+        run(() =>
+          canvas.props[`onPointer${on}`](
+            pointerEvent({ clientX, clientY, pointerId, pointerType: 'touch', type: `pointer${on.toLowerCase()}` }),
+          ),
+        );
+      for (const each of steps) step(each);
+      const said = () =>
+        socket.inputs().map(input => {
+          if (input.kind !== 'mouse') return input.kind;
+          const at = `${String(input.x)},${String(input.y)}`;
+          return input.type === 'mouseWheel'
+            ? `wheel ${String(input.deltaY)} at ${at}`
+            : `${input.type.slice(5)} ${at}`;
+        });
+      return { said, step, focused };
+    };
+    // The box is 320 x 240 for a page of 640 x 480, at (100, 50): one pixel on this screen is two on the page.
+
+    it('drawn up or down scrolls the page where it came down, and presses nothing', () => {
+      const { said, focused } = play({}, [
+        ['Down', 200, 200],
+        ['Move', 200, 195],
+        ['Move', 201, 180],
+        ['Move', 230, 170],
+        ['Move', 230, 190],
+        ['Up', 230, 190],
+      ]);
+      expect(said()).toEqual(['wheel 40 at 200,300', 'wheel 20 at 200,300', 'wheel -40 at 200,300']);
+      expect(focused).toEqual([]);
+    });
+
+    it('that only taps is a click, and opens the keyboard', () => {
+      const { said, focused } = play({}, [
+        ['Down', 200, 200],
+        ['Move', 203, 204],
+        ['Up', 200, 200],
+      ]);
+      expect(said()).toEqual(['Pressed 200,300', 'Released 200,300']);
+      expect(focused).toEqual(['focus']);
+    });
+
+    it('that begins sideways is a held mouse button from where it came down, also when it turns down later', () => {
+      const { said } = play({}, [
+        ['Down', 200, 200],
+        ['Move', 210, 202],
+        ['Move', 210, 240],
+        ['Up', 210, 240],
+      ]);
+      expect(said()).toEqual(['Pressed 200,300', 'Moved 220,304', 'Moved 220,380', 'Released 220,380']);
+    });
+
+    it('that rests is pressed and held, and is a mouse drag from then on', () => {
+      jest.useFakeTimers();
+      try {
+        const { said, step } = play({}, [['Down', 200, 200]]);
+        expect(said()).toEqual([]);
+        run(() => jest.advanceTimersByTime(400));
+        expect(said()).toEqual(['Pressed 200,300']);
+        step(['Move', 200, 230]);
+        step(['Up', 200, 230]);
+        expect(said().slice(1)).toEqual(['Moved 200,360', 'Released 200,360']);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('joined by a second one is the mouse, and so is the second; a scroll ends there', () => {
+      const both = play({}, [
+        ['Down', 200, 200],
+        ['Down', 300, 200, 2],
+        ['Move', 200, 230],
+        ['Up', 200, 230],
+        ['Up', 300, 200, 2],
+      ]);
+      expect(both.said()).toEqual([
+        'Pressed 200,300',
+        'Pressed 400,300',
+        'Moved 200,360',
+        'Released 200,360',
+        'Released 400,300',
+      ]);
+      const late = play({}, [
+        ['Down', 200, 200],
+        ['Move', 200, 180],
+        ['Down', 300, 200, 2],
+        ['Move', 200, 100],
+        ['Up', 200, 100],
+        ['Up', 300, 200, 2],
+      ]);
+      expect(late.said()).toEqual(['wheel 40 at 200,300', 'Pressed 400,300', 'Released 400,300']);
+    });
+
+    it('taken away by the phone presses nothing, and the next finger scrolls again', () => {
+      const { said } = play({}, [
+        ['Down', 200, 200],
+        ['Cancel', 200, 200],
+        ['Down', 200, 200],
+        ['Move', 200, 180],
+        ['Cancel', 200, 180],
+      ]);
+      expect(said()).toEqual(['wheel 40 at 200,300']);
+    });
+
+    it('is the mouse at once at 1:1, as a real mouse is everywhere', () => {
+      const drag: [string, number, number][] = [
+        ['Down', 200, 200],
+        ['Move', 200, 230],
+        ['Up', 200, 230],
+      ];
+      expect(play({ fit: false }, drag).said()).toEqual(['Pressed 200,300', 'Moved 200,360', 'Released 200,360']);
+      const { canvas, socket } = interactive();
+      for (const [on, clientX, clientY] of drag)
+        run(() => canvas.props[`onPointer${on}`](pointerEvent({ clientX, clientY })));
+      expect(socket.inputs()).toMatchObject([
+        { type: 'mousePressed', y: 300 },
+        { type: 'mouseMoved', y: 360 },
+        { type: 'mouseReleased', y: 360 },
+      ]);
+    });
   });
 
   it('releases every held key when the frame loses focus', () => {
@@ -1737,6 +1866,26 @@ describe('RemoteBrowserViewer pictures that wait to be decoded', () => {
     expect(states.at(-1)).toBe('live');
     painted(renderer, String(image()?.props.src));
     run(() => expect(handle.current?.insertText('again')).toBe(true));
+  });
+
+  it('forgets a finger that was down when the picture stopped, so the next one scrolls', () => {
+    const handle: { current: RemoteBrowserViewerHandle | null } = { current: null };
+    const { renderer, socket, image } = rig({ ref: handle, measureFrame: () => frameRect });
+    painted(renderer, 'blob:p1');
+    const finger = (on: 'Down' | 'Move', clientY: number, pointerId: number) =>
+      run(() =>
+        surface(renderer)[0]?.props[`onPointer${on}`](pointerEvent({ clientY, pointerId, pointerType: 'touch' })),
+      );
+    finger('Down', 200, 1);
+    expect(handle.current?.pointerHeld()).toBe(true);
+    stops(socket);
+    expect(handle.current?.pointerHeld()).toBe(false);
+
+    arrive(socket, frame('page-a'));
+    painted(renderer, String(image()?.props.src));
+    finger('Down', 200, 2);
+    finger('Move', 180, 2);
+    expect(socket.inputs().at(-1)).toMatchObject({ type: 'mouseWheel', deltaY: 40 });
   });
 
   it('asks once for a press, and offers the button again when it stopped again or the ask did not get there', async () => {
