@@ -207,6 +207,9 @@ export default implementCli(manifest, {
             json: json(invocation),
             file: text(invocation, 'file') ?? text(invocation, 'f'),
             template: text(invocation, 'template'),
+            // `--open-work all`: the shell cannot know the flag takes a value, so `all` may arrive as its value or as a second word.
+            openWork: on(invocation, 'openWork') || text(invocation, 'openWork') !== undefined,
+            all: text(invocation, 'openWork') === 'all' || rest(invocation).includes('all'),
           });
         }),
         'task approve': verb(async invocation => {

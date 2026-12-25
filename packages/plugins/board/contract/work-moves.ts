@@ -69,10 +69,20 @@ export const WorkHoldRequestSchema = z.strictObject({
 export type WorkHoldRequest = z.infer<typeof WorkHoldRequestSchema>;
 export type WorkHoldRequestInput = z.input<typeof WorkHoldRequestSchema>;
 
+/** The open-work list on the wire: the lines as a ferret reads them, how many open tasks there are, and how many the list was cut by. */
+export const OpenWorkWireSchema = z.strictObject({
+  lines: z.array(z.string()),
+  total: z.number().int().nonnegative(),
+  cut: z.number().int().nonnegative(),
+});
+export type OpenWorkWire = z.infer<typeof OpenWorkWireSchema>;
+
 /** The task after the write, with what triage did beside it: the route it gave and the tasks it made for that route. */
 export const WorkMoveResponseSchema = CardResponseSchema.extend({
   route: z.enum(TRIAGE_ROUTES).optional(),
   made: z.array(CardRefSchema).default([]),
+  /** A make task's open-work list, asked for by its triage: the tasks its plan must say how it fits (`## Fits with the open work`). */
+  openWork: OpenWorkWireSchema.optional(),
 });
 export type WorkMoveResponse = z.infer<typeof WorkMoveResponseSchema>;
 

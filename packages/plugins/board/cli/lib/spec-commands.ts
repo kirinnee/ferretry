@@ -5,6 +5,9 @@
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
+  FITS_SECTION,
+  type OpenWorkWire,
+  OpenWorkWireSchema,
   type WorkApproveRequest,
   type WorkSpecResponse,
   type WorkSupersedeRequest,
@@ -25,6 +28,8 @@ interface SpecGateway {
   write(id: string, request: WorkSpecRequest): Promise<WorkSpecResponse>;
   approve(id: string, request: WorkApproveRequest): Promise<WorkSpecResponse>;
   supersede(id: string, request: WorkSupersedeRequest): Promise<WorkSpecResponse>;
+  /** The open-work list a plan must say how it fits; `all` lifts the cut. Nothing is written. */
+  openWork(id: string, all: boolean): Promise<OpenWorkWire | null>;
 }
 
 export class ClientSpecGateway implements SpecGateway {
@@ -45,6 +50,14 @@ export class ClientSpecGateway implements SpecGateway {
     );
   }
 
+  async openWork(id: string, all: boolean) {
+    const read = await this.client.call<{ openWork: unknown }>('GET /v1/board/tasks/:taskId/spec', {
+      params: { taskId: id },
+      query: { openWork: all ? 'all' : '1' },
+    });
+    return read.openWork === null ? null : OpenWorkWireSchema.parse(read.openWork);
+  }
+
   async supersede(id: string, request: WorkSupersedeRequest) {
     return readWorkSpec(
       await this.client.call<unknown>('POST /v1/board/tasks/:taskId/supersede', {
@@ -60,6 +73,9 @@ export interface SpecFlags {
   readonly file?: string | undefined;
   readonly template?: string | undefined;
   readonly version?: string | undefined;
+  /** Print the open work this plan must fit and write nothing; `all` lifts the cut. */
+  readonly openWork?: boolean | undefined;
+  readonly all?: boolean | undefined;
   readonly words?: string | undefined;
 }
 
@@ -71,6 +87,23 @@ export interface SpecDeps {
 }
 
 const asJson = (value: unknown): string => JSON.stringify(workWire(value as never), null, 2);
+
+/**
+ * The open-work list as a ferret reads it: a heading that says what it is for, one line a task, and, when the list was cut, how many
+ * were left out and the command that lists them all.
+ */
+export const openWorkText = (list: OpenWorkWire, task: string, binary: string): string =>
+  [
+    list.total === 0
+      ? `No other task of this project is open: write \`nothing fits: no other open task\` under "## ${FITS_SECTION}".`
+      : `Open work of this project (${String(list.total)} tasks, alike ones first): say under "## ${FITS_SECTION}" how ${task} fits.`,
+    ...list.lines,
+    ...(list.cut === 0
+      ? []
+      : [
+          `cut: ${String(list.cut)} more open tasks are not shown: \`${binary} task spec ${task.replace(/^&/u, '')} --open-work all\` lists them`,
+        ]),
+  ].join('\n');
 
 /** Where approval stands, in one line a person or a ferret can act on. */
 const approvalLine = (response: WorkSpecResponse): string => {
@@ -95,6 +128,7 @@ export class SpecController {
       return this.deps.output.success(specTemplate(kind.data).trimEnd());
     }
     if (idText === '') refuse(`name the task: ${this.deps.binary} task spec <id> --file spec.md`);
+    if (flags.openWork === true) return await this.openWork(idText, flags);
     if (flags.file === undefined)
       refuse('give the spec as a Markdown file: --file spec.md (the template is --template <kind>)');
     const ref = requireTaskRef(idText);
@@ -106,6 +140,14 @@ export class SpecController {
     this.deps.output.success(
       `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}`,
     );
+  }
+
+  private async openWork(idText: string, flags: SpecFlags): Promise<void> {
+    const ref = requireTaskRef(idText);
+    const list = await explainingRefusals(async () => await this.deps.gateway.openWork(ref.id, flags.all === true));
+    if (flags.json === true) return this.deps.output.success(JSON.stringify(list, null, 2));
+    if (list === null) return this.deps.output.success(`${formatTaskRef(ref)} is asked for no fit: nothing to list`);
+    this.deps.output.success(openWorkText(list, formatTaskRef(ref), this.deps.binary));
   }
 
   async approve(idText: string, flags: SpecFlags): Promise<void> {

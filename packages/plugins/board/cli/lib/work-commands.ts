@@ -21,6 +21,7 @@ import {
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
 import { requireTaskRef } from './board-request.ts';
+import { openWorkText } from './spec-commands.ts';
 import { refuse } from './errors.ts';
 import { patchProblems, readPatchText } from './patch-document.ts';
 import type { BoardOutput, TextFiles } from './ports.ts';
@@ -176,8 +177,12 @@ export class WorkController {
         `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; hand it on${made}.`,
       );
     }
+    const moveLine = `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\``;
+    // A make task going to its spec is handed the open work its plan must say how it fits (`## Fits with the open work`).
     this.deps.output.success(
-      `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\``,
+      response.openWork === undefined
+        ? moveLine
+        : `${moveLine}\n\n${openWorkText(response.openWork, formatTaskRef(response.card), this.deps.binary)}`,
     );
   }
 

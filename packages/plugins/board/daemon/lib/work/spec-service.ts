@@ -33,6 +33,7 @@ import {
   type WorkSpecRequest,
   type WorkSpecResponse,
   type WorkSpecState,
+  type OpenWorkWire,
   type WorkSupersedeRequest,
   MAX_EARLIER_MILESTONES,
   WorkSpecResponseSchema,
@@ -55,6 +56,7 @@ import type { BoardWrite, WriteStamp } from '../board/ports.ts';
 import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
+import { FitsGate, fitsAsked } from './fits-gate.ts';
 import { waitingOn } from './dependencies.ts';
 import {
   approvalAnswer,
@@ -215,14 +217,16 @@ export class SpecService {
           'invalid',
           `${formatTaskRef(held)} is at ${work.stage}: a spec is written while a task stands at spec; after a yes, a change of mind is \`fy task supersede\``,
         );
-      this.requireComplete(work, request.markdown);
+      const fitted = await this.fitted(held, request.markdown);
+      this.requireComplete(work, request.markdown, fitted.faults);
+      const markdown = fitted.markdown;
       const version = (work.spec?.version ?? 0) + 1;
       // A bound the discovery or an earlier rewrite crossed stays crossed until a yes settles it.
       const next: WorkBlock = {
         ...work,
-        spec: workSpecOf({ version, markdown: request.markdown, boundCrossed: work.spec?.boundCrossed }),
+        spec: workSpecOf({ version, markdown, boundCrossed: work.spec?.boundCrossed }),
       };
-      const decided = await this.decide({ ...held, work: next }, request.markdown);
+      const decided = await this.decide({ ...held, work: next }, markdown);
       const free = decided.approver === 'none';
       const written = withEvent(
         { ...held, work: next },
@@ -236,6 +240,14 @@ export class SpecService {
       await this.asks.withdraw(specEntry(id, done.version - 1), 'superseded').catch(() => undefined);
     if (done.current) await this.ensureAsks(done.task, caller);
     return done.response;
+  }
+
+  /** The open-work list of a task: what its plan must say how it fits (`## Fits with the open work`); `undefined` when the plan is not asked. */
+  async openWork(id: TaskId, options: { readonly all?: boolean } = {}): Promise<OpenWorkWire | undefined> {
+    const task = await this.ports.store.get(id);
+    if (task === undefined || !fitsAsked(task)) return undefined;
+    const list = await new FitsGate(this.ports.store).list(task, options);
+    return { lines: [...list.lines], total: list.total, cut: list.cut };
   }
 
   /** `fy task approve`: the yes. WHO may say it is read from the stored spec, never claimed by the caller. */
@@ -357,8 +369,10 @@ export class SpecService {
       );
       if (!planned.ok) throw new BoardError('invalid', planned.error.reason);
       const plan = planned.value;
-      const text = request.markdown ?? old.markdown ?? '';
-      this.requireComplete(work, text);
+      // Words the caller writes now are asked for their fit; the old text a change of mind keeps was written before, and stays valid.
+      const fitted = request.markdown === undefined ? undefined : await this.fitted(held, request.markdown);
+      this.requireComplete(work, request.markdown ?? old.markdown ?? '', fitted?.faults ?? []);
+      const text = fitted?.markdown ?? old.markdown ?? '';
       await this.requireNoLoop(held);
       // The old version's build and proof are history now: the new spec stands on none of it.
       const { milestones: earlierMilestones, ...stripped } = voided(work);
@@ -598,16 +612,35 @@ export class SpecService {
     return work as WorkBlock & { readonly triage: NonNullable<WorkBlock['triage']> };
   }
 
-  private requireComplete(work: WorkBlock, markdown: string): void {
+  /**
+   * Refused in ONE answer: the sections the depth asks for that are missing, and `more` (every fault of the fit section, with its lines to
+   * copy). The fit section is asked by `fitted`, never by `validateSpec`, so a missing one is told with the lines that always pass.
+   */
+  private requireComplete(work: WorkBlock, markdown: string, more: readonly string[] = []): void {
     if (work.triage === undefined) return;
     const missing = validateSpec(work.kind, triageDepth(work.triage), markdown, {
       performance: work.triage.performance !== undefined,
     });
-    if (missing.length > 0)
-      throw new BoardError(
-        'invalid',
-        `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
-      );
+    const lacks =
+      missing.length === 0
+        ? []
+        : [
+            `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
+          ];
+    if (lacks.length + more.length > 0) throw new BoardError('invalid', [...lacks, ...more].join('\n'));
+  }
+
+  /**
+   * How the plan fits the open work (`## Fits with the open work`): the plan as it is to be stored and every fault of the section. A make
+   * task that is not quick and not tiny is asked; a plan that joins or replaces a task must go to the owner, since only his yes does that.
+   */
+  private async fitted(
+    held: Task,
+    markdown: string,
+  ): Promise<{ readonly markdown: string; readonly faults: readonly string[] }> {
+    if (!fitsAsked(held)) return { markdown, faults: [] };
+    const decided = await this.decide(held, markdown);
+    return await new FitsGate(this.ports.store).check(held, markdown, decided.approver === 'owner');
   }
 
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */

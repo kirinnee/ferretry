@@ -1,0 +1,171 @@
+/**
+ * A make plan says how it fits the open work (`## Fits with the open work`): refused in ONE answer when the section is missing, ill
+ * formed or names a task it may not; written by the Board itself when the project has no other open task; never asked of a tiny or a
+ * quick task; and a plan that needs no yes from the owner may not join or replace anything.
+ */
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  FITS_SECTION,
+  type Task,
+  type TaskId,
+  type TriageRecord,
+  type WorkBlock,
+  requiredSections,
+  triageDepth,
+} from '../../../contract/index.ts';
+import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
+import { FitsGate } from '../../../daemon/lib/work/fits-gate.ts';
+import { boardTask } from '../../support/board.ts';
+import { workWorld } from '../../support/work.ts';
+import { triage } from './fixtures.ts';
+
+const LEAD: BoardCaller = { kind: 'ferret', ferret: 'lead' };
+const F1 = 'F1' as TaskId;
+const TOPIC = { ferret: 'lead', id: 'A7' } as const;
+
+/** A plan with every section its depth asks for, and the fit lines `fits` (none when `fits` is undefined). */
+const plan = (record: TriageRecord, fits?: readonly string[]): string =>
+  [
+    '# Spec',
+    ...requiredSections(record.kind, triageDepth(record)).flatMap(name => [
+      `## ${name}`,
+      name === 'Decisions' ? '- keep it as it is [rule]' : 'something said',
+      '',
+    ]),
+    ...(fits === undefined ? [] : [`## ${FITS_SECTION}`, '', ...fits, '']),
+  ].join('\n');
+
+const atSpec = (record: TriageRecord, over: Partial<Task> = {}, work: Partial<WorkBlock> = {}): Task =>
+  boardTask({
+    askedBy: 'person',
+    work: { kind: record.kind, stage: 'spec', triage: record, topic: TOPIC, ...work },
+    ...over,
+  });
+
+const other = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
+  boardTask({ id: id as TaskId, title: `Task ${id}`, work: { kind: 'make', stage: 'plans', ...work }, ...over });
+
+const refusalOf = async (work: Promise<unknown>): Promise<string> => {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof BoardError) return error.message;
+    throw error;
+  }
+  throw new Error('expected a refusal');
+};
+
+describe('a make plan and the open work', () => {
+  it('is refused without the section when other tasks are open, with the lines to copy', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F2')]);
+    const said = await refusalOf(world.spec.write(F1, { markdown: plan(record) }, LEAD));
+    should(said).containEql(`"## ${FITS_SECTION}"`);
+    should(said).containEql('lines to copy:');
+    should(said).containEql('waits for &F2');
+    should(world.store.cards.get(F1)?.work?.spec).equal(undefined);
+  });
+
+  it('is stored when it says nothing fits, and the owner is asked as before', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F2')]);
+    const answer = await world.spec.write(
+      F1,
+      { markdown: plan(record, ['- nothing fits: no task touches this']) },
+      LEAD,
+    );
+    should(answer.approval.state).equal('waiting-owner');
+    should(world.store.cards.get(F1)?.work?.spec?.markdown).containEql('nothing fits: no task touches this');
+  });
+
+  it('tells every fault in ONE answer: a missing section of the depth and every bad fit line', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F2', { stage: 'done' })]);
+    const bad = plan(record, [
+      '- waits for &F99: nobody',
+      '- joins &F1: itself',
+      '- waits for &F2: finished',
+      'random words',
+    ]).replace('## Goal\n\nsomething said\n', '');
+    const said = await refusalOf(world.spec.write(F1, { markdown: bad }, LEAD));
+    should(said).containEql('the spec lacks "Goal"');
+    should(said).containEql('&F99 is not a task of this board');
+    should(said).containEql('&F1 is this task itself');
+    should(said).containEql('&F2 is finished');
+    should(said).containEql('none of the four forms');
+  });
+
+  it('is written by the Board itself, marked, when the project has no other open task', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)]);
+    await world.spec.write(F1, { markdown: plan(record) }, LEAD);
+    const markdown = world.store.cards.get(F1)?.work?.spec?.markdown ?? '';
+    should(markdown).containEql(`## ${FITS_SECTION}`);
+    should(markdown).containEql('nothing fits: no other open task (written by Ferretry)');
+  });
+
+  it('is not asked of a tiny task or a quick one, and a plan written before this stays valid', async () => {
+    for (const record of [triage({ size: 'tiny' }), triage()]) {
+      const world = workWorld([
+        atSpec(record, {}, record.size === 'tiny' ? {} : { triage: { ...record, quick: true } }),
+        other('F2'),
+      ]);
+      const answer = await world.spec.write(F1, { markdown: plan(record) }, LEAD);
+      should(answer.card.work?.spec?.version).equal(1);
+      should(world.store.cards.get(F1)?.work?.spec?.markdown).not.containEql(FITS_SECTION);
+    }
+  });
+
+  it('refuses a task of another project, and replaces a task being built, with the way on', async () => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(record),
+      other('F2', {}, { projectId: '00000000-0000-4000-8000-000000000002' as Task['projectId'] }),
+      other('F3', { stage: 'work' }, { assignee: 'builder' }),
+    ]);
+    const said = await refusalOf(
+      world.spec.write(F1, { markdown: plan(record, ['- waits for &F2: x', '- replaces &F3: older try']) }, LEAD),
+    );
+    should(said).containEql('&F2 is in another project');
+    should(said).containEql('&F3 is being built: write `waits for &F3`');
+  });
+
+  it('lets an owner-yes plan join a task that is being built (the part waits) but not a plan that needs no yes', async () => {
+    const record = triage();
+    const owned = workWorld([atSpec(record), other('F3', { stage: 'work' }, { assignee: 'builder' })]);
+    const answer = await owned.spec.write(F1, { markdown: plan(record, ['- joins &F3: same screen']) }, LEAD);
+    should(answer.approval.state).equal('waiting-owner');
+
+    // A ferret's own idea on a topic left to run on its own needs no yes: it may not join or replace.
+    const free = workWorld([atSpec(record, { askedBy: 'agent' }), other('F4')], {
+      topics: { A7: { autonomy: 'own', pinned: [] } },
+    });
+    const said = await refusalOf(free.spec.write(F1, { markdown: plan(record, ['- replaces &F4: older']) }, LEAD));
+    should(said).containEql("needs the owner's yes and this plan has none");
+    should(said).containEql('waits for &F4');
+  });
+});
+
+describe('FitsGate.list', () => {
+  it('lists the other open tasks of the project, alike first, never itself, a finished one or another project', async () => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(record, { title: 'Passkey login for pairing' }),
+      other('F2', {}, { title: 'Footer links' }),
+      other('F3', {}, { title: 'Pairing with a passkey' }),
+      other('F4', { stage: 'done' }),
+      other('F5', {}, { projectId: '00000000-0000-4000-8000-000000000002' as Task['projectId'] }),
+    ]);
+    const list = await new FitsGate(world.store).list(stored(world, F1));
+    should(list.lines.map(line => line.slice(0, 3))).deepEqual(['&F3', '&F2']);
+    should(list.total).equal(2);
+    should(list.cut).equal(0);
+  });
+});
+
+const stored = (world: ReturnType<typeof workWorld>, id: TaskId): Task => {
+  const task = world.store.cards.get(id);
+  if (task === undefined) throw new Error(`no task ${id}`);
+  return task;
+};
