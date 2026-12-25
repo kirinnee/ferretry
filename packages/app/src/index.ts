@@ -49,6 +49,7 @@ export {
   PAIRING_CLEARED_REASON,
   PREFERENCE_CHANGED_REASON,
   STALE_WALK_REASON,
+  RELAY_PLACES_TAKEN,
 } from './session/session-error.ts';
 export { directDial, type DirectDialOptions, directSessionUrl, type SocketLike } from './session/direct-dial.ts';
 export {
@@ -139,6 +140,7 @@ export {
   isCarrierOutage,
   type SocketListeners,
   type TransportSocket,
+  isCarrierDrop,
 } from './client/transport.ts';
 export type { View } from './surfaces/halves.ts';
 export type { GeneratedSurfaces, SurfaceEntry } from './surfaces/registry.ts';
@@ -241,6 +243,15 @@ export {
   useDeviceSync,
   usePluginOffered,
 } from './shell/app-hooks.ts';
+/** @public `fy setting` (docs/chat-settings.md): a plugin binds the settings it declares, and Conversation's card reads them. */
+export {
+  type SettingBinding,
+  type SettingBindingsProvider,
+  type SettingEverywhere,
+  type SettingHere,
+  type SettingPreviewer,
+  useSettingsHere,
+} from './shell/setting-bindings.ts';
 /** @public docs/harness-dialogs.md: which harness prompt cards (permission, dialog) are shown in a ferret's chat: the card's plugin reports, the chat's ask surfaces read (`shell/harness-prompt-cards.ts`). */
 export {
   harnessPromptCardsOf,
@@ -433,10 +444,12 @@ export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,
   fenceLanguage,
+  type Highlight,
   highlightToHtml,
   isKnownLanguage,
   langFromPath,
   type Tokenizer,
+  useHighlight,
 } from './prose/highlight.ts';
 export {
   type ReferenceFences,

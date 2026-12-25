@@ -90,6 +90,20 @@ describe('parseChangelog', () => {
     expect(releases[3]?.groups).toEqual([]);
   });
 
+  it('knows a hand-written page from a list of changes, and from a list of changes nobody needs to see', () => {
+    const heading = (version: string) =>
+      `## [${version}](https://github.com/o/r/compare/v1.0.0...v${version}) (2026-12-28)\n\n`;
+    const page = readFileSync(new URL('../../../../../../docs/release-notes/5.0.0.md', import.meta.url), 'utf8');
+    const internal =
+      '### Fixes\n\n* **ci:** one line that\n  goes on ([abc1234](https://github.com/o/r/commit/abc1234))\n';
+    const [five, quiet, empty] = parseChangelog(
+      `${heading('5.0.0')}${page}\n${heading('4.9.0')}${internal}\n${heading('4.8.0')}`,
+    );
+    expect(five).toMatchObject({ version: '5.0.0', ownPage: true, groups: [] });
+    expect(five?.releaseUrl).toBe('https://github.com/o/r/releases/tag/v5.0.0');
+    for (const other of [quiet, empty]) expect(other?.ownPage).toBeUndefined();
+  });
+
   it('says nothing for text with no release headings', () => {
     expect(parseChangelog('')).toEqual([]);
     expect(parseChangelog('# Changelog\n\nnothing yet')).toEqual([]);

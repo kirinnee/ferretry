@@ -62,6 +62,9 @@ export default definePlugin({
 
   ui: { ...ui },
 
+  /** One line: a login that ended is signed in again from a card in the ferret's own chat (`fy show sign-in`). */
+  instructions: [{ id: 'sign-in', text: 'instructions/sign-in.md', when: { role: 'any' } }],
+
   /** Never reached by a ferret, through any root: the sign-in material of every login (`PrivacyDecl`). */
   privacy: {
     private: ['credentials'],
