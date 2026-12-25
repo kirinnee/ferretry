@@ -124,7 +124,7 @@ never one card each. Up to **12 rows**; each is a **secret row** or an **ordinar
 
 | Row                                      | The ferret says                                                                                                                      | The owner                           | Where the answer goes                                                      |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- | -------------------------------------------------------------------------- |
-| `secret`                                 | a name (`DEMO_TOKEN`), a scope (`machine`, `project`, `ferret`; none = its project, else the machine) and one line on what it is for | types the value into a password box | the Vault, by one write per row; **never to the ferret**                   |
+| secret row                               | a name (`DEMO_TOKEN`), a scope (`machine`, `project`, `ferret`; none = its project, else the machine) and one line on what it is for | types the value into a password box | the Vault, by one write per row; **never to the ferret**                   |
 | an ordinary row (`text`, `yesno`, `one`) | a question (and 2 to 12 options for `one`)                                                                                           | types or picks                      | **the ferret reads it** (the row says so: "The ferret reads this answer.") |
 
 This is the target kind `secrets` of the ordinary input request (the same request record, the same agenda card, the same Requests modal,
