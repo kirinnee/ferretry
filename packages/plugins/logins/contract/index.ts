@@ -137,7 +137,7 @@ export interface LoginsApi {
   /**
    * Reads these logins' usage NOW, once, for a caller that is about to move a ferret to one of them (Warden: a ferret stands near its
    * limit and the number of its targets is too old). The free usage read only, at most once a minute for each login, never a token
-   * refresh, and nothing kept but the number. The terminal's own sign-in (`store: host`) is never read by it. Never throws: a login
+   * refresh, and nothing kept but the number. The terminal's own sign-in (`store: host`) is read by it too, the one free read, at most once a minute. Never throws: a login
    * that is not here, or whose read fails, keeps its last known number. Absent: a build without it, and the numbers stay as they were.
    */
   observeForMove?(ids: readonly string[]): Promise<void>;

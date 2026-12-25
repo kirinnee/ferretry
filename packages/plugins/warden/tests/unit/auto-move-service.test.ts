@@ -3866,7 +3866,7 @@ describe('the fresh number a move to a marked login is judged on', () => {
       now: new Date(NOW).toISOString(),
     });
 
-  it("should ask Logins ONCE per look for the old number of a marked, own-store login, never the terminal's own, then move on the fresh one", async () => {
+  it("should ask Logins ONCE per look for the old number of a marked login, the terminal's own too (a marked pair), then move on the fresh one", async () => {
     let fresh = false;
     const asked: (readonly string[])[] = [];
     const rig = subject({
@@ -3884,7 +3884,7 @@ describe('the fresh number a move to a marked login is judged on', () => {
     ]);
     should(asked).have.length(1);
     should(asked[0]).containEql('claude-b-login');
-    should(asked[0]).not.containEql('claude-c-login');
+    should(asked[0]).containEql('claude-c-login');
     should(rig.recorded.moves.length).be.above(0);
     should(rig.recorded.journal).containEql('fleet.warden_move_number_read');
   });

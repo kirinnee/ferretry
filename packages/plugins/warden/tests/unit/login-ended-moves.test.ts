@@ -298,7 +298,7 @@ describe('login_ended moves', () => {
     should(r.moves).have.length(1);
   });
 
-  it('should read the terminal’s own sign-in NEVER on the ended branch, also when it is the only target', async () => {
+  it('should name the terminal’s own sign-in on the ended branch once when it is marked (a marked pair) and move nothing while its number stays old', async () => {
     const asked: (readonly string[])[] = [];
     const base = facts({
       now: new Date(NOW).toISOString(),
@@ -322,8 +322,41 @@ describe('login_ended moves', () => {
     });
     const r = rig(base, onDead(['f0']), { refresh: ids => void asked.push(ids) });
     await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
-    should(asked).deepEqual([]);
+    should(asked).deepEqual([['claude-host-login']]);
     should(r.moves).have.length(0);
+  });
+
+  it('should NOT name the terminal’s own sign-in when it is not marked, or when the ferret’s own login is not marked', async () => {
+    const asked: (readonly string[])[] = [];
+    const build = (sourceMarked: boolean, hostMarked: boolean) =>
+      facts({
+        now: new Date(NOW).toISOString(),
+        runtimes: [
+          runtime('claude-4'),
+          runtime('claude-host', { credential: { id: 'claude-host-login', store: 'host' } }),
+        ],
+        credentials: [
+          login('claude-4-login', { ended: ENDED, ...(sourceMarked ? { allowAutoMove: true } : {}) }),
+          login('claude-host-login', {
+            store: 'host',
+            ...(hostMarked ? { allowAutoMove: true } : {}),
+            usage: {
+              fiveHour: { usedPercent: 20 },
+              weekly: { usedPercent: 20 },
+              at: new Date(NOW - 5 * 60_000).toISOString(),
+            },
+          }),
+        ],
+        tools: [tool('claude', true)],
+      });
+    for (const [sourceMarked, hostMarked] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      const r = rig(build(sourceMarked, hostMarked), onDead(['f0']), { refresh: ids => void asked.push(ids) });
+      await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
+    }
+    should(asked).deepEqual([]);
   });
 
   it('should move nothing when the source or a target is not marked, also with a fresh number, and ask only for marked ones', async () => {
