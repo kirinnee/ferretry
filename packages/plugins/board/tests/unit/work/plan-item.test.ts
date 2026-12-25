@@ -8,7 +8,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { itemWordFaults } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
-import { MAX_WORK_SPEC_BYTES, specBytes } from '../../../contract/index.ts';
+import { approvalInputOf, MAX_WORK_SPEC_BYTES, specBytes, whoApproves } from '../../../contract/index.ts';
 import { asWritten, type PlanItemInput, planItemWords } from '../../../daemon/lib/work/plan-item.ts';
 
 /** THE WORDS OF "APPROVE THE PLAN": the first screen says what will be done, and what to look at; the tab holds it all. */
@@ -159,6 +159,55 @@ describe('the words of "Approve the plan"', () => {
       reasons: ['crossed-bound'],
     });
     should(other.whereWeAre).endWith('**Before you say yes:** It goes past a limit you agreed to before.');
+  });
+
+  // The rows of two real plans of 25 December: a small model writes the mark at the FRONT.
+  const REAL_A = [
+    'owner: The command takes one file name, as the owner asked.',
+    'rule: Empty text throws `EmptyTextError`, as house rule 2 says.',
+    'new: A word must hold a letter or a digit, so a lone dash is not counted.',
+    'new: A missing file exits 1 with "cannot read".',
+  ];
+  const REAL_B = [
+    'owner: the command is `pebble count <file>`, as the owner wrote it.',
+    'rule: a word is a run of letters or digits, so numbers such as `3` count. Spaces and signs do not.',
+    'rule: an empty or blank file exits 1 with "has nothing to count", following house rule 2 (`EmptyTextError`).',
+    'lead: the missing-file message goes to stderr, exit 1.',
+  ];
+
+  it('should never call his own words or a rule a decision he has not made, when the mark stands at the front', () => {
+    should(deciding(...REAL_A)).endWith(
+      'The plan makes 2 decisions you have not made yet, in its own words:\n\n- A word must hold a letter or a digit, so a lone dash is not counted\n- A missing file exits 1 with "cannot read"',
+    );
+    // What the lead decided, he did not.
+    should(deciding(...REAL_B)).endWith(
+      'The plan makes a decision you have not made yet, in its own words:\n\n- the missing-file message goes to stderr, exit 1',
+    );
+    for (const row of [
+      '**owner:** one page',
+      '**Owner**: one page',
+      '(owner) one page',
+      '[rule] one page',
+      'Rule : one page',
+    ])
+      should(deciding(row, 'a green cover (new)')).endWith('in its own words:\n\n- a green cover');
+    // Another word, no mark, or a "new" beside it: it stays new, and only a known mark is left out of the words.
+    should(deciding('owner: one page (new)', 'team: beans first', 'owners get a list')).endWith(
+      '3 decisions you have not made yet, in its own words:\n\n- one page\n- team: beans first\n- owners get a list',
+    );
+  });
+
+  it('should say so when the plan calls every decision his or a rule, and still ask', () => {
+    should(deciding(...REAL_B.slice(0, 3))).endWith(
+      '**Before you say yes:** The plan says its decisions are yours already, or follow a rule: check them in the tab Plan.',
+    );
+    // The approval reads the mark at the END alone: a mark at the front never saves a yes.
+    const input = { kind: 'make', subject: 'spec', idea: 'agent', autonomy: 'own', riskTags: [] } as const;
+    const asks = (row: string) =>
+      whoApproves(approvalInputOf({ ...input, crossedBound: false, mitigation: false }, `## Decisions\n\n- ${row}\n`))
+        .approver;
+    should(asks('rule: one page')).equal('owner');
+    should(asks('one page (rule)')).equal('none');
   });
 
   it('should say nothing about money or a limit by itself', () => {
