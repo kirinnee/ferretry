@@ -739,11 +739,13 @@ describe('what the lead is told', () => {
       code: 'no_login',
       tried: 'c',
     });
-    should(causeDetail({ kind: 'move_rejected', from: 'a', because: 'b', why: { code: 'cap', moves: 1, max: 1 } })).eql({
-      code: 'cap',
-      moves: 1,
-      max: 1,
-    });
+    should(causeDetail({ kind: 'move_rejected', from: 'a', because: 'b', why: { code: 'cap', moves: 1, max: 1 } })).eql(
+      {
+        code: 'cap',
+        moves: 1,
+        max: 1,
+      },
+    );
     should(causeDetail({ kind: 'stop_unfinished', why: { code: 'held', reason: 'r' } })).eql({
       code: 'held',
       reason: 'r',
