@@ -302,6 +302,20 @@ describe('launch parts (Q18: a ferret enters a shell only when its runtime names
       expect(await none.service.launchParts('night-owl')).toEqual([]);
     });
 
+    test('Runtimes hanging never holds a start: after two seconds on the clock the same path as a failed answer is taken', async () => {
+      const h = withWeb({ runtimeShellHangs: true });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      const asked = h.service.launchParts('night-owl');
+      // nothing has answered and no time has passed: the start is still waiting, on a timer of two seconds
+      const waiting = h.timers.filter(timer => !timer.cancelled);
+      expect(waiting.map(timer => timer.delayMs)).toEqual([2000]);
+      waiting[0]?.fire();
+      const parts = await asked;
+      expect(parts).toHaveLength(1);
+      expect(parts[0]).toMatchObject({ kind: 'instruction', id: 'shell-lookup' });
+      expect(h.warned.map(each => each.message)).toContain('shells: which shell a runtime names could not be read');
+    });
+
     test('a shell the file names that does not exist (removed, or never added) is said in words, never silently without it', async () => {
       const h = withWeb({ runtimeShells: { web: 'gone' } });
       await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
