@@ -2,7 +2,7 @@
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { DAEMON_RELEASE_KEYS } from '@ferretry/plugin-updates/contract';
+import { DAEMON_RELEASE_KEYS, UPDATES_FORMS_FILE, UPDATES_STATE_ID } from '@ferretry/plugin-updates/contract';
 import { resolveDaemonBinaryPath } from '../../lib/daemon/binary.ts';
 import { resolveDaemonLayout } from '../../lib/daemon/layout.ts';
 import type { IStateHomeClaimPort, LocalUpdateHealth } from '../../lib/daemon/ports.ts';
@@ -27,6 +27,7 @@ import { HostProcessIncarnations } from '../daemon/process-incarnation.ts';
 import { privateRuntimeDirectory } from '../daemon/runtime-directory.ts';
 import { FileServiceStore } from '../daemon/service-files.ts';
 import { serviceRefusal } from '../daemon/state-home-marker.ts';
+import { FsForms } from './forms-look.ts';
 import { HostInstallFacts } from './install-facts.ts';
 import { GitHubLatestRelease } from './latest-release.ts';
 import { CommandPackageManagers } from './package-managers.ts';
@@ -222,6 +223,7 @@ export function buildUpdateMachine(
       clientName,
       daemonName,
       progress: new PlainProgress(line => io.err(`${line}\n`)),
+      forms: new FsForms({ folder: UPDATES_STATE_ID, file: UPDATES_FORMS_FILE }),
     },
     exitCode: () => code,
   };
