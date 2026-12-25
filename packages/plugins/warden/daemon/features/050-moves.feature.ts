@@ -215,12 +215,15 @@ function register({
     },
     conversationOf: async sessionId => await ferrets.boundConversation?.(sessionId as FerretId).catch(() => undefined),
     ledger: moveLedger,
-    propose: async (proposal, because, reading) => {
+    withdraw: async (sessionId, from) => {
+      await agenda.withdrawMove(sessionId, from);
+    },
+    propose: async (proposal, because, reading, standing) => {
       try {
         const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
         await agenda.proposeMove(
           proposal,
-          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading),
+          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading, standing),
         );
         return 'raised';
       } catch (error) {
