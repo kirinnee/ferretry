@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto';
 import { hiddenValue, rawTextHoldsSecret } from '@ferretry/std/credential-words';
 import { definePort } from '../../contract/define.ts';
 import type { HeldConfig as HeldConfigEdit, Log } from '../../contract/ports.ts';
+import { cannotBeAllowed } from './held-for-agents.ts';
 import type { ConfigFileMove } from './state-change.ts';
 
 /** What one Request line says of an option of the choice. */
@@ -265,7 +266,10 @@ export function heldRequestOf(
       action: {
         type: 'choice',
         options: [
-          { id: 'allow', label: 'Allow', detail: 'Put the change into effect.' },
+          // A change whose words say it cannot be allowed here is never offered as a yes: the machine refuses it after the passkey.
+          ...(edit.sentences.some(cannotBeAllowed)
+            ? []
+            : [{ id: 'allow', label: 'Allow', detail: 'Put the change into effect.' }]),
           { id: 'refuse', label: 'Refuse', detail: 'Drop the change; the earlier version stays.' },
         ],
         recommended: 'refuse',
