@@ -45,7 +45,8 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
   computed from Ferretry's own text, never copied from what Codex reports. Codex needs both to match, so another hook at that
   place, or our text changed by one character, is asked about as ever. A new Ferretry version that changes the text sends the
   new hash with it; there is no old approval to clean up.
-- **In that one ferret's command only.** Nothing is written to a `config.toml` or a login's folder, so a `codex` the person
+- **In that one ferret's command only.** (On a Live start that command stands in `fy-pane.sh`, in the ferret's own home, written
+  anew for each such start.) Nothing is written to a `config.toml` or a login's folder, so a `codex` the person
   starts never sees it. Codex takes trust entries from the user's own `config.toml` and from launch flags, never from a project.
 - **The person's own answer stays.** Only the hash is sent, never `enabled`, so an "off" of theirs for one of the four holds.
   An "off" set in `/hooks` is written into the ferret's home, which every launch writes anew, so it lasts until the next
@@ -58,7 +59,8 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
   login in it, every proxy pointed at nothing) whether it trusts exactly our four and not a stranger's hook beside them. Until
   the answer is yes a launch carries none of the four; a no is said once in the log and is final for that executable. The
   daemon asks a few seconds after it starts, so that already the first Codex ferret has them. A ferret started in those few
-  seconds, or first after a Codex update, starts without them.
+  seconds, or first after a Codex update, starts without them. Whatever changes the program file's `ctime` (a `chmod`, a new hard
+  link, as Nix's store optimising makes them) counts as an update too: one ferret without them, then it is right again.
 
 The hash covers our text, not the `curl` it runs, so the text takes `curl` only from `/usr/bin`, `/bin` and NixOS's system folder,
 which only an administrator can write, and never from the ferret's `PATH` (a hook runs outside the sandbox of Auto mode). On a
@@ -360,7 +362,22 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   then the record is read again as close to the key as it can be and must be the same prompt (id, episode, tool call, command, description);
   then Enter, guarded in the write path by a fresh read of the pane.
   A prompt held for a few looks is handed to the watch, which tells the ferret's lead; nothing is pressed.
-- **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
+- **THE THREE ANSWERS (owner decision 2026-12-24, for an autonomous ferret).** A command question gets exactly one of three answers:
+  **Yes** only on the short list above, byte for byte (the transcript's exact command, one line, no description). **No** (Esc and ONE
+  hint) only for a command that is **dangerous by its program**, read by a small closed program list in `command-judge.ts`
+  (`isDangerousCommand`), never by the loose words that only pick a hint: the first word of the command and of each part after `;`,
+  `&&`, `||`, `|`, a line break, `(` or a backtick is `rm`, `rmdir`, `shred`, `unlink`, `trash`, `sudo`, `doas`, `su` or `pkexec`
+  (a leading `VAR=value`, `env`, `command`, `exec`, `nohup`, `time` or `nice` is looked through); `git clean`; `find … -delete`; a `git push`
+  with `--force`, `-f`, `--force-with-lease`, `+ref`, `--delete` or `--mirror`; or a word that names a secret FILE (`.env*`, `.ssh/`,
+  `*.pem`, `*.key`, `id_rsa` and its kin, a `credentials` file, `auth.json`). So `git log --grep rm`, `bun run clean`, `rg shred docs`,
+  `bun test token.test.ts` and `cat clean.md` are never an Esc (the last two commands on the short list get their Yes). **Everything else
+  stands** (a script, a network call, an install, a write, an untrusted, unreadable, described, too long or doubtful one): **no key at
+  all**, nothing typed to the ferret, ONE Activity row (`refuse_command`, outcome `held`, "Left for you: not on the short list."), and the
+  question stays the notice's: the lead is told after the usual three looks and a person can still allow it. Not sure is never a No; a
+  later decider (Jev) that says no also only leaves it standing. A danger that is plainly there wins over a doubt about the rest of the line.
+  The dangerous-rm rule above keeps its own Esc. Where a ferret's question was never answered before this, it now is: the built-in
+  dangerous-rm rule only claims a screen whose own phrase the live frame shows, so every other Bash question reaches this step.
+- **Not safe and dangerous by its program**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
   a second line is told by the kind of its command: a delete the safe delete, a script to split it, and a command that would pass the allowlist to send the same command again with no description, since the description is optional; a command nobody could read: send it again in plain commands).
 - **A Yes that cannot be proved on the frame is declined, not parked on**: when the rules say safe but the frame fails only the Yes
   checks (a rule or a `Bash command` line in the scrollback within reach, the cursor not on `1. Yes`, a record that disagrees), the
@@ -388,8 +405,10 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
 - **GAP**: the few milliseconds between the last read and the key remain: closing them needs a conditional key in `core/ferrets`
   `harness-facade.ts` bound to the live request. A command
   that was clipped (500 characters, or a trailing `…`) is read as no command and refused. A countdown Claude prints INSIDE the
-  question line (`Do you want to proceed? (auto-refuse in 1:52)`) is a prompt the real parser does not read at all (the notice path
-  keeps it); one printed in the footer changes neither the recorded id nor the episode (both pinned with the real parser).
+  question line (`Do you want to proceed? (auto-refuse in 1:52)`, also broken over two rows by a narrow pane) is folded out of the
+  rows BEFORE anything is read or digested, so the dialog reads like any other and its id is the same from second to second (a
+  whole command keeps its Allow; the general dialog reader gives nothing for it); one printed in the footer changes neither the
+  recorded id nor the episode (both pinned with the real parser).
 
 ## Declared gaps
 

@@ -23,7 +23,7 @@
  * visible and stills the movement. A loader leaves WITH its read: nothing of it is ever left drawn over the content that
  * replaced it (a page that has drawn shows no blocking loader). The mark and the bar read colour from the theme's tokens, light and dark alike.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS, loadingGateStyle } from './loading-gate.ts';
 import { Spinner } from './spinner.tsx';
 
@@ -100,13 +100,19 @@ export interface LoadingProps {
   readonly delayMs?: number;
   /** `data-*` attributes a test or another feature reads off the loader (the marker the inline line used to carry). */
   readonly marks?: Readonly<Record<`data-${string}`, string>>;
+  /** `page` only: said under the loader's words (a wait that is long, `shell/long-wait.tsx`). It hangs below them, so it moves nothing. */
+  readonly children?: ReactNode;
 }
 
-export function Loading({ kind, label, className, compact = false, delayMs, marks }: LoadingProps) {
+export function Loading({ kind, label, className, compact = false, delayMs, marks, children }: LoadingProps) {
   if (kind === 'bar') return <BackgroundLoading label={label} marks={marks} />;
   if (kind === 'panel')
     return <PanelLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
-  return <PageLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
+  return (
+    <PageLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks}>
+      {children}
+    </PageLoading>
+  );
 }
 
 /** The frame a column of loaders belongs to: a shell panel, a slot, a tab panel or the page's main area. */
@@ -187,6 +193,7 @@ function PageLoading({
   compact,
   delayMs,
   marks,
+  children,
 }: Omit<LoadingProps, 'kind'> & { readonly compact: boolean }) {
   useEffect(() => {
     pages += 1;
@@ -212,6 +219,7 @@ function PageLoading({
         <Spinner className="fy-loading__spin" size={compact ? 24 : 38} />
       </span>
       <span className="fy-loading__label">{label ?? 'Loading…'}</span>
+      {children}
     </div>
   );
 }

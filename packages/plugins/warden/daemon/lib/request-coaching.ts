@@ -21,6 +21,7 @@
  * Pure: the fleet, the memory and the clock arrive through the arguments.
  */
 import { leadOf } from './lead.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 
 /** The ref the memory of coached turns is kept under (`machineNotices.<ref>` in the Warden's state file). */
@@ -73,7 +74,7 @@ export function coachCandidate(
   nowMs: number,
 ): { readonly kind: 'candidate'; readonly turnKey: string } | { readonly kind: 'skip'; readonly why: CoachSkip } {
   const skip = (why: CoachSkip) => ({ kind: 'skip' as const, why });
-  if (session.config.mode !== 'auto') return skip('not_autonomous');
+  if (!drivenMayRun('coaching', session.config.mode)) return skip('not_autonomous');
   if (session.config.label === WARDEN_LABEL || session.config.wardenLineage === true) return skip('warden_own');
   if (isTerminalStatus(session.state.status) || session.state.status !== 'running') return skip('not_running');
   if (session.state.turnState !== 'your-turn') return skip('not_at_prompt');
@@ -118,7 +119,7 @@ export function endsOnQuestion(message: string): boolean {
 export function coachMessage(): string {
   return (
     "Ferretry's Warden: your last turn ended on a question to the owner, and you have no ask open. " +
-    'The owner reads their asks, not your chat. Raise an ask now with `fy agenda add`: one line, the choice, your pick, then carry on. ' +
-    'If it is only news, send it as a notice with `fy notify` instead. No reply is needed.'
+    'The owner reads their agenda, not your chat. Put it on an item now with `fy agenda add`: one line, the choice, your pick, then carry on. ' +
+    'A result or an answer is a `got-it` item too; a notice (`fy notify`) is only a tap beside an item. No reply is needed.'
   );
 }

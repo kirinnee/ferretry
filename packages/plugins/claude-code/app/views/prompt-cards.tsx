@@ -22,11 +22,14 @@ import {
   PermissionPromptGone,
   answerPermissionRequest,
   DENY_ONLY_QUESTION,
+  hasNoAllowRow,
   DENY_ONLY_SENTENCE,
   commandUnreadable,
+  noteBlocks,
   offeredOptions,
-  permissionOptionWords,
   permissionWords,
+  requestOptionWords,
+  severalLinesReason,
 } from '../lib/permission-requests.ts';
 
 type Phase = 'idle' | 'sending' | 'answered' | 'gone' | 'stuck' | { readonly refused: string };
@@ -81,6 +84,34 @@ export interface CardProps {
   readonly onSettled?: () => void;
 }
 
+/**
+ * A call's note, line breaks kept. The server's words stand in a block of their own, visibly apart and labelled, and Claude's own
+ * lines stand outside it: a row a server wrote as "Claude Code says: …" is a row INSIDE its block, never Claude's line.
+ */
+function PermissionNote({ note }: { readonly note: string }) {
+  const blocks = noteBlocks(note);
+  const [only] = blocks;
+  if (only?.kind === 'plain' && blocks.length === 1) return <p data-permission-note="">{note}</p>;
+  return (
+    <div data-permission-note="">
+      {blocks.map(block =>
+        block.kind === 'server' ? (
+          <figure className="fy-prompt-card__server" data-permission-server-says="" key={`server: ${block.rows}`}>
+            <figcaption>The server says</figcaption>
+            <pre>{block.rows}</pre>
+          </figure>
+        ) : block.kind === 'claude' ? (
+          <p data-permission-claude-says="" key={`claude: ${block.text}`}>
+            <strong>Claude Code says:</strong> {block.text}
+          </p>
+        ) : (
+          <p key={`plain: ${block.text}`}>{block.text}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
 export function PermissionCard({
   client,
   ferret,
@@ -93,7 +124,10 @@ export function PermissionCard({
   const busy = phase === 'sending' || phase === 'answered' || phase === 'gone';
   const words = permissionWords(agentName, request);
   const text = phaseText(phase, agentName, 'prompt');
-  const denyOnly = commandUnreadable(request);
+  // A request with no allow row at all was made so by its RUNNER (an ACP ferret: no terminal): the card says the runner's own sentence
+  // and has no terminal to send a person to.
+  const noAllowRow = hasNoAllowRow(request);
+  const denyOnly = commandUnreadable(request) || noAllowRow;
   const daemon = daemonOfClient(client);
   return (
     <section
@@ -113,14 +147,17 @@ export function PermissionCard({
         )}
       </p>
       {words.says === undefined ? null : <p data-permission-says="">The agent says: {words.says}</p>}
+      {words.note === undefined ? null : <PermissionNote note={words.note} />}
       {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
       {words.raw === undefined ? null : <pre data-permission-raw="">{words.raw}</pre>}
-      {denyOnly ? (
-        <p data-permission-deny-only="">{request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}</p>
+      {denyOnly && !severalLinesReason(request) ? (
+        <p data-permission-deny-only="">
+          {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
+        </p>
       ) : null}
       <div className="fy-prompt-card__options">
         {offeredOptions(request).map(option => {
-          const label = permissionOptionWords(option);
+          const label = requestOptionWords(request, option);
           return (
             <Button
               className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
@@ -146,7 +183,7 @@ export function PermissionCard({
             </Button>
           );
         })}
-        {denyOnly && daemon !== undefined ? (
+        {denyOnly && !noAllowRow && daemon !== undefined ? (
           <Button
             className="!inline-block !h-auto max-w-full !whitespace-normal"
             data-permission-open-terminal=""

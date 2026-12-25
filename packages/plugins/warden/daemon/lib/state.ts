@@ -488,6 +488,7 @@ export const ReviveStateSchema = z.object({
         crashRevives: z.number().int().min(0),
         streak: z.object({ login: z.string().min(1).optional(), times: z.array(Instant) }).optional(),
         recent: z.array(Instant).optional(),
+        restarts: z.array(Instant).optional(),
         capNoticedAt: Instant.optional(),
       }),
     )
@@ -499,6 +500,18 @@ export const ReviveStateSchema = z.object({
   refused: z.record(z.string(), Instant).default({}),
   offSince: Instant.optional(),
   armedAt: Instant.optional(),
+  held: z
+    .record(
+      z.string(),
+      z.object({
+        busy: z.number().int().min(0).optional(),
+        gap: z.number().int().min(0).optional(),
+        off: z.number().int().min(0).optional(),
+        gapOver: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
+  lastPassAt: Instant.optional(),
 });
 
 const ReviveWatchSchema = z.object({

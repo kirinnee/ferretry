@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
-import { rememberOwn } from '../../support/own-property.ts';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { act, type ReactElement } from 'react';
 import { DRAG_SLOP, isDrag, twoFingerStep } from '../../../../app/lib/touch-gesture.ts';
 import { type Mounted, mount } from '../../support/dom.ts';

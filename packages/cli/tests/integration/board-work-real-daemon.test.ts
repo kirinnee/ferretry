@@ -54,7 +54,25 @@ const newTask = async (title: string, ask: string): Promise<string> => {
   return (made.json as Shown).task.id;
 };
 
-const FLAGS = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
+const FLAGS = [
+  '--kind',
+  'make',
+  '--size',
+  'small',
+  '--risk',
+  'low',
+  '--loop',
+  'no',
+  '--loop-why',
+  'easy to see and to undo',
+];
+
+/** The two sections the rounds read, in the form they read: a goal with its number, and a command that proves it. */
+const FORMED: Readonly<Record<string, string>> = {
+  '## Done when': '- G1: the badge is green',
+  '## Built check': '- run: bun test (proves G1)',
+  '## Fits with the open work': 'nothing fits: a badge of its own',
+};
 
 /** The spec a task needs to leave spec: the kind's own template written as the spec, then the owner's yes (which moves the task to work). */
 const approved = async (id: string): Promise<void> => {
@@ -67,7 +85,7 @@ const approved = async (id: string): Promise<void> => {
     file,
     template.out
       .split('\n')
-      .flatMap(line => (line.startsWith('## ') ? [line, 'said', ''] : [line]))
+      .flatMap(line => (line.startsWith('## ') ? [line, FORMED[line] ?? 'said', ''] : [line]))
       .join('\n'),
   );
   const written = await daemon.fy('owner', ['task', 'spec', id, '--file', file]);

@@ -29,6 +29,9 @@ board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68af
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
+board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
+board:loops.json	json	1	0	ace27de0e689efccf8779cd00c9ec6c6ffa1ebf06284061fa2bc0e6369caf4b6	initial
+board:reviews.json	json	1	0	e55c8550b6fb57f75930397609b7cda58da3e3f883669bc79747938fe302600c	initial
 board:sweep.json	json	1	0	1de34ad956874fcb9587c2f521e60ec564d2d0fd552d7ca146a74ceed4eb6ef8	initial
 browsers:captcha-spend.json	json	1	0	5053823045b4244f3682974418d6b22bb1d150173fee1e0dcdc9a4fead646733	initial
 browsers:data.json	uncovered	0	0	-	a json file with no zod schema on its def
@@ -111,6 +114,7 @@ git-accounts:merge-grants/*.json	json	1	0	72b904dcc2a627375e36c3b1404b77a028ad99
 git-accounts:merge-requests/*.json	json	1	0	e88c3ef92218ffd832f3456291017820db022ec5386199c4d8e4ec882724d564	initial
 git-accounts:project-keys.json	json	1	0	258e8ff4b241d363d4eaa4cfcc8fc573200a4596083fb7a67936291d9dba71db	initial
 kernel:accepted-config/*.json	json	1	0	f872404e9aff4a37cc794b8efc6da417b2852647ec63fce4fae8283dab5373ed	initial
+kernel:config-first-look.json	json	1	0	521aeaba5a3c44b996f37963cd56ae8cf9e191c2069d786684c6d4913cb4aa41	initial
 kernel:config-write-set.json	json	1	0	a4432cc3351655f15461fd6884d35c1f21dabfaae9f5a4604c47357e3004b4ec	initial
 kernel:receipts.db	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
 launch-ledger:launches.sqlite	sqlite	0	4	52d2766922ba18a61bf702f0e251434b1b9447441113954214ec9d3d941857b6	initial
@@ -197,3 +201,5 @@ warden:jev-checks/*.json	json	1	0	d109f9ba4c6104f7b7ceaa8068cd041680735a07b8bd47
 warden:outages.json	json	1	0	007e263db880efab88c93ab15adf97c6cd6ea4d657d0e4eeb433cf4075376dae	initial
 warden:remembered.json	json	1	0	4efcc4a3831888709a07a5b8cb29446d3c12dd55250b3e1d064740bd46177e5e	initial
 warden:state.json	json	1	0	69014cdd8aef207438e238fe9a159020199308e39273f01e4084d007780547d0	initial
+warden:stuck-work.json	json	1	0	727d18b7e4c30a9c03a8034d714911ac37439a53e380f97b77188a6a51f6652a	initial
+warden:stops.json	json	1	0	e4b8eeb0b28f02f50aebdc6c4dd89ef35514b2ff5fac40aa0bdc8f253ffc582a	initial

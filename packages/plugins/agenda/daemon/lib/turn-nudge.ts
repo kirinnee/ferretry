@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ANSWER_ON_ITEM, ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract/v2';
-import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
+import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 
 /**
  * THE SAFETY NET UNDER THE AGENDA RULE (docs/agenda.md, "The turn-end check").
@@ -17,6 +17,9 @@ import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
  *   {@link AGENDA_NUDGE_MARK} or says the words of Agenda's newest send ({@link startedByNudge}).
  * - **Only replies the owner reads.** A helper's reply goes to the ferret that started it, which raises what the owner
  *   must do, so a helper is never checked (Pack mode).
+ * - **An answer that stands only in the chat.** The owner reads the agenda, not the chat. When THEIR message opened the turn and
+ *   its reply answers while the turn's own commands wrote nothing on the agenda, the same one message says so ({@link answerNudgeMessage}).
+ *   Never for a turn a ferret, a watch or Ferretry opened, never after "thanks", never once anything was written.
  * - **Evidence over inference.** The turn's own tool calls are what count as "raised": a command running `agenda add|edit`
  *   or `notify`, an `ask_owner` tool or the harness's question tool. A board change somebody else made in the same
  *   seconds is not evidence.
@@ -41,6 +44,8 @@ export interface FinishedTurn {
   readonly reply: string;
   /** How many Agenda items the turn's own tool calls raised or edited. */
   readonly raised: number;
+  /** How many of the turn's own tool calls wrote on the agenda (an item or a topic). A notice is no place an answer stands. */
+  readonly wrote: number;
   /** The items the opener was an owner reply about (`[re ^A5 «title»] …`), without the sigil. */
   readonly discussed: readonly string[];
   /** Of those, the ones the turn's own tool calls answered, rested, edited, closed or surfaced. */
@@ -55,12 +60,25 @@ const RAISING_COMMAND =
   /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|notify)\b/u;
 const RAISING_TOOL = /(?:^|_)ask_owner$|^AskUserQuestion$/u;
 
-export const raisesAgendaItem = (event: TranscriptEvent): boolean => {
-  if (event.kind !== 'tool-call') return false;
-  if (RAISING_TOOL.test(event.call.name)) return true;
-  if (event.call.name.endsWith('_open') && JSON.stringify(event.call.input).includes('"askOwner"')) return true;
-  return RAISING_COMMAND.test(JSON.stringify(event.call.input));
-};
+/** A tool that asks the owner itself: a `*_ask_owner` tool, the harness's question tool, or a page opened with `askOwner`. */
+const asksOwnerByTool = (event: TranscriptEvent): boolean =>
+  event.kind === 'tool-call' &&
+  (RAISING_TOOL.test(event.call.name) ||
+    (event.call.name.endsWith('_open') && JSON.stringify(event.call.input).includes('"askOwner"')));
+
+export const raisesAgendaItem = (event: TranscriptEvent): boolean =>
+  event.kind === 'tool-call' && (asksOwnerByTool(event) || RAISING_COMMAND.test(JSON.stringify(event.call.input)));
+
+/**
+ * A shell command that writes an item or a topic (`fy task spec` too: the daemon puts the spec's ask on the agenda by itself, and a
+ * second item would double it). Wider than {@link raisesAgendaItem} by `put`, `done` and a topic's own verbs,
+ * and narrower by `notify`: a notice passes by, the owner finds no answer in it later.
+ */
+const WRITING_COMMAND =
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put|done|dismiss|surface|rest)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put))|task["',\s]+spec)\b/u;
+
+export const writesOnAgenda = (event: TranscriptEvent): boolean =>
+  event.kind === 'tool-call' && (asksOwnerByTool(event) || WRITING_COMMAND.test(JSON.stringify(event.call.input)));
 
 /** A command that answers, rests, edits, closes or surfaces the item: `agenda answer|rest|edit|done|dismiss|surface` or `topic agenda put` naming it. */
 const handles = (event: TranscriptEvent, id: string): boolean =>
@@ -81,9 +99,19 @@ const discussedIn = (opener: string): string[] => {
  * last tool call (the turn ended on a tool, or was interrupted before it spoke). A turn starts at the last user-channel
  * message; the harness's own records (`inputSource: 'harness'`) and tool results are not openers.
  */
-export function finishedTurn(events: readonly TranscriptEvent[]): FinishedTurn | undefined {
+export function finishedTurn(
+  events: readonly TranscriptEvent[],
+  sends: readonly NudgeSend[] = [],
+): FinishedTurn | undefined {
+  // A message Ferretry queues while the ferret is busy (the Board's triage line, a notice) arrives INSIDE the turn the owner's words opened: it
+  // is not the opener, or the owner's first prompt would be hidden and the turn judged as no one's (wish 02 ended with no item). The
+  // owner's own queued words are still an opener.
   const start = events.findLastIndex(
-    event => event.kind === 'message' && event.role === 'user' && event.inputSource !== 'harness',
+    event =>
+      event.kind === 'message' &&
+      event.role === 'user' &&
+      event.inputSource !== 'harness' &&
+      !(event.inputSource === 'native-queue' && !queuedOpensTurn(event.text, sends)),
   );
   const opening = events[start];
   const opener = opening?.kind === 'message' ? opening.text : '';
@@ -98,10 +126,16 @@ export function finishedTurn(events: readonly TranscriptEvent[]): FinishedTurn |
     .trim();
   if (reply === '') return undefined;
   const discussed = discussedIn(opener);
+  /** The calls whose result was an error: a write that was refused wrote nothing. */
+  const refused = new Set(
+    turn.flatMap(event => (event.kind === 'tool-result' && event.result.isError === true ? [event.result.callId] : [])),
+  );
   return {
     opener,
     reply,
     raised: turn.filter(raisesAgendaItem).length,
+    wrote: turn.filter(event => writesOnAgenda(event) && !refused.has(event.kind === 'tool-call' ? event.call.id : ''))
+      .length,
     discussed,
     handled: discussed.filter(id => turn.some(event => handles(event, id))),
   };
@@ -134,6 +168,139 @@ export function agendaNudgeMessage(
   return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nThe owner reads the agenda, not every reply.${already} Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
 }
 
+/** Words of thanks and nothing else: the owner asked nothing, so nothing has to stand anywhere. Any other word makes it a message. */
+const ONLY_THANKS =
+  /^(?:(?:thanks?|thank|thx|you|ok|okay|great|perfect|nice|good|cool|super|got|it|that|is|was|very|much|so|a|lot|well|done|all|sounds|looks|lgtm|noted|awesome|understood|appreciate|appreciated)\b|[\s\p{P}]|\p{Extended_Pictographic}|\u{FE0F}|[\u{1F3FB}-\u{1F3FF}])+$/iu;
+
+/**
+ * Text that is never the owner's, whoever the ledger says typed it: a ferret's message as the mailbox heads it (alone or as a
+ * burst) and Ferretry's own notices. Board, Lessons, Voice and an item's answer all send as the owner's CALLER, so the ledger calls
+ * them `human` and only the words tell a notice from the owner. (The same lines Conversation's owner-words reader drops; kept
+ * here because that list is not in Conversation's contract.)
+ */
+const NOT_THE_OWNERS: readonly RegExp[] = [
+  /^\[(?:message|\d+ messages?|reply|question)\b[^\]]{0,400}\bfrom (?:ferrets?|a ferret)\b/u,
+  /^\[(?:ferretry|board|attention check|instructions updated)\]/u,
+  /^&[A-Z]+\d+\b/u,
+  /^Your card &[A-Z]+\d+\b/u,
+  /^The owner marked &[A-Z]+\d+/u,
+  /^The wait you declared\b/u,
+  /^The Warden\b/u,
+  /^Ferretry (?:restarted|could not|changed)\b/u,
+  /^You changed code this turn without a card\b/u,
+  /^You were (?:stopped|killed|migrated|revived)\b/u,
+  /^Continue the assigned task\b/u,
+];
+
+/**
+ * Whether a message queued behind a busy ferret may open the turn. A message too long to queue inline stands there as a POINTER
+ * ("Read the queued message file …"), which says nothing of who wrote it: the send it names does, by the ledger. So a pointer is
+ * judged by that send (the owner's own, and words that may be the owner's), and one whose send the ledger does not hold is not an
+ * opener, as an opener matching no send is not the owner's in {@link openedByOwner}. Any other queued text is judged by its words.
+ */
+const queuedOpensTurn = (text: string, sends: readonly NudgeSend[]): boolean => {
+  const pointer = parseHandoffPointer(text);
+  if (pointer?.kind !== 'queued') return mayBeOwners(text);
+  const send = sends.find(candidate => !candidate.agenda && candidate.sendId === pointer.sendId);
+  return send !== undefined && send.owner === true && mayBeOwners(send.message);
+};
+
+/** Whether these words may be the owner's: not a ferret's, not a notice, not a slash command, not only thanks. */
+const mayBeOwners = (text: string): boolean => {
+  const words = text.trim();
+  if (words === '' || words.startsWith('/') || ONLY_THANKS.test(words)) return false;
+  return !NOT_THE_OWNERS.some(pattern => pattern.test(words));
+};
+
+/**
+ * Whether the opener is, or holds, these words. Equal always counts; a message held inside other words counts only from
+ * {@link HELD_WORDS_MIN} words up and only at word borders, so a one-word "yes" is not found inside "yesterday" or any other text.
+ */
+const HELD_WORDS_MIN = 3;
+const holds = (opener: string, words: string): boolean => {
+  if (words === '') return false;
+  if (opener === words) return true;
+  if (words.split(' ').length < HELD_WORDS_MIN) return false;
+  for (let at = opener.indexOf(words); at >= 0; at = opener.indexOf(words, at + 1)) {
+    const before = opener.slice(0, at).at(-1) ?? ' ';
+    const after = opener.slice(at + words.length)[0] ?? ' ';
+    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
+  }
+  return false;
+};
+
+/**
+ * One of the ferret's turn documents (`turns/turn-NNN.md`), as the check reads it. A message too long to type, a revive and a
+ * ferret's first prompt reach the pane as "Read the file …/turn-NNN.md", which carries none of the words: the document does, and
+ * the record beside it says who it is from.
+ */
+export interface NudgeTurnDocument {
+  readonly turn: number;
+  readonly text: string;
+  /** `owner`: recorded as the owner's with no Ferretry feature; `other`: recorded as a ferret's or a feature's; `unrecorded`: no record. */
+  readonly author: 'owner' | 'other' | 'unrecorded';
+}
+
+/**
+ * Whether the OWNER opened the turn with something to answer. A pointer or a paste carries no author, so the send LEDGER says who
+ * wrote the message, found three ways: a queued-message pointer names its send; a turn pointer names the turn a send started (or, when
+ * no send did, the turn document, whose record beside it says who it is from; one with no record is the owner's only as the first
+ * prompt of an interactive ferret); any other opener is matched to the send whose words it holds. An opener that matches nothing, or
+ * whose author the ledger does not mark as the owner, is no: silence is harmless, a wrong nudge costs the owner a turn. No send at
+ * all is the prompt the ferret was started with, the owner's when it is interactive.
+ * An owner's reply about an item (`[re ^A5 …]`, `[answer to …]`, `[done …]`) has its own line and is never this one.
+ */
+export function openedByOwner(
+  opener: string,
+  sends: readonly NudgeSend[],
+  mode: NudgeSubject['mode'],
+  documents: readonly NudgeTurnDocument[] = [],
+): boolean {
+  if (opener.trim() === '' || parseAgendaMessage(opener) !== undefined) return false;
+  const own = sends.filter(send => !send.agenda);
+  const newest = (list: readonly NudgeSend[]): NudgeSend | undefined =>
+    list.reduce<NudgeSend | undefined>(
+      (last, send) => (last === undefined || Date.parse(send.acceptedAt) >= Date.parse(last.acceptedAt) ? send : last),
+      undefined,
+    );
+  const byLedger = (send: NudgeSend | undefined): boolean =>
+    send !== undefined && send.owner === true && mayBeOwners(send.message);
+  const pointer = parseHandoffPointer(opener);
+  if (pointer?.kind === 'queued') return byLedger(own.find(send => send.sendId === pointer.sendId));
+  if (pointer?.kind === 'turn') {
+    const started = newest(own.filter(send => send.turn === pointer.turn));
+    if (started !== undefined) return byLedger(started);
+    const document = documents.find(candidate => candidate.turn === pointer.turn);
+    if (document === undefined || !mayBeOwners(document.text)) return false;
+    if (document.author === 'unrecorded') return pointer.turn === 1 && mode === 'interactive';
+    return document.author === 'owner';
+  }
+  const said = squeezed(opener);
+  const named = own.filter(send => holds(said, squeezed(send.message)));
+  const send = newest(named.filter(candidate => squeezed(candidate.message) === said)) ?? newest(named);
+  if (send !== undefined) return byLedger(send) && mayBeOwners(opener);
+  return sends.length === 0 && mode === 'interactive' && mayBeOwners(opener);
+}
+
+/**
+ * A short reply that is the harness or the API speaking, not the ferret answering: a turn that ended on a limit or an error. A nudge
+ * typed into it would spend the owner's quota on a ferret that cannot answer, so it says nothing.
+ */
+const ENDED_ON_A_LIMIT =
+  /\b(?:usage limit|rate limit|limit reached|hit your limit|limit resets?|resets? at \d|overloaded|api error|credit balance)\b/iu;
+const endedOnALimit = (reply: string): boolean => reply.length < 400 && ENDED_ON_A_LIMIT.test(reply);
+
+/**
+ * A one- or two-word order or yes ("yes", "go on", "do it") that the ferret acknowledged in a line: no question, so no answer to keep.
+ * A question mark, a third word or a long reply makes it a message again.
+ */
+const terse = (opener: string, reply: string): boolean =>
+  !opener.includes('?') && opener.trim().split(/\s+/u).length <= 2 && reply.length < 160;
+
+/** The words for an answer that stands only in the chat. */
+export const answerNudgeMessage = (binary: string): string =>
+  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, and they read the agenda, not the chat. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to, or \`${binary} agenda add --file f\`. A decision or an order of theirs goes on its topic. If your reply holds no answer, result or question, do nothing.`;
+
 /**
  * The nudge for a finished turn, or `undefined` when there is nothing to say. Pure: a helper, a turn the nudge itself
  * started, a reply that asks nothing of the owner, and a turn that raised as many items as the reply asked for are all
@@ -145,6 +312,7 @@ export function attentionNudge(
   subject: NudgeSubject,
   binary: string,
   lastNudge?: string,
+  byOwner = false,
 ): { readonly asks: readonly string[]; readonly message: string } | undefined {
   if (subject.parent) return undefined;
   if (turn.opener.trimStart().startsWith(AGENDA_NUDGE_MARK)) return undefined;
@@ -153,7 +321,15 @@ export function attentionNudge(
   const asks = ownerAsks(turn.reply);
   const toRaise = asks.length > 0 && turn.raised < asks.length;
   const raise = toRaise ? agendaNudgeMessage(asks, turn.raised, subject, binary) : undefined;
-  if (left.length === 0) return raise === undefined ? undefined : { asks, message: raise };
+  if (left.length === 0 && raise === undefined)
+    return byOwner &&
+      subject.agenda &&
+      turn.wrote === 0 &&
+      !endedOnALimit(turn.reply) &&
+      !terse(turn.opener, turn.reply)
+      ? { asks: [], message: answerNudgeMessage(binary) }
+      : undefined;
+  if (left.length === 0) return { asks, message: raise as string };
   const discussion = discussionNudgeMessage(left, binary);
   return {
     asks: [...left.map(id => `discussed ${ASK_REFERENCE_SIGIL}${id}`), ...(toRaise ? asks : [])],
@@ -202,6 +378,10 @@ export interface NudgeSend {
   readonly message: string;
   /** Agenda's own words: the send's author is Ferretry's Agenda, or its id is a nudge's. */
   readonly agenda: boolean;
+  /** The turn this send started, when it started one: how a "Read the file …/turn-NNN.md" opener finds its send. */
+  readonly turn?: number;
+  /** The owner wrote it. Absent when the ledger does not say who did. */
+  readonly owner?: boolean;
 }
 
 /** Where the cap is kept: Agenda's own small state, so a restart does not reset it. */
@@ -277,6 +457,8 @@ export interface AgendaNudgePorts extends NudgeStore {
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   /** What has been sent to the ferret, from the send ledger. */
   readonly sends: (ferret: string) => Promise<readonly NudgeSend[]>;
+  /** The ferret's turn documents, read only for a turn opened by a "Read the file" pointer. Absent: such a turn is unknown, so unchecked. */
+  readonly turnDocuments?: (ferret: string) => Promise<readonly NudgeTurnDocument[]>;
   /** Lets this long pass. */
   readonly pause: (ms: number) => Promise<void>;
   /** Now, as an instant. */
@@ -301,10 +483,14 @@ export class AgendaTurnNudge {
     const mark = await this.ports.mark(ferret);
     const sends = await this.ports.sends(ferret);
     if (nudgeSpent(mark, sends)) return false;
-    const finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL));
+    const finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
     if (finished === undefined) return false;
     const own = agendaSends(sends);
-    const nudge = attentionNudge(finished, subject, this.binary, own.newest);
+    const pointer = parseHandoffPointer(finished.opener);
+    const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);
+    const documents = pointer?.kind === 'turn' && !named ? ((await this.ports.turnDocuments?.(ferret)) ?? []) : [];
+    const byOwner = openedByOwner(finished.opener, sends, subject.mode, documents);
+    const nudge = attentionNudge(finished, subject, this.binary, own.newest, byOwner);
     if (nudge === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);
     if (!(await this.ports.reserve(ferret, { sendId, at: this.ports.now() }, mark?.sendId))) return false;

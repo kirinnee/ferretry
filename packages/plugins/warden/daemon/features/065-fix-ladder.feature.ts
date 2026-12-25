@@ -118,18 +118,25 @@ export default {
         if (launch === undefined || !launches.same(id, episode.launch)) return false;
         let confirmed = false;
         if ((await boundedHold(ladderHeld(id))) !== undefined) return false;
-        const stopped = await stopIf(id, launch, reason, async () => {
-          const refusal = await boundedHold(
-            (async () => {
-              const config = await currentConfig();
-              if (!config.enabled || !(act === 'restart' ? config.mayActAlone.restart : config.mayActAlone.kill))
-                return 'the stop was switched off';
-              return await gate(id, act, episode);
-            })(),
-          );
-          confirmed = refusal === undefined;
-          return confirmed;
-        });
+        const stopped = await stopIf(
+          id,
+          launch,
+          reason,
+          async () => {
+            const refusal = await boundedHold(
+              (async () => {
+                const config = await currentConfig();
+                if (!config.enabled || !(act === 'restart' ? config.mayActAlone.restart : config.mayActAlone.kill))
+                  return 'the stop was switched off';
+                return await gate(id, act, episode);
+              })(),
+            );
+            confirmed = refusal === undefined;
+            return confirmed;
+            // A restart starts the ferret again: only a plain stop needs somebody to take it over.
+          },
+          act === 'restart' ? undefined : 'stuck',
+        );
         if (stopped !== 'stopped' || !confirmed) return false;
         const reading = await stoppedReading(id, episode);
         if (reading.state === 'moved') return 'moved';
@@ -159,7 +166,16 @@ export default {
       },
       stopped: stoppedReading,
       start: async (id, message) => await startStopped(id, message, WARDEN_SWEEP_ORIGIN),
-      lead: async request => await late.leadTeller.tell(request),
+      lead: async request => {
+        // Where the stop of this stuck ferret has its open point, only the ladder speaks (the old notice says "no reply is needed").
+        if (
+          request.cause.kind === 'unanswered' &&
+          request.cause.stopped &&
+          (await late.stopLadder?.hasLivePoint(`warden:stuck:${request.sessionId}:`).catch(() => false)) === true
+        )
+          return 'already';
+        return await late.leadTeller.tell(request);
+      },
       journal: {
         record: (type, data) => {
           if (

@@ -23,6 +23,7 @@ import {
   TopicActivity,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
+import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
@@ -66,7 +67,14 @@ export default implementDaemon(manifest, {
 
     // The machine's one agenda in asks.sqlite, on a worker thread of its own. A damaged file is told once
     // here and answered to every call as a typed failure; it is never read as empty.
-    const opening = openWorkerDb({ workers: kernel.workers, url: ASKS_DB_WORKER_URL, def: AsksDbFile, clock });
+    const opening = openWorkerDb({
+      workers: kernel.workers,
+      url: ASKS_DB_WORKER_URL,
+      def: AsksDbFile,
+      clock,
+      // An answer of the owner is never given up: a stopped ferret keeps it until it runs (see `OUTBOX_TRIES`).
+      maxAttempts: OUTBOX_TRIES,
+    });
     opening.catch((error: unknown) => kernel.log.error('asks.sqlite could not be opened', { error: String(error) }));
     const store = new AsksStore(lazyDb(opening));
     // The agenda summary a device follows (Device Sync): reloaded after every change the store announces.
@@ -115,8 +123,10 @@ export default implementDaemon(manifest, {
       asks: v2,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       clock: { now },
+      // As above: a Request that ends (settled at its own button, or by itself) is counted out of the number a device draws, and
+      // found as ended, at once.
       publish: {
-        changed: payload => kernel.events.publish(AsksChangedV2, payload),
+        changed: payload => v2.changed(payload),
         answered: payload => kernel.events.publish(AskAnsweredV2, payload as never),
       },
     });
@@ -125,8 +135,17 @@ export default implementDaemon(manifest, {
       topics,
       asks: v2,
       clock: { now },
-      publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
+      publish: { changed: payload => v2.changed(payload) },
     });
+    /** The ferret's CALL NAME for a sentence on an item, never its session id: no name (Ferrets off, a throw, the id back, empty) = `undefined`, and the sentence says "The ferret". */
+    const callName = async (ferret: string): Promise<string | undefined> => {
+      try {
+        const name = await context.subFerrets.addressOf(ferret);
+        return name === '' || name === ferret ? undefined : name;
+      } catch {
+        return undefined;
+      }
+    };
     const drainer = new OutboxDrainer({
       store,
       delivery: () => {
@@ -135,6 +154,12 @@ export default implementDaemon(manifest, {
       },
       nowMs: () => clock.nowMs(),
       warn,
+      // A ferret that is gone for good: the item says its answer did not arrive, then the row ends (never before).
+      gone: async ({ effectId, ferret }) => await v2.answerNeverArrived(effectId, await callName(ferret)),
+      // The item says its answer waits (a stopped ferret) at the first such refusal, and that it arrived when it did.
+      waits: async ({ effectId, ferret }) => await v2.answerWaits(effectId, await callName(ferret)),
+      arrived: async ({ effectId, ferret }) => await v2.answerArrived(effectId, await callName(ferret)),
+      lost: async ({ effectId, ferret }) => await v2.answerNotConfirmed(effectId, await callName(ferret)),
     });
     // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
     kernel.jobs.add({
@@ -149,6 +174,17 @@ export default implementDaemon(manifest, {
       id: 'asks-sync-summary',
       schedule: { onceAfterStart: true },
       run: async () => await summary.load(),
+    });
+    // Answers the old limit of ten tries gave up come back at EVERY start, when the act is at most seven days old and the payload is readable
+    // (no schema change): an older build that ran in between gives them up again. A ferret that is gone is then said so by the drain.
+    kernel.jobs.add({
+      id: 'asks-revive-lost-answers',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        const back = await store.reviveLostAnswers(new Date(clock.nowMs() - REVIVE_WINDOW_MS).toISOString());
+        if (back > 0)
+          warn(`asks: ${back} answer(s) given up under the old limit of tries were put back to be delivered`);
+      },
     });
     kernel.jobs.add({
       id: 'asks-drain',

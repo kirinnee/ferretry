@@ -2,6 +2,7 @@
 # (scripts/ci/repo-wide-unit.ts says how one is found). The preflight runs all of them on every diff.
 # scripts/ci/repo-wide-unit.test.ts keeps this list true both ways.
 packages/app/tests/unit/layout/required-parts.test.ts
+packages/app/tests/unit/shell/nix-update-lines.test.ts
 packages/app/tests/unit/theme-axes.test.ts
 packages/cli/tests/unit/update/composition.test.ts
 packages/core/asks/tests/unit/ask-reference-sigil.test.ts
@@ -72,6 +73,8 @@ packages/core/vault/tests/unit/daemon/saved-logins-reach.test.ts
 packages/core/vault/tests/unit/daemon/secrets/read-scope.test.ts
 packages/core/vault/tests/unit/daemon/secrets/scopes.test.ts
 packages/plugins/accounts/tests/unit/git-view/git-view.test.ts
+packages/plugins/board/tests/unit/app/plan-item-drawn.test.tsx
+packages/plugins/board/tests/unit/one-task-name.test.ts
 packages/plugins/claude-code/tests/unit/harness/compaction.test.ts
 packages/plugins/claude-code/tests/unit/project-settings.test.ts
 packages/plugins/codex/tests/unit/harness-home.test.ts
@@ -98,3 +101,4 @@ packages/plugins/usage/tests/unit/contract/budget-every-harness.test.ts
 packages/plugins/usage/tests/unit/rows-secrets.test.ts
 packages/plugins/voice/tests/unit/contract/stream-version-guard.test.ts
 packages/plugins/warden/tests/unit/lead-report.test.ts
+packages/std/tests/unit/own-property-restore.test.ts

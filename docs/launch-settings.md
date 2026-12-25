@@ -291,7 +291,9 @@ next report of the new one moves it forward again.
 name, is not followed, because nothing proves it was this ferret's. That also refuses a conversation that WAS its own when a crash cut
 the line short (no `from`, or no line at all), or when the ferret passed through it while the daemon did not follow (the line then
 names only the two ends); the record stays on the newer one; an ARCHIVED ferret's record is not asked whether it names the
-conversation, so a person's `/resume` onto the conversation of an archived fork is followed; a Claude that writes no lineage line (seen on 2.1.353 with no login and a stand-in model) has its `/clear` refused after ten seconds; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
+conversation, so a person's `/resume` onto the conversation of an archived fork is followed; **on a custom endpoint (GLM, MiniMax, DeepSeek) `/clear` is probably not followed: the app stays on the old conversation** and
+shows nothing that is said after it. Claude 2.1.353 writes the lineage line with an Anthropic login (seen), and wrote none on a custom endpoint with
+no login and a stand-in model (seen), where the `/clear` is refused after ten seconds; a real GLM, MiniMax or DeepSeek was not tried, so for them this is not proved; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
 its new file names the old one), and its messages keep being read from the conversation Ferretry holds. After a daemon restart
 the "done" memory is gone: the next report re-checks the home and the leases once (the follow journal line may then be missing for a switch a crash cut short).
 
@@ -616,10 +618,17 @@ items and the messages it still owes a reply to. The **fixed layer** puts two mo
 
 - `PreCompact` (manual and auto) prints what the summary must keep — assignment, topic ids, agenda item ids, owed
   messages, PR links;
-- `SessionStart` with the matcher `compact` prints, once the compaction is done, what to read again:
-  `fy logs <session> --turn 1`, `fy topic ls`, `fy topic show <id>`, `fy topic agenda show <id>`, `fy agenda ls` and
+- `SessionStart` with the matcher `compact` prints, once the compaction is done, what to read again (and a second group, matcher `clear`, below):
+  the file `<session folder>/turns/turn-001.md` (the first turn; `fy logs --turn` does not find it), `fy topic ls`, `fy topic show <id>`, `fy topic agenda show <id>`, `fy agenda ls` and
   `fy agenda show <id>`, `fy transcript <session> --tail` and `fy reply <id> <text>`. The only value it reads is
   `FY_SESSION_ID`; it prints no credential and always exits 0. Core's own words name no Board verb: the work switch (`work:` in `config/plugins.yaml`) can turn Board off. While Board is on it hands every launch (a lead's and a sub-ferret's) a `compaction` launch part in its own words (`plugins/board/daemon/lib/compaction.ts`), and the payloads then carry the task lines too: the task id and status to keep, the re-read step (`fy task show <task id>`, the editable form, `fy board status`) numbered after the assignment, and the word "task" in the re-read sentence. With Board on the payload is word for word the one before the switch; with Board off it is core's alone. The task is also in Board's own instruction (`board.md`, and `board-helper.md` for a sub-ferret) in the system prompt.
+
+- `SessionStart` with the matcher `clear` prints the same page after a `/clear` (which keeps nothing, not even a summary), opening
+  with "Your context was cleared…" instead of "You were just compacted…". It is a second group beside the `compact` one and nothing
+  else changed: there is **no** group for `resume` or `startup` (a resumed conversation comes back whole, the earlier page included;
+  a first start has its assignment as its first turn), so each of the four sources prints the page once or not at all. A Codex ferret
+  gets nothing after a `/clear`: its four hooks only report and none prints, so it is a declared gap
+  ([session-compaction.md](session-compaction.md)).
 
 Both are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**. A Codex ferret
 gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with Board's lines added the same way) through Codex's own

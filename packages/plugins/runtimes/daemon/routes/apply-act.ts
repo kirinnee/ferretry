@@ -13,7 +13,7 @@
  *    A single change opens an act of its own for the two things the config judge would otherwise hold: a login edit that
  *    adds a secret reference, and a write or removal of an instructions file (a held set is not written at all, so
  *    without the question the page could never save one from a paired device), and a set that takes a runtime off its login
- *    (moved to another login or removed, alone or with the login: `takesRuntimeOffItsLogin`, the same rule the config layer judges the
+ *    (moved to another login, removed, renamed, or a new one under the name of another login's own runtime, alone or with the login: `takesRuntimeOffItsLogin`, the same rule the config layer judges the
  *    runtime files by): the file cannot see a budget, so it holds every such set, and the page asks once, before the write.
  * 2. **The act ends with the request.** It closes when the apply settles AND when the request ends (its signal): a
  *    request that ended while it waited its turn consumes nothing and writes nothing, and one that ends mid-way ends
@@ -47,8 +47,9 @@ const ACT_WORDS: Readonly<Record<string, string>> = {
   'clone.import': 'copy this setup',
   'component.put': 'save these instructions',
   'component.remove': 'delete these instructions',
-  'credential.remove': 'remove this login and move its runtimes',
+  'credential.remove': 'remove this login',
   'runtime.put': 'change this runtime',
+  'runtime.rename': 'rename this runtime',
   'runtime.remove': 'remove this runtime',
 };
 

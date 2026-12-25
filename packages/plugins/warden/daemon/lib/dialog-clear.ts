@@ -134,9 +134,11 @@ export interface DialogClearPorts {
    * presses ONLY if `stillOn` accepts that frame, so the screen a rule was planned for is the one the key lands on.
    */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
-  /** Types a message to the ferret as its next turn. Never awaited, never fails the clear: it may wait for the pane. */
-  nudge(sessionId: string, text: string): void;
+  /** Says a message to the ferret as its next turn, through the verified send. Never awaited, never fails the clear. `key` names ONE hint: the same key is never said twice. */
+  nudge(sessionId: string, text: string, key?: string): void;
   sleep(ms: number): Promise<void>;
+  /** The clock: a rule's hint is keyed by the moment of its press, so the same screen later is a new hint (absent: a hint of its own id each time). */
+  nowMs?(): number;
   /**
    * Whether the owner of this clearer is still armed: asked right before EVERY key (as the guarded key's synchronous last look, after
    * every read the runner makes), so a clear already under way presses nothing once disarming starts. Absent: always armed.
@@ -235,8 +237,15 @@ export class WardenDialogClear {
         const read = asked;
         const dialog =
           registered !== undefined && read?.id === watched.dialog.id && read.harness === registered ? read : undefined;
-        const rule = dialog === undefined ? undefined : ruleFor(dialog, rules);
-        if (dialog === undefined || rule === undefined) {
+        // The live frame says which rule is ABOUT this screen: a rule whose own phrase the frame does not show is no match, and the
+        // next one is tried. A screen no rule is about is the command step's or the notice's, never dropped. A frame that cannot be
+        // read is handed on, as for unreadable words.
+        const live = dialog === undefined ? undefined : await this.ports.frame(sessionId);
+        const rule =
+          dialog === undefined || live === undefined
+            ? undefined
+            : ruleFor(dialog, rules, each => !(blocksAs(each, dialog, live) && !frameShows(each, dialog, live)));
+        if (dialog === undefined || live === undefined || rule === undefined) {
           toTell.push(watched);
           continue;
         }
@@ -255,7 +264,7 @@ export class WardenDialogClear {
         const older = earlier?.[sessionId]?.[0];
         if ((receipt === episode && !toldBefore) || receipt === dialog.id || older === episode || older === dialog.id) {
           // Keyed already. Still on screen: the keys failed, and the owner is told once. Gone from it: they worked.
-          const frame = await this.ports.frame(sessionId);
+          const frame = live;
           const reported = memory[sessionId]?.[1] === FAILED;
           next[sessionId] = reported ? [episode, FAILED] : [episode];
           if (frame !== undefined && blocksAs(rule, dialog, frame) && frameShows(rule, dialog, frame)) {
@@ -301,7 +310,7 @@ export class WardenDialogClear {
             return false;
           }
         };
-        const pressed = await this.press(sessionId, dialog, rule, driven, commit);
+        const pressed = await this.press(sessionId, dialog, rule, driven, commit, live);
         if (pressed === 'stale') {
           // A person took the screen between the look and the key: the told stays told.
           if (toldBefore) {
@@ -352,6 +361,7 @@ export class WardenDialogClear {
     rule: DialogRule,
     driven: boolean,
     commit: () => Promise<boolean>,
+    seen: ClearFrame,
   ): Promise<'sent' | 'failed' | 'stale'> {
     // The gate is asked again immediately before EVERY key of a ferret the owner drives, not once per press.
     let handedOver = false;
@@ -405,8 +415,9 @@ export class WardenDialogClear {
     };
     // A refusal because the owner of this clearer disarmed is no failed attempt: nothing is remembered and nobody is told.
     const failed = (): 'failed' | 'stale' => (handedOver || disarmed ? 'stale' : 'failed');
-    const frame = await this.ports.frame(sessionId);
-    if (frame === undefined || !blocksAs(rule, dialog, frame) || !frameShows(rule, dialog, frame)) return 'stale';
+    // The frame the look read to choose the rule is the one the press starts from: no second read.
+    const frame = seen;
+    if (!blocksAs(rule, dialog, frame) || !frameShows(rule, dialog, frame)) return 'stale';
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'stale';
     const launch = frame.launch;
     const stillOn = (live: ClearFrame): boolean => blocksAs(rule, dialog, live) && frameShows(rule, dialog, live);
@@ -435,7 +446,11 @@ export class WardenDialogClear {
     if (!(await send(plan.confirm, onRow))) return failed();
     const nudge = this.ports.nudgeOf?.(rule.id);
     if (nudge !== undefined && !((await this.ports.offlineNow?.().catch(() => false)) === true))
-      this.ports.nudge(sessionId, nudge);
+      this.ports.nudge(
+        sessionId,
+        nudge,
+        this.ports.nowMs === undefined ? undefined : `rule-${rule.id}-${dialog.id}-${this.ports.nowMs()}`,
+      );
     // Esc on a permission prompt declines a command: it reads as such in Activity, not as a dismissed screen.
     if (dialog.kind === 'permission')
       this.ports.acted(sessionId, 'refuse_command', 'done', `Declined a command prompt (rule ${rule.id}).`);

@@ -6,7 +6,7 @@ import {
   type CredentialEntry,
   FleetCredentialCatalog,
   type FleetCredentialCatalogDeps,
-  FleetCredentialRefusal,
+  type FleetCredentialRefusal,
   FleetCredentialsService,
   type FleetCredentialsServiceDeps,
 } from '../../../daemon/lib/credentials/credentials-service.ts';
@@ -318,6 +318,10 @@ function serviceOf(
         seen.push(`check ${subject.id}`);
         return statusOf(subject.id);
       },
+      readHostUsage: async (subject, by) => {
+        seen.push(`host usage ${subject.id} ${by}`);
+        return statusOf(subject.id);
+      },
       renewCodex: async subject => {
         seen.push(`renew ${subject.id}`);
         return 'advanced';
@@ -381,6 +385,7 @@ describe('FleetCredentialsService — listing', () => {
         view: async subject => statusOf(subject.id, subject.id === 'codex-team' ? 'ready' : 'needs_sign_in'),
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        readHostUsage: async subject => statusOf(subject.id),
         renewCodex: async () => 'unchanged',
       },
     });
@@ -453,6 +458,7 @@ describe('FleetCredentialsService — listing', () => {
         },
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        readHostUsage: async subject => statusOf(subject.id),
         renewCodex: async () => 'unchanged',
       },
     });
@@ -593,15 +599,48 @@ describe('FleetCredentialsService — the usage pass and Check now', () => {
   });
 
   it('should refuse a Check now from a caller nobody can vouch for', async () => {
-    const refusal = await rejection(serviceOf().service.check('claude-work', undefined));
+    const refusal = await rejection(serviceOf().service.check('claude-work', undefined, true));
     should(refusal.code).equal('fleet_credential_unauthorized');
   });
 
   it('should check a login now and answer its row', async () => {
     const { service, seen } = serviceOf();
-    const row = await service.check('claude-work', GOVERNANCE);
+    const row = await service.check('claude-work', GOVERNANCE, true);
     should(row.id).equal('claude-work');
     should(seen).eql(['check claude-work']);
+  });
+
+  it('should read what is left on the terminal’s own sign-in for a person’s Check now, never for a ferret or a start', async () => {
+    const host = {
+      resolveStore: (_id: string, credential: { readonly harness: 'claude' | 'codex' }) => ({
+        harness: credential.harness,
+        store: 'host' as const,
+        unavailable: 'signed in in the terminal',
+      }),
+    } as unknown as Partial<FleetCredentialCatalogDeps>;
+    const person = serviceOf({}, host);
+    should((await person.service.list()).logins.find(login => login.id === 'claude-you')?.checkNow.available).be.true();
+    await person.service.check('claude-you', GOVERNANCE, true);
+    should(person.seen.filter(entry => !entry.startsWith('view'))).eql(['host usage claude-you person']);
+
+    const ferret = serviceOf({}, host);
+    should((await rejection(ferret.service.check('claude-you', GOVERNANCE, false))).code).equal(
+      'fleet_credential_unavailable',
+    );
+    should(ferret.seen).eql([]);
+
+    const start = serviceOf({}, host);
+    should((await rejection(start.service.checkForLaunch('claude-you'))).code).equal('fleet_credential_unavailable');
+    should(start.seen).eql([]);
+  });
+
+  it('should read a login that was just added once: the terminal’s own by its own door, any other as the usage pass does', async () => {
+    const { service, seen } = serviceOf();
+    await service.readNewUsage('claude-you', 'file');
+    await service.readNewUsage('claude-you', 'person');
+    await service.readNewUsage('claude-work', 'file');
+    await service.readNewUsage('nobody', 'file');
+    should(seen).eql(['host usage claude-you file', 'host usage claude-you person', 'observe claude-work']);
   });
 
   it('should refuse a Check now for a login that does not exist, or one that has nothing to check', async () => {
@@ -644,6 +683,7 @@ describe('FleetCredentialsService — signing out', () => {
         view: async subject => statusOf(subject.id, signedOut ? word : 'ready'),
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        readHostUsage: async subject => statusOf(subject.id),
         renewCodex: async () => 'unchanged',
       },
       run: async spec => {

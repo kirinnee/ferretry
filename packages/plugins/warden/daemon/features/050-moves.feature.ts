@@ -41,7 +41,7 @@ function register({
   | 'configStore'
   | 'remedies'
   | 'ladderHeld'
-> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage'> }) {
+> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage' | 'stopLadder'> }) {
   // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
   // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
   // Ferrets' own move (same session, same conversation), under its own safety check and NEVER forced; the Warden only
@@ -58,6 +58,10 @@ function register({
       (await ferrets.list({ live: true }))
         .filter(ferret => ferret.state === 'working')
         .map(ferret => ferret.runtime ?? ferret.harness),
+    // When each live ferret's state last changed: the instant a limited ferret's turn ended on its limit (the Ferrets list,
+    // the same source Packs reads). A limited ferret the list does not name has no known start, so its limit holds.
+    async () =>
+      new Map((await ferrets.list({ live: true })).map(ferret => [ferret.id as string, ferret.stateAt] as const)),
   );
   const moveLedger = new StateAutoMoveLedger(kernel.state, late.leadMemory);
   /** The ferrets the mover remembers waiting for a limit to reset: read again once Ferrets stops showing the limit. */
@@ -134,6 +138,17 @@ function register({
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
     lead: async request => await late.leadTeller.tell(request),
+    // A ferret CUT at its limit that no login can take is one open stop of the ladder (056-stops registers after this one, so the
+    // ladder is read at CALL time; absent or off it throws, and the old lead telling stands).
+    stops: {
+      report: async stop => {
+        const ladder = late.stopLadder;
+        if (ladder === undefined) throw new Error('the stops ladder is not there');
+        return await ladder.report(stop);
+      },
+      // Without a ladder there is nothing to settle (a throwing settle would put the ferret's old episode back at every sweep).
+      settle: async (key, why) => await late.stopLadder?.settle(key, why),
+    },
     approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
     facts: async () => await facts.facts(),
     // The full ladderHeld, failing closed. A Browsers port that is undefined means the plugin is off (no page to hold); a read that fails is held.

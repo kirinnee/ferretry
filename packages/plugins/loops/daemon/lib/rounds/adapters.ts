@@ -9,6 +9,7 @@ import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import type { RuntimeHere } from './round-roles-source.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { createHash } from 'node:crypto';
@@ -21,6 +22,8 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
+import { standingAfterRestart } from './restart-wait.ts';
+import { ownerWordsOf } from './owner-words.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -100,6 +103,13 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
+    loopOf: async task => await board()?.work?.loopOf(task as never),
+    words: async task => {
+      const api = present('the Board', board());
+      const view = await api.card(task as never);
+      if (view === undefined) throw new Error(`${task} is gone from the board`);
+      return await ownerWordsOf(view, async id => await api.card(id));
+    },
     // The outcome is the BOARD's to apply, through its own stage rules (waits, deadline, spec version). A Board that is off, or one
     // without the round operations, THROWS: the outbox row stays owed and is tried again, never read as "refused".
     built: async (task, sha, spec) => {
@@ -133,7 +143,26 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
+/** Ferrets' own codes of a refusal that waiting never clears. Any other code (and a code this build does not know) is NOT certain. */
+const CERTAIN_REFUSALS: ReadonlySet<string> = new Set([
+  'harness_not_installed',
+  'harness_no_member',
+  'unservable_model',
+  'folder',
+  'state_home',
+  'state_home_unresolved',
+]);
+
+/** What the look needs to know to wait for a restart's member: the clock, and whether a run names the ferret as one of its roles. */
+export interface RestartWatch {
+  readonly nowMs: () => number;
+  readonly isMember: (ferret: string) => Promise<boolean>;
+}
+
+export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): RoundFerrets {
+  // When this daemon came up: only a restart's own settle (at or after this) can be waited for, never one terminal that died on a
+  // running machine (nothing of ours brings that one back). Without a `restart` there is no waiting at all: today's behaviour.
+  const bootedAtMs = restart?.nowMs();
   return {
     start: async request => {
       const started = await ferrets.start(
@@ -149,12 +178,44 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
         { kind: 'agent', ferret: request.lead as FerretId },
         { requestId: request.requestId },
       );
-      return started.ok ? ok({ ferret: started.value }) : err(started.error.reason);
+      if (started.ok) return ok({ ferret: started.value });
+      const sentence = started.error.reason;
+      return err(
+        'over' in started.error && started.error.over === true
+          ? { over: true as const, sentence }
+          : CERTAIN_REFUSALS.has(started.error.code)
+            ? { certain: true as const, sentence }
+            : sentence,
+      );
     },
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
       if (summary === undefined) return 'gone';
-      return summary.state === 'stopped' ? 'ended' : 'live';
+      if (summary.state !== 'stopped') return 'live';
+      // Only a member whose terminal vanished can still be on its way back. A person's stop, a limit, a crash or a clean end is final.
+      // standing() is also asked about ferrets that are no role of any run (a lead's own helper): those are left exactly as they are.
+      if (restart === undefined || bootedAtMs === undefined || summary.cause?.kind !== 'terminal_gone') return 'ended';
+      if (!(await restart.isMember(ferret))) return 'ended';
+      const endedAtMs = Date.parse(summary.stateAt);
+      return await standingAfterRestart({
+        cause: summary.cause.kind,
+        endedAtMs,
+        nowMs: restart.nowMs(),
+        bootedAtMs,
+        // Ferretry's resume writes its report at its END, so a final no for this ferret counts only then, and only a report made after
+        // this ferret's end (never an older pass's).
+        resumeSaidNo: async () => {
+          const report = await ferrets.lastAutoResume?.().catch(() => undefined);
+          return (
+            report !== undefined &&
+            report !== null &&
+            Date.parse(report.at) >= endedAtMs &&
+            report.skipped.some(each => each.sessionId === ferret)
+          );
+        },
+        stop: async () =>
+          await ferrets.stop(ferret as FerretId, 'polite', 'it did not come back after its terminal ended'),
+      });
     },
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
@@ -179,6 +240,10 @@ export const makersAdapter = (runtimes: () => RuntimesApi | undefined): RoundMak
     return view === undefined ? undefined : (view.models?.catalog.id ?? view.harness);
   },
 });
+
+/** Every runtime on this machine and whether it can launch now; it throws while Runtimes is off or cannot say. */
+export const runtimesHere = async (runtimes: () => RuntimesApi | undefined): Promise<readonly RuntimeHere[]> =>
+  (await present('Runtimes', runtimes()).list()).map(each => ({ name: each.id, usable: each.launch.available }));
 
 // ── waking a ferret ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -212,7 +277,11 @@ export const limitsAdapter = (sources: LimitSources): RoundLimits => ({
     machine: (sources.machine() ?? DEFAULT_MACHINE_LOOP_CEILING).concurrentRuns,
     project: (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).concurrentRuns,
   }),
-  roleMs: project => (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).run.minutes * 60_000,
+  // A project file that does not NAME `run.minutes` bounds no role (its own clock, 90 or 45 minutes, is the only one).
+  roleMs: project => {
+    const named = sources.project(project)?.run.minutes;
+    return named === undefined ? Number.POSITIVE_INFINITY : named * 60_000;
+  },
 });
 
 // ── git head and commands ───────────────────────────────────────────────────────────────────────────────────────────────

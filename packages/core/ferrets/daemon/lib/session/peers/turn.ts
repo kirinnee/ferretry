@@ -243,6 +243,8 @@ export interface UsageLimit {
   readonly spend: boolean;
   /** When the harness says it continues by itself, epoch milliseconds in the host's local time. */
   readonly retryAt?: number;
+  /** `model`: the limit of ONE model; the login still works with another, so only the ferret is limited, never the login. */
+  readonly scope?: 'model';
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] as const;
@@ -299,7 +301,10 @@ type Quota = NonNullable<SessionState['quota']>;
  * The error codes a harness writes on a turn its provider refused for quota. Codex's
  * `codex_error_info`; anything else — a stream error, a refusal, a crash — is not a quota fact.
  */
-const USAGE_LIMIT_CODES: ReadonlySet<string> = new Set(['usage_limit_exceeded']);
+const USAGE_LIMIT_CODES: ReadonlySet<string> = new Set(['usage_limit_exceeded', 'usage_limit_reached']);
+
+/** The code Claude Code's tail gives a limit of ONE model (claude-code `loginLimitOf`): the ferret is limited, the login is not. */
+const MODEL_LIMIT_CODE = 'usage_limit_model';
 
 /**
  * The limit the transcript's NEWEST turn ended on, or `undefined` when that turn ended any other way,
@@ -318,6 +323,9 @@ export function transcriptUsageLimit(events: readonly TranscriptEvent[]): UsageL
       if (limit === undefined && event.error.code !== undefined && USAGE_LIMIT_CODES.has(event.error.code)) {
         const notice = event.error.message.split('\n')[0]?.trim() || 'The login hit its usage limit';
         limit = { notice, spend: /\bspend\b/iu.test(notice) };
+      } else if (limit === undefined && event.error.code === MODEL_LIMIT_CODE) {
+        const notice = event.error.message.split('\n')[0]?.trim() || 'The model hit its usage limit';
+        limit = { notice, spend: false, scope: 'model' };
       }
       continue;
     }
@@ -349,8 +357,15 @@ export function transcriptLoginEnded(events: readonly TranscriptEvent[]): boolea
 /** The quota fields this module owns: the ones it sets and the ones it removes again. */
 const OWNED = ['atLimit', 'unavailable', 'unavailableReason', 'retryAt', 'resetAt', 'limitNotice'] as const;
 
+/** A limit of ONE model is written as `atLimit` alone: no notice and no time (a limit with a time is another reader's, left as it was). */
+const oneModelLimited = (quota: Quota | undefined): boolean =>
+  quota?.atLimit === true && quota.limitNotice === undefined && quota.retryAt === undefined;
+
 /** The quota a limited session records: the login is at its limit, and until when when that is known. */
 export function limitedQuota(current: Quota | undefined, limit: UsageLimit): Quota {
+  // A limit of ONE model carries no notice: every reader of the login's limit starts from the notice, so none of them marks
+  // the login spent. `atLimit` alone is its signature here (the release below reads it).
+  if (limit.scope === 'model') return { ...clearedQuota(current), atLimit: true };
   return {
     ...clearedQuota(current),
     atLimit: true,
@@ -388,13 +403,19 @@ export function limitPatch(
   // `login_ended` outranks a limit: a session whose login ended is never rewritten to `rate_limited` or `running` here.
   // Logins' restore (`markLoginRestored`) is the only thing that takes the status off.
   if (current.status === 'login_ended') return undefined;
-  const limit = usageLimitOf(dialog, nowMs) ?? (proved?.to === 'working' ? undefined : proved?.limit);
+  // The transcript knows WHICH window: Claude draws its dialog for the Opus window too, and that dialog alone would read as
+  // the whole login's limit, so a limit of one model the transcript names wins over it.
+  const written = proved?.to === 'working' ? undefined : proved?.limit;
+  const limit = written?.scope === 'model' ? written : (usageLimitOf(dialog, nowMs) ?? written);
   if (limit !== undefined) return { status: 'rate_limited', quota: limitedQuota(current.quota, limit) };
-  const ours = current.harnessDialog?.kind === 'usage-limit' || current.quota?.limitNotice !== undefined;
+  const ours =
+    current.harnessDialog?.kind === 'usage-limit' ||
+    current.quota?.limitNotice !== undefined ||
+    oneModelLimited(current.quota);
   if (current.status === 'rate_limited' && ours) return { status: 'running', quota: clearedQuota(current.quota) };
   // A send moves a limited session to `running` without touching its quota; its next turn that proves no
   // limit takes the stale notice away, so no reader counts a login spent on a session that is working.
-  if (current.status === 'running' && current.quota?.limitNotice !== undefined)
+  if (current.status === 'running' && (current.quota?.limitNotice !== undefined || oneModelLimited(current.quota)))
     return { status: 'running', quota: clearedQuota(current.quota) };
   return undefined;
 }

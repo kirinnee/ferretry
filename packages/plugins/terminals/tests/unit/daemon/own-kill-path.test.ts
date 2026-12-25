@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { TmuxJobRuntime } from '../../../daemon/adapters/jobs/tmux-job-runtime.ts';
 import { TmuxTerminalRuntime } from '../../../daemon/adapters/terminal/tmux-terminal-runtime.ts';
+import { ownKillFunctionVariables } from '@ferretry/core-ferrets/contract';
 import { composePath, ownKillPath } from '../../../daemon/lib/terminal/own-kill-path.ts';
 import { ScriptedTmux } from '../../support/daemon/half.ts';
 
@@ -15,6 +16,8 @@ const entries = (argv: readonly string[]): string[] =>
 const lastOpen = (tmux: ScriptedTmux): string[] =>
   entries(tmux.calls.findLast(call => call[0] === 'new-session') ?? []);
 const shell = { shell: async () => '/bin/sh' };
+const FUNCTIONS = Object.entries(ownKillFunctionVariables(FOLDER)).map(([name, value]) => `${name}=${value}`);
+const argvOf = (tmux: ScriptedTmux): readonly string[] => tmux.calls.findLast(call => call[0] === 'new-session') ?? [];
 const create = {
   ownerId: 'session-a',
   id: '0123456789ab',
@@ -53,7 +56,9 @@ describe('the PATH of what an agent opens', () => {
   it('puts our folder first, then the daemon’s PATH, or terminals.yaml’s when it sets one', () => {
     expect(composePath(FOLDER, {}, '/usr/bin:/bin')).toBe(`${FOLDER}:/usr/bin:/bin`);
     expect(composePath(FOLDER, { PATH: '/opt/x:/bin' }, '/usr/bin')).toBe(`${FOLDER}:/opt/x:/bin`);
-    expect(composePath(FOLDER, {}, undefined)).toBe(`${FOLDER}:/usr/local/bin:/usr/bin:/bin`);
+    expect(composePath(FOLDER, {}, undefined)).toBeUndefined();
+    expect(composePath(FOLDER, { PATH: '' }, '  ')).toBeUndefined();
+    expect(composePath(FOLDER, { PATH: ' ' }, '/usr/bin')).toBe(`${FOLDER}:/usr/bin`);
     expect(composePath(FOLDER, { PATH: `${FOLDER}:/bin` }, undefined)).toBe(`${FOLDER}:/bin`);
   });
 
@@ -62,7 +67,7 @@ describe('the PATH of what an agent opens', () => {
     const { own } = ownKill(async () => FOLDER);
     const runtime = terminal(tmux, own, { OWNER: '1' });
     await runtime.create({ ...create, openedBy: { by: 'agent', sessionId: 'session-a' } });
-    expect(lastOpen(tmux)).toEqual(['OWNER=1', `PATH=${FOLDER}:/usr/bin:/bin`]);
+    expect(lastOpen(tmux)).toEqual(['OWNER=1', `PATH=${FOLDER}:/usr/bin:/bin`, ...FUNCTIONS]);
     await runtime.create({ ...create, openedBy: { by: 'local' } });
     expect(lastOpen(tmux)).toEqual(['OWNER=1']);
     await runtime.create({ ...create });
@@ -74,9 +79,13 @@ describe('the PATH of what an agent opens', () => {
     const { own } = ownKill(async () => FOLDER);
     const runtime = jobs(tmux, own);
     await runtime.start({ ...job, limited: true });
+    // The two functions are NOT in the pane's environment: the wrapper's /bin/sh (dash) would drop them; they are words of its argv.
     expect(lastOpen(tmux)).toEqual([`PATH=${FOLDER}:/usr/bin:/bin`]);
+    const at = argvOf(tmux).indexOf('fy-job');
+    expect(argvOf(tmux).slice(at + 6, at + 8)).toEqual(FUNCTIONS);
     await runtime.start({ ...job, limited: false });
     expect(lastOpen(tmux)).toEqual([]);
+    expect(argvOf(tmux).join('\n')).not.toContain('BASH_FUNC');
   });
 
   it('no folder, or a port that throws, opens the terminal and the job as before, with one log line each', async () => {
@@ -90,6 +99,42 @@ describe('the PATH of what an agent opens', () => {
     expect(lastOpen(tmux)).toEqual([]);
     expect(broken.warnings).toHaveLength(1);
     expect(broken.warnings[0]).not.toContain('disk full');
+  });
+
+  it('with no PATH from the open or the daemon, leaves PATH as it is, says so once, and still opens with the two functions', async () => {
+    for (const daemon of [undefined, '', '   ']) {
+      const tmux = new ScriptedTmux();
+      const warnings: string[] = [];
+      const own = ownKillPath(
+        async () => FOLDER,
+        () => daemon,
+        message => warnings.push(message),
+      );
+      await terminal(tmux, own, { OWNER: '1' }).create({
+        ...create,
+        openedBy: { by: 'agent', sessionId: 'session-a' },
+      });
+      expect(lastOpen(tmux)).toEqual(['OWNER=1', ...FUNCTIONS]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("the daemon's own PATH cannot be read");
+    }
+  });
+
+  it('a daemon that cannot say its PATH never fails an open: terminal and job open with PATH as it was', async () => {
+    const tmux = new ScriptedTmux();
+    const warnings: string[] = [];
+    const own = ownKillPath(
+      async () => FOLDER,
+      () => {
+        throw new Error('no host facts');
+      },
+      message => warnings.push(message),
+    );
+    await terminal(tmux, own).create({ ...create, openedBy: { by: 'agent', sessionId: 'session-a' } });
+    expect(lastOpen(tmux)).toEqual(FUNCTIONS);
+    await jobs(tmux, own).start({ ...job, limited: true });
+    expect(lastOpen(tmux)).toEqual([]);
+    expect(warnings).toHaveLength(2);
   });
 
   it('is asked before the environment (the marked secrets stay the last thing waited on) and only for what an agent opens', async () => {

@@ -7,7 +7,7 @@
  * one request several ways.
  */
 
-import { commandNotWhole } from '@ferretry/core-ferrets/contract';
+import { SEVERAL_LINES, commandNotWhole } from '@ferretry/core-ferrets/contract';
 import {
   type PermissionAnswerRequest,
   PermissionAnswerRequestSchema,
@@ -101,6 +101,13 @@ export const DENY_ONLY_SENTENCE =
 export const DENY_ONLY_QUESTION =
   'This question could not be read whole, so it can only be denied here. To allow it, look at the terminal.';
 
+/**
+ * Whether the request has no row that allows anything. A request the RUNNER could not show whole is made so (an ACP ferret has no
+ * terminal): its `question` is then the runner's own sentence saying why, and the card sends nobody to a terminal.
+ */
+export const hasNoAllowRow = (request: PermissionRequest): boolean =>
+  request.options.every(option => option.kind === 'deny');
+
 /** Whether what the prompt asks is not known WHOLE: the daemon's one test, shared with the answer path. */
 export const commandUnreadable = (request: PermissionRequest): boolean => commandNotWhole(request);
 
@@ -146,9 +153,40 @@ export interface PermissionWords {
   readonly raw?: string;
   /** What the AGENT wrote about the command: shown apart and named, after the command, never as the command. */
   readonly says?: string;
+  /** What a path request carries besides its path, shown apart: the short fields of an edit, and the length of the text that is not shown. */
+  readonly note?: string;
   /** What the harness itself says about the question (a rule that overrides auto mode): shown apart, never as the command. */
   readonly reason?: string;
 }
+
+/** One part of a tool call's note, as the card draws it. */
+export type NoteBlock =
+  | { readonly kind: 'server'; readonly rows: string }
+  | { readonly kind: 'claude'; readonly text: string }
+  | { readonly kind: 'plain'; readonly text: string };
+
+const SERVER_LEAD = 'The server says:\n';
+const CLAUDE_LEAD = 'Claude Code says: ';
+
+/**
+ * A tool call's note in the parts the pane reader wrote it in: the server's own words (every row behind a mark, the label on its
+ * own line), then Claude's own lines. The card draws the server's words in a block of their own and Claude's lines OUTSIDE it, so
+ * a row a server wrote to look like Claude's can never stand where Claude's own line does. A note with neither lead is ONE plain
+ * part, whole.
+ */
+export const noteBlocks = (note: string): readonly NoteBlock[] => {
+  const parts = note.split('\n\n');
+  if (!parts.some(part => part.startsWith(SERVER_LEAD) || part.startsWith(CLAUDE_LEAD)))
+    return [{ kind: 'plain', text: note }];
+  return parts.map(
+    (part): NoteBlock =>
+      part.startsWith(SERVER_LEAD)
+        ? { kind: 'server', rows: part.slice(SERVER_LEAD.length) }
+        : part.startsWith(CLAUDE_LEAD)
+          ? { kind: 'claude', text: part.slice(CLAUDE_LEAD.length) }
+          : { kind: 'plain', text: part },
+  );
+};
 
 /**
  * What a run's `detail` holds besides its command: what the agent wrote, then an empty line, then what the harness says
@@ -161,25 +199,56 @@ const notesOf = (request: PermissionRequest): { readonly says?: string; readonly
   return { ...(says === '' ? {} : { says }), ...(reason === '' ? {} : { reason }) };
 };
 
+/**
+ * A value of several rows: the pane reader says the true reason as the first row of the detail, and the rows of the call after it.
+ * The card draws that sentence as its own paragraph, OUTSIDE the box of rows (it is not a part of the request), and then needs no
+ * second reason beside it.
+ */
+export const severalLinesReason = (request: PermissionRequest): boolean =>
+  request.detail === SEVERAL_LINES || request.detail?.startsWith(`${SEVERAL_LINES}\n`) === true;
+
 /** The request as a sentence about `agent`, split where the command or path begins. */
 export const permissionWords = (agent: string, request: PermissionRequest): PermissionWords => {
   if (request.action === 'other') {
     const raw = [request.what, request.detail].filter(text => text !== undefined).join('\n');
     return { lead: `${agent} needs permission to use ${request.tool}`, ...(raw === '' ? {} : { raw }) };
   }
-  if (commandUnreadable(request))
+  // A program without a terminal (ACP, harness key `acp:…`) says its own reason on a question that asks nothing it can show: what it
+  // sent besides stays a note, as before. Claude's pane rows stand as they are, in a raw block.
+  if (commandUnreadable(request) && severalLinesReason(request)) {
+    const rows = (request.detail as string).slice(SEVERAL_LINES.length).replace(/^\n/u, '');
+    return {
+      lead: `${agent} wants to ${permissionPhrase(request)}`,
+      reason: SEVERAL_LINES,
+      ...(rows === '' ? {} : { raw: rows }),
+    };
+  }
+  if (commandUnreadable(request) && (request.action === 'run' || !request.harness.startsWith('acp:')))
     return {
       lead: `${agent} wants to ${permissionPhrase(request)}`,
       ...(request.detail === undefined ? {} : { raw: request.detail }),
     };
+  // What a request carries besides its input is drawn whether or not the input was found: a card never drops it.
+  // (A run's detail is the pane's: what the agent said, then what the harness said, apart from the command. Never read by its words.)
+  const note =
+    request.detail !== undefined && request.action !== 'exit-plan' && request.action !== 'run'
+      ? { note: request.detail }
+      : {};
   if (request.action === 'exit-plan' || request.what === undefined)
-    return { lead: `${agent} wants to ${permissionPhrase(request)}` };
-  return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request) };
+    return { lead: `${agent} wants to ${permissionPhrase(request)}`, ...note };
+  return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request), ...note };
 };
+
+/**
+ * What "don't ask again" means for a tool call: Claude remembers the TOOL, not the arguments it was shown, so every later call of it
+ * goes through with whatever it is given. The button says so (a card that shows the arguments of ONE call must not let a person
+ * think they are the ones allowed from now on).
+ */
+const ALWAYS_THIS_TOOL = 'Always allow this tool, whatever it is given';
 
 /** One answer button: what it does in the app's words, and what the harness said, which is never hidden. */
 export interface PermissionOptionWords {
-  readonly label: 'Allow once' | 'Always allow' | 'Allow and switch to auto mode' | 'Deny';
+  readonly label: 'Allow once' | 'Always allow' | typeof ALWAYS_THIS_TOOL | 'Allow and switch to auto mode' | 'Deny';
   /** The harness's own words for an always-allow, because they say WHAT will be allowed from now on. */
   readonly secondary?: string;
   /** The harness's exact label, for `title` and the accessible name. */
@@ -202,9 +271,22 @@ export const permissionOptionWords = (option: PermissionOption): PermissionOptio
   harness: option.label,
 });
 
+/** The words of one button of THIS request: for a tool call, "don't ask again" is said to cover the tool, whatever it is given. */
+export const requestOptionWords = (request: PermissionRequest, option: PermissionOption): PermissionOptionWords => {
+  const words = permissionOptionWords(option);
+  // Only Claude Code's own "don't ask again" remembers the tool: another program's row says its own words.
+  return request.harness === 'claude-code' && request.action === 'use' && words.label === 'Always allow'
+    ? { ...words, label: ALWAYS_THIS_TOOL }
+    : words;
+};
+
 /**
  * The rows a card offers. A command not known WHOLE can only be denied: no Allow once, no Always, no switch to auto mode (the
  * daemon refuses every one of them too, see the pane reader).
  */
-export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] =>
-  commandUnreadable(request) ? request.options.filter(option => option.kind === 'deny') : request.options;
+export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] => {
+  if (!commandUnreadable(request) && !hasNoAllowRow(request)) return request.options;
+  const refusals = request.options.filter(option => option.kind === 'deny');
+  // A request the runner made deny-only carries two refusals (the wire wants two rows: the agent's own reject and a cancel): one button says it.
+  return hasNoAllowRow(request) ? refusals.slice(0, 1) : refusals;
+};
