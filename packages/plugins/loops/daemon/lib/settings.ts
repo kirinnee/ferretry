@@ -8,7 +8,6 @@ import { ApiError, type ConfigPort } from '@ferretry/kernel/contract';
 import {
   DEFAULT_MACHINE_LOOP_CEILING,
   DEFAULT_PROJECT_LOOP_SETTINGS,
-  DEFAULT_RUN_MINUTES,
   LOOP_CEILING_CONFIG,
   LOOP_PROJECT_NAME_PATTERN,
   LOOP_PROJECTS_CONFIG,
@@ -38,31 +37,14 @@ const applyDotted = (
   return { ...current, [head]: { ...section, [rest[0] as string]: value } };
 };
 
-/** A project's settings with `run.minutes` filled in for display (the file may leave it out). */
-const shown = (settings: Record<string, unknown>): Record<string, unknown> => ({
-  ...settings,
-  run: {
-    ...(isRecord(settings.run) ? settings.run : {}),
-    minutes: (isRecord(settings.run) ? settings.run.minutes : undefined) ?? DEFAULT_RUN_MINUTES,
-  },
-});
-
 export class LoopSettings {
   constructor(
     private readonly config: Settings,
     private readonly authority: Authority,
   ) {}
 
-  /** What binds `scope` now, as the answer shows it: `run.minutes` reads 30 where the file does not name it (what a repeating loop uses). */
+  /** What binds `scope` now: its file in effect over the defaults. */
   read(scope: string): LoopSettingsAnswer {
-    const answer = this.raw(scope);
-    return scope === 'machine'
-      ? answer
-      : { ...answer, settings: shown(answer.settings), defaults: shown(answer.defaults) };
-  }
-
-  /** The same, with `run.minutes` ONLY where the file names it: a write is judged and diffed against this, so it never names a number nobody typed. */
-  private raw(scope: string): LoopSettingsAnswer {
     if (scope === 'machine') {
       return {
         scope,
@@ -86,7 +68,7 @@ export class LoopSettings {
   async write(caller: LoopCaller, scope: string, patch: LoopSettingsPatch): Promise<LoopSettingsAnswer> {
     const verdict = await this.authority.may(caller, 'settings');
     if (!verdict.allowed) throw new ApiError(403, verdict.reason, 'forbidden');
-    const before = this.raw(scope);
+    const before = this.read(scope);
     let next: Record<string, unknown> = { ...before.settings };
     for (const [key, value] of Object.entries(patch.set)) next = applyDotted(next, key, value);
     for (const key of patch.unset) next = applyDotted(next, key, undefined);
