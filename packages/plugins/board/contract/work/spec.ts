@@ -28,6 +28,20 @@ interface SectionDef {
   readonly conditional?: 'performance' | 'fits';
 }
 
+/**
+ * What the rounds read of a make spec (`round-spec.ts`): one goal per line with its id, one check per line naming the goals it proves.
+ * Shown in the template, so a writer sees the form the rounds need before the owner is asked for a yes to a plan they would refuse.
+ */
+const DONE_WHEN_HINT =
+  'Goals, one line each, every line starting with its id and nothing else in the section, like: - G1: what is true when it is done; - G2: what else is true';
+/** The one thing only the lead can know about a check before the owner says yes: the program cannot start a command or ask CI. */
+export const COMMAND_STARTS_LINE =
+  'Type each command once before you write it: it must start (red is fine). A check: name: copy it from a finished CI run.';
+
+const BUILT_CHECK_HINT =
+  'The checks, one line each: `- run: <command>` or `- check: <CI check name>`, ending (proves G1) with the goals it proves; every goal is proved by some check, like: - run: bun test packages/x (proves G1); - check: lint (proves G2). ' +
+  COMMAND_STARTS_LINE;
+
 const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
   'find-out': [
     { name: 'Question', from: 'minimal', hint: 'The one question this task answers, in a sentence.' },
@@ -48,7 +62,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
   ],
   make: [
     { name: 'Goal', from: 'minimal', hint: "The owner's own words." },
-    { name: 'Done when', from: 'minimal', hint: 'Goals G1, G2, ... each with a check that passes or fails.' },
+    { name: 'Done when', from: 'minimal', hint: DONE_WHEN_HINT },
     {
       name: FITS_SECTION,
       from: 'minimal',
@@ -74,7 +88,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
       from: 'full',
       hint: 'Every repository this touches, one per line: `<repo> into <branch>` when it merges into a branch other than the integration branch (a stacked task names the branch of the task below it), else just `<repo>`.',
     },
-    { name: 'Built check', from: 'standard', hint: 'The command or check that says it is built.' },
+    { name: 'Built check', from: 'standard', hint: BUILT_CHECK_HINT },
     {
       name: 'Proven check',
       from: 'full',
@@ -168,6 +182,8 @@ const CLOSING_HASHES = /[ \t]+#+$/;
  * The words and list readers skip delimiters; the source reader counts every line without interpreting its content.
  */
 export interface SpecLine {
+  /** The line's place in the document (0-based, over the split the scanner reads), so a writer can put a line back where it was. */
+  readonly index: number;
   readonly text: string;
   readonly source: string;
   readonly fenced: boolean;
@@ -224,10 +240,12 @@ const scanSections = (
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
+  let at = -1;
   const put = (source: string, text: string, fenced: boolean, delimiter: boolean): void => {
-    if (current !== null) sections.get(current)?.push({ source, text, fenced, delimiter });
+    if (current !== null) sections.get(current)?.push({ index: at, source, text, fenced, delimiter });
   };
   for (const raw of markdown.split(/\r?\n/)) {
+    at += 1;
     if (fence !== null) {
       const closes = closesFence(raw, fence);
       if (closes) fence = null;
@@ -411,4 +429,79 @@ export const specSectionGroups = (
 ): { readonly groups: readonly SpecListGroup[]; readonly prose: readonly string[] } | undefined => {
   const read = readList(markdown, name);
   return read === undefined ? undefined : { groups: read.groups.filter(group => group.top), prose: read.prose };
+};
+
+/** One line of a section's list as it stands in the document: where it is, what it leads with, and what it says. */
+export interface SpecLocatedLine {
+  /** The line's place in the document (see {@link SpecLine.index}). */
+  readonly index: number;
+  /** The line as written. */
+  readonly source: string;
+  /** An item of the section's top level, a deeper item or continuation (`detail`), or a line that is neither (`prose`). */
+  readonly kind: 'item' | 'detail' | 'prose';
+  /** For an item: whether it is at the top level (the smallest indent among the section's items). */
+  readonly top: boolean;
+  /** What the line leads with before its words: its indent and bullet or number, with the space after it (empty for prose). */
+  readonly lead: string;
+  /** Its words: an item's text after the bullet, a continuation or prose line trimmed. */
+  readonly body: string;
+  /** Whether the line holds a comment (its words are then not what is written, so a writer leaves it alone). */
+  readonly commented: boolean;
+}
+
+/**
+ * The lines of one section's list WITH their places in the document, classified exactly as {@link specSectionList} classifies them (the
+ * same top level, the same detail and prose rule; a code fence is never a line), so a writer that puts a line right edits the line the
+ * reader read. `undefined` when the heading is not there.
+ */
+export const specSectionLocated = (markdown: string, name: string): readonly SpecLocatedLine[] | undefined => {
+  const scanned = readSectionEntries(markdown).get(name.toLowerCase());
+  if (scanned === undefined) return undefined;
+  const words = scanned.filter(line => !line.fenced && line.text.trim() !== '');
+  const top = Math.min(...words.flatMap(line => (LIST_ITEM.test(line.text) ? [indentOf(line.text)] : [])));
+  const out: SpecLocatedLine[] = [];
+  let inItem = false;
+  for (const line of words) {
+    const item = LIST_ITEM.exec(line.text);
+    const commented = line.source !== line.text;
+    if (item !== null) {
+      inItem = true;
+      const body = item[3] ?? '';
+      const bodyAt =
+        body === ''
+          ? line.text.trimEnd().length
+          : line.text.indexOf(body, (item[1] ?? '').length + (item[2] ?? '').length);
+      out.push({
+        index: line.index,
+        source: line.source,
+        kind: 'item',
+        top: indentOf(line.text) === top,
+        lead: line.text.slice(0, bodyAt),
+        body,
+        commented,
+      });
+    } else if (inItem && indentOf(line.text) > top) {
+      out.push({
+        index: line.index,
+        source: line.source,
+        kind: 'detail',
+        top: false,
+        lead: '',
+        body: line.text.trim(),
+        commented,
+      });
+    } else {
+      inItem = false;
+      out.push({
+        index: line.index,
+        source: line.source,
+        kind: 'prose',
+        top: false,
+        lead: '',
+        body: line.text.trim(),
+        commented,
+      });
+    }
+  }
+  return out;
 };

@@ -57,16 +57,24 @@ const kindOf = (word: string): FitsKind => {
   return lower === 'joins' ? 'joins' : lower === 'replaces' ? 'replaces' : lower === 'waits for' ? 'waits' : 'nothing';
 };
 
-/** The lines to copy: the section as the Board accepts it, with the ferret's own words where the angle brackets are. */
-export const fitsCopyBlock = (nearest?: string): string =>
-  [
-    `## ${FITS_SECTION}`,
+/**
+ * The lines to copy: the section as the Board accepts it, with the ferret's own words where the angle brackets are. `nothing fits` comes
+ * FIRST (a weak model copies the first block it reads, and a wait it does not need makes work stand still); when a nearest task is known the
+ * second block is the other honest answer. They are two whole sections to choose between, never to copy together.
+ */
+export const fitsCopyBlock = (nearest?: string): string => {
+  const section = (line: string): string => [`## ${FITS_SECTION}`, '', line, ''].join('\n');
+  const alone = section('- nothing fits: <one sentence: why none of the listed tasks is alike>');
+  if (nearest === undefined) return alone;
+  return [
+    'If none of the listed tasks is alike, copy this:',
     '',
-    nearest === undefined
-      ? '- nothing fits: <one sentence: why none of the listed tasks is alike>'
-      : `- waits for &${nearest}: <one sentence: why this has to start after it>`,
+    alone,
+    `If &${nearest} has to be finished first, copy this instead:`,
     '',
+    section(`- waits for &${nearest}: <one sentence: why this has to start after it>`),
   ].join('\n');
+};
 
 /** Whether the spec has the section at all (a heading with nothing under it counts as there; `readFits` then says what is missing). */
 export const hasFitsSection = (markdown: string): boolean => specSection(markdown, FITS_SECTION) !== undefined;

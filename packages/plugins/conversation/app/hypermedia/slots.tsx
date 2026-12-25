@@ -1,11 +1,11 @@
 import {
   type CodeNode,
   decoratedCodeNodes,
-  highlightToHtml,
   REFERENCE_ARCHIVED_ATTRIBUTE,
   referenceIdentity,
   referenceTitle,
   revalidateReference,
+  useHighlight,
 } from '@ferretry/app';
 import { ExternalLink } from '@ferretry/app/ui';
 import type { CodeSlotProps, InlineCodeSlotProps, LinkSlotProps, Slots } from 'durian-hypermedia/react/strict';
@@ -191,7 +191,7 @@ function decorated(proof: ReferenceProof | null, code: string, html: string | nu
 export function HypermediaCode({ lang, text }: CodeSlotProps) {
   const proof = useReferenceProof();
   const language = lang.toLowerCase();
-  const html = highlightToHtml(text, language);
+  const html = useHighlight(language)(text, language);
   const nodes = decorated(proof, text, html) ?? (html === null ? null : nodesOfMarkup(html, text));
   return (
     <div className="code-block">

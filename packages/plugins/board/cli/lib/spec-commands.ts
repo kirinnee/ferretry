@@ -137,8 +137,12 @@ export class SpecController {
       return await this.deps.gateway.write(ref.id, { markdown });
     });
     if (flags.json === true) return this.deps.output.success(asJson(response));
+    // A plan the owner's own yes stands behind already, the moment it is written: which yes, and what to do now.
+    const { state, approver, reasons } = response.approval;
+    const his =
+      state === 'approved' && approver === 'owner' ? `: ${reasons.map(reason => reason.text).join('; ')}` : '';
     this.deps.output.success(
-      `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}`,
+      `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}${his}`,
     );
   }
 

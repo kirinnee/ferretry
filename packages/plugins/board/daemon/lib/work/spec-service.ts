@@ -44,6 +44,11 @@ import {
   specPhaseFacts,
   supersede as planSupersede,
   triageDepth,
+  ciChecksOf,
+  LONG_SPACE_RUN,
+  LONG_SPACE_RUN_SENTENCE,
+  readyForRounds,
+  shapeMakeSpec,
   validateSpec,
   whoApproves,
   workLaneOfTask,
@@ -61,7 +66,9 @@ import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.
 import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
 import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
 import { isBeingBuilt, isFinished } from './fits-judge.ts';
+import { type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
+import { asksMergedGreen } from './github-moves.ts';
 import {
   approvalAnswer,
   freeSpecDecision,
@@ -72,6 +79,7 @@ import {
 } from './spec-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
+import { isStandingTopic, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
 
 export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
@@ -114,7 +122,9 @@ export interface SpecAsks {
   approval(draft: SpecApprovalDraft): Promise<void>;
   autonomy(draft: AutonomyDraft): Promise<void>;
   /** Ends the ask of an entry: closes it while it is open, or, once the owner answered it, records how that answer came out. */
-  withdraw(entry: string, reason: SpecClose): Promise<void>;
+  withdraw(entry: string, reason: SpecClose, note?: string): Promise<void>;
+  /** Whether an entry's agenda was raised already, in ANY state (open, answered, closed without a pick, archived): one keyed look. */
+  raised(entry: string): Promise<boolean>;
   /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
   open(entry: string): Promise<string | undefined>;
 }
@@ -128,6 +138,23 @@ export interface SpecEffects {
    * when the lead could not be told FOR NOW: the answer is then not finished and its caller tries it again.
    */
   told?(event: SpecTold): Promise<void>;
+  /**
+   * What the rounds need to be asked at a write. Absent: no such check, as before.
+   */
+  rounds?: SpecRounds;
+  /**
+   * The owner's "Build it" that is the yes to this task's plan already (`his-press.ts`), if there is one. Absent, or a read that fails:
+   * he is asked, as ever.
+   */
+  hisPress?(task: Task, ferret: string): Promise<HisPress | undefined>;
+}
+
+/** The two things a write asks about the rounds: are they in use, and where could their CI checks run. */
+export interface SpecRounds {
+  /** Whether rounds are in use (Loops is on). Then a make spec the rounds cannot read is refused when it is written, before it is stored or shown to the owner. */
+  inUse(): boolean;
+  /** The GitHub repository (`owner/name`) the project's folder names, `null` when the project names none (or the task has no project). */
+  repositoryOf(project: BoardProjectId | undefined): Promise<string | null>;
 }
 
 /** What the owner decided about a plan, for the line the task's lead is told. */
@@ -199,8 +226,22 @@ const nodeOf = (root: Task, task: Task): TreeNode => ({
   running: task.assignee !== null && task.work?.stage === 'work',
 });
 
+/** The task's note when the Board put the plan in the form: what it did, so the lead knows what the owner is asked to approve. */
+const roundsNote = (changes: readonly string[], after = ''): string =>
+  [changes.length === 0 ? '' : `the board put the spec in the form the rounds read: ${changes.join('; ')}.`, after]
+    .filter(part => part !== '')
+    .join(' ');
+
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
+
+interface ShapedOrRefusal {
+  readonly markdown: string;
+  readonly changes: readonly string[];
+  readonly after: string;
+  /** The refusal of the form the rounds read, when the plan does not meet it. */
+  readonly refusal?: string;
+}
 
 export class SpecService {
   constructor(
@@ -218,6 +259,7 @@ export class SpecService {
     caller: BoardCaller,
     requestId?: string,
   ): Promise<WorkSpecResponse> {
+    const press = await this.hisPress(id, caller);
     const done = await this.act(id, caller, requestId, { spec: request }, async (held, context) => {
       const work = this.requireTriaged(held);
       if (work.stage !== 'spec')
@@ -226,8 +268,11 @@ export class SpecService {
           `${formatTaskRef(held)} is at ${work.stage}: a spec is written while a task stands at spec; after a yes, a change of mind is \`fy task supersede\``,
         );
       const fitted = await this.fitted(held, request.markdown);
-      this.requireComplete(work, request.markdown, fitted.faults);
-      const markdown = fitted.markdown;
+      // The plan is put in the form the rounds read BEFORE it is stored: the text the owner approves is the text the rounds read. A refusal
+      // of that form and every fault of the fit section come in ONE answer with what is missing.
+      const rounds = await this.shapedOrRefusal(held, work, fitted.markdown);
+      this.requireComplete(work, request.markdown, fitted.faults, rounds.refusal);
+      const markdown = rounds.markdown;
       const version = (work.spec?.version ?? 0) + 1;
       // A bound the discovery or an earlier rewrite crossed stays crossed until a yes settles it.
       const next: WorkBlock = {
@@ -238,11 +283,22 @@ export class SpecService {
       const waiting = this.withFitsWaits(held, fitted.lines, context);
       const decided = await this.decide({ ...waiting, work: next }, markdown);
       const free = decided.approver === 'none';
-      const written = withEvent(
+      const wrote = withEvent(
         { ...waiting, work: next },
         { type: 'spec-written', version, bytes: next.spec?.bytes ?? 0, approver: decided.approver },
         context,
       );
+      const written =
+        rounds.changes.length === 0 && rounds.after === ''
+          ? wrote
+          : withEvent(wrote, { type: 'note', text: roundsNote(rounds.changes, rounds.after).slice(0, 2000) }, context);
+      // A plan that joins or replaces another task is the owner's to say yes to ("Your yes also:"): his press on the item of this ferret
+      // is not that yes, so it is not taken here, and he is asked.
+      const touchesOthers = fitted.lines.some(line => line.kind === 'joins' || line.kind === 'replaces');
+      if (press !== undefined && !touchesOthers && takesHisPress(written, version, decided.reasons, press)) {
+        const said = withEvent(written, { type: 'note', text: pressNote(press) }, context);
+        return await this.approved(said, { ...decided, reasons: [pressReason(held, press)] }, 'owner', context);
+      }
       return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided, context);
     });
     // A newer version replaces the question about the older one: the owner is asked about the spec that stands.
@@ -267,6 +323,8 @@ export class SpecService {
     caller: BoardCaller,
     requestId?: string,
   ): Promise<WorkSpecResponse> {
+    // Whether the plan THIS yes is about needed the owner (a plan the lead could have approved is no plan "that needed a yes").
+    let neededOwner = false;
     const done = await this.act(id, caller, requestId, { approve: request }, async (held, context) => {
       const work = this.requireTriaged(held);
       const spec = work.spec;
@@ -282,6 +340,7 @@ export class SpecService {
         );
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
+      neededOwner = decided.approver === 'owner';
       // A part of a task that is being built waits for it from the instant of the yes, so it never starts beside the ferret that builds it.
       const joined = await this.withJoinWaits(held, spec.markdown ?? '', context);
       return await this.approved(joined, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
@@ -314,6 +373,9 @@ export class SpecService {
         ...(requestId === undefined ? {} : { requestId }),
       });
     }
+    // The topic's own word comes AFTER the owner's yes (and after the lead was told), as its own item, never before: only the owner's yes
+    // to a plan that needed him can be the second one.
+    if (caller.kind === 'owner' && neededOwner) await this.topicWord(done.task, caller);
     return done.response;
   }
 
@@ -391,8 +453,13 @@ export class SpecService {
       const plan = planned.value;
       // Words the caller writes now are asked for their fit; the old text a change of mind keeps was written before, and stays valid.
       const fitted = request.markdown === undefined ? undefined : await this.fitted(held, request.markdown);
-      this.requireComplete(work, request.markdown ?? old.markdown ?? '', fitted?.faults ?? []);
-      const text = fitted?.markdown ?? old.markdown ?? '';
+      // Only text written now is put in the form: a plan kept as it was (a change of mind with words only) is not read again.
+      const rounds: ShapedOrRefusal =
+        fitted === undefined
+          ? { markdown: old.markdown ?? '', changes: [], after: '' }
+          : await this.shapedOrRefusal(held, work, fitted.markdown);
+      this.requireComplete(work, request.markdown ?? old.markdown ?? '', fitted?.faults ?? [], rounds.refusal);
+      const text = rounds.markdown;
       await this.requireNoLoop(held);
       // The old version's build and proof are history now: the new spec stands on none of it.
       const { milestones: earlierMilestones, ...stripped } = voided(work);
@@ -431,6 +498,7 @@ export class SpecService {
         listed.length === 0
           ? 'no unfinished child'
           : `re-triage (keep, move or drop): ${listed.map(each => formatTaskRef({ id: each })).join(', ')}`,
+        roundsNote(rounds.changes, rounds.after),
       ]
         .filter(part => part !== '')
         .join('; ');
@@ -633,10 +701,13 @@ export class SpecService {
   }
 
   /**
-   * Refused in ONE answer: the sections the depth asks for that are missing, and `more` (every fault of the fit section, with its lines to
-   * copy). The fit section is asked by `fitted`, never by `validateSpec`, so a missing one is told with the lines that always pass.
+   * Refused in ONE answer: the sections the depth asks for that are missing, `more` (every fault of the fit section, with its lines to
+   * copy) and, when the plan is complete, the refusal of the form the rounds read (`rounds`). The fit section is asked by `fitted`, never by
+   * `validateSpec`, so a missing one is told with the lines that always pass.
    */
-  private requireComplete(work: WorkBlock, markdown: string, more: readonly string[] = []): void {
+  private requireComplete(work: WorkBlock, markdown: string, more: readonly string[] = [], rounds?: string): void {
+    // Every way of writing a plan comes here first: one long run of spaces would hold the daemon in the patterns that read the plan.
+    if (LONG_SPACE_RUN.test(markdown)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
     if (work.triage === undefined) return;
     const missing = validateSpec(work.kind, triageDepth(work.triage), markdown, {
       performance: work.triage.performance !== undefined,
@@ -647,7 +718,8 @@ export class SpecService {
         : [
             `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
           ];
-    if (lacks.length + more.length > 0) throw new BoardError('invalid', [...lacks, ...more].join('\n'));
+    const form = lacks.length === 0 && rounds !== undefined ? [rounds] : [];
+    if (lacks.length + more.length + form.length > 0) throw new BoardError('invalid', [...lacks, ...more, ...form].join('\n'));
   }
 
   /**
@@ -655,6 +727,8 @@ export class SpecService {
    * task that is not quick and not tiny is asked; a plan that joins or replaces a task must go to the owner, since only his yes does that.
    */
   private async fitted(held: Task, markdown: string): Promise<FitsChecked> {
+    // A long run of spaces is refused before any pattern reads the plan (the fit section's reader is one of them).
+    if (LONG_SPACE_RUN.test(markdown)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
     if (!fitsAsked(held)) return { markdown, lines: [], faults: [] };
     const decided = await this.decide(held, markdown);
     return await new FitsGate(this.ports.store, this.ports.machineId).check(
@@ -741,6 +815,52 @@ export class SpecService {
     }, task);
   }
 
+  /**
+   * A make task that rounds will build has its plan put in the form the rounds read (`readyForRounds`) before it is stored or asked of the
+   * owner, and is refused when the rounds still could not read it, ALL faults at once, with the lines to copy (the rounds refuse the same
+   * text with the same words). Left alone: a quick task, another kind, a spec
+   * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds), and any case where rounds are
+   * not in use.
+   */
+  /**
+   * The plan in the form the rounds read, or the refusal of that form as TEXT (not thrown), so the write can say it in one answer with the
+   * faults of the fit section: a refusal comes back with the plan as it was.
+   */
+  private async shapedOrRefusal(held: Task, work: WorkBlock, markdown: string): Promise<ShapedOrRefusal> {
+    try {
+      return await this.shapedForRounds(held, work, markdown);
+    } catch (error) {
+      if (error instanceof BoardError) return { markdown, changes: [], after: '', refusal: error.message };
+      throw error;
+    }
+  }
+
+  private async shapedForRounds(
+    held: Task,
+    work: WorkBlock,
+    markdown: string,
+  ): Promise<{ readonly markdown: string; readonly changes: readonly string[]; readonly after: string }> {
+    const rounds = this.effects.rounds;
+    if (rounds?.inUse() !== true || work.kind !== 'make' || work.triage?.quick === true)
+      return { markdown, changes: [], after: '' };
+    if (asksMergedGreen(markdown)) return { markdown, changes: [], after: '' };
+    // Where CI could run is asked of the project only when the plan names a CI check: nothing else needs the answer.
+    const repository =
+      ciChecksOf(shapeMakeSpec(markdown).markdown).length > 0 ? await rounds.repositoryOf(held.projectId) : undefined;
+    const ready = readyForRounds(markdown, { repository });
+    if (ready.refusal !== undefined) throw new BoardError('invalid', ready.refusal);
+    return { markdown: ready.markdown, changes: ready.changes, after: ready.after ?? '' };
+  }
+
+  /** His press on an item of the ferret that writes this plan, looked for only where one can count. */
+  private async hisPress(id: TaskId, caller: BoardCaller): Promise<HisPress | undefined> {
+    if (this.effects.hisPress === undefined || caller.kind !== 'ferret') return undefined;
+    const task = await this.ports.store.get(id);
+    if (task === undefined || (task.assignee ?? task.owner) !== caller.ferret) return undefined;
+    if (task.work.spec !== undefined || !smallAndSafe(task)) return undefined;
+    return await this.effects.hisPress(task, caller.ferret).catch(() => undefined);
+  }
+
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */
   private requireMaySay(task: Task, decided: Decided, standing: Standing): void {
     if (standing === 'owner-human') return;
@@ -756,13 +876,16 @@ export class SpecService {
     const work = task.work as WorkBlock;
     const topic = (await this.topTask(task)).work?.topic;
     const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic);
+    // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
+    // before the topic stopped asking must not open anything for every plan of the whole project.
+    const word = topic !== undefined && isStandingTopic(topic) ? 'ask' : fields?.autonomy;
     const result = whoApproves(
       approvalInputOf(
         {
           kind: work.kind,
           subject: 'spec',
           idea: ideaOf(task, markdown, fields),
-          autonomy: fields?.autonomy ?? 'ask',
+          autonomy: word ?? 'ask',
           riskTags: work.triage?.risk.tags ?? [],
           // A bound is crossed when its discovery ended at it, or a replacement moved it: both are recorded with the work.
           crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
@@ -772,7 +895,7 @@ export class SpecService {
         markdown,
       ),
     );
-    return { approver: result.approver, reasons: result.reasons, topic, autonomy: fields?.autonomy };
+    return { approver: result.approver, reasons: result.reasons, topic, autonomy: word };
   }
 
   /**
@@ -864,15 +987,12 @@ export class SpecService {
   private async ensureAsks(task: Task, caller: BoardCaller): Promise<void> {
     const spec = task.work?.spec;
     if (spec === undefined) return;
-    // The topic's word does not depend on whether THIS spec needs a yes: a spec that runs on, and every other way a task reaches work, ask it too.
-    await this.topicWord(task, caller);
     if (task.work?.stage !== 'spec' || spec.approved !== undefined) return;
     let decided = await this.decide(task, spec.markdown ?? '');
     if (decided.topic === undefined && decided.approver === 'owner') {
       // Not started from a topic of its own: the project's one standing approvals topic carries it (the top task holds the topic).
       if (await this.putOnStandingTopic(task, caller)) {
         const placed = (await this.ports.store.get(task.id)) ?? task;
-        await this.topicWord(placed, caller);
         decided = await this.decide(placed, spec.markdown ?? '');
       }
     }
@@ -943,16 +1063,43 @@ export class SpecService {
   }
 
   /**
-   * The topic's own word ("keep going on its own / ask me every time"), raised when work first starts on the topic: the first task
-   * to reach a spec or work, whichever way it got there. Once per topic (the agenda's entry is the topic's), and only while the topic
-   * has no word yet. A task with no topic has none to ask; a question that cannot be raised is a note, never a failed move.
+   * The topic's own word ("keep going on its own / ask me every time"), raised only by the rule in `topic-word-rule.ts`: not at the first
+   * plan of a topic ("ask me every time" is the default and needs no question), but after the owner's yes to the SECOND plan that needed
+   * one, and never once the topic has a word. Once per topic (the agenda's entry is the topic's). A task with no topic has none to ask; a
+   * question that cannot be raised is a note, never a failed move. Called only after the owner's yes to a plan that needed him.
    */
-  async topicWord(task: Task, caller: BoardCaller): Promise<void> {
+  private async topicWord(task: Task, caller: BoardCaller): Promise<void> {
     try {
-      const topic = (await this.topTask(task)).work?.topic;
+      const top = await this.topTask(task);
+      const topic = top.work?.topic;
+      // Never on the project's standing approvals topic (its word would hold for every plan of the whole project): recognised, never made.
       if (topic === undefined) return;
+      if (isStandingTopic(topic)) {
+        // A question raised there before this rule and still open is closed: the owner is not asked something that has no effect.
+        await this.asks.withdraw(autonomyEntry(topic), 'withdrawn', STANDING_TOPIC_NOTE).catch(() => undefined);
+        return;
+      }
       const fields = await this.topics.fieldsOf(topic);
       if (fields?.autonomy !== undefined) return;
+      // Asked once: the agenda of the topic's word, in whatever state it stands (open, answered, closed without a pick), is never raised again,
+      // and the whole board is not read for it.
+      if (await this.asks.raised(autonomyEntry(topic))) return;
+      const cards = (await this.ports.store.read('all')).cards;
+      const byId = new Map(cards.map(card => [card.id as string, card]));
+      const topOf = (card: Task): Task => {
+        let current = card;
+        for (let steps = 0; current.parent !== null && steps < 64; steps += 1) {
+          const next = byId.get(current.parent.id as string);
+          if (next === undefined) break;
+          current = next;
+        }
+        return current;
+      };
+      const onTopic = cards
+        .filter(card => card.work?.spec !== undefined && topOf(card).work?.topic?.id === topic.id)
+        .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
+      if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
+        return;
       await this.asks.autonomy({ topic });
     } catch (error) {
       await this.noteFailure(

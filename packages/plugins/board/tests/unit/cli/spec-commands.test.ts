@@ -217,3 +217,22 @@ describe('fy task spec --open-work', () => {
     should(output.lines[1]).containEql('is asked for no fit');
   });
 });
+
+describe('fy task spec: a plan the owner said yes to before it was written', () => {
+  it('says whose yes it is and what to do now; an ordinary approval stays one short line', async () => {
+    // Arrange
+    const { gateway, output, spec } = controller({ 'spec.md': '# Spec' });
+    const text = 'the owner said "Build it" on ^A2';
+    const work = { kind: 'make', stage: 'work', spec: { version: 1, bytes: 1 } };
+    const approval = { state: 'approved', approver: 'owner', reasons: [{ code: 'his-press', text }] } as const;
+    gateway.answer = answerOf('approved', { approval: approval as never }, work);
+
+    // Act
+    await spec.spec('F7', { file: 'spec.md' });
+    await spec.approve('F7', {});
+
+    // Assert
+    should(output.lines[0]).equal(`&F7 spec version 1 written: approved — the task is at work: ${text}`);
+    should(output.lines[1]).equal('&F7 spec: approved — the task is at work');
+  });
+});

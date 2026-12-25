@@ -96,8 +96,11 @@ describe('the lines to copy', () => {
     const block = fitsCopyBlock('F7');
     expect(block).toContain('## Fits with the open work');
     expect(block).toContain('waits for &F7');
-    const filled = block.replace(/<[^>]*>/u, 'it needs the types first');
-    expect(readFits(filled).faults).toEqual([]);
+    // "nothing fits" is the first block, and each block alone is a plan the Board accepts once the words are written.
+    expect(block.indexOf('nothing fits')).toBeLessThan(block.indexOf('waits for &F7'));
+    const [alone, waits] = block.split('If &F7 has to be finished first, copy this instead:');
+    expect(readFits(alone?.replace(/<[^>]*>/u, 'nothing is alike') ?? '').faults).toEqual([]);
+    expect(readFits(waits?.replace(/<[^>]*>/u, 'it needs the types first') ?? '').faults).toEqual([]);
     expect(readFits(fitsCopyBlock().replace(/<[^>]*>/u, 'nothing is alike')).faults).toEqual([]);
   });
 });
