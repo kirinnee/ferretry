@@ -1,7 +1,8 @@
 /**
  * THE BOARD USES ASKS' `tell` IN ONE PLACE (lizzette's condition for `board` among the plugins that may type into a ferret, PR 4744):
- * `daemon/spec-wiring.ts` tells the lead of the task the owner answered, and nothing else in this package reaches Asks' `tell`. A second
- * caller (another file, a new line to another ferret) turns this red until it is looked at. Every name is invented.
+ * `daemon/tell-lead.ts` tells the lead of the task the owner answered, and nothing else in this package reaches Asks' `tell`. Who asks it to is
+ * listed here by file: the answer to a plan, and a line that waited for a stopped ferret. A second place, or another file that uses it, turns this red until
+ * it is looked at. Every name is invented.
  */
 
 import { describe, expect, test } from 'bun:test';
@@ -9,7 +10,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
-const THE_PLACE = 'daemon/spec-wiring.ts';
+const THE_PLACE = 'daemon/tell-lead.ts';
+/** The files that may ask for a line: the answer to a plan, and the wiring of the waiting lines. */
+const ASK_FOR_IT = ['daemon/lead-lines-wiring.ts', 'daemon/spec-wiring.ts'];
 /** The ways to reach Asks' `tell`: a member read off the Asks api, a Pick of it, or a destructuring of it. */
 const REACHES_ASKS_TELL = [
   /\basks\??\.tell\b/u,
@@ -25,7 +28,7 @@ const sources = (dir: string): readonly string[] =>
   });
 
 describe('Asks’ tell inside the board package', () => {
-  test('only daemon/spec-wiring.ts reaches it', () => {
+  test('only daemon/tell-lead.ts reaches it, and only the two that follow an answer of the owner use that', () => {
     const files = sources(ROOT);
     expect(files.length).toBeGreaterThan(100);
     const reaching = files
@@ -33,11 +36,16 @@ describe('Asks’ tell inside the board package', () => {
       .map(file => relative(ROOT, file))
       .sort();
     expect(reaching).toEqual([THE_PLACE]);
+    const using = files
+      .filter(file => /tell-lead\.ts'/u.test(readFileSync(file, 'utf8')))
+      .map(file => relative(ROOT, file))
+      .sort();
+    expect(using).toEqual(ASK_FOR_IT);
   });
 
   test('and it tells exactly once there (any call of tell, whatever it is named), with the task’s lead', () => {
     const text = readFileSync(join(ROOT, THE_PLACE), 'utf8');
     expect(text.match(/\btell\(/gu)).toHaveLength(1);
-    expect(text).toContain('await tell(lead, line, sendIdOf(event))');
+    expect(text).toContain('await tell(lead, line, sendId)');
   });
 });

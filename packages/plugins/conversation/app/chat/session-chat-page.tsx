@@ -147,6 +147,8 @@ export interface SessionChatPageProps {
   readonly refreshError?: string | null;
   /** The ferret's FIRST read is still on its way: an unread ferret is being opened, and nothing says it could not be read. */
   readonly opening?: boolean;
+  /** The ferret started moments ago and has written nothing yet. */
+  readonly starting?: boolean;
   /**
    * The daemon can prove no transcript is this ferret's own. Shown as its own notice with its remedies in place of the
    * one-line issue, because waiting never fixes it and re-sending makes it worse.
@@ -237,6 +239,7 @@ export function SessionChatPage({
   canControl = true,
   refreshError = null,
   opening = false,
+  starting = false,
   transcriptUnbound = false,
   readingPosition,
   history,
@@ -512,9 +515,13 @@ export function SessionChatPage({
           the notice carries the read's own sentence behind its ⓘ. A read failure alone is its own one line. */}
       {transcriptUnbound ? (
         <TranscriptUnboundNotice issue={refreshError} onCheckAgain={() => onRefresh?.()} />
-      ) : refreshError === null ? null : (
+      ) : refreshError !== null ? (
         <CompactIssue sentence={refreshError} />
-      )}
+      ) : starting ? (
+        <p className="m-0 px-3 py-1 text-meta text-muted" data-session-starting="" role="status">
+          Starting. The first answer will stand here.
+        </p>
+      ) : null}
     </>
   );
 

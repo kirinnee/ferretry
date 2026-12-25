@@ -459,7 +459,7 @@ describe('a start by runtime launches with the runtime’s login', () => {
 
     expect(resumed.ok).toBe(false);
     expect(resumed.ok ? '' : resumed.error.reason).toBe(
-      'the login work-exppc this ferret used was removed or renamed; pick a runtime to continue',
+      'this ferret ran on login work-exppc, and its runtime no longer does; pick a runtime to continue',
     );
     expect(f.harness.launched).toHaveLength(launches);
     expect(f.decided).toEqual([]);

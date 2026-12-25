@@ -24,8 +24,8 @@ export const configFirstLookFile = defineState({
  * runtime Ferretry makes for a login) was accepted unasked, and an accepted record cannot say whether the owner was. The first load
  * of a home that was never looked through takes such a record for none: the file is judged as the first file it was, and waits.
  *
- * Only while the disk holds that very text. A file changed or removed since has its own question open against that record, or takes
- * effect against it, and a text that does not check needs it as its last good version: the record stays then, and for a text that does
+ * Only while the disk holds a text that would be asked about itself, that very one or an edit of it (its profile, say). A file put
+ * right or removed since has its own question open against that record, or takes effect against it, and a text that does not check needs it as its last good version: the record stays then, and for a text that does
  * not check no note is made, so the next start looks again.
  *
  * Only what the file's PLACE adds to the judgement counts ({@link LooseningPlace}), so no other file of an old home is ever asked.
@@ -49,11 +49,12 @@ export function configFirstLook(state: StatePort, log: Pick<Log, 'warn'>) {
       else if (read.value !== undefined) over = true;
       return !over;
     },
-    /** Whether the record `was` of a file taken unasked is dropped, so that the file is asked about; `checks`: whether the disk's text does. */
-    drops(disk: DiskState, was: string, checks: (text: string) => boolean): boolean {
-      if (disk.kind === 'text' && disk.text === was) return true;
-      if (disk.kind === 'unreadable' || (disk.kind === 'text' && !checks(disk.text))) undecided = true;
-      return false;
+    /** Whether the record of a file taken unasked is dropped, so that the file is asked about; `asked`: whether the disk's text would be, `undefined` when it does not check. */
+    drops(disk: DiskState, asked: (text: string) => boolean | undefined): boolean {
+      if (disk.kind === 'absent') return false;
+      const now = disk.kind === 'text' ? asked(disk.text) : undefined;
+      if (now === undefined) undecided = true;
+      return now === true;
     },
     /** The load that looked is done. */
     async ends(): Promise<void> {

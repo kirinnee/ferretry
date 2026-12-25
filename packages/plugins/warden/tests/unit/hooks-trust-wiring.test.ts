@@ -83,7 +83,8 @@ function world(dialog: any, seed?: Record<string, readonly string[]>) {
     sleep: async () => undefined,
     now: fake.kernel.clock.now,
     every: (ms: number, tick: () => void): Cancel => {
-      if (ms === 10_000) ticks.push(tick);
+      // The stop ladder looks every 10 s too; its tick is not a screen look.
+      if (ms === 10_000 && tick.name !== 'stopLadderTick') ticks.push(tick);
       return () => {};
     },
   } as never;

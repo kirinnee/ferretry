@@ -36,6 +36,7 @@
  */
 import type { QueuedMessage } from './protocol.ts';
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import { isoFromMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
@@ -114,16 +115,19 @@ export interface InboxStuckFlag extends WardenAnomaly {
   readonly waiting: number;
   /** The send that holds the head of the queue, when one does. */
   readonly blockingSendId?: string;
+  /** The ferret is one the owner drives: its stuck queue is re-checked, never handed to an investigation. */
+  readonly driven?: true;
 }
 
 /**
- * The sessions whose queues are worth reading: autonomous and not a warden's. Status and turn state do not
+ * The sessions whose queues are worth reading: autonomous — or driven, since the owner's decision of 24 Dec 2026
+ * (`interactive-gate.ts`, row `stuck-queue`) — and not a warden's. Status and turn state do not
  * matter — a declared wait (ryu's turn state was `null`) and a stopped ferret an action should have revived are
- * both places a message sticks. An interactive session is the owner's own terminal, watched by its owner.
+ * both places a message sticks. A driven ferret's queue is read as stuck only behind the screen proof (`stuck-ports.ts`).
  */
 export function inboxStuckCandidates(fleet: readonly WardenSessionView[]): readonly WardenSessionView[] {
   const byId = new Map(fleet.map(view => [view.config.id, view]));
-  return fleet.filter(view => view.config.mode === 'auto' && !inWardenLineage(view, byId));
+  return fleet.filter(view => drivenMayRun('stuck-queue', view.config.mode) && !inWardenLineage(view, byId));
 }
 
 /** How urgent a message is — the queue's own rule (`effectiveLabel`): a person's, a blocker, `--now`, a question. */
@@ -276,6 +280,7 @@ export function inboxStuckOf(
     cause,
     waiting: open.length,
     ...(blockingSendId === undefined ? {} : { blockingSendId }),
+    ...(view.config.mode === 'auto' ? {} : { driven: true as const }),
   };
 }
 
@@ -313,7 +318,14 @@ export function detectInboxStuck(
 
 /** The flag as the anomaly every other surface reads: the Warden's own fields left behind. */
 export function inboxStuckAnomaly(flag: InboxStuckFlag): WardenAnomaly {
-  const { messageId: _message, cause: _cause, waiting: _waiting, blockingSendId: _send, ...anomaly } = flag;
+  const {
+    messageId: _message,
+    cause: _cause,
+    waiting: _waiting,
+    blockingSendId: _send,
+    driven: _driven,
+    ...anomaly
+  } = flag;
   return anomaly;
 }
 
@@ -422,7 +434,12 @@ export function inboxStuckForInvestigation(
   return stuck
     .filter(flag => {
       const told = memory[flag.sessionId];
-      return told?.messageId === flag.messageId && told.noticedAt !== undefined && told.investigatedAt === undefined;
+      return (
+        flag.driven !== true &&
+        told?.messageId === flag.messageId &&
+        told.noticedAt !== undefined &&
+        told.investigatedAt === undefined
+      );
     })
     .map(flag => ({ ...inboxStuckAnomaly(flag), assignedWarden: true }));
 }

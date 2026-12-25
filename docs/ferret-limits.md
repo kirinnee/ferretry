@@ -329,12 +329,13 @@ as "waiting for the machine to be less busy". The file is read off the main thre
 A ferret in line:
 
 - it gets its real id and callsign at once, and `fy new` answers at once with
-  `queued nova (<id>): waiting for memory: 2 ahead of you`;
+  `nova waits for memory, 2 ahead of it. It starts by itself, and you are told when it does.` (the last half only when the
+  ferret has a lead, which is who the line tells), then how to wait for it or cancel it;
 - the line is **first come, first served**; every 5 seconds the daemon looks at the load guard and, when it is no
   longer holding starts, starts the **oldest** one (one per look, so the guard has re-read the machine before the next);
 - when it starts, the ferret that asked gets **one message**: `nova started after waiting 6 min for memory.`;
 - `fy stop <id>` cancels it before anything launches; its lead ending cancels it too (it would report to nobody);
-- it is visible as the words **waiting for memory: 2 ahead of you** in `fy new`, `fy ps`, `fy status <id>`, the
+- it is visible as the words **waits for memory, 2 ahead of it, starts by itself** in `fy new`, `fy ps`, `fy status <id>`, the
   app's ferret list and `fy daemon status` (`start line  3 waiting …`);
 - it survives a daemon restart (its request is a `start-queue.json` beside its record, `0600`; the line is rebuilt
   from those files and a restart releases nothing by itself);

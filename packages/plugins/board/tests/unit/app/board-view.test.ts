@@ -11,8 +11,9 @@ import {
   laneNames,
   listRows,
   parseBoardView,
+  unnamedProjects,
 } from '../../../app/lib/board-view.ts';
-import { COUNTS, boardTask, laptop, OTHER_PROJECT, PROJECT } from './board-support.ts';
+import { COUNTS, boardTask, laptop, OTHER_PROJECT, PROJECT, workstation } from './board-support.ts';
 import { mergeBoardAt as mergeBoard } from './board-support.ts';
 
 const data = (tasks: ReturnType<typeof boardTask>[]): BoardMachineData => ({
@@ -170,5 +171,30 @@ describe('places', () => {
     const [first, second] = placed.cards;
     expect(places.get(first?.key ?? '')).toMatchObject({ laneName: 'Built', category: 'shipped' });
     expect(places.get(second?.key ?? '')).toMatchObject({ laneName: 'Doing', category: 'active' });
+  });
+});
+
+describe('projects of a machine that has not said its list', () => {
+  const row = (machine: typeof laptop, name: string, projectId: string) =>
+    ({ daemonId: machine.daemonId, machine: name, projectId }) as Parameters<typeof unnamedProjects>[0][number];
+
+  it('are named by their machine, numbered when there are several, and never by a bare id', () => {
+    const rows = [
+      row(laptop, 'Laptop', PROJECT),
+      row(laptop, 'Laptop', 'unfiled'),
+      row(laptop, 'Laptop', OTHER_PROJECT),
+      row(laptop, 'Laptop', PROJECT),
+      row(workstation, 'Workstation', 'p3'),
+    ];
+    expect([...unnamedProjects(rows, () => false)]).toEqual([
+      [PROJECT, 'Project 1 on Laptop'],
+      [OTHER_PROJECT, 'Project 2 on Laptop'],
+      ['p3', 'A project on Workstation'],
+    ]);
+  });
+
+  it('are left alone once the machine said its list', () => {
+    const rows = [row(laptop, 'Laptop', PROJECT), row(workstation, 'Workstation', 'p3')];
+    expect([...unnamedProjects(rows, daemonId => daemonId === laptop.daemonId).keys()]).toEqual(['p3']);
   });
 });

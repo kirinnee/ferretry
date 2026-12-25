@@ -87,7 +87,7 @@ describe('the verify queue', () => {
     await r.ticks(3);
     expect((await r.run())?.state).toBe('passed');
     expect(r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass')?.message).toContain(
-      '1 finding(s) were code reading only and a verifier could not turn them into a test or an input',
+      '1 small note: fy round show F12',
     );
   });
 
@@ -98,6 +98,19 @@ describe('the verify queue', () => {
     await r.ticks(3);
     expect(r.fakes.stopped).toContain(verifier);
     expect((await r.run())?.state).toBe('passed');
+  });
+
+  test('with no limit named by the project a verifier has its own 45 minutes: alive at 44, stopped at 46', async () => {
+    const { r } = await withVerifier(rg => {
+      rg.fakes.roleMs = Number.POSITIVE_INFINITY;
+    });
+    const verifier = r.fakes.ferretOf(1, VERIFIER);
+    r.fakes.advance(44 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).not.toContain(verifier);
+    r.fakes.advance(2 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).toContain(verifier);
   });
 
   test('a verifier that cannot start waits, the lead is told, and it is launched again as it was saved', async () => {
@@ -283,6 +296,20 @@ describe('the quick fix', () => {
     expect((await r.round())?.state).toBe('judging');
   });
 
+  test('with no limit named by the project a quick fixer has its own 90 minutes: alive at 89, stopped at 91', async () => {
+    const { r } = await withQuickFix(rg => {
+      rg.fakes.roleMs = Number.POSITIVE_INFINITY;
+    });
+    await r.ticks(1);
+    const fixer = r.fakes.ferretOf(1, 'quick-fix');
+    r.fakes.advance(89 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).not.toContain(fixer);
+    r.fakes.advance(2 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).toContain(fixer);
+  });
+
   test('one that could not start is launched again as it was saved', async () => {
     const r = await rig(undefined, fakes => {
       fakes.task = facts({ specMarkdown: QUICK_SPEC, specDigest: digestOf(QUICK_SPEC) });
@@ -345,7 +372,7 @@ describe('a breaker trip', () => {
     expect(r.fakes.staged.map(each => each.ask)).toEqual(['loops.trip:F12:g1:3']);
     const told = r.fakes.sent.find(each => each.sendId.endsWith(':trip'));
     expect(told?.message).toContain('F12 is now stalled');
-    expect(told?.message).toContain('one item on his agenda with three choices (More rounds | New spec | Drop it)');
+    expect(told?.message).toContain('the owner has one item (More rounds | New spec | Drop it)');
     expect(told?.message).not.toContain('split');
     expect(r.fakes.notes).toHaveLength(1);
     await r.ticks(3);

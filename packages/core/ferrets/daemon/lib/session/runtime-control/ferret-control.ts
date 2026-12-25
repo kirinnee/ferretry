@@ -37,6 +37,7 @@ import type { SessionEffectLedger } from '../effects/types.ts';
 import type { CodexRuntimeCatalogCache, HarnessRuntimeCatalogs, PickerSleeper } from '../peers/harness.ts';
 import { HARNESS_PICKER_COMMAND, SessionRuntimeControlService, type SessionRuntimeControlPorts } from './service.ts';
 import {
+  CommandNotProvedError,
   SessionRuntimeError,
   type RuntimePane,
   type RuntimeQuarantinePatch,
@@ -84,6 +85,11 @@ function refusalSentence(failure: unknown): string {
   return 'it could not be done';
 }
 
+/** Whether the seam said the text may have reached the pane but was not proved to (the delivery's `unconfirmed`). */
+function isUnconfirmed(failure: unknown): boolean {
+  return typeof failure === 'object' && failure !== null && 'unconfirmed' in failure;
+}
+
 /**
  * ONE ferret's pane as a harness's runtime switch reaches it: the harness seam's own form and delivery acts, and nothing
  * more. Reads are the seam's capture (masked); a missing `form` is the runner being off.
@@ -104,7 +110,11 @@ export function ferretRuntimePane(seam: FerretHarness, stop: () => Promise<void>
     },
     command: async text => {
       const delivered = await seam.deliver({ text });
-      if (!delivered.ok) throw new Error(`the command could not be typed (${refusalSentence(delivered.error)})`);
+      if (!delivered.ok) {
+        const message = `the command could not be typed (${refusalSentence(delivered.error)})`;
+        // Typed and never proved: a caller that must not call that a failure (a compaction) can tell it from a refusal.
+        throw isUnconfirmed(delivered.error) ? new CommandNotProvedError(message) : new Error(message);
+      }
       return delivered.value;
     },
     key: async key => {
@@ -305,7 +315,7 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     const runtimePane: RuntimePane = {
       state: async () => {
         const frame = await pane.observe();
-        return { alive: frame.alive, dead: frame.dead, promptReady: frame.promptReady };
+        return { alive: frame.alive, dead: frame.dead, promptReady: frame.promptReady, visible: frame.visible };
       },
       stop: async () => await pane.stop(),
     };
