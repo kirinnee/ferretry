@@ -1,5 +1,5 @@
 /** One money door. Admissions serialize on facts, never while stopping a ferret's lifecycle queue. */
-import { ferretWho, nameList } from '../../../contract/ferret-words.ts';
+import { cannotEndWords } from '../../../contract/ferret-words.ts';
 import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { LoopMoneyRefusal, LoopStartInput, LoopStartAnswer } from '@ferretry/core-ferrets/contract';
 import { budgetSpan, type UsageApi } from '@ferretry/plugin-usage/contract';
@@ -12,14 +12,16 @@ import {
   type MoneyRun,
   type MoneyInput,
   type MoneySession,
+  USAGE_UNAVAILABLE,
 } from './money.ts';
 import { bounded } from '../bounded.ts';
 import { moneySource, type MoneyMember } from './money-source.ts';
-import { MoneyStore, type MoneyStop, type MoneyMemberRow } from './money-store.ts';
+import type { MoneyStore, MoneyStop, MoneyMemberRow } from './money-store.ts';
 import type { RunStore } from './run-store.ts';
 import type { TaskFacts } from './ports.ts';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { MoneyConsent, MoneySnapshot } from '../../../contract/money.ts';
+import type { MoneyNext } from '../../../contract/money-words.ts';
 import { moneyHoldSentence, SPEC_MONEY_RECOVERY } from './money-words.ts';
 import { LoopsStoreError } from '../store.ts';
 import { BLIND_STOP_SENTENCE, BlindWatch, blindKey, type BlindItem, type KnownRun } from './money-blind.ts';
@@ -136,8 +138,7 @@ export class MoneyService implements RoundMoney {
   readonly #recordUnread = new Set<string>();
   /** One warning a minute per unreadable ferret (the look is every 15 s). */
   readonly #unreadableWarned = new Map<string, number>();
-  /** Members closed because their record cannot be read: nothing here can end such a ferret, so its person is told it may still run. */
-  readonly #unendable = new Map<string, MoneyMemberRow>();
+
   readonly #inFlight = new Set<string>();
   readonly #foreignTold = new Set<string>();
   readonly #settlements = new Map<string, { work: Promise<void>; warnedAt: number; startedAt: number }>();
@@ -232,7 +233,7 @@ export class MoneyService implements RoundMoney {
       await this.seed();
       const old = await this.deps.runs.get(facts.task);
       if (old?.state === 'active') {
-        const current = await this.checkLocked(old, false, facts);
+        const current = await this.checkLocked(old, false, 'lead', facts);
         if (current.kind !== 'allow')
           throw new ApiError(409, current.sentence, 'money_refused', undefined, { money: current.refusal });
         return await work();
@@ -259,9 +260,11 @@ export class MoneyService implements RoundMoney {
         // Only identity and time are read by checkLocked; this is never stored or launched.
         config: old?.config ?? { folder: '/unused', runtimes: { builder: 'unused', reviewers: ['other'] } },
       };
-      const decision = await this.checkLocked(run, true, facts, undefined, false);
+      const decision = await this.checkLocked(run, true, 'rounds', facts, undefined, false);
       if (decision.kind !== 'allow')
-        throw new ApiError(409, decision.sentence, 'money_refused', undefined, { money: decision.refusal });
+        throw new ApiError(409, `${decision.sentence}${decision.byHand ?? ''}`, 'money_refused', undefined, {
+          money: decision.refusal,
+        });
       const result = await work(this.deps.limits(facts));
       const stored = await this.deps.runs.get(facts.task);
       if (stored !== undefined)
@@ -279,7 +282,7 @@ export class MoneyService implements RoundMoney {
           : (await this.members(null, [run])).find(
               member => member.unlaunched && member.intent === intent && same(member, run),
             );
-      return await this.checkLocked(run, start, undefined, pending?.id, true, undefined, start, intent);
+      return await this.checkLocked(run, start, 'lead', undefined, pending?.id, true, undefined, start, intent);
     });
   }
 
@@ -463,6 +466,8 @@ export class MoneyService implements RoundMoney {
   private async checkLocked(
     run: RoundRunRow,
     start: boolean,
+    /** Who reads the answer: it says "by itself" only where something keeps the start. */
+    next: MoneyNext,
     givenFacts?: TaskFacts | 'none',
     excluding?: string,
     persistStop = true,
@@ -520,7 +525,7 @@ export class MoneyService implements RoundMoney {
         ? [
             ...sessions,
             {
-              id: 'usage-unavailable',
+              id: USAGE_UNAVAILABLE,
               task: run.task,
               generation: run.generation,
               project: run.project,
@@ -553,6 +558,7 @@ export class MoneyService implements RoundMoney {
         unknownForMs: elapsed,
         settleTight,
         liveWaitedOut,
+        next,
       });
     let decision = ask(false);
     // Just under a limit while a member still lives: wait for it, but at most one role time from the first such refusal (a reviewer that
@@ -635,6 +641,7 @@ export class MoneyService implements RoundMoney {
         })),
         resetsAtMs: day?.endMs ?? now,
         timeZone: zone ?? this.deps.hostTimeZone(),
+        ...(decision.because === undefined ? {} : { because: decision.because }),
         ...(decision.bound === undefined
           ? {}
           : {
@@ -714,13 +721,16 @@ export class MoneyService implements RoundMoney {
         const decision = await this.checkLocked(
           run,
           pending || existing?.state === 'stopped' || prior === undefined,
+          // Only a seat the runner saved is asked for again by itself; a start or resume by hand that is refused here is over. (A member that
+          // waits in the start line is kept too, but the line says its own words and never these.)
+          input.intent === undefined ? 'ferret' : 'lead',
           undefined,
           pending ? input.ferret : undefined,
         );
         if (decision.kind !== 'allow') {
           // Asked ONCE before the ferret leaves the start line, so a refusal here never ends a membership: a helper that stays in the line
           // keeps its reserve and its row (the second question this block belonged to is gone).
-          return { allow: false, sentence: decision.sentence, refusal: decision.refusal };
+          return { allow: false, sentence: `${decision.sentence}${decision.byHand ?? ''}`, refusal: decision.refusal };
         }
         if (input.signal.aborted) return { allow: false, sentence: 'The money check timed out; nothing was started.' };
         let baseline = prior?.startUsdMicros ?? 0;
@@ -790,6 +800,24 @@ export class MoneyService implements RoundMoney {
     });
   }
 
+  /**
+   * The run's ferrets that were closed because their record cannot be read (no end was ever seen): nothing here can end them. Read from the
+   * stored rows, never from memory, so a restart of Ferretry does not turn the answer back into "Stopping".
+   */
+  private async cannotEnd(run: MoneyRun): Promise<readonly MoneyMemberRow[]> {
+    const out: MoneyMemberRow[] = [];
+    for (const member of await this.deps.store.members(null, [run]))
+      if (
+        same(member, run) &&
+        member.closed === true &&
+        !member.detached &&
+        member.finalPartial === true &&
+        (await this.recordUnreadable(member))
+      )
+        out.push(member);
+    return out;
+  }
+
   private async stopped(run: RoundRunRow): Promise<boolean> {
     if (run.state === 'active') return false;
     for (const member of await this.deps.store.members(null, [run])) {
@@ -835,15 +863,14 @@ export class MoneyService implements RoundMoney {
     let sentence = stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`;
     let refusal: MoneySnapshot['refusal'];
     let leftUsd: number | undefined;
-    if (stop !== undefined && !(await this.stopped(run))) {
-      sentence = 'Stopping. This takes a few seconds.';
-      // A ferret whose record cannot be read is never ended from here: say so instead of "Stopping" for ever.
-      const stuck = [...this.#unendable.values()].filter(member => same(member, run) && !member.detached);
-      if (stuck.length > 0) {
-        const names = stuck.map(member => ferretWho(member.name, member.id));
-        sentence = `We could not end ${nameList(names)}: ${names.length > 1 ? 'their records' : 'its record'} cannot be read. ${names.length > 1 ? 'They may' : 'It may'} still run and spend. Take ${names.length > 1 ? 'them' : 'it'} out of this run to go on.`;
-      }
-    } else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
+    // A ferret whose record cannot be read is never ended from here: that is said, instead of "Stopping" for ever.
+    const stuck = stop === undefined ? [] : await this.cannotEnd(run);
+    const stopping = stop !== undefined && stuck.length === 0 && !(await this.stopped(run));
+    if (stuck.length > 0) {
+      sentence = cannotEndWords(stuck);
+      refusal = { kind: 'unknown', because: 'cannot-end' };
+    } else if (stopping) sentence = 'Stopping. This takes a few seconds.';
+    else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
     else if (stop !== undefined || (run.state !== 'active' && run.reason?.startsWith('budget-used'))) {
       const reading = await this.readMoney(await this.deps.runs.active());
       const preview = decideMoney({
@@ -855,12 +882,14 @@ export class MoneyService implements RoundMoney {
         day: reading.day,
         start: true,
         unknownForMs: 0,
+        next: 'card',
       });
       allowAvailable = preview.kind === 'allow';
       if (preview.kind === 'allow') leftUsd = preview.leftUsd;
       if (preview.kind !== 'allow') {
         refusal = {
           ...preview.refusal,
+          ...(preview.because === undefined ? {} : { because: preview.because }),
           ...(preview.bound === undefined
             ? {}
             : {
@@ -873,6 +902,9 @@ export class MoneyService implements RoundMoney {
         sentence = `${preview.sentence}${preview.bound?.limit.setBy === 'spec' ? ` ${SPEC_MONEY_RECOVERY}` : ''}`;
       } else if (stop?.setBy === 'spec')
         sentence = `May use up to $${leftUsd?.toFixed(2)} more. Press Go on here. What this task used today counts toward the new amount.`;
+      // The ferret is taken out, or its record can be read again: "take it out" is over, so what helps now is said.
+      else if (stop?.because === 'record-unread' || stop?.because === 'inner-agents')
+        sentence = `May use up to $${leftUsd?.toFixed(2)} more. Press Go on here.`;
     }
     return {
       task,
@@ -882,6 +914,7 @@ export class MoneyService implements RoundMoney {
       settingUsd,
       sentence,
       allowAvailable,
+      ...(stopping ? { stopping: true as const } : {}),
       ...(leftUsd === undefined ? {} : { leftUsd }),
       ...(refusal === undefined ? {} : { refusal }),
     };
@@ -921,7 +954,7 @@ export class MoneyService implements RoundMoney {
         throw new ApiError(409, 'Approve the current spec before allowing more money.', 'version-conflict');
       await this.deps.store.finish(run);
       const probe = { ...run, generation: run.generation + 1, startedAt: this.deps.nowMs() };
-      const decision = await this.checkLocked(probe, true, facts, undefined, false);
+      const decision = await this.checkLocked(probe, true, 'card', facts, undefined, false);
       if (decision.kind !== 'allow')
         throw new ApiError(409, decision.sentence, 'money_refused', undefined, { money: decision.refusal });
       await this.matching(task, consent);
@@ -1132,7 +1165,7 @@ export class MoneyService implements RoundMoney {
       }
       try {
         // 'none': asked and not answered. checkLocked does not ask the silent Board a second time in the same look.
-        await this.one(async () => await this.checkLocked(run, false, facts ?? 'none', undefined, true, reading));
+        await this.one(async () => await this.checkLocked(run, false, 'lead', facts ?? 'none', undefined, true, reading));
       } catch (error) {
         broke = error;
         this.#blind.warnOnce('the task’s money could not be checked; no new member may start', 'the task’s money could not be checked; no new member may start', { task: run.task, error: String(error) });
@@ -1482,6 +1515,14 @@ export class MoneyService implements RoundMoney {
    * partial with the last known figure: no known figure leaves it unknown for its OWN run (never $0), and other tasks start again.
    */
   /** Whether this member's ferret record cannot be read: a read that throws, or no record while the roster is not whole (a damaged file). */
+  private async recordUnreadable(member: MoneyMemberRow): Promise<boolean> {
+    try {
+      const found = await this.deps.ferrets.get(member.id as FerretId);
+      return found === undefined && (await this.deps.ferrets.rosterComplete?.()) !== true;
+    } catch {
+      return true;
+    }
+  }
 
   private async unreadableMember(member: MoneyMemberRow, key: string, error?: unknown): Promise<void> {
     const now = this.deps.nowMs();
@@ -1500,9 +1541,11 @@ export class MoneyService implements RoundMoney {
     const history = await this.deps.store.run(member.task, member.generation);
     if (history?.stopKey == null && history?.endedAt == null) return;
     const known = member.finalUsdMicros ?? this.#source.latestRaw(member.id);
+    // Its end is now: without one it would count again on every later day, and Take out could not repair that.
+    if (member.endedAt === null) await this.deps.store.ended(member, now);
     await this.deps.store.closeMembership(member, known, true);
     this.#unreadableMembers.delete(key);
-    this.#unendable.set(key, member);
+
     this.deps.warn('a member whose ferret record cannot be read was closed with its last known figure', {
       ferret: member.id,
     });

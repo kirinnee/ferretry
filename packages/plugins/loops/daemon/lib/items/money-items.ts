@@ -65,16 +65,21 @@ export function moneyItems(input: {
             ...stop.runs.map(run => `Task ${run.task}: work is kept in \`${run.folder}\`.`),
             ...(stop.setBy === 'spec'
               ? [SPEC_MONEY_RECOVERY]
-              : unknown
-                ? [
-                    'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
-                  ]
-                : day
+              : stop.because === 'record-unread' || stop.because === 'inner-agents'
+                ? [] // The sentence above names the ferret and the way on; Usage has nothing to show for it.
+                : unknown
                   ? [
-                      moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
-                      'It stays stopped until you choose.',
+                      'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
+                      'If it cannot be read at all, take that ferret out of the run there: then the task can go on at once.',
                     ]
-                  : ['Allow more money from the app on a paired device, or approve a new spec with a higher amount.']),
+                  : day
+                    ? [
+                        moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
+                        'It stays stopped until you choose.',
+                      ]
+                    : [
+                        'Allow more money from the app on a paired device, or approve a new spec with a higher amount.',
+                      ]),
             'Or choose New spec or Drop it on the task. More rounds keeps the money already used today.',
           ].join('\n');
           await asks.raise(

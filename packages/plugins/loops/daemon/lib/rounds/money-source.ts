@@ -27,16 +27,28 @@ export interface MoneySource {
 const INNER_AGENTS_UNREAD = 'Its agent files could not be read, so whether it started agents of its own is not known.';
 const INNER_AGENTS_UNKNOWN = 'It started agents of its own, and we cannot see what they spent.';
 
-const figures = (spend: SessionSpend | undefined): Pick<MoneySession, 'usdMicros' | 'unknown'> => {
-  if (spend === undefined) return { unknown: 'Usage has not read this ferret’s spend yet.' };
-  if (!('cost' in spend)) return { unknown: spend.note };
+type Figures = Pick<MoneySession, 'usdMicros' | 'unknown' | 'notReadYet' | 'because'>;
+/** Another reason took its place: neither "not read yet" nor what Usage named is the reason any more. */
+const OTHER_REASON = { notReadYet: undefined, because: undefined, stale: undefined } as const;
+
+const figures = (spend: SessionSpend | undefined): Figures => {
+  if (spend === undefined) return { unknown: 'Usage has not read this ferret’s spend yet.', notReadYet: true };
+  // Usage's NAMED reason, never its sentence. Beside a figure that is still current it says nothing: only an unknown spend is asked why.
+  const priceList = spend.incompleteBecause === 'price-list' ? { because: 'price-list' as const } : {};
+  if (!('cost' in spend))
+    return { unknown: spend.note, ...(spend.status === 'pending' ? { notReadYet: true } : {}), ...priceList };
   const unknown =
     spend.cost.unpricedCalls > 0
       ? `${spend.cost.why ?? 'A model has no price.'} Set its price in Usage’s price list.`
       : spend.status === 'partial'
         ? (spend.note ?? 'Its transcript has only been read in part.')
         : undefined;
-  return { usdMicros: spend.cost.usdMicros, ...(unknown === undefined ? {} : { unknown }) };
+  return {
+    usdMicros: spend.cost.usdMicros,
+    ...(unknown === undefined ? {} : { unknown }),
+    ...priceList,
+    ...(spend.cost.unpricedCalls > 0 ? { because: 'price' as const } : {}),
+  };
 };
 
 export function moneySource(input: {
@@ -114,10 +126,10 @@ export function moneySource(input: {
             'cost' in read &&
             input.nowMs !== undefined &&
             (read.readAtMs === undefined || input.nowMs() - read.readAtMs > MONEY_STALE_MS);
-          const figured: Pick<MoneySession, 'usdMicros' | 'unknown'> = unreached.has(member.id)
+          const figured: Figures = unreached.has(member.id)
             ? { unknown: 'Usage could not be reached.' }
             : figures(read);
-          const reported =
+          const reported: Figures =
             old && figured.unknown === undefined
               ? { ...figured, unknown: 'Its spend was last read too long ago to be current.' }
               : figured;
@@ -125,7 +137,7 @@ export function moneySource(input: {
           // bite after a restart) keeps the highest of what it reads, what was last known and what is stored.
           const whole = read?.status === 'read' && reported.unknown === undefined;
           const held = Math.max(lastKnown.get(member.id) ?? -1, member.finalUsdMicros ?? -1);
-          const cost: Pick<MoneySession, 'usdMicros' | 'unknown'> =
+          const cost: Figures =
             reported.usdMicros !== undefined && !whole && held > reported.usdMicros
               ? { ...reported, usdMicros: held }
               : reported;
@@ -134,6 +146,8 @@ export function moneySource(input: {
           // record with usage AFTER this membership began, its figure is a floor and its spend NOW is unknown, never 'read'. Looked at
           // BEFORE a final figure is remembered: a ferret that ends a minute after its agents began must not be stored as whole.
           const inner = await innerAgentsOf(member);
+          // Usage's name for a reason counts only while the spend IS unknown: beside a figure that is still current it hides nothing.
+          const named = cost.unknown !== undefined && cost.because !== undefined;
           // A read from before a stop may miss its final request. Usage's freshness stamp must confirm it.
           if (
             inner === undefined &&
@@ -150,6 +164,12 @@ export function moneySource(input: {
           return {
             ...member,
             ...cost,
+            ...(old ? { stale: true as const } : {}),
+            // A price somebody can set is said first; agents of its own before anything that only needs time.
+            ...(inner === 'agents' && !named
+              ? { ...OTHER_REASON, unknown: INNER_AGENTS_UNKNOWN, because: 'inner-agents' as const }
+              : {}),
+            ...(inner === 'unread' && !named ? { ...OTHER_REASON, unknown: INNER_AGENTS_UNREAD } : {}),
             usdMicros: raw === undefined ? undefined : Math.max(0, raw - baseline),
             ...(inner === undefined &&
             !member.live &&
@@ -160,19 +180,11 @@ export function moneySource(input: {
             (read.readAtMs === undefined || read.readAtMs < member.endedAt)
               ? { finalPending: true, unknown: undefined }
               : {}),
-            ...(old ? { stale: true as const } : {}),
-            // Usage's NAMED reason travels as it is: a word this build does not know is simply another unknown, never a guess.
-            ...(read !== undefined && 'cost' in read && read.incompleteBecause !== undefined
-              ? { incompleteBecause: read.incompleteBecause }
-              : {}),
-            // The agents' own words win over a price-list reason (Usage's), and a floor that cannot be settled stays a floor.
-            ...(inner === 'agents'
-              ? { unknown: INNER_AGENTS_UNKNOWN, incompleteBecause: 'inner-agents' as const }
-              : {}),
-            ...(inner === 'unread' ? { unknown: INNER_AGENTS_UNREAD } : {}),
-            ...(member.readProblem === undefined ? {} : { unknown: member.readProblem }),
+            ...(member.readProblem === undefined
+              ? {}
+              : { ...OTHER_REASON, unknown: member.readProblem, because: 'record-unread' as const }),
             ...(raw !== undefined && raw < baseline
-              ? { unknown: 'The spend reading precedes this membership’s starting figure.' }
+              ? { ...OTHER_REASON, unknown: 'The spend reading precedes this membership’s starting figure.' }
               : {}),
           };
         }),
