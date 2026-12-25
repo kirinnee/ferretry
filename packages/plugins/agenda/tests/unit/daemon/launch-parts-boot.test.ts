@@ -4,9 +4,10 @@ import { LaunchParts, type FerretId, type LaunchPartSource } from '@ferretry/cor
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import agenda from '../../../daemon/index.ts';
+import { HELD_COMPACTION, RULES_COMPACTION } from '../../../daemon/lib/launch-parts.ts';
 import manifest from '../../../manifest.ts';
 
-const spec = (ferret: string) => ({ ferret }) as never;
+const spec = (ferret: string, role: 'lead' | 'helper' = 'lead') => ({ ferret, role }) as never;
 
 /** Boots Agenda and hands back what it contributes to `launch.parts`, and its provided api. */
 async function boot(ferrets: FakeFerrets) {
@@ -38,19 +39,41 @@ describe('agenda contributes FY_AGENDA to launch.parts (ports-pending: [contribu
     expect(manifest.hooks?.takes?.some(take => take.hook.name === LaunchParts.name)).toBe(true);
   });
 
-  test('a real boot contributes ONE agenda part: FY_AGENDA follows the recorded switch, else the machine default (on)', async () => {
+  test('a real boot contributes the agenda part: FY_AGENDA follows the recorded switch, else the machine default (on)', async () => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: 'f1' as FerretId });
     ferrets.add({ id: 'f2' as FerretId });
     const { host, contributions, api } = await boot(ferrets);
     try {
-      expect(contributions.map(each => each.id)).toEqual(['agenda']);
+      expect(contributions.map(each => each.id)).toEqual(['agenda', 'agenda-compaction']);
       const [only] = contributions;
       if (only === undefined) throw new Error('no agenda part');
       expect(await only.item.parts(spec('f1'))).toEqual([{ kind: 'env', env: { FY_AGENDA: '1' } }]);
       await api?.setMode('f2' as FerretId, false);
       expect(await only.item.parts(spec('f2'))).toEqual([{ kind: 'env', env: { FY_AGENDA: '0' } }]);
       expect(await only.item.parts(spec('f1'))).toEqual([{ kind: 'env', env: { FY_AGENDA: '1' } }]);
+    } finally {
+      await host.stop();
+    }
+  });
+
+  test('after a compaction a lead reads its rules, topics and items; a helper and a lead with agenda mode off read their rules alone', async () => {
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: 'f1' as FerretId });
+    ferrets.add({ id: 'f2' as FerretId });
+    const { host, contributions, api } = await boot(ferrets);
+    try {
+      const source = contributions.find(each => each.id === 'agenda-compaction')?.item;
+      if (source === undefined) throw new Error('no compaction part');
+      const part = (extra: object) => ({ kind: 'compaction', ...extra }) as never;
+      expect(await source.parts(spec('f1'))).toEqual([RULES_COMPACTION, ...HELD_COMPACTION].map(part));
+      expect(await source.parts(spec('f1', 'helper'))).toEqual([part(RULES_COMPACTION)]);
+      await api?.setMode('f2' as FerretId, false);
+      expect(await source.parts(spec('f2'))).toEqual([part(RULES_COMPACTION)]);
+      const words = JSON.stringify(RULES_COMPACTION);
+      expect(words).not.toMatch(/topic|item/u);
+      for (const each of [RULES_COMPACTION, ...HELD_COMPACTION])
+        for (const text of Object.values(each)) expect(String(text)).not.toMatch(/['%]/u);
     } finally {
       await host.stop();
     }

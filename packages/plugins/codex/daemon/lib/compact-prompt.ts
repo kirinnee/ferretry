@@ -35,7 +35,7 @@ export const compactPromptArguments = (file: string): readonly string[] => [
 ];
 
 /** The compaction prompt for one ferret: the summary Codex needs, what it must keep, and what the resumed ferret must re-read. */
-export const codexCompactPrompt = (session: string, extras?: CompactionExtras, folder?: string): string =>
+export const codexCompactPrompt = (session: string, extras?: readonly CompactionExtras[], folder?: string): string =>
   [
     'Write a handoff summary of this conversation for the agent that will resume the work: progress so far, key decisions, constraints, and what remains.',
     ...compactionKeepLines(extras),
