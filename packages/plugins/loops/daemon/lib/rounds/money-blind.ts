@@ -24,7 +24,7 @@ const BLIND_AFTER_MS = 5 * 60_000;
 /** The key of one blind episode: the first affected run and the moment its first member stood stopped. */
 export const blindKey = (first: string, sinceMs: number): string => `unknown:blind:${first}:${String(sinceMs)}`;
 
-export const BLIND_TITLE = 'Loops stopped: Ferretry could not save what they spent.';
+export const BLIND_TITLE = 'Loops stopped: spending could not be saved.';
 export const BLIND_STOP_SENTENCE =
   'Ferretry could not save what this run spent, so its helpers were stopped. Nothing goes on by itself.';
 
