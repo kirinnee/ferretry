@@ -205,7 +205,9 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
   const reopened = () => {
     const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
     if (remembered.kind !== 'read') throw new Error('not a list');
-    const machine: { answer: (request: TransportRequest) => TransportAnswer } = { answer: lost };
+    const machine: { answer: (request: TransportRequest) => TransportAnswer | Promise<TransportAnswer> } = {
+      answer: lost,
+    };
     const transport = new FakeTransport((request: TransportRequest) => machine.answer(request));
     const client = new DaemonClient({ transport, surfaces: compiled, remembered });
     void client.start();
@@ -235,6 +237,37 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
       client.stop();
     },
     200_000,
+  );
+
+  /** A computer that sleeps: the ask goes out and nothing ever comes, so only the list's own deadline ends it. */
+  const hangs = (): Promise<never> => new Promise(() => {});
+  test.each<[string, readonly (() => TransportAnswer | Promise<TransportAnswer>)[]]>([
+    ['every ask hangs', [hangs]],
+    ['the first ask hangs, the later ones are lost', [hangs, lost]],
+    ['the first ask is lost, the later ones hang', [lost, hangs]],
+  ])(
+    'a list only remembered stays while %s, and the live one takes over',
+    async (_name, answers) => {
+      const { client, machine } = reopened();
+      let asks = 0;
+      machine.answer = request => {
+        if (request.path !== '/v1/plugins') return hangs();
+        const answer = answers[Math.min(asks, answers.length - 1)] ?? hangs;
+        asks += 1;
+        return answer();
+      };
+      await wait(12_000);
+      expect(client.inventory?.kind).toBe('read');
+      await wait(78_000);
+      expect(client.inventory?.kind).toBe('read');
+      expect(client.away).toBe(true);
+      expect(asks).toBeGreaterThan(1);
+      machine.answer = request => (request.path === '/v1/plugins' ? json(inventoryOf(compiled)) : json({ cards: [] }));
+      await until(() => !client.away, 'the live list', 130_000);
+      expect(client.standing('board').state).toBe('allowed');
+      client.stop();
+    },
+    300_000,
   );
 
   test('a write to a machine that is away is not held: a press is dialled once, the outbox is told "not sent" without a dial', async () => {
