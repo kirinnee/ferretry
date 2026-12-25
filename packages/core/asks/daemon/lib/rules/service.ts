@@ -4,6 +4,7 @@ import {
   type Rule,
   type RuleAction,
   RULE_MAX_CHARACTERS,
+  RULE_TOO_LONG_CODE,
   RULES_ENDED_KEPT,
   RULES_IN_FORCE_MAX,
   type RulesDone,
@@ -18,6 +19,8 @@ export class RuleRefusal extends Error {
   constructor(
     message: string,
     readonly status: 400 | 403 | 404 | 409 | 429 | 503,
+    /** A code of its own for a refusal a screen words itself (the page chooses by the code, never by the sentence). Absent: the route's general one. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -89,7 +92,7 @@ export class RulesService {
         throw new RuleRefusal('a rule is one plain line: no line break, control or invisible character', 400);
       const words = cleaned(action.words);
       if (words === '') throw new RuleRefusal('a rule needs its words', 400);
-      if (words.length > RULE_MAX_CHARACTERS) throw new RuleRefusal(TOO_LONG, 400);
+      if (words.length > RULE_MAX_CHARACTERS) throw new RuleRefusal(TOO_LONG, 400, RULE_TOO_LONG_CODE);
     }
     if (action.action !== 'drop' && (await this.holdsSecret(action.words))) throw new RuleRefusal(SECRET_REFUSAL, 400);
     // Where the words come from, decided here and never by the ferret: the owner's own device is the owner's words; a ferret's words are

@@ -200,6 +200,14 @@ describe('the rules over the real routes', () => {
       expect((await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'add', words })).status).toBe(400);
   });
 
+  test('words over the limit are refused with a code of their own, so the page can word it itself; the other 400s keep the general one', async () => {
+    const w = world();
+    const long = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'add', words: 'x'.repeat(241) });
+    expect([long.status, JSON.parse(long.body).code]).toEqual([400, 'rule_too_long']);
+    const hidden = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'add', words: 'zero\u200Bwidth' });
+    expect([hidden.status, JSON.parse(hidden.body).code]).toEqual([400, 'refused']);
+  });
+
   test('a double quote inside the words is stored as a single quote, so a rule cannot end its own quote', async () => {
     const w = world();
     const done = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {

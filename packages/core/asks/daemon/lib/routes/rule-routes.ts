@@ -27,7 +27,7 @@ export function ruleRoutes(service: RulesService) {
       return jsonResponse(await run(ferret, 'owner'));
     } catch (error) {
       if (error instanceof RuleRefusal)
-        throw new NoEffectError(error.status, error.message, error.status === 403 ? 'forbidden' : 'refused');
+        throw new NoEffectError(error.status, error.message, error.code ?? (error.status === 403 ? 'forbidden' : 'refused'));
       throw error;
     }
   };

@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
-import { isOwners, pacificTime, quoted, RulesPanel, whoWrote } from '../../../app/features/asks/rules-panel.tsx';
+import { damagedText, isOwners, pacificTime, quoted, refusalText, RulesPanel, whoWrote } from '../../../app/features/asks/rules-panel.tsx';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -253,11 +253,85 @@ describe('Rules you gave', () => {
     expect(root.querySelectorAll('[data-rule]')).toHaveLength(2);
   });
 
-  it('says a damaged rules file in the daemon’s own sentence instead of an empty list', async () => {
-    const damaged = 'Your rules could not be read; ask the owner.';
+  it('says a damaged rules file to the owner in its own words, with the file and what works, instead of an empty list', async () => {
+    const damaged = 'the rules file could not be read (it is damaged, or newer than this program) and was left as it is';
     const { client } = scripted(() => ({ inForce: [], damaged }));
     const root = await show(client);
-    expect(root.querySelector('[data-rules-damaged]')?.textContent).toBe(damaged);
+    expect(root.querySelector('[data-rules-damaged]')?.textContent).toBe(
+      'This ferret’s rules cannot be read, so none of them counts now. The file is state/asks/rules/f1.json in the Ferretry home. Mend it, or move it away to start with no rules.',
+    );
+    expect(root.querySelector('[data-rules-damaged]')?.textContent).not.toContain(damaged);
     expect(root.querySelector('[data-rules-damaged]')?.className).toContain('text-err');
+  });
+
+  it('leaves out zero-width and direction-control characters, so a right-to-left override cannot turn the row backwards', async () => {
+    const hidden = `Keep it short\u200b and plain.\u202e read this backwards`;
+    expect(quoted(hidden)).toBe('“Keep it short and plain. read this backwards”');
+    const { client } = scripted(() => ({ inForce: [{ ...RULE_1, words: hidden }] }));
+    const root = await show(client);
+    expect(root.querySelector('[data-rule]')?.textContent).not.toMatch(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u);
+  });
+
+  it('keeps the keyboard where it was: Change opens in the box, Cancel and Keep and a saved change go back to the row, a refusal back to the box', async () => {
+    const sentence = 'A rule is one sentence.';
+    let refuse = true;
+    const { client } = scripted(
+      () => ({ inForce: [RULE_1, RULE_2] }),
+      () => {
+        if (refuse) throw new Error(sentence);
+        return { inForce: [RULE_1, RULE_2] };
+      },
+    );
+    const root = await show(client);
+    const change = (id: string) => must(root.querySelector<HTMLButtonElement>(`[data-rule="${id}"] button`), `Change of ${id}`);
+    await interact(() => change('R1').click());
+    await settle();
+    expect(document.activeElement?.tagName).toBe('TEXTAREA');
+    await press(root, 'Cancel');
+    expect(document.activeElement).toBe(change('R1'));
+    await interact(() => change('R1').click());
+    await settle();
+    await type(root, 'New words for rule R1', 'Something else.');
+    await press(root, 'Save');
+    expect(root.querySelector('[data-rule-refused]')?.textContent).toBe(sentence);
+    expect(document.activeElement?.tagName).toBe('TEXTAREA');
+    refuse = false;
+    await press(root, 'Save');
+    expect(document.activeElement).toBe(change('R1'));
+    const remove = must(
+      [...root.querySelectorAll<HTMLButtonElement>('[data-rule="R2"] button')].find(each => each.textContent?.trim() === 'Remove'),
+      'Remove of R2',
+    );
+    await interact(() => remove.click());
+    await settle();
+    expect(document.activeElement?.textContent?.trim()).toBe('Keep');
+    await press(root, 'Keep');
+    expect(document.activeElement).toBe(change('R2'));
+  });
+
+  it('words a refusal for the owner by its CODE, never by the daemon’s words: words over the limit say how long a rule may be, every other refusal is drawn as the daemon wrote it', async () => {
+    const coded = (code: string, message: string): Error => Object.assign(new Error(message), { code });
+    expect(refusalText(coded('rule_too_long', 'a rule is one sentence, 240 characters at most: the owner’s own words'))).toBe(
+      'Not saved. Write one sentence of at most 240 characters.',
+    );
+    // the same words under another code are NOT reworded: the page chooses by the code
+    expect(refusalText(coded('refused', 'a rule is one sentence, 240 characters at most: the owner’s own words'))).toBe(
+      'a rule is one sentence, 240 characters at most: the owner’s own words',
+    );
+    expect(refusalText(new Error('plain'))).toBe('plain');
+    const { client } = scripted(
+      () => ({ inForce: [RULE_1, RULE_2] }),
+      () => {
+        throw coded('rule_too_long', 'a rule is one sentence, 240 characters at most');
+      },
+    );
+    const root = await show(client);
+    await interact(() => must(root.querySelector<HTMLButtonElement>('[data-rule="R1"] button'), 'Change').click());
+    await settle();
+    await type(root, 'New words for rule R1', 'Something else.');
+    await press(root, 'Save');
+    expect(root.querySelector('[data-rule="R1"] [data-rule-refused]')?.textContent).toBe(
+      'Not saved. Write one sentence of at most 240 characters.',
+    );
   });
 });
