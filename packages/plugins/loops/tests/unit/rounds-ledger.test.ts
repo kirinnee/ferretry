@@ -518,6 +518,16 @@ describe('the prompts carry the ledger’s open needs in full, by id', () => {
     expect(fixerPrompt('F12', 2, [need({ line: undefined })])).toContain('at src/a.ts: the full words');
   });
 
+  test('the reviewer prompt names the three weights and says what a low finding does', () => {
+    const text = reviewerPrompt(base);
+    expect(text).toContain('high = data lost');
+    expect(text).toContain('medium = a wrong result or a broken rule somebody can meet');
+    expect(text).toContain('low = wording, a comment, an input nobody gives');
+    expect(text).toContain('If you are not sure between two, take the higher');
+    expect(text).toContain('A failing test or a wrong result for an input somebody can meet is at least medium');
+    expect(text).toContain('does not block');
+  });
+
   test('every reviewer prompt, fresh or woken, carries them with the verdict flags; none when nothing is open', () => {
     const open = [need()];
     for (const text of [reviewerPrompt({ ...base, needs: open }), headMovedLine('F12', HEAD_C, open)]) {

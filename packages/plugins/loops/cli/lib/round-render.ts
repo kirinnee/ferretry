@@ -1,5 +1,13 @@
 /** The words `fy round` prints: the answer first, short lines, ids a reviewer can copy back. */
-import type { DesignAnswer, FindingsAnswer, RoundsAnswer, Ruling, VerdictAnswer } from '../../contract/index.ts';
+import {
+  type DesignAnswer,
+  type Finding,
+  type FindingsAnswer,
+  isSmallNote,
+  type RoundsAnswer,
+  type Ruling,
+  type VerdictAnswer,
+} from '../../contract/index.ts';
 
 export const renderFindings = (answer: FindingsAnswer): string =>
   `${[
@@ -15,6 +23,14 @@ export const renderDesign = (answer: DesignAnswer): string =>
 
 export const renderVerdict = (answer: VerdictAnswer): string =>
   `${answer.verdict.verdict} on ${answer.verdict.sha} recorded for ${answer.task} round ${String(answer.round)}\n`;
+
+/** The findings written down and not fixed because they are small (weighed low): listed apart so the lead can have them repaired in one go. */
+const smallNotes = (findings: readonly Finding[]): readonly string[] => {
+  const small = findings.filter(isSmallNote);
+  return small.length === 0
+    ? []
+    : [`Small notes, not fixed (${String(small.length)})`, ...small.map(note => `  ${note.id}  ${note.text}`)];
+};
 
 export const renderRound = (answer: RoundsAnswer): string => {
   const round = answer.round;
@@ -34,6 +50,7 @@ export const renderRound = (answer: RoundsAnswer): string => {
           : ` ${finding.file}${finding.line === undefined ? '' : `:${String(finding.line)}`}`;
       return `  ${finding.id}  ${finding.issue}  ${finding.severity} ${finding.lens}${place}  by ${finding.reviewer}\n    ${finding.text}`;
     }),
+    ...smallNotes(round.findings),
   ];
   return `${lines.join('\n')}\n`;
 };

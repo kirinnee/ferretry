@@ -1,6 +1,12 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
-import { classify, classifyWithReason, EvidenceSchema, FindingSchema } from '../../../../contract/index.ts';
+import {
+  classify,
+  classifyWithReason,
+  EvidenceSchema,
+  FindingSchema,
+  isSmallNote,
+} from '../../../../contract/index.ts';
 import { ev, finding } from './support.ts';
 
 describe('classify', () => {
@@ -52,6 +58,46 @@ describe('classify', () => {
   test('a finding with no file is judged on its evidence alone', () => {
     const { file: _file, line: _line, ...rest } = finding({ id: 'n' });
     should(classify(FindingSchema.parse({ ...rest, outsideDiff: false }))).equal('need');
+  });
+
+  describe('a small note: a finding weighed low does not block', () => {
+    const SMALL = 'small: written down, does not block';
+
+    test('low with a failing test is a note: no verifier, no need', () => {
+      const f = finding({ id: 'l', severity: 'low', evidence: [ev('test', 'x')] });
+      should(classify(f)).equal('note');
+      should(classifyWithReason(f).reason).equal(SMALL);
+      should(isSmallNote(f)).be.true();
+    });
+
+    test('low by reading alone is a note, so no verifier is started for it', () => {
+      should(classify(finding({ id: 'l', severity: 'low', evidence: [ev('code-reading', 'x')] }))).equal('note');
+    });
+
+    test('low with goal evidence still counts: a goal of the plan is missed at any weight', () => {
+      should(classify(finding({ id: 'l', severity: 'low', evidence: [ev('goal', 'the spec says X')] }))).equal('need');
+    });
+
+    for (const lens of ['security', 'data'] as const) {
+      test(`low under the lens ${lens} is not taken on the word "low": proof counts, reading is tried out`, () => {
+        should(classify(finding({ id: 'l', severity: 'low', lens, evidence: [ev('test', 'x')] }))).equal('need');
+        should(classify(finding({ id: 'l', severity: 'low', lens, evidence: [ev('code-reading', 'x')] }))).equal(
+          'verify',
+        );
+      });
+    }
+
+    test('medium by reading is tried out first; medium with a test is a need (as today)', () => {
+      should(classify(finding({ id: 'm', severity: 'medium', evidence: [ev('code-reading', 'x')] }))).equal('verify');
+      should(classify(finding({ id: 'm', severity: 'medium', evidence: [ev('test', 'x')] }))).equal('need');
+      should(isSmallNote(finding({ id: 'm', severity: 'medium' }))).be.false();
+    });
+
+    test('an outside-diff low note keeps its own reason, not the small one', () => {
+      const f = finding({ id: 'o', severity: 'low', outsideDiff: true });
+      should(classify(f)).equal('note');
+      should(isSmallNote(f)).be.false();
+    });
   });
 
   test('blank evidence is refused at the boundary and counts for nothing in code', () => {

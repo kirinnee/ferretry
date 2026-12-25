@@ -183,6 +183,25 @@ describe('the runner on rows that are not what it wrote', () => {
     expect(told?.message).toContain('1 finding(s) were code reading only and a verifier could not turn them');
   });
 
+  test('a round with only a low finding passes in round 1 with no verifier, and the pass says how many small notes were left', async () => {
+    const r = await rig();
+    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
+    const reviewer = await toReviewing(r);
+    await review(r, reviewer, 1, HEAD_A, 'ready', [
+      {
+        ...NEED,
+        severity: 'low',
+        evidence: [{ kind: 'code-reading', detail: 'a comment is above the wrong function' }],
+      },
+    ]);
+    await r.ticks(3);
+    expect((await r.run())?.state).toBe('passed');
+    expect(r.fakes.ferretOf(1, 'verify-fnd-1')).toBeUndefined();
+    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
+    expect(told?.message).toContain('1 small note(s) were written down and not fixed');
+    expect(told?.message).toContain('fy round show F12');
+  });
+
   describe('what the pass notice says of the pull request', () => {
     const MINE = 'https://github.com/o/r/pull/9';
     /** The notice the lead gets when the first round passes on HEAD_A, for a task whose live PRs are `prs`. */

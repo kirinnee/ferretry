@@ -78,6 +78,7 @@ export const reviewerPrompt = (input: {
       ? ''
       : `A performance finding must name one of the spec's ranked parameters (${input.performance.ranked.join(', ')}; ${input.performance.mode}), or it is only a note.`,
     'A finding BLOCKS only when it shows a concrete failure: `--evidence test:<a failing test>`, `input:<exact input and the wrong output>`, `goal:<the spec goal it misses, quoted>` or `rule:<the written rule it breaks, quoted>`. Reading the code alone (`code-reading:`) makes a note. A problem in code this change did not touch counts when you say how this change reaches it (`--outside-diff --reach "..."`).',
+    'Weigh each finding with `--severity`: high = data lost, a sign-in broken, money wrong or a crash in normal use; medium = a wrong result or a broken rule somebody can meet; low = wording, a comment, an input nobody gives. If you are not sure between two, take the higher. A failing test or a wrong result for an input somebody can meet is at least medium. A low finding is written down as a small note: it does not block and it opens no round (except under the lenses security and data, or with `goal:` evidence, where it is still tried out).',
     `Send each finding with \`fy round finding ${input.task} --sha ${input.head} --lens <lens> --severity <low|medium|high> --text "..." --evidence <kind:detail>\`. ${
       input.openIssues.length === 0
         ? 'There are no open issues yet.'

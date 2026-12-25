@@ -8,6 +8,7 @@ import {
   LoopsEndpoints,
   type RoundDetail,
   classifyWithReason,
+  isSmallNote,
   stepBackLine,
 } from '../../contract/index.ts';
 import { ageLabel, runText, watchFacts } from '../lib/detail-view.ts';
@@ -131,7 +132,8 @@ export function RoundDetailSections({
           )}
           <Findings title="Needs" lines={detail.needs} />
           <Findings title="To verify" lines={detail.verify} />
-          <Findings title="Notes" lines={detail.notes} />
+          <Findings title="Notes" lines={detail.notes.filter(note => !isSmallNote(note))} />
+          <Findings title="Small notes, not fixed" lines={detail.notes.filter(isSmallNote)} />
           {judge === null ? null : (
             <section aria-label="Judge outcome">
               <h4 className="fy-round-detail__subheading">
