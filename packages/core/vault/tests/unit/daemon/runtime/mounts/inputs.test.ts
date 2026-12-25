@@ -343,12 +343,12 @@ describe('the input routes: a card of many secrets, and the ways its press fails
       },
     });
 
-    const response = await inputRequestRoutes(service)[DELIVER](callOf(governedDevice(allow, spent), press));
+    const error = await refusal(inputRequestRoutes(service)[DELIVER](callOf(governedDevice(allow, spent), press)));
 
-    should(response.status).be.aboveOrEqual(400);
-    should(json(response).code).equal('gone');
-    should(response.body).not.containEql(VALUE);
-    should(response.body).not.containEql(padInputValue(VALUE));
+    should(error?.status).equal(410);
+    should(error?.message).equal('the request is already expired');
+    should(JSON.stringify(error)).not.containEql(VALUE);
+    should(error?.message).not.containEql(padInputValue(VALUE));
   });
 
   it('should spend one proof for the whole press of many rows, however many rows it wrote', async () => {
