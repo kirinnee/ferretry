@@ -204,13 +204,33 @@ const unended = (text: string): string => {
   return line.slice(0, end);
 };
 
+/** A row in its own words, without a `(new)` or a `new` at its end. */
+const plainRow = (words: string): string =>
+  unended(unended(words.replace(EVERY_NEW_MARK, ' ').replace(/`|\*\*/gu, '')).replace(/ ?[:—–] ?new$/iu, ''));
+
 /** Every row that counts as `new`, marked or not, in its own words without the mark: what a person is told was decided. */
 export const newDecisionsIn = (markdown: string): readonly string[] =>
   decisionRows(markdown)
     .filter(row => row.source === 'new')
-    .map(row =>
-      unended(unended(row.words.replace(EVERY_NEW_MARK, ' ').replace(/`|\*\*/gu, '')).replace(/ ?[:—–] ?new$/iu, '')),
-    );
+    .map(row => plainRow(row.words));
+
+/** A known mark a ferret wrote at the FRONT of a row: `owner: …`, `**rule:** …`, `(new) …`. A dash goes with it only before a space: `--force` is a word. */
+const FRONT_MARK =
+  /^[\s*_`]*(?:[[(]\s*(owner|lead|rule|new)\s*[)\]]|(owner|lead|rule|new)[\s*_`]*:)[*_`]*\s*(?:[:—–-]+\s+)?/iu;
+
+/**
+ * The rows to SHOW the owner as decisions not made yet, in the plan's own words: {@link newDecisionsIn} without the rows that say
+ * `owner:` or `rule:` at their front (a `lead:` row stays: the ferret decided it). For words on a screen ALONE. Who is asked is still read
+ * with the strict mark at the END, where such a row counts as new, so a mark at the front never saves a yes.
+ */
+export const undecidedIn = (markdown: string): readonly string[] =>
+  decisionRows(markdown).flatMap(row => {
+    if (row.source !== 'new') return [];
+    const front = FRONT_MARK.exec(row.words);
+    const mark = (front?.[1] ?? front?.[2])?.toLowerCase();
+    const saysNew = NEW_MARK.test(row.words) || MARK.exec(row.words)?.[1]?.toLowerCase() === 'new';
+    return (mark === 'owner' || mark === 'rule') && !saysNew ? [] : [plainRow(row.words.replace(FRONT_MARK, ''))];
+  });
 
 /** One labelled line: `Time: 20 minutes`, `money : none`. The label is case-insensitive; spaces around the colon and the line are fine. */
 const LABELLED_LINE = /^[ \t]*(time|money)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
