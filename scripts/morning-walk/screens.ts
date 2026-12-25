@@ -12587,6 +12587,13 @@ async function s100(rig: Rig, w: World): Promise<void> {
           tool: `mcp__demo__ping ## {"title":"A made-up note title","body":"${'0123456789'.repeat(60)}"}`,
         },
         {
+          key: 'mcp350',
+          command: '',
+          reason: '',
+          answer: 'allow',
+          tool: `mcp__demo__ping ## {"title":"A made-up note title","body":"${'abcdefghij'.repeat(35)}"}`,
+        },
+        {
           key: 'mcp',
           command: '',
           reason: '',
