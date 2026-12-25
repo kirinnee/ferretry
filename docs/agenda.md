@@ -990,7 +990,8 @@ Requests screen shows the change as it is now); several held edits by one ferret
 each is not built); a Request the owner answered or dismissed while the edit stayed held is not raised again for that edit, and
 one the owner answered that the daemon then ended before a restart is the one case a repeated edit is not asked about; a
 Request raised for an edit before a restart is not given its author again (the status says it is not known); what a plugin's own
-route saves for a person (Warden's layers, Loops' settings, a login's budget) is not claimed as the owner's, so it reads as made by nobody known; a ferret that
+route saves for a person through `ConfigPort.writeAsOwner` or `writeAsCaller` (Warden's settings, Loops' settings, a login's budget) is claimed as
+the owner's by the kernel, from the call's own credential; one saved through a plain `write` (a trusted MCP organization) still reads as made by nobody known; a ferret that
 is renamed after it made an edit still has the OLD callsign in the Request's stored text (the entry looks the name up fresh), so
 that text can later point at another ferret; an edit that has had 20 Requests is no longer raised: the daemon says so once in its log
 and the entry in the app is the only sign.
