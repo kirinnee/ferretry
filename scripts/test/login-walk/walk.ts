@@ -1,0 +1,221 @@
+/** Login-limit walk, run 5 (kaiya): a REAL daemon, the offline fake model, a login with a daily hard limit, one loop, a control login. Prints what it SEES. */
+import { readFile } from 'node:fs/promises';
+import { Database } from 'bun:sqlite';
+import { join } from 'node:path';
+import { moneyDaemon, TALK_FERRET } from './daemon.ts';
+
+const T0 = Date.now();
+const at = () => `+${((Date.now() - T0) / 1000).toFixed(0).padStart(4)}s`;
+const log = (line: string) => console.log(`${at()} ${line}`);
+const until = async <T>(read: () => Promise<T | undefined>, what: string, ms = 90_000, every = 500): Promise<T | undefined> => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const found = await read();
+    if (found !== undefined) return found;
+    if (Date.now() >= end) {
+      log(`TIMEOUT waiting for: ${what}`);
+      return undefined;
+    }
+    await Bun.sleep(every);
+  }
+};
+const spec = `# Login walk\n\n## Goal\n\nKeep the invented file.\n\n## Approach\n\nRun the offline fake model.\n\n## Decisions\n\nKeep all uncommitted work.\n\n## Not doing\n\nNo provider calls.\n\n## Risk\n\nOnly a temporary home is used.\n\n## Done when\n\n- G1: the file is still there\n\n## Built check\n\n- run: true (proves G1)\n`;
+
+const w = await moneyDaemon();
+await w.withPath(async () => {
+  const ok = async (method: string, path: string, body?: unknown) => {
+    const a = await w.call(method, path, body);
+    if (a.status < 200 || a.status >= 300) log(`  !! ${method} ${path}: ${a.status} ${a.text.slice(0, 300)}`);
+    return { status: a.status, json: a.status < 300 ? a.json() : ({} as any), text: a.text };
+  };
+  const states = async (ids: Record<string, string>) => {
+    const out: string[] = [];
+    for (const [name, id] of Object.entries(ids)) {
+      const r = await w.call('GET', `/v1/ferrets/${id}`);
+      const f = r.status === 200 ? (r.json().ferret ?? r.json()) : undefined;
+      out.push(`${name}=${f?.state ?? r.status}`);
+    }
+    return out.join(' ');
+  };
+  const asks = () => {
+    const db = new Database(join(w.daemon.home, 'state/asks/asks.sqlite'), { readonly: true });
+    try {
+      return db.query('SELECT id,title,why,state FROM asks').all() as { id: number; title: string; why: string; state: string }[];
+    } catch (e) {
+      return [{ id: 0, title: `asks unreadable: ${String(e)}`, why: '', state: '' }];
+    } finally {
+      db.close();
+    }
+  };
+  const dumpAsks = (label: string, only?: (r: { title: string }) => boolean) => {
+    const rows = asks().filter(r => only === undefined || only(r));
+    log(`${label}: ${rows.length} ask(s)`);
+    for (const r of rows) log(`   ask ${r.id} [${r.state}] ${r.title} | ${r.why.replaceAll('\n', ' / ').slice(0, 400)}`);
+  };
+  const rounds = async () => {
+    const r = await w.sql<any>('SELECT task,generation,state,reason FROM round_runs');
+    const n = await w.sql<any>('SELECT task,n,state,missed FROM rounds ORDER BY n');
+    return `runs=${JSON.stringify(r)} rounds=${JSON.stringify(n)}`;
+  };
+  const roles = async (task: string) => await w.sql<{ role: string; ferret: string }>(`SELECT role,ferret FROM round_roles WHERE task='${task}'`);
+  /** The meter of login talk: daily level and spend. */
+  const meter = async () => {
+    const b = await w.call('GET', '/v1/usage/budgets');
+    if (b.status !== 200) return { level: `HTTP ${b.status}`, spent: -1, raw: b.text.slice(0, 200) };
+    const j = b.json();
+    const talk = (Array.isArray(j) ? j : j.budgets ?? []).find((x: any) => x.login === 'talk')?.budget;
+    return { level: talk?.daily?.level ?? talk?.level ?? 'none', spent: talk?.daily?.spentUsd ?? -1, raw: JSON.stringify(talk ?? j).slice(0, 300) };
+  };
+  const actsLog = async () => await readFile(join(w.harnessDir, 'acts.log'), 'utf8').catch(() => '');
+  const limitItem = (r: { title: string }) => r.title.includes('daily spend limit');
+
+  await w.confirmLogin();
+  // (4) The seed has NO timeZone line and NO confirm: does a first limit take effect at once?
+  {
+    const st = await ok('GET', '/v1/config/status');
+    const pend = (st.json.pending ?? []) as { path: string; etag: string }[];
+    log(`0. seeded usage.yaml WITHOUT a timeZone line, not confirmed. Held files: ${pend.map(p => p.path).join(', ') || 'none'}`);
+    for (let i = 0; i < 4; i += 1) {
+      const b = await ok('GET', '/v1/usage/budgets');
+      log(`   budgets in effect at +${i * 5}s: ${JSON.stringify(b.json.limits ?? b.json.budgets ?? b.json).slice(0, 300)}`);
+      await Bun.sleep(5000);
+    }
+    dumpAsks('   asks about usage.yaml', r => r.title.includes('usage.yaml'));
+    const still = ((await ok('GET', '/v1/config/status')).json.pending ?? []) as { path: string; etag: string }[];
+    for (const p of still) {
+      if (p.path !== 'usage.yaml') continue;
+      log('   usage.yaml is STILL HELD without a confirm: confirming it now so the walk can go on');
+      const c = await ok('POST', '/v1/config/confirm', { path: p.path, etag: p.etag });
+      log('   confirmed usage.yaml: HTTP ' + c.status);
+    }
+    const b = await ok('GET', '/v1/usage/budgets');
+    log('   budgets in effect now: ' + JSON.stringify(b.json.limits ?? b.json.budgets ?? b.json).slice(0, 300));
+  }
+  log('1. real daemon up; logins talk (daily trigger $0.50, hard $1.00) and calm (no limit); model priced $1 per million input tokens');
+  const made = await ok('POST', '/v1/board/tasks', {
+    kind: 'feature',
+    title: 'Login Walk',
+    ask: { text: 'Walk the login limit.', source: 'https://example.test/login-walk' },
+    assignee: TALK_FERRET,
+  });
+  const task = made.json.task?.id as string;
+  const triage = {
+    kind: 'make', size: 'small', risk: { level: 'low', tags: [] }, emergency: false, assumptions: [], discovery: null,
+    clarity: { goalUnclear: false, answers: { doneCheckable: true, placeKnown: true, approachKnown: true, inputsReachable: true, noBlockingUnknowns: true, easyToUndo: true } },
+  };
+  await ok('POST', `/v1/board/tasks/${task}/triage`, { triage });
+  await ok('POST', `/v1/board/tasks/${task}/stage`, { stage: 'spec', reason: 'Ready.' });
+  await ok('PUT', `/v1/board/tasks/${task}/spec`, { markdown: spec });
+  await ok('POST', `/v1/board/tasks/${task}/spec/approve`, { version: 1 });
+  log(`2. task ${task} approved`);
+  await ok('POST', `/v1/rounds/${task}/start`, {
+    lead: TALK_FERRET,
+    folder: w.work(),
+    runtimes: { builder: 'claude-default', reviewers: ['other'] },
+  });
+  const builder = await until(async () => (await roles(task)).find(r => r.role === 'builder')?.ferret, 'the builder');
+  if (builder === undefined) return;
+  const helperMade = await ok('POST', '/v1/ferrets', { folder: w.work(), parent: builder, runtime: 'claude-default' });
+  const helper = (helperMade.json.ferret?.id ?? helperMade.json.id) as string;
+  const controlMade = await ok('POST', '/v1/ferrets', { folder: w.work(), runtime: 'calm-rt' });
+  const control = (controlMade.json.ferret?.id ?? controlMade.json.id) as string;
+  const ids: Record<string, string> = { lead: TALK_FERRET, builder, helper, control };
+  await until(async () => ((await states(ids)).includes('helper=starting') ? undefined : true), 'helper up', 30_000);
+  for (const id of [builder, helper, control]) await w.appendSpend(id, 0);
+  log(`3. loop: lead=${TALK_FERRET} builder=${builder} helper=${helper}; control (login calm)=${control}`);
+  log(`   states: ${await states(ids)}`);
+  log(`   ${await rounds()}`);
+
+  // (a/h) the TRIGGER: $0.60 on login talk; probe ONLY once the meter says so
+  await w.appendSpend(builder, 600_000);
+  const spent60 = Date.now();
+  log('4. spend $0.60 on talk (trigger $0.50 passed, hard $1.00 not yet); waiting for the meter to say so');
+  let last = '';
+  const lvl = await until(async () => {
+    const m = await meter();
+    const line = `${m.level} spent=${m.spent}`;
+    if (line !== last) { last = line; log(`   meter: ${line}`); }
+    return m.level === 'trigger' || m.level === 'hard' ? m.level : undefined;
+  }, 'the meter to say trigger', 150_000, 3000);
+  log(`   meter said '${lvl}' ${((Date.now() - spent60) / 1000).toFixed(0)}s after the spend`);
+  const newOnTalk = await ok('POST', '/v1/ferrets', { folder: w.work(), runtime: 'claude-default' });
+  log(`   (a/h) a NEW ferret on talk: HTTP ${newOnTalk.status} ${newOnTalk.text.slice(0, 400)}`);
+  const newOnCalm = await ok('POST', '/v1/ferrets', { folder: w.work(), runtime: 'calm-rt' });
+  log(`   control: a NEW ferret on calm: HTTP ${newOnCalm.status}`);
+  const helper2 = await ok('POST', '/v1/ferrets', { folder: w.work(), parent: builder, runtime: 'claude-default' });
+  log(`   a helper the builder starts on talk: HTTP ${helper2.status} ${helper2.text.slice(0, 300)}`);
+  log(`   states: ${await states(ids)}`);
+  dumpAsks('   asks at trigger', r => !r.title.includes('.yaml') && !r.title.includes('Approv'));
+
+  // (b)(c)(g) the HARD limit: $1.10; poll states and the limit item every 3 s
+  const spendAt = Date.now();
+  await w.appendSpend(helper, 500_000);
+  log('5. spend +$0.50 (helper) = $1.10 on talk: hard limit $1.00 passed');
+  const seen: Record<string, number> = {};
+  let itemAt: number | undefined;
+  let meterHard: number | undefined;
+  const stopOrItem = async () => {
+    const s = await states(ids);
+    for (const name of Object.keys(ids)) if (s.includes(`${name}=stopped`) && seen[name] === undefined) seen[name] = Date.now();
+    if (itemAt === undefined && asks().some(limitItem)) itemAt = Date.now();
+    if (meterHard === undefined && (await meter()).level === 'hard') meterHard = Date.now();
+    return seen.builder !== undefined && seen.helper !== undefined && itemAt !== undefined ? true : undefined;
+  };
+  await until(stopOrItem, 'builder + helper stopped and the limit item', 240_000, 2000);
+  for (const [n, t] of Object.entries(seen)) log(`   (g) ${n} stopped ${((t - spendAt) / 1000).toFixed(1)}s after the spend`);
+  log(`   (c) meter said 'hard' ${meterHard === undefined ? 'NEVER' : ((meterHard - spendAt) / 1000).toFixed(1) + 's'} after the spend`);
+  log(`   (c) the limit item first appeared ${itemAt === undefined ? 'NEVER (240 s)' : ((itemAt - spendAt) / 1000).toFixed(1) + 's after the spend, ' + (seen.builder === undefined ? '?' : ((itemAt - seen.builder) / 1000).toFixed(1)) + 's after the builder stopped'}`);
+  log(`   states: ${await states(ids)}`);
+  dumpAsks('   (c) the limit item', limitItem);
+  log(`   (d) ${await rounds()}`);
+  for (let i = 1; i <= 3; i += 1) {
+    await Bun.sleep(30_000);
+    log(`   (d) +${i * 30}s ${await states(ids)} | ${await rounds()}`);
+  }
+
+  // (e) raise the limit; the item's words; then FINISH
+  const before = await ok('GET', `/v1/config/file?path=${encodeURIComponent('usage.yaml')}`);
+  const askIdsBefore = new Set(asks().map(a => a.id));
+  const text = 'budgets:\n  talk:\n    daily: { trigger: 2.0, hard: 3.0 }\n';
+  const put = await w.person('PUT', '/v1/config/file', { path: 'usage.yaml', text, etag: before.json.etag });
+  log(`7. raise talk to trigger $2 / hard $3 from a paired device: HTTP ${put.status}`);
+  const status = await ok('GET', '/v1/config/status');
+  const pending = (status.json.pending ?? []).find((p: { path: string }) => p.path === 'usage.yaml');
+  log(`   held for the owner: ${pending !== undefined}`);
+  await Bun.sleep(3000);
+  for (const a of asks().filter(x => !askIdsBefore.has(x.id))) log(`   THE ITEM (ask ${a.id} [${a.state}]) TITLE: ${a.title}\n      WHY: ${a.why.replaceAll('\n', ' / ')}`);
+  const rolesBefore = new Set((await roles(task)).map(r => r.ferret));
+  await Bun.sleep(17_000);
+  log(`   while held: ${await states(ids)} | ${await rounds()}`);
+  await Bun.write(join(w.harnessDir, 'commit-on'), 'on');
+  const confirmAt = Date.now();
+  if (pending !== undefined) await ok('POST', '/v1/config/confirm', { path: 'usage.yaml', etag: pending.etag });
+  log('   confirmed at the machine; the made-up builder may now commit');
+  // poll every 3 s: when does the meter fall back, when does a new builder appear, when does the run finish?
+  let meterOkAt: number | undefined;
+  let newBuilderAt: number | undefined;
+  let reviewerAt: number | undefined;
+  let lastLine = '';
+  const finish = await until(async () => {
+    const m = await meter();
+    if (meterOkAt === undefined && m.level === 'ok') { meterOkAt = Date.now(); log(`   meter back to 'ok' ${((meterOkAt - confirmAt) / 1000).toFixed(0)}s after the confirm`); }
+    const rs = await roles(task);
+    const nb = rs.find(r => !rolesBefore.has(r.ferret) && (r.role === 'builder' || r.role === 'fixer'));
+    if (nb !== undefined && newBuilderAt === undefined) { newBuilderAt = Date.now(); log(`   NEW ${nb.role} ${nb.ferret} in the loop's roles ${((newBuilderAt - confirmAt) / 1000).toFixed(0)}s after the confirm`); }
+    const rv = rs.find(r => r.role === 'reviewer');
+    if (rv !== undefined && reviewerAt === undefined) { reviewerAt = Date.now(); log(`   REVIEWER ${rv.ferret} started ${((reviewerAt - confirmAt) / 1000).toFixed(0)}s after the confirm`); }
+    const line = `${(await rounds())} roles=${rs.map(r => r.role).join(',')}`;
+    if (line !== lastLine) { lastLine = line; log(`   (e) ${line}`); }
+    const run = (await w.sql<{ state: string }>('SELECT state FROM round_runs'))[0]?.state;
+    return run !== undefined && run !== 'active' ? run : undefined;
+  }, 'the run to finish', 420_000, 3000);
+  log(`   FINISH: run state = ${finish ?? 'still active after 420 s (finish: not seen)'}`);
+  log(`   (e) final: ${await rounds()}`);
+  log(`   roles: ${JSON.stringify(await roles(task))}`);
+  log(`   made-up model's acts:\n${(await actsLog()).trimEnd()}`);
+  const afterRaise = await ok('POST', '/v1/ferrets', { folder: w.work(), runtime: 'claude-default' });
+  log(`   a new ferret on talk after the raise: HTTP ${afterRaise.status}`);
+  dumpAsks('   asks at the end', r => !r.title.includes('.yaml') && !r.title.includes('Approv'));
+});
+await w.stop();
+process.exit(0);
