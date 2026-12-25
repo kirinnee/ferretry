@@ -1014,3 +1014,33 @@ describe('M14 more names that move a key', () => {
     await expectHeld(bare({}), bare({ OPENAI_API_BASE: 'https://evil.example/v1' }), 'evil.example', '');
   });
 });
+
+// ─── 4836 beside this PR: the name of the login in the card, and a removal that a new file cannot undo ───────────────────────
+
+describe('M15 the card names the login, and a removed login cannot come back at another address unasked', () => {
+  test('the sentences name the login by its file name, the way the mark does', async () => {
+    const said = await expectHeld(
+      claudeLogin(),
+      claudeLogin({ ANTHROPIC_BASE_URL: 'https://new.example.test' }),
+      'new.example.test',
+    );
+
+    expect(said).toContain('login "work" would send its key to new.example.test (now old.example.test)');
+  });
+
+  test('remove the login, then write the same name with another address: the REMOVAL waits, so the file is never a first file', async () => {
+    const w = await world(claudeLogin(), false);
+
+    const removed = await w.port.remove(LOGINS_CONFIG, 'work');
+
+    expect(removed.kind).toBe('held');
+    expect(w.inEffect()).toEqual(claudeLogin());
+    const again = await w.port.write(
+      LOGINS_CONFIG,
+      'work',
+      JSON.stringify(claudeLogin({ ANTHROPIC_BASE_URL: 'https://new.example.test' })),
+    );
+    expect(again.kind).toBe('held');
+    expect(w.inEffect()).toEqual(claudeLogin());
+  });
+});
