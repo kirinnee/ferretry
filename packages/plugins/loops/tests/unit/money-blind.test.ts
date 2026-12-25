@@ -588,3 +588,21 @@ test('F3: a run that waits for Kirin at its limit keeps its stamps: a full disk 
   }
   expect(items).toHaveLength(0);
 });
+
+test('F3 rest: a run that waits for Kirin and sorts first, beside a living one: the item names only the living one and its key and link are the living one', async () => {
+  const w = await moneyWorld();
+  const { items } = listen(w);
+  await w.add('builder', 0.5);
+  w.records.set('waiting', {
+    ...w.records.get('builder')!,
+    id: 'waiting',
+    state: 'stopped',
+    loopRun: { task: 'F09', generation: 1 },
+  } as never);
+  await w.money.tick();
+  await blindTime(w);
+  expect(items).toHaveLength(1);
+  expect(items[0]?.key.startsWith('unknown:blind:F12:')).toBe(true);
+  expect(items[0]?.task).toBe('F12');
+  expect(items[0]?.context).not.toContain('F09');
+});
