@@ -10,7 +10,7 @@ import {
   settle,
   observeStay,
 } from './auto-move-memory.ts';
-import { reportLimitStop, settleLimitStops } from './auto-move-limit-stop.ts';
+import { reportEndedStop, reportLimitStop, settleEndedStops, settleLimitStops } from './auto-move-limit-stop.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
 import type {
   Wave,
@@ -251,6 +251,7 @@ export class WardenAutoMoveService {
       this.lookSubjects = new Set(subjects.map(each => each.id));
       let memory = pruneAutoMoveMemory(settle(read, subjects, opened.unread, loginOf, nowMs), live, nowMs);
       memory = await settleLimitStops(this.ports.stops, read, memory);
+      await settleEndedStops(this.ports.stops, read, memory);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
       if (!sameMemory(memory, stored)) await this.ports.ledger.write(memory);
       const actions: WardenAction[] = [];
@@ -285,6 +286,7 @@ export class WardenAutoMoveService {
       }
       if (opened.wave !== undefined) {
         const back = await this.restoreParked(opened.wave, config, memory, fleet, nowMs);
+        await settleEndedStops(this.ports.stops, memory, back.memory);
         if (!sameMemory(back.memory, memory)) await this.ports.ledger.write(back.memory);
         actions.push(...back.actions);
         for (const id of back.resumed) resumed.add(id);
@@ -1906,6 +1908,8 @@ export class WardenAutoMoveService {
     detail: string,
     cause: LeadCause,
     tried: readonly MoveTargetTried[] = [],
+    /** The ladder already has this ferret as a stop (an ended login's own): no line to the lead besides. */
+    stopReported = false,
   ): Promise<AutoMoveMemory> {
     let next = memory;
     // The episode is saved when first found exhausted (its key is fixed by that write; its reset time is learned by
@@ -1953,7 +1957,7 @@ export class WardenAutoMoveService {
           failedMove ? { kind: 'failed', episode } : { ...(await this.limitFacts(subject, config, cause)), episode },
         );
     } else if (failedMove) await this.listFailed(subject.id, detail);
-    if (stop === 'reported') return next;
+    if (stop === 'reported' || stopReported) return next;
     if (this.ports.lead === undefined) return next;
     await this.ports
       .lead({ sessionId: subject.id, causeKey: `exhausted|${episode}`, cause, ownerFallback: false, leadOnly: true })
@@ -2067,7 +2071,28 @@ export class WardenAutoMoveService {
     };
     const reason = ownOnly ? 'not_moved' : 'no_target';
     // A move that failed onto a login that has since gone is the same episode: its ONE report, not another under its own key.
-    if (failed.length === 0) return await this.holdAndLead(subject, parked, nowMs, reason, detail, cause);
+    // No login has room: the ferret is one open stop of the ladder (its parent asked, every lead above told once, then the owner's own
+    // item of Logins), in the place of the one line to its lead. Not for the hour's pause (`hold`), which is not a login's fault.
+    const stopped =
+      hold || subject.loginId === undefined
+        ? 'none'
+        : await reportEndedStop(
+            this.ports.stops,
+            {
+              ferret: { id: subject.id, ...(subject.name === undefined ? {} : { name: subject.name }) },
+              login: subject.agent,
+              loginId: subject.loginId,
+              signIn: subject.signIn ?? 0,
+              tried: choice.tried,
+              nowMs,
+            },
+            key,
+            this.ports.mask,
+          );
+    if (failed.length === 0) {
+      if (stopped === 'reported') return this.hold(subject, parked, nowMs, reason, detail);
+      return await this.holdAndLead(subject, parked, nowMs, reason, detail, cause);
+    }
     const held = this.hold(subject, parked, nowMs, reason, detail);
     return {
       ...held,
@@ -2079,6 +2104,8 @@ export class WardenAutoMoveService {
         `${subject.id} could not be moved`,
         detail,
         cause,
+        [],
+        stopped === 'reported',
       ),
     };
   }
