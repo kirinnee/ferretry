@@ -3,7 +3,7 @@ import type { RootHandle } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { LoopNowSchema, type ResultRepairTaker } from '@ferretry/plugin-board/contract';
 import { err, ok } from '@ferretry/std';
-import { EMPTY_BOOK } from '../../contract/index.ts';
+import { EMPTY_BOOK, REBUILD_BOOKS } from '../../contract/index.ts';
 import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
 import { checksIn } from '../../daemon/lib/rebuild/checks.ts';
 import { loopFerrets } from '../../daemon/lib/rebuild/ferrets.ts';
@@ -722,6 +722,22 @@ describe('what the Board shows', () => {
     off();
     r.fakes.advance(25 * 60 * 60_000);
     expect(await r.now.all()).toEqual([]);
+  });
+
+  it('should name a run from its start to a day after its end over a restart, and the others too when its book is damaged', async () => {
+    const r = await rebuildRig();
+    const other = { task: 'F13', project: 'unfiled', lead: 'fy-lead', config: REBUILD_CONFIG, at: r.fakes.now };
+    await r.runs.start('fy-lead', 'start-2', other);
+    await r.tick();
+    r.restart();
+    const named = async () => (await r.now.all()).map(({ task, now }) => `${task} ${now.kind}`).sort();
+    expect(await named()).toEqual(['F12 working', 'F13 working']);
+
+    r.folder.plant(REBUILD_BOOKS, '{ not json', 'F12');
+    expect(await named()).toEqual(['F12 began', 'F13 working']);
+    await r.stop('the lead stopped it');
+    r.restart();
+    expect(await named()).toEqual(['F12 ended', 'F13 working']);
   });
 
   it('should say why a seat has no ferret yet, and drop it when one sits there', async () => {

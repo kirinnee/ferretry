@@ -196,6 +196,22 @@ describe('after 45 minutes of the same standstill the run is named for an item, 
     expect(r.failing.recovered()).toEqual([]);
   });
 
+  test('the next run of the task starts a clock of its own, and the end of the one before takes nothing from it', async () => {
+    const r = rig();
+    await r.failing.failed(run);
+    r.advance(STUCK_ITEM_AFTER_MS);
+    const next = { ...run, generation: run.generation + 1 };
+    await r.failing.failed(next);
+    expect(r.writes).toEqual([]);
+    expect(r.failing.stuckRuns()).toEqual([]);
+
+    r.failing.forget(run);
+    r.advance(STUCK_ITEM_AFTER_MS);
+    expect(r.failing.stuckRuns()).toMatchObject([{ generation: next.generation }]);
+    r.failing.forget(next);
+    expect(r.failing.stuckRuns()).toEqual([]);
+  });
+
   test('the first step that works after a start names the task as moved, with no standstill remembered', async () => {
     const r = rig();
     await r.failing.worked(run);
