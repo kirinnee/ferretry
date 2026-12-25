@@ -1,8 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
@@ -37,13 +36,11 @@ const SPEC = [
 let daemon: RealDaemon;
 let folder: string;
 beforeAll(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'fy-loops-off-'));
   daemon = await bootRealDaemon([{ id: LEAD, mode: 'auto' }], TWO_RUNTIMES, { workOn: LOOPS_ON, restartable: true });
+  // A round runs in its lead's own work folder: the one beside the daemon's home.
+  folder = dirname(daemon.home);
 });
-afterAll(async () => {
-  await daemon?.dispose();
-  if (folder !== undefined) await rm(folder, { recursive: true, force: true });
-});
+afterAll(async () => await daemon?.dispose());
 
 const ran = async (who: string, ...args: string[]) => {
   const done = await daemon.fy(who, args);
