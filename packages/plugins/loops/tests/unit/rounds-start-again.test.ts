@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { err } from '@ferretry/std';
-import { failingLaunches, FAILED_LAUNCH, LAUNCH_OVER, rig, type Rig } from '../support/rounds-rig.ts';
+import { CONFIG, failingLaunches, FAILED_LAUNCH, LAUNCH_OVER, rig, type Rig } from '../support/rounds-rig.ts';
 import { HEAD_A } from '../support/rounds-facts.ts';
 
 const LOOK = 15_000;
@@ -103,6 +103,46 @@ describe('only on over, never two living builders in one folder', () => {
     await looks(r, 4);
     expect(ids).toHaveLength(1);
     expect(r.fakes.started).toHaveLength(0);
+  });
+
+  test('a run started meanwhile: the old run writes no new id and launches nothing', async () => {
+    const r = await rig();
+    const ids = failingLaunches(r, 1);
+    await r.ticks(1);
+    await look(r); // launch 1 fails, :again2 is written for the OLD run
+    const old = (await r.ledger.starts('F12', 1)).find(each => each.slot === 'worker');
+    expect(old?.requestId).toBe(`${ids[0]}:again2`);
+    await r.runner.stopRun((await r.run()) as never, 'enough');
+    const next = await r.service().start({ kind: 'owner' }, 'y', 'F12', {
+      folder: CONFIG.folder,
+      runtimes: CONFIG.runtimes,
+      repo: CONFIG.repo,
+      branch: CONFIG.branch,
+      lead: 'fy-lead',
+    } as never);
+    expect(next.state).toBe('active');
+    // the seat of the OLD run cannot be moved again by anybody, and nothing launches its :again2
+    expect(
+      await r.ledger.startAgain({ ...(old as never), requestId: old?.requestId as string }, `${ids[0]}:again3`),
+    ).toBe(false);
+    await looks(r, 6);
+    expect(r.fakes.started.some(each => each.requestId === old?.requestId)).toBe(false);
+  });
+
+  test('the loop ends between the failure and the next launch (the family look of an ended loop): nothing is started, nothing is stopped, nothing complains', async () => {
+    const r = await rig();
+    const ids = failingLaunches(r, 1);
+    await r.ticks(1);
+    await look(r);
+    await r.runner.stopRun((await r.run()) as never, 'enough');
+    for (const fire of [...r.fakes.timers]) fire();
+    await looks(r, 8);
+    expect(ids).toHaveLength(1);
+    expect(r.fakes.started).toHaveLength(0);
+    expect(r.fakes.stopped).toHaveLength(0);
+    expect(
+      r.fakes.warnings.filter(warning => !warning.includes('could not start') && !warning.includes('started again')),
+    ).toEqual([]);
   });
 
   test('a login limit between the failure and the next launch waits, counts nothing, and the launch comes when it is lifted', async () => {

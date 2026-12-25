@@ -50,6 +50,20 @@ describe('the first answer of a launch that failed', () => {
     ).toEqual(err('odd'));
     expect(await api({ code: 'failed', reason: 'odd' }).start(request)).toEqual(err('odd'));
   });
+  test('a loop’s start never names a machine: Ferrets refuses a plugin that does (port.ts), so a failed launch is always one of THIS machine', async () => {
+    const sent: Record<string, unknown>[] = [];
+    const adapter = ferretsAdapter({
+      start: async (asked: Record<string, unknown>) => {
+        sent.push(asked);
+        return { ok: false, error: { code: 'failed', reason: FAILED } };
+      },
+      reservationOf: async (id: string) => ({ requestId: id, ferret: 'f', state: 'failed' }),
+    } as never);
+    await adapter.start(request);
+    expect(sent).toHaveLength(1);
+    expect(Object.keys(sent[0] as object)).not.toContain('machine');
+    expect(Object.keys((sent[0] as { options: object }).options)).not.toContain('machine');
+  });
   test('a certain refusal and an answer that is already over are told as they were, without a read', async () => {
     const never = async () => {
       throw new Error('must not be read');

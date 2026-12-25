@@ -193,6 +193,8 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
       // The FIRST answer of a launch that failed carries no `over`: only the next ask of the same id hears it. Ferrets says exactly what
       // `over` means (`failed`: recorded stopped, `start_failed`, no terminal held), so the loop asks, and a launch that failed is then ONE
       // answer, not a refusal that wakes the lead. A read that fails or says anything else is today's answer: the next look hears `over`.
+      // A loop's start never names a machine (Ferrets' port refuses a plugin that does), so a `failed` launch is always one of THIS machine, the only
+      // kind the start gate itself calls `over`: there is no linked computer where the launch may still run.
       try {
         const held = await ferrets.reservationOf(request.requestId);
         if (held?.state === 'failed') return err({ over: true as const, sentence, launch: sentence });
