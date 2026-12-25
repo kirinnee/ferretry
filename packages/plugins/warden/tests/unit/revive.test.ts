@@ -15,6 +15,12 @@ import {
   type ReviveState,
   type ReviveSubject,
   reviveMessage,
+  restartsAfter,
+  restartsInCapWindow,
+  REVIVE_RESTART_CAP,
+  revivesAfter,
+  revivesInCapWindow,
+  REVIVE_HOURLY_CAP,
   signalName,
 } from '../../daemon/lib/index.ts';
 import { taskView } from './board-fixtures.ts';
@@ -724,6 +730,122 @@ describe('the circuit breaker and a computer restart', () => {
 
     // Assert
     should(verdict).deepEqual({ kind: 'leave', why: 'stopped' });
+  });
+});
+
+describe('the hourly cap and a computer restart', () => {
+  const at = (secondsAgo: number): string => ago(secondsAgo);
+  /** What a ferret's record says after a revive at `revivedAt`, with the revives `recent` still in the hour. */
+  const recordOf = (revivedAt: string, recent: readonly string[]): ReviveState['sessions'][string] => ({
+    revivedAt,
+    attempts: recent.length,
+    crashRevives: 0,
+    recent,
+  });
+
+  it('should not count a revive after a restart in the crash list', () => {
+    // Arrange
+    const record = recordOf(at(600), [at(600)]);
+
+    // Act
+    const recent = revivesAfter(record, subject('a', { cause: { kind: 'reboot' }, diedAt: at(60) }), NOW, at(0));
+
+    // Assert
+    should(recent).deepEqual([at(600)]);
+  });
+
+  it('should not count a revive after a restart however soon after the last revive the ferret died', () => {
+    // Arrange
+    const record = recordOf(at(100), [at(100)]);
+
+    // Act
+    const recent = revivesAfter(record, subject('a', { cause: { kind: 'reboot' }, diedAt: at(30) }), NOW, at(0));
+
+    // Assert: its own list counts it, not the crash list
+    should(recent).deepEqual([at(100)]);
+  });
+
+  it('should count every crash, and the first revive of a ferret that was never revived', () => {
+    // Act / Assert
+    should(revivesAfter(recordOf(at(600), [at(600)]), subject('a', { diedAt: at(60) }), NOW, at(0))).deepEqual([
+      at(600),
+      at(0),
+    ]);
+    should(revivesAfter(undefined, subject('a', { cause: { kind: 'reboot' }, diedAt: at(60) }), NOW, at(0))).deepEqual(
+      [],
+    );
+    should(revivesAfter(undefined, subject('a', { diedAt: at(60) }), NOW, at(0))).deepEqual([at(0)]);
+  });
+
+  it('should bring everybody back for five restarts in an hour, while a real crash loop still ends at the cap', () => {
+    // Arrange: five restarts, ten minutes apart, each ending the ferret well after its last revive
+    let restarts: ReviveState['sessions'][string] | undefined;
+    let crashes: ReviveState['sessions'][string] | undefined;
+    for (let step = 0; step < 5; step++) {
+      const now = NOW - (4 - step) * 600_000;
+      const nowIso = new Date(now).toISOString();
+      const diedAt = new Date(now - 60_000).toISOString();
+      const next = revivesAfter(restarts, subject('a', { cause: { kind: 'reboot' }, diedAt }), now, nowIso);
+      restarts = recordOf(nowIso, next);
+      const crashed = revivesAfter(crashes, subject('b', { diedAt }), now, nowIso);
+      crashes = recordOf(nowIso, crashed);
+    }
+
+    // Act
+    const restartsInHour = revivesInCapWindow(restarts, NOW).length;
+    const crashesInHour = revivesInCapWindow(crashes, NOW).length;
+
+    // Assert: the restarts never reach the cap; the crashes reach it
+    should(restartsInHour).equal(0);
+    should(crashesInHour).be.aboveOrEqual(REVIVE_HOURLY_CAP);
+  });
+});
+
+describe('the order of a dead lead and its dead sub', () => {
+  it('should start the lead before its sub, though the sub died first', () => {
+    // Arrange: the sub died two minutes ago, its lead one minute ago
+    const subs = [subject('sub', { parent: 'lead', diedAt: ago(120) }), subject('lead', { diedAt: ago(60) })];
+
+    // Act
+    const planned = plan(subs, {
+      fleet: [
+        { id: 'lead', status: 'failed' },
+        { id: 'sub', status: 'failed', parent: 'lead' },
+      ],
+    });
+
+    // Assert: the lead is in a wave before its sub, which is the order a one-at-a-time start walks
+    should(planned.waves.flat().map(entry => entry.id)).deepEqual(['lead', 'sub']);
+  });
+});
+
+describe('the list of starts after a computer restart', () => {
+  const at = (secondsAgo: number): string => ago(secondsAgo);
+
+  it('should add a start that follows a restart, whenever the ferret died, and keep only the last hour', () => {
+    // Arrange
+    const record = { revivedAt: at(600), attempts: 2, crashRevives: 0, restarts: [at(4000), at(600)] };
+
+    // Act
+    const restarts = restartsAfter(record, subject('a', { cause: { kind: 'reboot' }, diedAt: at(60) }), NOW, at(0));
+
+    // Assert: the one 4000 s (66 minutes) ago rolled out
+    should(restarts).deepEqual([at(600), at(0)]);
+    should(restartsInCapWindow(record, NOW)).deepEqual([at(600)]);
+  });
+
+  it('should not add a crash revive, and should start no list for a ferret that never restarted', () => {
+    // Act / Assert
+    should(restartsAfter(undefined, subject('a', { diedAt: at(60) }), NOW, at(0))).deepEqual([]);
+    should(
+      restartsAfter(
+        { revivedAt: at(600), attempts: 1, crashRevives: 0, restarts: [at(600)] },
+        subject('a', { diedAt: at(60) }),
+        NOW,
+        at(0),
+      ),
+    ).deepEqual([at(600)]);
+    should(REVIVE_RESTART_CAP).equal(6);
   });
 });
 

@@ -264,6 +264,8 @@ describe('fy agenda all', () => {
     const { client } = world([]);
     const page = await agendaAll(client, options());
     expect(page).toContain('You hold no open topics or items');
+    expect(page).toContain('You answer to the owner: put the result on an item');
+    expect(page).not.toContain('helper');
   });
 
   test('old-kind items on no topic come after the topics, the same way', async () => {

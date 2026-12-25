@@ -313,6 +313,41 @@ describe('a waiting answer starts a ferret only in its first tries; a refusal in
     expect(calls).toEqual(['complete deliver:an_1']);
   });
 
+  test('a told line carries its time: the delivery gets it as answeredAt; without it, or with a time nobody can read, as before', async () => {
+    const seen: unknown[] = [];
+    const payloads = [
+      { ferret: 'f1', text: 'hi', at: '2026-12-24T12:00:00.000Z' },
+      { ferret: 'f1', text: 'hi' },
+      { ferret: 'f1', text: 'hi', at: 'not a time' },
+    ];
+    for (const payload of payloads) {
+      const db = {
+        claim: async () => ({
+          ok: true as const,
+          value: {
+            effects: [{ ...effect(1, 1), effectId: 'tell:board:s1', payload: JSON.stringify(payload) }],
+            dead: 0,
+          },
+        }),
+        complete: async () => ({ ok: true as const, value: null }),
+        release: async () => ({ ok: true as const, value: { dead: false, deadTotal: 0 } }),
+      };
+      await new OutboxDrainer({
+        store: { db } as unknown as AsksStore,
+        nowMs: () => 1_000,
+        warn: () => undefined,
+        delivery: () => ({
+          send: async (_f, _t, _id, options) => void seen.push(options),
+        }),
+      }).drain();
+    }
+    expect(seen).toEqual([
+      { mayStart: true, answeredAt: '2026-12-24T12:00:00.000Z' },
+      { mayStart: true },
+      { mayStart: true },
+    ]);
+  });
+
   const dbOf = (attempts: () => number) => ({
     claim: async () => ({ ok: true as const, value: { effects: [effect(1, attempts())], dead: 0 } }),
     complete: async () => ({ ok: true as const, value: null }),

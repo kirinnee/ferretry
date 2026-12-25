@@ -106,7 +106,9 @@ export class AsksStore implements AsksStorePort {
 
   /** See {@link AsksStorePort.reviveLostAnswers}: one guarded UPDATE of the outbox, no schema change, recorded as the store's own write. */
   async reviveLostAnswers(notBefore: string): Promise<number> {
-    const key = 'revive-lost-answers:1';
+    // A key of its own per call, as `writeIndex` has: an older build that ran in between gives answers up again, so every start looks. This build gives
+    // none up (no limit of tries) and DELETES every row it ends, so a `dead` row is always an older build's.
+    const key = `revive-lost-answers:${crypto.randomUUID()}`;
     const done = unwrap(
       await this.db.mutate({
         request: { caller: SELF_CALLER, requestId: key, digest: requestDigest(key), result: '{}' },
@@ -124,7 +126,7 @@ export class AsksStore implements AsksStorePort {
         ],
       }),
     );
-    return done.replayed ? 0 : (done.statements[0]?.changes ?? 0);
+    return done.statements[0]?.changes ?? 0;
   }
 
   /** One short transaction of the search index's job: the store's own write, stamped as such, whose failure is `unavailable`. */

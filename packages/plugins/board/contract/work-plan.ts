@@ -22,7 +22,13 @@ export const StalledCodeSchema = z.enum(['capacity', 'spend', 'no-capacity', 'le
 export type StalledCode = z.infer<typeof StalledCodeSchema>;
 
 export const WorkPlanSchema = z.strictObject({
-  assign: z.array(z.strictObject({ card: CardIdSchema, to: z.enum(['helper', 'lead']) })),
+  assign: z.array(
+    z.strictObject({
+      card: CardIdSchema,
+      to: z.enum(['helper', 'lead']),
+      frees: z.number().int().positive().optional(),
+    }),
+  ),
   stalled: z.array(z.strictObject({ card: CardIdSchema, code: StalledCodeSchema, why: z.string() })),
   failed: z.array(z.strictObject({ card: CardIdSchema, why: z.literal('deadline passed') })),
   preempt: z.array(z.strictObject({ pause: CardIdSchema, for: CardIdSchema })),

@@ -43,7 +43,7 @@ const agendaReMessage = (items: ReadonlyArray<{ id: string; quote: string }>, me
 const agendaDoneMessage = (item: { id: string; quote: string }): string =>
   `${headed('done', [item])} The owner marked this done.`;
 
-const said = (role: 'user' | 'assistant', text: string, inputSource?: 'harness'): TranscriptEvent =>
+const said = (role: 'user' | 'assistant', text: string, inputSource?: 'harness' | 'native-queue'): TranscriptEvent =>
   ({ kind: 'message', role, text, ...(inputSource === undefined ? {} : { inputSource }) }) as TranscriptEvent;
 const call = (name: string, input: unknown, id = 'c1'): TranscriptEvent =>
   ({ kind: 'tool-call', role: 'assistant', call: { id, name, input } }) as TranscriptEvent;
@@ -181,6 +181,34 @@ describe('the last finished turn of a transcript tail', () => {
       finishedTurn([said('user', agendaDoneMessage({ id: 'A5', quote: 'Region' })), said('assistant', answered)])
         ?.discussed,
     ).toEqual([]);
+  });
+
+  test('a notice Ferretry queues in the middle of the turn does not become its opener (wish 02: the Board’s triage line hid the owner’s first prompt)', () => {
+    const NOTICE =
+      '&F2 is the owner’s own ask, so it is triaged before a helper starts on it: run `fy task triage &F2 --kind make --size tiny --risk low`.';
+    const POINTER = 'Read the file /x/turns/turn-001.md now, then carefully follow every instruction inside it.';
+    const turn = finishedTurn([
+      said('user', POINTER),
+      call('Bash', { command: 'fy task show F2' }, 'c1'),
+      result('c1'),
+      said('user', NOTICE, 'native-queue'),
+      call('Bash', { command: 'fy agenda all' }, 'c2'),
+      result('c2'),
+      said('assistant', 'Fixed. I did not add an agenda item.'),
+    ]);
+    expect(turn?.opener).toBe(POINTER);
+    expect(turn?.wrote).toBe(0);
+  });
+
+  test('an owner’s own words queued in the middle of a turn are still its opener', () => {
+    const turn = finishedTurn([
+      said('user', 'go'),
+      call('Bash', {}, 'c1'),
+      result('c1'),
+      said('user', 'why is the page slow?', 'native-queue'),
+      said('assistant', 'Because the cache is cold.'),
+    ]);
+    expect(turn?.opener).toBe('why is the page slow?');
   });
 
   test('is nothing when the turn ended on a tool call or said nothing', () => {
@@ -813,6 +841,36 @@ describe('an answer that stands only in the chat', () => {
     expect((await run({ events: events('q-owner'), sends })).sent).toHaveLength(1);
     expect((await run({ events: events('q-ferret'), sends })).sent).toEqual([]);
     expect((await run({ events: events('q-nobody'), sends })).sent).toEqual([]);
+  });
+
+  test('a queued pointer inside the owner’s turn is judged by the send it names, not by the pointer’s words', async () => {
+    const pointer = (sendId: string) =>
+      queuedMessageInstruction(`/home/x/state/sessions/s1/channel/queued-${sendId}.md`);
+    const ownerOpens = said('user', QUESTION);
+    const reply = said('assistant', ANSWER);
+    const sends = [
+      ownerSend(QUESTION, AT, 'q-owner'),
+      { ...ferretSend('[board] triage this ask'), sendId: 'q-board' },
+      ferretSend('a long note from another ferret', '2026-11-15T09:30:00.000Z', 'q-ferret'),
+    ];
+    // The Board's notice and a ferret's message arrive by pointer inside the owner's turn: neither is the opener, so the owner's
+    // words still are, and the reminder comes.
+    for (const queued of ['q-board', 'q-ferret']) {
+      const { sent } = await run({ events: [ownerOpens, said('user', pointer(queued), 'native-queue'), reply], sends });
+      expect(sent).toHaveLength(1);
+    }
+    // A pointer whose send the ledger does not hold is no opener either.
+    expect(
+      (await run({ events: [ownerOpens, said('user', pointer('q-nobody'), 'native-queue'), reply], sends })).sent,
+    ).toHaveLength(1);
+    // A turn that a ferret's message (or one the ledger does not know) opened by pointer, with no owner's words before it, stays silent.
+    for (const queued of ['q-board', 'q-ferret', 'q-nobody'])
+      expect((await run({ events: [said('user', pointer(queued), 'native-queue'), reply], sends })).sent).toEqual([]);
+    // The owner's OWN long message, queued by pointer, is the opener.
+    expect(
+      (await run({ events: [said('user', 'earlier'), said('user', pointer('q-owner'), 'native-queue'), reply], sends }))
+        .sent,
+    ).toHaveLength(1);
   });
 
   test('a turn-file pointer finds the send that started that turn; a send of a ferret there says nothing', async () => {

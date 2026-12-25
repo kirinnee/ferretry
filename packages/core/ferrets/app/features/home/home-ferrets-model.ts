@@ -10,6 +10,7 @@
  *   word and the folder it works in.
  */
 import type { FerretNeedsYou, ListedFerret } from '../../../contract/index.ts';
+import { STARTS_BY_ITSELF } from '../../../contract/start-line-words.ts';
 import { ferretTitles } from '../../lib/ferret-title.ts';
 
 /** How many ferrets the card lists. */
@@ -90,6 +91,10 @@ export function lineOf(
   if (parkedOnPerson(ferret)) return waitsWords(ferret);
   const wait = ferret.waiting;
   if (wait !== undefined && ferret.state !== 'stopped') {
+    // A start in the line already says it waits ("waits for memory, 2 ahead of it, starts by itself"): its words alone, so the row
+    // does not say "Waiting: waits" and the part that matters (it starts by itself) is not the one a narrow row cuts.
+    if (wait.condition?.endsWith(STARTS_BY_ITSELF) === true)
+      return wait.condition.charAt(0).toUpperCase() + wait.condition.slice(1);
     const peer = wait.peerName === undefined ? '' : ` for ${wait.peerName}`;
     const why = wait.condition === undefined ? '' : `: ${wait.condition}`;
     return `Waiting${peer}${why}`;

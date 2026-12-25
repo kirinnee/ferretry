@@ -99,9 +99,19 @@ const discussedIn = (opener: string): string[] => {
  * last tool call (the turn ended on a tool, or was interrupted before it spoke). A turn starts at the last user-channel
  * message; the harness's own records (`inputSource: 'harness'`) and tool results are not openers.
  */
-export function finishedTurn(events: readonly TranscriptEvent[]): FinishedTurn | undefined {
+export function finishedTurn(
+  events: readonly TranscriptEvent[],
+  sends: readonly NudgeSend[] = [],
+): FinishedTurn | undefined {
+  // A message Ferretry queues while the ferret is busy (the Board's triage line, a notice) arrives INSIDE the turn the owner's words opened: it
+  // is not the opener, or the owner's first prompt would be hidden and the turn judged as no one's (wish 02 ended with no item). The
+  // owner's own queued words are still an opener.
   const start = events.findLastIndex(
-    event => event.kind === 'message' && event.role === 'user' && event.inputSource !== 'harness',
+    event =>
+      event.kind === 'message' &&
+      event.role === 'user' &&
+      event.inputSource !== 'harness' &&
+      !(event.inputSource === 'native-queue' && !queuedOpensTurn(event.text, sends)),
   );
   const opening = events[start];
   const opener = opening?.kind === 'message' ? opening.text : '';
@@ -181,6 +191,19 @@ const NOT_THE_OWNERS: readonly RegExp[] = [
   /^You were (?:stopped|killed|migrated|revived)\b/u,
   /^Continue the assigned task\b/u,
 ];
+
+/**
+ * Whether a message queued behind a busy ferret may open the turn. A message too long to queue inline stands there as a POINTER
+ * ("Read the queued message file …"), which says nothing of who wrote it: the send it names does, by the ledger. So a pointer is
+ * judged by that send (the owner's own, and words that may be the owner's), and one whose send the ledger does not hold is not an
+ * opener, as an opener matching no send is not the owner's in {@link openedByOwner}. Any other queued text is judged by its words.
+ */
+const queuedOpensTurn = (text: string, sends: readonly NudgeSend[]): boolean => {
+  const pointer = parseHandoffPointer(text);
+  if (pointer?.kind !== 'queued') return mayBeOwners(text);
+  const send = sends.find(candidate => !candidate.agenda && candidate.sendId === pointer.sendId);
+  return send !== undefined && send.owner === true && mayBeOwners(send.message);
+};
 
 /** Whether these words may be the owner's: not a ferret's, not a notice, not a slash command, not only thanks. */
 const mayBeOwners = (text: string): boolean => {
@@ -566,7 +589,7 @@ export class AgendaTurnNudge {
     const mark = await this.ports.mark(ferret);
     const sends = await this.ports.sends(ferret);
     if (nudgeSpent(mark, sends)) return false;
-    const finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL));
+    const finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
     if (finished === undefined) return false;
     const own = agendaSends(sends);
     const pointer = parseHandoffPointer(finished.opener);

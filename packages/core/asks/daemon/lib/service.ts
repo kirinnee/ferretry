@@ -1034,11 +1034,17 @@ export class AsksService {
       await this.#deps.store.commit({
         request: { caller, requestId: `tell:${sendId}`, digest, result: '"queued"' },
         statements: [],
+        // `at` is the time it was told, from the service's clock: not part of the digest (the same line told again is still the same request).
         outbox: [
           {
             effectId: `tell:${caller}:${sendId}`,
             kind: 'deliver',
-            payload: JSON.stringify({ ferret, text, ...(options?.hold === true ? { hold: true } : {}) }),
+            payload: JSON.stringify({
+              ferret,
+              text,
+              at: this.#deps.clock.now(),
+              ...(options?.hold === true ? { hold: true } : {}),
+            }),
           },
         ],
       }),

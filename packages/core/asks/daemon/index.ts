@@ -180,8 +180,8 @@ export default implementDaemon(manifest, {
       schedule: { onceAfterStart: true },
       run: async () => await summary.load(),
     });
-    // Answers the old limit of ten tries gave up come back ONCE, when the act is at most seven days old and the payload is readable
-    // (no schema change; the request is recorded, so a later start finds it done). A ferret that is gone is then said so by the drain.
+    // Answers the old limit of ten tries gave up come back at EVERY start, when the act is at most seven days old and the payload is readable
+    // (no schema change): an older build that ran in between gives them up again. A ferret that is gone is then said so by the drain.
     kernel.jobs.add({
       id: 'asks-revive-lost-answers',
       schedule: { onceAfterStart: true },

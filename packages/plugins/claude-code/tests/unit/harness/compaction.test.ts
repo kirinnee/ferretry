@@ -4,6 +4,8 @@ import { compactionPageTemplate } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import {
+  CLAUDE_CLEAR_COMMAND,
+  CLAUDE_CLEAR_MATCHER,
   CLAUDE_COMPACT_MATCHER,
   CLAUDE_COMPACTION_HOOKS,
   CLAUDE_KEEP_COMMAND,
@@ -60,16 +62,19 @@ describe('the compaction hooks in the fixed layer', () => {
   it('puts SessionStart (matcher compact) and PreCompact into the overlay, and into the fingerprinted settings nowhere else', () => {
     for (const mode of ['auto', 'skip'] as const) {
       const layer = fixedLayer(mode, '/work');
-      should(layer.overlay.hooks.SessionStart?.slice(0, 1)).eql([
+      should(layer.overlay.hooks.SessionStart?.slice(0, 2)).eql([
         { matcher: 'compact', hooks: [{ type: 'command', command: CLAUDE_REABSORB_COMMAND }] },
+        { matcher: 'clear', hooks: [{ type: 'command', command: CLAUDE_CLEAR_COMMAND }] },
       ]);
       should(layer.overlay.hooks.PreCompact?.slice(0, 1)).eql([
         { hooks: [{ type: 'command', command: CLAUDE_KEEP_COMMAND }] },
       ]);
       // M7: the question hook is gone; the rest are the report hooks (./signal-hook.ts), which have their own test.
+      // (and the one hook that does nothing, on Bash, in a launch that can be asked: not bypass).
       should(Object.keys(layer.overlay.hooks).toSorted()).eql([
         'Notification',
         'PreCompact',
+        ...(mode === 'auto' ? ['PreToolUse'] : []),
         'SessionStart',
         'Stop',
         'UserPromptSubmit',
@@ -77,7 +82,34 @@ describe('the compaction hooks in the fixed layer', () => {
       should('hooks' in layer.settings).equal(false);
     }
     should(CLAUDE_COMPACT_MATCHER).equal('compact');
-    should(CLAUDE_COMPACTION_HOOKS.SessionStart).have.length(1);
+    should(CLAUDE_CLEAR_MATCHER).equal('clear');
+    // compact and clear print the page; `resume` and `startup` print nothing (a resumed conversation still holds it; a first start has none).
+    should(CLAUDE_COMPACTION_HOOKS.SessionStart.map(group => group.matcher)).eql(['compact', 'clear']);
+  });
+
+  it('prints the page exactly once after a compaction and once after a /clear, and never at a first start or a resume', () => {
+    // Claude runs a SessionStart group when its matcher (a regular expression over the whole source word) fits the source, or when it has none.
+    const fires = (
+      groups: ReadonlyArray<{ matcher?: string; hooks: ReadonlyArray<{ command: string }> }>,
+      source: string,
+    ) =>
+      groups
+        .filter(group => group.matcher === undefined || new RegExp(`^(?:${group.matcher})$`, 'u').test(source))
+        .flatMap(group => group.hooks.map(entry => entry.command));
+    for (const mode of ['auto', 'skip'] as const) {
+      const groups = fixedLayer(mode, '/work').overlay.hooks.SessionStart as ReadonlyArray<{
+        matcher?: string;
+        hooks: ReadonlyArray<{ command: string }>;
+      }>;
+      const printed = (source: string) => fires(groups, source).filter(command => command.includes('fy agenda all'));
+      should(printed('startup')).have.length(0);
+      should(printed('resume')).have.length(0);
+      should(printed('compact')).eql([CLAUDE_REABSORB_COMMAND]);
+      should(printed('clear')).eql([CLAUDE_CLEAR_COMMAND]);
+      // The conversation report still runs once for EVERY source: the new group changed nothing about it.
+      for (const source of ['startup', 'resume', 'clear', 'compact'])
+        should(fires(groups, source).filter(command => command.includes('conversation-seen'))).have.length(1);
+    }
   });
 
   it('holds no quote, backslash or stray percent sign: the Claude hook prints these lines through a single-quoted printf', () => {
@@ -111,7 +143,6 @@ describe('the compaction hooks in the fixed layer', () => {
       'agenda ls',
       'agenda rules',
       'agenda show',
-      'logs',
       'reply',
       'topic agenda show',
       'topic ls',

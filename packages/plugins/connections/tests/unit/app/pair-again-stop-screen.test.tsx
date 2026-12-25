@@ -1,8 +1,9 @@
 /**
  * C-80b, THE MAIN CASE: A RELAY-ONLY MACHINE THAT IS DOWN WHEN THE APP IS OPENED OR RELOADED.
  *
- * Its plugin list cannot be read, so the shell replaces every screen of the machine with ONE stop page and draws none of
- * this plugin's panels. The ten-minute "Pair again" offer must still be there: it is a device view, drawn here by the real
+ * Its plugin list cannot be read. With nothing remembered the shell replaces every screen of the machine with ONE stop page
+ * and draws none of this plugin's panels; with a list remembered from an earlier visit the page stays, marked as away. The
+ * ten-minute "Pair again" offer must be there either way: it is a device view, drawn here by the real
  * App and ShellRuntime over a fake machine whose plugin list is refused the way a relay reports an absent daemon, a
  * health model on a fake clock, with and without a plugin list remembered from an earlier visit. No stored pairing is
  * touched by showing it or pressing it.
@@ -115,12 +116,17 @@ describe.each([
     expect(html()).not.toContain('data-pair-again');
   });
 
-  test('at 10 minutes the stop screen carries the line and Pair again; the button opens pairing for THAT machine and changes nothing stored', async () => {
+  test('at 10 minutes the page carries the line and Pair again; the button opens pairing for THAT machine and changes nothing stored', async () => {
     const { paired } = await open({ at: PAIR_AGAIN_AFTER_MS, remembered, carriers: [RELAY] });
     const before = JSON.stringify(paired);
-    expect(root?.querySelector('[data-machine-stop]')).not.toBeNull();
-    expect(root?.querySelector('[data-machine-stop] [data-empty-ferret="worried"]')).not.toBeNull();
-    expect(html()).toContain('data-pair-again-button');
+    if (remembered) {
+      // The page this device remembers stays, marked as opened while the machine is away: the offer stands over it.
+      expect(root?.querySelector('[data-machine-stop]')).toBeNull();
+      expect(root?.querySelector('main[data-machine-offline]')).not.toBeNull();
+    } else {
+      expect(root?.querySelector('[data-machine-stop] [data-empty-ferret="worried"]')).not.toBeNull();
+    }
+    expect(root?.querySelectorAll('[data-pair-again-button]')).toHaveLength(1);
     expect(text()).toContain(LINE);
     expect(text().toLowerCase()).not.toContain('replaced');
     expect(text().toLowerCase()).not.toContain('removed');

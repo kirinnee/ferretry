@@ -1,11 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { COMPACTION_KEEP_LINES, COMPACTION_REABSORB_LINES } from '@ferretry/core-ferrets/contract';
+import {
+  COMPACTION_KEEP_LINES,
+  COMPACTION_REABSORB_LINES,
+  FERRET_SESSIONS_FOLDER,
+  ferretSessionFolderOf,
+  ferretTurnFile,
+} from '@ferretry/core-ferrets/contract';
 import { codexCompactPrompt } from '../../daemon/lib/compact-prompt.ts';
 import { buildCodexLaunchArgv } from '../../daemon/lib/launch.ts';
 import { tomlString } from '../../daemon/lib/toml.ts';
 
 const SESSION = 'mwk9aqzd-bd4e1844';
 const CODEX_COMPACT_PROMPT = codexCompactPrompt(SESSION);
+/** The folder the text names when a launch handed none: a plain stand-in for the home. */
+const FOLDER = `<your Ferretry home>/${FERRET_SESSIONS_FOLDER}/${SESSION}`;
 
 describe('the Codex compaction prompt', () => {
   test('still asks for the summary, because the setting replaces Codex’s own summary prompt', () => {
@@ -15,15 +23,28 @@ describe('the Codex compaction prompt', () => {
   test('carries the one keep text and the one re-read text Claude gets, with the ferret’s own session id filled in', () => {
     for (const line of COMPACTION_KEEP_LINES) expect(CODEX_COMPACT_PROMPT).toContain(line);
     for (const line of COMPACTION_REABSORB_LINES)
-      expect(CODEX_COMPACT_PROMPT).toContain(line.replaceAll('%s', SESSION));
+      expect(CODEX_COMPACT_PROMPT).toContain(line.replaceAll('%F', FOLDER).replaceAll('%s', SESSION));
     expect(CODEX_COMPACT_PROMPT).not.toContain('%s');
+    expect(CODEX_COMPACT_PROMPT).not.toContain('%F');
   });
 
   test('the prompt a Codex ferret gets holds its id and no $FY_ text', () => {
     expect(CODEX_COMPACT_PROMPT).toContain(`This is session ${SESSION}.`);
-    expect(CODEX_COMPACT_PROMPT).toContain(`fy logs ${SESSION} --turn 1`);
+    expect(CODEX_COMPACT_PROMPT).toContain(`${FOLDER}/${ferretTurnFile(1)}`);
+    expect(CODEX_COMPACT_PROMPT).not.toContain('fy logs');
     expect(CODEX_COMPACT_PROMPT).not.toContain('$FY_');
     expect(codexCompactPrompt('other-id')).not.toContain(SESSION);
+  });
+
+  test('names the ferret’s own session folder from the launch’s readable folders, and says so when a launch has none', () => {
+    const readable = ['/h/state/ferrets/sessions/f1/turns', '/h/state/ferrets/sessions/f1/channel'];
+    expect(ferretSessionFolderOf(readable)).toBe('/h/state/ferrets/sessions/f1');
+    expect(ferretSessionFolderOf(undefined)).toBeUndefined();
+    expect(ferretSessionFolderOf(['/elsewhere'])).toBeUndefined();
+    const prompt = codexCompactPrompt(SESSION, undefined, ferretSessionFolderOf(readable));
+    expect(prompt).toContain(`/h/state/ferrets/sessions/f1/${ferretTurnFile(1)}`);
+    expect(prompt).not.toContain('%F');
+    expect(prompt).not.toContain('fy logs');
   });
 
   test('says each thing once', () => {
@@ -71,7 +92,7 @@ const BASE_KEEP =
 const BASE_REABSORB = [
   `You were just compacted, so part of your earlier context is gone. This is session ${SESSION}.`,
   'Before you continue, take back in everything you still owe:',
-  `1. Your assignment: read your first turn again with \`fy logs ${SESSION} --turn 1\`; it names the turn file to read and follow.`,
+  `1. Your assignment: read the file \`${FOLDER}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.`,
   '2. Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
   '3. Your rules and topics, if you have any: `fy agenda all` prints your rules in force and your topics with every open item on one page; `fy agenda rules` prints the rules alone; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
   '4. Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',

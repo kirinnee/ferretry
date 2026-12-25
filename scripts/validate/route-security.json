@@ -3054,6 +3054,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/start-wait",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/subtree",
       "minimum": "operator",
       "caller": "any",
@@ -5778,6 +5794,22 @@
       "key": "GET /v1/warden/status",
       "minimum": "authenticated",
       "caller": "any",
+      "capability": {
+        "capability": "warden",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "warden",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/warden/stops",
+      "minimum": "operator",
+      "caller": "person",
       "capability": {
         "capability": "warden",
         "axis": "use"
@@ -11667,6 +11699,22 @@
       "table": "route",
       "key": "POST /v1/warden/run",
       "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "warden",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "warden",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/warden/stops/ack",
+      "minimum": "authenticated",
       "caller": "any",
       "capability": {
         "capability": "warden",

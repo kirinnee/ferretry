@@ -100,6 +100,15 @@ describe('the environment login templates', () => {
     },
   );
 
+  it('a login whose file was taken away keeps its templates while the removal waits for the owner, and gives nothing after the yes', () => {
+    const gone = environmentLogin({ REGION: 'here' });
+    // While it waits the kernel says `held` and the last version stays in the map; with the yes the login leaves the map.
+    expect(environmentTemplates(new Map([['gone', gone]]), () => 'held')).toMatchObject([
+      { kind: 'templates', id: 'gone', env: { REGION: 'here' } },
+    ]);
+    expect(environmentTemplates(new Map(), () => 'absent')).toEqual([]);
+  });
+
   it('a login whose file is absent is never given, whatever the map holds', () => {
     const files = new Map<string, LoginFile>([['glm', environmentLogin({ A: 'one' })]]);
 
