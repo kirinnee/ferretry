@@ -3,13 +3,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted, mount } from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
-import { createAgendaTopicScreen } from '../../../../app/views/agenda-topic-screen.tsx';
-import { AGENDA_SCREENS, click, goTo, here, Shell, spin } from '../../../support/app/agenda-mount.tsx';
-import { topicWorld } from '../../../support/app/topic-world.ts';
+import { createTopicScreen } from '../../../app/views/topic-screen.tsx';
+import { TOPIC_SCREENS, click, goTo, here, Shell, spin } from '../../support/app/topic-mount.tsx';
+import { TopicShell } from '../../support/app/topic-shell.tsx';
+import { DAEMON, topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
 
-const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 let mounted: Mounted | null = null;
 beforeEach(() => goTo('/'));
 afterEach(async () => {
@@ -17,12 +17,22 @@ afterEach(async () => {
   mounted = null;
 });
 
-const draw = async (topic: string | undefined): Promise<HTMLElement> => {
+/** Where the shell spells the screens a topic's Back goes to: the Agenda page, and Topics' own list. */
+const ADDRESSES = (daemon: string, plugin: string, screen: string): string | undefined =>
+  plugin === 'agenda' && screen === 'agenda'
+    ? `/d/${daemon}/agenda`
+    : plugin === 'topics' && screen === 'topics'
+      ? `/d/${daemon}/topics`
+      : undefined;
+
+const draw = async (topic: string | undefined, off: readonly string[] = []): Promise<HTMLElement> => {
   const world = topicWorld();
-  const Screen = createAgendaTopicScreen(world.runtime);
+  const Screen = createTopicScreen(world.client);
   mounted = await mount(
-    <Shell screens={AGENDA_SCREENS}>
-      <Screen {...({ params: topic === undefined ? {} : { topic } } as unknown as ScreenProps)} />
+    <Shell screens={TOPIC_SCREENS}>
+      <TopicShell href={ADDRESSES} off={off}>
+        <Screen {...({ params: topic === undefined ? {} : { topic } } as unknown as ScreenProps)} />
+      </TopicShell>
     </Shell>,
   );
   await spin();
@@ -44,6 +54,12 @@ describe('the topic screen', () => {
     expect(root.querySelector('[data-tab="now"]')?.getAttribute('aria-selected')).toBe('true');
     await click(root, { text: 'Back' });
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('goes Back to Topics’ own list where the Agenda is off', async () => {
+    const root = await draw('A1', ['agenda']);
+    await click(root, { text: 'Back' });
+    expect(here()).toBe(`/d/${DAEMON}/topics`);
   });
 
   it('keeps the tab itself when the address cannot be written', async () => {

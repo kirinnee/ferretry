@@ -7,7 +7,8 @@ import { type ClosedCursor, closedCursorBefore } from '@ferretry/core-asks/contr
 import { full } from './ask-world.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { closedPlace } from '../../../app/lib/topic-model.ts';
-import type { AgendaOpenRead, AgendaSummaryRead, TopicReadView } from '../../../app/lib/topic-read.ts';
+import type { AgendaOpenRead } from '../../../app/lib/topic-read.ts';
+import type { AgendaSummaryRead, TopicReadView } from '@ferretry/plugin-topics/contract';
 
 export const summary = (n: number, over: Partial<AgendaSummaryRead> = {}): AgendaSummaryRead => ({
   id: `A${n}` as AgendaSummaryRead['id'],
@@ -207,7 +208,12 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
   };
   if (options.noSubscribe === true) delete (client as { subscribe?: unknown }).subscribe;
   Object.assign(world, {
-    runtime: { client, connection: { daemonId: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } },
+    runtime: {
+      client,
+      // the Agenda's own half reads `connection`; the topic page (Topics) reads `daemon`
+      connection: { daemonId: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+      daemon: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    },
     changed: () => notify('asks.v2.changed'),
     boardChanged: () => notify('board.changed'),
   });

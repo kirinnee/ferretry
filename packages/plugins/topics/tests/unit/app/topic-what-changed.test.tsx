@@ -8,9 +8,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
-import { createAgendaTopicScreen } from '../../../../app/views/agenda-topic-screen.tsx';
-import { AGENDA_SCREENS, click, goTo, Shell, spin } from '../../../support/app/agenda-mount.tsx';
-import { topicRead, topicWorld, type TopicWorld } from '../../../support/app/topic-world.ts';
+import { createTopicScreen } from '../../../app/views/topic-screen.tsx';
+import { TOPIC_SCREENS, click, goTo, Shell, spin } from '../../support/app/topic-mount.tsx';
+import { topicRead, topicWorld, type TopicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -32,9 +32,9 @@ const at = (etag: string, body: string, previous?: typeof STAMP) =>
   }) as never;
 
 const draw = async (world: TopicWorld): Promise<HTMLElement> => {
-  const Screen = createAgendaTopicScreen(world.runtime);
+  const Screen = createTopicScreen(world.client);
   mounted = await mount(
-    <Shell screens={AGENDA_SCREENS}>
+    <Shell screens={TOPIC_SCREENS}>
       <Screen {...({ params: { topic: 'A1' } } as unknown as ScreenProps)} />
     </Shell>,
   );

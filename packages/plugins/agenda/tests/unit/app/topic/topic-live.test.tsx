@@ -10,8 +10,8 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import { useState } from 'react';
 import { BoardChanged } from '@ferretry/plugin-board/contract';
 import { BoardMoved, RANKING_DEBOUNCE_MS } from '../../../../app/hooks/use-decision-ranking.ts';
-import { MAX_OPEN_PAGES } from '../../../../app/hooks/use-open-agendas.ts';
-import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
+import { MAX_OPEN_PAGES } from '../../../../../topics/app/hooks/use-open-agendas.ts';
+import { TopicPage } from '../../../support/app/topic-page-host.tsx';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
 import {
   closedServer,
