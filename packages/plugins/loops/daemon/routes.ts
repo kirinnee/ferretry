@@ -24,7 +24,7 @@ import type { RoundDetailService } from './lib/rounds/detail-service.ts';
 import type { RunsService } from './lib/rounds/runs-service.ts';
 import type { LoopsService } from './lib/service.ts';
 import type { LoopSettings } from './lib/settings.ts';
-import { LoopsStoreError } from './lib/store.ts';
+import { restate } from './lib/restate.ts';
 import type { Asker } from './lib/watch/approval.ts';
 import type { WatchService } from './lib/watch/service.ts';
 
@@ -43,10 +43,6 @@ export interface LoopRouteDeps {
 
 const requestId = (call: Pick<CallContext, 'request'>): string =>
   headerValue(call.request, REQUEST_ID_HEADER) ?? crypto.randomUUID();
-
-/** A database that cannot answer is a 503 the caller retries with the same request id; anything else is the defect it is. */
-const restate = (error: unknown): unknown =>
-  error instanceof LoopsStoreError ? new ApiError(503, error.message, 'unavailable') : error;
 
 /** What a query names, or `undefined` for an absent or empty one. */
 const queried = (call: Pick<CallContext, 'request'>, name: string): string | undefined => {

@@ -51,3 +51,14 @@ These limits govern starts and resumes through Ferretry. They cannot stop a prog
 The button’s amount is the smallest remaining capacity across the new run and all its day limits. It excludes the reserve; consent still names the total approved amount. A refused continuation may be retried with the current server plan and edited words; an uncertain delivery keeps its exact request and says which words were sent.
 
 “Leave it stopped” puts the same open item away through the Agenda’s snooze action. It starts nothing and allows no money. The item returns at the device’s first 9 AM after the applicable day turns, or its next 9 AM for a run limit. The day is shown before the press. A failed live read keeps the stored item words and offers Read again.
+
+## When Loops cannot save
+
+The money watcher keeps what runs spent in the loops database. When that database cannot be written or read, the limits still hold: a stop that is decided is carried out even when it cannot be written.
+
+- **A save that fails never skips the check.** A failed save of one run never ends the look for the other runs.
+- **A stop that is decided but cannot be written** (a full disk, say) is still carried out: the members of the run stop, the run stops, and one item is raised from memory, under the same key the stop will have. The record is written when the database is back, so there is never a second item for the same thing.
+- **Blind.** Five observed minutes (the clock of the look, at most 30 seconds per look, two looks in a row) without one finished look, because the database cannot be read or written: every living ferret that carries the loop stamp is stopped through Ferrets alone (its own loop-run file), and one item is raised from memory: "Loops stopped: Ferretry could not save what they spent." Its help says what the database said: free space on this computer for a full disk, or the sentence for a file another version of Ferretry wrote. No run starts a member while the watcher is blind. The lead and ordinary ferrets are never touched.
+- **When the database is back**, each such run gets the ordinary `unknown` stop with its Go on, so that nothing goes on by itself and nothing is stuck. After a restart the memory is gone: the fact is taken from Ferrets (a stamped member that a plugin stopped, whose row here never learned that it ended), never from memory alone, so the runner does not start a new builder by itself.
+- **Accepted.** While blind, the stamp of a run that ended normally cannot be cleared, so its helper is stopped too.
+- **Reading the money routes** while the database is busy, slow or of another version answers 503 with that reason, never a bare 500.

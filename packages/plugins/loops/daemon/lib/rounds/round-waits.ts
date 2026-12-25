@@ -161,6 +161,25 @@ export const ROUND_WAITS = {
     end: { afterMs: 2 * LOOK, becomes: 'stop+item' },
     proof: 'runner',
   },
+  // The watcher cannot save (money-blind.ts, proof money-blind.test.ts): a stop with an item, never a silence.
+  'blind-save-failed': {
+    where: 'stop',
+    told: 'owner',
+    words: /could not save what they spent/iu,
+    wakes: 'the database answers again: the decided stop is written under the key of the item',
+    withinLooks: 1,
+    end: { afterMs: 0, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'blind-watch': {
+    where: 'stop',
+    told: 'owner',
+    words: /could not save what they spent/iu,
+    wakes: 'the database answers again: each such run gets the ordinary stop with its Go on',
+    withinLooks: 1,
+    end: { afterMs: 5 * MIN, becomes: 'stop+item' },
+    proof: 'runner',
+  },
   // The same table proves these two: they are not waits, the run is stopped or ended at once.
   'too-little-left': {
     where: 'stop',
