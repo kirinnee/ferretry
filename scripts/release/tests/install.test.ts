@@ -17,6 +17,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { StandaloneTransaction } from '../../../packages/cli/src/adapters/update/standalone-transaction.ts';
 import {
   type HomeEntry,
   type HomeProbe,
@@ -356,6 +357,59 @@ describe('install.sh run again', () => {
     const result = await run({ already: 'same', stubs: running(MINE), env: { FY_INSTALL_SERVICE: '0' } });
     expect(result.calls).toEqual([]);
     expect(result.out).toContain('skipped the daemon service');
+  });
+});
+
+describe('install.sh after a cut-short `fy update`', () => {
+  /** A swap cut short: `fy` is new (its backup kept), `fyd` is old with its new file staged, and the journal says so. */
+  const cutShort = (home: string): string => {
+    const there = join(home, '.local', 'bin');
+    mkdirSync(there, { recursive: true });
+    writeFileSync(join(there, 'fy.previous'), 'old fy');
+    writeFileSync(join(there, 'fyd.new'), 'staged fyd of an older release');
+    writeFileSync(join(there, 'fyw.new'), 'a program this archive does not carry');
+    for (const name of ['.update-transaction.json', '.update-transaction.json.tmp'])
+      writeFileSync(
+        join(there, name),
+        JSON.stringify({
+          attempt: '0b2c8a3e-6a39-4a32-9d52-0f1d2e3a4b5c',
+          phase: 'swapping',
+          daemon: { running: true, home: join(home, '.ferretry') },
+          targets: [
+            { name: 'fy', existed: true },
+            { name: 'fyd', existed: true },
+          ],
+        }),
+      );
+    return there;
+  };
+
+  test('the installer makes the old plan void, so `fy update` works instead of refusing or moving an old file over the program', async () => {
+    let there = '';
+    const before = new StandaloneTransaction();
+    const result = await run({
+      already: 'older',
+      prepareHome: home => {
+        there = cutShort(home);
+      },
+      env: { FY_INSTALL_SERVICE: '0' },
+    });
+    expect(result.code).toBe(0);
+    expect(await before.pendingState(there)).toBeUndefined();
+    expect(await new StandaloneTransaction().recover(there)).toBe(false);
+    expect(await new StandaloneTransaction().settle(there)).toEqual({ ok: true });
+    // The programs are the release's, not the staged file of an older one.
+    expect(readFileSync(join(there, 'fyd'), 'utf8')).not.toContain('staged fyd');
+    for (const gone of ['fy.previous', 'fyd.new', '.update-transaction.json', '.update-transaction.json.tmp'])
+      expect(existsSync(join(there, gone))).toBe(false);
+    // What belongs to a program the archive does not carry is not this installer's to remove.
+    expect(existsSync(join(there, 'fyw.new'))).toBe(true);
+  });
+
+  test('the setup itself is a real pending swap: without the installer the journal waits for `fy update`', async () => {
+    const home = sandbox();
+    const there = cutShort(home);
+    expect(await new StandaloneTransaction().pendingState(there)).toBe('swapping');
   });
 });
 
