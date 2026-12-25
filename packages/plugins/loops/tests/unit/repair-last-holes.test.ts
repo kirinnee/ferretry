@@ -108,12 +108,21 @@ const small = (book: Book = NOTED) => {
         seen.landed.push(sha);
         return { ok: true as const, value: { branch: 'loop/F1' } };
       },
-      close: async () => { seen.closed++; return { ok: true as const, value: {} }; },
+      close: async () => {
+        seen.closed++;
+        return { ok: true as const, value: {} };
+      },
     },
     ferrets: {
-      start: async () => { seen.started++; return { ok: true as const, value: { ferret: 'f-fix' } }; },
+      start: async () => {
+        seen.started++;
+        return { ok: true as const, value: { ferret: 'f-fix' } };
+      },
       look: async () => ({ standing: 'ended' as const }),
-      stopAll: async ferret => { seen.stopped.push(ferret); return world.stopLeft; },
+      stopAll: async ferret => {
+        seen.stopped.push(ferret);
+        return world.stopLeft;
+      },
       leadStanding: async () => 'live' as const,
     },
     commands: {
@@ -330,7 +339,10 @@ const started = (
         ? undefined
         : ({
             work: {
-              loopResult: async (_task: string, record: ResultRecordOut) => { seen.handed.push(record); return { ok: true }; },
+              loopResult: async (_task: string, record: ResultRecordOut) => {
+                seen.handed.push(record);
+                return { ok: true };
+              },
             },
           } as never),
     parts: { runs: r.runs, board: { facts: async () => facts() }, limits: r.fakes.limits } as never,
@@ -339,20 +351,32 @@ const started = (
     tries: {
       open: async () =>
         ok({ path: '/loops/F12-repair-5', squash: async () => ok({ kind: 'commit', sha: MADE }) } as never),
-      land: async (_run, commit) => { seen.landed.push(commit); return ok({ branch: 'loop/F12' }); },
+      land: async (_run, commit) => {
+        seen.landed.push(commit);
+        return ok({ branch: 'loop/F12' });
+      },
       close: async () => ok({}),
     },
     ferrets: {
-      start: async () => { seen.started++; return ok({ ferret: 'fy-repair' }); },
+      start: async () => {
+        seen.started++;
+        return ok({ ferret: 'fy-repair' });
+      },
       look: async () => ({ standing: 'ended' }),
-      stopAll: async ferret => { seen.stopped.push(ferret); return 0; },
+      stopAll: async ferret => {
+        seen.stopped.push(ferret);
+        return 0;
+      },
       leadStanding: async () => 'live',
     },
     commands: {
       reaches: () => true,
       open: async () =>
         ok({
-          run: async () => { await over.duringChecks?.(); return { exitCode: over.nobody === true ? null : 0, timedOut: false, tail: '' }; },
+          run: async () => {
+            await over.duringChecks?.();
+            return { exitCode: over.nobody === true ? null : 0, timedOut: false, tail: '' };
+          },
           close: async () => undefined,
         }),
     },

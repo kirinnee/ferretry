@@ -95,7 +95,10 @@ describe('the result item of a loop, as the board wires it', () => {
     const { seen, wiring } = rig();
     seen.repairs = async () => ({ kind: 'started', ferret: 'fixer' });
     await wiring.handIn(ID, PASS);
-    should(((seen.items[0]?.item.presses ?? []) as { id: string }[]).map(press => press.id)).eql(['got-it', 'repair-all']);
+    should(((seen.items[0]?.item.presses ?? []) as { id: string }[]).map(press => press.id)).eql([
+      'got-it',
+      'repair-all',
+    ]);
     seen.repairs = undefined;
     await wiring.apply('result:F1:5000', choose('repair-all'), true);
     should(seen.noted.at(-1)?.text).containEql('nobody repairs small notes on this machine');
@@ -172,7 +175,12 @@ describe('the result item of a loop, as the board wires it', () => {
     let state: AnswersFile = { format: 1, cursor: null, retrying: null };
     const feed = new AnswerFeed(
       { answers: async () => ({ rows, next: null }) } as never,
-      { read: async () => state, write: async (next: AnswersFile) => { state = next; } } as never,
+      {
+        read: async () => state,
+        write: async (next: AnswersFile) => {
+          state = next;
+        },
+      } as never,
       // As the Board's own feed reads it: a throw is a refusal that is tried again, and it would stop the drain here.
       async answer => {
         const applied = await wiring

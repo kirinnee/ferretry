@@ -14,13 +14,13 @@ A task can be built by the **rebuild loop** (`engine: rebuild`). Each round buil
 
 ## Who sits where
 
-| Seat | May answer | Does |
-|---|---|---|
-| builder | none (it finishes with `fy signal done`) | builds the whole piece |
-| reviewer | `fy round finding`, `fy round verdict` | finds faults, with proof |
-| dampener | `fy round weigh` | places every finding |
-| checkpointer | `fy round checkpoint` | can the goals be reached, is it worth it |
-| redesign check | `fy round redesign` | is the approach wrong |
+| Seat           | May answer                               | Does                                     |
+| -------------- | ---------------------------------------- | ---------------------------------------- |
+| builder        | none (it finishes with `fy signal done`) | builds the whole piece                   |
+| reviewer       | `fy round finding`, `fy round verdict`   | finds faults, with proof                 |
+| dampener       | `fy round weigh`                         | places every finding                     |
+| checkpointer   | `fy round checkpoint`                    | can the goals be reached, is it worth it |
+| redesign check | `fy round redesign`                      | is the approach wrong                    |
 
 Only the ferret in that seat of the OPEN round may answer. The first answer counts; the same words again are the same answer; other words, or a round that is over, are refused.
 
