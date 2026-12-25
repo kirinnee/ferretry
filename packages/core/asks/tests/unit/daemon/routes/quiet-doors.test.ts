@@ -252,6 +252,34 @@ describe('POST /v1/topics, POST /v1/agendas with an item, POST /v1/agendas with 
     expect(held[0]?.[1]).toContain('Decision: Yes');
   });
 
+  test('a RESULT is no question: a got-it item or a got-it agenda of a ferret alone is refused with where its result goes, nothing raised, nothing passed on', async () => {
+    const gotIt = { item: { ...ITEM.item, type: 'got-it', steps: undefined } };
+    delete (gotIt.item as { steps?: unknown }).steps;
+    const gotItAgenda = {
+      agenda: { ...AGENDA.agenda, rounds: [{ action: { type: 'got-it' }, after: 'It is done.' }] },
+    };
+    const newTopicItem = { item: { ...gotIt.item, topic: undefined, newTopic: 'Shed results' } };
+    delete (newTopicItem.item as { topic?: unknown }).topic;
+    for (const body of [gotIt, gotItAgenda, newTopicItem]) {
+      held.length = 0;
+      created.length = 0;
+      const out = await post(topic, '/v1/agendas', 'solo', body);
+      expect(out.status).toBe(403);
+      expect(out.body).toContain('fy signal done');
+      expect(held).toEqual([]);
+      expect(created).toEqual([]);
+      // a ferret with a live lead is told to write to its lead, as ever; Interactive is unchanged
+      const withLead = await post(topic, '/v1/agendas', 'tess', body);
+      expect(withLead.status).toBe(403);
+      expect(withLead.body).toContain('fy send call-lead');
+      expect((await post(topic, '/v1/agendas', 'ada', body)).status).toBe(200);
+    }
+    // a question (a choice round) is passed on as today, the words with it
+    held.length = 0;
+    expect((await post(topic, '/v1/agendas', 'solo', AGENDA)).status).toBe(403);
+    expect(held.map(([ferret]) => ferret)).toEqual(['solo']);
+  });
+
   test('the owner is never asked', async () => {
     created.length = 0;
     const out = await topic({

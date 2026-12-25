@@ -119,6 +119,10 @@ const worksByItself = (lead: string | undefined): string =>
     ? "You work by yourself, so you do not ask the owner. Ferretry has put your question on the owner's agenda; you will be told the answer."
     : `You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send ${lead} "…"`;
 
+/** What a ferret that works by itself, with nobody above it, reads when it tries to hand the owner a result (a got-it) as if it were a question. */
+const RESULT_SENTENCE =
+  'You work by yourself, so you do not send the owner results: finish with fy signal done and your result; it stands on your page.';
+
 /**
  * THE WHOLE DOOR a ferret's own ask, topic, item or agenda goes through: what it reads, or `null` to go on. A ferret that works by itself with
  * NOBODY LIVE above it has its question passed on by Ferretry (never "ask your lead", whom it cannot reach); every other sub-ferret is
@@ -129,7 +133,7 @@ export const ownerDoor = async (
   ferret: string,
   doing: string,
   may: string,
-  question: { readonly words: string; readonly notice?: boolean },
+  question: { readonly words: string; readonly notice?: boolean; readonly result?: boolean },
   hold: ((ferret: string, question: string) => Promise<unknown>) | undefined,
 ): Promise<string | null> => {
   const reach = await ownerReachOf(directory, ferret).catch(() => undefined);
@@ -151,7 +155,7 @@ export const ownerDoor = async (
 export const ownerDoorRefusal = async (
   directory: SubFerretDirectory,
   ferret: string,
-  question: { readonly words: string; readonly notice?: boolean },
+  question: { readonly words: string; readonly notice?: boolean; readonly result?: boolean },
   hold: ((ferret: string, question: string) => Promise<unknown>) | undefined,
 ): Promise<string | null> => {
   const reach = await ownerReachOf(directory, ferret);
@@ -159,6 +163,8 @@ export const ownerDoorRefusal = async (
   if (question.notice === true)
     return 'You work by yourself, so you do not send the owner notices. Put the result in your final reply: whoever started you reads it.';
   if (reach.lead !== undefined || reach.unreadable === true || hold === undefined) return reach.sentence;
+  // A RESULT is no question: nobody above to tell, so nothing is passed on and the ferret is told where its result goes.
+  if (question.result === true) return RESULT_SENTENCE;
   try {
     await hold(ferret, question.words);
   } catch (error) {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { state as hostState } from '@ferretry/kernel/host';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import type { OwnerReach } from '../../../contract/v2/index.ts';
 import { AsksRulesFile, RULES_ENDED_KEPT, RULES_IN_FORCE_MAX } from '../../../contract/rules.ts';
 import type { RuleNotices } from '../../../daemon/lib/rules/notices.ts';
 import { RuleRefusal, RulesService } from '../../../daemon/lib/rules/service.ts';
@@ -13,6 +14,7 @@ const world = (
     notices?: RuleNotices;
     holdsSecret?: (words: string) => Promise<boolean>;
     ownerSaid?: () => ((ferret: string) => Promise<readonly string[]>) | undefined;
+    ownerReach?: (ferret: string) => Promise<OwnerReach>;
   } = {},
 ) => {
   const clock = { now: '2026-12-24T20:00:00.000Z' };
@@ -25,6 +27,7 @@ const world = (
     ...(over.notices === undefined ? {} : { notices: over.notices }),
     ...(over.holdsSecret === undefined ? {} : { holdsSecret: over.holdsSecret }),
     ...(over.ownerSaid === undefined ? {} : { ownerSaid: over.ownerSaid }),
+    ...(over.ownerReach === undefined ? {} : { ownerReach: over.ownerReach }),
   });
   return { service, clock, warned, folder };
 };
@@ -215,6 +218,83 @@ describe('where a rule’s words come from', () => {
     expect(changed.rule).toMatchObject({ id: 'R2', writtenBy: 'owner', source: 'owner-message' });
     const removed = await service.act(FERRET, 'owner', { action: 'drop', id: 'R2' });
     expect(removed.inForce).toEqual([]);
+  });
+});
+
+describe('a ferret that works by itself writes its notes without a notice to the owner', () => {
+  const alone: OwnerReach = { allowed: false, sentence: 'You work by yourself.', interactiveAbove: false };
+  const sets = (reach: (ferret: string) => Promise<OwnerReach>, said: readonly string[] = []) => ({
+    ownerReach: reach,
+    ownerSaid: () => async () => said,
+  });
+  const recorded = () => {
+    const toOwner: string[] = [];
+    const notices: RuleNotices = {
+      toFerret: async () => undefined,
+      toOwner: async notice => void toOwner.push(notice.title),
+    };
+    return { notices, toOwner };
+  };
+
+  test('an Auto ferret that writes, replaces and drops its own note sends no notice; the change stands in its rules', async () => {
+    const seen = recorded();
+    const { service, clock } = world({ notices: seen.notices, ...sets(async () => alone) });
+    await service.act(FERRET, 'ferret', add('ship on thursday'));
+    clock.now = '2026-12-24T20:01:00.000Z';
+    await service.act(FERRET, 'ferret', { action: 'replace', id: 'R1', words: 'ship on friday' });
+    clock.now = '2026-12-24T20:02:00.000Z';
+    expect((await service.read(FERRET, false)).inForce.map(rule => rule.words)).toEqual(['ship on friday']);
+    await service.act(FERRET, 'ferret', { action: 'drop', id: 'R2' });
+    expect(seen.toOwner).toEqual([]);
+    expect((await service.read(FERRET, true)).ended).toHaveLength(2);
+  });
+
+  test('an Auto ferret that drops a rule in the owner’s own words gives one notice (Ferretry tells the owner about HIS words)', async () => {
+    const seen = recorded();
+    const { service, clock } = world({
+      notices: seen.notices,
+      ...sets(async () => alone, ['Stop asking me before small fixes.']),
+    });
+    // an ADD is never told, whatever its source (its first message counts as the owner's words)
+    await service.act(FERRET, 'ferret', add('stop asking me before small fixes'));
+    expect(seen.toOwner).toEqual([]);
+    clock.now = '2026-12-24T20:01:00.000Z';
+    await service.act(FERRET, 'ferret', { action: 'drop', id: 'R1' });
+    expect(seen.toOwner).toEqual(['A ferret dropped a rule']);
+  });
+
+  test('an Auto ferret that replaces a rule in the owner’s own words gives one notice', async () => {
+    const seen = recorded();
+    const { service, clock } = world({
+      notices: seen.notices,
+      ...sets(async () => alone, ['Stop asking me before small fixes.', 'Ask me only before spending.']),
+    });
+    await service.act(FERRET, 'ferret', add('stop asking me before small fixes'));
+    clock.now = '2026-12-24T20:01:00.000Z';
+    await service.act(FERRET, 'ferret', { action: 'replace', id: 'R1', words: 'ask me only before spending' });
+    expect(seen.toOwner).toEqual(['A ferret changed a rule']);
+  });
+
+  test('an Interactive ferret that writes a note gives one notice, as before', async () => {
+    const seen = recorded();
+    const { service } = world({ notices: seen.notices, ...sets(async () => ({ allowed: true })) });
+    await service.act(FERRET, 'ferret', add('ship on thursday'));
+    expect(seen.toOwner).toEqual(['A ferret wrote down a rule']);
+  });
+
+  test('a ferret that cannot be read, or whose reading throws, gives the notice: one too many hides nothing', async () => {
+    for (const reach of [
+      async (): Promise<OwnerReach> => ({ ...alone, unreadable: true }),
+      async (): Promise<OwnerReach> => {
+        throw new Error('the directory is down');
+      },
+    ]) {
+      const seen = recorded();
+      const { service, warned } = world({ notices: seen.notices, ownerReach: reach });
+      await service.act(FERRET, 'ferret', add('ship on thursday'));
+      expect(seen.toOwner).toEqual(['A ferret wrote down a rule']);
+      expect(warned.length).toBeLessThanOrEqual(1);
+    }
   });
 });
 

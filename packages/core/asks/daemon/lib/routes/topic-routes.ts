@@ -98,21 +98,22 @@ export function topicRoutes(
    * always was, and now for every ferret that works by itself ({@link ownerDoor}; its words are passed on when nobody is above it).
    * The owner and a daemon part are never asked. A REWRITE of what a ferret already has stays allowed: it makes nothing new.
    */
-  const reachRefused = async (by: string, words: string): Promise<void> => {
+  const reachRefused = async (by: string, words: string, result = false): Promise<void> => {
     if (subFerrets === undefined || isOwner(by)) return;
     const refused = await ownerDoor(
       subFerrets,
       by,
       'raise an agenda item',
       SUB_FERRET_MAY_ON_AGENDA,
-      { words },
+      { words, ...(result ? { result: true } : {}) },
       passToOwner,
     );
     if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
   };
 
   const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
-    await reachRefused(by, wordsOfItem(body.item));
+    // A got-it is a result, not a question: a ferret alone is told where its result goes instead of having it passed on.
+    await reachRefused(by, wordsOfItem(body.item), body.item.type === 'got-it');
     headersHeld(by, { about: body.item.about });
     return await service.createItem('asks', body, { requestId, by }, { near: checks });
   };
@@ -167,7 +168,11 @@ export function topicRoutes(
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
       const by = actorId(call);
       if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
-      await reachRefused(by, wordsOfAgenda(either.body.agenda));
+      await reachRefused(
+        by,
+        wordsOfAgenda(either.body.agenda),
+        either.body.agenda.rounds.every(round => round.action.type === 'got-it'),
+      );
       return jsonResponse(await create('asks', either.body, { requestId: requestIdOf(call), by }, checks));
     }),
     'GET /v1/agendas': guarded(async call => {

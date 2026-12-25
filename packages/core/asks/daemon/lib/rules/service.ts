@@ -11,6 +11,7 @@ import {
   type RulesFile,
   type RulesRead,
 } from '../../../contract/rules.ts';
+import type { OwnerReach } from '../../../contract/v2/index.ts';
 import { ownerSaidIt } from './source.ts';
 import { changedByOwnerText, ferretChangedNotice, removedByOwnerText, type RuleNotices } from './notices.ts';
 
@@ -69,6 +70,11 @@ export class RulesService {
       readonly holdsSecret?: (words: string) => Promise<boolean>;
       /** What the owner said to a ferret (Conversation's, read late). Absent, or throwing: no rule is confirmed. */
       readonly ownerSaid?: () => ((ferret: string) => Promise<readonly string[]>) | undefined;
+      /**
+       * May this ferret reach the owner itself (the one rule of the sub-ferret door)? A ferret that works by itself never makes Ferretry write to
+       * the owner about its OWN notes. Absent, or throwing, or a ferret that cannot be read: the notice goes out as ever (one too many hides nothing).
+       */
+      readonly ownerReach?: (ferret: string) => Promise<OwnerReach>;
     },
   ) {}
 
@@ -247,6 +253,34 @@ export class RulesService {
   }
 
   /**
+   * A ferret that works by itself does not reach the owner, and a note it writes for itself is not the owner's business: no notice, the change
+   * stands and is seen on the ferret's page and in its rules' history. KEPT: a rule in the OWNER's own words (the rule or the one it replaces,
+   * source owner-message or written by the owner) being dropped or replaced is Ferretry telling the owner about HIS words; an add is never told. A ferret that cannot
+   * be read, or a rule that throws: not kept back.
+   */
+  private async keptFromOwner(
+    ferret: string,
+    action: RuleAction['action'],
+    rule: Rule,
+    before: Rule | undefined,
+  ): Promise<boolean> {
+    const reach = this.deps.ownerReach;
+    if (reach === undefined) return false;
+    const ownersWords = (each: Rule | undefined): boolean =>
+      each !== undefined && (each.source === 'owner-message' || each.writtenBy === 'owner');
+    // An ADD is never told (its first message counts as the owner's words, so the source cannot tell a note from a rule he gave); a replace or
+    // a drop of a rule in his own words is.
+    if (action !== 'add' && (ownersWords(rule) || ownersWords(before))) return false;
+    try {
+      const answer = await reach(ferret);
+      return !answer.allowed && answer.unreadable !== true;
+    } catch (error) {
+      this.deps.warn?.(`who ${ferret} may reach could not be read (${String(error)}); the notice goes out`);
+      return false;
+    }
+  }
+
+  /**
    * The ferret is told of the owner's change at once (held until it comes back when it is not running, once); the owner gets one quiet notice
    * of a ferret's change. The change is already written: a notice that fails is said to the log and the answer is still the change.
    */
@@ -267,6 +301,7 @@ export class RulesService {
         await notices.toFerret(ferret, text, `rule:${ferret}:${before.id}:${action}:${rule.endedAt ?? rule.at}`);
         return;
       }
+      if (await this.keptFromOwner(ferret, action, rule, before)) return;
       const change = action === 'add' ? 'added' : action === 'drop' ? 'dropped' : 'replaced';
       const words = ferretChangedNotice(ferret, change, rule, before);
       // One notice per change, never bundled: bundling would swallow the old and new words of a replaced rule behind a harmless one.

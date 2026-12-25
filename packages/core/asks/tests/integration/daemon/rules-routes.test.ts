@@ -13,6 +13,7 @@ import { state as hostState } from '@ferretry/kernel/host';
 import { MemoryStateFolder, owner, RouteTable, testArrival } from '@ferretry/kernel/testing';
 import { agendaAll } from '../../../cli/lib/all.ts';
 import { RulesController } from '../../../cli/lib/rules.ts';
+import type { OwnerReach } from '../../../contract/v2/index.ts';
 import { AsksRulesFile } from '../../../contract/rules.ts';
 import { ruleRoutes } from '../../../daemon/lib/routes/rule-routes.ts';
 import type { RuleNotices } from '../../../daemon/lib/rules/notices.ts';
@@ -32,6 +33,7 @@ const world = (
   notices?: RuleNotices,
   ownerSaid?: () => ((ferret: string) => Promise<readonly string[]>) | undefined,
   holdsSecret?: (words: string) => Promise<boolean>,
+  ownerReach?: (ferret: string) => Promise<OwnerReach>,
 ) => {
   const service = new RulesService({
     state: folder.port([AsksRulesFile]),
@@ -39,6 +41,7 @@ const world = (
     ...(notices === undefined ? {} : { notices, warn: () => undefined }),
     ...(ownerSaid === undefined ? {} : { ownerSaid, warn: () => undefined }),
     ...(holdsSecret === undefined ? {} : { holdsSecret, warn: () => undefined }),
+    ...(ownerReach === undefined ? {} : { ownerReach }),
   });
   const handlers = ruleRoutes(service) as unknown as Record<string, RouteHandler>;
   const call = async (
@@ -363,6 +366,24 @@ describe('the rules over the real routes', () => {
       await rule(ME, mine, w, { action: 'add', words: 'keep it short' });
       await rule(ME, mine, w, { action: 'add', words: 'KEEP it   short' });
       expect(seen.toOwner).toHaveLength(4);
+    });
+
+    test('a ferret that works by itself writes, replaces and drops its notes through the route with no notice to the owner; an Interactive one still gives them', async () => {
+      const alone: OwnerReach = { allowed: false, sentence: 'You work by yourself.', interactiveAbove: false };
+      const quiet = recorder();
+      const w = world(new MemoryStateFolder(), quiet.notices, undefined, undefined, async () => alone);
+      expect((await rule(ME, mine, w, { action: 'add', words: 'use metric units' })).status).toBe(200);
+      expect(
+        (await rule(ME, mine, w, { action: 'replace', id: 'R1', words: 'use metric units and ISO dates' })).status,
+      ).toBe(200);
+      expect((await rule(ME, mine, w, { action: 'drop', id: 'R2' })).status).toBe(200);
+      expect(quiet.toOwner).toEqual([]);
+      const read = await w.call('GET', `/v1/ferrets/${ME}/agenda-rules`, mine, undefined, { all: '1' });
+      expect(JSON.parse(read.body).ended).toHaveLength(2);
+      const loud = recorder();
+      const open = world(new MemoryStateFolder(), loud.notices, undefined, undefined, async () => ({ allowed: true }));
+      await rule(ME, mine, open, { action: 'add', words: 'use metric units' });
+      expect(loud.toOwner.map(each => each.title)).toEqual(['A ferret wrote down a rule']);
     });
 
     test('a notice that fails never undoes or blocks the change', async () => {

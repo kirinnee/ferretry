@@ -781,6 +781,7 @@ door (agenda, topics, notices, `ask_owner`, `fy tool need`, a password change, a
 lead is told and decides; with nobody live above, Ferretry puts the question on the agenda as ONE item for that ferret.
 A value, code or phone approval it needs is the input item itself, and its lead may ask for a helper's place
 (`helper`). What the program holds for it (a permission prompt, spending, a merge consent) is raised as ever.
+The same ferret's own rule notes (`agenda-rules`) send the owner no notice; only a rule in the owner's own words that it drops or replaces does.
 
 ## Notices
 

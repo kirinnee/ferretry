@@ -273,6 +273,8 @@ export default implementDaemon(manifest, {
             state: kernel.state,
             now,
             warn,
+            // A ferret that works by itself writes its own notes without a notice to the owner (the one rule of who may reach the owner).
+            ownerReach: ferret => ownerReachOf(context.subFerrets, ferret),
             // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
             holdsSecret: async (words: string) =>
               await kernel.redaction.read(async scope => scope.text(words) !== words),

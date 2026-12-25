@@ -305,7 +305,7 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
 
   test("is refused with the lead's command and the words to say, and raises nothing", async () => {
     const w = needWorld({ reach: byItself });
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
     expect(answer).toHaveProperty('refused');
     const said = (answer as { refused: string }).refused;
@@ -316,7 +316,7 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
 
   test('an update wish is refused the same way, naming the update', async () => {
     const w = needWorld({ reach: byItself });
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const answer = await w.need.need('f1', { tool: 'aws', why: 'newer', update: true });
     expect((answer as { refused: string }).refused).toContain('to be updated');
     expect(w.raised).toEqual([]);
@@ -330,7 +330,7 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
     };
     for (const reach of [alone, 'unreadable', 'throws'] as const) {
       const w = needWorld({ reach });
-      await w.service.add(addRequest({ project: 'liftoff-infra' }));
+      await w.service.add(addRequest({ project: 'office-infra' }));
       const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
       expect(answer).toHaveProperty('refused');
       expect(w.raised).toEqual([]);
@@ -352,7 +352,7 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
       interactiveAbove: false,
     };
     const w = needWorld({ reach: alone });
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
     expect(answer).toEqual({ refused: alone.sentence });
     expect(w.passed).toHaveLength(1);
@@ -360,17 +360,17 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
     expect(w.passed[0]?.question).toContain('allow the tool aws: list buckets');
     expect(w.raised).toEqual([]);
     const lead = needWorld({ reach: byItself });
-    await lead.service.add(addRequest({ project: 'liftoff-infra' }));
+    await lead.service.add(addRequest({ project: 'office-infra' }));
     await lead.need.need('f1', { tool: 'aws', why: 'x' });
     expect(lead.passed).toEqual([]);
     const failing = needWorld({ reach: alone, pass: 'fails' });
-    await failing.service.add(addRequest({ project: 'liftoff-infra' }));
+    await failing.service.add(addRequest({ project: 'office-infra' }));
     expect(await failing.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({ refused: COULD_NOT_PASS_ON });
   });
 
   test("the owner's own interactive ferret asks as today", async () => {
     const w = needWorld({ reach: { allowed: true } });
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     expect(await w.need.need('f1', { tool: 'aws', why: 'list buckets' })).toEqual({ ask: 'A3', repeat: false });
   });
 });
