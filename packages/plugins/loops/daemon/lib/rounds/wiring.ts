@@ -32,6 +32,9 @@ import { EndedRuns } from './ended-runs.ts';
 import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
+import { leadEndedItems } from '../items/lead-ended-items.ts';
+import { stuckRunItems } from '../items/stuck-run-items.ts';
+import { endedLeads, leadNow } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
 import { RunFamily } from './run-family.ts';
 import { RunStore } from './run-store.ts';
@@ -72,7 +75,10 @@ export function buildRounds(input: {
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
   const board = boardAdapter(input.board);
-  const ferrets = ferretsAdapter(input.ferrets);
+  const ferrets = ferretsAdapter(input.ferrets, {
+    nowMs: () => kernel.clock.nowMs(),
+    isMember: ferret => input.rounds.isActiveMember(ferret),
+  });
   const limits = limitsAdapter({
     reconciler: input.reconciler,
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
@@ -88,6 +94,12 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(input.pulls);
+  const endedItems = leadEndedItems({
+    asks: input.asks,
+    leadNow: async lead => await leadNow(input.ferrets, lead),
+    warn,
+  });
+  const stuckItems = stuckRunItems({ asks: input.asks, warn });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -123,11 +135,30 @@ export function buildRounds(input: {
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),
   });
+  let itemsRunning = false;
   kernel.jobs.add({
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
       await runner.tick();
+      // The owner's items never stand in the way of the rounds: one pass at a time, not awaited by the tick.
+      if (itemsRunning) return;
+      itemsRunning = true;
+      void (async () => {
+        try {
+          await endedItems.reconcile(await endedLeads({ ledger, ferrets: input.ferrets }));
+          const { stuck, recovered } = runner.stuckRuns();
+          const active = await runs.active().then(
+            list => new Set(list.map(each => each.task)),
+            () => undefined,
+          );
+          await stuckItems.reconcile({ stuck, recovered, active });
+        } catch (error) {
+          warn('the owner items of the rounds could not be updated', { error: String(error) });
+        } finally {
+          itemsRunning = false;
+        }
+      })();
     },
   });
   const detail = new RoundDetailService({

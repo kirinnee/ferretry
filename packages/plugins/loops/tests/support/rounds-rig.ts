@@ -15,10 +15,12 @@ import type {
   RoundLimits,
   RoundMakers,
   RoundWake,
+  StartRefusal,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
 import { EndedRuns } from '../../daemon/lib/rounds/ended-runs.ts';
 import { type LastStart, type RoundFamily, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
+import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
@@ -30,6 +32,8 @@ import { world } from './world.ts';
 export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
+  /** The owner's words the Board says the task comes from. */
+  words: OwnerWords = { wish: undefined, part: undefined, unread: undefined };
   head: Result<string, string> = ok(HEAD_0);
   moved: { task: string; sha: string }[] = [];
   moveResult: { moved: true } | { moved: false; reason: string } = { moved: true };
@@ -37,9 +41,10 @@ export class Fakes {
   started: { requestId: string; runtime: string; prompt: string; lead: string; folder: string }[] = [];
   /** requestId -> ferret id: a replay of a start answers the SAME ferret, as the real one does. */
   private byRequest = new Map<string, string>();
-  standings = new Map<string, RoleStanding>();
+  /** The lead is running unless a test says it ended. */
+  standings = new Map<string, RoleStanding>([['fy-lead', 'live']]);
   stopped: string[] = [];
-  startRefusal: string | undefined;
+  startRefusal: StartRefusal | undefined;
   leads = new Set(['fy-lead']);
   /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
   rosterComplete = true;
@@ -68,6 +73,7 @@ export class Fakes {
 
   board: RoundBoard = {
     facts: async () => this.task,
+    words: async () => this.words,
     built: async (task, sha) => {
       this.moved.push({ task, sha });
       return this.moveResult;

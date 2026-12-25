@@ -2,15 +2,20 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import type { BoardProjectId } from '../../../contract/index.ts';
+import type { BoardProjectId, TaskId } from '../../../contract/index.ts';
 import { BoardFiles, BoardSwitchFiles } from '../../../daemon/adapters/projects/index.ts';
 import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
+import { HeldLines } from '../../../daemon/adapters/store/held-lines.ts';
+import { KernelReviewMarks } from '../../../daemon/adapters/store/review-marks.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
 import { BoardUnavailableError, EMPTY_SWEEP_MEMORY } from '../../../daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import manifest from '../../../manifest.ts';
+import { boardTask } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
+import { APPROVED_SPEC, workWorld } from '../../support/work.ts';
+import { triage } from '../../unit/work/fixtures.ts';
 
 const file = (name: string): StateFileDef<string, never> =>
   manifest.data.state.find(candidate => candidate.name === name) as never;
@@ -185,5 +190,216 @@ describe('the per-project board files over the state folder', () => {
     await expect(new BoardSwitchFiles(files).read(PROJECT)).rejects.toThrow();
     await expect(new BoardSwitchFiles(files).set(PROJECT, true, '2026-11-01T12:00:00.000Z')).rejects.toThrow();
     expect(folder.raw(BOARDS as never, PROJECT)).toBe('{ not json');
+  });
+});
+
+describe('the lines that wait for a stopped ferret', () => {
+  const HELD = file('held-lines');
+  const setup = () => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    return { folder, said, lines: new HeldLines(folder.port([HELD]), HELD as never, diagnostics) };
+  };
+  const line = (task: string, version = 1) =>
+    ({ task, version, verb: 'approve', line: 'The plan is approved.', sendId: `${task}-${version}` }) as never;
+
+  test('keeps one line for each task, the newest, until it is taken away', async () => {
+    const { lines, said } = setup();
+    expect(await lines.lines()).toEqual([]);
+
+    expect(await lines.keep('F1' as never, line('F1'))).toBe(true);
+    expect(await lines.keep('F2' as never, line('F2'))).toBe(true);
+    expect(await lines.keep('F1' as never, line('F1', 2))).toBe(true);
+    expect(await lines.lines()).toEqual([line('F2'), line('F1', 2)]);
+
+    expect(await lines.keep('F2' as never, undefined)).toBe(true);
+    expect(await lines.keep('F9' as never, undefined)).toBe(true);
+    expect(await lines.lines()).toEqual([line('F1', 2)]);
+    expect(said).toEqual([]);
+  });
+
+  test('a damaged file gives no line and a warning, keeps nothing new and is not written over', async () => {
+    const { folder, lines, said } = setup();
+    folder.plant(HELD as never, '{ not json');
+
+    expect(await lines.lines()).toEqual([]);
+    expect(said).toEqual(['the lines that wait for a stopped ferret are damaged; each is a note on its task']);
+    expect(await lines.keep('F1' as never, line('F1'))).toBe(false);
+    expect(await lines.lines()).toEqual([]);
+    expect(said).toHaveLength(2);
+  });
+});
+
+describe('the review marks file', () => {
+  const REVIEWS = file('reviews');
+  const SHA = 'c'.repeat(40);
+  const AT = '2026-12-24T22:00:00.000Z';
+  const task = (id: string, dropped = false) =>
+    ({ id, dropped: dropped ? { at: AT } : null }) as unknown as import('../../../contract/index.ts').Task;
+  const setup = (options: { on?: boolean; tasks?: Record<string, ReturnType<typeof task>> } = {}) => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    const marks = new KernelReviewMarks(
+      folder.port([REVIEWS]),
+      REVIEWS as never,
+      () => options.on ?? true,
+      async id => options.tasks?.[id],
+      diagnostics,
+    );
+    return { folder, said, marks };
+  };
+
+  test('says none before any pass, then the version a pass was marked for; a newer version replaces, an older one never does', async () => {
+    const { marks } = setup({ tasks: { F1: task('F1') } });
+    expect(await marks.standing('F1' as never)).toEqual({ kind: 'none' });
+
+    await marks.mark('F1' as never, { specVersion: 2, sha: SHA, at: AT });
+    await marks.mark('F1' as never, { specVersion: 1, sha: SHA, at: AT });
+    expect(await marks.standing('F1' as never)).toEqual({ kind: 'passed', specVersion: 2 });
+
+    await marks.mark('F1' as never, { specVersion: 3, sha: SHA, at: AT });
+    expect(await marks.standing('F1' as never)).toEqual({ kind: 'passed', specVersion: 3 });
+  });
+
+  test('adds why no review can run only when whoever knows says so, and never guesses when it fails', async () => {
+    const folder = new MemoryStateFolder();
+    const { diagnostics } = warnings();
+    const asked = (answer: () => Promise<'no-git' | undefined>) =>
+      new KernelReviewMarks(
+        folder.port([REVIEWS]),
+        REVIEWS as never,
+        () => true,
+        async () => undefined,
+        diagnostics,
+        answer,
+      );
+
+    expect(await asked(async () => 'no-git').standing('F1' as never)).toEqual({ kind: 'none', noRounds: 'no-git' });
+    expect(await asked(async () => undefined).standing('F1' as never)).toEqual({ kind: 'none' });
+    expect(await asked(async () => Promise.reject(new Error('down'))).standing('F1' as never)).toEqual({
+      kind: 'none',
+    });
+  });
+
+  test('a pass for an older spec version is no pass for the one that stands: the reason is asked then', async () => {
+    const folder = new MemoryStateFolder();
+    const { diagnostics } = warnings();
+    const marks = new KernelReviewMarks(
+      folder.port([REVIEWS]),
+      REVIEWS as never,
+      () => true,
+      async id => task(id),
+      diagnostics,
+      async () => 'no-git',
+    );
+    await marks.mark('F1' as never, { specVersion: 1, sha: SHA, at: AT });
+
+    expect(await marks.standing('F1' as never, 1)).toEqual({ kind: 'passed', specVersion: 1 });
+    expect(await marks.standing('F1' as never, 2)).toEqual({ kind: 'none', noRounds: 'no-git' });
+  });
+
+  test('a mark whose file cannot be written warns and throws: the pass is not kept, and nothing says it was', async () => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    const real = folder.port([REVIEWS]);
+    const unwritable = { ...real, update: async () => ({ ok: false as const, error: new Error('disk full') }) };
+    const marks = new KernelReviewMarks(
+      unwritable as never,
+      REVIEWS as never,
+      () => true,
+      async id => task(id),
+      diagnostics,
+    );
+
+    await expect(marks.mark('F1' as never, { specVersion: 1, sha: SHA, at: AT })).rejects.toThrow(
+      'the board review marks cannot be written',
+    );
+    expect(said.length).toBe(1);
+    expect(folder.files.size).toBe(0);
+  });
+
+  test('says off while Loops is off, whatever the file holds', async () => {
+    const { marks, folder } = setup({ on: false });
+    expect(await marks.standing('F1' as never)).toEqual({ kind: 'off' });
+    expect(folder.files.size).toBe(0);
+  });
+
+  test('reads a damaged file as unreadable and warns, never as a pass or as none', async () => {
+    const { marks, folder, said } = setup();
+    folder.plant(REVIEWS as never, '{ not json');
+
+    expect(await marks.standing('F1' as never)).toEqual({ kind: 'unreadable' });
+    expect(said.length).toBe(1);
+    expect(folder.raw(REVIEWS as never)).toBe('{ not json');
+  });
+
+  test('a snapshot answers for every task from one read: the same answers as standing', async () => {
+    const { marks } = setup({ tasks: { F1: task('F1') } });
+    await marks.mark('F1' as never, { specVersion: 2, sha: SHA, at: AT });
+
+    const snapshot = await marks.snapshot();
+    expect(await snapshot.standing('F1' as never)).toEqual({ kind: 'passed', specVersion: 2 });
+    expect(await snapshot.standing('F1' as never, 3)).toEqual({ kind: 'none' });
+    expect(await snapshot.standing('F2' as never)).toEqual({ kind: 'none' });
+  });
+
+  test('a snapshot of a missing file says none for every task, and a snapshot while Loops is off says off', async () => {
+    expect(await (await setup().marks.snapshot()).standing('F1' as never)).toEqual({ kind: 'none' });
+    expect(await (await setup({ on: false }).marks.snapshot()).standing('F1' as never)).toEqual({ kind: 'off' });
+  });
+
+  test('a snapshot of a damaged file says unreadable for every task and warns ONCE, however many are asked', async () => {
+    const { marks, folder, said } = setup();
+    folder.plant(REVIEWS as never, '{ not json');
+
+    const snapshot = await marks.snapshot();
+    expect(await snapshot.standing('F1' as never)).toEqual({ kind: 'unreadable' });
+    expect(await snapshot.standing('F2' as never)).toEqual({ kind: 'unreadable' });
+    expect(said.length).toBe(1);
+  });
+
+  test.each([
+    ['F12', 'feature'],
+    ['B12', 'bug'],
+    ['I12', 'infra'],
+    ['C12', 'chore'],
+  ] as const)(
+    'keeps the pass of %s, a %s: a wait refuses the move, and later its lead moves it by hand',
+    async (id, kind) => {
+      const { marks } = setup();
+      const blocker = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work' } });
+      const waiting = boardTask({
+        id,
+        kind,
+        owner: 'lead',
+        assignee: 'lead',
+        work: { kind: 'make', stage: 'work', triage: triage(), spec: APPROVED_SPEC },
+        dependsOn: [{ task: { id: 'F1' }, until: 'build-after' }],
+      });
+      const world = workWorld([blocker, waiting]);
+      // The real file behind the world's own marks.
+      world.reviews.standing = async (task, stands) => await marks.standing(task, stands);
+      world.reviews.mark = async (task, mark) => await marks.mark(task, mark);
+
+      await expect(world.rounds.passed(id as TaskId, { sha: SHA, specVersion: 1 })).rejects.toThrow('F1');
+      expect(await marks.standing(id as TaskId, 1)).toEqual({ kind: 'passed', specVersion: 1 });
+
+      const held = world.store.cards.get(id as TaskId);
+      if (held === undefined) throw new Error('the task is gone');
+      world.store.cards.set(id as TaskId, { ...held, dependsOn: [] });
+      await world.work.move(id as TaskId, { stage: 'built' }, { kind: 'ferret', ferret: 'lead' });
+      expect(world.store.cards.get(id as TaskId)?.work.stage).toBe('built');
+    },
+  );
+
+  test('a mark leaves the rows of dropped and gone tasks behind', async () => {
+    const { marks } = setup({ tasks: { F1: task('F1'), F2: task('F2', true) } });
+    await marks.mark('F1' as never, { specVersion: 1, sha: SHA, at: AT });
+    await marks.mark('F2' as never, { specVersion: 1, sha: SHA, at: AT });
+    await marks.mark('F3' as never, { specVersion: 1, sha: SHA, at: AT });
+
+    expect(await marks.standing('F1' as never)).toEqual({ kind: 'passed', specVersion: 1 });
+    expect(await marks.standing('F2' as never)).toEqual({ kind: 'none' });
+    expect(await marks.standing('F3' as never)).toEqual({ kind: 'passed', specVersion: 1 });
   });
 });

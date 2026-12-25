@@ -88,6 +88,7 @@ import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneNote } from './signal-done.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
 import { linkThread, requireThread } from '../work/threads.ts';
+import type { ReviewMarks } from '../work/review-marks.ts';
 import {
   closedScopeOf,
   daemonStamp,
@@ -129,6 +130,10 @@ export interface BoardServiceDependencies {
    */
   readonly liveness?: FerretLivenessGuard;
   readonly asks: TaskAskLinkSource;
+  /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
+  readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
+  /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
   readonly clock: BoardClock;
   readonly diagnostics: BoardDiagnostics;

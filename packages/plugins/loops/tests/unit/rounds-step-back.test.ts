@@ -54,8 +54,15 @@ async function changes(r: Rig, n: number, head: string, file: string, fixed?: st
 }
 
 /** Three CHANGES rounds, each in a new file and each closing the one before: the judge steps back. */
-async function toStepBack(): Promise<Rig> {
-  const r = await rig();
+async function toStepBack(roleMs?: number): Promise<Rig> {
+  const r = await rig(
+    undefined,
+    roleMs === undefined
+      ? undefined
+      : fakes => {
+          fakes.roleMs = roleMs;
+        },
+  );
   await changes(r, 1, HEAD_A, 'src/a.ts');
   await changes(r, 2, HEAD_B, 'src/b.ts', 'fnd-1');
   await changes(r, 3, HEAD_C, 'src/c.ts', 'fnd-2');
@@ -587,6 +594,13 @@ describe('a design launch that cannot happen', () => {
 });
 
 describe('one durable deadline', () => {
+  test('with no limit named by the project the design reviewer has its own 45 minutes', async () => {
+    const r = await toStepBack(Number.POSITIVE_INFINITY);
+    const at = r.fakes.now;
+    await r.ticks(1);
+    expect((await r.rounds.designs.of('F12', 1))?.deadline).toBe(at + 45 * 60_000);
+  });
+
   test('the deadline is stored with the seat when it is launched', async () => {
     const r = await toStepBack();
     const at = r.fakes.now;

@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { HEAD_A } from '../support/rounds-facts.ts';
+import { endedLeads } from '../../daemon/lib/rounds/ended-leads.ts';
 import type { LastStart } from '../../daemon/lib/rounds/run-family.ts';
 import { CONFIG, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
@@ -69,9 +70,33 @@ describe('every end takes the family with it', () => {
       expect(r.fakes.stopped.filter(each => each === 'oak')).toHaveLength(1);
       expect(lines(r)).toHaveLength(1);
       expect(lines(r)[0]?.ferret).toBe('fy-lead');
-      expect(lines(r)[0]?.message).toContain('oak (/work/oak), elm (/work/elm)');
+      expect(lines(r)[0]?.message).toContain('oak, elm');
       expect(lines(r)[0]?.message).toContain('fy resume <name>');
+      expect(r.fakes.notes.filter(each => each.includes('oak (/work/oak), elm (/work/elm)'))).toHaveLength(1);
     });
+
+  test('a lead that has ended itself: the helpers line waits for it, and is no reason for an item to the owner', async () => {
+    const { r } = await atWork();
+    r.fakes.standings.set('fy-lead', 'ended');
+    r.fakes.wakeRefusals = 100;
+    await stop(r);
+    await r.ticks(5);
+    const owed = (await r.ledger.pending()).filter(each => each.recipient === 'fy-lead');
+    expect(owed.map(each => [each.kind, each.sent])).toEqual([['helpers', false]]);
+    expect(owed[0]!.tries).toBeGreaterThan(0);
+    const record = { name: 'Nova', state: 'stopped', stateAt: '1970-01-01T00:00:01.000Z' };
+    const ferrets = { get: async () => record as never, rosterComplete: async () => true };
+    expect((await endedLeads({ ledger: r.ledger, ferrets })).leads).toEqual([]);
+    // Control: anything else that waits for the same lead does bring the item.
+    const other = { pending: async () => owed.map(each => ({ ...each, kind: 'pass' })) };
+    expect((await endedLeads({ ledger: other, ferrets })).leads).toHaveLength(1);
+    // The task has its one note, and the lead reads the line once it runs again.
+    expect(r.fakes.notes.filter(each => each.includes('oak (/work/oak)'))).toHaveLength(1);
+    r.fakes.wakeRefusals = 0;
+    r.fakes.standings.set('fy-lead', 'live');
+    await r.ticks(2);
+    expect(lines(r)).toHaveLength(1);
+  });
 
   test('a reviewer that still writes when the run passes is stopped too, and is not named as a helper', async () => {
     const r = await rig();

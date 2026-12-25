@@ -17,7 +17,7 @@ The stop is polite. The folder, the branch and files not saved yet stay.
 
 ## How
 
-1. The end is written first, in one transaction with the line for the lead: which helpers stop, by name, and the folder of each. The lead is told once.
+1. The end is written first, in one transaction with what is told: a short message to the lead with who stops, and a note on the task with every name and folder. Both are said once.
 2. Then the ferrets are stopped, side by side. One that is slow or fails holds back neither the end nor the others. `fy round stop` waits for them, 15 seconds at most.
 3. Every look of the rounds (15 seconds) looks again at the runs that ended in the last 24 hours. So a failed stop, a restart of the daemon and a new run of the same task are all caught. Nothing extra is stored for it. The daemon log names whom a look stopped.
 

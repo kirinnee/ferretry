@@ -31,10 +31,10 @@ import { configDigestOf } from './lib/work/intent.ts';
 import { idleHolder } from './lib/work/occupancy.ts';
 import { Reconciler } from './lib/work/reconciler.ts';
 import { startAuthorityRefusal } from './lib/work/start-authority.ts';
-import { effectiveTopicOf } from './lib/work/view-facts.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
 import { isWorkTask } from './lib/work/to-scheduler.ts';
+import { topicReader } from './topic-of.ts';
 
 export interface WorkPlannerNeeds {
   readonly kernel: KernelPorts;
@@ -87,7 +87,6 @@ const HELD_PAGE = 50;
 const MAX_HELD_PAGES = 20;
 
 /** The most parents a topic lookup climbs: a task tree is never this deep, and a loop in `parent` ends the walk long before. */
-const MAX_TOPIC_DEPTH = 64;
 
 export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeeds): WorkPlanJob => {
   const { kernel } = needs;
@@ -111,16 +110,8 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     write: async (id, decide) => await needs.store.write(id, decide),
   });
   // The lead of the topic the task's TOP task carries: the chain is read up to the top, one point read each. The planner and the dispatcher ask the SAME rule.
-  const leadOfTask = async (task: Task): Promise<string | undefined> => {
-    const chain: Task[] = [task];
-    for (let current = task; current.parent !== null && chain.length < MAX_TOPIC_DEPTH; ) {
-      const parent: Task | undefined = await needs.store.get(current.parent.id);
-      if (parent === undefined || chain.some(each => each.id === parent.id)) break;
-      chain.push(parent);
-      current = parent;
-    }
-    return effectiveTopicOf(task, new BoardIndex(chain, needs.machineId() ?? ''))?.ferret;
-  };
+  const topicOf = topicReader(needs.store, needs.machineId);
+  const leadOfTask = async (task: Task): Promise<string | undefined> => (await topicOf(task))?.ferret;
   const folderOfTask = async (task: Task): Promise<string | undefined> => {
     const project = ProjectIdSchema.safeParse(task.projectId);
     return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
