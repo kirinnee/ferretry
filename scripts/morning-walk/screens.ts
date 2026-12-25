@@ -12793,7 +12793,7 @@ async function s110(rig: Rig, w: World): Promise<void> {
     async api => {
       const { m } = w;
       api.seen(
-        `${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up; the 'error of the service' is the made-up 401 of ERROR-NOW (a turn that ends in an error)`,
+        `${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up; the 'error of the service' is the made-up 529 overloaded_error of ERROR-NOW (Claude tries again, then writes its error record); h-401 is the made-up 401 (an ended login = another rule: NOT pushed by this one)`,
       );
       const fileEtag = async (path: string): Promise<string> => {
         const cur = await rig.api(m, 'GET', `/v1/config/file?path=${path}`);
@@ -12847,6 +12847,11 @@ async function s110(rig: Rig, w: World): Promise<void> {
         'h-dead',
         'turn ended in an error and every push is refused too: ONE push, then 10 min later its LEAD told once',
         'ERROR-NOW ERROR-ALWAYS',
+      );
+      await make(
+        'h-401',
+        'turn ended with the 401 of an ended login (another rule): NOT pushed by the idle rule',
+        'ERROR-401',
       );
       await make('h-silent', 'stopped with nothing sent: ONE push (no error words)', 'SAY: finished, nothing to send');
       await make(

@@ -106,6 +106,7 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
   const limitKind = process.env.MW_LIMIT_KIND ?? 'five_hour';
   let authCalls = 0;
   let errorNowFired = false;
+  let errWindowStart: number | undefined;
   const limitAbbrev =
     limitKind === 'five_hour'
       ? '5h'
@@ -139,23 +140,36 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
           );
         }
       }
-      // ERROR-NOW (in the ferret's brief or a message to it): the ONE next message is refused like an ended login (a turn that ends in an error);
-      // ERROR-ALWAYS: every message from then on is refused (a push that wakes nothing). Made-up words only.
-      if (
-        url.pathname.endsWith('/messages') &&
-        ((!errorNowFired && text.includes('ERROR-NOW')) || text.includes('ERROR-ALWAYS'))
-      ) {
-        errorNowFired = true;
-        return new Response(
-          JSON.stringify({
-            type: 'error',
-            error: {
-              type: 'authentication_error',
-              message: 'OAuth token has been revoked. Please obtain a new token or refresh your existing token.',
-            },
-          }),
-          { status: 401, headers: { 'content-type': 'application/json' } },
-        );
+      // ERROR-NOW (in the ferret's brief or a message to it): from that message on, for MW_ERR_S seconds (default 300, longer than Claude's own
+      // retries), every call is answered with Anthropic's 529 "overloaded_error" (an error of the SERVICE): Claude tries again a number of times and then writes
+      // its error record, the turn ends in an error; after the window the model answers normally again.
+      // ERROR-ALWAYS: every call from then on gets the 529 (a push that wakes nothing). ERROR-401: ONE call gets the 401 of an ended login (another rule).
+      if (url.pathname.endsWith('/messages')) {
+        if (errWindowStart === undefined && text.includes('ERROR-NOW')) errWindowStart = Date.now();
+        const inWindow =
+          errWindowStart !== undefined && Date.now() - errWindowStart < Number(process.env.MW_ERR_S ?? '300') * 1000;
+        if (inWindow || text.includes('ERROR-ALWAYS')) {
+          return new Response(
+            JSON.stringify({
+              type: 'error',
+              error: { type: 'overloaded_error', message: 'Overloaded (made up for the walk)' },
+            }),
+            { status: 529, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (!errorNowFired && text.includes('ERROR-401')) {
+          errorNowFired = true;
+          return new Response(
+            JSON.stringify({
+              type: 'error',
+              error: {
+                type: 'authentication_error',
+                message: 'OAuth token has been revoked. Please obtain a new token or refresh your existing token.',
+              },
+            }),
+            { status: 401, headers: { 'content-type': 'application/json' } },
+          );
+        }
       }
       // MW_LIMIT=1: this login is "at its limit": every message the program sends is refused the way Anthropic refuses a subscription at its limit
       // (429 + the unified rate-limit headers; the reset is MW_LIMIT_RESET_S seconds from now, one hour by default). Made-up words only.
