@@ -104,6 +104,13 @@ describe('SpecService.write', () => {
       should(world.raised.approvals[0]?.loop).equal(`Loop: ${loop}. easy to see.`);
       should(world.raised.approvals[0]?.noLoop).equal(loop === 'no' ? true : undefined);
     }
+    const his = new MemoryLoopDecisions('on');
+    his.rows.set('F1', { loop: 'no', why: 'so said', by: 'owner', words: 'no loop', at: NOW });
+    const door = workWorld([atSpec(record, { title: 'Stay signed in for a month' })], { loops: his });
+    await door.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(door.raised.approvals[0]?.loop).equal(
+      'Loop: no. so said. It is about the sign-in, and nobody else looks at it.',
+    );
     const damaged = workWorld([atSpec(record)], { loops: new MemoryLoopDecisions('unreadable') });
     await damaged.spec.write(F1, { markdown: spec(record) }, LEAD);
     should(damaged.raised.approvals[0]).not.have.any.keys('loop', 'noLoop');

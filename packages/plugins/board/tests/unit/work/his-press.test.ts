@@ -111,6 +111,7 @@ describe('which plan may take his press', () => {
     ['going live, in other words', plan('Put the page online.')],
     ['a file of the sign-in', plan(undefined, undefined, 'The change is in src/auth/limits.ts.')],
     ['a file of the deploy', plan(undefined, undefined, 'I change the Dockerfile, .github/workflows/ship.yaml too.')],
+    ['a price, under Where alone', plan(undefined, undefined, 'It is 5 dollars a month.')],
     ['no plan to read', undefined],
   ])('not when it speaks of %s, whatever risk its ferret wrote down', (_what, spec) => {
     expect(takesHisPress(task({}, { spec }), 1, wish, press())).toBe(false);
@@ -121,6 +122,11 @@ describe('which plan may take his press', () => {
     expect(takesHisPress(task(), 1, wish, press({ option }))).toBe(false);
     const harmless = plan(undefined, undefined, 'src/slug.ts, tests/login.test.ts and docs/login.md');
     expect(takesHisPress(task({}, { spec: harmless }), 1, wish, press())).toBe(true);
+  });
+
+  test('the cost of a look-up or a token, away from the goal, is no money', () => {
+    const spec = plan(undefined, undefined, 'The cost of a lookup is one read, and every token is read once.');
+    expect(takesHisPress(task({}, { spec }), 1, wish, press())).toBe(true);
   });
 
   test('one very long word in a plan is read to its end', () => {

@@ -59,6 +59,7 @@ import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
 import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange } from './loop-decisions.ts';
+import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
@@ -189,6 +190,8 @@ export class WorkService {
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
+        const never = neverTinyRefusal(task, record, this.ports.loops?.asked() === true);
+        if (never !== undefined) throw new BoardError('invalid', never);
       }
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
       return triageChildOf(task, (await this.judgedTriage(task, record)).route);
@@ -316,12 +319,15 @@ export class WorkService {
     return change;
   }
 
-  /** {@link loopChange} for `task`. A run the breaker stopped is on the task itself; any other is known since the boot. */
+  /** {@link loopChange} for `task`, and no ferret says no loop by itself for what is always reviewed. A run the breaker stopped is on the task itself; any other is known since the boot. */
   private loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
     const rounds = this.ports.rounds;
     const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
     const ran = !known && rounds?.settling() === true ? 'not-known' : known;
     const who = caller.kind === 'owner' ? 'owner' : 'ferret';
+    const its = who === 'ferret' && answer.answer === 'no' && answer.said === undefined && prior?.by !== 'owner';
+    const never = its && this.ports.loops?.asked() === true ? neverTinyNoLoop(task) : undefined;
+    if (never !== undefined) return { ok: false, words: never } as const;
     return loopChange(prior, answer, who, this.ports.clock.now(), ran, planBeforeOwner(task));
   }
 

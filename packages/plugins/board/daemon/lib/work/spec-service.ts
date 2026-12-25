@@ -69,6 +69,7 @@ import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, t
 import { waitingOn } from './dependencies.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { loopLine } from './loop-decisions.ts';
+import { nobodyLooks } from './never-tiny.ts';
 import { asksMergedGreen } from './github-moves.ts';
 import {
   approvalAnswer,
@@ -1059,7 +1060,7 @@ export class SpecService {
           version: spec.version,
           markdown: spec.markdown ?? '',
           reasons: decided.reasons.map(reason => reason.code),
-          ...(loop === undefined ? {} : { loop: loopLine(loop) }),
+          ...(loop === undefined ? {} : { loop: `${loopLine(loop)}${loop.loop === 'no' ? nobodyLooks(task) : ''}` }),
           ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
           ...(await this.fitsText(task, spec.markdown ?? '')),
         });
