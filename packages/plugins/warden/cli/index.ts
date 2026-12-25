@@ -60,12 +60,7 @@ export default implementCli(manifest, {
             io.err('Say which stop and what happens now: fy warden ack <number> "<what happens now>"\n');
             return 2;
           }
-          const usd = invocation.options['usd'];
           const needsOwner = invocation.options['needs-owner'] === true;
-          if (usd !== undefined && !needsOwner) {
-            io.err('--usd belongs to --needs-owner: it says how much you ask the owner for.\n');
-            return 2;
-          }
           try {
             const answer = WardenAckAnswerSchema.parse(
               await client.call('POST /v1/warden/stops/ack', {
@@ -73,7 +68,6 @@ export default implementCli(manifest, {
                   numbers,
                   outcome: needsOwner ? 'needs-owner' : 'handled',
                   words,
-                  ...(typeof usd === 'string' && usd !== '' ? { amountUsd: Number(usd) } : {}),
                 },
               }),
             );
