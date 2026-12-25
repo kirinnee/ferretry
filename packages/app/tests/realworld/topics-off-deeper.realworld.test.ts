@@ -106,7 +106,8 @@ const task = (title: string, more: Record<string, unknown> = {}): Record<string,
   }
   const gone = await send('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: ids.gone });
   say('dismissed before', { status: gone.status, answer: gone.status === 200 ? '' : gone.text.slice(0, 200) });
-  const sleeping = await send('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'snooze', id: ids.sleep, until: new Date(Date.now() + 86_400_000).toISOString() });
+  const sleepTag = (JSON.parse((await send('GET', `/v1/agendas/${ids.sleep}`)).text) as { etag: string }).etag;
+  const sleeping = await send('POST', `/v1/agendas/${ids.sleep}/answer`, { etag: sleepTag, reply: { type: 'later', until: new Date(Date.now() + 86_400_000).toISOString() } });
   say('snoozed before', { status: sleeping.status, answer: sleeping.status === 200 ? '' : sleeping.text.slice(0, 200) });
   (globalThis as { topicBefore?: string }).topicBefore = (await send('GET', `/v1/topics/${topic ?? 'none'}`)).text;
   const file = JSON.parse((await send('GET', '/v1/config/file?path=plugins.yaml')).text) as { text: string; etag: string };
@@ -392,6 +393,26 @@ const press1 = async (selector: string): Promise<boolean> => {
   await still();
   return true;
 };
+/** Skip as a person does it: the button where there is one, else a finger to the left on the card's own words. */
+const skip = async (): Promise<string | undefined> => {
+  if (await press1('[data-deck-skip-button]')) return 'button';
+  const before = await page.locator('[data-deck-count]').innerText().catch(() => '');
+  const cdp = await context.newCDPSession(page);
+  const words = page.locator('[data-deck] .fy-ask-head').first();
+  await words.scrollIntoViewIfNeeded({ timeout: 4_000 }).catch(() => undefined);
+  const box = await words.boundingBox();
+  if (box === null) return undefined;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let part = 1; part <= 10; part += 1) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - (part * 210) / 10, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach().catch(() => undefined);
+  await sleep(1_400);
+  await still();
+  const after = await page.locator('[data-deck-count]').innerText().catch(() => 'end');
+  return after === before ? undefined : 'finger';
+};
 const deck = async (): Promise<void> => {
   await step('deck opens', async () => {
     await open('/agenda');
@@ -425,7 +446,7 @@ const deck = async (): Promise<void> => {
         await sleep(2_500);
         return { answered: title };
       });
-    } else if (!(await press1('[data-deck-skip-button]'))) {
+    } else if ((await skip()) === undefined) {
       say('deep', { step: 'deck', stuck: title });
       break;
     }
