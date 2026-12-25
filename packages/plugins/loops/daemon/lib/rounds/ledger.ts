@@ -38,6 +38,8 @@ const OutboxMessageSchema = z.discriminatedUnion('type', [
     sha: z.string().min(1),
     spec: z.string().min(1),
     unverified: z.number().int().min(0),
+    /** How many small notes (a finding weighed low) the pass leaves unfixed: the lead's line says so (absent: none). */
+    small: z.number().int().min(0).optional(),
     pr: z.string().nullable(),
     /** How many live PRs the task held when there was none to name (absent or 0: it held none): the notice says which it is. */
     prLinks: z.number().int().min(0).optional(),

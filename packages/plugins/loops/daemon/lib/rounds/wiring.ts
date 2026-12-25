@@ -31,6 +31,7 @@ import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
 import { RoundDetailService } from './detail-service.ts';
+import { LoopNow } from './loop-now.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
@@ -42,6 +43,8 @@ import type { UsageApi } from '@ferretry/plugin-usage/contract';
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
 const ROUNDS_JOB = 'loops-rounds';
+/** Tells the Board where each loop is. Its own job: a step of the runner may take minutes, and the cards go on meanwhile. */
+const LOOP_NOW_JOB = 'loops-now';
 
 export interface RoundsWiring {
   readonly service: RunsService;
@@ -53,6 +56,8 @@ export interface RoundsWiring {
   readonly runs: RunStore;
   readonly rebuild: RebuildWiring;
   readonly loopRead: LoopReadService;
+  /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
+  readonly loopNow: LoopNow;
 }
 
 /** A plugin that may be off, or come later: asked at each use. */
@@ -133,7 +138,21 @@ export function buildRounds(input: {
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
       await runner.tick();
+      kernel.jobs.kick(LOOP_NOW_JOB);
     },
+  });
+  const loopNow = new LoopNow({
+    runs,
+    rounds: input.rounds,
+    ferrets,
+    limits,
+    nowMs: () => kernel.clock.nowMs(),
+    warn,
+  });
+  kernel.jobs.add({
+    id: LOOP_NOW_JOB,
+    schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
+    run: async () => await loopNow.look(),
   });
   const detail = new RoundDetailService({
     rounds: input.rounds,
@@ -158,5 +177,5 @@ export function buildRounds(input: {
     uses,
     waitsFor: rebuild.waitsFor,
   });
-  return { service, runner, detail, runs, rebuild, loopRead, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  return { service, runner, detail, runs, rebuild, loopRead, loopNow, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
 }
