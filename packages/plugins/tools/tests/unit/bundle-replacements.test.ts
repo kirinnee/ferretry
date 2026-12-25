@@ -48,13 +48,13 @@ for (const mode of ['pin', 'skill', 'both'] as const) {
   });
   test(`a ${mode} replacement names another project and writes nothing`, async () => {
     const w = await installed();
-    await w.service.add({ project: 'liftoff-infra', tool: 'aws', as: 'work', secrets: bindings });
+    await w.service.add({ project: 'office-infra', tool: 'aws', as: 'work', secrets: bindings });
     const before = structuredClone([...w.installs.files]);
     const old = await bytes(w);
     const writes = w.installs.writes;
     const operation = await w.provider.prepare({ part: changed(mode), target, previous: w.previous });
     await expect(operation.apply(nextApproval)).rejects.toThrow(
-      'cloud-tools wants a newer aws, but project liftoff-infra uses aws too. Remove it there first, or keep this version.',
+      'cloud-tools wants a newer aws, but project office-infra uses aws too. Remove it there first, or keep this version.',
     );
     expect([...w.installs.files]).toEqual(before);
     expect(await bytes(w)).toEqual(old);
@@ -122,7 +122,7 @@ test('a held replacement leaves old bytes in effect until owner confirmation, th
   const operation = await w.provider.prepare({ part: next, target, previous: w.previous });
   await expect(operation.apply(nextApproval)).rejects.toThrow('waits for the owner');
   expect(await bytes(w)).toEqual(before);
-  await expect(w.service.add({ project: 'liftoff-infra', as: 'work', tool: 'aws', secrets: bindings })).rejects.toThrow(
+  await expect(w.service.add({ project: 'office-infra', as: 'work', tool: 'aws', secrets: bindings })).rejects.toThrow(
     'waits for the owner',
   );
   w.installs.files.set(ID_A, proposed!);
@@ -138,7 +138,7 @@ test('a different project with a held edit is named and no replacement is staged
   const old = await bytes(w);
   const writes = w.installs.writes;
   const operation = await w.provider.prepare({ part: changed('both'), target, previous: w.previous });
-  await expect(operation.apply(nextApproval)).rejects.toThrow('project liftoff-infra has a held edit');
+  await expect(operation.apply(nextApproval)).rejects.toThrow('project office-infra has a held edit');
   expect(await bytes(w)).toEqual(old);
   expect(w.installs.writes).toBe(writes);
   expect(w.packages.replacements.size).toBe(0);
@@ -159,13 +159,13 @@ test('an install pending in another project blocks package replacement before ei
   w.installs.pause = new Promise<void>(resolve => {
     release = resolve;
   });
-  const pending = w.service.add({ project: 'liftoff-infra', tool: 'aws', as: 'work', secrets: bindings });
+  const pending = w.service.add({ project: 'office-infra', tool: 'aws', as: 'work', secrets: bindings });
   await writing;
   const before = await bytes(w);
   const writes = w.installs.writes;
   try {
     const operation = await w.provider.prepare({ part: changed('both'), target, previous: w.previous });
-    await expect(operation.apply(nextApproval)).rejects.toThrow('project liftoff-infra has a change waiting on aws');
+    await expect(operation.apply(nextApproval)).rejects.toThrow('project office-infra has a change waiting on aws');
     expect(await bytes(w)).toEqual(before);
     expect(w.installs.writes).toBe(writes);
   } finally {
@@ -207,7 +207,7 @@ test('another project cannot add from an active replacement before its selecting
   const writes = w.installs.writes;
   try {
     await expect(
-      w.service.add({ project: 'liftoff-infra', tool: 'aws', as: 'work', secrets: bindings }),
+      w.service.add({ project: 'office-infra', tool: 'aws', as: 'work', secrets: bindings }),
     ).rejects.toThrow("aws waits for project ferretry's package change; try again when it ends");
     expect(await bytes(w)).toEqual(before);
     expect(w.installs.writes).toBe(writes);

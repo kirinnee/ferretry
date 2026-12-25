@@ -492,11 +492,11 @@ describe('createRuntimesApi — resolve', () => {
 describe('createRuntimesApi — adding an account makes its runtime (runtimes plan U3)', () => {
   it('should list a runtime for a login the moment it is added, named after it, on the profile of its harness', async () => {
     // Arrange — the same files, read before and after a login is added
-    const before = api({ runtimes: {}, logins: [loginView({ id: 'atomi' })] });
+    const before = api({ runtimes: {}, logins: [loginView({ id: 'acorn' })] });
     const after = api({
       runtimes: {},
       logins: [
-        loginView({ id: 'atomi' }),
+        loginView({ id: 'acorn' }),
         loginView({ id: 'kimi', store: 'environment', harnesses: ['claude-code', 'codex'] }),
       ],
       templated: ['kimi'],
@@ -506,8 +506,8 @@ describe('createRuntimesApi — adding an account makes its runtime (runtimes pl
     const [listedBefore, listedAfter] = [await before.list(), await after.list()];
 
     // Assert — nothing was written: the files are empty both times
-    should(listedBefore.map(summary => summary.id)).deepEqual(['atomi']);
-    should(listedAfter.map(summary => summary.id)).deepEqual(['atomi', 'kimi']);
+    should(listedBefore.map(summary => summary.id)).deepEqual(['acorn']);
+    should(listedAfter.map(summary => summary.id)).deepEqual(['acorn', 'kimi']);
     should(listedAfter[1]).containDeep({ login: 'kimi', profile: 'ferretry-claude', harness: 'claude-code' });
   });
 

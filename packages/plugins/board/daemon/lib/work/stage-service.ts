@@ -394,13 +394,16 @@ export class WorkService {
           ? await write()
           : await this.turnLoop(id, caller, write);
       await this.noteLoop(id, task, change.decision, caller);
-      const written = `the loop answer of ${formatTaskRef(task)} is written, but its plan is not before the owner now`;
-      if (turned?.notAsked === 'needs-check') throw new BoardError('blocked-by', `${written}: ${OWNER_WANTS_LOOP}`);
-      if (turned?.notAsked === 'write-again')
-        throw new BoardError(
-          'blocked-by',
-          `${written}: write it again with \`fy task spec\`, then it goes on, or the owner is asked if a yes is needed`,
-        );
+      // The answer IS written, so this is no refusal: the ferret is told what is left to do.
+      if (turned?.notAsked !== undefined)
+        return await this.responseOf(task, [], {
+          made: [],
+          next: `The answer is written, but its plan is not before the owner now: ${
+            turned.notAsked === 'needs-check'
+              ? OWNER_WANTS_LOOP
+              : `write it again with \`fy task spec ${task.id} --file <plan>\`, then it goes on, or the owner is asked if a yes is needed`
+          }.`,
+        });
     }
     return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });
   }
@@ -708,7 +711,7 @@ export class WorkService {
   private async responseOf(
     written: Task,
     born: readonly Task[],
-    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'rounds'>,
+    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'rounds' | 'next'>,
   ): Promise<WorkMoveResponse> {
     return WorkMoveResponseSchema.parse({ ...(await this.host.view(written.id, [written, ...born])), ...extra });
   }

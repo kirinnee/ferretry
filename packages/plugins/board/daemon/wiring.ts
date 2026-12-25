@@ -422,6 +422,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
     ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),
+    noRounds: async task => (await unreviewed.rounds(task)).kind === 'none',
     effects: { hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret) },
     tell: leadLines.tell,
     lines: leadLines.lines,

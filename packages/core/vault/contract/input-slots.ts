@@ -23,7 +23,7 @@ export interface InputSettledSlotProps {
   readonly entry: string;
   /** The sign-in of that account the tap used, when it named one. */
   readonly signIn?: string;
-  /** What the daemon matched the target to (`github.com`, `sudo@kirin-box`), when it worked one out. */
+  /** What the daemon matched the target to (`github.com`, `sudo@studio-box`), when it worked one out. */
   readonly place?: string;
   /** The board project the DAEMON resolved for the asking session, when it did. */
   readonly project?: { readonly id: string; readonly name: string };

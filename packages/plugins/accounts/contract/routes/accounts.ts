@@ -82,7 +82,7 @@ import { AccountOrganisingSchema, TagSchema, TagsInputSchema, MAX_TAGS } from '.
  * - An **account** is one identity: a label, a PLAIN username and its SECRET fields (a password, an opt-in 2FA
  *   seed), sealed exactly as a saved login's are. Its handle is today's saved login handle; its key is today's.
  * - A **sign-in** is how that account signs in at ONE place: a website (its login domains) or a terminal tool
- *   (`sudo@kirin-box`, `ssh@build.example.com`). It carries the method, the provider it goes via, the recipe and
+ *   (`sudo@studio-box`, `ssh@build.example.com`). It carries the method, the provider it goes via, the recipe and
  *   what the daemon observed there. Same site, two accounts: two sign-ins. Same account, two sites: two sign-ins.
  *
  * Nothing here is secret, and the same rule as every secret holds: a value travels IN on an owner's write and never
@@ -126,7 +126,7 @@ const TerminalPlaceSchema = z
   .strictObject({
     kind: z.literal('terminal'),
     tool: z.string().regex(/^[a-z0-9][a-z0-9._+-]{0,63}$/u, 'a program name, lowercase'),
-    /** The machine's short host name (`kirin-box`): where the prompt runs. */
+    /** The machine's short host name (`studio-box`): where the prompt runs. */
     host: LoginDomainSchema,
     /** ssh, scp and sftp only: the destination, because the password is the remote one. */
     dest: LoginDomainSchema.optional(),
@@ -174,7 +174,7 @@ export function signInMatches(place: Place, key: string | undefined): boolean {
   return key !== undefined && placeKeys(place).includes(key);
 }
 
-/** "on github.com", "for vercel.com" (a site with no login domain of its own), "on sudo@kirin-box". */
+/** "on github.com", "for vercel.com" (a site with no login domain of its own), "on sudo@studio-box". */
 export function placeWords(place: Place): string {
   if (place.kind === 'terminal') return `on ${terminalKey(place)}`;
   return place.domains.length > 0 ? `on ${place.domains.join(', ')}` : `for ${place.match.join(', ')}`;
@@ -1257,7 +1257,7 @@ export const AccountProposeCallSchema = z
 
 // ── Places from match keys ("Save as" on a card) ───────────────────────────────────────────────
 
-/** This machine's short name as a terminal place keeps it (`kirin-box.local` → `kirin-box`); `localhost` if none. */
+/** This machine's short name as a terminal place keeps it (`studio-box.local` → `studio-box`); `localhost` if none. */
 function shortHostOf(hostName: string): LoginDomain {
   const host = hostName.trim().toLowerCase().split('.')[0] ?? '';
   return LoginDomainSchema.safeParse(host).success ? host : 'localhost';

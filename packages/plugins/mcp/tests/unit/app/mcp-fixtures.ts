@@ -237,19 +237,19 @@ const claudeRuntime = (login: string) => ({
 /** `GET /v1/runtimes` with two terminal sign-ins on one profile: the same words until an account tells them apart. */
 export const TWIN_RUNTIMES = RuntimeCatalogSchema.parse({
   format: 'present',
-  runtimes: [claudeRuntime('atomi'), claudeRuntime('llm1')],
+  runtimes: [claudeRuntime('acorn'), claudeRuntime('team1')],
 });
 
 /** `GET /v1/logins` for those two: the account each one is (the words Logins' own list shows). */
 export const TWIN_LOGINS = {
   logins: [
-    { id: 'atomi', email: 'atomi@example.test', status: { state: 'ready' } },
-    { id: 'llm1', email: 'llm1@example.test', status: { state: 'ready' } },
+    { id: 'acorn', email: 'acorn@example.test', status: { state: 'ready' } },
+    { id: 'team1', email: 'team1@example.test', status: { state: 'ready' } },
   ],
 };
 
 /** One server seen by both twins. */
 export const TWIN_MCP: McpInventory = McpInventorySchema.parse({
   problems: [],
-  servers: [mcpServer({ name: 'notion', runtimes: [{ runtime: 'claude-atomi' }, { runtime: 'claude-llm1' }] })],
+  servers: [mcpServer({ name: 'notion', runtimes: [{ runtime: 'claude-acorn' }, { runtime: 'claude-team1' }] })],
 });

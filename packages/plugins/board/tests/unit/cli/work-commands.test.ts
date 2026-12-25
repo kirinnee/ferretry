@@ -415,6 +415,18 @@ describe('WorkController.loop', () => {
     should(output.lines).eql(['&F7: loop no.', '&F7: loop yes (his words kept).']);
   });
 
+  it('should end well and say what is left when the answer is written and the plan has to be written again', async () => {
+    const { gateway, output, work } = controller();
+    gateway.answer = moveOf(
+      { kind: 'make', stage: 'spec' },
+      { next: 'The answer is written, but write the plan again.' },
+    );
+
+    await work.loop('F7', 'yes', { why: 'he said so', said: 'loop it' });
+
+    should(output.lines).eql(['&F7: loop yes (his words kept). The answer is written, but write the plan again.']);
+  });
+
   it('should say how to end the rounds that still run, with the real id, and nothing when none does', async () => {
     const { gateway, output, work } = controller();
     gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'running' });

@@ -772,7 +772,7 @@ describe('an item that sets --permission-mode is dropped at every start, as the 
   for (const [name, conversation] of [
     ['a fresh start', { kind: 'new' as const, id: 'c-1' }],
     ['a resume', { kind: 'resume' as const, id: 'c-1' }],
-  ]) {
+  ] as const) {
     it(`${name} holds the launch's own permission mode and not the item's`, () => {
       const argv = launchCommand({ ...base, conversation });
 

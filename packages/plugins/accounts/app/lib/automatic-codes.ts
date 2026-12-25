@@ -79,7 +79,7 @@ export const startingAccount = (
 export const addKeyActWords = (account: Pick<CodesAccount, 'label' | 'username'>): string =>
   `save automatic codes to ${accountWords(account)}`;
 
-/** "GitHub · kirinnee": how the panel names the account a key goes to. */
+/** "GitHub · sam-oss": how the panel names the account a key goes to. */
 export const accountWords = (account: Pick<CodesAccount, 'label' | 'username'>): string =>
   account.username === undefined ? account.label : `${account.label} · ${account.username}`;
 
@@ -99,7 +99,7 @@ export type SeedDraft =
       readonly parsed: ParsedTotpKey;
     };
 
-/** "6 digits, every 30 seconds · for GitHub · kirinnee": what the parser read, never any of the key. */
+/** "6 digits, every 30 seconds · for GitHub · sam-oss": what the parser read, never any of the key. */
 const readsWords = (parsed: ParsedTotpKey): string => {
   const { digits, period } = parsed.params;
   const whom = [parsed.issuer, parsed.accountName].filter(part => part !== undefined).join(' · ');
