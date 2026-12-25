@@ -16,7 +16,6 @@ import { ApiError, headersFrom, queryFrom, type ApiRequest } from '@ferretry/ker
 import { config, currentActor, currentStanding, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { toBase64Url } from '../../../access/daemon/lib/proof/binary.ts';
 import { stepUpProvider } from '../../../access/daemon/step-up-provider.ts';
 import { fixture, phone } from '../../../access/tests/support/daemon/step-up-fixture.ts';
 import {
