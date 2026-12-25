@@ -293,15 +293,15 @@ describe.each([
       await stays(w, w.root.publishFile(await w.held(), w.at('tool'), { ...ready, mode: -1 }), 'outside');
     });
 
-    test('a folder that cannot be made because the disk is full is thrown as the system says it', async () => {
-      const full = Object.assign(new Error('ENOSPC: no space left on device, mkdir'), { code: 'ENOSPC' });
+    test('a folder that cannot be made because the disk is full is said by the code, without the path the system names', async () => {
       const w = await world(fs => ({
         ...fs,
-        mkdir: async () => {
-          throw full;
+        mkdir: async path => {
+          throw Object.assign(new Error(`ENOSPC: no space left on device, mkdir '${path}'`), { code: 'ENOSPC' });
         },
       }));
-      expect(await refusal(w.root.publishFile(await w.held(), w.at('new/tool'), ready))).toContain('ENOSPC');
+      const thrown = w.root.publishFile(await w.held(), w.at('new/tool'), ready);
+      await expect(thrown).rejects.toMatchObject({ code: 'ENOSPC', message: 'ENOSPC: the folder could not be made' });
       expect(await readFile(w.at('stage/tool'), 'utf8')).toBe(NEW);
     });
   });

@@ -64,9 +64,9 @@ export async function installedPinnedProgram(
  * is a plain sentence, never a guess. The plugin declares `tar` and `uname` in `permissions.spawn`, its registry host in
  * `permissions.network` and `downloads` in `permissions.roots`.
  *
- * `accept` is the plugin's own check (the exact version the program prints, say) and is REQUIRED: it is asked about a CANDIDATE
- * copy of the verified program, and only a yes publishes it where {@link installedPinnedProgram} and discovery find it. A no
- * leaves any earlier install exactly as it was and answers with `refusal`.
+ * `accept` is the plugin's own check (the exact version the program prints, say) and is REQUIRED: it is asked about
+ * the verified program at a place of its own, the very file that is then installed, and only a yes moves it to where
+ * {@link installedPinnedProgram} and discovery find it. A no leaves any earlier install exactly as it was and answers with `refusal`.
  */
 export async function installPinnedProgram(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,

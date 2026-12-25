@@ -828,8 +828,11 @@ async function openFolderMaking(
       // folder this call did not make is not one it reports as created.
       let madeHere = true;
       await scope.fs.mkdir(at, mode).catch((error: unknown) => {
-        if (diskIsFull(error)) throw error;
-        if (errnoOf(error) !== 'EEXIST') return refuse('changed');
+        const code = errnoOf(error);
+        // Said by its code alone: the system's own message names the absolute path.
+        if (diskIsFull(error))
+          throw Object.assign(new Error(`${String(code)}: the folder could not be made`), { code });
+        if (code !== 'EEXIST') return refuse('changed');
         madeHere = false;
       });
       const made = await scope.fs.openDirectory(at).catch(() => refuse('changed'));

@@ -277,6 +277,27 @@ describe('the program never passes through the daemon', () => {
     expect(await left(w)).toEqual(['tool']);
   });
 
+  test('a good install where only descriptor calls reach a held folder, as on macOS: checked, installed, nothing left', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const renamed: string[] = [];
+    const w = await world(archive, () => renameSeamFs(leaf => void renamed.push(leaf), true));
+    const seen: string[] = [];
+    const done = await installPinnedArchive(w.kernel, {
+      ...(await w.options()),
+      candidate: {
+        path: w.path as FencedPath,
+        refusal: 'refused',
+        accept: async path => seen.push(await readFile(path, 'utf8')) === 1,
+      },
+    });
+    expect(done).toEqual({ installed: true });
+    expect(seen).toEqual(['real program']);
+    expect(renamed).toEqual(['tool', 'tool']);
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+    expect((await stat(w.path)).mode & 0o777).toBe(0o700);
+    expect(await left(w)).toEqual(['tool']);
+  });
+
   test.each([
     ['ENOSPC', false],
     ['ENOSPC', true],
