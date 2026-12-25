@@ -63,14 +63,15 @@ const USUAL: readonly string[] = [
   'npx -y notes-helper --token ${secret:NOTES}',
   'tool --token-file /run/secrets/notes',
   'tool --token $NOTES_TOKEN',
+  `nix run github:NixOS/nixpkgs/${SHA40}#hello`,
 ];
 
 /**
  * KNOWN LOST (counted, not hidden): a command that the shared masking rule (`credential-words`, std) reads as a key by its look
- * and not by a credential word. One of 47 public commands today: a 40-letter commit sha glued into a flake reference. The cure
- * is a look-of-a-key change in the shared rule, not in this one (lizzette: more than 2 would mean the rule costs too much).
+ * and not by a credential word. None of 47 public commands today: round T's rule "a 40-letter hex word is a version" shows the
+ * flake reference with a commit sha whole, so that command is in USUAL now. A command that loses its Allow again is listed here.
  */
-const KNOWN_LOST: readonly string[] = [`nix run github:NixOS/nixpkgs/${SHA40}#hello`];
+const KNOWN_LOST: readonly string[] = [];
 
 const sentenceOf = (command: string): string => {
   const [sentence] = heldForAgentsSentences(
@@ -94,7 +95,7 @@ describe('the usual public commands keep their Allow', () => {
       expect(sentence).toContain(command);
     });
   }
-  test('the count: only the known one lost its Allow, 1 of 47', () => {
+  test('the count: none of 47 lost its Allow', () => {
     const lost = [...USUAL, ...KNOWN_LOST].filter(command => cannotBeAllowed(sentenceOf(command)));
     expect(lost).toEqual([...KNOWN_LOST]);
     expect(USUAL.length + KNOWN_LOST.length).toBeGreaterThanOrEqual(40);
