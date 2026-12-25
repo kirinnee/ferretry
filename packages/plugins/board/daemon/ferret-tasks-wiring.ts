@@ -19,6 +19,8 @@ export const ferretLife = (
   ferrets: Pick<FerretsApi, 'stop'>,
   log: { readonly info: (message: string) => void; readonly warn: (message: string) => void },
   tell?: (ferret: string, message: string, key: string) => Promise<void>,
+  /** Deals with the done of a tiny task itself (`tiny-wiring.ts`); `true` when it did. */
+  tinyDone?: (ferret: string, message: string | undefined) => Promise<boolean>,
 ): FerretLife => {
   const serial = new KeyedSerial();
   return {
@@ -39,6 +41,9 @@ export const ferretLife = (
       ),
     // A ferret with no task here is not work on a board: `signalled` answers `null` and moves nothing.
     ferretDone: async done =>
-      await serial.run(done.ferret, async () => void (await ferretTasks.signalled(done.ferret, done.message))),
+      await serial.run(done.ferret, async () => {
+        if ((await tinyDone?.(done.ferret, done.message)) !== true)
+          await ferretTasks.signalled(done.ferret, done.message);
+      }),
   };
 };

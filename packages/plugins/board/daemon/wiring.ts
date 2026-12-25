@@ -137,6 +137,7 @@ export interface BoardWorld {
   readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
+  readonly stage: WorkService['move'];
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
   /** What the end of a watch window (E14) and of a round run does to a task. */
@@ -550,13 +551,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
   const builtFirst = builtFirstWiring({
     ...{ kernel, ferrets, store, machineId, focus, heldBy, boardOn, note },
-    ...{
-      conversation: needs.conversation,
-      tail: tailEvents,
-      roundRoles: needs.roundRoles,
-      tell: tellFerret,
-      warn: diagnostics.warn,
-    },
+    ...{ conversation: needs.conversation, roundRoles: needs.roundRoles, tail: tailEvents, warn: diagnostics.warn },
+    ...{ tell: tellFerret, ports: workPorts, host: service, work, change: changeOf(kernel, ferrets) },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
   });
@@ -589,7 +585,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     reviews,
     unreviewed: unreviewed.afterDone,
   });
-  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
+  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret, builtFirst.tinyDone);
 
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
@@ -686,6 +682,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     service,
     store,
     work,
+    stage: builtFirst.stage,
     spec: specs.service,
     outcomes,
     find,

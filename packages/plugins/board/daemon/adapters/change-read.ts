@@ -2,6 +2,7 @@ import { gitEnvironment, HARDENED_GIT_ARGUMENTS } from '@ferretry/core-ferrets/c
 import type { KernelPorts, RootHandle, SpawnResult } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type { ChangedFile, RealChange } from '../lib/work/real-change.ts';
+import { speaksInLines } from '../lib/work/tiny-limits.ts';
 
 /** How long one git child may take: past it the answer is "not now", never "nothing changed". */
 const GIT_TIMEOUT_MS = 10_000;
@@ -9,8 +10,13 @@ const GIT_TIMEOUT_MS = 10_000;
 const LOG_ENTRIES = 400;
 /** The most commits whose size is read; a tiny change has one or two. */
 const MAX_COMMITS = 50;
+/** The most branches looked at for the one a linked commit was made on. */
+const MAX_BRANCHES = 10;
 /** The most uncommitted files whose time is looked at. */
 const MAX_UNCOMMITTED = 200;
+
+/** A change with more lines than this is no small one: what its lines say is not read. */
+const MAX_SAID = 60;
 
 const NUL = '\0';
 
@@ -49,6 +55,14 @@ export const parseNumstat = (text: string): readonly ChangedFile[] => {
   }
   return files;
 };
+
+/** The changed lines of `git diff -U0`, and the function each part stands in (git writes it after the second `@@`). */
+const parseSaid = (text: string): readonly string[] =>
+  text.split('\n').flatMap(line => {
+    const part = /^@@ [^@]* @@ ?(.*)$/u.exec(line);
+    if (part !== null) return part[1] === '' ? [] : [part[1] as string];
+    return /^(?:\+(?!\+\+ )|-(?!-- ))/u.test(line) ? [line.slice(1)] : [];
+  });
 
 /** The same file in several commits is one file; its lines add up. */
 const together = (lists: readonly (readonly ChangedFile[])[]): readonly ChangedFile[] => {
@@ -132,7 +146,9 @@ export class GitChangeRead {
       const named: string[] = [];
       for (const commit of linked) {
         const sha = (await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${commit}^{commit}`]))?.trim();
-        if (sha !== undefined && !named.includes(sha)) named.push(sha);
+        if (sha === undefined) continue;
+        for (const each of own.includes(sha) ? [sha] : await this.branchOf(git, sha, start))
+          if (!named.includes(each)) named.push(each);
       }
       const commits = named.length === 0 ? own : named;
       if (commits.length > MAX_COMMITS)
@@ -141,10 +157,12 @@ export class GitChangeRead {
           lacks: 'log',
           why: `${String(commits.length)} commits were made since the task began`,
         };
+      const changed = await this.sizes(git, commits);
       return {
         kind: 'read',
         commits,
-        files: await this.sizes(git, commits),
+        files: changed,
+        said: await this.said(git, commits, changed),
         uncommitted,
         others: named.length === 0 ? [] : own.filter(sha => !named.includes(sha)),
       };
@@ -190,6 +208,35 @@ export class GitChangeRead {
     return kept;
   }
 
+  /**
+   * A linked commit that was made in another folder (a worktree of its own) stands for the work around it: every commit of the branch
+   * that holds it, since the task began, that is not in this folder's HEAD. A ferret links the last commit, and the others count too.
+   * With several such branches the shortest is meant: a longer one was started from it. The commit alone once it is merged here.
+   */
+  private async branchOf(
+    git: (args: readonly string[]) => Promise<string | undefined>,
+    sha: string,
+    start: number,
+  ): Promise<readonly string[]> {
+    const holding = async (refs: string): Promise<string> =>
+      (await git([
+        ...['for-each-ref', `--count=${String(MAX_BRANCHES)}`, `--contains=${sha}`, '--format=%(objectname)', refs],
+      ])) ?? '';
+    // What was pushed is only the older half of a local branch that went on, so a remote's is asked where no local one holds the commit.
+    const local = await holding('refs/heads');
+    const tips = local.trim() === '' ? await holding('refs/remotes') : local;
+    let found: readonly string[] = [];
+    for (const tip of new Set(tips.split('\n').filter(line => line !== ''))) {
+      const range = await git([
+        ...['rev-list', '--reverse', '--no-merges', `--since=${String(start)}`],
+        ...[`--max-count=${String(MAX_COMMITS + 1)}`, `HEAD..${tip}`, '--'],
+      ]);
+      const commits = (range ?? '').split('\n').filter(line => line !== '');
+      if (commits.includes(sha) && (found.length === 0 || commits.length < found.length)) found = commits;
+    }
+    return found.length === 0 ? [sha] : found;
+  }
+
   /** The files these commits changed: their one exact difference when nothing of others lies between them, else commit by commit. */
   private async sizes(
     git: (args: readonly string[]) => Promise<string | undefined>,
@@ -208,6 +255,28 @@ export class GitChangeRead {
     for (const sha of commits)
       lists.push(parseNumstat((await git(['show', '--format=', ...options, sha, '--'])) ?? ''));
     return together(lists);
+  }
+
+  /** What the lines of a small change say ({@link parseSaid}), commit by commit. */
+  private async said(
+    git: (args: readonly string[]) => Promise<string | undefined>,
+    commits: readonly string[],
+    files: readonly ChangedFile[],
+  ): Promise<readonly string[]> {
+    const speaking = files.filter(file => speaksInLines(file.path));
+    if (speaking.length === 0 || speaking.reduce((sum, file) => sum + file.lines, 0) > MAX_SAID) return [];
+    const paths = speaking.flatMap(file => (file.from === undefined ? [file.path] : [file.path, file.from]));
+    const said: string[] = [];
+    for (const sha of commits)
+      said.push(
+        ...parseSaid(
+          (await git([
+            ...['show', '--format=', '-U0', '-M', '--no-color', '--no-ext-diff', '--no-textconv', sha, '--'],
+            ...paths.map(path => `:(top,literal)${path}`),
+          ])) ?? '',
+        ),
+      );
+    return said;
   }
 
   /** The files that are in no commit and were written since `start`; one outside the ferret's own folder has no time to look at. */

@@ -29,6 +29,7 @@ import {
 } from './built-first.ts';
 import { type ItemApplied, type ItemState, LEAVE_OPEN, type OpenItem } from './no-review-service.ts';
 import type { RoundsHere } from './no-rounds.ts';
+import type { PlanWords } from './tiny-change.ts';
 import type { ReviewStanding } from './review-gate.ts';
 import { BoardError } from '../board/errors.ts';
 
@@ -63,6 +64,8 @@ export interface BuiltFirstPorts {
   /** The open task the ferret works on and holds itself, with enough of its history to count in. */
   readonly leads: (ferret: string) => Promise<Task | undefined>;
   readonly get: (id: TaskId) => Promise<Task | undefined>;
+  /** Whether the ferret is on a task called tiny: then its end of the turn was judged there. Never rejects. */
+  readonly tinyEnded: (ferret: string) => Promise<boolean>;
   /** The files git says were changed in the ferret's folder since a moment; empty when it cannot say. */
   readonly changedSince: (ferret: string, folder: string, since: string) => Promise<readonly string[]>;
   readonly standing: (task: Task) => Promise<ReviewStanding>;
@@ -94,10 +97,10 @@ export class BuiltFirstService {
     // A helper's or a round role's turn is never checked, by nobody: a message about it would reach its lead, untrue.
     if (who?.helper === true) return true;
     if (who === undefined) return false;
+    // A tiny task is judged by its real change (`tiny-service.ts`) and never gets the messages below.
+    if (await this.ports.tinyEnded(ferret)) return true;
     const task = await this.ports.leads(ferret);
     const kind = task === undefined ? undefined : builtFirstOf(task);
-    // HERE goes the end of a TINY task's turn (`isQuick`, at work, files changed): is it still without its item, it is told so. A tiny
-    // task never gets the messages below: `builtFirstOf` leaves out what carries the quick mark.
     if (task === undefined) return false;
     // It holds an open task, so "without a task" would not be true either.
     if (kind === undefined) return true;
@@ -167,8 +170,28 @@ export class BuiltFirstService {
       if (here === undefined || here.kind === 'unknown') return undefined;
       if ((await this.ports.started(task.id)) !== false) return undefined;
     }
+    return await this.caseFacts(task, who, here);
+  }
+
+  /** `here`: what the look at the rounds said; `undefined` when they are switched off. */
+  private async caseFacts(task: Task, who: TurnFerret, here: RoundsHere | undefined): Promise<CaseFacts> {
     const noRounds = here === undefined ? 'off' : here.kind === 'none' ? here.why : undefined;
     return { ...(noRounds === undefined ? {} : { noRounds }), roundStart: await this.ports.roundStart(task, who) };
+  }
+
+  /** Whether a review can run for a task; `undefined` when the rounds are switched off. */
+  async roundsOf(task: Task): Promise<RoundsHere | undefined> {
+    return (await this.ports.standing(task)).kind === 'off' ? undefined : await this.ports.rounds(task);
+  }
+
+  /** The message to a ferret whose task is about to go back for a plan, for the tiny task that was not tiny (`tiny-service.ts`). */
+  async planWords(task: Task): Promise<PlanWords> {
+    const lead = task.assignee ?? task.owner;
+    const who = (await this.ports.ferret(lead)) ?? { name: lead, folder: '<path>', helper: false };
+    const here = await this.roundsOf(task);
+    const text = builtFirstMessage('before', task, await this.caseFacts(task, who, here));
+    // Nobody is told to take commits back on a guess: only where it is known that rounds build it again.
+    return { text, rounds: here?.kind === 'possible' };
   }
 
   private async askOwner(task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void> {
