@@ -4201,6 +4201,44 @@ describe('the No to a question at a full login is kept for the login and its lim
       now: new Date(NOW).toISOString(),
     });
 
+  it('should put no ferret on the owner\u2019s list of ferrets that could not switch, once the owner said No and two more ferrets run into it', async () => {
+    // Arrange: f1 is asked (a ferret without a lead), the owner says No, the look reads it; f2 and f3 then run into the same limit
+    const first = subject();
+    first.recorded.agents.set('f1', 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1'));
+    const said = subject({ ledger: first.recorded.ledger, approvals: says });
+    said.recorded.agents.set('f1', 'claude-a-wrapper');
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1'));
+
+    // Act
+    const more = subject({ ledger: said.recorded.ledger, approvals: says });
+    for (const id of ['f1', 'f2', 'f3']) more.recorded.agents.set(id, 'claude-a-wrapper');
+    await more.sweep(NOW + 2 * MINUTE, config(), fleetOf('f1', 'f2', 'f3'));
+    await more.sweep(NOW + 3 * MINUTE, config(), fleetOf('f1', 'f2', 'f3'));
+
+    // Assert: nobody is asked, nothing moves, and the owner's list holds none of them
+    should(more.recorded.proposed).deepEqual([]);
+    should(more.recorded.moves).deepEqual([]);
+    should(more.recorded.notices).deepEqual([]);
+  });
+
+  it('should keep the No when the ferret it was asked about stops BEFORE the first look has read it', async () => {
+    // Arrange: f1 is asked; the owner says No; f1 stops, and the very next look finds only f2 and f3 at the same limit
+    const first = subject();
+    for (const id of ['f1', 'f2']) first.recorded.agents.set(id, 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1', 'f2'));
+
+    // Act: no look has seen the No while f1 stood there
+    const gone = subject({ ledger: first.recorded.ledger, approvals: says });
+    for (const id of ['f2', 'f3']) gone.recorded.agents.set(id, 'claude-a-wrapper');
+    await gone.sweep(NOW + MINUTE, config(), fleetOf('f2', 'f3'));
+
+    // Assert: nobody is asked about the SAME limit again
+    should(first.recorded.proposed.map(each => each.sessionId)).deepEqual(['f1']);
+    should(gone.recorded.proposed).deepEqual([]);
+    should(gone.recorded.moves).deepEqual([]);
+  });
+
   it('should ask nothing again for the login and its limit after the ferret it was asked about is gone', async () => {
     // Arrange: f1 is asked, the owner says No
     const first = subject();
