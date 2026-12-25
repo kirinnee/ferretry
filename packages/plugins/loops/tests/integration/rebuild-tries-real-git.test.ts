@@ -628,16 +628,129 @@ describe('nothing may be lost in git', () => {
     expect(existsSync(standing.path)).toBe(true);
   });
 
-  test('a repository the builder cloned inside the folder is left at a reset, never wiped', async () => {
+  // ── a repository inside the folder: a generator's own `git init`, a clone ────────────────────────────────────────────
+
+  /** A repository of its own at `place`, as a generator leaves one: committed or not, with a file written after that. */
+  const generated = (folder: string, place: string, isCommitted: boolean): void => {
+    const inner = join(folder, place);
+    mkdirSync(join(inner, 'src'), { recursive: true });
+    mkdirSync(join(inner, 'node_modules'));
+    git(inner, 'init', '-q', '-b', 'main');
+    writeFileSync(join(inner, 'page.txt'), 'made\n');
+    // Ignored by the project's own rule, and by the generator's: neither is part of a build.
+    writeFileSync(join(inner, 'node_modules', 'big.txt'), 'big\n');
+    writeFileSync(join(inner, '.gitignore'), '*.local\n');
+    writeFileSync(join(inner, 'keys.local'), 'nobody else sees this\n');
+    if (isCommitted) {
+      git(inner, 'add', 'page.txt');
+      git(inner, 'commit', '-q', '-m', 'from the generator');
+      writeFileSync(join(inner, 'page.txt'), 'made, then changed\n');
+    }
+    writeFileSync(join(inner, 'src', 'new.txt'), 'by the builder\n');
+  };
+  const filesOf = (repo: string, name: string): readonly string[] =>
+    git(repo, 'ls-tree', '-r', '--format=%(objecttype) %(path)', name).split('\n');
+
+  test.each([
+    ['with a commit of its own', 'app', true],
+    ['without any commit', 'app', false],
+    ['two folders deep', 'app/site', true],
+  ])('the files of a repository started inside the folder are in the one commit, not the ignored ones: %s', async (_name, place, isCommitted) => {
     const f = fixture();
     const folder = await opened(f);
-    const nested = join(folder.path, 'vendor-copy');
-    mkdirSync(nested);
-    git(nested, 'init', '-q', '-b', 'main');
-    writeFileSync(join(nested, 'z.txt'), 'z\n');
-    git(nested, 'add', '.');
-    git(nested, 'commit', '-q', '-m', 'z');
+    generated(folder.path, place, isCommitted);
+
+    const made = await folder.squash('The page');
+
+    if (!made.ok || made.value.kind !== 'commit') throw new Error(JSON.stringify(made));
+    expect(filesOf(f.folder, made.value.sha)).toEqual([
+      'blob .gitignore',
+      'blob a.txt',
+      `blob ${place}/.gitignore`,
+      `blob ${place}/page.txt`,
+      `blob ${place}/src/new.txt`,
+      'blob src/b.txt',
+    ]);
+    expect(git(f.folder, 'show', `${made.value.sha}:${place}/page.txt`)).toBe(isCommitted ? 'made, then changed' : 'made');
+    // Asked again it is the same commit, and nothing of ours is left behind in the folder's git.
+    expect(await folder.squash('The page')).toEqual(made);
+    const dir = git(folder.path, 'rev-parse', '--absolute-git-dir');
+    expect(readdirSync(dir).filter(name => name.startsWith('fy-loop-index-'))).toEqual([]);
+  });
+
+  test('they are in it too when the builder committed the link itself, and when one repository stands in another', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    generated(folder.path, 'app', true);
+    git(folder.path, 'add', 'app');
+    git(folder.path, 'commit', '-q', '-m', 'the builder commits a link');
+    generated(folder.path, 'app/packages/ui', false);
+
+    const made = await folder.squash('The page');
+
+    if (!made.ok || made.value.kind !== 'commit') throw new Error(JSON.stringify(made));
+    expect(filesOf(f.folder, made.value.sha)).toEqual([
+      'blob .gitignore',
+      'blob a.txt',
+      'blob app/.gitignore',
+      'blob app/packages/ui/.gitignore',
+      'blob app/packages/ui/page.txt',
+      'blob app/packages/ui/src/new.txt',
+      'blob app/page.txt',
+      'blob app/src/new.txt',
+      'blob src/b.txt',
+    ]);
+  });
+
+  test('a run that ends keeps them before its folder goes', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    generated(folder.path, 'app', true);
+
+    const closed = await f.tries.close(f.run);
+
+    if (!closed.ok) throw new Error(closed.error);
+    expect(existsSync(folder.path)).toBe(false);
+    expect(git(f.folder, 'show', `${closed.value.kept ?? ''}:app/src/new.txt`)).toBe('by the builder');
+  });
+
+  test('a reset keeps them in the saved try and takes them out of the next build', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    generated(folder.path, 'app', true);
+
     expect((await folder.reset(2)).ok).toBe(true);
-    expect(existsSync(join(nested, 'z.txt'))).toBe(true);
+
+    expect(git(f.folder, 'show', 'refs/ferretry/loops/F12/g1/try-1:app/src/new.txt')).toBe('by the builder');
+    expect(await folder.squash('Round 2 changed nothing')).toEqual({ ok: true, value: { kind: 'nothing-changed' } });
+  });
+
+  test('a sub-module the project declares stays the link it is', async () => {
+    const f = fixture();
+    const library = join(f.home, 'library');
+    mkdirSync(library);
+    git(library, 'init', '-q', '-b', 'main');
+    writeFileSync(join(library, 'lib.txt'), 'lib\n');
+    git(library, 'add', '.');
+    git(library, 'commit', '-q', '-m', 'lib');
+    git(f.folder, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', library, 'lib');
+    git(f.folder, 'commit', '-q', '-m', 'with a sub-module');
+    const base = git(f.folder, 'rev-parse', 'HEAD');
+    const opening = await f.tries.open(f.run, base);
+    if (!opening.ok) throw new Error(opening.error);
+    git(opening.value.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init');
+    writeFileSync(join(opening.value.path, 'x.txt'), 'x\n');
+
+    const made = await opening.value.squash('One file');
+
+    if (!made.ok || made.value.kind !== 'commit') throw new Error(JSON.stringify(made));
+    expect(filesOf(f.folder, made.value.sha)).toEqual([
+      'blob .gitignore',
+      'blob .gitmodules',
+      'blob a.txt',
+      'commit lib',
+      'blob src/b.txt',
+      'blob x.txt',
+    ]);
   });
 });
