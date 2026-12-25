@@ -216,7 +216,7 @@ describe('SpecService.write', () => {
       should(await partUnder(kind, { topic: TOPIC, stage: 'work', spec: approvedBy('none') })).equal('waiting-owner');
       should(await partUnder(kind, { topic: TOPIC, stage: 'work', spec: approvedBy('owner') })).equal('approved');
       // A yes to deleting is no yes to money.
-      const money = 'Charge the guests for a late cancel';
+      const money = 'Charge the guests';
       should(await partUnder(kind, { topic: TOPIC, stage: 'work', spec: approvedBy('owner') }, money)).equal(
         'waiting-owner',
       );
