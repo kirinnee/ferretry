@@ -149,9 +149,11 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   const asks = new UnreviewedAsks(needs.asks);
   const topics = new AsksSpecTopics(needs.asks, needs.projectName);
 
-  /** The task's own topic, else its project's one standing topic for the owner's yes. */
-  const topicOf = async (task: Task): Promise<string> => {
-    const own = task.work.topic ?? (await topics.standing(task.projectId));
+  /** The task's own topic, else its project's one standing topic for the owner's yes. While topics are off: its own, or none. */
+  const topicOf = async (task: Task): Promise<string | undefined> => {
+    const off = topics.off();
+    const own = task.work.topic ?? (off ? undefined : await topics.standing(task.projectId));
+    if (own === undefined && off) return undefined;
     if (own === undefined) throw new Error('no topic could be made to ask on');
     return AskIdSchema.parse(own.id);
   };

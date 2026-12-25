@@ -80,7 +80,7 @@ export class AsksSpecAsks implements SpecAsks {
     await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {
       agenda: {
         title: `Approve the plan: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
-        topic: AskIdSchema.parse(draft.topic.id),
+        ...(draft.topic === undefined ? {} : { topic: AskIdSchema.parse(draft.topic.id) }),
         premise,
         context,
         whereWeAre,

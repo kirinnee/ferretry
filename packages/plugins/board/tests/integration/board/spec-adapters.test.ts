@@ -257,6 +257,13 @@ describe('AsksSpecAsks', () => {
     }
   });
 
+  it('should leave the topic out of the plan question while topics are off, never send an empty one', async () => {
+    const { raised, adapter } = view();
+    await adapter.approval({ task: TASK, topic: undefined, version: 1, markdown: '', reasons: [] });
+    should(raised).have.length(1);
+    should(Object.keys(raised[0]?.input.agenda ?? {})).not.containEql('topic');
+  });
+
   it('should raise nothing on a build with no topics', async () => {
     const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
 
@@ -300,6 +307,22 @@ describe('AsksSpecAsks', () => {
       { key: 'board.spec:F1:v1', state: ['open', 'answered'] },
       { keyPrefix: 'board.spec:F1:v1:after-', state: ['open', 'answered'] },
     ]);
+  });
+});
+
+describe('AsksSpecTopics.off', () => {
+  it('should see topics go off and come back on the one view it was given', () => {
+    let on = true;
+    const topics = new AsksSpecTopics({
+      get standingTopic() {
+        return on ? async () => 'A1' : undefined;
+      },
+    } as never);
+    should(topics.off()).be.false();
+    on = false;
+    should(topics.off()).be.true();
+    on = true;
+    should(topics.off()).be.false();
   });
 });
 

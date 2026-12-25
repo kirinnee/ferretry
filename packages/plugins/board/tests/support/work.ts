@@ -56,6 +56,8 @@ export const workWorld = (
     readonly firstWithdrawalLost?: boolean;
     /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
     readonly standingTopics?: boolean | 'throws' | 'raced';
+    /** Topics are switched off on this machine. */
+    readonly topicsOff?: true;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
@@ -177,7 +179,8 @@ export const workWorld = (
   };
   const standingMade: string[] = [];
   const topics: SpecTopics = {
-    fieldsOf: async topic => options.topics?.[topic.id],
+    off: () => options.topicsOff === true,
+    fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
     // A build with standing topics makes ONE per project and hands the same one back.
     standing: async project => {
       if (options.standingTopics === 'throws') throw new Error('asks is down');
