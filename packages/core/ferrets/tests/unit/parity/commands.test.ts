@@ -688,6 +688,26 @@ describe('commands parity', () => {
       expect(await start.verb('start [prompt...]', ['x'], { cwd: '/tmp/w' })).toBe(0);
       expect(bodyOf(start)).not.toHaveProperty('allowScratch');
     });
+
+    const bodyOf = (world: ReturnType<typeof run>): object | undefined =>
+      (world.calls.find(call => call.route === 'POST /v1/ferrets')?.init as { body?: object } | undefined)?.body;
+
+    test('fy new --bypass "<reason>" sends the reason in the start options as typed; without it nothing is sent', async () => {
+      const typedReason = run({ answers: startAnswers, env: { FY_SESSION_ID: 'lead' } });
+      expect(
+        await typedReason.verb('new [words...]', ['x'], { runtime: 'codex-beta', bypass: 'the small ones cannot read images' }),
+      ).toBe(0);
+      expect(bodyOf(typedReason)).toMatchObject({ bypass: 'the small ones cannot read images' });
+      const none = run({ answers: startAnswers, env: { FY_SESSION_ID: 'lead' } });
+      expect(await none.verb('new [words...]', ['x'], { runtime: 'codex-beta' })).toBe(0);
+      expect(JSON.stringify(bodyOf(none))).not.toContain('bypass');
+    });
+
+    test('a bare --bypass with no words is sent as an empty reason, so the daemon asks again', async () => {
+      const bare = run({ answers: startAnswers, env: { FY_SESSION_ID: 'lead' } });
+      expect(await bare.verb('new [words...]', ['x'], { runtime: 'codex-beta', bypass: true })).toBe(0);
+      expect(bodyOf(bare)).toMatchObject({ bypass: '' });
+    });
   });
 
   describe('lifecycle', () => {
