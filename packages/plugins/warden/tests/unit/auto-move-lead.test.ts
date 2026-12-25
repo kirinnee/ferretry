@@ -896,6 +896,24 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     should(sentence.length).be.belowOrEqual(400);
   });
 
+  it('should give two ferrets of one login whose reads of ONE reset differ by a second the same chain key, and a later window another', async () => {
+    const door1 = door();
+    // one run for each ferret (the stops are made in the same way, whichever ferret comes first)
+    const as = (id: string, resetAt: number): WardenSessionView => {
+      const view = named(resetAt);
+      return { ...view, config: { ...view.config, id } } as WardenSessionView;
+    };
+    await rig({ facts: async () => nowhere, stops: door1.port, agentOf: () => 'claude-a-wrapper' }).run([as('s1', NOW + 2 * HOUR)]);
+    await rig({ facts: async () => nowhere, stops: door1.port, agentOf: () => 'claude-a-wrapper' }).run([as('s2', NOW + 2 * HOUR + 1_000)]);
+    await rig({ facts: async () => nowhere, stops: door1.port, agentOf: () => 'claude-a-wrapper' }).run([as('s3', NOW + 7 * HOUR)]);
+    const keys = door1.reports.map(stop => stop.tellLeads);
+    should(keys).have.length(3);
+    should(keys[0]).equal(keys[1]);
+    should(keys[2]).not.equal(keys[0]);
+    // the stops' own keys stay one per ferret
+    should(new Set(door1.reports.map(stop => stop.key)).size).equal(3);
+  });
+
   it('should name the episode (login and reset) for the chain line, never the ferret, so ten ferrets of one login are one line', async () => {
     const door1 = door();
     const r = rig({ facts: async () => nowhere, stops: door1.port });
