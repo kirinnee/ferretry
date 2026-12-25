@@ -21,6 +21,10 @@ import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
+import { holdPageTime } from '../../support/page-time.ts';
+
+// The refusal meets a client that is just planning its next ask, after a drawn delay: on the page's own clock that is a real wait.
+holdPageTime();
 
 const board = generated.surfaces.find(entry => entry.id === 'board');
 if (board === undefined) throw new Error('no Board in the registry');
