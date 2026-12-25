@@ -121,6 +121,8 @@ describe('an end stands whatever a stop does', () => {
     expect((await r.run())?.state).toBe('stopped');
     expect(r.fakes.stopped).toContain('elm');
     expect(r.fakes.stopped).not.toContain('oak');
+    await r.ticks(3);
+    expect(r.fakes.warnings.filter(each => each.includes('could not be stopped yet'))).toHaveLength(1);
     away = false;
     await r.ticks(1);
     expect(r.fakes.stopped).toContain('oak');

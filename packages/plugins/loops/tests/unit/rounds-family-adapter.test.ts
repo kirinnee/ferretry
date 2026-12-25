@@ -76,6 +76,8 @@ describe('the stop', () => {
     const port = over({ handle: async () => undefined, stop: async (...asked: unknown[]) => void stops.push(asked) });
     await port.stop('oak', 'over', still);
     expect(stops).toEqual([['oak', 'polite', 'over', undefined]]);
+    await port.stop('oak', 'over', async () => false);
+    expect(stops).toHaveLength(1);
   });
   test('called off because somebody started it again is no failure; anything else is', async () => {
     const failing = (error: Error) =>

@@ -1,7 +1,8 @@
 /**
  * WHICH ROUND RUNS ENDED A SHORT TIME AGO, read from the rows that exist (nothing is stored for it). `round_runs` holds ONE row per
  * task, so a new run of the task wipes the end of the one before: the end of an older generation is read from its last round's close,
- * which the run's own end writes in the same transaction (`Ledger.decide`).
+ * which the run's own end writes in the same transaction (`Ledger.decide`). When that round had closed a moment before the end, the time
+ * is a little early: a ferret its lead resumed in between is then spared, never one stopped that should stay.
  */
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { unwrap } from '../store.ts';

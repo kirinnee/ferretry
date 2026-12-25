@@ -193,7 +193,8 @@ export function familyAdapter(
       const id = ferret as FerretId;
       const launch = await ferrets.handle(id);
       try {
-        // One that waits to start has no launch yet: its wait is cancelled as it stands.
+        // One that waits to start has no launch to name: it is asked once more here, then its wait is cancelled.
+        if (launch === undefined && !(await still())) return;
         await ferrets.stop(id, 'polite', reason, launch === undefined ? undefined : { launch, confirm: still });
       } catch (error) {
         // Somebody started it again between the look and the stop: the next look reads who.

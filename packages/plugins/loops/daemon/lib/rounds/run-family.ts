@@ -9,9 +9,13 @@
  *  - a ferret a person started, or whose newest start or revive is the owner's, whenever that was;
  *  - one that somebody OUTSIDE the family (the lead, with resume) started or revived AFTER the end. A member that starts another one, a
  *    waiting message, the daemon's recovery and the Warden are not that: the ACTOR decides, not only the time;
- *  - one that leads a run that goes on, or that ended later, with everybody below it: that run answers for them;
+ *  - one that leads a run that goes on, or that ended later, with everybody below it: that run answers for them, and a lead is not cut off
+ *    at the moment it is told how its own run ended;
  *  - a helper whose causes cannot be read: that one alone, and it is logged. Doubt about one ferret never spares the others.
  * The lead of the run and what the lead started itself are never family.
+ *
+ * WHAT A LOOK COSTS, only while a run ended within a day: one read of the living ferrets, one bounded read of the roles per ended run
+ * (`ended-runs.ts`), and the causes of each LIVING member; a member that was stopped costs nothing any more.
  */
 import type { RoundRunRow } from '../../../contract/index.ts';
 import type { EndedRun, EndedRuns, RunRole } from './ended-runs.ts';
@@ -70,7 +74,7 @@ interface Family {
 export class RunFamily {
   /** Ferrets whose stop has not come back yet: never asked twice at once. */
   readonly #stopping = new Set<string>();
-  /** Said once per ferret, not at every tick. */
+  /** Said once per ferret and kind, not at every tick. */
   readonly #warned = new Set<string>();
 
   constructor(private readonly deps: RunFamilyDeps) {}
@@ -143,7 +147,7 @@ export class RunFamily {
         await this.deps.family.stop(ferret.id, STOPPED_WITH_RUN, async () => await this.goes(family, ferret));
     } catch (error) {
       // The run's end stands and the others are stopped; the next tick asks again.
-      this.deps.warn('a ferret of an ended loop could not be stopped yet', {
+      this.warnOnce(`stop:${ferret.id}`, 'a ferret of an ended loop could not be stopped yet; it is tried again', {
         task: family.run.task,
         ferret: ferret.id,
         error: String(error),
@@ -159,19 +163,26 @@ export class RunFamily {
     const last = await this.deps.family.lastStart(ferret.id);
     if (last.kind === 'unknown') {
       if (family.isRole(ferret.id) && this.deps.nowMs() - family.run.endedAt <= FRESH_END_MS) return true;
-      if (!this.#warned.has(ferret.id)) {
-        this.#warned.add(ferret.id);
-        this.deps.warn('a helper of an ended loop is left running: who started it last cannot be read', {
+      this.warnOnce(
+        `causes:${ferret.id}`,
+        'a helper of an ended loop is left running: who started it last cannot be read',
+        {
           task: family.run.task,
           ferret: ferret.id,
           why: last.why,
-        });
-      }
+        },
+      );
       return false;
     }
     if (last.by === 'owner') return false;
     if (last.by === 'machine') return true;
     return last.at <= family.run.endedAt || family.has(last.by.ferret);
+  }
+
+  private warnOnce(key: string, ...said: Parameters<RunFamilyDeps['warn']>): void {
+    if (this.#warned.has(key)) return;
+    this.#warned.add(key);
+    this.deps.warn(...said);
   }
 
   /** `work`, or `undefined` when it takes longer than `ms` (it goes on by itself; a late failure of it is said by whoever does it). */
