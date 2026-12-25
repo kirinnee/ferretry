@@ -14,6 +14,7 @@ import {
   type WardenSessionState,
   type WardenSessionView,
 } from '../../daemon/lib/index.ts';
+import { drivenMayRun } from '../../daemon/lib/interactive-gate.ts';
 import { enabled, harness, session } from './sweep-harness.ts';
 
 const NOW = Date.parse('2026-07-30T12:00:00.000Z');
@@ -77,19 +78,39 @@ describe('what the Warden sees of the ferrets the owner drives', () => {
     should(drivenSightings(sessions, NOW, options)).be.empty();
   });
 
-  it('should see a ferret that shows no sign of life, with its last sign and since when, and nothing more', () => {
-    // Arrange
-    const sessions = [
-      view('d1', { status: 'running', startedAt: ago(90), lastTranscriptAt: ago(40) }, {}, { frozenAt: ago(30) }),
-    ];
+  // The table (`interactive-gate.ts`) decides whether no sign of life is told for a ferret the owner drives: the row below holds while it says
+  // `runs`, the one after it while it says `later`.
+  const tellsFrozen = drivenMayRun('no-sign-of-life', 'interactive');
 
-    // Act
-    const seen = drivenSightings(sessions, NOW, options);
+  it.if(!tellsFrozen)(
+    'should see nothing of a ferret that shows no sign of life while the table holds that back',
+    () => {
+      // Arrange
+      const sessions = [
+        view('d1', { status: 'running', startedAt: ago(90), lastTranscriptAt: ago(40) }, {}, { frozenAt: ago(30) }),
+      ];
 
-    // Assert
-    should(kinds(seen)).eql(['d1:agent_frozen']);
-    should(seen[0]).containEql({ since: ago(30), lastSeen: ago(40) });
-  });
+      // Act and assert
+      should(kinds(drivenSightings(sessions, NOW, options))).eql([]);
+    },
+  );
+
+  it.if(tellsFrozen)(
+    'should see a ferret that shows no sign of life, with its last sign and since when, and nothing more',
+    () => {
+      // Arrange
+      const sessions = [
+        view('d1', { status: 'running', startedAt: ago(90), lastTranscriptAt: ago(40) }, {}, { frozenAt: ago(30) }),
+      ];
+
+      // Act
+      const seen = drivenSightings(sessions, NOW, options);
+
+      // Assert
+      should(kinds(seen)).eql(['d1:agent_frozen']);
+      should(seen[0]).containEql({ since: ago(30), lastSeen: ago(40) });
+    },
+  );
 
   it('should see a wait past its time and a wait for a ferret that is gone, with what it waits for and since when', () => {
     // Arrange

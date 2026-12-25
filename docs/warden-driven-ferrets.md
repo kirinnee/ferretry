@@ -18,7 +18,7 @@ built yet, so it runs for nobody driven: the table never says yes where the code
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
 | Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                         | runs             |
 | Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                               | runs (this page) |
-| No sign of life in the middle of a turn: SEEN and TOLD to the owner, nothing typed, pressed, started or stopped (see below)                                 | runs             |
+| No sign of life in the middle of a turn: SEEN and TOLD to the owner, nothing typed, pressed, started or stopped (see below)                                 | later            |
 | Going on at a limit's reset or after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; circles and a cut internet | later            |
 | Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                             | never            |
 
@@ -71,7 +71,7 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
   a go-on at the reset must first look whether Claude already did it (a new turn since the reset); its use is an older
   Claude, a restarted ferret or Codex. The sign-in half is built first when it comes; the reset half only once a case is
   shown where Claude does not go on.
-- **No sign of life (`no-sign-of-life`, `runs`) is SEEN and TOLD, and nothing else.** The liveness monitor keeps judging a ferret the owner
+- **No sign of life (`no-sign-of-life`, `later`: BUILT and HELD BACK until it is shown not to speak for a real Claude at rest after a restart) is SEEN and TOLD, and nothing else.** The liveness monitor keeps judging a ferret the owner
   drives in the middle of a turn (never one at its prompt, on a question, or on a wait it declared) with the machine's frozen time
   (15 minutes unless the ferret's settings say another), but it never nudges it: no message, no Escape, no restart, no stop. The
   verdict is a frozen mark, and `driven-sightings.ts` turns it into one owner notice that says since when nothing of its own

@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { drivenMayRun } from '../../daemon/lib/interactive-gate.ts';
 import { type LivenessSample, type LivenessTarget, WardenLivenessMonitor } from '../../daemon/lib/index.ts';
 
 const NOW = Date.parse('2026-07-31T12:00:00.000Z');
@@ -147,7 +148,10 @@ describe('the liveness monitor', () => {
     should(events).deepEqual(['plain:frozen']);
   });
 
-  describe('a ferret the owner drives, in the middle of a turn', () => {
+  // The table (`interactive-gate.ts`) decides whether a ferret the owner drives is watched for no sign of life at all: the rows below hold while it
+  // says `runs`, and the one after them holds while it says `later`.
+  const watchesDriven = drivenMayRun('no-sign-of-life', 'interactive');
+  describe.if(watchesDriven)('a ferret the owner drives, in the middle of a turn', () => {
     const driven = (overrides: Partial<LivenessTarget> = {}): LivenessTarget =>
       target({ id: 'chat', mode: 'interactive', turnState: 'working', ...overrides });
     /** Ticks for `minutes` and returns what each tick said, as `tick:kind`. */
@@ -321,6 +325,27 @@ describe('the liveness monitor', () => {
 
       // Assert
       should(said).deepEqual([]);
+    });
+  });
+
+  describe.if(!watchesDriven)('a ferret the owner drives, while no sign of life is held back', () => {
+    it('should judge nothing of it, however long it is silent in the middle of a turn: no mark, no nudge, nothing said', async () => {
+      // Arrange
+      const { monitor, advance } = subject({
+        targets: () => [target({ id: 'chat', mode: 'interactive', turnState: 'working' })],
+      });
+      monitor.arm();
+      const said: string[] = [];
+
+      // Act: forty minutes of the same screen and transcript
+      for (let tick = 0; tick <= 80; tick += 1) {
+        said.push(...(await monitor.tick({ nudgeAllowed: true })).map(event => `${tick}:${event.kind}`));
+        advance(TICK_MS);
+      }
+
+      // Assert
+      should(said).deepEqual([]);
+      should(monitor.frozenAt('chat')).be.undefined();
     });
   });
 
