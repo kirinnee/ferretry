@@ -25,7 +25,7 @@ export interface OwnerItemsWiring {
 export function buildOwnerItems(input: {
   readonly kernel: KernelPorts;
   readonly watches: Pick<WatchService, 'waiting' | 'facts'>;
-  readonly runs: Pick<RunStore, 'tripped' | 'get'>;
+  readonly runs: Pick<RunStore, 'tripped' | 'get'> & Partial<Pick<RunStore, 'leadGone'>>;
   readonly board: Pick<RoundBoard, 'hold'>;
   readonly ferrets: Pick<RoundFerrets, 'leadStanding'>;
   readonly asks: () => AsksApiV2 | undefined;
@@ -48,6 +48,12 @@ export function buildOwnerItems(input: {
         (await input.runs.tripped())
           .filter(run => !run.reason?.startsWith('budget-used:'))
           .map(run => ({ task: run.task, generation: run.generation, lead: run.lead })),
+      leadGone: async () =>
+        ((await input.runs.leadGone?.()) ?? []).map(run => ({
+          task: run.task,
+          generation: run.generation,
+          lead: run.lead,
+        })),
       leadOf: async task => (await input.runs.get(task))?.lead,
     },
     board: input.board,

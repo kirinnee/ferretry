@@ -44,6 +44,7 @@ test('B1: a REALLY damaged record (get answers nothing, the roster is not whole)
   const real = w.ferrets.get as (id: string) => Promise<unknown>;
   (w.ferrets as { get: unknown }).get = async (id: string) => (id === 'damaged' ? undefined : await real(id));
   (w.ferrets as { rosterComplete: unknown }).rosterComplete = async () => false;
+  (w.ferrets as { unreadableRecords: unknown }).unreadableRecords = async () => new Set(['damaged']);
   await elapse(w, 6 * 60_000, () => w.money.tick());
   await w.money.tick();
   await w.money.tick();
@@ -51,6 +52,38 @@ test('B1: a REALLY damaged record (get answers nothing, the roster is not whole)
   expect((await w.money.check(otherTask(w), true)).kind).toBe('allow');
   expect((await w.money.snapshot('F12')).sentence).toContain('We could not end');
 });
+
+// One damaged ferret ANYWHERE makes the whole roster "not whole": a member with no record of its own (a saved seat that waits, a launch after a
+// restart, a cleaned member) is NOT the damaged one, and must not stop a healthy run.
+for (const [name, unread] of [
+  ['an unrelated ferret is the damaged one', new Set(['somebody-else'])],
+  ['the load has not settled (nobody knows)', undefined],
+] as const)
+  test(`B1 beside: no record of its own and ${name}: no stop, no blame, however long it waits`, async () => {
+    const w = await moneyWorld();
+    const facts = await w.deps.facts('F12');
+    if (facts === undefined) throw new Error('no facts');
+    w.deps.facts = async () => ({ ...facts, specVersion: 1, specDigest: '1:invented', specApproved: true });
+    await w.add('builder', 0.5);
+    await w.add('saved-seat', 0);
+    const real = w.ferrets.get as (id: string) => Promise<unknown>;
+    (w.ferrets as { get: unknown }).get = async (id: string) => (id === 'saved-seat' ? undefined : await real(id));
+    (w.ferrets as { rosterComplete: unknown }).rosterComplete = async () => false;
+    (w.ferrets as { unreadableRecords: unknown }).unreadableRecords = async () => unread;
+    // A saved seat has no record because it never ran: the list does not hold it either.
+    const list = w.ferrets.list.bind(w.ferrets);
+    (w.ferrets as { list: unknown }).list = async (filter?: unknown) =>
+      (await (list as (filter?: unknown) => Promise<readonly { id: string }[]>)(filter)).filter(
+        each => each.id !== 'saved-seat',
+      );
+    await elapse(w, 8 * 60_000, () => w.money.tick());
+    await w.money.tick();
+    await w.money.tick();
+    expect(await w.store.stops()).toHaveLength(0);
+    // Once the load has settled (a list that names the unreadable ones), the seat is gone and a start is allowed.
+    if (unread !== undefined) expect((await w.money.check(otherTask(w), true)).kind).toBe('allow');
+    expect((await w.money.snapshot('F12')).sentence ?? '').not.toContain('We could not end');
+  });
 
 test('B2: a stop that fails (the runner is away) never closes a ferret that lives: its growing figure goes on counting', async () => {
   const w = await moneyWorld();

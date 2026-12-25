@@ -202,6 +202,8 @@ export interface FerretsPorts {
   ready?(): Promise<void>;
   /** Whether the held records have finished loading AND every one was read whole: a synchronous flag, `false` until the load settles (never waits). Unbound: it is. */
   wholeRoster?(): boolean;
+  /** The ids whose record the load could not read (a synchronous read of what the boot found); `undefined` while the load has not settled. */
+  unreadableRecords?(): ReadonlySet<string> | undefined;
   /** An archived ferret's summary, read by id from its own documents (CORE-21); a read never brings it back. */
   archived?(ferret: FerretId): Promise<FerretSummary | undefined>;
   /** An archived ferret's record, read by id from its own documents; `undefined` when it is not archived, purged or unreadable. */
@@ -891,6 +893,11 @@ export class FerretsService
    */
   async rosterComplete(): Promise<boolean> {
     return this.ports.wholeRoster?.() ?? true;
+  }
+
+  /** See `FerretsApi.unreadableRecords`: the ids the load left out; `undefined` while it still loads (or the load failed), and for a port that cannot say. */
+  async unreadableRecords(): Promise<ReadonlySet<string> | undefined> {
+    return this.ports.unreadableRecords?.();
   }
 
   /** See `FerretsApi.neverLaunched`: the record's own launch facts plus the first-turn claim in the effect ledger. */

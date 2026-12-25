@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { heldAskKey, loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
+import { heldAskKey, leadGoneAskKey, loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { itemsRig, watchFacts } from '../support/items-rig.ts';
 // The raiser these words belong to: ../../daemon/lib/items/owner-items.ts
@@ -556,5 +556,36 @@ describe('the owner items read well with the worst input (every word of a raised
     const input = r.raised[0]?.input as { title: string; why: string; context: string };
     expect(input.title).toBe('F12: a watch waits for your approval');
     checkNoticeWords({ title: input.title, why: input.why, context: input.context });
+  });
+});
+
+describe('e: the rounds of a task ended because the ferret that led it is gone', () => {
+  test('the owner gets ONE notice that names the task and what helps, and it asks nothing', async () => {
+    const r = itemsRig();
+    r.world.leadGone = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
+    r.world.holds.set('F12', { stage: 'work', title: 'Sort the pine ledger', hold: undefined });
+    for (let pass = 0; pass < 3; pass += 1) await r.items.reconcile();
+    expect(r.raised).toHaveLength(1);
+    expect(r.raised[0]?.key).toBe(leadGoneAskKey('F12', 2));
+    // Plain expects, not toMatchObject with matchers: Bun writes the matchers back into the received object.
+    const input = r.raised[0]?.input as { kind: string; title: string; why: string; context: string };
+    expect(input.kind).toBe('notice');
+    expect(input.title).toMatch(/^Sort the pine.*: rounds ended, its lead is gone$/u);
+    expect(input.why).toContain('the ferret that led this task is gone');
+    expect(input.context).toContain('Give the task to another ferret');
+    checkNoticeWords({ title: input.title, why: input.why, context: input.context });
+  });
+
+  test('it closes when the run is no longer ended that way, and a closed one is never raised again', async () => {
+    const r = itemsRig();
+    r.world.leadGone = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    r.world.leadGone = [];
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).not.toBe('open');
+    r.world.leadGone = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
+    await r.items.reconcile();
+    expect(r.raised).toHaveLength(1);
   });
 });

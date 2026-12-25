@@ -75,6 +75,7 @@ export const itemsRig = (options: { readonly watchApprovalOnAgenda?: boolean } =
   const world = {
     watches: new Map<string, WatchFacts>(),
     tripped: [] as TrippedRun[],
+    leadGone: [] as TrippedRun[],
     holds: new Map<string, HoldFacts>(),
     leads: new Map<string, string>(),
     alive: new Set<string>(['fy-lead', 'fy-maker']),
@@ -98,7 +99,11 @@ export const itemsRig = (options: { readonly watchApprovalOnAgenda?: boolean } =
         ),
       read: async task => world.watches.get(task),
     },
-    runs: { tripped: async () => world.tripped, leadOf: async task => world.leads.get(task) },
+    runs: {
+      tripped: async () => world.tripped,
+      leadGone: async () => world.leadGone,
+      leadOf: async task => world.leads.get(task),
+    },
     board: { hold: async task => world.holds.get(task) },
     tell: async (ferret, sendId, message) => {
       if (!world.tellOk) return false;

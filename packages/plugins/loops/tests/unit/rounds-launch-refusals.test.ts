@@ -1,6 +1,6 @@
 /**
  * k and q of the money-limit review: a refused start is told once and tried on; only a refusal that waiting never clears is missed after
- * three looks (every role), anything else after 45 minutes; a start text that is missing ends the rounds at once; and the real adapter hands
+ * two observed minutes (every role: a harness being updated is "not installed" for a moment), anything else after 45 minutes; a start text that is missing ends the rounds at once; and the real adapter hands
  * the code of Ferrets' refusal (and its `over`) on to the runner.
  */
 import { describe, expect, test } from 'bun:test';
@@ -11,15 +11,45 @@ import { rig, type Rig } from '../support/rounds-rig.ts';
 const toLead = (r: Rig): string[] => r.fakes.sent.filter(each => each.ferret === 'fy-lead').map(each => each.message);
 const couldNotStart = (r: Rig): string[] => toLead(r).filter(message => message.includes('could not start'));
 
-describe('k: a refusal that waiting never clears is missed after three looks', () => {
+describe('k: a refusal that waiting never clears is missed after two observed minutes', () => {
   test('the harness is gone: told once, the round is missed', async () => {
     const r = await rig();
     r.fakes.startRefusal = { certain: true, sentence: 'no harness codex is installed on this machine' };
     await r.ticks(2);
     expect((await r.round())?.missed).toBeFalsy();
-    await r.ticks(3);
+    for (let looks = 0; looks < 5; looks++) {
+      r.fakes.advance(15_000);
+      await r.ticks(1);
+    }
+    // 75 observed seconds: still not (a harness that is being updated is "not installed" for a moment)
+    expect((await r.round())?.missed).toBeFalsy();
+    for (let looks = 0; looks < 5; looks++) {
+      r.fakes.advance(15_000);
+      await r.ticks(1);
+    }
     expect((await r.round(1))?.missed).toBe(true);
-    expect(couldNotStart(r)).toHaveLength(1);
+    expect(couldNotStart(r).filter(message => message.includes('Round 1'))).toHaveLength(1);
+  });
+});
+
+describe('k: the two minutes of a certain refusal begin with its own first look', () => {
+  test('three minutes of a login away, then ONE look of "no harness": not missed; two more minutes of it: missed', async () => {
+    const r = await rig();
+    r.fakes.startRefusal = 'the login is not available';
+    await r.ticks(2);
+    for (let looks = 0; looks < 12; looks++) {
+      r.fakes.advance(15_000);
+      await r.ticks(1);
+    }
+    r.fakes.startRefusal = { certain: true, sentence: 'no harness codex is installed on this machine' };
+    r.fakes.advance(15_000);
+    await r.ticks(1);
+    expect((await r.round(1))?.missed).toBeFalsy();
+    for (let looks = 0; looks < 10; looks++) {
+      r.fakes.advance(15_000);
+      await r.ticks(1);
+    }
+    expect((await r.round(1))?.missed).toBe(true);
   });
 });
 
@@ -83,13 +113,16 @@ describe('q: through the REAL adapter, the code of Ferrets’ refusal and its `o
     });
   });
 
-  test('a certain code is certain; the others (and an unknown code) are plain sentences', async () => {
+  test('a certain code is certain; the others (and an unknown code) keep their code', async () => {
     for (const code of ['harness_not_installed', 'unservable_model', 'folder', 'state_home', 'state_home_unresolved'])
       expect(await failing({ code, reason: 'no' }).start(request), code).toEqual({
         ok: false,
         error: { certain: true, sentence: 'no' },
       });
     for (const code of ['login_unavailable', 'runner_unavailable', 'harness_unavailable', 'refused', 'a_new_code'])
-      expect(await failing({ code, reason: 'later' }).start(request), code).toEqual({ ok: false, error: 'later' });
+      expect(await failing({ code, reason: 'later' }).start(request), code).toEqual({
+        ok: false,
+        error: { code, sentence: 'later' },
+      });
   });
 });
