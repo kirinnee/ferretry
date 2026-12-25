@@ -49,6 +49,8 @@ interface World {
   lineage: Lineage;
   /** Whether the owner's topic grant covers the pull request; the rule itself is `topic-grant.test.ts`. */
   granted: boolean;
+  /** Whether the Topics plugin is on; off, no refusal names a topic. */
+  topics: boolean;
   /** The commit the judge passed; `undefined`: none. The rule itself is `review-proof.test.ts`. */
   passed: string | undefined;
   /** The owner's topic now runs on its own; or no longer. */
@@ -73,6 +75,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     state: 'open',
     lineage: { kind: 'lead' } as Lineage,
     granted: false,
+    topics: true,
     passed: HEAD as string | undefined,
     asked: [] as unknown[],
   };
@@ -111,6 +114,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
           ? { granted: true, tasks: ['F1'], topics: ['A1'] }
           : { granted: false, why: 'F1 is on no topic' };
       },
+      topicsLive: () => w.topics,
       claim: (identity, ask) => new MergeClaims(state).claim(identity, ask),
       claimed: (identity, ask) => new MergeClaims(state).claimed(identity, ask),
       setting: async () => w.setting,
@@ -237,6 +241,20 @@ describe('a lead merges only on a topic grant or the owner’s yes, and a helper
       sentence: expect.stringContaining('(No topic grant covers it: F1 is on no topic.)'),
     });
     expect(w.asked).toEqual([target()]);
+  });
+
+  test('with topics off no refusal names a topic or a grant, and the owner is still asked', async () => {
+    const w = world();
+    w.topics = false;
+    const waiting = await w.consent.decide(target());
+    expect(waiting.allowed).toBe(false);
+    if (!waiting.allowed) expect(waiting.sentence).not.toMatch(/topic|grant/iu);
+    const api = await w.consent.decide(target(), { standingOnly: true });
+    expect(api).toMatchObject({ allowed: false, reason: 'no-grant' });
+    if (!api.allowed) {
+      expect(api.sentence).not.toMatch(/topic|grant/iu);
+      expect(api.sentence).toContain('gh pr merge');
+    }
   });
 
   test('the file is read from GitHub at the default branch head, never from a folder', async () => {

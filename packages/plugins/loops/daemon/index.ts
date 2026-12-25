@@ -1,3 +1,4 @@
+import { TopicsLive } from '@ferretry/core-asks/contract/v2';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
@@ -30,7 +31,7 @@ const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.u
 export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) =>
   implementDaemon(manifest, {
     workers: { 'loops-db': LOOPS_DB_WORKER_URL },
-    build: ({ needs, uses, kernel }) => {
+    build: ({ needs, uses, kernel, hooks }) => {
       const opening = openDb(kernel);
       // A damaged file is told once, here; every call after it answers `damaged` through the lazy handle.
       opening.catch((error: unknown) => kernel.log.error('loops.sqlite could not be opened', { error: String(error) }));
@@ -69,6 +70,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
         runtimes: () => uses.runtimes.current(),
+        topicsLive: () => hooks.provider(TopicsLive, 'topics') !== 'unavailable',
       });
 
       const ownerItems = buildOwnerItems({

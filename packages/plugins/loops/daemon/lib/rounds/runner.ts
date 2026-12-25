@@ -121,6 +121,8 @@ export interface RunnerDeps {
   readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
+  /** Whether the Topics plugin is on, asked when a pass is worded: off, the words name no topic grant. Absent: on. */
+  readonly topicsLive?: () => boolean;
 }
 
 const BUILT_STAGES = ['built', 'proven', 'done'];
@@ -651,6 +653,7 @@ export class RoundRunner {
       prLinks: message.prLinks ?? 0,
       notes: message.unverified + small,
       placed,
+      topics: this.deps.topicsLive?.() ?? true,
     });
   }
 

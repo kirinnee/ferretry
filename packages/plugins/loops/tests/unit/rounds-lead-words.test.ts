@@ -31,6 +31,15 @@ describe('the words to a lead are short', () => {
     expect(text.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
   });
 
+  test('the merge rule names the topic grant only while topics are on', () => {
+    const input = { task: 'F1', sha: SHA, moved: true, pr: null, prLinks: 0, notes: 0 };
+    expect(passWords(input)).toContain("with your topic's grant or the owner's yes");
+    expect(passWords({ ...input, topics: true })).toContain("with your topic's grant or the owner's yes");
+    const off = passWords({ ...input, topics: false });
+    expect(off).toContain("Merge only this commit, with the owner's yes; else tell the owner.");
+    expect(off).not.toMatch(/topic/iu);
+  });
+
   test('the longest passed message (a long task, a long link, a Board refusal, notes) is at most 300 characters', () => {
     const task = 'F123456789';
     const text = forLead(

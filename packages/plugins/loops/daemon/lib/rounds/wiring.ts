@@ -78,6 +78,8 @@ export function buildRounds(input: {
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   readonly runtimes: () => RuntimesApi | undefined;
+  /** Whether the Topics plugin is on, asked at each pass message. */
+  readonly topicsLive: () => boolean;
 }): RoundsWiring {
   const { kernel } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
@@ -86,6 +88,7 @@ export function buildRounds(input: {
   const board = boardAdapter(input.board);
   const ferrets = ferretsAdapter(input.ferrets, {
     nowMs: () => kernel.clock.nowMs(),
+    topicsLive: input.topicsLive,
     isMember: ferret => input.rounds.isActiveMember(ferret),
   });
   const limits = limitsAdapter({

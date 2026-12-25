@@ -76,8 +76,13 @@ export const passWords = (input: {
   readonly notes: number;
   /** Where the work lives, read from git at the pass; absent says nothing. */
   readonly placed?: Placement | undefined;
+  /** Whether the Topics plugin is on. Off, nobody holds a topic grant, so the rule names none. Absent: on. */
+  readonly topics?: boolean;
 }): string => {
-  const rule = "Merge only this commit, with your topic's grant or the owner's yes; else tell the owner.";
+  const rule =
+    input.topics === false
+      ? "Merge only this commit, with the owner's yes; else tell the owner."
+      : "Merge only this commit, with your topic's grant or the owner's yes; else tell the owner.";
   // The Board's refusal is told in its own words first; when the message is tight it is cut shorter, then left out (the lead looks at
   // the Board for it): the pushed and main words and the pull request address are worth more than the reason.
   const headWith = (reasonMax: number): string => {
