@@ -47,7 +47,7 @@ describe('the half’s surfaces', () => {
   test('names every screen, panel and setting the manifest declares, and loads each on first use', async () => {
     const { client } = clientOf();
     const half = app.build?.({ manifest, client });
-    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask', 'agenda-topic']);
+    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask']);
     expect(Object.keys(half?.settings ?? {})).toEqual(['agenda']);
     expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
       'ferret-agenda',
@@ -56,6 +56,8 @@ describe('the half’s surfaces', () => {
       'home-needs',
       'needs-you',
       'notification-mute',
+      'topic-decisions',
+      'topic-log',
     ]);
     expect((half?.panels['notification-mute'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
     expect((half?.panels['needs-you'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();

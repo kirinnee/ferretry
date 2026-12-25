@@ -4,18 +4,10 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import { cellPieces } from '../../../../app/lib/topic-cell-text.ts';
-import { DATA_LIMITS, isDate, parseDataPage } from '../../../../app/lib/topic-data.ts';
-import {
-  barsLayout,
-  FONT,
-  lineLayout,
-  room,
-  spreadLabels,
-  W,
-  wrapWords,
-} from '../../../../app/lib/topic-chart-layout.ts';
-import { boardOf, chartOf, niceTop, timelineOf } from '../../../../app/lib/topic-data-models.ts';
+import { cellPieces } from '../../../app/lib/topic-cell-text.ts';
+import { DATA_LIMITS, isDate, parseDataPage } from '../../../app/lib/topic-data.ts';
+import { barsLayout, FONT, lineLayout, room, spreadLabels, W, wrapWords } from '../../../app/lib/topic-chart-layout.ts';
+import { boardOf, chartOf, niceTop, timelineOf } from '../../../app/lib/topic-data-models.ts';
 
 const SPEED = `| Build | Go | Rust | Stage | Start | End |
 | --- | --: | --- | --- | --- | --- |

@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import { parseDataPage } from '../../../../app/lib/topic-data.ts';
+import { parseDataPage } from '../../../app/lib/topic-data.ts';
 
 const SPEED = '| Build | Go |\n| --- | --: |\n| a | 1 |\n';
 const page = (block: string): string => `${SPEED}\n\`\`\`views\n${block}\n\`\`\`\n`;

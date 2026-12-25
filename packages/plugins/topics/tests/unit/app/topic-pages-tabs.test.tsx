@@ -5,9 +5,9 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
-import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
-import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
-import { topicRead, topicWorld } from '../../../support/app/topic-world.ts';
+import { TopicPage } from '../../../app/features/topic-page.tsx';
+import { click, mountShell, spin } from '../../support/app/topic-mount.tsx';
+import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
 

@@ -4,7 +4,11 @@ import { describe, expect, it } from 'bun:test';
 import { changeSegments } from '@ferretry/app';
 import { diffBlocks } from '@ferretry/core-asks/contract/v2';
 import type { AgendaCall } from '../../../app/lib/agenda-call.ts';
-import { readChanges, readPrevious } from '../../../app/lib/what-changed.ts';
+import { type ChangeKind, changesOf } from '../../../app/lib/what-changed.ts';
+
+/** What the item's and the topic's "What changed" control reads: the pair, one consistent read of it (the shell's `changeReads`). */
+const readChanges = (client: AgendaCall, kind: ChangeKind, id: string) => changesOf(client, kind, id).changes();
+const readPrevious = (client: AgendaCall, kind: ChangeKind, id: string) => changesOf(client, kind, id).previous();
 
 const TAB = { id: 'status', title: 'Status', type: 'status' };
 const topic = (premise: string, body = 'On track') => ({
@@ -60,8 +64,8 @@ describe('reading what changed', () => {
     });
     const read = await readChanges(client, 'topic', 'A1');
     expect(read?.at).toBe(STAMP.at);
-    expect(read?.changes).toEqual([
-      { part: 'premise', key: 'premise', label: 'Premise', before: 'Old premise', after: 'New premise' },
+    expect(read?.changes).toMatchObject([
+      { key: 'premise', label: 'Premise', before: 'Old premise', after: 'New premise' },
     ]);
   });
 

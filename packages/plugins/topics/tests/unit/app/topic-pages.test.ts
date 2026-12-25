@@ -5,11 +5,11 @@ import {
   findView,
   hasViewLine,
   pageAddress,
-  type PageTab,
   readTabAddress,
   splitViews,
   tabAddress,
-} from '../../../../app/lib/topic-pages.ts';
+} from '../../../app/lib/topic-pages.ts';
+import type { PageTab } from '../../../contract/index.ts';
 
 const tab = (id: string, body = 'words', type = 'status'): PageTab => ({ id, title: id.toUpperCase(), type, body });
 const DATA = (view: string) =>

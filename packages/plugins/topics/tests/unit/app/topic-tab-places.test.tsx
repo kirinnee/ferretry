@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { TOPIC_TAB_PLACES, type TopicTabPlaceProps } from '../../../../app/features/agenda/topic-tab-places.tsx';
-import { TOPIC_TAB_LABEL, TOPIC_TABS } from '../../../../app/lib/topic-model.ts';
-import { summary } from '../../../support/app/topic-world.ts';
+import { TOPIC_TAB_PLACES, type TopicTabPlaceProps } from '../../../app/features/topic-tab-places.tsx';
+import { TOPIC_TABS } from '../../../app/lib/topic-model.ts';
+
+/** The words each tab has always had. */
+const TOPIC_TAB_LABEL = { now: 'Now', tasks: 'Tasks', decisions: 'Decisions', watches: 'Watches', log: 'Log' } as const;
+import { summary } from '../../support/app/topic-world.ts';
 
 /** The tabs of a topic page are one table of places: each tab has its words, an optional badge and a body. */
 const props = (open: TopicTabPlaceProps['open']): TopicTabPlaceProps =>
