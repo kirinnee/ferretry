@@ -42,14 +42,21 @@ export const placeHref = (agendaHref: string, place: Place): string =>
 
 /** Requests and the Inbox are ONE read: every open ask, urgent first. */
 export const OPEN_QUERY: AskQuery = AGENDA_QUERY;
-/** The topics you follow. */
-export const TOPICS_QUERY: AskQuery = { state: ['open'], type: ['topic'], sort: '-at', limit: AGENDA_FIRST_PAGE };
+/** The topics you follow. Never the topic an older build made beside a Request: that belongs to the Requests. */
+export const TOPICS_QUERY: AskQuery = {
+  state: ['open'],
+  type: ['topic'],
+  requests: 'none',
+  sort: '-at',
+  limit: AGENDA_FIRST_PAGE,
+};
 /** Closed agendas, newest first: the Inbox's Done filter and the Log's first source. */
 export const CLOSED_QUERY: AskQuery = { state: ['answered', 'dismissed'], sort: '-at', limit: AGENDA_FIRST_PAGE };
-/** Archived topics, newest first: the Log's second source. */
+/** Archived topics, newest first: the Log's second source. Without those of Requests, as {@link TOPICS_QUERY}. */
 export const ARCHIVED_QUERY: AskQuery = {
   state: ['archived'],
   type: ['topic'],
+  requests: 'none',
   sort: '-at',
   limit: AGENDA_FIRST_PAGE,
 };

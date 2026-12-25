@@ -421,8 +421,8 @@ const DEVICE_CODE_KEY_PREFIX = 'accounts.device-code:';
 /**
  * A device-code request's ask (W3-2): a notice carrying the request's key, worded by the daemon from what it observed. It names
  * the ferret, the terminal, the proved program and the service; never the code, the address or the account (agenda text is
- * every ferret's to read). Like a phone approval it is a one-off request, so it also stands under "Needs an answer": a notice alone is
- * only an update there, and a code runs out within minutes. THE ASK APPROVES NOTHING: the owner approves on their phone, at the service.
+ * every ferret's to read). It is a Request like a phone approval and is said
+ * once, by this notice. THE ASK APPROVES NOTHING: the owner approves on their phone, at the service.
  */
 export class DeviceCodeAsksAdapter {
   private readonly base: SignInApprovalAsks;
