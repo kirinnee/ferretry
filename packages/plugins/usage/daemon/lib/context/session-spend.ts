@@ -133,7 +133,9 @@ export class SessionSpendReader {
             : entry.recheckMs;
       // First only when the figure is already older than `FIRST_AFTER_MS`: a fresh one stands in the ordinary order, so lists, pages and the
       // login budgets do not pay for a figure that is still good.
-      if (now - entry.checkedAt >= wait) this.#enqueue(session, asked && now - entry.checkedAt > FIRST_AFTER_MS);
+      // A time that lies in the FUTURE is old: a clock set back must not freeze a figure until it has caught up.
+      const ageMs = now < entry.checkedAt ? Number.POSITIVE_INFINITY : now - entry.checkedAt;
+      if (ageMs >= wait) this.#enqueue(session, asked && ageMs > FIRST_AFTER_MS);
     }
     this.#kick();
     return out;
