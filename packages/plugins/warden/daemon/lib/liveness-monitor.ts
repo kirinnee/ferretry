@@ -92,6 +92,8 @@ export interface WardenLivenessPorts {
    * network returns. Absent, or nothing: silence is measured as before.
    */
   silenceFloor?(): Promise<number | undefined>;
+  /** The long-process look (`long-process-service.ts`): true while a running command looks like real work. Absent: no look. */
+  longProcess?(target: LivenessTarget, sample: LivenessSample, nowMs: number, declared: boolean): Promise<boolean>;
 }
 
 /** What the monitor shows the model step about a quiet ferret. */
@@ -461,7 +463,8 @@ export class WardenLivenessMonitor {
         handedBack ||
         waitingOnOwner(target.turnState, false) ||
         declaredLongWork(target, nowMs) ||
-        grace;
+        grace ||
+        (await this.ports.longProcess?.(target, sample, nowMs, declaredLongWork(target, nowMs))) === true;
       const normal =
         !suspended && !clockJumped && (sample.paneHash !== undefined || sample.transcriptHash !== undefined);
       this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn, normal));
