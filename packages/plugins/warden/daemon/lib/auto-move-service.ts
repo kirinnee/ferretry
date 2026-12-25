@@ -840,6 +840,30 @@ export class WardenAutoMoveService {
     let reading: string | undefined;
     let facts: PackFleetFacts;
     if (endedKey !== undefined && wave !== undefined) {
+      // A resting login's number is nearly always older than the rule: ask Logins for a fresh one of the marked targets first, as at a
+      // limit, or a marked pair would always become a question. In the minute's pause nothing is said and nothing changes: the next look asks.
+      const readyEnded = rankMoveTargets({
+        source: subject,
+        facts: wave.facts,
+        targets: settings.targets,
+        minHeadroomPercent: settings.minHeadroomPercent,
+        trigger: 'login_ended',
+      }).ready;
+      const askedEnded = await this.freshNumbers(subject, readyEnded, wave.facts, config, nowMs);
+      if (askedEnded.facts !== undefined) {
+        wave.facts = askedEnded.facts;
+        this.lookFacts = askedEnded.facts;
+      }
+      if (
+        askedEnded.paused !== undefined &&
+        readyEnded.some(
+          runtime =>
+            !isTerminalLogin(runtime, wave.facts) &&
+            wave.facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true &&
+            noFreshReading(runtime, wave.facts) !== undefined,
+        )
+      )
+        return { memory, moved: false };
       facts = wave.facts;
       const picked = await this.chooseEnded(subject, config, memory, nowMs, wave, endedKey, because);
       if ('target' in picked) {
