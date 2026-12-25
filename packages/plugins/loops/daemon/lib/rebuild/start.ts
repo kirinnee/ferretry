@@ -132,8 +132,11 @@ export const passWords =
     const take = landed.ok
       ? `It stands on the local branch ${landed.value.branch}: take it with \`git merge --ff-only ${landed.value.branch}\`, or \`git cherry-pick ${sha}\` when your branch has gone on.`
       : `It could not be put on its own branch (${landed.error}). The commit is kept under \`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`: take it with \`git cherry-pick ${sha}\`.`;
+    const planless = plan?.ok === true && plan.value.markdown === undefined;
     const moved = board.moved
       ? `${entry.task} is moved to built.`
-      : `${entry.task} was NOT moved to built (${board.reason ?? 'the Board said no'}): move it yourself.`;
+      : planless
+        ? `${entry.task} has no plan, so the Board does not move it by itself: you move it on.`
+        : `${entry.task} was NOT moved to built (${board.reason ?? 'the Board said no'}): move it yourself.`;
     return `The loop passed in round ${String(entry.round)}: ${sha} is the whole work in ONE commit. ${take} Nothing is pushed: push ONCE, after the last plan of the task.${plan?.ok === true ? afterThePush(plan.value) : ''} ${moved}`;
   };
