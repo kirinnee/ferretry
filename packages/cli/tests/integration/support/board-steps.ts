@@ -240,5 +240,41 @@ export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: str
     expect(ran.err).not.toMatch(USAGE);
     if (!loops) expect(ran.err + ran.out).toMatch(/off|not (running|available)|turned off|does not have/iu);
   }
+  if (loops) await loopIsNamed(fy, scratch);
   return transcript;
+}
+
+/** A ferret's own task with a loop, its plan taken with no word of the owner's: the answer names the start of the rounds, by the bare id. */
+async function loopIsNamed(fy: RealDaemon['fy'], scratch: string): Promise<void> {
+  const made = await fy('fx-lead', [
+    'task',
+    'new',
+    'Badge corner',
+    '--kind',
+    'chore',
+    '--ask',
+    'Round the corner of the badge.',
+    '--ask-source',
+    'https://example.test/chat/5',
+    '--private',
+    '--json',
+  ]);
+  expect(made.code, made.err).toBe(0);
+  const id = (made.json as { task: { id: string } }).task.id;
+  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes', '--loop-why', 'easy to miss'];
+  expect((await fy('fx-lead', ['task', 'triage', id, ...sized])).code).toBe(0);
+  expect((await fy('fx-lead', ['task', 'stage', id, 'spec', '--reason', 'triaged'])).code).toBe(0);
+  const template = await fy('fx-lead', ['task', 'spec', '--template', 'make']);
+  const file = join(scratch, 'corner.md');
+  await writeFile(
+    file,
+    template.out
+      .split('\n')
+      .flatMap(line => (line.startsWith('## ') ? [line, FORMED[line] ?? 'said', ''] : [line]))
+      .join('\n'),
+  );
+  let taken = await fy('fx-lead', ['task', 'spec', id, '--file', file]);
+  if (taken.out.includes("waiting for the lead's yes")) taken = await fy('fx-lead', ['task', 'approve', id]);
+  expect(taken.code, taken.err + taken.out).toBe(0);
+  expect(taken.out).toContain(`Now start the rounds of &${id} and build nothing yourself: fy round start ${id} `);
 }
