@@ -3980,6 +3980,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/places/:kind/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/places/tags",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/plugins",
       "minimum": "authenticated",
       "caller": "any",
