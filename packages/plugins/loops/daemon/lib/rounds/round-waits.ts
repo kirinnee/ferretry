@@ -165,7 +165,7 @@ export const ROUND_WAITS = {
   'too-little-left': {
     where: 'stop',
     told: 'owner',
-    words: /too little is left/iu,
+    words: /too little to start the next ferret|set aside/iu,
     wakes: 'the owner’s choice',
     withinLooks: 0,
     end: { afterMs: 0, becomes: 'stop+item' },

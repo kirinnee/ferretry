@@ -6,7 +6,7 @@ export const ferretWho = (name: string | undefined, id: string): string =>
   name !== undefined && name.trim() !== '' ? name.trim() : `\`${id}\``;
 
 /** "peggie", "peggie and nova", "peggie, nova and kit". */
-const nameList = (whos: readonly string[]): string =>
+export const nameList = (whos: readonly string[]): string =>
   whos.length <= 1 ? (whos[0] ?? '') : `${whos.slice(0, -1).join(', ')} and ${whos[whos.length - 1] ?? ''}`;
 
 /** The plain words for "Usage has not read these ferrets' spend yet": never "transcript", "reader" or "membership". */

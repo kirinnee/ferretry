@@ -84,3 +84,16 @@ describe('B4: a run the runner itself ended wakes the lead, once, with the reaso
     expect(toLead(r).filter(message => message.includes('Rounds ended'))).toHaveLength(0);
   });
 });
+
+test('a: the words of a stop row are the words the program says (the table is not only judged by its own shape)', async () => {
+  const { moneyKeptSentence, moneyNearSentence, moneyClosedKeptSentence } = await import(
+    '../../contract/money-words.ts'
+  );
+  const { spendNotReadWords } = await import('../../contract/ferret-words.ts');
+  expect(moneyNearSentence('run', 2.8, 3)).toMatch(ROUND_WAITS['too-little-left'].words);
+  expect(moneyClosedKeptSentence('task-day', 3.6, 5, 2)).toMatch(ROUND_WAITS['too-little-left'].words);
+  expect(moneyKeptSentence('project-day', 8.1, 10, { next: 'lead' })).toMatch(ROUND_WAITS['others-reserve'].words);
+  expect(`No new ferret may start until spend is known. ${spendNotReadWords(['peggie'])}`).toMatch(
+    ROUND_WAITS['spend-unknown'].words,
+  );
+});

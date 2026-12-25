@@ -1,5 +1,6 @@
 /** The same measured amount and limit in a stop, its item, the card and a refused start. */
 export { MONEY_CHANGE_USUAL } from '@ferretry/plugin-board/contract';
+import { nameList, spendNotReadWords, spendStopWords } from './ferret-words.ts';
 export const specMoneySteps = [
   'Press New spec.',
   'Approve it with a higher amount.',
@@ -76,6 +77,18 @@ export function moneyKeptSentence(
   return `${usedLine(scope, usedUsd, limitUsd)} ${rest}${next}`;
 }
 
+/**
+ * Below the limit, with room for one more ferret, but the last costs of ferrets that LEFT could not be read: each keeps its reserve until the
+ * day turns, so nothing passes by itself. Said only when closed ferrets (not living ones) are what fills the rest.
+ */
+export function moneyClosedKeptSentence(scope: Scope, usedUsd: number, limitUsd: number, closed: number): string {
+  return `${usedLine(scope, usedUsd, limitUsd)} The rest is set aside, because the last costs of ${String(closed)} ferret${closed === 1 ? '' : 's'} could not be read.`;
+}
+
+/** The stored sentence is the closed-ferrets one: a card or page that rebuilds words from the numbers must keep it (the numbers do not carry the reason). */
+export const isClosedKeptSentence = (sentence: string): boolean =>
+  sentence.includes('The rest is set aside, because the last costs of');
+
 /** The words of a stop that holds a measured amount: the reached limit, or (used below it) the near one or the one that is set aside. */
 export function moneyStopSentence(
   scope: Scope,
@@ -97,14 +110,12 @@ export function moneyStopSentence(
 export const moneyLeadEndedSentence = (name: string): string =>
   `${name} led this task and has ended. Send ${name} a message: that starts it again.`;
 
-const nameList = (names: readonly string[]): string =>
-  names.length <= 1
-    ? (names[0] ?? 'a ferret')
-    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? 'a ferret'}`;
-const hasSpent = (names: readonly string[]): string => `${names.length > 1 ? 'have' : 'has'} spent`;
-/** The five-minute stop when the price list itself could not be read (the old figure never heals without it). */
+/** A figure of a running ferret is OLD (not read for 75 seconds): it still counts as a floor, but what it spent now is not known. */
+export const moneyOldSpendSentence = spendNotReadWords;
+export const moneyOldSpendStopSentence = spendStopWords;
+/** The price list is why the figure is old: say that, so the way on (Usage's price list) is the right one. */
 export const moneyPriceListStopSentence = (names: readonly string[]): string =>
-  `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${hasSpent(names)}.`;
+  `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${names.length > 1 ? 'have' : 'has'} spent.`;
 
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 

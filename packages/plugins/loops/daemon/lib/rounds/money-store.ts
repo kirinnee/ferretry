@@ -44,6 +44,22 @@ export interface MoneyStop {
 
 type StopDetails = Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' | 'usedUsd' | 'limitUsd'>;
 
+/**
+ * One stop row with its saved details. A row whose details cannot be read becomes a stop that says so, ALONE: the others stay readable, so
+ * one damaged row never leaves every stop (and every item) unread.
+ */
+function stopOf(row: Omit<MoneyStop, keyof StopDetails> & { readonly details: string }): MoneyStop {
+  const { details, ...rest } = row;
+  try {
+    const parsed: unknown = JSON.parse(details);
+    if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as StopDetails).runs))
+      throw new Error('details is not a stop');
+    return { ...rest, ...(parsed as StopDetails) };
+  } catch {
+    return { ...rest, sentence: 'This stop could not be read.', runs: [], resetsAtMs: 0, timeZone: 'UTC' };
+  }
+}
+
 const RUN_COLUMNS = `task, generation, project, started_at AS startedAt, ended_at AS endedAt,
   spec_digest AS specDigest, spec_version AS specVersion, unknown_ms AS unknownMs, stop_key AS stopKey, allowed_limits AS allowedLimits`;
 const MEMBER_COLUMNS = `ferret AS id, task, generation, project, started_at AS startedAt, ended_at AS endedAt,
@@ -414,12 +430,7 @@ export class MoneyStore {
           [after, this.page],
         ),
       );
-      out.push(
-        ...rows.map(({ details, ...row }) => ({
-          ...row,
-          ...(JSON.parse(details) as StopDetails),
-        })),
-      );
+      out.push(...rows.map(stopOf));
       const last = rows.at(-1);
       if (last === undefined || rows.length < this.page) return out;
       after = last.key;
@@ -434,9 +445,7 @@ export class MoneyStore {
         [key],
       ),
     )[0];
-    if (row === undefined) return undefined;
-    const { details, ...rest } = row;
-    return { ...rest, ...(JSON.parse(details) as StopDetails) };
+    return row === undefined ? undefined : stopOf(row);
   }
 
   async clearStop(run: MoneyRun, at: number): Promise<void> {
