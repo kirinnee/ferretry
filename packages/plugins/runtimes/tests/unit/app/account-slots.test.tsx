@@ -38,6 +38,18 @@ const settle = async (): Promise<void> => {
   });
 };
 
+/** What the panel draws once its lazy half has loaded: the tiles, the page's own sentence, the typed fallback, or the closed box. */
+const DRAWN = '[data-runtime-tile], [data-none], input#agent-fallback, [role="combobox"]';
+
+/** Waits, on the real clock and for at most 5 s, until the panel has drawn something: on a full server its import is later than any fixed number of turns. */
+const untilDrawn = async (view: Mounted): Promise<void> => {
+  const end = process.hrtime.bigint() + 5_000_000_000n;
+  await interact(async () => {
+    while (view.container.querySelector(DRAWN) === null && process.hrtime.bigint() < end)
+      await new Promise(resolve => setTimeout(resolve, 5));
+  });
+};
+
 const READS = {
   'GET /v1/runtimes': runtimeCatalog(runtimeView({ wrapper: 'claude-a' }), runtimeView({ wrapper: 'codex-b' })),
   'GET /v1/logins': loginList(loginView('login-claude-a'), loginView('login-codex-b', 'needs_sign_in')),
@@ -96,6 +108,7 @@ const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Recor
   );
   const view = await mount(element);
   mounted.push(view);
+  await untilDrawn(view);
   await settle();
   // The page re-renders with the draft the panel proposed, as a real page does.
   await view.render(
