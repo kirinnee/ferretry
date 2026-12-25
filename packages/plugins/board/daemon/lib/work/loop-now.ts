@@ -14,21 +14,21 @@ export type NameOf = (ferret: string) => string | undefined;
 
 /**
  * What a card says of a role of a round: the verb (one worker, several workers), the noun for an unnamed worker, and whether the role
- * HAS a seat to be filled by a ferret (a builder, a reviewer, a designer: the round may stand open with nobody in it).
+ * HAS a seat to be filled by a ferret (all but the judge and the quick fix, which a program does: the round may stand open with nobody in it).
  */
 const ROLES: Readonly<
   Record<string, { readonly verb: string; readonly verbs: string; readonly noun: string; readonly seat: boolean }>
 > = {
   builder: { verb: 'builds', verbs: 'build', noun: 'The builder', seat: true },
   reviewer: { verb: 'reviews', verbs: 'review', noun: 'A reviewer', seat: true },
-  dampener: { verb: 'settles it', verbs: 'settle it', noun: 'The dampener', seat: false },
+  dampener: { verb: 'settles it', verbs: 'settle it', noun: 'The dampener', seat: true },
   'quick-fix': { verb: 'fixes it', verbs: 'fix it', noun: 'The fixer', seat: false },
   judge: { verb: 'judges it', verbs: 'judge it', noun: 'The judge', seat: false },
   checkpointer: {
     verb: 'checks whether it is worth going on',
     verbs: 'check whether it is worth going on',
     noun: 'The checkpointer',
-    seat: false,
+    seat: true,
   },
   redesign: {
     verb: 'checks whether the design is right',
