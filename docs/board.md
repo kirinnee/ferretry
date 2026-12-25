@@ -375,6 +375,14 @@ It comes when the task is built or done, whichever is first, once its ferret has
 during this work, is the result. A job whose loop stopped and asks is not built, so it has only the item of the stopped loop. What the owner writes on the item reaches the ferret. A helper's task and one a ferret
 began for itself have none: their lead tells the owner. Nothing is stored; the item's raise key names the finish. Declared gap: a ferret that announces a start with a Got it item on the task has told the owner, as the Board reads it.
 
+**Never tiny** (`daemon/lib/work/never-tiny.ts`, the words in `never-small.ts`). A `make` task whose title, or whose ask in the owner's own words, asks for something at the
+sign-in, with money, with stored data (deleting too) or for going live is never tiny and always reviewed. A ferret that triages it as tiny or low risk is refused in one sentence that names the
+words found and the command to run (at least `--size small --risk medium`, `--loop yes`), so its plan comes to the owner as ONE item. A ferret's own "no loop" for it is refused too, at the
+triage and with `fy task loop`. The owner's own "no loop" wins, and the plan item then says "It is about the sign-in, and nobody else looks at it." The owner sizes their own tasks freely. A
+wish is read for the DEED ("delete the old accounts", "charge the card"), not for single words, and words in quotes say nothing: "the session list is too narrow" stays tiny. GAP: a
+deed the list does not know passes ("Admins should also see the hidden notes"): of 37 made-up wishes about these things it knows 32. A brief one ferret wrote for another is not read, only its title.
+A task nobody triaged (a helper's, a quick start) is not held against it. GAP: what a tiny task then really changes is not looked at.
+
 **Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
 done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
 `fy new` under a quick ask; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it, which needs a
@@ -2072,7 +2080,7 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
   - The triage says tiny or small, low risk with no tag, and nothing open that blocks; it is the plan's first version; and nothing but "it was
     his wish" makes the plan his to approve, judged as if it held no new decision (one would hide the softer reasons, such as his pinned suggestion).
   - Neither what he pressed nor the plan's Goal, Done when, Decisions or files speak of sign-in, money, stored data, going live or no way back,
-    whatever risk the ferret wrote down (the words are one list, `never-small.ts`; it judges a PLAN here, never whether a task is tiny).
+    whatever risk the ferret wrote down (the words are one list, `never-small.ts`). Money is looked for in the whole plan: a price may stand only under Approach.
   - A new decision in the plan (marked `(new)`, or not marked at all) says it in words, and speaks of nothing kept, overwritten or paid for, no
     code of others and nothing sent out. Then **it is told, not asked**: the history and the item he pressed say "Decided on the way: Only - and \_
     are allowed.", and he can write "change it" there. Without a press a new decision asks him, as ever.

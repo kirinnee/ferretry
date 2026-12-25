@@ -1059,7 +1059,7 @@ export class SpecService {
           version: spec.version,
           markdown: spec.markdown ?? '',
           reasons: decided.reasons.map(reason => reason.code),
-          ...(loop === undefined ? {} : { loop: loopLine(loop) }),
+          ...(loop === undefined ? {} : { loop: `${loopLine(loop)}${loop.loop === 'no' ? nobodyLooks(task) : ''}` }),
           ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
           ...(await this.fitsText(task, spec.markdown ?? '')),
         });
