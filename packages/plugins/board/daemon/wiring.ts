@@ -338,7 +338,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ownerWords: new ConversationOwnerWords(needs.conversation),
     threads: new AsksThreads(asks),
     moving: needs.moving,
-    moved: needs.moved,
+    moved: move => builtFirst.moved(move, needs.moved),
     archived,
     stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
     schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
