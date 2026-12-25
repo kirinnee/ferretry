@@ -91,6 +91,7 @@ import {
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
 import { isStandingTopic, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
+import { wholeOfTheFour } from './unseen.ts';
 
 export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
@@ -974,8 +975,13 @@ export class SpecService {
     const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic);
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
-    // And an ACT of the four always comes to the owner, whatever the topic says: no round reads an act, so nobody else would look.
-    const always = work.kind === 'act' ? neverTiny(task) : undefined;
+    // And a task about one of the four always comes to the owner, whoever had the idea and whatever the topic says. Two do not ask: what stops the
+    // harm of an emergency, and a part of a task of the four that has the owner's yes already (nobody is asked twice for one thing).
+    const deed =
+      (work.kind === 'make' || work.kind === 'act') && work.origin?.kind !== 'mitigation' ? neverTiny(task) : undefined;
+    const whole =
+      deed === undefined ? undefined : await wholeOfTheFour(task, async id => await this.ports.store.get(id));
+    const always = whole?.work.spec?.approved?.via === 'owner' ? undefined : deed;
     const asks = always !== undefined || (topic !== undefined && isStandingTopic(topic));
     const word = asks ? 'ask' : fields?.autonomy;
     const input = approvalInputOf(
@@ -1000,7 +1006,7 @@ export class SpecService {
     const off = this.loopsOff().loopsOff === true;
     const reasons = result.reasons.map(reason =>
       always !== undefined && reason.code === 'topic-asks'
-        ? { ...reason, text: `it is about ${always.what}: such an act always comes to the owner` }
+        ? { ...reason, text: `it is about ${always.what}: such a task always comes to the owner` }
         : off && reason.code === 'tiny-with-loop'
           ? { ...reason, text: TINY_PLAN_TAKEN }
           : reason,
