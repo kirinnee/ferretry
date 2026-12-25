@@ -166,7 +166,8 @@ export const CONFIG: RoundRunConfig = {
 
 /** What surrounds the loop, over the real rows (the in-process worker-db double), with every outside fact a fake: rounds are written by the test. */
 export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes) => void) {
-  const w = await world();
+  // The page reads the Board too; here it knows no task.
+  const w = await world(undefined, { board: { card: async () => undefined } });
   const fakes = new Fakes();
   setup?.(fakes);
   const loops = new LoopsStore(w.db);

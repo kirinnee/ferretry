@@ -5,8 +5,10 @@
 import type { LoopNow, LoopNowSource, LoopNowState } from '@ferretry/plugin-board/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import {
+  type Book,
   BREAKER_MESSAGES,
   DAMPENER_SEAT,
+  EMPTY_BOOK,
   REDESIGN_SEAT,
   type RebuildSettings,
   type RoundRunRow,
@@ -107,11 +109,18 @@ export class NowSource implements LoopNowSource {
     };
   }
 
+  /** A damaged book costs its own task the details, never the others their answer: the Board hears of all loops in one, or of none. */
+  private async bookOf(task: string): Promise<Book | undefined> {
+    return await this.deps.books.read(task).catch(() => undefined);
+  }
+
   private async state(run: RoundRunRow): Promise<LoopNowState> {
+    const book = await this.bookOf(run.task);
     if (run.state !== 'active') {
-      const { how, words } = endOf(run.state, stopWords(run, await this.deps.books.read(run.task)) ?? '');
+      const { how, words } = endOf(run.state, stopWords(run, book ?? EMPTY_BOOK) ?? '');
       return { kind: 'ended', how, words: words.slice(0, MAX_WORDS) };
     }
+    if (book === undefined) return { kind: 'began' };
     const round = await this.deps.rounds.latestRoundMeta(run.task);
     if (round === undefined || round.generation !== run.generation) return { kind: 'began' };
     const seated = await Promise.all(
@@ -132,7 +141,6 @@ export class NowSource implements LoopNowSource {
             ? 'builder'
             : 'checks';
         case 'reviewing': {
-          const book = await this.deps.books.read(run.task);
           const weighed = book.weighings.some(each => each.generation === run.generation && each.round === round.n);
           return weighed ? 'quick-fix' : sat(DAMPENER_SEAT) ? 'dampener' : 'reviewer';
         }

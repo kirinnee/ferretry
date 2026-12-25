@@ -151,7 +151,9 @@ export class StepFailing {
   private async stuck(run: Run, what: Standstill): Promise<void> {
     try {
       const now = this.deps.nowMs();
-      const before = this.#open.get(run.task);
+      const held = this.#open.get(run.task);
+      // What an earlier run of the task waited for says nothing about this one.
+      const before = held?.run.generation === run.generation ? held : undefined;
       const current: Open = { run, what, since: before?.since ?? now, wrote: before?.wrote };
       this.#open.set(run.task, current);
       this.#cleared.delete(run.task);
@@ -177,6 +179,11 @@ export class StepFailing {
     } catch (problem) {
       this.deps.warn('the line of a run that does not move could not be cleared', { error: String(problem) });
     }
+  }
+
+  /** The run is over: nobody is told any more what it stood still for. */
+  forget(run: Run): void {
+    if (this.#open.get(run.task)?.run.generation === run.generation) this.#open.delete(run.task);
   }
 
   private requestId(run: Run, now: number): string {
