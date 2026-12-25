@@ -98,7 +98,11 @@ export class PasskeyCeremonyError extends Error {
  */
 export function passkeySentence(kind: PasskeyCeremonyError['kind'], origin: string, browser?: BrowserSaid): string {
   const sentence = kindSentence(kind, origin);
-  return browser === undefined ? sentence : `${sentence} The browser said: ${saidText(browser)}`;
+  // A dismissed or timed-out prompt (`cancelled`) is three short sentences with no error name; the
+  // browser's own words still ride on the error for every other kind, and on `cancelled` for a caller that wants them.
+  return browser === undefined || kind === 'cancelled'
+    ? sentence
+    : `${sentence} The browser said: ${saidText(browser)}`;
 }
 
 /** `Name: message.`, or the name alone when the message is empty; always one closed sentence. */
@@ -113,7 +117,7 @@ function kindSentence(kind: CeremonyKind, origin: string): string {
     case 'no-passkey':
       return `This copy of the app at ${origin} has no passkey for this machine. Add one from a device that already has access, or ask the owner to run \`fy passkey window <this device>\` at the machine.`;
     case 'cancelled':
-      return `The passkey check at ${origin} did not finish. It was dismissed or timed out, or this browser had no passkey for this machine to offer. Try again, or add a passkey from a device that already has access.`;
+      return `The passkey check at ${origin} did not finish. Try again with a passkey for this machine. No passkey yet? Add one from a device that already has access.`;
     case 'unsupported':
       return `This browser cannot use passkeys at ${origin}. Update it, or use a device whose browser supports passkeys.`;
     case 'insecure-origin':
