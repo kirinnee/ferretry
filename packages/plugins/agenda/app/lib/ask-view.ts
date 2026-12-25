@@ -98,7 +98,7 @@ export const isLong = (text: string): boolean => text.length > LONG_TEXT || text
  * pressing, so it stands OPEN and is named after the ferret, never shut behind "Background".
  */
 export const ferretSaysOf = (context: string): { readonly name: string; readonly words: string } | undefined => {
-  const match = /^([^\n:]{1,60}) says:(?:\s+([\s\S]*))?$/u.exec(context.trim());
+  const match = /^([^\s:]+(?: [^\s:]+){0,2}) says:(?:\s+([\s\S]*))?$/u.exec(context.trim());
   const words = match?.[2]?.trim() ?? '';
   return match === null || words === '' ? undefined : { name: (match[1] ?? '').trim(), words };
 };
