@@ -129,7 +129,8 @@ export default {
           );
           confirmed = refusal === undefined;
           return confirmed;
-        });
+          // A restart starts the ferret again: only a plain stop needs somebody to take it over.
+        }, act === 'restart' ? undefined : 'stuck');
         if (stopped !== 'stopped' || !confirmed) return false;
         const reading = await stoppedReading(id, episode);
         if (reading.state === 'moved') return 'moved';

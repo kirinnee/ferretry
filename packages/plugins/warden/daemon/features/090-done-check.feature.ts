@@ -56,7 +56,7 @@ function register({
       if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');
       return await remedies.nudgeReceipt(ferret, message);
     },
-    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
+    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm, 'finished'),
     offlineNow: async () => await late.outage.offlineNow(),
     lead: async request => await late.leadTeller.tell(request),
     memory: new StateMachineMembers(kernel.state, DONE_CHECK_REF),
