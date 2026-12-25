@@ -18,10 +18,11 @@ import { ensureDom } from '@ferretry/app/testing';
 
 ensureDom();
 import { readLook, variantOf } from '../../../../app/hypermedia/look.ts';
+import { DRAWN_SHEETS } from '../../../../app/vite-durian.ts';
 
 const folder = join(import.meta.dir, '../../../../app/hypermedia');
 const durian = dirname(
-  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-hypermedia/package.json'),
+  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
 );
 
 const withoutComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//gu, '').replace(/^\s*\/\/.*$/gmu, '');
@@ -50,22 +51,43 @@ describe('the hypermedia folder draws no colour of its own', () => {
 });
 
 describe('dh-theme.css names every colour Durian defines', () => {
-  /** The custom properties of the package's `:root` rules whose value is a colour literal (light defaults; dark restates the same names). */
-  const colourTokens = (file: string): string[] => {
-    const css = withoutComments(readFileSync(join(durian, 'src/ui', file), 'utf8'));
-    const names = new Set<string>();
-    for (const match of css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/gu)) {
-      const value = (match[2] ?? '').trim();
-      if (/^(?:#[0-9a-fA-F]{3,8}|rgba?\()/u.test(value)) names.add(match[1] as string);
+  /** The sheets of the package that are drawn (`drawnStyles`), as its source files. */
+  const sheets = DRAWN_SHEETS.flatMap(name => /^\S+\.css/u.exec(name) ?? []).map(file => {
+    const path = file === 'dh.css' ? 'styles/dh.css' : file.includes('/') ? file : `ui/${file}`;
+    return withoutComments(readFileSync(join(durian, 'src', path), 'utf8'));
+  });
+  const defined = new Map<string, string[]>();
+  for (const sheet of sheets)
+    for (const [, name = '', value = ''] of sheet.matchAll(/(--[\w-]+)\s*:\s*([^;}]+)[;}]/gu))
+      defined.set(name, [...(defined.get(name) ?? []), value.trim()]);
+  /** Every custom property a drawn rule reads, followed through the ones that read another. (The theme sheet names a hundred more, for parts that are not drawn.) */
+  const read = new Set<string>();
+  const follow = (text: string): void => {
+    for (const [, name = ''] of text.matchAll(/var\(\s*(--[\w-]+)/gu)) {
+      if (read.has(name)) continue;
+      read.add(name);
+      for (const value of defined.get(name) ?? []) follow(value);
     }
-    return [...names];
   };
-  const tokens = [...colourTokens('theme.css'), ...colourTokens('base.css'), ...colourTokens('parts.css')];
+  for (const sheet of sheets) follow(sheet.replace(/--[\w-]+\s*:[^;}]+[;}]/gu, ''));
+  const tokens = [...read].filter(name => (defined.get(name) ?? []).some(value => LITERAL.test(value)));
+
+  /** The tokens of type (a face, a size, a weight, a spacing) that hold a value of the package's own, not another token's. */
+  const type = [...read].filter(
+    name => /^--(?:font|fs|w|lh|ls)-/u.test(name) && (defined.get(name) ?? []).some(value => !value.startsWith('var(')),
+  );
+  it('sets every face, size and weight too: a table or a card never falls to a font of the package', () => {
+    expect(type).toContain('--font-sans');
+    expect(type).toContain('--font-data');
+    expect(type.filter(token => !new RegExp(`${token}\\s*:`, 'u').test(theme))).toEqual([]);
+  });
 
   it('finds the package tokens it is checking', () => {
-    expect(tokens.length).toBeGreaterThan(80);
+    expect(sheets).toHaveLength(11);
+    expect(tokens.length).toBeGreaterThan(40);
     expect(tokens).toContain('--acc');
     expect(tokens).toContain('--term');
+    expect(tokens).toContain('--tip-shadow');
   });
 
   // Tokens that are not a colour a part paints with: the page-level glow (set transparent) is named all the same. Nothing is exempt.

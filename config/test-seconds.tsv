@@ -3479,7 +3479,6 @@ unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-arriv
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-fence-decisions.test.tsx
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-host.test.tsx
 unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-r1.test.tsx
-unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/glossary-term.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/held-fences.test.tsx
 unit	0.2	packages/plugins/conversation/tests/unit/app/hypermedia/hypermedia-prose.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/markdown-engine.test.tsx
@@ -3495,7 +3494,6 @@ unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/url-policy.test
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/voice-line-reading.test.tsx
 unit	0.1	packages/plugins/conversation/tests/unit/app/hypermedia/voice-lines.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/with-references.test.ts
-unit	0.0	packages/plugins/conversation/tests/unit/app/hypermedia/with-terms.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/app/lazy-piece.test.tsx
 unit	0.7	packages/plugins/conversation/tests/unit/app/links/continue-conversation.test.tsx
 unit	0.0	packages/plugins/conversation/tests/unit/app/links/conversations-api.test.ts

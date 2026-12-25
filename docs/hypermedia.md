@@ -7,7 +7,7 @@ may — and should, when an idea is not straightforward — communicate that way
 
 This page is the contract for the switch, the instruction it injects, and the guide an agent reads to
 write the markup (`fy render guide`, `fy render check`). A message is Markdown with rich parts
-(Durian Hypermedia: the `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid` and `animation` fences,
+(Durian Hypermedia, the package `durian-markdown`: the `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid` and `animation` fences,
 `:::tabs` and `:::accordion`, and `:::human` and `:::llm` text); charts, pictures, media, maps and
 live tasks are the `fy-render` fence, whose grammar, caps, sinks and declared
 gaps are owned by [docs/fy-render.md](fy-render.md). **The teaching names only what the app draws today**: the
@@ -17,7 +17,12 @@ chart's formulas have no bound on their work, and the code walk's notes are set 
 chart. `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw, or be one it names as shown as code.
 An `animation` fence and the `:::tabs` and
-`:::accordion` containers are shown as code too, their source as written, and the guide says so; and a message over the
+`:::accordion` containers are shown as code too, their source as written, and the guide says so. **Every other fence word Durian made a
+part of since 0.6.2** (`diff`, `log`, `http`, `class`, `state`, `graph`, `map`, `math`, `svg` …) **is the code block it always was**, because
+messages written before mean code by them; a formula in dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
+(`contract/durian-fences.ts`; a test fails when a release adds a part nobody decided about). A `mermaid` fence is a block of ours, not
+Durian's (`mermaid-parse.ts`, `mermaid-slot.tsx`), drawn through the `fy-render` door. A `references` fence is a list of sources **only when
+the same text cites one of its ids** (`[@smith2020]`); otherwise both stay as written (`contract/cited-references.ts`). And a message over the
 pre-parse limits is not parsed at all: it is shown as plain text under the note "shown as plain text"
 (`app/hypermedia/limits.ts`, `plain-fallback.tsx`). References (`@file`, `:agent`, …) stay owned by
 [docs/reference-standard.md](reference-standard.md); a media `src: @path` uses the same `@path` form
@@ -266,6 +271,21 @@ The reader sees it under the part.
 
 A reference is a plain token in your text: `:agent` a fleet agent's session, `@path` a file (`@src/api.ts`, `@src/api.ts:120`, `@src/api.ts:120-140`), `&F12` a task, `^A3` an agenda item, `+ferretry` a project (its handle: the one-line way to point at a project; read it with `project show +ferretry`), `/skill` or `$skill` a skill, `%terminal:dev` and `%browser:app` a live terminal or page by its name. Write them as bare words in prose; the reader's app proves each one and turns it into a link, and one that does not exist stays plain text. A Markdown link that imitates a reference is plain text. Inside a code span a reference is shown as written.
 
+**Sources.** To cite what you read, write `[@id]` in the sentence and list the sources once in a `references` fence of the same message: the mark becomes a number the reader taps for the source. The fence is a list of `key: value` lines: `id`, `author` as `Family, Given; Family, Given`, `title`, `in`, `year`, `publisher`, `pages`, `doi`, `url`, `accessed`. `id`, `title` and `author` are needed (`type: web` may give a `publisher` instead of an author), and `year` is four digits. A list nothing in the text cites is shown as code.
+
+````md
+Marks make a study easier to read [@smith2020].
+
+```references title="Sources"
+- id: smith2020
+  author: Smith, Jane; Lee, Kim
+  title: A study of marks
+  in: Journal of Studies
+  year: 2020
+  url: https://example.com/marks
+```
+````
+
 ### svg
 
 One self-contained `<svg>…</svg>` (CSS animation welcome). No `<script>` or `on*` handler, no `<foreignObject>`, `<use>`, `<!DOCTYPE>` or `<!ENTITY>`, and no external reference — no web font, remote `<image>`, stylesheet, filter or mask: none of it loads in the `<img>` sink an SVG renders through. Give the root a `viewBox`, with `width`/`height` in plain numbers, `px`, or `%` of the viewBox. Caps: 100 KiB, 500 elements, 32 filter primitives, 8192 per axis, 16,777,216 pixels. Colours are yours — pick marks that read on light and dark, or set a background rectangle — and give text a real `font-family`.
@@ -452,8 +472,7 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   so a re-render or a revisit never parses again; and **the box holds its last height**: given a `docKey`, `WorkProse` remembers
   per device how tall the document was last drawn (`fy-work-height-v1`, in memory and in browser storage, key
   `<daemon>\0<docKey>\0<width>`, at most 200 entries; a view with no machine remembers nothing) and, for as long as its OWN prose is
-  pending (the engine chunk loading or the worker reading; a glossary tip's definition inside it is a Work text of its own, with its
-  own box, and never holds the box the tip hangs from), IS that tall: `height: H; overflow: hidden`, never a minimum, so a plain text
+  pending (the engine chunk loading or the worker reading), IS that tall: `height: H; overflow: hidden`, never a minimum, so a plain text
   taller than the document cannot push the page. **The width is part of the key**: the width of the screen area that holds the box (the
   nearest ancestor that scrolls or clips, else the window), the same with the stand-in as with the document, so a phone turned on its
   side is a first view at the new width, and each width then keeps its own height. **The declared limit:** a FIRST-EVER view of a
@@ -468,22 +487,15 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   the previous stored version, with no per-device state.
 - **A task's link is an address.** `&F12` links only where the surface proved the task, and its `href` is the task's own
   address on that machine, so a new tab opens it ([reference-standard.md](reference-standard.md)).
-- **The glossary is a Durian host inline, never a mark on the page.** A task's terms reach `WorkProse` as `terms`
-  and Conversation hands them to the document as ONE more entry of its `inlines` (`glossary-term.tsx`: a pattern over
-  the task's own terms, escaped, whole words, any case, an optional plural, no `g`/`y` flag, and a React component).
-  `with-terms.ts` lays it over the parsed tree the way `withReferences` lays our references: each use of a term in
-  prose text becomes a `ref` node that Durian draws with that component. **Every use is marked**, not the first of
-  each term: a first-use rule needs a registry shared by the task's separate texts, which are read in a worker and
-  answer in no fixed order. A code span, a fence, a link and a heading are not prose text and stay as written; the
-  React owns every term, so opening a tip, Escape, and focus are the
-  component's own and a re-render or a live rewrite never replaces a term the reader is on. A tip belongs to the text it
-  was opened on: every term node carries the epoch of its document (its text and the glossary), and any change of either
-  closes an open tip, so it never moves to another term, and a reader who was on a term whose text is rewritten is put on the prose box, never on another term (Durian reuses the element by position). The tip is drawn into the prose box and placed from
-  measurements of the words and the box (never from a transform it already wears), and again whenever its own size or its box's
-  changes (its definition is read after it opens); a term, its tip and the Terms table wrap a single long word (a hash, a path)
-  rather than widen the page, in the design system's popover look
-  (`kt-popover`, which has no placement of its own); its meaning is drawn by `WorkProse` (Markdown and references, no
-  glossary inside it). Nothing is ever written into
-  the DOM after Durian drew it, and the source is untouched, so nothing a glossary adds counts as a change. The shell's
-  own Markdown (the stand-in while the view loads, or where Conversation may not draw) shows no terms; the Terms table
-  lists every term either way.
+- **A surface may hand in words, and the text explains them.** `terms` on `WorkProse` and on the chat's own `HypermediaProse` is one list,
+  `{ term, aliases?, meaning, from? }[]` (a task's glossary is one). `prose-words.ts` turns it into Durian's own word list, which travels with
+  the text to the worker as one string and is part of the key a reading is kept under; no words is exactly the reading without them.
+  **The first use of each word in every section is dotted** (a section starts at a heading of level 1 or 2), whole words only, and a tap shows
+  the meaning with where it comes from (`from`) as its last line. A word is matched as it is written, only its first letter in either case, so a
+  plural or another spelling is an alias. A code span, a fence, a link and a heading stay as written; a reference that holds a word
+  (`@src/cache.ts`) is the reference. The card is Durian's: a small card beside the word, a sheet at the edge of a phone, closed by Escape or
+  a tap elsewhere; its meaning is plain text with inline marks, so a Ferretry reference in it is words, not a link. The
+  shell's own Markdown (the stand-in while the view loads, or where Conversation may not draw) shows no words; a task's Terms table
+  lists every term either way. **Declared limit:** when the first use in a section stands inside a reference, that section has no dot.
+- **Links a part draws itself follow the app's two rules** (`part-links.ts`: the references list, the card of a citation or a word): an
+  address opens where every outside link opens, and an `#anchor` scrolls inside the text without touching the address bar.

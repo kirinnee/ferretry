@@ -1,5 +1,5 @@
 /**
- * THE TYPES OF `durian-hypermedia` AS WE USE THEM, mapped in by the root `tsconfig.json` (`paths`, the way
+ * THE TYPES OF `durian-markdown` AS WE USE THEM, mapped in by the root `tsconfig.json` (`paths`, the way
  * `playwright-core` is). The package's own `types` entry is its TypeScript SOURCE (`./src/index.ts`; its `dist/` is never
  * built here, see `../../vite-durian.ts`), which this workspace's compiler would read as OURS and reject: the source is
  * written without `noUncheckedIndexedAccess` and has duplicate-key literals, so one `import` puts hundreds of errors
@@ -20,13 +20,16 @@
  */
 
 export declare const VERSION: string;
-/** The format version the parser implements (SPEC.md); 10 in v0.6.2. */
+/** The format version the parser implements (SPEC.md); 13 in v0.12.0. */
 export declare const FORMAT_VERSION: number;
+/** Every part's fence or container word. */
+export declare const PART_NAMES: readonly string[];
 
 /** One YAML parser for the front matter and the data parts; the browser has no `Bun.YAML`. */
 export declare function setYamlParser(parse: ((text: string) => unknown) | null): void;
 
-/** The caps (`src/safety.ts`): a host may lower or raise any of them with `parse(text, { limits })`. The twenty-three keys are the whole set. */
+/** The caps (`src/safety.ts`): a host may lower or raise any of them with `parse(text, { limits })`.
+ * Every cap of the format itself is here, and of the caps each part adds (`src/parts/<name>/limits.ts`) those of the two parts we draw. */
 export interface Limits {
   /** the whole input, in UTF-8 bytes */
   maxInputBytes: number;
@@ -44,9 +47,7 @@ export interface Limits {
   maxChartPoints: number;
   /** items of one tier list or alignment grid */
   maxItems: number;
-  /** characters of one mermaid diagram */
-  maxMermaidChars: number;
-  /** steps of any stepped part (terminal, file tree, editor, code walk, mermaid) */
+  /** steps of any stepped part (terminal, file tree, editor, code walk, animation) */
   maxSteps: number;
   /** layout work of one animation, and of every animation on the page together */
   maxAnimWork: number;
@@ -67,6 +68,27 @@ export interface Limits {
   /** nodes of one YAML text, and of all of a page's YAML texts together */
   maxYamlNodes: number;
   maxPageYamlNodes: number;
+  /** annotations, steps and heatmap cells of one chart; rows and inputs of a calculator chart */
+  maxChartAnnotations: number;
+  maxChartSteps: number;
+  maxChartHeatCells: number;
+  maxCalcRows: number;
+  maxCalcInputs: number;
+  /** `[[type:name]]` references of one page, the bytes they resolve to, and the bytes of one SVG or interactive part */
+  maxReferences: number;
+  maxReferenceBytes: number;
+  maxSvgBytes: number;
+  maxInteractiveBytes: number;
+  /** terms of a glossary, characters of a name and of a meaning, other names of one term */
+  glossaryTerms: number;
+  glossaryLabel: number;
+  glossaryDef: number;
+  glossaryAliases: number;
+  /** entries of a references list, authors of one, characters of a field, citations on a page */
+  referencesEntries: number;
+  referencesAuthors: number;
+  referencesText: number;
+  referencesCites: number;
 }
 
 /** The default caps, sized for AUTHORED pages (`src/safety.ts`). Never the caps of a chat message: see {@link UNTRUSTED_LIMITS}. */
@@ -94,7 +116,8 @@ export type MdInline =
   | { t: 'coderef'; ref: string; c: MdInline[] }
   | { t: 'kbd'; label: string; chords: string[][] }
   | { t: 'mouse'; act: string; press: 'l' | 'r' | 'w' | ''; badge: string; target: string }
-  | { t: 'ref'; name: string; text: string; data: unknown };
+  | { t: 'ref'; name: string; text: string; data: unknown }
+  | { t: 'reference'; type: string; name: string; label: string | null; text: string; error?: string };
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warn' | 'security';
 export type MdBlock =
   | { t: 'p'; c: MdInline[] }
@@ -160,7 +183,7 @@ interface PartBase {
   attrs: Record<string, string>;
   /** what an LLM reads in place of this part */
   llm: string | null;
-  llmKind: 'as-is' | 'data' | 'steps' | 'lines' | 'unwrap' | 'text' | 'none' | 'drop' | 'replace' | 'host';
+  llmKind: 'as-is' | 'data' | 'steps' | 'lines' | 'unwrap' | 'text' | 'none' | 'drop' | 'replace' | 'host' | 'own';
 }
 
 export interface MarkdownBlock {
@@ -264,9 +287,23 @@ export interface ChartBlock extends PartBase {
   controls: ChartControl[];
   initial: { x: Val[]; series: ChartSeries[]; vars: Record<string, Val>; error?: string };
 }
-export interface MermaidBlock extends PartBase {
-  type: 'mermaid';
-  steps: { title: string; src: string }[];
+/** The list of references (`src/parts/references/part.ts`). */
+export interface ReferencesBlock extends PartBase {
+  type: 'references';
+  data: {
+    title: string | null;
+    style: 'apa' | 'ieee' | 'chicago';
+    idPrefix: string;
+    entries: {
+      id: string;
+      num: number;
+      segs: { t: string; i?: boolean; href?: string }[];
+      plain: string;
+      link: string;
+      uses: number;
+    }[];
+    problems: { line: number; msg: string; level: 'error' | 'warn' }[];
+  };
 }
 export interface AnimationBlock extends PartBase {
   type: 'animation';
@@ -314,6 +351,11 @@ export interface HostBlock extends PartBase {
   data: unknown;
 }
 
+/**
+ * The blocks a document of ours can hold. Durian has more (a state, class or ER diagram, columns, a part a reference stands for, and one
+ * for each folder of `src/parts/`): their words are plain code before it reads the text (`contract/durian-fences.ts`), and
+ * `tests/unit/app/hypermedia/plain-fences.test.ts` holds the two lists to its `PART_NAMES`.
+ */
 export type Block =
   | MarkdownBlock
   | TocBlock
@@ -322,7 +364,7 @@ export type Block =
   | EditorBlock
   | CodeWalkBlock
   | ChartBlock
-  | MermaidBlock
+  | ReferencesBlock
   | AnimationBlock
   | TierListBlock
   | AlignmentBlock
@@ -365,6 +407,10 @@ export interface ParseOptions {
    * carrying its raw text. Pass the same array every time (Durian caches the lexer by its identity).
    */
   readonly inlines?: readonly InlineDef[];
+  /** A host's word list: the first use of each word in every section is marked, and its card says the meaning. */
+  readonly glossary?: readonly { readonly term: string; readonly aliases?: readonly string[]; readonly def: string }[];
+  /** Which engine reads an animation (default: the new one). */
+  readonly engine?: 'old' | 'auto' | 'new';
   /** Host blocks for this call, added to the ones registered process-wide. */
   readonly blocks?: readonly BlockDef<any, any>[];
 }

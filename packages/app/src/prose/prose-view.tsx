@@ -27,8 +27,8 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    */
   readonly postProcessing?: PostProcessingTarget;
   /**
-   * The glossary of the task the text belongs to: each use of a term in its prose is drawn as a term the reader can ask about.
-   * Only Conversation's Durian view draws them (they are Durian host inlines); the shell's own Markdown, which stands in while
+   * The words of the text's place (a task's glossary): the first use of each in every section is dotted, and a tap says what it means.
+   * Only Conversation's Durian view draws them; the shell's own Markdown, which stands in while
    * that view loads or where it may not draw, shows none, and a task's Terms table lists every term either way.
    */
   readonly terms?: readonly ProseTerm[];
@@ -40,13 +40,13 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
   readonly fileKey?: string;
 };
 
-/** One term of a task's glossary: the words, and what they mean. */
+/** One word a reader can ask about: how it is written, and what it means. */
 export interface ProseTerm {
   readonly term: string;
-  /** Other names of the same thing, its plurals among them: each is marked like the word itself. */
+  /** Its other spellings. Words are matched as written, so a plural is one of them. */
   readonly aliases?: readonly string[];
   readonly meaning: string;
-  /** Where the word is explained, in plain words (`From this item`). */
+  /** Where the word comes from: a short last line under the meaning. */
   readonly from?: string;
 }
 

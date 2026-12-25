@@ -37,6 +37,49 @@
   margin: 0;
 }
 
+/* A mermaid diagram's box and its steps (`mermaid-slot.tsx`): Durian's own rules until 0.6.2, kept here since its sheet has none for a
+   part it no longer draws. The bar of buttons and the caption are the sheet's (`.ctl`, `.anim-cap`, `.cw-num`), shared with every
+   stepped part. One `.dh-doc` in front, as in that sheet, so the theme file still has the last word. */
+.dh-doc .diagram {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  overflow-x: auto;
+  padding: 16px;
+}
+.dh-doc .dg {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  overflow: hidden;
+}
+.dh-doc .dg:focus-visible {
+  outline: 2px solid var(--acc);
+}
+.dh-doc .dg-stack {
+  display: grid;
+}
+.dh-doc .dg-stack > .diagram {
+  border: 0;
+  border-radius: 0;
+  grid-area: 1 / 1;
+  opacity: 0;
+  transition: opacity 0.35s;
+  visibility: hidden;
+}
+.dh-doc .dg-stack > .diagram.is-active {
+  opacity: 1;
+  visibility: visible;
+}
+.dh-doc .dg .ctl {
+  border-top: 0;
+}
+
+/* Where a word came from is a line of its own under its meaning (`prose-words.ts`). */
+.fy-hm .dh-doc .glossary-def {
+  white-space: pre-line;
+}
+
 /* A diagram's source when nothing can draw it (`mermaid-slot.tsx`): wrapped, never sideways. Quiet by size and ink, never by `opacity`: a
    dimmed line is a contrast failure the theme audit measured (4.16:1). */
 .fy-hm .dh-doc .fy-hm-note {
@@ -122,66 +165,20 @@
   color: var(--fy-voice-ink);
 }
 
-/* A term of a task's glossary (`glossary-term.tsx`): the words with a dotted underline; a tap shows what they mean right under them. */
-.fy-term {
-  position: relative;
-}
-.fy-term__word {
-  border: 0;
-  border-bottom: var(--border-width) dotted var(--muted);
-  padding: 0;
-  background: none;
-  color: inherit;
-  cursor: help;
-  font: inherit;
-  /* A term is any words a person wrote: a long one wraps where it must instead of widening the page. */
-  overflow-wrap: anywhere;
-  text-align: inherit;
-}
-.fy-term__word:focus-visible {
-  border-radius: var(--radius-xs);
-  outline: 2px solid var(--accent);
-}
-/* The tip is drawn into the prose box (`glossary-term.tsx` places it from measurements), so the box is what it is placed against. The
-   look is `kt-popover`'s (surface, edge, shadow); what is here is its measures. */
-.fy-work-prose {
-  position: relative;
-}
-/* A rewrite that ends the term the reader was on leaves them on the prose box, never on another term; the box takes focus only from code. */
+/* A rewrite that removes what the reader was on leaves them on the prose box; the box takes focus only from code (`work-prose.tsx`). */
 [data-fy-work-prose]:focus {
   outline: none;
 }
-.fy-term__tip {
-  position: absolute;
-  z-index: 5;
-  width: 240px;
-  max-width: 100%;
-  padding: 7px 9px;
-  font-size: 0.86em;
-  font-style: normal;
-  font-weight: normal;
-  line-height: 1.45;
-  text-align: left;
-  /* The term and its meaning are free text: one long word wraps inside the tip, never past its edge. */
-  overflow-wrap: anywhere;
-}
-.fy-term__from {
-  display: block;
-  margin-top: 0.25rem;
-  opacity: 0.75;
-}
-.fy-term__tip .fy-work-prose {
-  font-size: inherit;
-}
 
-/* A word inside a sentence keeps the line: the touch floor (a 44px box on every button, design-system.css) does not apply to a
-   target in a block of text (WCAG 2.5.8), and a box around a word would break the line it sits in. */
-.fy-hm .fy-term .fy-term__word {
+/* A word with a meaning and a citation mark keep the line: the touch floor (a 44px box on every button, design-system.css) does not apply
+   to a target in a block of text (WCAG 2.5.8), and a box around a word would break the line it sits in. Durian's own sheet gives each a
+   taller invisible area to tap. */
+.fy-hm .dh-doc :is(.glossary-term, .cite-mark) {
   display: inline;
-  min-width: 0;
-  min-height: 0;
   margin: 0;
-  padding: 0;
+  min-height: 0;
+  min-width: 0;
   line-height: inherit;
+  overflow-wrap: anywhere;
   vertical-align: baseline;
 }

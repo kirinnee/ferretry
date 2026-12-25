@@ -147,7 +147,8 @@ describe('every example of the guide passes `fy render check` and draws', () => 
       const word = firstWord(example.info);
       // A held example is a host block that keeps its source: no container part, no animation part.
       if (isHeld(example)) expect(types).toEqual(['host']);
-      else expect(types).toContain(DRAWN_FENCES[word] as never);
+      // Mermaid is a host block of ours, not a part of Durian's. A whole message that is not held is the one with cited sources.
+      else expect(types).toContain((word === 'mermaid' ? 'host' : (DRAWN_FENCES[word] ?? 'references')) as never);
     });
 
     it(`${label}: draws in the app, not as source and not as an error`, async () => {
@@ -161,6 +162,7 @@ describe('every example of the guide passes `fy render check` and draws', () => 
         expect(container.querySelector('.dh-doc .tabs, .dh-doc .accordion, [data-fy-animation], .scn')).toBeNull();
       } else if (word === 'mermaid')
         expect(container.querySelector('.dh-doc [data-fy-render-type="mermaid"]')).not.toBeNull();
+      else if (word === 'md') expect(container.querySelector('.dh-doc .cite-mark, .dh-doc .refs-item')).not.toBeNull();
       else expect(container.querySelector(`.dh-doc [data-dh-part="${DRAWN_FENCES[word]}"]`)).not.toBeNull();
       await unmount();
     });

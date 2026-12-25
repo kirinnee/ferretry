@@ -95,7 +95,7 @@ describe('Paint on the parts', () => {
       join(
         dirname(
           createRequire(new URL('../../../plugins/conversation/package.json', import.meta.url).pathname).resolve(
-            'durian-hypermedia/package.json',
+            'durian-markdown/package.json',
           ),
         ),
         'src/ui/parts.css',

@@ -1,6 +1,7 @@
-import { type Document, parse, UNTRUSTED_LIMITS } from 'durian-hypermedia';
+import { type Block, type Document, parse, UNTRUSTED_LIMITS } from 'durian-markdown';
+import { holdsRenamed, writtenBack } from '../../contract/durian-fences.ts';
 import { configureDurian } from './durian.ts';
-import { settleFences } from './fence-boundaries.ts';
+import { type SettledFences, settleFences } from './fence-boundaries.ts';
 import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
 import { drawableBodies, fyRenderParseBlock } from './fy-render-parse.ts';
 import { heldFenceParseBlocks, holdFences } from './held-fence-parse.ts';
@@ -10,9 +11,11 @@ import {
   exceedsMessageCap,
   exceedsParserBudget,
   exceedsPreParseLimits,
-  PARSER_LIMITS,
+  READ_LIMITS,
 } from './limits.ts';
+import { mermaidParseBlock } from './mermaid-parse.ts';
 import { hasCapErrorBlock } from './over-caps.ts';
+import { type GlossaryWord, WORD_LIMITS } from './prose-words.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { withReferences } from './with-references.ts';
 
@@ -58,32 +61,70 @@ export function readMessage(
   parser: typeof parse = parse,
   /** The text is a FILE's: the pre-parse limits do not apply to it (the worker's time budget and the author's cap decide), the chat keeps them. */
   file = false,
+  /** The word list the text is read with ({@link readDocument}); none reads exactly as before there were words. */
+  words: readonly GlossaryWord[] = [],
 ): ReadMessage | null {
   if (exceedsMessageCap(source)) return null;
   // THE PRE-PARSE LIMITS come first, before anything reads the text but the limit check itself (`exceedsPreParseLimits`).
   if (!file && exceedsPreParseLimits(source)) return null;
   configureDurian();
   const settled = settleFences(source, arriving);
-  // A chart (unbounded formulas), a code walk and a `:::tabs` or `:::accordion` container are held as code before Durian can read them
-  // (`held-fence-parse.ts`), and animations are held as their source too.
-  const text = holdFences(settled.text);
+  const cited = holdFences(settled.text);
+  const uncited = holdFences(settled.text, false);
+  // A list of references and a word list both add to the document what the message does not hold (a card for every mark), so a document
+  // over its budget is read once more without them: they never cost a message its drawing.
+  const readings = [
+    ...(words.length === 0 ? [] : [{ text: cited, words }]),
+    { text: cited, words: [] },
+    ...(uncited === cited ? [] : [{ text: uncited, words: [] }]),
+  ];
+  for (const reading of readings) {
+    const doc = readDocument(reading.text, reading.words, settled, idPrefix, parser, file);
+    if (doc === null) return null;
+    if (!exceedsDocumentBudget(doc, source) && !hasUnreadReferences(doc.blocks))
+      return { doc, drawable: drawableBodies(settled) };
+  }
+  return null;
+}
+
+/**
+ * The text `holdFences` made, read by Durian: a chart (unbounded formulas), a code walk, an animation and a `:::tabs` or `:::accordion`
+ * container are held in it as the code they are (`held-fence-parse.ts`). `null` when it is over the parser's budget or one of Durian's caps.
+ */
+function readDocument(
+  text: string,
+  words: readonly GlossaryWord[],
+  settled: SettledFences,
+  idPrefix: string,
+  parser: typeof parse,
+  file: boolean,
+): Document | null {
   if (exceedsParserBudget(text)) return null;
   const doc = parser(text, {
-    blocks: [fyRenderParseBlock(settled), ...heldFenceParseBlocks(text)],
+    blocks: [fyRenderParseBlock(settled), mermaidParseBlock(text), ...heldFenceParseBlocks(text)],
     frontMatter: false,
     idPrefix,
     // A MESSAGE IS TEXT NOBODY REVIEWED: Durian's `UNTRUSTED_LIMITS` (smaller YAML and animation caps), never its default `LIMITS`,
-    // which is sized for authored pages. Our fixed input budget is laid over them (`PARSER_LIMITS`).
-    limits: { ...UNTRUSTED_LIMITS, ...PARSER_LIMITS },
+    // which is sized for authored pages. Our fixed input budget and the caps of what only we can hand it are laid over them.
+    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...WORD_LIMITS },
     urlPolicy: file ? fileUrlPolicy : hypermediaUrlPolicy,
     // Offered only to a message that can hold such a span: every other message is read by Durian's own lexer.
     inlines: mayHoldLiteralCode(text) ? LITERAL_CODE_PARSE_INLINES : undefined,
+    ...(words.length === 0 ? {} : { glossary: words }),
   });
   // OVER ONE OF DURIAN'S SIX SIZE CAPS (`over-caps.ts`): its error block is not drawn, the message is shown as the text it is.
   if (hasCapErrorBlock(doc.blocks)) return null;
-  const read = withReferences(doc);
-  return exceedsDocumentBudget(read, source) ? null : { doc: read, drawable: drawableBodies(settled) };
+  return withReferences(holdsRenamed(text, settled.text) ? writtenBack(doc) : doc);
 }
+
+/** Whether a references list came out empty: Durian could not read what our reader could, so its source must be shown instead. */
+const hasUnreadReferences = (blocks: readonly Block[]): boolean =>
+  blocks.some(block =>
+    block.type === 'human'
+      ? hasUnreadReferences(block.body)
+      : (block.type === 'error' && block.part === 'references') ||
+        (block.type === 'references' && block.data.entries.length === 0),
+  );
 
 /** The document of {@link readMessage}, or `null` when the message is shown as text. */
 export const parseMessage = (source: string, idPrefix: string): Document | null =>

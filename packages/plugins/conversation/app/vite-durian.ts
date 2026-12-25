@@ -1,32 +1,33 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { BunPlugin } from 'bun';
 
 /**
- * WHAT THE APP SHELL'S VITE CONFIG NEEDS TO BUILD `durian-hypermedia` — the hypermedia renderer's package — the way
+ * WHAT THE APP SHELL'S VITE CONFIG NEEDS TO BUILD `durian-markdown` — the hypermedia renderer's package — the way
  * `vite-voice.ts` serves Voice: the shell registers {@link durianBuild}'s plugin and owns nothing else about it.
  *
  * THE PACKAGE ARRIVES AS SOURCE. It is a git dependency pinned to a tag's commit (`package.json`, `bun.lock`), its
  * `dist/` is made by a `prepare` script, and the install runs `--ignore-scripts` (`nix/ferretry.nix`), so there is no
- * `dist/`. The plugin therefore resolves every `durian-hypermedia` import to the file its `exports` map names under
+ * `dist/`. The plugin therefore resolves every `durian-markdown` import to the file its `exports` map names under
  * the `bun` condition (its own TypeScript source), reading that map, never a copy of it; and it builds the stylesheet
- * (`durian-hypermedia/styles.css`) from the package's own `scripts/build-css.ts`, the script its `prepare` would have
+ * (`durian-markdown/styles.css`) from the package's own `scripts/build-css.ts`, the script its `prepare` would have
  * run. The `bun` condition is applied to this ONE package: a global `resolve.conditions` entry would also change which
  * build of every other dependency the bundle picks.
  *
- * ONE COPY OF EVERY LIBRARY WE ALREADY SHIP. Durian pins `chart.js` and `dompurify` at versions of its own
- * (4.5.1, 3.4.18); the bundle holds exactly one of each, OURS (the versions `package.json` here pins, the ones the
- * Trusted Types audit and the chart engine tests were written against). A Durian import of either is resolved from
- * this package instead of from Durian's own `node_modules`. Vite's `resolve.dedupe` cannot do this: it resolves from
- * the app's root, which declares neither library.
+ * ONLY WHAT A MESSAGE USES. Durian is a whole publishing system since 0.7.0: 31 more parts, two chart engines, an animation engine, maps,
+ * PDF, video, 3D. A plain import of it is a parser of 708 KB and a renderer of 380 KB gzip. Three seams keep to what this app draws, and
+ * `packages/app/tests/integration/durian-bundle.test.ts` and `tests/perf/hypermedia-size.test.ts` hold the bundle to them:
+ *  - the parser's imports of the drawing engines go to stand-ins ({@link redirectedImport});
+ *  - the package's three generated lists of parts name only ours ({@link partList});
+ *  - its stylesheet keeps only the sheets of what is drawn ({@link drawnStyles}).
  *
- * `three` (the 3D scene), `codehike`, `github-slugger` and the libraries its vendored markdown-it imports (`entities`,
- * `linkify-it`, `mdurl`, `punycode.js`, `uc.micro`) are Durian's alone and resolve from its install (`marked` is gone since 0.6.2).
- * The 3D chunk is lazy because Durian imports it with `import()`; `packages/app/tests/integration/durian-bundle.test.ts` holds
- * the bundle to that. The strict React entry (`durian-hypermedia/react/strict`) is the only one to import: it has no
- * mermaid and no DOMPurify drawing.
+ * `codehike`, `github-slugger` and the libraries its vendored markdown-it imports (`entities`, `linkify-it`, `mdurl`, `punycode.js`,
+ * `uc.micro`) are Durian's alone and resolve from its install. What only its other parts use (cytoscape, katex, pdfjs-dist, hls.js,
+ * lottie-web, d3-sankey, three …) is installed and in no bundle. The strict React entry (`durian-markdown/react/strict`) is the one to
+ * import: no module it reaches sets an HTML string.
  *
  * THE PIN IS A DECISION, NOT A RANGE (owner choice C8): a newer Durian comes in by a PR that reads its CHANGELOG and
  * re-runs the hostile and format fixtures. `DURIAN_PIN` is the record, and the build refuses an installed version
@@ -39,23 +40,23 @@ import { fileURLToPath } from 'node:url';
  *      (`runStyleBuild`), with `PATH` and no other environment. A new line there that reads the environment, the network or
  *      anything outside the package is a supply-chain change: the PR names it, and the reviewer reads it as code that runs
  *      on every developer machine and CI runner;
- *   4. re-measure `tests/perf/hypermedia-size.test.ts` and say what moved.
+ *   4. re-measure `tests/perf/hypermedia-size.test.ts` and say what moved;
+ *   5. a NEW PART is a new fence word, and old messages use such words for code: `tests/unit/app/hypermedia/plain-fences.test.ts` fails
+ *      until the word is in `contract/durian-fences.ts` (shown as code, as before) or the part is drawn on purpose.
  */
 
-/** The reviewed release: tag `v0.6.2` (signed), the commit it points at, and the tag object. MIT. */
+/** The reviewed release: tag `v0.12.0` (signed), the commit it points at, and the tag object. MIT. */
 const DURIAN_PIN = {
-  tag: 'v0.6.2',
-  tagObject: 'c0a189a837a59219c9a927f13e8bc2cf7445ee77',
-  commit: '635b083de304070660d0df104df5a2055f63e944',
+  tag: 'v0.12.0',
+  tagObject: 'cde51832a6dd99555a3b970444f1bff1f8266dda',
+  commit: '56613efea79a7ab231654dfc2b1debee4b513e94',
 } as const;
 
-const PACKAGE = 'durian-hypermedia';
+const PACKAGE = 'durian-markdown';
 /** The generated stylesheet's import name and its virtual module id. */
 const STYLES = `${PACKAGE}/styles.css`;
 const STYLES_ID = `\0${STYLES}`;
-/** The libraries Durian also depends on that this package already ships: resolved from here, never from Durian's own copy. */
-const SHARED = ['chart.js', 'dompurify'];
-/** Where a Durian import of a shared library is resolved from: a file of THIS package. */
+/** What Durian's own files are resolved from: a file of THIS package. */
 const OWNER = fileURLToPath(new URL('../package.json', import.meta.url));
 
 interface ResolveContext {
@@ -89,42 +90,131 @@ function installedPackage(): Installed {
   return installed;
 }
 
-/** Our stand-ins for two of Durian's own modules (`hypermedia/durian-shims/`, header there). */
-const CHART_HELD = fileURLToPath(new URL('./hypermedia/durian-shims/chart-held.ts', import.meta.url));
-const SCENE_LATE = fileURLToPath(new URL('./hypermedia/durian-shims/scene-late.ts', import.meta.url));
-const TEXT_WIDTH = fileURLToPath(new URL('./hypermedia/durian-shims/text-width.ts', import.meta.url));
+/** `true` for a source file inside the Durian package (an importer Vite resolved to its real path). */
+const insideDurian = (importer: string, root: string): boolean => importer.startsWith(root + sep);
+
+/** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). */
+const shim = (name: string): string => fileURLToPath(new URL(`./hypermedia/durian-shims/${name}`, import.meta.url));
+const HELD_ENGINES = shim('held-engines.ts');
+const PAGE_MARKDOWN = shim('page-markdown.ts');
+const TEXT_WIDTH = shim('text-width.ts');
+const UNDRAWN_PARTS = shim('undrawn-parts.ts');
+
+/** The files of the parser, and the drawing engines they import: every one of those parts is held as code before the parser reads it. */
+const PARSER_FILES = ['core/dh-lib.ts', 'document.ts', 'core/doccheck.ts', 'core/narration.ts'];
+const ENGINES = [
+  ...['core/chart', 'core/chart-llm', 'core/chart11', 'core/scene', 'core/diagrams', 'core/stage', 'core/stage-part'],
+  ...['engine/page', 'engine/bridge'],
+];
+
+/** Every import of Durian's that is resolved to a stand-in: its importers, what they import (under `src/`), and the stand-in. */
+const REDIRECTS: readonly (readonly [importers: readonly string[], targets: readonly string[], standIn: string])[] = [
+  [PARSER_FILES, ENGINES, HELD_ENGINES],
+  // The page of an interactive part (it parses author HTML in a frame of its own) belongs to a reference nobody resolves here.
+  [['refs.ts'], ['core/interactive'], HELD_ENGINES],
+  // The alignment grid's chip widths import the scene compiler for ONE function (+81 KB gzip of every first load without this).
+  [['core/chipw.ts'], ['core/scene'], TEXT_WIDTH],
+  // The renderer runs on the page and the reader in the worker: this one import put markdown-it on the page as well.
+  [['react/markdown.tsx'], ['markdown', 'parts/gallery/open-image'], PAGE_MARKDOWN],
+  // The strict entry names every part, and the package says some of them have effects: a bundler keeps them, with the 3D engine.
+  [
+    ['react/strict.tsx'],
+    ['react/codewalk', 'react/chart', 'react/animation', 'react/diagram', 'react/reference'],
+    UNDRAWN_PARTS,
+  ],
+];
 
 /**
- * WHICH DURIAN IMPORTS ARE REDIRECTED (r12 H8 fix; `core/chipw.ts` added at 0.6.2): the PARSER's (`core/dh-lib.ts`, `document.ts`), and the one
- * line of the alignment renderer's chip widths that reaches the compiler for `textW` (`text-width.ts`).
- *  - its chart reader and the expression engine under it (`./chart`, `./chart-llm`): H4 holds every chart fence as code, so the
- *    evaluator is never reached and is not shipped either (`chart-held.ts`);
- *  - its scene compiler (`./scene`, `./core/scene`): the real one stays in the 2D animation's lazy chunk, and the parser reaches
- *    it through `scene-late.ts`, which that chunk fills in when it loads. The renderer's own import of the compiler
- *    (`ui/anim.tsx`) is NOT redirected, so the compiler lives in the animation chunk, not in a first load.
- * Matched on the importer's path under Durian's `src/` and on the exact relative specifier, so a Durian release that moves them
- * fails the build test (`tests/perf/hypermedia-size.test.ts`) rather than silently shipping them again.
+ * WHICH DURIAN IMPORTS ARE REDIRECTED (r12 H8 fix): {@link REDIRECTS}. Matched on the importer's and the imported file's path under
+ * Durian's `src/`, so a Durian release that moves one fails the build tests (`tests/unit/app/vite-durian-redirects.test.ts`, which finds
+ * every pair in the installed source, and the size test) rather than silently shipping it again.
  */
 export function redirectedImport(source: string, importer: string | undefined, root: string): string | null {
-  if (importer === undefined) return null;
+  if (importer === undefined || !source.startsWith('.') || !insideDurian(importer, root)) return null;
   const src = join(root, 'src');
-  if (importer === join(src, 'core/dh-lib.ts')) {
-    if (source === './chart' || source === './chart-llm') return CHART_HELD;
-    if (source === './scene') return SCENE_LATE;
-  }
-  if (importer === join(src, 'document.ts') && source === './core/scene') return SCENE_LATE;
-  // Since 0.6.0 the alignment grid's chip widths (`core/chipw.ts`) import the compiler for ONE function, `textW`: without this the
-  // compiler is in every first load (+81 KB gzip). The stand-in holds that one line, tested equal to Durian's.
-  if (importer === join(src, 'core/chipw.ts') && source === './scene') return TEXT_WIDTH;
-  return null;
+  const from = relative(src, importer);
+  const target = relative(src, join(dirname(importer), source));
+  return REDIRECTS.find(([importers, targets]) => importers.includes(from) && targets.includes(target))?.[2] ?? null;
 }
 
-/** The file of Durian's scene compiler, which registers itself with {@link SCENE_LATE} when it evaluates. */
-const sceneCompilerId = (root: string): string => join(root, 'src/core/scene.ts');
+/**
+ * THE THREE LISTS DURIAN GENERATES OF ITS PARTS (`src/parts/generated/`), with only the parts of a message in them: the words of our word
+ * list (`glossary`) and the list of references with its citations. The files are lists and nothing else, so each is given these lines in
+ * its place, where every other part's code would be imported by its first line.
+ */
+const PART_LISTS: Readonly<Record<string, string>> = {
+  'registry.ts': `import references from '../references/part';
+import glossaryInline from '../glossary/inline';
+import referencesInline from '../references/inline';
+export const FOLDER_PARTS = { references };
+export const FOLDER_PART_DEFS = FOLDER_PARTS;
+export const FOLDER_PART_NAMES = ['references'];
+export const INLINE_PARTS = [glossaryInline, referencesInline];
+export const INLINE_PART_NAMES = ['glossary', 'references'];
+`,
+  'inline.tsx': `import { inlineComponent } from '../inline-react';
+import Glossary from '../glossary/inline-view';
+import References from '../references/inline-view';
+export const FOLDER_INLINE_COMPONENTS = {
+  glossary: inlineComponent('glossary', Glossary),
+  references: inlineComponent('references', References),
+};
+`,
+  'react.tsx': `import { partComponent } from '../react';
+import References from '../references/view';
+export const ReferencesPart = partComponent('references', References);
+export const FOLDER_PART_COMPONENTS = { references: ReferencesPart };
+`,
+};
+const PART_LIST = /[\\/]durian-markdown[\\/]src[\\/]parts[\\/]generated[\\/](registry\.ts|inline\.tsx|react\.tsx)$/u;
 
-/** `true` for a source file inside the Durian package (an importer Vite resolved to its real path). */
-function insideDurian(importer: string | undefined, root: string): boolean {
-  return importer !== undefined && importer.startsWith(root + sep);
+/** What `file` holds in our builds when it is one of the three lists, else `null`. */
+export const partList = (file: string): string | null => PART_LISTS[PART_LIST.exec(file)?.[1] ?? ''] ?? null;
+
+/**
+ * THE SHEETS OF WHAT IS DRAWN. Durian's one stylesheet is 85 KB gzip, most of it for parts that are not drawn here. It marks each sheet it
+ * was made of with a comment line, and these are the marks: `true` is kept. A mark this map does not hold, or one that is gone, fails the
+ * build, so a release that adds or moves a sheet is decided about and never dropped, or shipped, in silence.
+ */
+const SHEETS: ReadonlyMap<string, boolean> = new Map(
+  [
+    ...[
+      'theme.css (scoped)',
+      'base.css (scoped)',
+      'controls.css (scoped)',
+      'parts.css (scoped)',
+      'tiers.css (scoped)',
+      'hold.css (scoped)',
+    ],
+    ...['parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)', 'parts/references/style.css (scoped)'],
+    ...["dh.css (the package's own rules)"],
+    ...[
+      "motion: the reader's setting, or a host style that turns motion off",
+      'phones: nothing pushes the page sideways',
+    ],
+    ...['styles/data-type.css (the data type layer, scoped)'],
+  ].map((name): [string, boolean] => [name, true]),
+);
+const SHEET_MARK = /^\/\* ---- (.*?) ---- \*\/$/gmu;
+/** Sheets that are left out: every other part's, the drawing engines', and a reference to a part. */
+const LEFT_OUT =
+  /^(?:(?:chartprims|charts11|codewalk|colours|diagrams|inline-marks|pagecharts|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css|engine\/.*) ?/u;
+
+/** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
+export const DRAWN_SHEETS: readonly string[] = [...SHEETS.keys()];
+export function drawnStyles(css: string): string {
+  const marks = [...css.matchAll(SHEET_MARK)];
+  const names = marks.map(mark => mark[1] ?? '');
+  const unknown = names.filter(name => !SHEETS.has(name) && !LEFT_OUT.test(name));
+  const gone = [...SHEETS.keys()].filter(name => !names.includes(name));
+  if (unknown.length > 0 || gone.length > 0)
+    throw new Error(
+      `Durian's stylesheet changed: new sheets [${unknown.join(', ')}], missing sheets [${gone.join(', ')}]. Decide about each in app/vite-durian.ts.`,
+    );
+  return marks
+    .flatMap((mark, at) => (SHEETS.has(names[at] ?? '') ? [css.slice(mark.index, marks[at + 1]?.index)] : []))
+    .join('')
+    .replace(/@font-face\s*\{[^}]*\}\s*/gu, '');
 }
 
 /**
@@ -155,8 +245,18 @@ function buildStyles(root: string): string {
   return styles;
 }
 
+/** The file an import of the package, or one of its own that is redirected, is read from; `null` for every other import. */
+function durianModule(source: string, importer: string | undefined): string | null {
+  const { root, exports } = installedPackage();
+  const redirected = redirectedImport(source, importer, root);
+  if (redirected !== null) return redirected;
+  if (source !== PACKAGE && !source.startsWith(`${PACKAGE}/`)) return null;
+  const entry = exports[source === PACKAGE ? '.' : `.${source.slice(PACKAGE.length)}`];
+  return typeof entry !== 'object' || entry.bun === undefined ? null : join(root, entry.bun);
+}
+
 const plugin = {
-  name: 'fy-durian-hypermedia',
+  name: 'fy-durian-markdown',
   // Before Vite's own resolver, which would follow the `import` condition to a `dist/` that does not exist.
   enforce: 'pre' as const,
   buildStart(): void {
@@ -164,7 +264,7 @@ const plugin = {
     const wanted = DURIAN_PIN.tag.slice(1);
     if (version !== wanted)
       throw new Error(
-        `durian-hypermedia ${version} is installed but ${DURIAN_PIN.tag} (commit ${DURIAN_PIN.commit}) is pinned: ` +
+        `durian-markdown ${version} is installed but ${DURIAN_PIN.tag} (commit ${DURIAN_PIN.commit}) is pinned: ` +
           'move the pin only by a PR that reads its CHANGELOG and re-runs the Durian fixtures (docs/hypermedia.md).',
       );
   },
@@ -178,26 +278,10 @@ const plugin = {
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       return resolved === null ? null : { id: resolved.id, moduleSideEffects: true };
     }
-    const { root, exports } = installedPackage();
-    const redirected = redirectedImport(source, importer, root);
-    if (redirected !== null) return redirected;
-    if (source === PACKAGE || source.startsWith(`${PACKAGE}/`)) {
-      const entry = exports[source === PACKAGE ? '.' : `.${source.slice(PACKAGE.length)}`];
-      if (typeof entry !== 'object' || entry.bun === undefined) return null;
-      return join(root, entry.bun);
-    }
-    if (insideDurian(importer, root) && SHARED.some(name => source === name || source.startsWith(`${name}/`)))
-      return this.resolve(source, OWNER, { skipSelf: true });
-    return null;
+    return durianModule(source, importer);
   },
   load(id: string): string | null {
-    return id === STYLES_ID ? buildStyles(installedPackage().root) : null;
-  },
-  // The real scene compiler tells the parser's door it has arrived (`scene-late.ts`): appended to the compiler's own module,
-  // so it runs exactly when the animation's chunk evaluates it, wherever the bundler puts it.
-  transform(code: string, id: string): string | null {
-    if (id !== sceneCompilerId(installedPackage().root)) return null;
-    return `${code}\nimport { bindScene as __fyBindScene } from ${JSON.stringify(SCENE_LATE)};\n__fyBindScene({ compileScene, sceneLlm, KINDS });\n`;
+    return id === STYLES_ID ? drawnStyles(buildStyles(installedPackage().root)) : partList(id);
   },
 };
 
@@ -238,3 +322,34 @@ const workerPlugin = {
 
 /** What the shell's `vite.config.ts` registers (`plugins`, and `workerPlugin` for the Durian worker's own build), and the pin record the build test reads. */
 export const durianBuild = { plugin, workerPlugin, devWorkerUrlPlugin, pin: DURIAN_PIN } as const;
+
+/** What a file of the package's lists holds, for a Bun build ({@link partList}). A release that moves one fails the build. */
+const GENERATED_LISTS = /durian-markdown[\\/]src[\\/]parts[\\/]generated[\\/](?:registry\.ts|inline\.tsx|react\.tsx)$/u;
+const bunPartLists: BunPlugin = {
+  name: 'fy-durian-parts',
+  setup(build) {
+    build.onLoad({ filter: GENERATED_LISTS }, ({ path }) => ({
+      contents: partList(path) ?? '',
+      loader: path.endsWith('x') ? 'tsx' : 'ts',
+    }));
+  },
+};
+
+/**
+ * THE SAME PACKAGE FOR BUN'S BUNDLER. `partLists` is for the `fy` program: `fy render check` imports the parser, and Durian's whole list of
+ * parts would bring each one's own libraries (a maths engine among them) into it; the drawing engines stay, because the check reads an
+ * animation. `source` is for a browser scene of a test: every seam the Vite plugin has, so a scene draws with what the app ships.
+ */
+export const durianBun = {
+  partLists: bunPartLists,
+  source: {
+    name: 'fy-durian-source',
+    setup(build) {
+      build.onResolve({ filter: /^(?:\.\.?\/|durian-markdown(?:\/|$))/u }, ({ path, importer }) => {
+        const file = path === STYLES ? null : durianModule(path, importer);
+        return file === null ? undefined : { path: file };
+      });
+      bunPartLists.setup(build);
+    },
+  } satisfies BunPlugin,
+} as const;
