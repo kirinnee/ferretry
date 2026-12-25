@@ -38,7 +38,7 @@ describe('the Board instruction', () => {
     // A ferret called a new entry code small and low risk, and changed the files before any plan or yes.
     expect(BOARD_RULE).toContain('Sign-in is all that decides who gets in: a code, a pass, a key.');
     expect(BOARD_RULE).toContain(
-      'In these four change no file before the yes: triage as its own command and read its whole answer.',
+      'In these four change no file before the yes, unless the owner says to just do it: triage as its own command and read its whole answer.',
     );
   });
 
