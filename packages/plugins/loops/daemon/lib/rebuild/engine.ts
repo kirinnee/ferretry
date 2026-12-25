@@ -545,7 +545,11 @@ export class RebuildEngine {
       if (words === undefined || !(await this.holds(step))) return { kind: 'moved' } as const;
       const woken = await this.deps.ferrets.wake(before, words);
       if (woken.ok) {
-        await this.deps.seats.woken(row, before, this.deps.nowMs());
+        // The run ended while it was woken: the builder runs on in a folder nobody looks after, so it is stopped here.
+        if (!(await this.deps.seats.woken(row, before, this.deps.nowMs()))) {
+          await this.deps.ferrets.stopAll(before, 'the loop ended while it was woken');
+          return { kind: 'moved' } as const;
+        }
         return { kind: 'runs', ferret: before } as const;
       }
       this.deps.warn('a builder could not be woken, a fresh one goes on', { task: run.task, why: woken.error });
