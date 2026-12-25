@@ -50,7 +50,7 @@ import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
-import { instantMs, resetInstantMs } from './time.ts';
+import { instantMs, latestInstantMs, resetInstantMs } from './time.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 import type { FleetCredentialView } from './foreign-pack.ts';
 
@@ -80,6 +80,11 @@ export interface AutoMoveSubject {
   /** `login_ended` only: the login that ended, and the sign-in counter it ended at (the key of every effect). */
   readonly loginId?: string;
   readonly signIn?: number;
+  /**
+   * A turn runs, or began at or after the reset: Claude went on by itself, so a ferret the owner drives is never typed to
+   * (`go-on-at-reset`). Read from the same session record as the limit; absent when none of it is true.
+   */
+  readonly turnRunning?: true;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
@@ -105,6 +110,9 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
   const { agent, harness } = view.config;
   if (agent === undefined || harness === undefined) return undefined;
   const resetAt = resetInstantMs(view.state.quota?.resetAt);
+  const turnAt = latestInstantMs(view.state.turnStateAt);
+  const turnRunning =
+    view.state.turnState === 'working' || (turnAt !== undefined && resetAt !== undefined && turnAt >= resetAt);
   return {
     id: view.config.id,
     agent,
@@ -113,6 +121,7 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
     mode: view.config.mode,
     trigger,
     ...(resetAt === undefined ? {} : { resetAt }),
+    ...(turnRunning ? { turnRunning: true as const } : {}),
   };
 }
 

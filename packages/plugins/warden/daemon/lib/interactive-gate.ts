@@ -92,7 +92,7 @@ export const CHECKS: readonly Check[] = [
   },
   {
     id: 'go-on-at-reset',
-    driven: 'later',
+    driven: 'runs',
     said: `Goes on at the limit's reset, once, only if the turn was cut by the limit and Claude does not go on by itself (${OWNER_WORDS})`,
     date: SAID,
     reader: { kind: 'auto-move' },

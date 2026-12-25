@@ -14,12 +14,13 @@ decision of 16 Dec ("only a fixed list of screens").
 date. Every place that used to read `mode === 'interactive'` asks `drivenMayRun(id, mode)`. A `later` row is a yes that is not
 built yet, so it runs for nobody driven: the table never says yes where the code says no.
 
-| Check                                                                                                                                                                        | A driven ferret  |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                                          | runs             |
-| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                                                | runs (this page) |
-| Going on at a limit's reset or after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet | later            |
-| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                                              | never            |
+| Check                                                                                                                                                  | A driven ferret  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                    | runs             |
+| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                          | runs (this page) |
+| Going on at a limit's reset (below)                                                                                                                    | runs             |
+| Going on after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet | later            |
+| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                        | never            |
 
 ## What every key in a driven ferret must pass
 
@@ -36,6 +37,18 @@ built yet, so it runs for nobody driven: the table never says yes where the code
 4. **One Activity line per key, with the reason** (`fleet.warden_driven_key` and a Warden action).
 
 A stuck queue of a driven ferret is re-checked the same way and is never handed to an investigation.
+
+## Going on at a limit's reset
+
+A driven ferret whose login hit its limit and that has nowhere to move is told to go on, **once per limit**, only when all of this holds:
+
+- the limit has reset **and a minute has passed**: Claude may go on by itself, and a turn that runs or began since the reset means it did (nothing is typed);
+- the transcript still **ends where the limit cut it** (the newest event is the agent's or the harness's), so nobody wrote since; an unreadable transcript types nothing;
+- the owner lets the Warden resume alone (`mayActAlone.resume`), and nothing of the owner's is open on it;
+- the screen proof reads `idle` (above), and the send path refuses to type into a box that holds other text;
+- the marker for that limit is written **before** the message, so a daemon that dies in between never types it twice.
+
+Its Activity line is the resume action, with the reason.
 
 ## Declared gaps
 
