@@ -129,16 +129,20 @@ daemon's unit until the next tick.
 `tmux-spawn-*.scope` of its own, and our wrapper (`systemd-run --scope --slice=<the ferret's slice>`) puts the same pane in the
 ferret's scope: the later of the two wins. About 1 pane in 100 on a busy computer ended in tmux's scope, outside the ferret's
 memory cap, CPU share and own kill, and nothing said so. The wrapper cannot know whether the tmux in use does this, so the START
-looks: right after the pane starts and again 1.5 s later, in the pane's own cgroup file. A pane not in its scope is moved with the
-user manager's own call (`StartTransientUnit` with `PIDs=`, into a NEW scope of the same slice, so the same limits hold), together
+looks, in the pane's own cgroup file: first it waits while the pane still runs the launch wrapper (`env`, then `systemd-run`, the
+same process number) and looks every 250 ms, 60 s at most, because a slow wrapper is not a stray (after 60 s the pane is "not
+known" and one line goes to the daemon log); then it looks, and again 1.5 s later. Only a pane that stands in a `tmux-spawn-*.scope`
+is ever moved; any other foreign group is left where it is. A pane in tmux's scope is moved with the user manager's own call (`StartTransientUnit` with `PIDs=`, into a NEW scope of the same slice, so the same limits hold), together
 with the processes under it that are still in the old group, each with its start time read before the call so a reused number is
 never moved. A child that started in between is looked for once more and attached (`AttachProcessesToUnit`): one more move at
-most. The pane is looked at again after the call: an accepted call proves nothing, only the cgroup file does. A stop then reads the
+most. The pane is looked at again after the call, for up to 10 s because the manager does the move as a job: an accepted call proves
+nothing, only the cgroup file does. A stop then reads the
 NEW scope. A pane that is still not in its scope is said in the daemon log and as a warning on the `tmux-scope` doctor row, naming
 the ferret; a pane that ended meanwhile is not said; a place that cannot be read is "not known", never "ok". Nothing is killed
 or restarted. Where limits are off, or the system is not Linux with cgroup v2, no pane is wrapped and nothing is looked at.
 Declared gaps: only a ferret's own pane is looked at (an agent's terminal and a job are not yet), and the look takes place after
-the start returns, so for about a second and a half a stray pane is outside its group.
+the start returns, so for about a second and a half a stray pane is outside its group, and a ferret that strayed before an update is
+seen only at its next start.
 
 ### macOS (no cgroups)
 

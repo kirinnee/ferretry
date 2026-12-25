@@ -13,6 +13,10 @@ import { adoptIntoScopeCommand, attachToScopeCommand } from './tmux-server.ts';
  * that is not in its scope is moved back with the user manager's own call, then looked at again. An accepted call proves
  * nothing: only the pane's cgroup file does.
  *
+ * - A slow wrapper is not a stray: the pane's program is first `env`, then `systemd-run`, and only then the harness (each by exec,
+ *   the same number), and under load `systemd-run` can still be asking after a second. The look therefore waits (every 250 ms, 60 s
+ *   at most, then "not known") until the harness runs, and ONLY a pane that stands in a `tmux-spawn-*.scope` is ever moved: any other
+ *   foreign group is left where it is.
  * - The move names the pane AND the processes under it that stand in the old group (a tmux scope holds one pane's tree), each
  *   with its start time read before the call, so a number that was reused is never moved. A child that started between the
  *   list and the move is looked for once more in the old group and attached to the new scope: one more move at most.
@@ -23,8 +27,15 @@ import { adoptIntoScopeCommand, attachToScopeCommand } from './tmux-server.ts';
 
 /** The wait between the two looks: tmux's own scope came 1.1 ms later in the one stray measured; a busy computer is slower. */
 export const SECOND_LOOK_MS = 1_500;
-const SETTLE_LOOKS = 20;
+/** Nobody waits for this look, so a move the manager answers late (a busy computer) is still waited for: 10 s. */
+const SETTLE_LOOKS = 200;
 const SETTLE_MS = 50;
+/** While the pane still runs the launch wrapper (`env`, then `systemd-run`) its own placement is not done: look again every 250 ms, 60 s at most. */
+const WRAPPER_LOOK_MS = 250;
+const WRAPPER_WAIT_MS = 60_000;
+const WRAPPER_PROGRAMS: ReadonlySet<string> = new Set(['env', 'systemd-run']);
+/** The one foreign group a pane is ever moved out of: tmux's own, `tmux-spawn-<id>.scope`. */
+const TMUX_SCOPE = /^tmux-spawn-[^/]+\.scope$/u;
 /** How far up the parents a process is followed to prove it is the pane's. */
 const MAX_DEPTH = 64;
 
@@ -33,6 +44,8 @@ export interface PaneProcess {
   readonly ppid: number;
   /** The start time in clock ticks, as a decimal string: with the number it names ONE process. */
   readonly start: string;
+  /** The program name the kernel shows (`/proc/<pid>/comm`): `env` and `systemd-run` while the launch wrapper is still asking. */
+  readonly comm: string;
 }
 
 export interface PaneProcessPort {
@@ -90,6 +103,13 @@ export class PanePlacementGuard {
   }
 
   async #check(look: PaneStart): Promise<PaneOutcome> {
+    const reached = await this.#harnessRuns(look.pid);
+    if (reached === 'ended') return { kind: 'ended' };
+    if (reached === 'still')
+      return {
+        kind: 'not-known',
+        reason: 'the launch wrapper was still starting after 60 s, so the pane was not looked at',
+      };
     const first = await this.#where(look);
     if (first === 'gone') return { kind: 'ended' };
     await this.ports.pause(SECOND_LOOK_MS);
@@ -97,7 +117,21 @@ export class PanePlacementGuard {
     if (second === 'gone') return { kind: 'ended' };
     if (second === 'ours') return { kind: 'ours' };
     if ('unreadable' in second) return { kind: 'not-known', reason: second.unreadable };
+    const group = second.other.split('/').pop() ?? '';
+    if (!TMUX_SCOPE.test(group))
+      return { kind: 'not-known', reason: `the pane stands in ${group}, which is not tmux's; it was left there` };
     return await this.#putBack(look, second.other);
+  }
+
+  /** Waits while the pane still runs the launch wrapper. */
+  async #harnessRuns(pid: number): Promise<'ready' | 'still' | 'ended'> {
+    for (let waited = 0; ; waited += WRAPPER_LOOK_MS) {
+      const now = await this.ports.processes.identity(pid);
+      if (now === undefined) return 'ended';
+      if (!WRAPPER_PROGRAMS.has(now.comm)) return 'ready';
+      if (waited >= WRAPPER_WAIT_MS) return 'still';
+      await this.ports.pause(WRAPPER_LOOK_MS);
+    }
   }
 
   async #where(look: PaneStart): Promise<Where> {

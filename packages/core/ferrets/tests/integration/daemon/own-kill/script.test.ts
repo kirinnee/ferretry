@@ -310,10 +310,15 @@ test('no slice of its own (limits off, the browser slice): nothing is sent, and 
   harness();
   const mine = sleeper();
   place(mine.pid, ownPath());
-  for (const self of ['/user.slice/session-3.scope', `${SLICE_PARENT}/${STEM}-browser.slice/chrome.scope`]) {
+  for (const self of [
+    '/user.slice/session-3.scope',
+    '/user.slice/user-1000.slice/user@1000.service/tmux-spawn-6f1c2d.scope',
+    `${SLICE_PARENT}/${STEM}-browser.slice/chrome.scope`,
+  ]) {
     const result = run(PKILL, ['x'], [mine.pid], self);
     expect(result.code).toBe(1);
     expect(result.err).toContain('has no group of its own');
+    expect(result.err).toContain('tmux moved it out; fy doctor says which');
   }
   expect(mine.alive()).toBe(true);
 });

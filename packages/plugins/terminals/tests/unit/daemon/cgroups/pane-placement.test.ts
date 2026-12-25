@@ -29,6 +29,8 @@ const PANE = 5000;
 interface Proc {
   ppid: number;
   start: string;
+  /** The program name; the harness unless a test says the launch wrapper is still asking. */
+  comm?: string;
 }
 
 interface Mode {
@@ -42,6 +44,10 @@ interface Mode {
   onCall?: (argv: readonly string[]) => void;
   /** Runs at the second look's wait: what tmux did meanwhile. */
   atSecondLook?: () => void;
+  /** Runs at every wait of the wrapper's 250 ms, with how many there were. */
+  atWrapperWait?: (count: number) => void;
+  /** The manager answers, and does the move only at its n-th 50 ms wait. */
+  lateManager?: number;
 }
 
 function world(mode: Mode = {}) {
@@ -49,6 +55,9 @@ function world(mode: Mode = {}) {
   const procs = new Map<number, Proc>([[PANE, { ppid: 4000, start: '900' }]]);
   const ran: (readonly string[])[] = [];
   const waited: number[] = [];
+  let wrapperWaits = 0;
+  let settleWaits = 0;
+  let pending: (() => void) | undefined;
   const settle = (argv: readonly string[]): void => {
     const move = argv[6] === 'StartTransientUnit';
     const scope = argv[8] ?? '';
@@ -66,14 +75,20 @@ function world(mode: Mode = {}) {
     },
     processes: {
       members: async cgroup => [...cgroupOf.entries()].filter(([, path]) => path === cgroup).map(([pid]) => pid),
-      identity: async pid => (cgroupOf.has(pid) ? procs.get(pid) : undefined),
+      identity: async pid => {
+        const proc = procs.get(pid);
+        return cgroupOf.has(pid) && proc !== undefined
+          ? { ppid: proc.ppid, start: proc.start, comm: proc.comm ?? 'claude' }
+          : undefined;
+      },
     },
     commands: {
       execute: async argv => {
         ran.push(argv);
         mode.onCall?.(argv);
         if (mode.refuse !== undefined) return { code: 1, stdout: '', stderr: mode.refuse };
-        if (mode.ignore !== true) settle(argv);
+        if (mode.lateManager !== undefined) pending = () => settle(argv);
+        else if (mode.ignore !== true) settle(argv);
         return { code: 0, stdout: '', stderr: '' };
       },
     },
@@ -82,6 +97,14 @@ function world(mode: Mode = {}) {
     pause: async ms => {
       waited.push(ms);
       if (ms === SECOND_LOOK_MS) mode.atSecondLook?.();
+      if (ms === 250) {
+        wrapperWaits += 1;
+        mode.atWrapperWait?.(wrapperWaits);
+      }
+      if (ms === 50) {
+        settleWaits += 1;
+        if (settleWaits === mode.lateManager) pending?.();
+      }
     },
   });
   const start: PaneStart = {
@@ -268,7 +291,7 @@ describe('a pane tmux moved out of its scope', () => {
     const w = world();
     const broken = new PanePlacementGuard({
       placement: { placement: async () => Promise.reject(new Error('permission denied')) },
-      processes: { members: async () => [], identity: async () => ({ ppid: 1, start: '1' }) },
+      processes: { members: async () => [], identity: async () => ({ ppid: 1, start: '1', comm: 'claude' }) },
       commands: { execute: async () => ({ code: 0, stdout: '', stderr: '' }) },
       busAddress: () => BUS,
       nonce: () => 'fresh1',
@@ -320,5 +343,110 @@ describe('the stray panes', () => {
     should(strayPaneSentence('maleigha', 'Access denied')).containEql('maleigha');
     strays.clear('abc');
     should(strayPaneFinding(strays.list(), () => 'maleigha')).equal(undefined);
+  });
+});
+
+describe('a slow launch wrapper is not a stray', () => {
+  it('waits while the pane still runs systemd-run, then finds it in its own scope: no move, no word', async () => {
+    // Arrange: the pane stands in tmux's scope for three looks, still the wrapper; then the wrapper's own call lands
+    const w = world({
+      atWrapperWait: count => {
+        if (count === 3) {
+          w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'claude' });
+          w.cgroupOf.set(PANE, OURS);
+        }
+      },
+    });
+    w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'systemd-run' });
+    w.cgroupOf.set(PANE, TMUX);
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ours' });
+    should(w.ran).deepEqual([]);
+    should(w.waited.slice(0, 4)).deepEqual([250, 250, 250, SECOND_LOOK_MS]);
+  });
+
+  it('waits for env as well, and a pane that ends while the wrapper asks says nothing', async () => {
+    // Arrange
+    const w = world({
+      atWrapperWait: count => {
+        if (count === 2) w.cgroupOf.delete(PANE);
+      },
+    });
+    w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'env' });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ended' });
+    should(w.ran).deepEqual([]);
+  });
+
+  it('is "not known" after 60 s of the wrapper, with no move', async () => {
+    // Arrange
+    const w = world();
+    w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'systemd-run' });
+    w.cgroupOf.set(PANE, TMUX);
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome.kind).equal('not-known');
+    should(w.ran).deepEqual([]);
+    should(w.waited.filter(ms => ms === 250).length).equal(240);
+  });
+
+  it("never moves a pane out of a group that is not tmux's", async () => {
+    // Arrange: the wrapper is slow, then the harness runs in some other foreign group
+    const other = `${APP}/app-gnome-terminal-1234.scope`;
+    const w = world({
+      atWrapperWait: count => {
+        if (count === 2) w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'claude' });
+      },
+    });
+    w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'env' });
+    w.cgroupOf.set(PANE, other);
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome.kind).equal('not-known');
+    should(w.ran).deepEqual([]);
+  });
+
+  it('still moves the ordinary stray after the wrapper became the harness', async () => {
+    // Arrange
+    const w = world({
+      atWrapperWait: count => {
+        if (count === 2) w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'claude' });
+      },
+      atSecondLook: () => w.cgroupOf.set(PANE, TMUX),
+    });
+    w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'systemd-run' });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'moved', scope: agentScopeName('abc', 'fresh1') });
+  });
+});
+
+describe('a manager that answers late', () => {
+  it('is waited for up to ten seconds, and the new scope is still recorded', async () => {
+    // Arrange: the move shows in the cgroup file only at the 100th wait of 50 ms (five seconds)
+    const w = world({ atSecondLook: () => w.cgroupOf.set(PANE, TMUX), lateManager: 100 });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'moved', scope: agentScopeName('abc', 'fresh1') });
   });
 });

@@ -31,6 +31,9 @@ export class ProcPaneProcesses implements PaneProcessPort {
     const parsed = parseProcStat(stat);
     const start = procStatStartTicks(stat);
     if (parsed === undefined || start === undefined || ['Z', 'X'].includes(parsed.state)) return undefined;
-    return { ppid: parsed.ppid, start: String(start) };
+    // The program name is read apart: a process that ended between the two reads is gone, never "a wrapper".
+    const comm = await readFile(join(this.procRoot, String(pid), 'comm'), 'utf8').catch(() => undefined);
+    if (comm === undefined) return undefined;
+    return { ppid: parsed.ppid, start: String(start), comm: comm.trim() };
   }
 }
