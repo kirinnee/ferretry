@@ -26,7 +26,7 @@ import type { WardenAutoMoveLogins } from '../../../contract/one-press.ts';
 import { useDaemonReach, useWardenClientFactory, type WardenClientFactory } from '../../lib/warden-client-context.tsx';
 import type { WardenClient } from '../../lib/warden-client.ts';
 import { WardenSettingsForm } from './warden-settings-form.tsx';
-import { marksChange, savePlan, unfinishedLine } from './warden-marks-model.ts';
+import { marksChange, saveLoosens, savePlan, unfinishedLine } from './warden-marks-model.ts';
 import {
   hasWardenFormErrors,
   type JevKeyStatus,
@@ -133,8 +133,8 @@ export function WardenConfigCard({
   const change = marks === undefined || markOn === undefined ? undefined : marksChange(marks, markOn);
   const dirty = Object.keys(patch).length > 0 || change !== undefined;
   const unfinished = unfinishedLine(view.onePress, marks);
-  const plan = dirty ? savePlan(view.config, draft, patch, marks ?? [], change) : [];
-  const confirms = change !== undefined && change.allow.length > 0;
+  const plan = dirty ? savePlan(view.config, draft, marks ?? [], change) : [];
+  const confirms = dirty && saveLoosens(view.config, draft, change);
   return (
     <section
       aria-label="Warden settings"
@@ -192,7 +192,10 @@ export function WardenConfigCard({
           <div className="border-t border-border px-panel pt-2 text-meta text-fg" data-warden-save-plan="">
             <p className="m-0 font-semibold">{`Save changes ${plan.length === 1 ? '1 thing' : `${plan.length} things`}:`}</p>
             {/* At most about a third of the window with the bar: a longer list scrolls inside, the count above stays in view. */}
-            <ul className="m-0 max-h-[22vh] list-disc overflow-y-auto pl-5" data-warden-save-plan-list="">
+            <ul
+              className="m-0 max-h-[22vh] list-disc overflow-y-auto pl-5 shadow-[inset_0_-10px_8px_-8px_rgba(0,0,0,0.3)]"
+              data-warden-save-plan-list=""
+            >
               {plan.map(line => (
                 <li key={line}>{line}</li>
               ))}
