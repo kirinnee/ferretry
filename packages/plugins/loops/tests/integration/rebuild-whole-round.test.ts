@@ -147,7 +147,11 @@ async function whole(isTold = false) {
     get: async (id: string) => {
       if (id === 'fy-lead') return { id, state: 'running' };
       const player = players.find(each => each.id === id);
-      return player === undefined ? undefined : { id, state: player.state, parent: 'fy-lead' };
+      if (player === undefined) return undefined;
+      // A builder or reviewer ends with its own done: that is the one cause that counts as finished.
+      const ended =
+        player.state === 'stopped' ? { cause: { kind: 'completed' }, stateAt: '2020-01-01T00:00:00.000Z' } : {};
+      return { id, state: player.state, parent: 'fy-lead', ...ended };
     },
     children: () => [],
     // What the look at the ferrets of ended runs reads: everybody was started by the lead, long before any end.
@@ -161,6 +165,11 @@ async function whole(isTold = false) {
       causes: [{ act: 'start', at: '2020-01-01T00:00:00Z', actor: { kind: 'ferret', id: 'fy-lead' } }],
     }),
     handle: async () => undefined,
+    // What Ferrets holds for a request id: a ferret that was started for it, or nothing.
+    reservationOf: async (requestId: string) =>
+      players.some(each => each.id === `fy-${requestId.replaceAll(':', '-')}`)
+        ? { requestId, state: 'launched' }
+        : undefined,
     start: async (
       request: { folder: string; prompt: string },
       _origin: unknown,
