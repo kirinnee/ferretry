@@ -84,6 +84,7 @@ import {
   moveNote,
 } from './auto-move-words.ts';
 import { moveCandidates } from './auto-move-candidates.ts';
+import { MoveLimiter } from './move-limiter.ts';
 
 export type {
   StoppedAgentJobs,
@@ -98,6 +99,14 @@ export { moveNote } from './auto-move-words.ts';
 /** No login could take the ferret: a DEFINITE answer, reached only after every guard of `failover` (identity, hold, open approval). */
 export class NoMoveTargetError extends Error {}
 
+/** Whether the owner already holds a question (open, or answered No) about ANOTHER ferret that stands on the login this one stands on. */
+const askedAboutLogin = (memory: AutoMoveMemory, subject: Pick<AutoMoveSubject, 'id' | 'agent'>): boolean =>
+  Object.entries(memory.sessions).some(([id, entry]) => id !== subject.id && entry.proposed?.from === subject.agent);
+
+/** A usage limit whose reset has already passed: the ferret is resumed, never moved. */
+const limitPassed = (subject: Pick<AutoMoveSubject, 'trigger' | 'resetAt'>, nowMs: number): boolean =>
+  subject.trigger === 'rate_limited' && subject.resetAt !== undefined && subject.resetAt <= nowMs;
+
 export class WardenAutoMoveService {
   /**
    * The one lock every move runs under — a sweep's and a budget stop's alike. The ledger is read and written only
@@ -109,6 +118,16 @@ export class WardenAutoMoveService {
   /** Whether this outage of the facts is already journalled: one line per outage, cleared by the first good read. */
   private unavailableJournalled = false;
 
+  /**
+   * What ONE look may move and ask: at most three ferrets moved for a usage limit, one question per source login (not for an ended login), the same
+   * trigger and for the first look after a start. Only ever touched under {@link lock}.
+   */
+  private readonly limiter = new MoveLimiter();
+
+  /** The facts one look reads ONCE for every ferret at a usage limit, and how many of them each login was given so far. */
+  private lookFacts: PackFleetFacts | undefined;
+  private readonly lookPlaced = new Map<string, number>();
+
   constructor(private readonly ports: WardenAutoMovePorts) {}
 
   /** One sweep's moves: every ferret sitting on a usage limit, when that is a trigger. */
@@ -117,6 +136,9 @@ export class WardenAutoMoveService {
     const limited = rateLimitedSubjects(fleet, config);
     const live = new Set(fleet.map(view => view.config.id));
     const result = await this.exclusive(async () => {
+      this.limiter.begin();
+      this.lookFacts = undefined;
+      this.lookPlaced.clear();
       const stored = await this.load();
       // A sweep snapshot never establishes a departure or discards an owner veto.
       const loginOf = new Map<string, string | undefined>();
@@ -140,6 +162,8 @@ export class WardenAutoMoveService {
       const moved = new Set<string>();
       const resumed = new Set<string>();
       for (const subject of subjects) {
+        // A look that already moved its three leaves the rest for the next look, unmarked (a limit whose reset has passed is no move at all).
+        if (subject.trigger === 'rate_limited' && !limitPassed(subject, nowMs) && !this.limiter.room()) continue;
         const result = await this.guarded(subject, config, memory, nowMs, opened.wave);
         // Written after each ferret, not at the end: a daemon that dies mid-run has already counted the moves made.
         if (!sameMemory(result.memory, memory))
@@ -684,6 +708,12 @@ export class WardenAutoMoveService {
     }
   }
 
+  /** The facts every ferret at a usage limit of ONE look is judged from: read once, by the first of them. */
+  private async factsOfThisLook(): Promise<PackFleetFacts> {
+    this.lookFacts ??= await this.ports.facts();
+    return this.lookFacts;
+  }
+
   private async consider(
     subject: AutoMoveSubject,
     config: WardenConfig,
@@ -737,14 +767,19 @@ export class WardenAutoMoveService {
         reading = noFreshReading(target, wave.facts);
       } else return picked;
     } else {
-      facts = await this.ports.facts();
+      facts = wave?.facts ?? (await this.factsOfThisLook());
       const ranked = rankMoveTargets({
         source: subject,
         facts,
         targets: settings.targets,
         minHeadroomPercent: settings.minHeadroomPercent,
       });
-      const [first] = untriedFirst(ranked.ready, failedTargets(memory, subject));
+      const failed = failedTargets(memory, subject);
+      const untried = ranked.ready.filter(runtime => !hasFailed(failed, runtime));
+      const first =
+        untried.length > 0
+          ? pickSpread(untried, facts, wave?.placed ?? this.lookPlaced)
+          : untriedFirst(ranked.ready, failed)[0];
       if (first === undefined) {
         const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
         const cause: LeadCause = {
@@ -760,6 +795,9 @@ export class WardenAutoMoveService {
       reading = noFreshReading(first, facts);
     }
 
+    // A limit whose reset has already passed is RESUMED (the ferrets that sat at a limit for hours are all found in the first look after
+    // an update), never moved and never asked about.
+    if (limitPassed(subject, nowMs)) return { memory, moved: false };
     // Every target is another login (never the one that ran out). Between two logins the owner marked allowed the Warden
     // moves it by itself, under the same checks an approved move makes; any other pair is the owner's to approve, so nothing
     // is stopped or moved now (its jobs are dealt with when they approve).
@@ -773,6 +811,8 @@ export class WardenAutoMoveService {
     const result = await this.carryOut(subject, config, memory, nowMs, target, because);
     if (!result.moved) return result;
     wave?.placed.set(target.wrapper, (wave.placed.get(target.wrapper) ?? 0) + 1);
+    this.lookPlaced.set(target.wrapper, (this.lookPlaced.get(target.wrapper) ?? 0) + 1);
+    this.limiter.take(target.wrapper);
     // A moved ferret's end is dealt with: it is not parked (and so not resumed) as a ferret left on its dead login.
     return endedKey === undefined
       ? result
@@ -796,6 +836,10 @@ export class WardenAutoMoveService {
   ): Promise<Considered> {
     // Asked already for this ferret on this login, by whichever trigger saw it first: one approval, not two.
     if (proposedFrom(memory, subject)) return { memory, moved: false };
+    // ONE question per source login, not one per ferret: the owner already holds one (open, or answered No) about a ferret of this
+    // login, or this very look asked one. The others stay quiet where they are and are found again at the next look.
+    if (subject.trigger !== 'login_ended' && (!this.limiter.mayAsk(subject.agent) || askedAboutLogin(memory, subject)))
+      return { memory, moved: false };
     const proposal: MoveProposal = {
       sessionId: subject.id,
       from: subject.agent,
@@ -831,6 +875,8 @@ export class WardenAutoMoveService {
         'failed',
       );
     }
+    if (subject.trigger !== 'login_ended') this.limiter.asking(subject.agent);
+    this.lookPlaced.set(target.wrapper, (this.lookPlaced.get(target.wrapper) ?? 0) + 1);
     await this.ports.proposed?.(subject.id).catch(() => undefined);
     // The next ferret of the wave is spread as if this one had gone: proposals do not all pile onto the same login.
     wave?.placed.set(target.wrapper, (wave.placed.get(target.wrapper) ?? 0) + 1);
