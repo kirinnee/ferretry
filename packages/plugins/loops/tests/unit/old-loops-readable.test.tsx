@@ -34,7 +34,9 @@ const rowsOf = (r: Pick<RebuildRig, 'w'>): Tables => {
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
   );
   return Object.fromEntries(
-    names.map(({ name }) => [name, r.w.db.rows<Row>(`SELECT * FROM "${name}"`)] as const).filter(each => each[1].length > 0),
+    names
+      .map(({ name }) => [name, r.w.db.rows<Row>(`SELECT * FROM "${name}"`)] as const)
+      .filter(each => each[1].length > 0),
   );
 };
 
