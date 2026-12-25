@@ -9,7 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
 import { strictFindings } from '../../ci/strict-guarantees.ts';
-import { type Finding, buildGraph, chatSetClosedFindings, chatSetServesFindings } from '../lib/graph.ts';
+import {
+  type Finding,
+  buildGraph,
+  chatSetClosedFindings,
+  chatSetServesFindings,
+  startsOffClosedFindings,
+} from '../lib/graph.ts';
 import { loadManifests, loadWorkspace } from '../lib/workspace.ts';
 import { check as actRunner } from '../../validate/act-runner.ts';
 import { appHookFindings } from '../../validate/app-hooks.ts';
@@ -399,6 +405,44 @@ describe('chat-set-closed', () => {
     expect(messages([...chatSetClosedFindings(graph), ...chatSetServesFindings(graph)])).toBe('');
     // It loads every manifest of the real workspace: well past the 5 s default on a loaded CI runner.
   }, 60_000);
+});
+
+describe('starts-off-closed', () => {
+  const found = async (f: Fixture) =>
+    messages(startsOffClosedFindings((await contextFor(f.root, NO_BASE).model()).graph));
+  const alpha = (extra: string) => ({
+    id: 'alpha',
+    contract: portContract('alpha'),
+    manifestImports: `import { alphaPort } from './contract/index.ts';`,
+    manifest: `${extra}  provides: { alpha: alphaPort },`,
+  });
+  const beta = (extra: string, section = 'needs') => ({
+    id: 'beta',
+    manifestImports: `import { alphaPort } from '../alpha/contract/index.ts';`,
+    manifest: `${extra}  ${section}: { alpha: alphaPort },`,
+  });
+  const pending = { pending: ['alpha', 'beta'] };
+  test('planted: a plugin that starts on needs one that starts off', async () => {
+    expect(await found(ws([alpha('  startsOff: true,\n'), beta('')], pending))).toBe(
+      'beta: needs "alpha", provided by alpha, which starts off',
+    );
+  });
+  test('using it, or needing it while starting off too, passes; so does a plugin that starts off and needs one that starts on', async () => {
+    expect(await found(ws([alpha('  startsOff: true,\n'), beta('', 'uses')], pending))).toBe('');
+    expect(await found(ws([alpha('  startsOff: true,\n'), beta('  startsOff: true,\n')], pending))).toBe('');
+    expect(await found(ws([alpha(''), beta('  startsOff: true,\n')], pending))).toBe('');
+  });
+  test('planted: a core piece and a chat-set plugin cannot start off', async () => {
+    const f = ws(
+      [{ id: 'gate', core: true, manifest: '  startsOff: true,' }, alpha('  startsOff: true,\n  chatSet: true,\n')],
+      {
+        pending: ['gate', 'alpha'],
+      },
+    );
+    const text = await found(f);
+    expect(text).toContain('gate: is core, which is always on: it cannot start off');
+    expect(text).toContain('alpha: is in the chat set, which simple mode keeps on: it cannot start off');
+  });
 });
 
 // ─── import checks ────────────────────────────────────────────────────────────────────────────────────────────────

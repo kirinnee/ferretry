@@ -5,6 +5,7 @@ export {
   changeReads,
   daemonHomeHref,
   PanelSlot,
+  usePluginOff,
   useRouter,
   useScreenHref,
   useSlotHasUsablePanels,

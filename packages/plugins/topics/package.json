@@ -19,6 +19,7 @@
   "dependencies": {
     "@ferretry/app": "workspace:*",
     "@ferretry/core-asks": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "react": "^19.0.0",
     "zod": "4.4.3"

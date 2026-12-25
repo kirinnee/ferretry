@@ -48,6 +48,7 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
+  Course,
   RoundRoles,
   LoopNowSources,
   WorkDispatch,
@@ -491,16 +492,18 @@ export default definePlugin({
         summary: 'the owner’s open decisions, ranked by how much work each frees',
         args: [],
         options: [
-          { flag: '--topic <ask>', help: 'only decisions on this topic (A12)' },
+          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only decisions on this topic (A12)' },
           { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
       verb('topic tasks', {
+        withPlugin: 'topics',
         summary: 'a topic’s tasks: lanes, counts and the live to-do list',
         args: [{ name: 'topic', help: 'the topic’s ask id: A12' }],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
       }),
       verb('topic split', {
+        withPlugin: 'topics',
         summary: 'suggest splitting a topic: raises ONE agenda for the owner (Split / Not now)',
         args: [
           { name: 'topic', help: 'the topic’s ask id: A12' },
@@ -513,6 +516,7 @@ export default definePlugin({
         ],
       }),
       verb('topic move', {
+        withPlugin: 'topics',
         summary: 'move top tasks onto another topic: the owner, or the lead with the owner’s yes',
         args: [
           { name: 'topic', help: 'the topic they leave: A12' },
@@ -532,7 +536,7 @@ export default definePlugin({
         args: [],
         options: [
           { flag: '--project <id>', help: 'only this project (its id, or unfiled); default: every project' },
-          { flag: '--topic <ask>', help: 'only the tasks of this topic (an ask: A12 or ^A12)' },
+          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only the tasks of this topic (an ask: A12 or ^A12)' },
           { flag: '--before <cursor>', help: 'the page after the one that named this cursor' },
           { flag: '--limit <n>', help: 'entries a page holds, 1 to 50 (default 25)' },
           { flag: '--json', help: 'print the daemon response as JSON' },
@@ -629,10 +633,12 @@ export default definePlugin({
           {
             flag: '--approval <id>',
             help: `where the board is off: your answered "Track this on the board?" item (${askReference('A12')}) the owner said Yes to`,
+            withPlugin: 'agenda',
           },
           {
             flag: '--thread <id>',
             help: `the open thread on your agenda (${askReference('A12')}) this task carries out; the owner is already asked there, so the task is your own errand`,
+            withPlugin: 'agenda',
           },
           { flag: '--assignee <who>', help: 'the ferret doing it: a callsign or a session id' },
           { flag: '--project <name>', help: 'the board to create it on; default: the board of the calling session' },
@@ -678,7 +684,10 @@ export default definePlugin({
             flag: '-f, --file <path>',
             help: 'read the whole triage record from a YAML or JSON file (- reads standard input)',
           },
-          { flag: '--kind <kind>', help: 'one of find-out | make | act | watch' },
+          {
+            flag: '--kind <kind>',
+            help: 'one of find-out | make | act | watch (a change of files is always make; act is something outside the files: delete, send, go live)',
+          },
           { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
           {
             flag: '--risk <level>',
@@ -1143,6 +1152,7 @@ export default definePlugin({
     // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
     offers: [
       { hook: CardMoving, timeoutMs: 200 },
+      { hook: Course },
       { hook: RoundRoles },
       { hook: WorkDispatch },
       { hook: LoopNowSources },
@@ -1152,9 +1162,11 @@ export default definePlugin({
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
   // Board off (the `work` switch) a ferret is told nothing of tasks. The roles are exclusive, so one id serves both.
   instructions: [
-    // One text with Loops and one without (docs/board.md § Loops switched off); a test holds them equal but for the loop's own words.
-    { id: 'board', text: 'instructions/board.md', when: { role: 'lead', withPlugin: 'loops' } },
-    { id: 'board', text: 'instructions/board-no-loops.md', when: { role: 'lead', withoutPlugin: 'loops' } },
+    // Tasks only: no word of a loop, an item or a topic; a text about two is given only where both run.
+    { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
+    { id: 'tasks-agenda', text: 'instructions/tasks-agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'tasks-chat', text: 'instructions/tasks-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead', withPlugin: 'topics' } },
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],
   doctor: ['board-store'],

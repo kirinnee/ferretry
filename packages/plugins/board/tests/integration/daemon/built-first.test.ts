@@ -48,7 +48,6 @@ const world = async (
             {
               id: 'rounds',
               item: {
-                liveRoles: async () => [],
                 oneRuntime: async () => machine.oneRuntime,
                 runtimes: async () => ['haiku-one', 'sonnet-two'],
                 started: async () => machine.started,
@@ -200,6 +199,38 @@ describe('a lead that builds before its task is at work', () => {
     expect(await w.read()).toHaveLength(1);
     expect(w.items()).toHaveLength(0);
     await w.host.stop();
+  });
+
+  test('a lead that signalled done before the Board could send it back: one question at once, nothing typed into it, and none by the owner’s own stop', async () => {
+    const ended = {
+      ...{ id: LEAD, name: 'nova', folder: FOLDER, runtime: 'haiku-one' as never },
+      state: 'stopped' as const,
+      cause: { kind: 'completed' } as never,
+    };
+    const byItself = await world({ stage: 'triage', triage: triage() });
+    byItself.ferrets.add(ended);
+    byItself.ferrets.setCauses(LEAD, {
+      kind: 'read',
+      causes: [{ at: '2026-11-06T08:00:00.000Z', act: 'stop', actor: { kind: 'ferret', id: 'f1' }, bootId: 'b1' }],
+    } as never);
+    await byItself.turn(WISH, [edit(`${FOLDER}/src/card.ts`)]);
+    expect(await byItself.read()).toEqual([]);
+    expect(byItself.items()).toHaveLength(1);
+    expect(byItself.items()[0]?.state).toBe('open');
+    // A second look at the same end asks nothing more.
+    await byItself.again();
+    expect(byItself.items()).toHaveLength(1);
+    await byItself.host.stop();
+
+    const byOwner = await world({ stage: 'triage', triage: triage() });
+    byOwner.ferrets.add({ ...ended, cause: { kind: 'stopped' } as never });
+    byOwner.ferrets.setCauses(LEAD, {
+      kind: 'read',
+      causes: [{ at: '2026-11-06T08:00:00.000Z', act: 'stop', actor: { kind: 'owner' }, bootId: 'b1' }],
+    } as never);
+    await byOwner.turn(WISH, [edit(`${FOLDER}/src/card.ts`)]);
+    expect(byOwner.items()).toHaveLength(0);
+    await byOwner.host.stop();
   });
 
   test('the rehearsal’s own events: the Board’s line about the new task comes after the wish and opens the turn', async () => {

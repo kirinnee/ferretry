@@ -43,5 +43,5 @@ export async function requireLicence(
   if (licence === 'approval' && named !== undefined) return { ferret: caller.ferret, id: named };
   if (licence !== null) return undefined;
   const board = await optIn.nameOf(projectId).catch(() => projectId);
-  throw new BoardError('forbidden', offBoardRefusal(board, problem));
+  throw new BoardError('forbidden', offBoardRefusal(board, problem, optIn.agendaOn?.() ?? true));
 }

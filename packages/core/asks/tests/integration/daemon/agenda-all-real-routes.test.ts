@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import {
@@ -390,5 +391,94 @@ describe('fy agenda all over the real routes', () => {
     };
     expect(Object.keys(after.page?.ticks?.done ?? {}).sort()).toEqual(['posts', 'rails']);
     // done --result on an object is the Topics service's own door: finish-agenda.test.ts runs it over the same routes' store.
+  });
+
+  test('a FERRET reads its own open items with their topics, never another ferret’s, and the page goes on when the topic list says off', async () => {
+    const lead = ferretStanding(LEAD);
+    const mine = await call('GET', '/v1/agendas', lead, undefined, { ferret: LEAD });
+    expect(mine.status).toBe(200);
+    const own = (
+      json(mine) as { agendas: { id: string; state: string; waiting: string; at: string; topic?: string }[] }
+    ).agendas;
+    expect(own.length).toBeGreaterThanOrEqual(9);
+    expect(own.every(item => item.topic !== undefined && item.at !== '')).toBe(true);
+    // another ferret's id is refused for a ferret; the owner may read any
+    expect((await call('GET', '/v1/agendas', lead, undefined, { ferret: OTHER })).status).toBe(403);
+    expect((await call('GET', '/v1/agendas', ferretStanding(OTHER), undefined, { ferret: LEAD })).status).toBe(403);
+    const others = (
+      json(await call('GET', '/v1/agendas', OWNER, undefined, { ferret: OTHER })) as { agendas: { title: string }[] }
+    ).agendas;
+    expect(others.map(item => item.title)).toEqual(['Foreign question']);
+    // with no topic and no ferret it is the refusal it always was
+    expect((await call('GET', '/v1/agendas', lead)).status).toBe(400);
+
+    // the topic list answers "off": the page still lists every open item of the lead, and says so
+    const real = clientFor(lead);
+    const off = {
+      call: async (route: string, request?: { params?: Record<string, string>; query?: Record<string, string> }) => {
+        if (route === 'GET /v1/topics' || route === 'GET /v1/topics/:id')
+          throw new Error('409 topics are off on this machine');
+        return await real.call(route, request);
+      },
+    };
+    const page = await agendaAll(off, {
+      ferret: LEAD,
+      helper: false,
+      nowMs: Date.now(),
+      signal: new AbortController().signal,
+    });
+    expect(page).toContain('Open items on no topic:');
+    expect(page).toContain('Topics are off on this machine');
+    expect(page).toContain('Release day');
+    expect(page).not.toContain('Foreign question');
+    // the item the owner answered while the lead was busy (state answered, no close reason) is given with his words
+    expect(page).toContain('that he answered, newest first (your turn):');
+    expect(page).toMatch(/his answer: .*yes/u);
+    expect(own.some(item => item.state === 'answered')).toBe(true);
+
+    // a Got it he pressed is answered but is not "your turn": it is left out of the answered list, a real answer stays
+    const gotIt = json(
+      await call('POST', '/v1/agendas', lead, {
+        agenda: {
+          title: 'The shed is painted',
+          topic: own[0]?.topic,
+          premise: 'Told for the record.',
+          whereWeAre: 'Done.',
+          rounds: [{ action: { type: 'got-it' }, after: 'Nothing is asked of you.' }],
+          links: { tasks: [], artifacts: [] },
+        },
+        newItem: { reason: 'a different question from the others' },
+      }),
+    ) as { id: string };
+    const read = json(await call('GET', `/v1/agendas/${gotIt.id}`, lead)) as { etag: string };
+    const pressed = await call('POST', `/v1/agendas/${gotIt.id}/answer`, OWNER, {
+      etag: read.etag,
+      reply: { type: 'got-it' },
+    });
+    expect([pressed.status, pressed.status === 200 ? '' : pressed.body]).toEqual([200, '']);
+    const afterPress = (
+      json(await call('GET', '/v1/agendas', lead, undefined, { ferret: LEAD })) as {
+        agendas: { id: string; state: string }[];
+      }
+    ).agendas;
+    expect(afterPress.find(item => item.id === gotIt.id)).toBeUndefined();
+    expect(afterPress.filter(item => item.state === 'answered').length).toBeGreaterThanOrEqual(1);
+
+    // a Request is an item too, and the list marks it (a Request row is written beside the lead's first open item)
+    const first = own.find(item => item.state === 'open') as { id: string };
+    const raw = new Database(rig.path);
+    raw.exec('PRAGMA busy_timeout = 5000');
+    raw
+      .prepare(
+        "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, '{}', 'request', '2999-01-01T00:00:00.000Z', 'p-1')",
+      )
+      .run(Number(first.id.slice(1)));
+    raw.close();
+    const again = (
+      json(await call('GET', '/v1/agendas', lead, undefined, { ferret: LEAD })) as {
+        agendas: { id: string; request?: true }[];
+      }
+    ).agendas;
+    expect(again.find(item => item.id === first.id)?.request).toBe(true);
   });
 });

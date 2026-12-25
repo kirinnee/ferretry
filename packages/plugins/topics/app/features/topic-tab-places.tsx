@@ -19,7 +19,7 @@ import {
   type TopicReadView,
 } from '../../contract/index.ts';
 import { TOPIC_TABS, type TopicTabId } from '../lib/topic-model.ts';
-import { PanelSlot, useSlotHasUsablePanels, WorkProse } from '../shell.ts';
+import { PanelSlot, usePluginOff, useSlotHasUsablePanels, WorkProse } from '../shell.ts';
 
 /** What a tab of a topic is given: the topic as it was read, the items open on it, and the one thing a body may ask the page to do. */
 export interface TopicTabPlaceProps {
@@ -34,9 +34,13 @@ export interface TopicTabPlaceProps {
   readonly reload: () => void;
 }
 
+type TabPlugin = 'agenda' | 'board' | 'loops';
+
 /** One tab: its words, the badge beside them (nothing when there is none) and what its panel draws. */
 interface TopicTabPlace {
   readonly label: string;
+  /** The plugins that draw it: where the machine says all of them are switched off there is no such tab. None: the topic's own. */
+  readonly plugins?: readonly TabPlugin[];
   readonly badge?: (props: TopicTabPlaceProps) => ReactNode;
   readonly Body: (props: TopicTabPlaceProps) => ReactNode;
 }
@@ -108,6 +112,7 @@ export const TOPIC_TAB_PLACES: Readonly<Record<TopicTabId, TopicTabPlace>> = {
   now: { label: 'Now', Body: NowBody },
   tasks: {
     label: 'Tasks',
+    plugins: ['board'],
     Body: ({ daemon, id }) => (
       <SlotTab
         daemon={daemon}
@@ -119,6 +124,7 @@ export const TOPIC_TAB_PLACES: Readonly<Record<TopicTabId, TopicTabPlace>> = {
   },
   decisions: {
     label: 'Decisions',
+    plugins: ['agenda'],
     badge: ({ open }) => {
       const waiting = open.agendas.filter(isWaiting).length;
       return waiting > 0 ? (
@@ -132,20 +138,27 @@ export const TOPIC_TAB_PLACES: Readonly<Record<TopicTabId, TopicTabPlace>> = {
   },
   watches: {
     label: 'Watches',
+    plugins: ['loops'],
     Body: ({ daemon, id }) => (
       <SlotTab daemon={daemon} empty="No watch is running on this topic." slot={TOPIC_WATCHES_SLOT} topic={id} />
     ),
   },
-  log: { label: 'Log', Body: LogBody },
+  // The items' log is Agenda's and the checks under it are Loops': the tab is there while either is.
+  log: { label: 'Log', plugins: ['agenda', 'loops'], Body: LogBody },
 };
 
 /**
- * The tabs this machine's topic has, in their order. Decisions and the Log hold another plugin's work and nothing of the topic's own, so a
- * machine with nobody to draw them has no such tab: an empty one would speak of a part that is switched off.
+ * The tabs this machine's topic has, in their order. ONE rule for every tab: it is left out only where the machine SAYS that each plugin
+ * that draws it is off (an empty tab would speak of a part that is switched off); nothing blinks away while the machine is still read.
  */
 export function useTopicTabs(daemon: string): readonly TopicTabId[] {
-  const decisions = useSlotHasUsablePanels(daemon, TOPIC_DECISIONS_SLOT);
-  const log = useSlotHasUsablePanels(daemon, TOPIC_LOG_SLOT);
-  const checks = useSlotHasUsablePanels(daemon, TOPIC_CHECKS_SLOT);
-  return TOPIC_TABS.filter(tab => (tab === 'decisions' ? decisions : tab === 'log' ? log || checks : true));
+  const off: Readonly<Record<TabPlugin, boolean>> = {
+    agenda: usePluginOff(daemon, 'agenda'),
+    board: usePluginOff(daemon, 'board'),
+    loops: usePluginOff(daemon, 'loops'),
+  };
+  return TOPIC_TABS.filter(tab => {
+    const { plugins } = TOPIC_TAB_PLACES[tab];
+    return plugins === undefined || !plugins.every(plugin => off[plugin]);
+  });
 }

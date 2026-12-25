@@ -153,7 +153,7 @@ describe('help through the router', () => {
     return { code, out: io.stdout(), err: io.stderr(), connects };
   };
 
-  it('should print a group’s verbs for `<group> --help` and for -h, and exit 0 without connecting', async () => {
+  it('should print a group’s verbs for `<group> --help` and for -h, and exit 0, asking a daemon only which plugins are off', async () => {
     for (const argv of [
       ['toy', '--help'],
       ['toy', '-h'],
@@ -162,7 +162,8 @@ describe('help through the router', () => {
       should(result.code).equal(0);
       should(result.out).containEql('Usage: fy toy <verb>');
       should(result.out).containEql('open <name> [command...]');
-      should(result.connects).deepEqual([]);
+      // A list leaves out the verbs of a plugin that is off, so it reads the inventory once; it never runs a verb.
+      should(result.connects.length).be.belowOrEqual(1);
     }
   });
 

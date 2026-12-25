@@ -13,8 +13,8 @@
  *              checks of the topic's watches (Loops' panel in `agenda.topic-checks`)
  *
  * (The tabs are a table of places, `topic-tab-places.tsx`: this page draws the table and knows nothing of what a tab holds.)
- * Tasks, watches and items are another plugin's: this page offers the slots and draws nothing of theirs. With no board and no loops
- * those two tabs say so; Decisions and the Log are not there without the Agenda. The tab is in the address (`?tab=`) so a link and a reload keep it: a built-in tab by its name, a page as
+ * Tasks, watches and items are another plugin's: this page offers the slots and draws nothing of theirs. Where the machine says that plugin
+ * is switched off its tab is not there, and an old link to it opens Now. The tab is in the address (`?tab=`) so a link and a reload keep it: a built-in tab by its name, a page as
  * `page:<id>` (a page may be called `log`; the two never share a spelling), the phone's list as `pages`.
  */
 
@@ -116,7 +116,7 @@ function ReadyTopic({
   const updated = updatedAgo([topic.updatedAt], now ?? Date.now());
   const pages = topic.topic.tabs;
   const asked: TopicTabKey = readTabAddress(chosen, pages);
-  // A tab nobody draws on this machine is Now, like a page that is gone.
+  // A tab whose plugin is switched off on this machine is Now, like a page that is gone.
   const key: TopicTabKey =
     asked.kind === 'built-in' && !tabs.includes(asked.id) ? { kind: 'built-in', id: 'now' } : asked;
   const builtIn = key.kind === 'built-in' ? key.id : null;

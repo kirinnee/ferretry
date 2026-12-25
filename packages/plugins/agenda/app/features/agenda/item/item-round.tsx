@@ -13,6 +13,7 @@ import {
   type TopicReadView,
 } from '@ferretry/plugin-topics/contract';
 import { type ReactNode, useEffect, useRef } from 'react';
+import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-off.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
@@ -133,9 +134,11 @@ function Parts({
   wordsStay,
   onAsk,
   renderTopicTab,
+  topicNotice,
   topicTabTitle,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
+  readonly topicNotice?: ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
@@ -154,15 +157,28 @@ function Parts({
       pressed={pressed}
       read={read}
       renderTopicTab={renderTopicTab}
+      topicNotice={topicNotice}
       topicTabTitle={topicTabTitle}
       wordsStay={wordsStay}
     />
   );
 }
 
+/** On an item with a topic's page while topics are switched off: what he is asked about is missing here, so it says why. */
+function TopicsOff() {
+  return (
+    <p className="fy-item__line" data-item-topics-off="" role="status">
+      {TOPICS_OFF_PAGE_LINE}
+    </p>
+  );
+}
+
 export function ItemRound(props: ItemRoundProps) {
+  const topicsOff = useTopicsOff(props.runtime.connection.daemonId);
   const page = itemPageOf(props.read);
   if (page === undefined) return null;
+  // Off is said, not read: the machine would answer "no such topic", and that is not true.
+  if (topicsOff) return <Parts {...props} renderTopicTab={() => null} topicNotice={<TopicsOff />} />;
   const topic = topicOf(props.read);
   if (topic !== undefined && page.tabs.some(tab => tab.kind === 'topic')) return <WithTopic {...props} topic={topic} />;
   return <Parts {...props} renderTopicTab={() => null} />;

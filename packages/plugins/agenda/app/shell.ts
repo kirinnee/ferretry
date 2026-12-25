@@ -48,6 +48,7 @@ export {
   useProjectReferences,
   useHarnessPromptCards,
   useOptionalRouter,
+  usePluginOff,
   useRouter,
   useScreenHref,
 } from '@ferretry/app';

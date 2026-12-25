@@ -5,14 +5,14 @@
 
 ## What stays on
 
-| Ring                   | Pieces                                                                                                                                                                                                                                                                         | Why                                                                                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Core** (always)      | `kernel`, `ferrets`, `mailbox`, `asks`, `gate`, `vault` (`CORE_IDS` in `packages/core/kernel/contract/ids.ts`)                                                                                                                                                                 | Routes, sessions, the plugin loader and the relay session protocol; start and stop ferrets; message delivery; asks; grants and step-up; the secret store |
-| **Chat set** (fixed)   | `conversation`; the harness adapters `claude-code`, `codex`, `dsh`, `acp`, `ferretry-harness`, `opencode`, `copilot`, `kiro`, `antigravity`; `terminals`; `runtimes`, `logins`, `accounts`, `chatgpt-signin`; `access`, `connections`; `topics` (until it can be switched off) | The chat screen; running a ferret; which login and model a ferret uses; pairing a device and reaching the daemon from a browser                          |
-| **Off in simple mode** | everything else: agenda, board, mcp, voice, projects, warden, browsers, skills, usage, …                                                                                                                                                                                       | Not needed to chat                                                                                                                                       |
+| Ring                   | Pieces                                                                                                                                                                                                                                | Why                                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Core** (always)      | `kernel`, `ferrets`, `mailbox`, `asks`, `gate`, `vault` (`CORE_IDS` in `packages/core/kernel/contract/ids.ts`)                                                                                                                        | Routes, sessions, the plugin loader and the relay session protocol; start and stop ferrets; message delivery; asks; grants and step-up; the secret store |
+| **Chat set** (fixed)   | `conversation`; the harness adapters `claude-code`, `codex`, `dsh`, `acp`, `ferretry-harness`, `opencode`, `copilot`, `kiro`, `antigravity`; `terminals`; `runtimes`, `logins`, `accounts`, `chatgpt-signin`; `access`, `connections` | The chat screen; running a ferret; which login and model a ferret uses; pairing a device and reaching the daemon from a browser                          |
+| **Off in simple mode** | everything else: agenda, board, mcp, voice, projects, warden, browsers, skills, usage, …                                                                                                                                              | Not needed to chat                                                                                                                                       |
 
 A manifest says it is in the chat set with one flag, `chatSet: true` (`@ferretry/kernel/manifest`, `Manifest.chatSet`).
-It is on exactly the eighteen plugins above; the CLI test `daemon-simple.test.ts` pins the list. A chat-set member whose own UI the app hides in simple mode adds `simpleModeUi: 'hidden'` (below); today `terminals`, `connections` and `chatgpt-signin`.
+It is on exactly the seventeen plugins above; the CLI test `daemon-simple.test.ts` pins the list. A chat-set member whose own UI the app hides in simple mode adds `simpleModeUi: 'hidden'` (below); today `terminals`, `connections` and `chatgpt-signin`.
 
 > This section belongs in `docs/code-plugins.md`; move it there when P1a (which creates that file) merges.
 
@@ -114,6 +114,12 @@ above the composer (`ferret-asks`, `packages/core/asks/app/features/asks/ferret-
 open asks with its answer controls (choices, typed answer, Approve/Deny), through the same core routes `fy ask` uses. It
 draws nothing while Agenda is on (Agenda then shows the ask) and nothing while there is nothing to answer. Core's
 "Waiting on you" screen lists every ferret's asks.
+
+What a plugin asks about a task (Board: the yes to a plan, "no review can run here", the result of a job) is an agenda object, which no ferret's
+board holds. The core draws those too while Agenda is off (read whole from `GET /v1/questions`, the owner's alone), in three
+places: "Waiting on you", the chat of each ferret that leads its topic, holds the task or works on it, and the task's own page. They are
+answered by the same route as in the Agenda, so switching it on again moves and repeats nothing. **Gap:** an item with several fields to fill in
+is shown but filled in only with the Agenda on.
 
 ## Declared gaps
 
