@@ -325,8 +325,9 @@ describe('a page of a topic inside an item', () => {
     const { root, world } = await item('off');
     expect(root.querySelector('[data-item-topics-off]')?.textContent).toBe(TOPICS_OFF_PAGE_LINE);
     expect(TOPICS_OFF_PAGE_LINE).toBe(
-      'This page belongs to Topics, and Topics are off on this computer. Turn them on to see it again.',
+      'A page of this item belongs to Topics, and Topics are off on this computer. Turn them on to see it again.',
     );
+    expect(root.querySelectorAll('[data-item-topics-off]')).toHaveLength(1);
     expect(root.textContent).not.toContain('any more');
     expect(world.asked.filter(each => each.route === 'GET /v1/topics/:id')).toEqual([]);
   });
@@ -336,4 +337,61 @@ describe('a page of a topic inside an item', () => {
     expect(root.querySelector('[data-item-topics-off]')).toBeNull();
     expect(root.textContent).toContain('Building.');
   });
+
+  const NOTES = { id: 'notes', title: 'Notes', body: 'Bring gloves.' };
+  const GARDEN = { id: 'garden', fromTopic: 'status' };
+
+  /** The whole page of the item, or its card in Sort quickly, with nothing pressed yet. */
+  const whole = async (says: Says, tabs: readonly unknown[], where: 'page' | 'deck') => {
+    const world = placesWorld({});
+    world.daemon.asks.A9 = full(9, { type: 'agenda', title: 'Garden chores' });
+    world.daemon.agendas.A9 = { ...read, page: { type: 'got-it', need: 'Look at the garden.', leftOut: [], tabs } };
+    const deck = {
+      facts: () => undefined,
+      onSending: () => true,
+      onSent: () => undefined,
+      onRefused: () => undefined,
+      onUnknown: () => undefined,
+    };
+    return await draw(
+      says,
+      <AskPage
+        ask="A9"
+        onBack={() => undefined}
+        runtime={tableOf(world).runtime}
+        {...(where === 'deck' ? { deck } : {})}
+      />,
+    );
+  };
+  const lines = (root: HTMLElement) => [...root.querySelectorAll('[data-item-topics-off]')];
+
+  for (const where of ['page', 'deck'] as const) {
+    it(`says it once above the answer before any tab is opened, and on every tab (${where})`, async () => {
+      const root = await whole('off', [NOTES, GARDEN], where);
+      const answer = [...root.querySelectorAll('button')].find(each => each.textContent === 'Got it');
+      if (answer === undefined) throw new Error('the item offers no answer');
+      const line = lines(root)[0];
+      expect(line?.textContent).toBe(TOPICS_OFF_PAGE_LINE);
+      expect((line as Element).compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+      for (const tab of ['notes', 'garden', ':now']) {
+        await click(root, `[data-item-tab="${tab}"]`);
+        expect(root.querySelector(`[data-item-tab="${tab}"]`)?.getAttribute('aria-selected')).toBe('true');
+        expect(lines(root)).toHaveLength(1);
+      }
+    });
+
+    it(`says nothing with topics on, on a machine that never heard of them, or for an item without such a tab (${where})`, async () => {
+      for (const [says, tabs] of [
+        ['on', [NOTES, GARDEN]],
+        ['never heard of it', [NOTES, GARDEN]],
+        ['off', [NOTES]],
+      ] as const) {
+        const root = await whole(says, tabs, where);
+        expect(root.querySelector('[data-item-tab="notes"]')).not.toBeNull();
+        expect(lines(root)).toEqual([]);
+        await mounted?.unmount();
+        mounted = null;
+      }
+    });
+  }
 });
