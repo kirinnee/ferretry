@@ -142,7 +142,7 @@ async function world() {
         ? { refused: 'no proposal' }
         : await mover
             .approve(next, config, now, answer.ask)
-            .then(result => (result === 'moved' ? ('applied' as const) : result));
+            .then(result => (result === 'moved' || result === 'waiting' ? ('applied' as const) : result));
     },
   });
   const sweep = async (status = 'rate_limited', snapshotAgent = agent) =>
@@ -270,7 +270,7 @@ describe('Warden permanent approval holds with the real Asks queue and database'
           const next = proposalOfKey(answer.raiseKey);
           if (next === undefined) return { refused: 'no proposal' };
           const result = await w.mover.approve(next, config, START + 30 * DAY, answer.ask);
-          return result === 'moved' ? 'applied' : result;
+          return result === 'moved' || result === 'waiting' ? 'applied' : result;
         },
       });
       const sweeping = w.sweep();
