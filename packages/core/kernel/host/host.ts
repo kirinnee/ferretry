@@ -588,7 +588,7 @@ async function bootLocked(
     const copied = bootCopy.outcome;
     if (copied.kind === 'copied')
       log.info(
-        `${copied.reused ? 'a copy of your data from before this start was already whole' : 'made a copy of your data before this start'}: ${copied.files} files, ${copied.bytes} bytes, in backups/${copied.name}`,
+        `made a copy of your data before this start: ${copied.files} files, ${copied.bytes} bytes, in backups/${copied.name}`,
       );
     if (copied.kind === 'without-copy') log.warn(copied.note);
     for (const line of await bootCopy.afterOpen()) log.warn(line);

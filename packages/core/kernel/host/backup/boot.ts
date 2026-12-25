@@ -18,7 +18,7 @@ import {
 } from './before-start.ts';
 import type { CopyDisk } from './disk.ts';
 import { storedFormsDigest, type WorkerProgram } from './forms.ts';
-import { type Build, LAST_BUILD_PATH } from './records.ts';
+import { type Build, LAST_BUILD_PATH, type LastBuild } from './records.ts';
 
 export interface BootCopyInput {
   readonly home: string;
@@ -59,7 +59,7 @@ export async function beforeOpen(input: BootCopyInput): Promise<BootCopy> {
     nowMs: input.nowMs(),
     disk,
   });
-  let record = await readLastBuild(disk, home);
+  let record: LastBuild | undefined;
   const write = async (): Promise<void> => {
     if (record !== undefined) await disk.writeAtomic(`${home}/${LAST_BUILD_PATH}`, serializeLastBuild(record), 0o600);
   };
@@ -69,8 +69,10 @@ export async function beforeOpen(input: BootCopyInput): Promise<BootCopy> {
     async afterOpen() {
       if (outcome.kind === 'refused') return [];
       try {
-        record = recordFor(build, input.nowMs(), record);
-        await write();
+        // A copy writes the record itself, before the home opens; a new home, and a start that needed no copy, find it here.
+        const current = await readLastBuild(disk, home);
+        record = recordFor(build, input.nowMs(), current);
+        if (record !== current) await write();
         return [];
       } catch (error) {
         return [

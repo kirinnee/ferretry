@@ -52,7 +52,6 @@ export type BeforeStart =
       readonly kind: 'copied';
       /** The folder name inside `backups/`. */
       readonly name: string;
-      readonly reused: boolean;
       readonly files: number;
       readonly bytes: number;
       readonly from: Build | undefined;
@@ -127,15 +126,21 @@ async function plan(disk: CopyDisk, home: string, skips: readonly CopySkip[]): P
   return { dirs, files, skipped, size: { files: files.length, bytes, biggest } };
 }
 
-/** The copy of this pair that is already whole in `backups/`, if any (a start that died after its copy and before its record). */
-async function wholeCopy(
+/**
+ * Older whole copies of the SAME pair (from, to) are given up once the new one is named. A pair can come round again
+ * (A -> B, back to A, a week of work, B again): the old copy then holds a home nobody has anymore, and it must never be
+ * taken for a copy of the home as it is now. Reuse is gone for the same reason: a copy is only ever made from the home as
+ * it lies this moment.
+ */
+async function removeSamePair(
   disk: CopyDisk,
   home: string,
   from: Build | undefined,
   to: Build,
-): Promise<{ name: string; list: CopyList } | undefined> {
-  for (const name of [...(await disk.list(`${home}/${BACKUPS_FOLDER}`))].sort().reverse()) {
-    if (!FINAL_NAME.test(name)) continue;
+  keep: string,
+): Promise<void> {
+  for (const name of await disk.list(`${home}/${BACKUPS_FOLDER}`)) {
+    if (name === keep || !FINAL_NAME.test(name)) continue;
     const text = await disk
       .readText(`${home}/${BACKUPS_FOLDER}/${name}/${COPY_LIST_NAME}`, COPY_LIST_LIMIT)
       .catch(() => undefined);
@@ -143,12 +148,11 @@ async function wholeCopy(
     try {
       const parsed = CopyListSchema.safeParse(JSON.parse(text));
       if (parsed.success && sameBuildOrNone(parsed.data.from, from) && sameBuild(parsed.data.to, to))
-        return { name, list: parsed.data };
+        await disk.removeTree(`${home}/${BACKUPS_FOLDER}/${name}`);
     } catch {
-      /* a list that is not JSON is not a whole copy */
+      /* a list that is not JSON is not a whole copy: left alone */
     }
   }
-  return undefined;
 }
 
 /** A half copy of a start that died is removed: it was never judged, and nothing reads it. */
@@ -161,7 +165,7 @@ const refusal = (sentence: string): BeforeStart => ({ kind: 'refused', sentence 
 
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | undefined)?.code ?? 'an error';
 
-export async function copyBeforeStart(input: BeforeStartInput): Promise<BeforeStart> {
+async function copyStep(input: BeforeStartInput): Promise<BeforeStart> {
   const { home, build, skips, nowMs, disk } = input;
   // A home that is not there yet has nothing to lose: the daemon makes it, and records itself as its first build.
   if (!(await disk.exists(`${home}/${COPIED_FILE}`))) return { kind: 'nothing' };
@@ -170,16 +174,6 @@ export async function copyBeforeStart(input: BeforeStartInput): Promise<BeforeSt
   const from = record?.build;
 
   await removePartials(disk, home);
-  const kept = await wholeCopy(disk, home, from, build);
-  if (kept !== undefined)
-    return {
-      kind: 'copied',
-      name: kept.name,
-      reused: true,
-      files: kept.list.files.length,
-      bytes: kept.list.files.reduce((sum, file) => sum + file.size, 0),
-      from,
-    };
 
   let made: Plan;
   try {
@@ -238,6 +232,7 @@ export async function copyBeforeStart(input: BeforeStartInput): Promise<BeforeSt
       );
     await disk.rename(partial, `${backups}/${name}`);
     await disk.syncFolder(backups);
+    await removeSamePair(disk, home, from, build, name);
   } catch (error) {
     if (codeOf(error) === 'ENOSPC') {
       await disk.removeTree(partial).catch(() => undefined);
@@ -253,11 +248,35 @@ export async function copyBeforeStart(input: BeforeStartInput): Promise<BeforeSt
   return {
     kind: 'copied',
     name,
-    reused: false,
     files: made.files.length,
     bytes: made.size.bytes,
     from,
   };
+}
+
+/**
+ * The copy, then the record of THIS build, before anything opens the home. The order is the invariant: a copy is only
+ * ever used by a way back if no build opened the home since it was made, and the record is what says the next build
+ * already has its copy. A death between the copy and the record makes a second copy of the same home (the older of the
+ * pair goes when the new one is named); a death after the record finds "same build" and copies nothing. A record that
+ * cannot be written refuses the start, because without it every start would copy again.
+ */
+export async function copyBeforeStart(input: BeforeStartInput): Promise<BeforeStart> {
+  const outcome = await copyStep(input);
+  if (outcome.kind !== 'copied' && outcome.kind !== 'without-copy') return outcome;
+  try {
+    await input.disk.mkdirp(`${input.home}/state/kernel`, 0o700);
+    await input.disk.writeAtomic(
+      `${input.home}/${LAST_BUILD_PATH}`,
+      serializeLastBuild({ format: 1, build: input.build, startedAt: input.nowMs }),
+      0o600,
+    );
+  } catch (error) {
+    return refusal(
+      `Ferretry could not record which build is starting (${codeOf(error)}), so it did not start. Your data was copied first and nothing else was changed.`,
+    );
+  }
+  return outcome;
 }
 
 /** What is wrong with the copy, in a few words, or `undefined` when it is whole. */

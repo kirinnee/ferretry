@@ -199,15 +199,51 @@ describe('a new build copies the home before it opens it', () => {
   });
 });
 
-describe('a start that dies again and again makes ONE copy', () => {
-  test('a whole copy of the same from and to is used again', async () => {
+describe('a copy is only ever of the home as it lies now', () => {
+  test('the record of the new build goes down with the copy, so a start that dies after it copies nothing more', async () => {
     const h = await home();
     record(h, OLD);
     const first = await run(h, NEW);
     const second = await run(h, NEW, nodeCopyDisk(), NOW + 60_000);
-    expect(first).toMatchObject({ kind: 'copied', reused: false });
-    expect(second).toMatchObject({ kind: 'copied', reused: true });
+    expect(first.kind).toBe('copied');
+    expect(second).toEqual({ kind: 'nothing' });
     expect(backupsOf(h)).toHaveLength(1);
+    expect((await readLastBuild(nodeCopyDisk(), h))?.build).toEqual(NEW);
+  });
+
+  test('a start that dies between the copy and the record copies again, and the pair keeps ONE copy', async () => {
+    const h = await home();
+    record(h, OLD);
+    const noRecord = withDisk({
+      async writeAtomic() {
+        throw Object.assign(new Error('dead'), { code: 'EIO' });
+      },
+    });
+    const dead = await run(h, NEW, noRecord);
+    expect(dead.kind).toBe('refused');
+    if (dead.kind === 'refused') expect(dead.sentence).toContain('could not record which build is starting');
+    expect(backupsOf(h)).toHaveLength(1);
+    expect((await readLastBuild(nodeCopyDisk(), h))?.build).toEqual(OLD);
+    const again = await run(h, NEW, nodeCopyDisk(), NOW + 60_000);
+    expect(again.kind).toBe('copied');
+    expect(backupsOf(h)).toHaveLength(1);
+    expect(backupsOf(h)[0]).toContain('20261224T153100Z');
+    expect((await readLastBuild(nodeCopyDisk(), h))?.build).toEqual(NEW);
+  });
+
+  test('A, then B, back to A that works for a week, then B again: the copy holds what A wrote in that week', async () => {
+    const h = await home();
+    record(h, OLD, true);
+    expect((await run(h, NEW)).kind).toBe('copied');
+    // B ran and served; the owner went back to A, which recorded itself and wrote new data
+    record(h, OLD, true);
+    put(`${h}/state/mcp/evening.json`, '{"a":"a week of work"}');
+    const week = NOW + 7 * 24 * 3_600_000;
+    expect((await run(h, NEW, nodeCopyDisk(), week)).kind).toBe('copied');
+    expect(backupsOf(h)).toHaveLength(1);
+    expect(readFileSync(`${h}/backups/${backupsOf(h)[0]}/state/mcp/evening.json`, 'utf8')).toBe(
+      '{"a":"a week of work"}',
+    );
   });
 
   test('another pair is another copy', async () => {
