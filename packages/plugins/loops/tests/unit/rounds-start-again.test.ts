@@ -122,9 +122,7 @@ describe('only on over, never two living builders in one folder', () => {
     } as never);
     expect(next.state).toBe('active');
     // the seat of the OLD run cannot be moved again by anybody, and nothing launches its :again2
-    expect(
-      await r.ledger.startAgain({ ...(old as never), requestId: old?.requestId as string }, `${ids[0]}:again3`),
-    ).toBe(false);
+    expect(await r.ledger.startAgain(old as never, `${ids[0]}:again3`)).toBe(false);
     await looks(r, 6);
     expect(r.fakes.started.some(each => each.requestId === old?.requestId)).toBe(false);
   });
@@ -204,9 +202,9 @@ describe('only on over, never two living builders in one folder', () => {
     await look(other);
     const waiting = (await other.ledger.starts('F12', 1)).find(each => each.slot === 'worker');
     expect(waiting?.requestId).toBe(`${ids[0]}:again2`);
-    expect(await other.ledger.startAgain({ ...(waiting as never) }, `${ids[0]}:again3`)).toBe(true);
+    expect(await other.ledger.startAgain(waiting as never, `${ids[0]}:again3`)).toBe(true);
     // the id it was read with is no longer the seat's
-    expect(await other.ledger.startAgain({ ...(waiting as never) }, `${ids[0]}:again4`)).toBe(false);
+    expect(await other.ledger.startAgain(waiting as never, `${ids[0]}:again4`)).toBe(false);
     await other.runner.stopRun((await other.run()) as never, 'enough');
     const stopped = (await other.ledger.starts('F12', 1)).find(each => each.slot === 'worker');
     expect(await other.ledger.startAgain(stopped as never, `${ids[0]}:again5`)).toBe(false);
