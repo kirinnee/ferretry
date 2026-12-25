@@ -62,7 +62,7 @@ const swallowed = (over: Partial<StuckInputSend> = {}): StuckInputSend => ({
 });
 
 describe('which ferrets are looked at', () => {
-  it('should look at autonomous ferrets idle at their prompt long enough, and nothing else', () => {
+  it('should look at ferrets idle at their prompt long enough, a driven one included, and nothing else', () => {
     const fleet = [
       ferret('idle'),
       ferret('fresh', { turnStateAt: iso(NOW - MINUTE) }),
@@ -73,7 +73,7 @@ describe('which ferrets are looked at', () => {
     ];
 
     // A working ferret is read too (B187 C3): its ledger decides, and the verified resubmit refuses a busy pane.
-    should(stuckInputCandidates(fleet, NOW).map(view => view.config.id)).eql(['idle', 'working']);
+    should(stuckInputCandidates(fleet, NOW).map(view => view.config.id)).eql(['idle', 'working', 'owner']);
   });
 });
 
@@ -328,5 +328,42 @@ describe('B187 a ferret that reads as working while a message of ours sits typed
     should(
       detectStuckInput([working], new Map([['nelly', [delivered]]]), NOW, undefined, new Map([['nelly', 'send-63']])),
     ).be.empty();
+  });
+});
+
+describe('a ferret the owner drives (owner, 24 Dec 2026)', () => {
+  const mine = ferret('mine', {}, { mode: 'interactive' });
+
+  it('should flag a send the ledger still owes, as it does for an autonomous ferret', () => {
+    // Act
+    const [flag] = detectStuckInput([mine], new Map([['mine', [pointer()]]]), NOW);
+
+    // Assert
+    should(flag).match({ kind: 'input_stuck', sessionId: 'mine', sendId: 'send-63' });
+  });
+
+  it('should never flag text the harness took back: that send is answered, not owed', () => {
+    // Arrange
+    const answered = pointer({ fate: 'delivered', typedNotSent: undefined });
+
+    // Act
+    const driven = detectStuckInput(
+      [mine],
+      new Map([['mine', [answered]]]),
+      NOW,
+      undefined,
+      new Map([['mine', 'send-63']]),
+    );
+    const autonomous = detectStuckInput(
+      [ferret('auto')],
+      new Map([['auto', [answered]]]),
+      NOW,
+      undefined,
+      new Map([['auto', 'send-63']]),
+    );
+
+    // Assert
+    should(driven).be.empty();
+    should(autonomous).have.length(1);
   });
 });

@@ -644,6 +644,9 @@ export class WardenReviveService {
           ...(death.at === undefined ? {} : { diedAt: death.at }),
           outcome: { status: 'left', why: { code: death.code } },
         },
+        // A ferret a person LEFT (Stop, /exit) needs nobody: its lead may hear it, but it is never a line on the owner's list of
+        // what needs somebody (and never reads "It died" there). A held conversation does need somebody.
+        ...(death.code === 'stopped' ? { leadOnly: true as const } : {}),
       });
   }
 
