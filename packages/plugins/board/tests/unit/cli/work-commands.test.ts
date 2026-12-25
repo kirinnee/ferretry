@@ -179,6 +179,15 @@ describe('WorkController.triage', () => {
     should(atSpec).not.containEql('task stage F7 spec');
     should(atSpec).not.containEql('Write it now');
     should(atSpec).containEql("it waits for the owner's yes; do not write it again, end your turn");
+    // Something thrown that is no Error comes out as it was, with no next command added.
+    gateway.failure = 'plain words' as never;
+    let thrown: unknown;
+    try {
+      await work.stage('F7', 'done', STAGE_FLAGS);
+    } catch (error) {
+      thrown = error;
+    }
+    should(thrown).equal('plain words');
     // A refusal that is not this one stays as it was.
     gateway.failure = Object.assign(new Error('a make task is built first, then done'), { code: 'blocked-by' });
     should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).not.containEql('Write it now');

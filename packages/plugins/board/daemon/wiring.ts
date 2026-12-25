@@ -445,8 +445,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     workPorts,
     service,
     // A task a helper holds under his ask could not start after the triage: its holder is told why.
-    async (task, holder, sentence) =>
-      await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false }),
+    async (task, holder, sentence) => {
+      await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false });
+    },
     async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
     async (id, caller, write) => await specs.service.turnLoop(id, caller, write),
   );

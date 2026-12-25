@@ -50,10 +50,10 @@ export const parseBuiltFirstEntry = (entry: string): { readonly id: TaskId; read
 const tellKey = (id: TaskId, kind: BuiltFirst): string => `built-first-${id}-${kind}-`;
 
 /** The Board's clock asks only when the ferret has been stopped this long: a move to another login or a restart of the computer asks nothing. */
-export const STOPPED_FOR_MS = 10 * 60 * 1000;
+const STOPPED_FOR_MS = 10 * 60 * 1000;
 
 /** The Board's clock asks only when the last message of this rule is younger than this: nothing old is asked about by itself. */
-export const STOPPED_ASK_WITHIN_MS = 24 * 60 * 60 * 1000;
+const STOPPED_ASK_WITHIN_MS = 24 * 60 * 60 * 1000;
 
 /** A ferret as this rule reads it. */
 export interface TurnFerret {
