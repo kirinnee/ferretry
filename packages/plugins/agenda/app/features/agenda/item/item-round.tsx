@@ -17,7 +17,7 @@ import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-of
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
-import { Button, PanelSlot, useLiveRead, useSlotHasUsablePanels } from '../../../shell.ts';
+import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import { ItemParts } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
@@ -67,7 +67,6 @@ function useRoundRefresh(runtime: AgendaRuntime, onRefresh: () => void): void {
 function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: string }) {
   const daemon = props.runtime.connection.daemonId;
   const { state, reload } = useLiveRead(props.runtime.client, topic, readTopic, AsksChangedV2);
-  const drawn = useSlotHasUsablePanels(daemon, ITEM_TOPIC_PAGE_SLOT);
   // The page that was there stays while a read fails: one lost read must never replace a page he is reading with a false statement.
   const last = useRef<TopicReadView | undefined>(undefined);
   if (state.kind === 'ready') last.current = state.value;
@@ -77,7 +76,8 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
       {...props}
       renderTopicTab={tabId => {
         const page = pages.find(each => each.id === tabId);
-        if (page !== undefined && drawn)
+        // Always the slot: while the machine's plugins are read again it keeps what it drew, and it says its own reason when it cannot draw.
+        if (page !== undefined)
           return (
             <PanelSlot
               daemon={daemon}
@@ -94,8 +94,7 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
             />
           );
         if (state.kind === 'reading') return <p role="status">Reading…</p>;
-        // Topics are off here (its page would be drawn by nobody), or the topic itself is gone.
-        if (state.kind === 'gone' || page !== undefined)
+        if (state.kind === 'gone')
           return (
             <p className="fy-item__line" role="status">
               This topic can’t be shown here: it is gone, or topics are switched off on this machine.

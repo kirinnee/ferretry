@@ -1,4 +1,4 @@
-/** The open topics of a machine (`GET /v1/topics`), newest change first, parsed at the boundary and walked to the end of what one page shows. */
+/** The open topics of a machine (`GET /v1/topics`), newest started first, parsed at the boundary and walked to the end of what one page shows. */
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import type { TopicCall } from '../../contract/index.ts';

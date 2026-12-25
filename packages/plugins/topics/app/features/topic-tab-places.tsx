@@ -97,14 +97,17 @@ function DecisionsBody({ daemon, id, read, open, stamp, reload }: TopicTabPlaceP
   return <PanelSlot daemon={daemon} props={{ ...props }} slot={TOPIC_DECISIONS_SLOT} subject={id} />;
 }
 
-/** The Log is Agenda's panel, with the watches' checks under it; without Agenda the checks are what is left of it. */
+/**
+ * The Log is Agenda's panel, with the watches' checks under it; where the machine says Agenda is off, the checks are what is left of it. Asked
+ * of the machine, not of the slot: while its plugins are read again the Log and its loaded pages stay.
+ */
 function LogBody({ daemon, id, read }: TopicTabPlaceProps) {
-  const log = useSlotHasUsablePanels(daemon, TOPIC_LOG_SLOT);
+  const agendaOff = usePluginOff(daemon, 'agenda');
   const props: TopicLogSlotProps = { topic: id, agendas: read.agendas, moreClosed: read.moreClosed };
-  return log ? (
-    <PanelSlot daemon={daemon} props={{ ...props }} slot={TOPIC_LOG_SLOT} subject={id} />
-  ) : (
+  return agendaOff ? (
     <PanelSlot daemon={daemon} props={{ topic: id }} slot={TOPIC_CHECKS_SLOT} subject={id} />
+  ) : (
+    <PanelSlot daemon={daemon} props={{ ...props }} slot={TOPIC_LOG_SLOT} subject={id} />
   );
 }
 

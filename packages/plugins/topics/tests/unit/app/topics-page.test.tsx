@@ -74,8 +74,8 @@ describe('the page', () => {
     const root = await draw(client, topic => opened.push(topic));
     const rows = [...root.querySelectorAll<HTMLButtonElement>('[data-topic-row]')];
     expect(rows.map(each => [...each.children].map(part => part.textContent))).toEqual([
-      ['Topic 4', 'Six people, one lake.', 'Updated 3 h ago'],
-      ['Topic 5', 'Updated 3 h ago'],
+      ['Topic 4', 'Six people, one lake.', 'Started 3 h ago'],
+      ['Topic 5', 'Started 3 h ago'],
     ]);
     await interact(() => rows[1]?.click());
     expect(opened).toEqual(['A5']);

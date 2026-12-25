@@ -1,15 +1,15 @@
-/** THE TOPICS OF A MACHINE (`/topics`): each open topic, what it is about and when it last moved. A row opens the topic's page. */
+/** THE TOPICS OF A MACHINE (`/topics`): each open topic, what it is about and when it was started. A row opens the topic's page. */
 import { useLiveRead } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { readTopics } from '../lib/topic-list.ts';
-import { updatedAgo } from '../lib/topic-model.ts';
+import { startedAgo } from '../lib/topic-model.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import { Button } from '../shell.ts';
 
 export interface TopicsPageProps {
   readonly runtime: TopicRuntime;
   readonly onOpen: (topic: string) => void;
-  /** A fixed clock for "Updated N ago". */
+  /** A fixed clock for "Started N ago". */
   readonly now?: number;
 }
 
@@ -41,7 +41,7 @@ export function TopicsPage({ runtime, onOpen, now }: TopicsPageProps) {
                 {row.summary === undefined || row.summary === row.title ? null : (
                   <span className="fy-topics__summary">{row.summary}</span>
                 )}
-                <span className="fy-topics__meta">{updatedAgo([row.at], now ?? Date.now())}</span>
+                <span className="fy-topics__meta">{startedAgo(row.at, now ?? Date.now())}</span>
               </button>
             </li>
           ))}
