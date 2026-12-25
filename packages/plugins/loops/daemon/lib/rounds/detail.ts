@@ -1,6 +1,7 @@
 /** The task's review picture projects recorded decisions and the runner's read-only gates. Pure. */
 import {
   RoundDetailSchema,
+  smallNotesOf,
   type Finding,
   type RoundDetail,
   type RoundRunRow,
@@ -95,7 +96,11 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
       input.queue.toStart.some(next => next.id === finding.id) ||
       input.queue.pending.includes(pendingName(verifySlot(finding.id))),
   );
+  // The small notes of the EARLIER rounds stay on the page: a second round does not make them disappear.
+  const shown = new Set([...(current?.notes ?? []), ...(current?.needs ?? [])].map(finding => finding.issue));
+  const earlierSmall = smallNotesOf(ledger.rounds.slice(0, -1)).filter(note => !shown.has(note.issue));
   const notes: readonly Finding[] = [
+    ...earlierSmall,
     ...(current?.notes ?? []),
     ...(current?.verify ?? []).filter(finding => !verify.includes(finding)),
   ];
