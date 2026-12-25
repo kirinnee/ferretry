@@ -1036,6 +1036,20 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       );
   });
 
+  test('a plan that is built by its merge is told to open the pull request, and starts no rounds', async () => {
+    const task = id(377);
+    const set = await rigged([{ id: task, askedBy: 'person', owner: 'lead-377' }], { rounds: true });
+    const fits = '## Fits with the open work\n\n- nothing fits: another place, with words of its own\n';
+    const plan = roundsSpec().replace(FORM['Built check'] as string, 'merged green');
+    await set.wiring.service.write(task, { markdown: `${plan}\n${fits}` }, OWNER);
+    await set.reply(await set.agendaOf('board.spec:F377:v1'), 'approve');
+    await set.drain();
+    const [told] = await toldAbout(task);
+    expect(told?.text).toBe(
+      'The owner approved the spec of &F377 (version 1): now build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.',
+    );
+  });
+
   test('the owner’s words turn the loop answer while the plan waits: the item is asked anew with the new line, and only one is open', async () => {
     for (const [task, first, then] of [
       [id(375), 'no', 'yes'],
