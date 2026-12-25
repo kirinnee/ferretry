@@ -492,6 +492,31 @@ describe('a standing recovery task', () => {
     expect(card.textContent).toContain('fy ask answer f1/A1');
     expect(card.textContent).not.toContain('Agenda');
   });
+
+  it('says that a code is typed in the box on the page, and names no terminal command', async () => {
+    const w = await world();
+    await w.half.asksV2For('vault').raise(
+      {
+        kind: 'input',
+        title: 'Type the code',
+        why: 'A sign-in asks for it.',
+        urgency: 2,
+        about: { kind: 'ferret', ref: 'f1' },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'input-1', raiseKey: `vault.input:${'b'.repeat(32)}` },
+    );
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    const card = must(mounted.container.querySelector('[data-ask-kind="elsewhere"]'), 'the code request');
+    expect(card.textContent).toContain('Type it in the box that opens on this page.');
+    expect(card.textContent).not.toContain('fy ask answer');
+  });
 });
 
 describe('Open Agenda', () => {

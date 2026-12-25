@@ -61,7 +61,7 @@ export const loopChange = (
   if (hisPlan && !fromOwner && answer.answer !== (prior?.loop ?? 'yes'))
     return {
       ok: false,
-      words: `the plan of this task says "loop: ${prior?.loop ?? 'yes'}", and the owner reads it or has approved it: it is not yours to change now. Ask the owner on the agenda; if the owner says so, add the owner’s own words (--said on \`fy task loop\`, --loop-said on \`fy task triage\`)`,
+      words: `the plan of this task says "loop: ${prior?.loop ?? 'yes'}", and the owner reads it or has approved it: it is not yours to change now. Ask the owner; if the owner says so, add the owner’s own words (--said on \`fy task loop\`, --loop-said on \`fy task triage\`)`,
     };
   if (ran === 'not-known' && prior?.loop === 'yes' && answer.answer === 'no' && !fromOwner)
     return {
