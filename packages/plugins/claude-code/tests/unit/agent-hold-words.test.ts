@@ -250,4 +250,13 @@ describe('the words of a held Claude Code hook', () => {
     expect(named + more).toBe(200);
     expect(held?.plain).toContain('and more (see the file)');
   });
+
+  test('a file of 6,000 entries is judged in well under two seconds, new and reordered (the daemon has one thread)', () => {
+    const entries = Array.from({ length: 6000 }, (_, index) => ({ hooks: [{ type: 'command', command: `run-number-${String(index)}` }] }));
+    const started = process.hrtime.bigint();
+    expect(hooksItemAgentHeld(undefined, { hooks: { Stop: entries } } as never).length).toBeGreaterThan(0);
+    expect(hooksItemAgentHeld({ hooks: { Stop: entries } } as never, { hooks: { Stop: [...entries].reverse() } } as never).length).toBeGreaterThan(0);
+    expect(hooksItemAgentHeld({ hooks: { Stop: entries } } as never, { hooks: { Stop: [...entries, { hooks: [{ type: 'command', command: 'one-more' }] }] } } as never).length).toBeGreaterThan(0);
+    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(2000);
+  });
 });
