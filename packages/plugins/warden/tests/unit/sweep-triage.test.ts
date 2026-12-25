@@ -947,6 +947,33 @@ describe('the owner asking for an investigation', () => {
     );
   });
 
+  it('should refuse a person’s own check now with the plain hour sentence while the first look of the hour has no price, and leave that look alone', async () => {
+    // Arrange: one look of this hour is still running and unpriced: it counts as a dollar against the $0.50 hour.
+    const subject = harness({
+      config: enabled(),
+      fleet: [session({ id: 's1' }), session({ id: 'w0', label: 'fleet-warden' })],
+      reportedZone: () => 'America/Los_Angeles',
+      state: {
+        assignments: {
+          s2: { wardenId: 'w0', spawnedAt: at(-5), capability: 'c', kinds: ['sus_thinking'], reportPath: '/r.md', targetLaunch: 'L1' },
+        },
+        investigations: [
+          { id: 'w0', scope: 'session', origin: 'sweep', targetId: 's2', startedAt: at(-5), reportPath: '/r.md' },
+        ],
+      },
+    });
+
+    // Act
+    const error: unknown = await subject.service.requestInvestigation('s1').catch((cause: unknown) => cause);
+    await subject.service.run({ force: false });
+
+    // Assert: the person gets the plain refusal; the look that runs is neither stopped nor marked finished
+    should(error).be.instanceOf(WardenRequestError).and.have.property('failure', 'cap');
+    should((error as Error).message).startWith('This hour’s share of the investigation cap ($0.50 of $2.00 a day) is spent.');
+    should(subject.state().assignments?.s2?.wardenId).equal('w0');
+    should(subject.state().investigations?.find(each => each.id === 'w0')?.finishedAt).be.undefined();
+  });
+
   it('should refuse until the next hour once this hour’s share of the cap is spent, and say when', async () => {
     // Arrange — $0.60 this hour against a $2 day: past the $0.50 hourly share, far from the day's cap.
     const subject = harness({

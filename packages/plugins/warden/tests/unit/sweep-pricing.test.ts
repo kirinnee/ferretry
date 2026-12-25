@@ -41,7 +41,7 @@ describe('the sweep over a day of finished investigations', () => {
     const priced = (subject.state().investigations ?? []).filter(record => record.costUsd === 0.25);
     should(priced).have.length(COUNT);
     should(asked).have.length(COUNT);
-    should(subject.state().costAverage).deepEqual({ count: COUNT, totalUsd: COUNT * 0.25 });
+    should(subject.state().costAverage).deepEqual({ count: COUNT, totalUsd: COUNT * 0.25, maxUsd: 0.25 });
   });
 
   it('should ask again next sweep for an investigation that is not priced yet', async () => {
