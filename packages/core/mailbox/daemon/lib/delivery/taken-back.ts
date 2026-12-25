@@ -67,6 +67,10 @@ export async function cutOffBySendNow(ports: TakenBackPorts, id: SessionId, reco
   return (
     record.fate !== 'queued' &&
     record.busyTyped !== true &&
+    // A message that was never typed (kept untyped, or held for a revive) was not cut off by anything: the daemon's retype is the
+    // road that types it later, and it must stay open.
+    record.untyped !== true &&
+    record.held !== true &&
     ports.interruptCauses?.sendNowStoppedSince?.(id, lastTypedMs(record)) === true
   );
 }

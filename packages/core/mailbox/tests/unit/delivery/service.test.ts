@@ -447,6 +447,17 @@ describe('a message a send-now cut off is never typed again by the tracker', () 
     should(built.terminal.typed).be.empty();
   });
 
+  it('still types a message that was kept untyped, which no stop can have cut off', async () => {
+    const built = cutOff({ untyped: true });
+
+    await built.service.reattempt(ID, 'send-0', {
+      by: 'daemon',
+      expected: { attempt: 1, attemptAt: at('2026-08-01T11:59:00.000Z') },
+    });
+
+    should(built.terminal.typed).eql([EARLIER_WORDS]);
+  });
+
   it('still retypes a message that sat in Claude’s own queue, which nobody stopped', async () => {
     const built = cutOff({ fate: 'queued' });
 
