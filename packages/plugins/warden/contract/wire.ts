@@ -312,7 +312,7 @@ export function wardenNotes(written: unknown): readonly string[] {
     ...(jobKeys.length === 0
       ? []
       : [
-          `Not in effect yet, so a change does nothing: ${jobKeys.join('; ')}. The Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running.`,
+          `Not in effect yet: ${jobKeys.join('; ')}. ${jobKeys.length === 1 ? 'This version does not use it; a later update may, with the value that stands here.' : 'This version does not use them; a later update may, with the values that stand here.'} The Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running.`,
         ]),
     ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
       ? [

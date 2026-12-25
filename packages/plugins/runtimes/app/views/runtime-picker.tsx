@@ -263,6 +263,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       () => ({
         api,
         catalogs,
+        client,
         canControl: true,
         onClose: () => close(true),
         onModelChosen: (model: string) => {
