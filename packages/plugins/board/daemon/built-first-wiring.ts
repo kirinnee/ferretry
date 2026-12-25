@@ -16,6 +16,7 @@ import {
   type WorkStageRequest,
 } from '../contract/index.ts';
 import { GitChangeRead } from './adapters/change-read.ts';
+import { startRefusal } from './adapters/may-start.ts';
 import { OwnerAnswers } from './adapters/owner-answers.ts';
 import { ConversationLedger } from './adapters/owner-said.ts';
 import { AsksSpecAsks } from './adapters/spec-asks.ts';
@@ -40,7 +41,7 @@ const HISTORY = 200;
 export interface BuiltFirstNeeds {
   readonly asks: AsksApiV2;
   readonly kernel: Pick<KernelPorts, 'spawn' | 'roots' | 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder' | 'list' | 'causes' | 'rosterComplete'>;
   readonly store: Pick<WorkPorts['store'], 'workAt'> & {
     get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined>;
     read(scope: 'all'): Promise<{ readonly cards: readonly Task[] }>;
@@ -77,7 +78,8 @@ export interface BuiltFirstNeeds {
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** Whoever repairs the small notes of a loop's result: the first taker of `board.result-repair`. */
   readonly repairer?: () => ResultRepairTaker | undefined;
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
+  /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
   readonly warn: (message: string) => void;
 }
 
@@ -151,6 +153,18 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     hisPress: async (ferret, task) =>
       task.work.triage === undefined || smallAndSafe(task) ? await hisPress(task, ferret) : undefined,
     boardOn: needs.boardOn,
+    // When it stopped, or nothing: it runs, it cannot be read, or the Board may not start it again (the owner's or the Warden's stop, a limit),
+    // where "Have it planned" would reach nobody: nobody is asked then.
+    stoppedSince: async ferret => {
+      const id = FerretIdSchema.safeParse(ferret);
+      const record = id.success ? await needs.ferrets.get(id.data) : undefined;
+      if (record?.state !== 'stopped') return undefined;
+      if ((await startRefusal(needs.ferrets, ferret).catch(() => 'cannot be read')) !== undefined) return undefined;
+      const at = Date.parse(record.stateAt);
+      return Number.isFinite(at) ? at : undefined;
+    },
+    nowMs: () => needs.kernel.clock.nowMs(),
+    cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
     leads,
@@ -191,7 +205,9 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
             plan
               ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
               : 'Your yes to the plan stands, but its rounds were never started.',
-            `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
+            facts.stopped === true
+              ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
+              : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
           ]
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)
@@ -213,7 +229,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
           ],
           recommended: REVIEW_IT,
           why: off ? 'A plan says what is built before you say yes.' : 'Only the ferret that wrote it has seen it.',
-          after: `${name} is told what you pressed.`,
+          after: facts.stopped === true ? 'Your answer is kept on the task.' : `${name} is told what you pressed.`,
         });
       },
       state: async entry => await needs.unreviewed.asks.state(entry),
@@ -226,7 +242,10 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
 
   /** The other end of a job: the one item that tells the owner it is finished. */
   const results = resultWiring({
-    ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, tell: needs.tell, warn: needs.warn },
+    ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, warn: needs.warn },
+    tell: async (ferret, text, key, about) => {
+      await needs.tell(ferret, text, key, about);
+    },
     now: () => needs.kernel.clock.nowMs(),
     standing: needs.standing,
     find: needs.asks,
