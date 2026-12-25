@@ -213,6 +213,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     loaded: async () => await ready(),
     harnessOf,
     processIdentityOf: async ferret => await late.processIdentity?.(ferret),
+    startReport: message => log.info(message),
   });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.

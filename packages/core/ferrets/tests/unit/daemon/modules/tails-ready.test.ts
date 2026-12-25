@@ -27,6 +27,7 @@ function startedDaemon(options: { host?: boolean } = {}) {
   const state: { now: HostState; listener?: (state: HostState) => void } = { now: 'stopped' };
   const reads: { readonly ferret: string; readonly give: () => void; readonly end: () => void }[] = [];
   const stops: (() => void | Promise<void>)[] = [];
+  const said: string[] = [];
   const peer = {
     call: async (_id: unknown, method: string, body: unknown) => {
       if (state.now !== 'up') return closed;
@@ -68,6 +69,7 @@ function startedDaemon(options: { host?: boolean } = {}) {
       lifecycle: { onStop: stop => void stops.push(stop) } as TailsDeps['kernel']['lifecycle'],
     },
     loaded: async () => await loaded,
+    startReport: message => void said.push(message),
     registry: { list: () => ferrets as never, get: id => ferrets.find(ferret => ferret.id === id) as never },
     harnessOf: () => ({
       transcriptStamp: async (ferret: string) => (ferret === 'fresh' ? undefined : { file: `/h/${ferret}.jsonl` }),
@@ -82,6 +84,7 @@ function startedDaemon(options: { host?: boolean } = {}) {
   return {
     clock,
     stops,
+    said,
     answered: async (): Promise<string[]> => {
       await turns();
       return [...answered].sort();
@@ -185,7 +188,43 @@ describe('when a daemon that has just started can say what a conversation holds'
   });
 
   test('a daemon with no Tail host answers at once', async () => {
-    expect(await startedDaemon({ host: false }).answered()).toEqual(ALL);
+    const daemon = startedDaemon({ host: false });
+    expect(await daemon.answered()).toEqual(ALL);
+    expect(daemon.said).toEqual([]);
+  });
+
+  test('one line per start says how long the chats waited, with counts and no names', async () => {
+    const daemon = startedDaemon();
+    daemon.list();
+    daemon.host('up');
+    await turns();
+    daemon.clock.advance(1_200);
+    daemon.rows('quick');
+    await turns();
+    expect(daemon.said).toEqual([]);
+    daemon.clock.advance(FIRST_ROWS_LIMIT_MS - 1_200);
+    daemon.rows('slow');
+    await turns();
+    daemon.host('parked');
+    await turns();
+    expect(daemon.said).toEqual([
+      'after this start the chats of 1 of 2 ferrets had their first rows, the last 1200 ms after the ferrets were found; 1 still waited after 5000 ms',
+    ]);
+  });
+
+  test('a Tail host that rests before the limit is said at once, and once', async () => {
+    const daemon = startedDaemon();
+    daemon.list();
+    daemon.host('up');
+    await turns();
+    daemon.clock.advance(400);
+    daemon.host('parked');
+    await turns();
+    daemon.clock.advance(FIRST_ROWS_LIMIT_MS);
+    await turns();
+    expect(daemon.said).toEqual([
+      'after this start the chats of 0 of 2 ferrets had their first rows; 2 still waited after 400 ms',
+    ]);
   });
 
   test('a daemon that stops while somebody waits leaves nothing running', async () => {
