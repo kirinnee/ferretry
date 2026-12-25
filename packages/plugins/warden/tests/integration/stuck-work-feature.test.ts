@@ -22,8 +22,8 @@ const stale = (id: string): TaskView =>
     { activity: 'stale', lastTouchedAt: '2026-12-22T08:00:00.000Z' as never },
   );
 
-/** A board that answers the stale query in two pages (so the walk across pages is read), and nothing else. */
-const board = (stuck: () => readonly TaskView[], cardOf: (id: string) => TaskView | undefined): BoardApi =>
+/** A board that answers the open-cards query in two pages (so the walk across pages is read), and nothing else. */
+const board = (stuck: () => readonly TaskView[]): BoardApi =>
   new Proxy({} as BoardApi, {
     get: (_target, property) => {
       if (property === 'then') return undefined;
@@ -32,7 +32,6 @@ const board = (stuck: () => readonly TaskView[], cardOf: (id: string) => TaskVie
           query.cursor === undefined
             ? { cards: stuck().slice(0, 1), nextCursor: stuck().length > 1 ? 'next' : null }
             : { cards: stuck().slice(1), nextCursor: null };
-      if (property === 'card') return async (id: string) => cardOf(id);
       if (property === 'orphanedCards') return async () => ({ cards: [] });
       if (property === 'cardWaits') return async () => [];
       if (property === 'remindedAt') return async () => ({});
@@ -42,11 +41,7 @@ const board = (stuck: () => readonly TaskView[], cardOf: (id: string) => TaskVie
 
 const online: FetchPort = { request: async () => new Response('', { status: 401 }) };
 
-const world = (
-  stuck: () => readonly TaskView[],
-  withBoard = true,
-  cardOf: (id: string) => TaskView | undefined = () => undefined,
-) => {
+const world = (stuck: () => readonly TaskView[], withBoard = true) => {
   const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-22T08:00:00.000Z' });
   const ferrets = new FakeFerrets();
   Object.assign(ferrets, { rosterComplete: async () => true });
@@ -60,7 +55,7 @@ const world = (
     conversation: fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never }),
     asks,
     usage: () => undefined,
-    board: () => (withBoard ? board(stuck, cardOf) : undefined),
+    board: () => (withBoard ? board(stuck) : undefined),
     runtimes: () => fakeRuntimes(),
     terminals: () => fakeTerminals([], {}),
     monotonicMs: () => fake.kernel.clock.nowMs(),
@@ -97,11 +92,7 @@ describe('the way up for stuck work, through the real subsystem', () => {
     // Arrange
     let tasks: readonly TaskView[] = [stale('F1')];
     let woken: TaskView | undefined;
-    const { subsystem, pass, said } = world(
-      () => tasks,
-      true,
-      () => woken,
-    );
+    const { subsystem, pass, said } = world(() => [...tasks, ...(woken === undefined ? [] : [woken])]);
     const disarm = subsystem.arm();
     try {
       // Act + Assert: stuck, and listed after the first hour

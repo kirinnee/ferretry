@@ -6,7 +6,7 @@ import { cardUnmoved } from '../lib/stuck-unmoved.ts';
 import { isoFromMs } from '../lib/time.ts';
 import { BINARY } from './shared.ts';
 import type { WardenFeature } from './types.ts';
-import type { TaskId, TaskView } from '@ferretry/plugin-board/contract';
+import type { TaskView } from '@ferretry/plugin-board/contract';
 
 /** How soon after the Warden starts the FIRST look is taken: counting starts there, and nothing older is told for an hour after. */
 const FIRST_LOOK_MS = 30_000;
@@ -20,36 +20,40 @@ export default {
   id: 'stuck-work',
   register: ({ host, kernel, agenda, remedies, fleetNow, late, currentConfig }) => {
     const store = new StateStuckWork(kernel.state);
+    /** The open cards as the look's one read saw them, by key. */
+    let open: ReadonlyMap<string, TaskView> = new Map();
     const sweep = new StuckWorkSweep({
+      // ONE read of every open card per look: the stale ones are the first list, and the remembered and the reminded are asked of the
+      // same snapshot (`unmoved`), so no card is read one by one.
       staleTasks: async () => {
         const board = host.board();
-        if (board === undefined) return [];
-        const tasks: TaskView[] = [];
+        if (board === undefined) {
+          open = new Map();
+          return [];
+        }
+        const cards: TaskView[] = [];
         let cursor: string | undefined;
         do {
           const page = await board.cardsPage({
-            activity: 'stale',
             state: 'open',
             limit: 500,
             ...(cursor === undefined ? {} : { cursor }),
           });
-          tasks.push(...page.cards);
+          cards.push(...page.cards);
           cursor = page.nextCursor ?? undefined;
         } while (cursor !== undefined);
-        return tasks;
+        open = new Map(cards.map(card => [`task:${card.id}`, card]));
+        return cards.filter(card => card.activity === 'stale');
       },
       reminded: async () => {
         const board = host.board();
         return board === undefined ? {} : await board.remindedAt();
       },
-      unmoved: async remembered => {
-        const board = host.board();
-        if (board === undefined) return [];
-        const cards = await Promise.all(
-          remembered.map(async task => ({ task, card: await board.card(task.key.slice('task:'.length) as TaskId) })),
-        );
-        return cards.flatMap(({ task, card }) => (card !== undefined && cardUnmoved(card, task) ? [card] : []));
-      },
+      unmoved: async remembered =>
+        remembered.flatMap(task => {
+          const card = open.get(task.key);
+          return card !== undefined && cardUnmoved(card, task) ? [card] : [];
+        }),
       resting: async () => await agenda.restingItems(),
       fleet: fleetNow,
       extra: async () => await stuckRowSourcesOf(kernel).rows(),

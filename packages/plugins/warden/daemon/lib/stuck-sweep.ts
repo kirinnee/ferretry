@@ -86,12 +86,15 @@ export class StuckWorkSweep {
     const reminders = Object.entries(reminded).flatMap(([id, at]) =>
       staleKeys.has(`task:${id}`) || known[`task:${id}`] !== undefined ? [] : [{ key: `task:${id}`, since: at }],
     );
-    const [kept, fresh] = await Promise.all([
+    const [keptAll, freshAll] = await Promise.all([
       asked.length === 0 ? [] : ports.unmoved(asked),
       reminders.length === 0 ? [] : ports.unmoved(reminders),
     ]);
-    // A remembered card the board reminded AGAIN since it was first seen stuck, and still has not moved, has not answered a later
-    // reminder: its steps go on. Without one it is only held (nothing new is said).
+    // A card the board calls orphaned (its ferret ended) belongs to the older item "nobody working on it": not taken up here, and forgotten.
+    const kept = keptAll.filter(card => card.activity !== 'orphaned');
+    const fresh = freshAll.filter(card => card.activity !== 'orphaned');
+    // A remembered card the board reminded AGAIN since it was first seen stuck, and still has not moved, may go on: each step of it
+    // waits for a reminder of its own (`stuck-work.ts`). Without one it is only held (nothing new is said).
     const laterReminder = (card: TaskView): boolean =>
       Date.parse(reminded[card.id] ?? '') > Date.parse(known[`task:${card.id}`]?.since ?? '');
     const held = kept.filter(card => !laterReminder(card));
@@ -100,6 +103,7 @@ export class StuckWorkSweep {
       tasks: stale,
       held,
       woken,
+      reminders: Object.fromEntries(Object.entries(reminded).map(([id, at]) => [`task:${id}`, at])),
       items,
       fleet,
       memory,

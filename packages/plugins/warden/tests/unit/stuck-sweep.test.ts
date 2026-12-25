@@ -468,7 +468,7 @@ describe('a task the board reminded that answered the reminder at once', () => {
     // Arrange
     const subject = rig({
       tasks: [],
-      reminded: async () => ({ F2: at(30), F3: at(-30) }),
+      reminded: async () => ({ F2: at(DUE - 5), F3: at(-30) }),
       unmoved: async remembered => remembered.map(task => quietCard(task.key.slice('task:'.length))),
     });
     subject.stored = {
@@ -524,6 +524,26 @@ describe('a task the board reminded that answered the reminder at once', () => {
     // Assert
     should(subject.events).not.containEql('nudge');
     should(subject.stored?.things['task:F2']).eql({ since: at(0), lead: at(DUE), told: 'lead' });
+  });
+
+  it('should leave a card the board calls orphaned to the older item: reminded or remembered, it is not taken up', async () => {
+    // Arrange
+    const orphan = (id: string) =>
+      taskView({ owner: 'worker', assignee: 'worker', id: id as never }, { activity: 'orphaned' });
+    const subject = rig({
+      tasks: [],
+      reminded: async () => ({ F7: at(-30), F2: at(DUE - 5) }),
+      unmoved: async remembered => remembered.map(task => orphan(task.key.slice('task:'.length))),
+    });
+    subject.stored = { firstLook: at(0), things: { 'task:F2': { since: at(0) } } };
+    subject.clock = DUE;
+
+    // Act
+    await subject.sweep.look();
+
+    // Assert
+    should(subject.stored?.things).eql({});
+    should(subject.events).not.containEql('nudge');
   });
 
   it('should not ask about a reminded task the board still calls stale, or one already remembered', async () => {

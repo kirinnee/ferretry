@@ -38,6 +38,12 @@ import { isTerminalStatus, type WardenSessionView } from './types.ts';
 export const FIRST_LOOK_GRACE_MS = 60 * 60_000;
 
 /**
+ * A board reminder counts for a woken task only while it is younger than one of the task's periods plus this: a ferret that works
+ * again is not reminded again, so its mark gets old and nothing is said on it.
+ */
+const REMINDER_FRESH_SLACK_MS = 5 * 60_000;
+
+/**
  * How long an item that rests on its ferret waits for each step: Agenda's third nudge falls about 3.5 h after the rest began
  * (30 min, then 1 h, then 2 h), so by 4 h the ferret has had the reminders there are; the same again after the lead was told.
  */
@@ -116,6 +122,8 @@ export interface StuckPlanInput {
    * stale: a ferret that answers its reminder at once wakes within seconds. They go through the steps like a stale task.
    */
   readonly woken: readonly TaskView[];
+  /** When the board's sweep last reminded each task's ferret, by key (`task:<id>`): what each step of a woken task waits for. */
+  readonly reminders: Readonly<Record<string, string>>;
   /** Every open agenda item that rests on its ferret and is not snoozed. */
   readonly items: readonly RestingItem[];
   /** Every session this daemon holds, live and finished. */
@@ -146,6 +154,8 @@ interface Stuck {
   readonly laneName: string;
   /** A remembered task the board no longer calls stale whose card has not moved: nothing NEW is said about it. */
   readonly held: boolean;
+  /** A task the board no longer calls stale that its sweep reminded: each of its steps waits for a reminder of its own. */
+  readonly woken: boolean;
   /** When the newest event of the card's own history happened (an item has none). */
   readonly lastEventMs: number;
 }
@@ -164,6 +174,7 @@ const stuckTasks = (tasks: readonly TaskView[], held: boolean, woken = false): r
       {
         key: `task:${view.id}`,
         held,
+        woken,
         lastEventMs: latestEventMs(view),
         kind: 'task' as const,
         ferret: taskFerret(view),
@@ -180,6 +191,7 @@ const stuckItems = (items: readonly RestingItem[]): readonly Stuck[] =>
   items.map(item => ({
     key: `item:${item.id}`,
     held: false,
+    woken: false,
     lastEventMs: Number.NEGATIVE_INFINITY,
     kind: 'item' as const,
     ferret: item.ferret,
@@ -302,6 +314,9 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     ...stuckTasks(input.woken, false, true),
     ...stuckItems(input.items),
   ]) {
+    // A woken task counts only while its ferret is alive: a ferret that ended hands its card back through the board (or orphans it),
+    // and that way, not this one, tells the owner.
+    if (thing.woken && !alive(thing.ferret)) continue;
     const remembered = input.memory?.things[thing.key];
     // A card with an event of its own after the Warden first saw it stuck (a change of lane is one) has MOVED: it is a new thing.
     const kept =
@@ -314,6 +329,12 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     things[thing.key] = input.enabled ? seen : withoutListed(seen);
     if (!input.enabled || quiet) continue;
     const ended = !alive(thing.ferret);
+    const remindedMs = instantMs(input.reminders[thing.key] ?? '');
+    /** The board's reminder, while it is fresh: the only thing a woken task's steps wait for. */
+    const reminder =
+      remindedMs !== undefined && nowMs - remindedMs < thing.periodMs + REMINDER_FRESH_SLACK_MS
+        ? remindedMs
+        : undefined;
     // Listed already: it stays a row while it stays stuck.
     if (seen.listed !== undefined) {
       list.push(rowOf(thing, seen, fleet, ended));
@@ -326,7 +347,13 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
       // the first sight (the owner may have answered just now); a live ferret gets two periods, the reminders there are.
       const waited = nowMs - sinceMs;
       const lastWord = thing.kind === 'item' && ended ? ENDED_ITEM_WAIT_MS : 2 * thing.periodMs;
-      if (!(thing.kind === 'task' && ended) && waited < lastWord) continue;
+      // A woken task's lead step waits for a fresh reminder one period or more after the first sight, not for the clock.
+      if (
+        thing.woken
+          ? reminder === undefined || reminder < sinceMs + thing.periodMs
+          : !(thing.kind === 'task' && ended) && waited < lastWord
+      )
+        continue;
       // The live autonomous lead above it; none when the line ends at the owner (a top-level ferret, or a lead the owner drives
       // in an interactive chat, where a typed message would land in the middle of their conversation).
       const lead = leadFor(thing.ferret);
@@ -342,7 +369,13 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     }
     // The lead was told: one more period, and it is the owner's to read. A thing nobody above can be told about is the owner's at once
     // (a row whose item was refused is tried again at the next look, not left waiting for a period).
-    if (leadFor(thing.ferret) === undefined || nowMs - (instantMs(seen.lead) ?? nowMs) >= thing.periodMs)
+    // A woken task's owner step waits for a fresh reminder later than the one the lead was told on.
+    const leadMs = instantMs(seen.lead) ?? nowMs;
+    if (
+      thing.woken
+        ? reminder !== undefined && reminder > leadMs
+        : leadFor(thing.ferret) === undefined || nowMs - leadMs >= thing.periodMs
+    )
       list.push(rowOf(thing, seen, fleet, ended));
   }
   const tell: StuckMessage[] = [];
