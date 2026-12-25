@@ -183,11 +183,12 @@ describe('the slots other plugins fill', () => {
     expect(drawn.every(each => each.topic === 'A1' && each.subject === 'A1')).toBe(true);
   });
 
-  it('with no Agenda panel the Decisions tab is empty and the Log is the watches’ checks alone', async () => {
+  it('where the machine says the Agenda is off there is no Decisions tab and the Log is the watches’ checks alone', async () => {
     const drawn: Record<string, unknown>[] = [];
     const world = topicWorld();
     mounted = await mountShell(
       <TopicShell
+        off={['agenda']}
         panels={{ 'agenda.topic-checks': [{ plugin: 'loops', id: 'topic-checks', view: probe('checks', drawn) }] }}
       >
         <TopicPage now={NOW} onBack={() => undefined} runtime={world.runtime} tab="log" topic="A1" />
@@ -195,6 +196,7 @@ describe('the slots other plugins fill', () => {
     );
     await spin();
     const root = mounted.container as HTMLElement;
+    expect(root.querySelector('[data-tab="decisions"]')).toBeNull();
     expect(root.querySelector('[data-slot="agenda.topic-checks"] [data-probe="checks"]')).not.toBeNull();
     expect(root.querySelector('[data-slot="topics.log"]')).toBeNull();
   });

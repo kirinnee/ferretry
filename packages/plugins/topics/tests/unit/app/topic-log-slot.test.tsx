@@ -4,7 +4,7 @@ import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../app/features/topic-page.tsx';
 import { TOPIC_CHECKS_SLOT, TOPIC_LOG_SLOT } from '../../../contract/index.ts';
 import { mountShell } from '../../support/app/topic-mount.tsx';
-import { TopicShell } from '../../support/app/topic-shell.tsx';
+import { TopicShell, type TopicShellProps } from '../../support/app/topic-shell.tsx';
 import { topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
@@ -18,7 +18,7 @@ afterEach(async () => {
 const LOG = { [TOPIC_LOG_SLOT]: [{ plugin: 'agenda', id: 'topic-log', view: () => <p>the log</p> }] };
 const CHECKS = { [TOPIC_CHECKS_SLOT]: [{ plugin: 'loops', id: 'topic-checks', view: () => <p>the checks</p> }] };
 
-const said = async (off: readonly string[], panels: Record<string, (typeof LOG)[string]>): Promise<string> => {
+const said = async (off: readonly string[], panels: TopicShellProps['panels']): Promise<string> => {
   mounted = await mountShell(
     <TopicShell off={off} panels={panels}>
       <TopicPage onBack={() => undefined} runtime={topicWorld().runtime} tab="log" topic="A1" />
