@@ -115,11 +115,11 @@ export const startFailedWords = (cause: unknown): string => {
   return said === '' ? 'The ferret did not start. Try again.' : said;
 };
 
-/** The body of `POST /v1/ferrets` for this first ferret: auto mode, the runtime's default model, no label, not fast. */
+/** The body of `POST /v1/ferrets` for this first ferret: interactive mode (it is the person's own), the runtime's default model, no label, not fast. */
 export const startBody = (wrapper: string, folder: string, prompt: string) => ({
   runtime: wrapper,
   folder,
-  mode: 'auto' as const,
+  mode: 'interactive' as const,
   prompt: prompt.trim(),
 });
 

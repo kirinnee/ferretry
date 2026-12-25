@@ -50,7 +50,8 @@ export const emptyNewFerretDraft: NewFerretDraft = {
   runtime: '',
   folder: '',
   model: '',
-  mode: 'auto',
+  // Interactive: a ferret a person starts from this form is theirs, so it can ask them directly. Auto stays one tap away.
+  mode: 'interactive',
   fast: false,
   remoteControl: false,
   title: '',

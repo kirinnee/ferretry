@@ -50,3 +50,24 @@ export function StartedBy({
     </span>
   );
 }
+
+/**
+ * "WORKS ALONE: ASKS THROUGH FERRETRY" beside the title of an Auto ferret nobody's ferret started (an Auto ferret a person made, or one
+ * a program started): it cannot type to the person, it asks through Ferretry, and the person may still write to it in its chat. One quiet
+ * line in the same place and look as {@link StartedBy}; on a phone (`compact`) the short form, with the whole words as its tooltip.
+ */
+export const WORKS_ALONE_WORDS = 'Works alone: asks through Ferretry';
+
+export function WorksAlone({ compact = false }: { readonly compact?: boolean }) {
+  if (compact)
+    return (
+      <span className="fy-ferret-startedby" data-compact="" data-ferret-works-alone="" title={WORKS_ALONE_WORDS}>
+        Works alone
+      </span>
+    );
+  return (
+    <span className="fy-ferret-startedby" data-ferret-works-alone="" title={WORKS_ALONE_WORDS}>
+      {WORKS_ALONE_WORDS}
+    </span>
+  );
+}
