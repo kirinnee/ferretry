@@ -480,9 +480,9 @@ describe('the engine’s ferrets', () => {
       expect(look).toEqual({ standing: 'ended', stop: { by, why, atMs: Date.parse(STAMP) } });
     });
 
-    it('should name another plugin that stopped it, and say what ended it when the daemon did', async () => {
-      const ended = async (actor: Record<string, unknown>) =>
-        await reading(stopped({ kind: 'agent_crashed', exitCode: 1 }), {
+    it('should name another plugin that stopped it, and a crash by itself, whoever stopped it before', async () => {
+      const ended = async (actor: Record<string, unknown>, cause: Record<string, unknown> = { kind: 'stopped' }) =>
+        await reading(stopped(cause), {
           kind: 'read',
           causes: [line('start', { kind: 'owner' }), line('stop', actor)],
         });
@@ -492,6 +492,10 @@ describe('the engine’s ferrets', () => {
         stop: { by: 'other', why: 'the board plugin stopped it', atMs: Date.parse(STAMP) },
       });
       expect(await ended({ kind: 'daemon' })).toEqual({
+        standing: 'ended',
+        stop: { by: 'other', why: 'it ended before it said it was done (stopped)', atMs: Date.parse(STAMP) },
+      });
+      expect(await ended({ kind: 'plugin', id: 'board' }, { kind: 'agent_crashed', exitCode: 1 })).toEqual({
         standing: 'ended',
         stop: { by: 'other', why: 'the agent exited with code 1', atMs: Date.parse(STAMP) },
       });

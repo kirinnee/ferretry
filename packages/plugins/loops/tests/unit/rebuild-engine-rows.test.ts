@@ -68,13 +68,14 @@ describe('a round whose build is gone from its row', () => {
       await r.tick();
 
       expect(await r.told()).toContain('Round 1 was not finished: the build is not there any more.');
-      expect((await r.round())?.state).toBe('closed');
+      expect(await r.rounds.round('F12', 1)).toMatchObject({ state: 'closed', missed: true });
+      expect((await r.round())?.n).toBe(2);
     },
   );
 });
 
 describe('a step that keeps failing', () => {
-  it('should say, and go on, when the run cannot even be read to be stopped', async () => {
+  it('should say, and go on, when the run cannot be read again to be stopped', async () => {
     const r = await rebuildRig();
     r.fakes.board.facts = async () => {
       throw new Error('the Board is down');
@@ -82,7 +83,10 @@ describe('a step that keeps failing', () => {
     await r.tick();
     r.fakes.advance(11 * MINUTE);
     const get = r.runs.get.bind(r.runs);
+    let reads = 0;
     r.runs.get = async (task: string) => {
+      reads += 1;
+      if (reads === 1) return await get(task);
       throw new Error(`db down for ${task}`);
     };
 
