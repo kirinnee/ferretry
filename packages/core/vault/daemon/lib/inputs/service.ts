@@ -71,15 +71,7 @@ import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
-import {
-  deliverSet,
-  raiseSet,
-  redactedTarget,
-  restoredTarget,
-  reviveSetCard,
-  SET_RISK,
-  setTellOf,
-} from './secret-set.ts';
+import * as rows from './secret-set.ts';
 import { CODE_REJECTION_LIMIT, CodeRejections } from './code-rejections.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
@@ -376,7 +368,7 @@ export class InputRequestService {
   /** The agent raises. Nothing in `raise` was observed; everything in the answer and the card was. */
   async raise(sessionId: string, raise: InputRaise): Promise<InputAgentView> {
     if (raise.target.kind === 'secrets')
-      return await this.lock.run(sessionId, async () => await raiseSet(this, sessionId, raise));
+      return await this.lock.run(sessionId, async () => await rows.raiseSet(this, sessionId, raise));
     guardFields(raise.target, inputRaiseFields(raise));
     if (raise.target.kind === 'secret' && raise.source === undefined)
       throw new InputRequestError(
@@ -1191,7 +1183,7 @@ export class InputRequestService {
       ...request,
       prompt,
       fields,
-      target: await redactedTarget(this.deps.redact, request.target),
+      target: await rows.redactedTarget(this.deps.redact, request.target),
       ...(saved === undefined ? {} : { saved }),
     };
     if (facts === undefined) return withSaved;
@@ -1385,7 +1377,7 @@ export class InputRequestService {
         held.deliveries.delete(body.deliveryId);
         throw error;
       }
-      if (held.request.target.kind === 'secrets') return await deliverSet(this, held, body, owner);
+      if (held.request.target.kind === 'secrets') return await rows.deliverSet(this, held, body, owner);
       // The owner is told in the owner's words when Browsers' page target refused the Send (ruling #42 SF1).
       return await this.attempt(held, body, owner).catch((error: unknown) => {
         throw inOwnerWords(error, held.request.target.kind);
@@ -1703,7 +1695,7 @@ export class InputRequestService {
   }
 
   private async revive(event: InputEvent, now: number): Promise<void> {
-    if (event.target.kind === 'secrets') return await reviveSetCard(this, event, now, FINAL, FINISHED_KEPT_MS);
+    if (event.target.kind === 'secrets') return await rows.reviveSetCard(this, event, now, FINAL, FINISHED_KEPT_MS);
     if (event.type === INPUT_JOURNAL_EVENT_TYPES.delivering) return await this.interrupt(event);
     if (FINAL.has(event.state)) return await this.revived(event, now);
     if (event.type !== INPUT_JOURNAL_EVENT_TYPES.requested || event.expiresAt === undefined) return;
@@ -1780,7 +1772,7 @@ export class InputRequestService {
       id: event.requestId,
       sessionId: event.sessionId,
       agendaItemId: event.agendaItemId,
-      target: restoredTarget(event.target),
+      target: rows.restoredTarget(event.target),
       prompt,
       sensitivity: event.sensitivity,
       fields: [restoredField(event.sensitivity)],
@@ -1819,7 +1811,7 @@ export class InputRequestService {
       id: event.requestId,
       sessionId: event.sessionId,
       agendaItemId: event.agendaItemId,
-      target: restoredTarget(event.target),
+      target: rows.restoredTarget(event.target),
       prompt,
       sensitivity: event.sensitivity,
       fields: [restoredField(event.sensitivity)],
@@ -3321,7 +3313,7 @@ function riskOf(
           level: 'green',
           reason: `Saved encrypted${scopeWords(facts)}; ferrets can use it by name and never read it.`,
         };
-  if (facts.kind === 'secrets') return SET_RISK;
+  if (facts.kind === 'secrets') return rows.SET_RISK;
   if (facts.kind === 'page') return pageRiskOf(field, facts, seen.steered);
   if (sensitivity === 'private') return { level: 'amber', reason: PRIVATE_FLAG };
   // A code may echo, so the echo checks are skipped, but WHO reads it is checked first: "the ferret never sees it" is
@@ -3620,7 +3612,7 @@ function tellOf(
   const surface = surfaceWord(kind);
   const tool = `${named}_request_input`;
   if (kind === 'secret') return storeTellOf(request, state, reason, uncertain, unsettled);
-  if (kind === 'secrets') return setTellOf(request, state, reason);
+  if (kind === 'secrets') return rows.setTellOf(request, state, reason);
   if (uncertain)
     return `${request.agendaItemId} was interrupted while the owner's value was going into %${named}:${key}; it may be partly or fully typed there. Read the ${surface} before you act at once; if you still need a value, raise a fresh ${tool}, or ask the owner to take over the ${surface}.`;
   if (state === 'delivered' && request.outcome?.by.kind === 'sign-in-rule')
