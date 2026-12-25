@@ -26,6 +26,7 @@ import {
   faceWorldProblem,
 } from '../../src/fy-render/bounds.ts';
 import { admittedFyRenderHtmlTokens } from '../../src/fy-render/html-kit.ts';
+import { WATCHED } from './css.ts';
 import { createDrawer, type Drawer, DrawingRefused } from './drawer.ts';
 import { FACE_LOOK, faceTokenName } from './look.ts';
 
@@ -130,6 +131,8 @@ export const startFaceFrame = (): Drawer => {
   };
 
   const paint = (): void => {
+    // Hidden, nothing is laid out: the last drawing waits here until the face is shown. Only the first one may stand ready before.
+    if (!shown && stands) return;
     const html = waiting;
     waiting = null;
     if (html === null) return;
@@ -152,11 +155,14 @@ export const startFaceFrame = (): Drawer => {
     }
   };
 
+  const tooMany = (): boolean => {
+    messages += 1;
+    return messages > FACE_WIRE.messagesPerSecond;
+  };
   const hear = (data: unknown): void => {
     if (code === null) return;
     heard = Date.now();
-    messages += 1;
-    if (messages > FACE_WIRE.messagesPerSecond) {
+    if (tooMany()) {
       end('flood');
       return;
     }
@@ -191,9 +197,11 @@ export const startFaceFrame = (): Drawer => {
     code?.send({ kind: 'ping' });
   }, FACE_WIRE.pingMs);
 
-  const again = (): void => {
+  const again = (): void => fit(drawer.stillFits);
+  /** Weighed in the same turn as the change was heard, so before the browser paints it. */
+  const fit = (asked: () => boolean): void => {
     if (code === null) return;
-    if (drawer.stillFits()) {
+    if (asked()) {
       measure();
       return;
     }
@@ -201,7 +209,7 @@ export const startFaceFrame = (): Drawer => {
     wrong(problemOf('the drawing is too heavy for this window'));
   };
   window.addEventListener('resize', again);
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', again);
+  for (const question of WATCHED) matchMedia(question).addEventListener('change', again);
   // A hole also moves when something is scrolled, and with an animation, which tells nobody.
   document.addEventListener('scroll', measure, { capture: true, passive: true });
   setInterval(() => {
@@ -230,7 +238,7 @@ export const startFaceFrame = (): Drawer => {
     }
     // Never a letter or a number: a painted password field gets nothing.
     const key = faceKeyOf(event.key);
-    if (key === undefined || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!shown || key === undefined || event.ctrlKey || event.metaKey || event.altKey) return;
     const at = document.activeElement;
     if ((key === 'enter' || key === 'space') && at !== null && at !== document.body) {
       // A real button presses itself; a drawn one is pressed here. Either way the key was for it, not for the game.
@@ -244,10 +252,12 @@ export const startFaceFrame = (): Drawer => {
     code?.send({ key, kind: 'key' });
   });
 
-  const dress = ({ scheme, tokens }: FacePaint): void => {
+  const dress = ({ scheme, tokens }: FacePaint): boolean => {
     const { style } = document.documentElement;
+    const colours = admittedFyRenderHtmlTokens(tokens);
     style.colorScheme = scheme === 'dark' ? 'dark' : 'light';
-    for (const [name, value] of admittedFyRenderHtmlTokens(tokens)) style.setProperty(faceTokenName(name), value);
+    for (const [name, value] of colours) style.setProperty(faceTokenName(name), value);
+    return drawer.dress(new Map(colours.map(([name, value]) => [faceTokenName(name), value])));
   };
   const believe = (world: FaceWorld): boolean => {
     const problem = faceWorldProblem(world);
@@ -264,6 +274,10 @@ export const startFaceFrame = (): Drawer => {
     dress(message.paint);
     try {
       code = startWorker(message.code, hear, (event, started) => {
+        if (tooMany()) {
+          end('flood');
+          return;
+        }
         const problem = problemOf(event.message, inFile(event.lineno || undefined));
         // Before its first word the script was not read at all: a mistake in how it is written.
         if (started) wrong(problem);
@@ -285,9 +299,10 @@ export const startFaceFrame = (): Drawer => {
       code?.send({ kind: 'world', world: message.world });
       measure();
     }
-    if (message.kind === 'paint') dress(message.paint);
+    if (message.kind === 'paint') fit(() => dress(message.paint));
     if (message.kind === 'shown') {
       ({ shown } = message);
+      if (shown && waiting !== null) requestAnimationFrame(paint);
       code?.send(message);
     }
   };
