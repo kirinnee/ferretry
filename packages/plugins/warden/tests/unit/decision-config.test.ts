@@ -73,7 +73,7 @@ describe('what loosens', () => {
     ]);
     expect(decisionApiLoosens({}, { enabled: false })).toEqual([]);
     expect(decisionApiLoosens(named, { ...named, endpoint: 'https://example.test/a' })).toEqual([
-      'Decisions may be sent to another address: example.test',
+      'Decisions may be sent to example.test, which then gets your Jev key and what is asked',
     ]);
     expect(decisionApiLoosens(named, { ...named, model: 'other' })).toEqual([
       'Decisions may ask this model: other (was jev-latest)',
