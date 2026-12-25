@@ -10,6 +10,7 @@ import { ferretCommandPrompt } from '../command-prompt.ts';
 import { dialogRuleSource, ferretClearPane, type SayHint } from '../dialog-clear.ts';
 import { hintSay } from '../hint-say.ts';
 import { isTerminalStatus } from '../lib/types.ts';
+import { isDriven, stateAllows } from '../lib/interactive-gate.ts';
 import { ferretScreenState, unreadOf } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
