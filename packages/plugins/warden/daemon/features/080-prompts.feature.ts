@@ -10,6 +10,7 @@ import { ferretCommandPrompt } from '../command-prompt.ts';
 import { dialogRuleSource, ferretClearPane, type SayHint } from '../dialog-clear.ts';
 import { hintSay } from '../hint-say.ts';
 import { isTerminalStatus } from '../lib/types.ts';
+import { isDriven, stateAllows } from '../lib/interactive-gate.ts';
 import { ferretScreenState, unreadOf } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
@@ -25,6 +26,8 @@ import { FyRmHints } from '../lib/fy-rm-hint.ts';
 import { commandOverrules } from '../adapters/command-overrules.ts';
 import { contributeRoutes } from '../lib/feature-routes.ts';
 import { commandOverruleRoutes } from '../adapters/command-overrule-routes.ts';
+import { permissionHookRoutes } from '../adapters/permission-hook-routes.ts';
+import { WardenPermissionHook } from '../lib/permission-hook.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS, stopwatch } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -165,7 +168,28 @@ function register({
     live: localLiveFerrets(ferrets),
     fingerprint,
   });
+  // Claude's own permission hook: the Yes of a plain read on a REAL Claude, asked of the daemon by the call itself (`lib/permission-hook.ts`).
+  const permissionHook = new WardenPermissionHook({
+    enabled: async () => (await currentConfig()).enabled,
+    offlineNow,
+    ferret: async id => {
+      const session = (await fleetNow()).find(each => each.config.id === id);
+      return session === undefined
+        ? undefined
+        : { alive: !isTerminalStatus(session.state.status), driven: isDriven(session.config.mode) };
+    },
+    screenAllows: async id => stateAllows(await screenStateOf(id)) === 'press',
+    nowMs,
+    acted: (sessionId, action, outcome, detail) => {
+      acted(sessionId, action, outcome);
+      void late.service
+        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
+        .catch(error => kernel.log.info('fleet.warden_permission_hook_unlisted', { reason: String(error).slice(0, 200) }));
+    },
+    record: (type, data) => kernel.log.info(type, data),
+  });
   const commandPrompts = new WardenCommandPrompts({
+    hookAllowed: (id, command) => permissionHook.allowedNow(id, command),
     offlineNow,
     offlineKnown,
     overrule: {
@@ -264,6 +288,7 @@ function register({
     },
   };
   contributeRoutes(host.routes, commandOverruleRoutes(overrules));
+  contributeRoutes(host.routes, permissionHookRoutes(permissionHook));
   return {
     bindings: { builtInRules, newDialogClear, driven },
     port,
