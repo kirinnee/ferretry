@@ -16,6 +16,8 @@ export interface ResultRecordOut {
   readonly checks: readonly string[];
   /** The small notes, one line each; none: no "Repair them all". */
   readonly notes: readonly string[];
+  /** Set only for the result of a REPAIR, so the Board does not say a loop passed it: its commit is on the branch, or it is not. Absent: a pass. */
+  readonly repair?: 'landed' | 'not-landed';
 }
 
 /** What a task's plan and checks say: read when the result is made, never kept here. */
@@ -35,11 +37,17 @@ const MAX_NOTE = 400;
 const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
 /** A record the Board will take whatever the plan or a reviewer wrote: every line within the Board's bounds. */
-export const handedIn = (at: number, facts: Pick<ResultFacts, 'words' | 'checks'>, notes: readonly string[]): ResultRecordOut => ({
+export const handedIn = (
+  at: number,
+  facts: Pick<ResultFacts, 'words' | 'checks'>,
+  notes: readonly string[],
+  repair?: ResultRecordOut['repair'],
+): ResultRecordOut => ({
   at,
   words: cut(facts.words, MAX_WORDS),
   checks: facts.checks.slice(0, MAX_CHECKS).map(check => cut(check, MAX_CHECK)),
   notes: notes.slice(0, MAX_NOTES).map(note => cut(note, MAX_NOTE)),
+  ...(repair === undefined ? {} : { repair }),
 });
 
 /** The sentence of a pass: how many rounds it took, in plain words. Nothing of the plan's names comes into it. */

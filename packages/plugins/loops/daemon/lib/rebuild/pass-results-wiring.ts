@@ -35,10 +35,10 @@ type HandIn = (task: string, record: ResultRecordOut) => Promise<{ readonly ok: 
 export function resultsWiring(input: {
   readonly kernel: Pick<KernelPorts, 'jobs'>;
   readonly board: () => BoardApi | undefined;
-  readonly parts: Pick<LoopParts, 'runs' | 'board'>;
+  readonly parts: Pick<LoopParts, 'runs' | 'board' | 'limits'>;
   readonly books: Pick<BookStore, 'read' | 'beginRepair' | 'changeRepair'>;
-  /** Its `endedSince` finds the repairs under way after a start (as the engine finds ended runs); its `tellAfter` is the lead's line. */
-  readonly seats: Pick<SeatStore, 'endedSince' | 'tellAfter'>;
+  /** Its `finishedSince` finds the repairs under way after a start (as the engine finds finished runs: a task whose newer run still goes on is among them); its `tellAfter` is the lead's line. */
+  readonly seats: Pick<SeatStore, 'finishedSince' | 'tellAfter'>;
   readonly tries: Pick<Tries, 'open' | 'land' | 'close'>;
   readonly ferrets: Pick<LoopFerrets, 'start' | 'look' | 'stopAll' | 'leadStanding'>;
   /** The engine's own clean-copy runner (`checksIn`): the repair's checks run exactly as the loop's did. */
@@ -64,14 +64,24 @@ export function resultsWiring(input: {
     const plan = task === undefined ? undefined : planOf(task, input.settings(task.project));
     return plan?.ok === true ? plan.value.checks : undefined;
   };
-  const board = {
+  /**
+   * A pass with no Board to take it stays quiet (the engine's pass() asks nothing of it). A REPAIR is not done until its result was
+   * taken, so for it a Board that is missing or refuses THROWS and the next look tells it again.
+   */
+  const boardFor = (strict: boolean) => ({
     loopResult: async (task: string, record: ResultRecordOut): Promise<void> => {
       const handIn = (input.board()?.work as { loopResult?: HandIn } | undefined)?.loopResult;
-      if (handIn === undefined) return;
+      if (handIn === undefined) {
+        if (strict) throw new Error('the Board cannot take a result yet');
+        return;
+      }
       const answered = await handIn(task, record);
-      if (!answered.ok) warn('the Board did not take the result of a pass', { task, why: String(answered.error) });
+      if (answered.ok) return;
+      warn('the Board did not take the result of a pass', { task, why: String(answered.error) });
+      if (strict) throw new Error(`the Board did not take the result: ${String(answered.error)}`);
     },
-  };
+  });
+  const board = boardFor(false);
   const repairs = new RepairAll({
     run: async task => await parts.runs.get(task),
     books,
@@ -81,9 +91,16 @@ export function resultsWiring(input: {
     tries: input.tries,
     ferrets: input.ferrets,
     commands: input.commands,
-    board,
+    board: boardFor(true),
+    shut: async run => {
+      const gate = await parts.limits.gate(run.project);
+      return gate.open ? undefined : gate.reason;
+    },
     tellLead: async (run, kind, text) => await input.seats.tellAfter(run, kind, text, input.nowMs()),
-    endedTasks: async () => [...new Set((await input.seats.endedSince(0)).map(each => each.task))],
+    // Runs that ended or were followed by a newer run, and runs that still go on: one whose build passed may wait for its branch and already show its item.
+    endedTasks: async () => [
+      ...new Set([...(await input.seats.finishedSince(0)).map(each => each.task), ...(await parts.runs.active()).map(each => each.task)]),
+    ],
     nowMs: input.nowMs,
     warn,
   });

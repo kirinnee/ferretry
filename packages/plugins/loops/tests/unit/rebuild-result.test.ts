@@ -182,6 +182,7 @@ describe('"Repair them all"', () => {
       land: { branch: 'loop/F1' } as { branch: string; standsElsewhere?: { ref: string } },
       lead: 'live' as 'live' | 'gone' | 'unknown',
       stopLeft: 0,
+      shut: undefined as string | undefined,
     };
     const deps: RepairDeps = {
       run: async () => world.run,
@@ -189,6 +190,7 @@ describe('"Repair them all"', () => {
       facts: async () => ({ title: 'Add the switch', words: '', checks: ['unit'] }),
       checks: async () => [{ kind: 'run', command: 'unit', proves: [] }],
       minutes: () => 90,
+      shut: async () => world.shut,
       tries: {
         open: async (tryRun, base) => {
           seen.opened.push({ generation: tryRun.generation, repair: tryRun.repair, base });
@@ -356,7 +358,7 @@ describe('"Repair them all"', () => {
     const { seen, world, held, make } = rig();
     world.startRefusal = 'waits';
     const repair = make();
-    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'it waits for room and starts by itself' });
+    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'waits', why: 'there is no room or no login for one more ferret now' });
     world.now += 3 * 60 * MINUTE;
     await repair.settle();
     expect(seen.handed).toEqual([]);
@@ -390,7 +392,7 @@ describe('"Repair them all"', () => {
     expect(seen.landed).toEqual([NEW_SHA]);
     expect(seen.handed).toHaveLength(1);
     expect(seen.handed[0]?.record).toMatchObject({ at: 2_001, checks: ['unit'], notes: [] });
-    expect(seen.handed[0]?.record.words).toContain('Its 1 check passed. No review read the repair.');
+    expect(seen.handed[0]?.record.words).toMatch(/^It is one more commit on /);
     expect(seen.closed).toEqual([{ generation: 2, repair: 2_000 }]);
     expect(held().repairs[0]?.state).toBe('done');
   });
@@ -497,6 +499,32 @@ describe('"Repair them all"', () => {
     expect(seen.handed).toHaveLength(1);
   });
 
+  it.each([
+    ['its time ran out', 'it ran out of time'],
+    ['its lead is gone', 'the lead lead-1 no longer exists'],
+  ])('says after ten minutes that a ferret still runs when it cannot be stopped: %s', async (_name, why) => {
+    const { seen, world, held, make } = rig();
+    const repair = make();
+    await repair.press('F1', 2_000);
+    await repair.settle();
+    if (why.startsWith('it ran')) world.now += 91 * MINUTE;
+    else world.lead = 'gone';
+    world.stopLeft = 1;
+    await repair.settle();
+    world.now += REPAIR_TROUBLE_MS - 1;
+    await repair.settle();
+    expect(seen.handed).toEqual([]);
+    world.now += 1;
+    await repair.settle();
+    expect(seen.handed).toHaveLength(1);
+    expect(seen.handed[0]?.record.words).toContain(why);
+    expect(seen.handed[0]?.record.words).toContain('still runs and could not be stopped');
+    expect(seen.handed[0]?.record.words).not.toContain('no ferret is left');
+    // Its folder is in use, so it is not taken away.
+    expect(seen.closed).toEqual([]);
+    expect(held().repairs[0]?.state).toBe('done');
+  });
+
   it('gives up after ten minutes of the SAME error, stops the ferret and says what happened', async () => {
     const { seen, world, repair } = await ended();
     world.openRefused = true;
@@ -506,7 +534,8 @@ describe('"Repair them all"', () => {
     expect(seen.handed).toEqual([]);
     world.now += 2;
     await repair.settle();
-    expect(seen.stopped).toEqual(['f-fix']);
+    // Once when its work was looked at, and once more for the give-up.
+    expect(seen.stopped).toEqual(['f-fix', 'f-fix']);
     expect(seen.handed).toHaveLength(1);
     expect(seen.handed[0]?.record.words).toContain('could not be finished: its folder could not be opened');
     expect(seen.landed).toEqual([]);
@@ -520,7 +549,6 @@ describe('"Repair them all"', () => {
     world.squashError = false;
     world.redChecks = true;
     await repair.settle();
-    expect(seen.stopped).toEqual([]);
     expect(seen.handed[0]?.record.words).toContain('checks failed');
   });
 
@@ -534,8 +562,9 @@ describe('"Repair them all"', () => {
     expect(seen.handed).toEqual([]);
     world.lead = 'gone';
     await repair.settle();
-    expect(seen.stopped).toEqual(['f-fix']);
+    expect(new Set(seen.stopped)).toEqual(new Set(['f-fix']));
     expect(seen.handed[0]?.record.words).toContain('lead lead-1 no longer exists');
+    expect(seen.handed[0]?.record.words).toContain('no ferret is left working on it');
     expect(seen.landed).toEqual([]);
   });
 

@@ -136,7 +136,7 @@ export class BookStore implements AnswerSink {
   async changeRepair(
     task: string,
     which: Pick<Repair, 'generation' | 'at'>,
-    facts: Partial<Pick<Repair, 'ferret' | 'startedAt' | 'state' | 'made'>>,
+    facts: Partial<Pick<Repair, 'ferret' | 'startedAt' | 'state' | 'made' | 'green'>>,
   ): Promise<Repair | undefined> {
     let result: Repair | undefined;
     await this.change(task, book => {
