@@ -1341,6 +1341,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   (open, answered, closed without a pick), and never once the topic has a word. The rule is `topic-word-rule.ts`. A task a session starts
   with is born titled by the ferret's own title (`--name`), else the brief's own words, else "New work" (never the ferret's callsign), and
   its plan is asked as "Approve the plan: <title>" (while the title is still "New work", the first words of the plan's goal).
+  The item shows the plan of exactly the version the yes is for: its first screen says the goals under "Done when" (five, then how many more),
+  and what is hard to undo; the tab Plan holds every word of it (over more than one tab when it is long).
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
 - **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked
   under the version that stands, a link made before versions were kept reading as version 1) feeds every live decision (the dependency

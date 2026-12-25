@@ -96,6 +96,25 @@ describe('Change on the Board’s plan and spec question', () => {
     expect(answers(table)).toHaveLength(0);
   });
 
+  it('opens the box on an item that shows the plan in a tab too, and sends the words with Change', async () => {
+    const page = {
+      v: 1,
+      type: 'choice',
+      need: 'Say whether this is what you want.',
+      leftOut: [],
+      tabs: [{ id: 'plan', title: 'Plan', body: '## Goal' }],
+      ticks: { round: 1, done: {} },
+    };
+    const table = setup('board', round({ page }));
+    const root = await open(table);
+    expect(root.querySelector('[data-item-tab="plan"]')?.textContent).toBe('Plan');
+    await click(root, '[data-answer="change"]');
+    await typeInto(box(root) as HTMLTextAreaElement, 'Loop: yes, please.');
+    await click(root, '[data-ask-change-send]');
+    expect(answers(table)).toHaveLength(1);
+    expect(JSON.stringify(answers(table)[0])).toContain('Loop: yes, please.');
+  });
+
   it('brings the WHOLE block on screen (the box, Send and Cancel), not only the text field, so Send shows on a phone', async () => {
     const seen: Element[] = [];
     const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
