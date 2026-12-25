@@ -135,4 +135,16 @@ describe('the status line a launch carries', () => {
 
     should(run(line.command, 'x'.repeat(200_000))).eql({ out: '', code: 0 });
   });
+
+  it("should give the person's own line the input exactly as Claude sent it, its last newline included", () => {
+    // A line that reads its input with `while read` sees nothing at all when the input has lost its final newline.
+    const own = 'while read -r l; do echo "$l"; done';
+    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE), own });
+
+    const first = run(line.command, `${TURN}\n`);
+    const second = run(line.command, `${TURN}\n`);
+
+    should(first).eql({ out: `${TURN}\n`, code: 0 });
+    should(second).eql({ out: `${TURN}\n`, code: 0 });
+  });
 });
