@@ -197,6 +197,8 @@ export interface LadderLook {
   lineOf(point: StopPoint): ParentLine | undefined;
   /** What the stop's ferrets are now: all stopped, all running, or neither (or none named). */
   ferretsNow(point: StopPoint): 'stopped' | 'running' | 'mixed';
+  /** A parent who could not be asked for a whole step (held, or no confirmed delivery): gone past, like one who did not answer. */
+  gaveUp?(parentId: string): boolean;
 }
 
 // ── the ladder ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -286,7 +288,8 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
     } else if (point.stop.kind === 'stopped') {
       const now = look.ferretsNow(point);
       // Starting or moving the ferret again IS taking it over, but only once it was seen stopped (the act may still be under way).
-      if (now === 'running' && point.sawStopped === true) {
+      // A point that is already past its hard end (a file kept from before an update stepped back and forward) was not under way any more.
+      if (now === 'running' && (point.sawStopped === true || stopIsLate(stopAt, nowMs))) {
         next = withPoint(next, { ...point, state: 'settled', settled: 'it runs again', closedAt: nowIso(nowMs) });
         continue;
       }
@@ -321,6 +324,10 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
       if (askedIds.has(parent.id)) continue;
       // The person's surface could not be written to: go on up at once, never wait a step for it.
       if (parent.person === true && passed.some(each => each.name === parent.name)) continue;
+      if (look.gaveUp?.(parent.id) === true) {
+        passed = withPassed(passed, { name: parent.name, state: 'waiting-for-an-answer' });
+        continue;
+      }
       if (parentCanBeAsked(parent.state)) {
         target = parent;
         break;

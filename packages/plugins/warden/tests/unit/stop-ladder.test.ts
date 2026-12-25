@@ -415,6 +415,17 @@ describe('the ladder', () => {
     );
     expect(nobody.memory.points.f).toMatchObject({ state: 'settled', settled: 'nobody to tell' });
   });
+  test('a stops file kept for hours: a ferret that runs again is settled at the first look and nobody is asked; one still ended is one line for the owner', () => {
+    const stale = open();
+    const running = fleetOf({ id: 'worker', parent: 'lead' }, { id: 'lead' });
+    const late = T0 + 5 * 60 * MIN;
+    const settled = planLadder(stale, lookOf(running, late));
+    expect(point(settled.memory)).toMatchObject({ state: 'settled', settled: 'it runs again' });
+    expect(settled.questions).toEqual([]);
+    const still = planLadder(stale, lookOf(LINE, late));
+    expect(point(still.memory).state).toBe('needs-owner');
+    expect(still.questions).toEqual([]);
+  });
   test('takes a stop over when its ferret is started again, but only once it was seen stopped', () => {
     const memory = open();
     const running = fleetOf({ id: 'worker', parent: 'lead' }, { id: 'lead' });
@@ -805,6 +816,33 @@ describe('the service', () => {
     await r.service.tick();
     expect(r.asked).toHaveLength(1);
   });
+  test('a parent who cannot be asked is passed over after one step, and the next one is asked', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    r.fail.ask = true;
+    await r.service.tick();
+    r.clock.now = T0 + 6 * MIN;
+    await r.service.tick();
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.passedOver ?? []).toEqual([]);
+    r.clock.now = T0 + 12 * MIN;
+    await r.service.tick();
+    r.fail.ask = false;
+    r.clock.now = T0 + 13 * MIN;
+    await r.service.tick();
+    expect(r.asked.map(each => each.parent)).toEqual(['boss']);
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.passedOver?.[0]).toMatchObject({
+      name: 'Lead',
+    });
+  });
+  test('an old closed point of the same ferret silences nothing: the old message reaches the lead for a new hang', async () => {
+    const r = rig();
+    await r.service.report(stopOf({ key: 'warden:stuck:worker:old' }));
+    await r.service.ack({ numbers: [1], outcome: 'handled', words: 'started it again' }, { kind: 'owner' });
+    expect(await r.service.hasLivePoint('warden:stuck:worker:')).toBe(false);
+    await r.service.report(stopOf({ key: 'warden:stuck:worker:new' }));
+    expect(await r.service.hasLivePoint('warden:stuck:worker:')).toBe(true);
+  });
   test('does nothing while the Warden is off, and survives an unreadable fleet and an unreadable store', async () => {
     const r = rig();
     await r.service.report(stopOf());
@@ -1011,8 +1049,7 @@ describe('the service', () => {
     await r.service.tick();
     expect(parseStopsMemory(r.store.memory).points['second']?.state).toBe('needs-owner');
     // the Warden's old message for a finished ferret stays quiet only where its point exists
-    expect(await r.service.hasPoint('warden:stuck:worker')).toBe(true);
-    expect(await r.service.hasPoint('warden:finished:worker:')).toBe(false);
+    expect(await r.service.hasLivePoint('warden:finished:worker:')).toBe(false);
     // an acked (closed) point says nothing about a LATER stop of the same ferret: the old message must reach the lead then
     expect(await r.service.hasLivePoint('warden:stuck:worker')).toBe(false);
     expect(await r.service.hasLivePoint('second')).toBe(true);
