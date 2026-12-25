@@ -137,6 +137,8 @@ describe('the start doors', () => {
       'POST /v1/board/cards/:cardId/start',
       'POST /v1/board/tasks/:taskId/start',
       'POST /v1/ferrets',
+      // `fy new --auto`'s sentence before it starts: the start's own right (it reads only).
+      'POST /v1/ferrets/auto-preview',
       'POST /v1/lessons/run',
       'POST /v1/lessons/scan',
       'POST /v1/pack/routing/clean-up',

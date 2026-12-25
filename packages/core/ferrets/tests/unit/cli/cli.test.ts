@@ -285,10 +285,11 @@ describe('the ferrets cli half', () => {
   test('D-51 fy new --parent <id> sends the parent, as fy start does', async () => {
     const { verb, calls } = run({ [FERRET_ROUTES.start]: { id: 'kid' }, [FERRET_ROUTES.get]: ferret });
     expect(await verb('new [words...]', ['look'], { auto: true, cwd: '/abs', parent: 'lead' })).toBe(0);
-    expect(sentBody(calls[0])?.parent).toBe('lead');
+    const started = (list: typeof calls) => list.find(call => call.route === FERRET_ROUTES.start);
+    expect(sentBody(started(calls))?.parent).toBe('lead');
     const none = run({ [FERRET_ROUTES.start]: { id: 'kid' }, [FERRET_ROUTES.get]: ferret });
     expect(await none.verb('new [words...]', ['look'], { auto: true, cwd: '/abs' })).toBe(0);
-    expect(sentBody(none.calls[0])).not.toHaveProperty('parent');
+    expect(sentBody(started(none.calls))).not.toHaveProperty('parent');
   });
 
   test('V-0447 a bare stop prints its modes and is a usage error', async () => {

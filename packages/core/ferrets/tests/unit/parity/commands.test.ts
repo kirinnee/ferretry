@@ -649,7 +649,9 @@ describe('commands parity', () => {
       });
       const auto = run({ answers: startAnswers });
       expect(await auto.verb('new [words...]', ['look'], { auto: true, cwd: '/abs' })).toBe(0);
-      expect(auto.calls[0]?.init).toMatchObject({ body: { auto: true } });
+      // `--auto` first asks the daemon what it would use (a read that starts nothing), then starts: the START carries `auto`.
+      expect(auto.calls.map(call => call.route)).toContain(FERRET_ROUTES.autoPreview);
+      expect(auto.calls.find(call => call.route === FERRET_ROUTES.start)?.init).toMatchObject({ body: { auto: true } });
       const both = run({ answers: startAnswers });
       expect(await both.verb('new [words...]', ['look'], { auto: true, runtime: 'codex-beta' })).toBe(2);
       expect(both.err.join('\n')).toContain('--auto picks the runtime and the login');
