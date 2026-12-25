@@ -1,5 +1,5 @@
 /** The round store and the round runner (E9, E10): a make task's rounds, their routes and the `fy round` verbs, and the hooks Board declares for them. */
-import { LoopNowSources, RoundRoles, WorkDispatch } from '@ferretry/plugin-board/contract';
+import { Course, LoopNowSources, RoundRoles, WorkDispatch } from '@ferretry/plugin-board/contract';
 import { manifestFragment, route, verb } from '@ferretry/kernel/manifest';
 import { configure, configured, READ, reviewed, STORED, TEXT, use } from '../shared.ts';
 
@@ -207,8 +207,8 @@ export default manifestFragment({
     }),
   ],
   hooks: {
-    // The live ferrets of every round, for the board's capacity plan (Board declares `board.round-roles`; it never imports Loops)
+    // The live ferrets of every round, for the board's capacity plan (Board declares `board.course`; it never imports Loops),
     // the scheduler's orders for a make task's rounds (`board.work-dispatch`), and where each loop is now, for the cards (`board.loop-now`).
-    takes: [{ hook: RoundRoles }, { hook: WorkDispatch }, { hook: LoopNowSources }],
+    takes: [{ hook: Course }, { hook: RoundRoles }, { hook: WorkDispatch }, { hook: LoopNowSources }],
   },
 });
