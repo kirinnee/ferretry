@@ -93,6 +93,16 @@ const LONG_TEXT = 240;
 const LONG_LINES = 5;
 export const isLong = (text: string): boolean => text.length > LONG_TEXT || text.split('\n').length > LONG_LINES;
 
+/**
+ * A result card writes what the ferret said as "<name> says: <words>". That part is the point of the card: it holds what the owner must know before
+ * pressing, so it stands OPEN and is named after the ferret, never shut behind "Background".
+ */
+export const ferretSaysOf = (context: string): { readonly name: string; readonly words: string } | undefined => {
+  const match = /^([^\n:]{1,60}) says:(?:\s+([\s\S]*))?$/u.exec(context.trim());
+  const words = match?.[2]?.trim() ?? '';
+  return match === null || words === '' ? undefined : { name: (match[1] ?? '').trim(), words };
+};
+
 /** How much of a part is quoted into the composer: one line, enough to know which part is meant, and room left to write. */
 const QUOTE_AT = 90;
 

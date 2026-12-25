@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
-import { isLong } from '../../lib/ask-view.ts';
+import { ferretSaysOf, isLong } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
 import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
@@ -134,6 +134,8 @@ export function AgendaRoundWords({
   // An item (a round with a page) says what it leaves out in ONE place (`partShown`); its plain `context` only repeats the need and the tabs the
   // item draws itself, so it is never drawn here. A round with no page is drawn exactly as before.
   const page = itemPageOf(round);
+  // The card of a task's result: what its ferret said stands open under the ferret's name, the rest of the background stays as it was.
+  const says = agenda.links.tasks.length === 0 ? undefined : ferretSaysOf(agenda.context);
   const papers = linksText(
     (agenda.links.artifacts ?? []).map(paper => ({
       label: paper.title,
@@ -156,11 +158,11 @@ export function AgendaRoundWords({
         <div data-agenda-context="">
           <AskSection
             docKey={`agenda:${id}:context`}
-            label="Background"
+            label={says === undefined ? 'Background' : `What ${says.name} says`}
             onAsk={onAsk}
             part="background"
-            shut={isLong(agenda.context)}
-            text={agenda.context}
+            shut={says === undefined && isLong(agenda.context)}
+            text={says === undefined ? agenda.context : says.words}
           />
         </div>
       )}

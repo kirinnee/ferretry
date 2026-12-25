@@ -300,6 +300,33 @@ describe('parts left out', () => {
   });
 });
 
+describe('the card of a task\u2019s result', () => {
+  const long = `Nova says: ${'A long report of the work. '.repeat(30)}The old rows are deleted and cannot come back.`;
+  const resultRound = (tasks: string[]) => {
+    const read = roundOf({}, { type: 'got-it' });
+    (read as { page?: unknown }).page = undefined;
+    (read.agenda as { context: string }).context = long;
+    (read.agenda.links as { tasks: string[] }).tasks = tasks;
+    return read;
+  };
+
+  it('puts what the ferret said OPEN under its name, so a warning is read before the press', async () => {
+    mounted = await mountShell(<AgendaRoundWords daemon="d" id="A9" round={resultRound(['F1'])} />);
+    const part = mounted.container.querySelector('[data-ask-part="background"]');
+    expect(part?.getAttribute('aria-label')).toBe('What Nova says');
+    expect(part?.textContent).toContain('cannot come back');
+    expect(part?.querySelector('[aria-expanded]')).toBeNull();
+    expect(part?.textContent).not.toContain('Nova says:');
+  });
+
+  it('keeps the long background of any other item shut under its own name', async () => {
+    mounted = await mountShell(<AgendaRoundWords daemon="d" id="A9" round={resultRound([])} />);
+    const part = mounted.container.querySelector('[data-ask-part="background"]');
+    expect(part?.getAttribute('aria-label')).toBe('Background');
+    expect(part?.querySelector('[aria-expanded="false"]')).not.toBeNull();
+  });
+});
+
 describe('a long form', () => {
   it('puts each answer right under its question, and nothing under a section with no field', async () => {
     const { root } = await draw(longRound());

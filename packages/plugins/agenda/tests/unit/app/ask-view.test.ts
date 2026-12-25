@@ -3,6 +3,7 @@ import { DEFAULT_HOW_TO_RESOLVE } from '@ferretry/core-asks/contract/v2';
 import {
   aboutOf,
   backgroundOf,
+  ferretSaysOf,
   isLong,
   isLinksTab,
   isWhereTab,
@@ -19,6 +20,17 @@ it('draws a title as plain words', () => {
 });
 
 describe('quotesPart', () => {
+  it('reads the ferret\u2019s words of a result card, named after the ferret, and nothing from another text', () => {
+    expect(ferretSaysOf('Nova says: The old rows are deleted.')).toEqual({
+      name: 'Nova',
+      words: 'The old rows are deleted.',
+    });
+    expect(ferretSaysOf('Nova says:\n\n- One.\n- Two.')).toEqual({ name: 'Nova', words: '- One.\n- Two.' });
+    expect(ferretSaysOf('Nova says:')).toBeUndefined();
+    expect(ferretSaysOf('A plain background about what Nova says: nothing')).toBeUndefined();
+    expect(ferretSaysOf('')).toBeUndefined();
+  });
+
   it('knows a question about a part by the quote Ask writes', () => {
     expect(quotesPart('Hello\n\n> Background: old\n\nwhy?')).toBe(true);
     expect(quotesPart('a > b')).toBe(false);
