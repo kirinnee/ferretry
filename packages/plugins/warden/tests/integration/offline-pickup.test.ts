@@ -172,7 +172,7 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     should(w.sent).have.length(1);
   });
 
-  it('should inherit ordinary nudge fail-open semantics for unknown connectivity after a proved close', async () => {
+  it('should inherit ordinary nudge fail-open semantics for unclear connectivity after a proved close', async () => {
     const w = world();
     w.cut();
     await w.pass(30);
@@ -180,11 +180,32 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     w.restore();
     await w.pass(30);
     should(w.sent).have.length(3);
-    w.net['api.anthropic.com'] = 'hang';
-    w.net['api.openai.com'] = 'hang';
+    // A reset proves nothing: the fourth goes as an ordinary nudge would.
+    w.net['api.anthropic.com'] = 'reset';
+    w.net['api.openai.com'] = 'reset';
     await w.pass(90, 5_000);
     w.disarm();
     should(w.sent).have.length(4);
+  });
+
+  it('should bring every one of four ferrets in after a silent network, none lost and none twice', async () => {
+    const w = world();
+    w.cut();
+    await w.pass(30);
+    endTurns(w, ['f1', 'f2', 'f3', 'f4']);
+    w.restore();
+    await w.pass(30);
+    should(w.sent).have.length(3);
+    // The network now swallows packets: two silent tests are an outage, so the fourth waits instead of going.
+    w.net['api.anthropic.com'] = 'hang';
+    w.net['api.openai.com'] = 'hang';
+    await w.pass(2 * 60, 5_000);
+    should(w.sent).have.length(3);
+    // It answers again: the fourth comes, and nobody got a second continue.
+    w.restore();
+    await w.pass(3 * 60, 5_000);
+    w.disarm();
+    should([...w.sent].sort()).eql(['f1', 'f2', 'f3', 'f4']);
   });
 
   it('should not send twice for one unchanged ended turn across overlapping cuts', async () => {
