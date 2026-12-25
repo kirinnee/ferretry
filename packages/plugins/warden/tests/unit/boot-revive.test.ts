@@ -747,6 +747,20 @@ test('settling an older handoff never marks a newer death as already judged', as
   expect(w.starts).toEqual(['a']);
 });
 
+test('a computer restart is not held by a busy CPU alone: every ferret it took comes back, one after the other', async () => {
+  const w = await world(['a', 'b', 'c']);
+  Object.assign(w.ports, { startsHeld: () => true, startsCpuOnly: () => true });
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect([...w.starts].sort()).toEqual(['a', 'b', 'c']);
+});
+
+test('a computer restart is still held when memory, the disk or the internet holds', async () => {
+  const w = await world(['a', 'b']);
+  Object.assign(w.ports, { startsHeld: () => true, startsCpuOnly: () => false });
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect(w.starts).toEqual([]);
+});
+
 test('a revive after a computer restart is not added to the ferret’s streak of crashes', async () => {
   const w = await world();
   const streak = { times: [at(-300_000), at(-200_000)] };
