@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { type LoopRead, LoopsEndpoints } from '../../contract/index.ts';
 import { loopPartModel } from '../lib/loop-part.ts';
 import { inMachine } from './round-detail.tsx';
+import './loop-part.css';
 
 /** Read again every 15 s: a seat starting or ending is not published as an event. */
 const LOOP_EVERY_MS = 15_000;
@@ -56,11 +57,19 @@ export function LoopPart({ read, now }: { readonly read: LoopRead; readonly now:
                       </RouteLink>
                       {row.waiting === null ? null : <span className="fy-loop-part__quiet">waits for {row.waiting}</span>}
                     </td>
-                    <td>{row.model}</td>
-                    <td className="r">{row.minutes}</td>
-                    <td className="r">{row.tokens}</td>
-                    <td className="r">{row.money}</td>
-                    <td className="r">{row.context}</td>
+                    <td data-label="Model">{row.model}</td>
+                    <td className="r" data-label="Minutes">
+                      {row.minutes}
+                    </td>
+                    <td className="r" data-label="Tokens">
+                      {row.tokens}
+                    </td>
+                    <td className="r" data-label="Money">
+                      {row.money}
+                    </td>
+                    <td className="r" data-label="Fullest context">
+                      {row.context}
+                    </td>
                   </tr>
                 ))}
               </tbody>
