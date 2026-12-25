@@ -14,7 +14,7 @@
  * A file waiting offline for the outbox stays this device's own until it is uploaded: nobody else can
  * fetch bytes that have not reached the daemon.
  */
-import type { LocationDraft, LocationFix } from '@ferretry/app';
+import { type LocationDraft, type LocationFix, useKeepTab } from '@ferretry/app';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DraftItem } from '../../contract/index.ts';
 import type { SharedDraft } from './use-shared-draft.ts';
@@ -242,6 +242,8 @@ export function useSharedComposerItems({
     .filter(entry => entry.status === 'uploading')
     .map(entry => entry.file.name);
   const uploadingKey = uploadingNames.join('\n');
+  // A file still going up, or one that could not, is in no draft yet: it keeps the tab awake as the draft's own words do.
+  useKeepTab(attachments.entries.length > 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `uploadingKey` stands for the names
   useEffect(() => {
     reportUploading(uploadingNames);

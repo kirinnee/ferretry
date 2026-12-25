@@ -2738,6 +2738,12 @@ socket arrival against
 most 16 concurrent sockets (§13); a reconnect loop backing off to a 15-second cap costs about four
 arrivals a minute per stream, so the budgets hold — but they are budgets, not slack.
 
+**A tab nobody looks at gives its streams back** (`packages/app/src/shell/tab-rest.ts`). Hidden for 30 s with nothing under
+way, the reference client closes Device Sync, the chat's live text and the shared message box and keeps two sessions: its
+requests and `/v1/bus`, so sounds, notifications and counts go on. A chat tab goes from 5 of the 8 sessions to 2. Shown
+again it opens them at once and resumes each from where it stood. A voice call, words or files in a message box, or a
+message not sent yet keep every stream of the tab. This is the client's choice alone; nothing on the wire says it.
+
 One conformance rule for clients, because it is a credential-lifetime hazard and not a style point:
 **every session a client holds for a daemon — request, stream or pairing — must be owned by the same
 structure that unpairing and carrier-set replacement tear down.** A stream session outside that

@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
-import { ScreenHrefProvider } from '@ferretry/app';
+import { documentTabRest, ScreenHrefProvider } from '@ferretry/app';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import {
   CONVERSATION_FOLLOW_FERRET_HOOK,
@@ -259,6 +259,28 @@ const onCall = async (ferret = A, facts?: Record<string, unknown>) => {
 };
 
 describe('a voice call goes on when the person opens another page', () => {
+  test('and when the tab is hidden: the call keeps the page awake, wherever it is, until it ends', async () => {
+    let kept = 0;
+    const keep = spyOn(documentTabRest(), 'keep').mockImplementation(() => {
+      kept += 1;
+      return () => {
+        kept -= 1;
+      };
+    });
+    try {
+      const r = await onCall();
+      expect(kept).toBe(1);
+      await mounted?.render(r.app(null));
+      await settle();
+      expect(kept).toBe(1);
+      await interact(() => r.store.end(A));
+      await settle();
+      expect(kept).toBe(0);
+    } finally {
+      keep.mockRestore();
+    }
+  });
+
   test('on another conversation the stream stays, the mic still sends, the lock holds and A’s next reply is spoken', async () => {
     const r = await onCall();
     expect(r.followed).toEqual([A]);

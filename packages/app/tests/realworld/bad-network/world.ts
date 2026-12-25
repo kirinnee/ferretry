@@ -123,6 +123,8 @@ export const startWorld = async (options: {
   readonly voiceModels?: string;
   /** Starts a rendezvous on loopback: the daemon dials it and the app discovers it, so a session can cross a relay. */
   readonly relay?: boolean;
+  /** Runs the real Tail host beside the in-process daemon, so an open chat has rows and live text (see `startDaemon`). */
+  readonly tailHost?: true;
   /** A compiled `fyd` to run as a process instead of the in-process daemon (the speech host needs one). */
   readonly daemonBinary?: string;
 }): Promise<World> => {
@@ -161,6 +163,7 @@ export const startWorld = async (options: {
         version: generated.generated.appVersion,
         workOn: true,
         meterRoutes: true,
+        ...(options.tailHost === undefined ? {} : { tailHost: options.tailHost }),
         seed: seedHome,
       });
     // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY

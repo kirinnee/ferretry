@@ -293,7 +293,12 @@ async function exercise(seed: number): Promise<ReadonlySet<string>> {
     expect(errors).toEqual([]);
   };
   try {
-    for (const tab of tabs) observe(tab.store.start());
+    // Only the read of the first start brings the copy into memory, so that is the one to be slow, and the one to fail.
+    for (const [at, tab] of tabs.entries()) {
+      cache.slowRead = at === 0;
+      cache.failRead = at === 1;
+      observe(tab.store.start());
+    }
     await settle();
     for (let step = 0; step < 120; step += 1) {
       const tab = tabs[random(2)]!;
