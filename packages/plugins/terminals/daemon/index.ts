@@ -996,8 +996,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
           capture: async (ferret, extent, ink) => {
-            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts).
-            consoleWatch.read(ferret);
+            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts). The
+            // chat page's activity line polls it too, but only for the visible frame (`scope=screen`, the one reader that asks): a page
+            // that merely SHOWS the ferret is no person at its keys, so it takes no lease. The Console asks for the history.
+            if (extent !== 'screen') consoleWatch.read(ferret);
             const pane = await panes.of(ferret as FerretId);
             if (pane === undefined) return undefined;
             const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {
