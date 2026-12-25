@@ -183,3 +183,28 @@ describe('what keeps the plan and the yes as they were', () => {
     }
   });
 });
+
+describe('the owner turns the loop answer to yes while the plan of a tiny task waits for him', () => {
+  it('should take the item back and tell the one who turned the answer; its plan written again is taken at once, with no new item', async () => {
+    const loops = decidedAs('on', said('no'));
+    const world = workWorld([atSpec(tiny())], { loops, roundsInUse: true });
+    await world.spec.write(F1, { markdown: THREE_LINES }, LEAD);
+    // "loop: no": the owner is asked, as ever.
+    should(world.raised.approvals).have.length(1);
+
+    const turned = await world.spec.turnLoop(F1, LEAD, async () => {
+      loops.rows.set(F1, said('yes', 'owner'));
+    });
+
+    // The old item is taken back and, with the rule "tiny + loop yes", nothing asks him again: the one who turned the answer is told.
+    should(turned.notAsked).equal('write-again');
+    should(world.raised.approvals).have.length(1);
+    should((world.store.cards.get(F1) as Task).work?.stage).equal('spec');
+
+    // Its plan written again is taken at once, and no new item is raised.
+    const again = await world.spec.write(F1, { markdown: THREE_LINES }, LEAD);
+    should(again.approval).containEql({ state: 'approved', approver: 'none' });
+    should(world.raised.approvals).have.length(1);
+    should((world.store.cards.get(F1) as Task).work?.stage).equal('work');
+  });
+});
