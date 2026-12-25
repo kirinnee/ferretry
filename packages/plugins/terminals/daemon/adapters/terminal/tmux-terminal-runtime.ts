@@ -267,7 +267,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     const agent = input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {};
     const folder = input.openedBy?.by === 'agent' ? await this.ownKill.ask() : undefined;
     const base = { ...(await this.environment()), ...agent };
-    const environment = this.ownKill.into(folder, base);
+    // The two bash functions ride in the pane's environment: the login shell below is started by tmux itself, with no /bin/sh in between.
+    const environment = { ...this.ownKill.into(folder, base), ...this.ownKill.functions(folder) };
     const result = await this.tmux.execute([
       'new-session',
       '-d',

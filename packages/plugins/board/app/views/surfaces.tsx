@@ -228,12 +228,16 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     );
   };
 
-/** `reference:&` — a `&F12` written anywhere: a link when the task exists on this machine, plain text when not. */
+/**
+ * `reference:&` — a `&F12` written anywhere: a link when the task exists on this machine, plain text when not. A place that NAMES a task
+ * for a reader (an item's Tasks row) asks for its title (`as: 'title'`): the link then says the title, and the code only while none is known.
+ */
 const taskReferenceRenderer = (runtime: BoardRuntime): AppComponent<RendererProps> =>
   function TaskReference({ value }: RendererProps): ReactNode {
     const written = String(typeof value === 'string' ? value : ((value as { id?: unknown } | null)?.id ?? ''))
       .replace(/^&/u, '')
       .toUpperCase();
+    const byTitle = (value as { as?: unknown } | null)?.as === 'title';
     const known = TASK_ID_PATTERN.test(written);
     const state = useBoardTask(runtime.store, THIS_MACHINE, known ? written : 'F1', { beat: false });
     const read = useMemo(() => (state.task === null ? [] : [state.task]), [state.task]);
@@ -243,7 +247,7 @@ const taskReferenceRenderer = (runtime: BoardRuntime): AppComponent<RendererProp
     if (!proves(written)) return <>{formatTaskRef({ id: written })}</>;
     return (
       <RouteLink onNavigate={navigateTo} title={state.task?.title} to={taskPagePath(written)}>
-        {formatTaskRef({ id: written })}
+        {(byTitle ? state.task?.title : undefined) ?? formatTaskRef({ id: written })}
       </RouteLink>
     );
   };

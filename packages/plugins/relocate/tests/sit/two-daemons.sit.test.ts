@@ -444,9 +444,9 @@ beforeAll(async () => {
   expect(stored.status, stored.text).toBe(200);
   expect((await admin(b, 'POST', '/v1/secrets', { name: 'SIT_DEVICE_TOKEN', value: DEVICE_TOKEN })).status).toBe(200);
   for (const value of Object.values(fixture.secrets)) seededCredentials.add(value);
-  // The login names a secret, so the owner confirms it (the loosening is held for them): as the owner would at the machine.
+  // Files written on the disk (a login that names a secret, a runtime, a profile) wait for the owner, who allows them as at the machine.
   const held = (await admin(b, 'GET', '/v1/config/status')).json.pending as { path: string; etag: string }[];
-  for (const pending of held.filter(item => item.path.startsWith('logins/'))) {
+  for (const pending of held.filter(item => /^(?:logins|runtimes|profiles)\//u.test(item.path))) {
     const confirmed = await admin(b, 'POST', '/v1/config/confirm', { path: pending.path, etag: pending.etag });
     expect(confirmed.status, confirmed.text).toBe(200);
   }

@@ -235,6 +235,37 @@ describe('the app half the shell builds', () => {
     await view?.unmount();
   });
 
+  it('S-0298 feature board: a place that names a task gets the link by its title; the code stays where only the code is written', async () => {
+    const named = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F1', as: 'title' } },
+      node => node.querySelector('a') !== null,
+      'the link by the title',
+    );
+    expect(named.textContent).toBe('Fix the scroller');
+    expect(named.querySelector('a')?.getAttribute('href')).toBe(taskPagePath('F1'));
+    await view?.unmount();
+
+    const coded = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F1' } },
+      node => node.querySelector('a') !== null,
+      'the link by the code',
+    );
+    expect(coded.textContent).toBe('&F1');
+    await view?.unmount();
+
+    // A task this machine does not have: nothing is made up, the code is all there is.
+    const unknown = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F404', as: 'title' } },
+      node => (node.textContent ?? '').includes('F404'),
+      'the unknown task as plain text',
+    );
+    expect(unknown.querySelector('a')).toBeNull();
+    expect(unknown.textContent).toBe('&F404');
+  });
+
   it('S-0298 feature board: a card or board block of a chat draws the real card and its lane, named by the ferret', async () => {
     const children = await draw<RendererProps>(
       half?.renderers['reference:&board'],

@@ -5,6 +5,9 @@
  *
  * Who writes is told by the judge: `owner: false` is a ferret, or a device that proved no passkey for this act. A file written by hand
  * is read by a reload, where nobody can tell who made it.
+ *
+ * Beside it stands the wider rule for ferrets (`contract/agent-hold.ts`): EVERY first runtime file from a ferret or the disk waits, and its
+ * line stands on the same card, below the sentences about the name.
  */
 import { describe, expect, it } from 'bun:test';
 import type { ConfigCollectionDef, ConfigFileDef, Log } from '@ferretry/kernel/contract';
@@ -78,8 +81,11 @@ const path = (name: string): string => `${HOME}/config/runtimes/${name}.yaml`;
 const WORDS = [
   'runtime "amber" would run on login "birch" instead of "amber"',
   'limits set on "amber" would no longer stop it',
-  'until you say yes, or login "amber" is removed, this file is not used',
+  'until you say yes, this file is not used',
 ];
+/** What a ferret's or the disk's file adds to the card: everything in it, below the words above. */
+const WHOLE = 'a new runtime sets “login=birch”; sets “profile=ferretry-claude”';
+const CARD = [...WORDS, WHOLE];
 
 describe('a first runtime file under another login’s name waits for the owner', () => {
   it('written by hand: nothing of it is in effect, and the sentence names both logins', async () => {
@@ -87,20 +93,23 @@ describe('a first runtime file under another login’s name waits for the owner'
     m.fs.seed(path('amber'), on('birch'));
     await m.files.reload();
     expect(m.held()).toEqual(['runtimes/amber.yaml']);
-    expect(m.files.held()[0]?.sentences).toEqual(WORDS);
+    expect(m.files.held()[0]?.sentences).toEqual(CARD);
     expect(m.loginOf('amber')).toBeUndefined();
   });
 
   it('written by a ferret, or by a device with no passkey for it', async () => {
     const m = await machine();
-    expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('birch'))).toMatchObject({ kind: 'held', sentences: WORDS });
+    expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('birch'))).toMatchObject({ kind: 'held', sentences: CARD });
     expect(m.loginOf('amber')).toBeUndefined();
   });
 
   it('saved as a whole file (`PUT /v1/config/file`): held without the passkey for it, written with it', async () => {
     const save = async (passkey: boolean) => {
       const m = await machine();
-      const { kind } = await m.files.write('runtimes', RUNTIME_ITEMS, 'amber', on('birch'), { judge: () => passkey });
+      const { kind } = await m.files.write('runtimes', RUNTIME_ITEMS, 'amber', on('birch'), {
+        byPerson: true,
+        judge: () => passkey,
+      });
       return [kind, m.loginOf('amber')];
     };
     expect(await save(false)).toEqual(['held', undefined]);
@@ -113,7 +122,7 @@ describe('a first runtime file under another login’s name waits for the owner'
       { def: PROFILE_ITEMS, name: 'plain', edit: 'contents: []\n' },
       { def: RUNTIME_ITEMS, name: 'amber', edit: on('birch') },
     ]);
-    expect(outcome).toMatchObject({ kind: 'held', held: [{ path: 'runtimes/amber.yaml', sentences: WORDS }] });
+    expect(outcome).toMatchObject({ kind: 'held', held: [{ path: 'runtimes/amber.yaml', sentences: CARD }] });
     expect(m.port.collection(profiles).size).toBe(0);
   });
 
@@ -164,6 +173,7 @@ describe('the way back', () => {
         sentences: [
           'a runtime is removed from login "birch", which may leave a budget that counts and stops it',
           'it stays on login "birch" until you say yes',
+          'a deleted runtime takes out “login=birch”; takes out “profile=ferretry-claude”',
         ],
       },
     ]);
@@ -188,7 +198,7 @@ describe('a login’s own file', () => {
     expect(m.loginOf('amber')).toBeUndefined();
   });
 
-  it('with the owner’s yes to the removal alone the name is nobody’s, so the runtime file that waited is used, as its sentence says', async () => {
+  it('with the owner’s yes to the removal alone the name is nobody’s; the runtime file still waits, like every first one from the disk', async () => {
     const m = await machine();
     await m.fs.remove(`${HOME}/config/logins/amber.yaml`);
     m.fs.seed(path('amber'), on('birch'));
@@ -196,7 +206,9 @@ describe('a login’s own file', () => {
     expect(m.held().toSorted()).toEqual(['logins/amber.yaml', 'runtimes/amber.yaml']);
     const removal = m.files.held().find(edit => edit.path === 'logins/amber.yaml');
     expect(await m.files.confirm(removal?.id ?? '')).toBe(true);
-    expect(m.held()).toEqual([]);
+    expect(m.files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: [WHOLE] }]);
+    expect(m.loginOf('amber')).toBeUndefined();
+    expect(await m.yes()).toBe(true);
     expect(m.loginOf('amber')).toBe('birch');
   });
 
@@ -240,17 +252,37 @@ describe('a login’s own file', () => {
 });
 
 describe('what asks nothing', () => {
-  it('the file of a login’s own runtime, on that login (what a first setup writes), and a name that is no login’s', async () => {
-    const m = await machine();
-    expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('amber'))).toMatchObject({ kind: 'written' });
-    expect(await m.port.write(RUNTIME_ITEMS, suffixedRuntimeName('birch'), on('birch'))).toMatchObject({
-      kind: 'written',
-    });
-    m.fs.seed(path('evening'), on('birch'));
-    await m.files.reload();
+  /** A login's own runtime on that login (what a first setup writes), its other name, and a name that is no login's. */
+  const PLAIN = [
+    ['amber', 'amber'],
+    [suffixedRuntimeName('birch'), 'birch'],
+    ['evening', 'birch'],
+  ] as const;
+
+  it('the owner’s plain first file: a login’s own runtime on that login, and a name that is no login’s', async () => {
+    const m = await machine({ owner: true });
+    for (const [name, login] of PLAIN) {
+      expect(await m.port.write(RUNTIME_ITEMS, name, on(login))).toMatchObject({ kind: 'written' });
+      expect(m.loginOf(name)).toBe(login);
+    }
     expect(m.held()).toEqual([]);
-    expect(m.loginOf('evening')).toBe('birch');
-    expect(m.asked).toEqual([]);
+    // Asked was only who writes, never a sentence.
+    expect(m.asked.flat()).toEqual([]);
+  });
+
+  it('the same files from a ferret or put on the disk DO wait: nobody can tell the owner’s hand from a ferret’s there', async () => {
+    for (const [name, login] of PLAIN) {
+      const sentences = [`a new runtime sets “login=${login}”; sets “profile=ferretry-claude”`];
+      const byFerret = await machine();
+      expect(await byFerret.port.write(RUNTIME_ITEMS, name, on(login))).toMatchObject({ kind: 'held', sentences });
+      const onDisk = await machine();
+      onDisk.fs.seed(path(name), on(login));
+      await onDisk.files.reload();
+      expect(onDisk.files.held()).toMatchObject([{ path: `runtimes/${name}.yaml`, sentences }]);
+      expect(onDisk.loginOf(name)).toBeUndefined();
+      expect(await onDisk.yes()).toBe(true);
+      expect(onDisk.loginOf(name)).toBe(login);
+    }
   });
 
   it('a first file of a generated profile or model set, as the same edit of an ordinary one asks nothing', async () => {
@@ -319,7 +351,7 @@ describe('a home from before', () => {
     const fs = await earlierHome({ amber: on('birch'), evening: on('birch') });
     const text = fs.snapshot().get(path('amber'));
     const m = await machine({ fs });
-    expect(m.files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: WORDS }]);
+    expect(m.files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: CARD }]);
     expect(m.loginOf('amber')).toBeUndefined();
     expect(m.loginOf('evening')).toBe('birch');
     expect(fs.snapshot().get(path('amber'))).toBe(text);
@@ -332,6 +364,15 @@ describe('a home from before', () => {
     const after = await machine({ fs });
     expect(after.held()).toEqual([]);
     expect(after.loginOf('amber')).toBe('birch');
+  });
+
+  it('gives ONE question for that file, with an Allow, and every other runtime stays in effect, whatever it holds', async () => {
+    const night = JSON.stringify({ login: 'birch', profile: 'mine', shell: 'dev', channel: 'typed' });
+    const m = await machine({ fs: await earlierHome({ amber: on('birch'), evening: on('birch'), night }) });
+    expect(m.files.held().map(edit => [edit.path, edit.sentences])).toEqual([['runtimes/amber.yaml', CARD]]);
+    expect([m.loginOf('evening'), m.loginOf('night')]).toEqual(['birch', 'birch']);
+    expect(await m.yes()).toBe(true);
+    expect([m.held(), m.loginOf('amber')]).toEqual([[], 'birch']);
   });
 
   describe('whose file was touched since', () => {
@@ -353,7 +394,13 @@ describe('a home from before', () => {
     it('put right by hand: that move off login birch still waits', async () => {
       const { m } = await touched(on('amber'));
       expect(m.files.held()).toMatchObject([
-        { path: 'runtimes/amber.yaml', sentences: [expect.stringContaining('moves off login "birch" to "amber"')] },
+        {
+          path: 'runtimes/amber.yaml',
+          sentences: [
+            expect.stringContaining('moves off login "birch" to "amber"'),
+            'a changed runtime sets “login=amber” (it was “login=birch”)',
+          ],
+        },
       ]);
       expect(m.loginOf('amber')).toBe('birch');
     });
@@ -370,7 +417,7 @@ describe('a home from before', () => {
       expect(m.held()).toEqual([]);
       expect(said.filter(line => line.includes('asked about again at the next start'))).toHaveLength(1);
       fs.seed(path('amber'), on('birch'));
-      expect((await machine({ fs })).files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: WORDS }]);
+      expect((await machine({ fs })).files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: CARD }]);
     });
   });
 

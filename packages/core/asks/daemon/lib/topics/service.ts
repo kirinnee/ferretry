@@ -104,6 +104,7 @@ import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { comparedOfItem, comparedOfStored, inItemWords, itemTopicRequestId, optionsOf, toCompared } from './item.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
+import { clipAtWord } from './clip-at-word.ts';
 import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { insertMessage, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 
@@ -193,6 +194,8 @@ const noDocument = (id: number): AskRefusedError =>
   new AskRefusedError(`ask A${id} has no document: it is not one of the two objects`, 'invalid');
 /** The two leads of a finished item's words. An agenda object writes no version row, so the older kind's mark (finished in the newest version row) has nowhere to live: for tonight the lead is the mark. It is forgeable by typing it, which only ever protects the item; a lasting mark is a stored shape and comes with the next piece. */
 const FINISHED_LEAD = 'Finished: ';
+/** What a long result ends with when its line is cut: every word is in the item's page "What came out". */
+const RESULT_TAIL = '… The rest is in the tab What came out.';
 const UNANSWERED_LEAD = 'You did not answer this: ';
 
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
@@ -1020,7 +1023,7 @@ export class TopicsService {
     const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
     const lead = kept ?? (answered ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
     const words = `${lead}${text}`;
-    const where = words.length > MAX_PART ? clipText(words, MAX_PART) : words;
+    const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
     // A result that does not fit in a line keeps every word in a page of the item.
     const item = {
       topic: read.topic,

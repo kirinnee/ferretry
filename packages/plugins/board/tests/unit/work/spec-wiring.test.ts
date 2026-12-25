@@ -58,7 +58,9 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
     asks: {
       raiseAgenda: async input => (raised.push(input), 'A9') as never,
       find: async () => ({ rows: [] }) as never,
+      show: async () => undefined,
       close: async () => undefined,
+      closeIfRevision: async () => ({ consumed: false }),
       topicFields: async () => undefined,
       ...(setAutonomy === undefined ? {} : { setTopicAutonomy: setAutonomy as never }),
     },

@@ -73,7 +73,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     {
       name: 'Decisions',
       from: 'standard',
-      hint: 'Every choice between options, each marked owner, lead, rule or new (new: the owner is asked, or only told when he pressed "Build it"). What the wish did not ask for is no new: ask him on the item.',
+      hint: 'Every choice between options, each marked owner, lead, rule or new (new: the owner is asked, or only told when he pressed "Build it"). What the wish did not ask for is no new: ask him on the item. The mark stands at the END, in brackets: "- Sort by month, not by name (new)"',
     },
     { name: 'Not doing', from: 'standard', hint: 'What is out of scope, so nobody wonders.' },
     {
@@ -158,6 +158,21 @@ export const specTemplate = (kind: WorkKind, depth: SpecDepth = 'full', options:
     .filter(section => applies(section, depth, { fits: true, ...options }))
     .map(section => `## ${section.name}\n\n<!-- ${section.hint} -->\n`);
   return [`# ${TITLES[kind]}\n`, ...sections].join('\n');
+};
+
+/** The words of the tiny template: the three lines a tiny make task with a loop writes for itself (goal, done when, one command). */
+export const TINY_TEMPLATE_NAME = 'tiny';
+
+/**
+ * The three-line plan of a tiny make task that has a loop: its goal, what says it is done and the ONE command that checks it. It is a
+ * make spec at the smallest depth plus its `Built check`, so the same validator reads it; nobody is asked about it.
+ */
+export const tinySpecTemplate = (): string => {
+  const names = ['Goal', 'Done when', 'Built check'];
+  const sections = SECTIONS.make
+    .filter(section => names.includes(section.name))
+    .map(section => `## ${section.name}\n\n<!-- ${section.hint} -->\n`);
+  return ['# Tiny make spec (three lines, no yes)\n', ...sections].join('\n');
 };
 
 const LEADING_SPACE = /^[ \t]*/;

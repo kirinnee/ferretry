@@ -3,6 +3,7 @@
  * folder. When the wait is over it is stopped first and only then called ended, or Ferretry would bring the old one back beside the new one.
  */
 import { describe, expect, test } from 'bun:test';
+import { RESUME_LEFT_TO_WARDEN } from '@ferretry/core-ferrets/contract';
 import { ferretsAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { RESTART_GRACE_MS, standingAfterRestart, waitsForRestart } from '../../daemon/lib/rounds/restart-wait.ts';
 import { HEAD_A } from '../support/rounds-facts.ts';
@@ -16,7 +17,12 @@ const world = (
   agoMs: number,
   skipped: readonly string[] = [],
   bootAgoMs = 120_000,
-  options: { readonly reportAgoMs?: number; readonly stopThrows?: boolean; readonly member?: boolean } = {},
+  options: {
+    readonly reportAgoMs?: number;
+    readonly stopThrows?: boolean;
+    readonly member?: boolean;
+    readonly why?: string;
+  } = {},
 ) => {
   let now = T0 - bootAgoMs;
   const stops: unknown[][] = [];
@@ -25,7 +31,7 @@ const world = (
     lastAutoResume: async () => ({
       at: new Date(T0 - (options.reportAgoMs ?? 0)).toISOString(),
       resumed: 0,
-      skipped: skipped.map(sessionId => ({ sessionId, reason: 'no' })),
+      skipped: skipped.map(sessionId => ({ sessionId, reason: options.why ?? 'no' })),
     }),
     stop: async (...args: unknown[]) => {
       stops.push(args);
@@ -54,6 +60,16 @@ describe('standing of a stopped member', () => {
   test('the resume said a final no for it: ended at once', async () => {
     expect(await world({ kind: 'terminal_gone' }, 60_000, ['b']).standing('b')).toBe('ended');
     expect(await world({ kind: 'terminal_gone' }, 60_000, ['other']).standing('b')).toBe('live');
+  });
+  test('the resume left it to the Warden, which brings it back a moment later: still waited for, and not stopped', async () => {
+    const handed = world({ kind: 'terminal_gone' }, 60_000, ['b'], 120_000, { why: RESUME_LEFT_TO_WARDEN });
+    expect(await handed.standing('b')).toBe('live');
+    expect(handed.stops).toEqual([]);
+    const tooLong = world({ kind: 'terminal_gone' }, RESTART_GRACE_MS, ['b'], RESTART_GRACE_MS, {
+      why: RESUME_LEFT_TO_WARDEN,
+    });
+    expect(await tooLong.standing('b')).toBe('ended');
+    expect(tooLong.stops).toHaveLength(1);
   });
   test('one terminal that dies in the middle of the day is ended at once: nothing of ours waits for it', async () => {
     // The daemon started three hours ago; the terminal died one minute ago.
@@ -175,6 +191,8 @@ const restartRig = async (
   cause: string,
   ended: 'with-restart' | 'without-restart' = 'with-restart',
   pick: 'builder' | 'reviewer' = 'builder',
+  /** What Ferretry's resume wrote down for this member; nothing: it made no report. */
+  skippedWhy?: string,
 ) => {
   const r = await rig();
   await r.ticks(2);
@@ -190,7 +208,14 @@ const restartRig = async (
       state.stopped
         ? { state: 'stopped', cause: state.cause, stateAt: new Date(state.stateAt).toISOString() }
         : { state: 'working' },
-    lastAutoResume: async () => null,
+    lastAutoResume: async () =>
+      skippedWhy === undefined
+        ? null
+        : {
+            at: new Date(state.stateAt + 1_000).toISOString(),
+            resumed: 0,
+            skipped: [{ sessionId: builder, reason: skippedWhy }],
+          },
     stop: async (ferret: string) => {
       events.push(`stop ${ferret}`);
       state.cause = { kind: 'stopped' };
@@ -238,6 +263,42 @@ describe('a loop after a computer restart', () => {
     expect(stopAt).toBeGreaterThanOrEqual(0);
     expect(nextStartAt).toBeGreaterThan(stopAt);
     expect((await r.round(1))?.missed).toBe(true);
+  });
+  test('the Warden took the builder over and brings it back: it is not stopped, and there is still ONE builder', async () => {
+    const { r, state, events, later } = await restartRig(
+      'terminal_gone',
+      'with-restart',
+      'builder',
+      RESUME_LEFT_TO_WARDEN,
+    );
+    await later(8);
+    state.stopped = false; // the Warden brought it back
+    await later(3);
+    expect(r.fakes.started).toHaveLength(1);
+    expect(events).toEqual([]);
+    expect((await r.round(1))?.missed).toBe(false);
+  });
+  test('the Warden took it over and gave it up: ten minutes after the start it is stopped FIRST, then ONE new builder starts', async () => {
+    const { builder, events, later } = await restartRig(
+      'terminal_gone',
+      'with-restart',
+      'builder',
+      RESUME_LEFT_TO_WARDEN,
+    );
+    await later(34);
+    expect(events).toEqual([]); // 8.5 minutes of looks: still waited for
+    await later(10);
+    expect(events).toEqual([`stop ${builder}`, 'start round:F12:2:builder']);
+  });
+  test('the resume said a real no for it: no wait, stopped first, then ONE new builder starts', async () => {
+    const { builder, events, later } = await restartRig(
+      'terminal_gone',
+      'with-restart',
+      'builder',
+      'Auto-resume after restart is off on this machine',
+    );
+    await later(3);
+    expect(events).toEqual([`stop ${builder}`, 'start round:F12:2:builder']);
   });
   test('a REVIEWER in the restart: one reviewer, the round is not missed', async () => {
     const { r, state, later } = await restartRig('terminal_gone', 'with-restart', 'reviewer');

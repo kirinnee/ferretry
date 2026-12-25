@@ -73,8 +73,9 @@ import {
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
-import { forLead, passWords, tripWords } from './lead-words.ts';
+import { forLead, type Placement, passWords, tripWords } from './lead-words.ts';
 import { passPull, runPullUrl } from './pull.ts';
+import { readPlacement } from './placement.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent, StartSeat, StepOptions } from './ledger.ts';
@@ -516,6 +517,38 @@ export class RoundRunner {
     );
   }
 
+  /**
+   * Whether a NEWER run of the task exists NOW. Read fresh right before the Board is asked, never from the entry (its `runGeneration`
+   * was read when the pass began, and the rows before it can take minutes): the owner's Go on may have started the next run since,
+   * and an older run's trip or pass must then neither move the task (stalled/built under a run that works) nor tell the lead so.
+   */
+  private async newerRun(entry: PendingEntry): Promise<boolean> {
+    const run = await this.deps.runs.get(entry.task);
+    return run !== undefined && run.generation > entry.generation;
+  }
+
+  /**
+   * Why the WORDS of a terminal row are no longer true, read fresh right before they are told (the Board's answer to a trip is kept
+   * first, and a lead that has ended leaves the text owed for a day):
+   *  1. a newer run exists (any trip, moved or not, and the end text of an older run);
+   *  2. for a trip that really STALLED the task (the Board said moved), the Board no longer holds THIS trip's question: the owner
+   *     already answered it. A refused stall and a trip that FAILED the task never made a hold, so the check never applies to them
+   *     (it would swallow their text); a Board that cannot be read THROWS here and the row stays owed.
+   */
+  private async wordsGone(entry: PendingEntry, built: string | null): Promise<string | undefined> {
+    const { message } = entry;
+    const trip = message.type === 'trip' ? message : undefined;
+    if (trip === undefined && !(message.type === 'text' && entry.kind.startsWith('end:'))) return undefined;
+    if (await this.newerRun(entry)) return 'a newer run was started';
+    if (trip?.stage !== 'stalled' || built === null) return undefined;
+    if ((JSON.parse(built) as { moved?: boolean }).moved !== true) return undefined;
+    const held = await this.deps.board.hold(entry.task);
+    if (held === undefined) return undefined;
+    return held.hold?.ask === tripKey(entry.task, entry.generation, entry.round)
+      ? undefined
+      : 'the owner already answered it';
+  }
+
   private async deliver(entry: PendingEntry): Promise<void> {
     const { ledger, board, wake } = this.deps;
     const why = await this.stale(entry);
@@ -529,6 +562,7 @@ export class RoundRunner {
       // The board moves first, once; what it answered is kept so a retry tells the same words.
       let built = entry.built;
       if (built === null) {
+        if (await this.newerRun(entry)) return await ledger.progress(entry, { voided: 'a newer run was started' });
         const facts = await board.facts(entry.task);
         const unchanged = facts?.specApproved === true && facts.specDigest === message.spec;
         const moved = unchanged
@@ -540,7 +574,9 @@ export class RoundRunner {
       }
       // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
       const small = smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
-      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small);
+      // Where the work lives is read from git at the moment of telling, and never stored: a stored row carries no key an older build does not know.
+      const placed = await readPlacement(this.deps, entry.task, message.sha);
+      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small, placed);
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
@@ -550,6 +586,7 @@ export class RoundRunner {
       const key = tripKey(entry.task, entry.generation, entry.round);
       let built = entry.built;
       if (built === null) {
+        if (await this.newerRun(entry)) return await ledger.progress(entry, { voided: 'a newer run was started' });
         // The hold the Board writes names this question (the trip's own key): the owner's disposition is the answer to it.
         built = JSON.stringify(await board.stage(entry.task, { stage: message.stage, words: message.text, ask: key }));
         await ledger.progress(entry, { built });
@@ -557,6 +594,8 @@ export class RoundRunner {
       }
       text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
+    const gone = await this.wordsGone(entry, current.built);
+    if (gone !== undefined) return await ledger.progress(current, { voided: gone });
     if ((message.type !== 'text' || message.note) && !entry.noted) {
       await board.note(entry.task, entry.lead, text);
       await ledger.progress(current, { noted: true });
@@ -593,6 +632,7 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
     small: number,
+    placed: Placement | undefined,
   ): string {
     return passWords({
       task: entry.task,
@@ -602,6 +642,7 @@ export class RoundRunner {
       pr: message.pr,
       prLinks: message.prLinks ?? 0,
       notes: message.unverified + small,
+      placed,
     });
   }
 

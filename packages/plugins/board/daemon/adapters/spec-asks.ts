@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { type AgendaRaise, type AsksApiV2, AskIdSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
+import {
+  type AgendaRaise,
+  type AskRow,
+  type AsksApiV2,
+  type AskState,
+  AskIdSchema,
+  clipAtWord,
+} from '@ferretry/core-asks/contract/v2';
 import { ROUNDS_STOPS, SPEC_APPROVE, specIntent } from '../../contract/index.ts';
 import {
   autonomyEntry,
@@ -10,6 +17,7 @@ import {
   type SpecClose,
 } from '../lib/work/spec-service.ts';
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
+import { DONE_BY_MERGE } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
 import { boardKeyOf } from './asks.ts';
 
@@ -27,6 +35,9 @@ const planName = (draft: SpecApprovalDraft): string =>
     ? (deriveTaskTitle(specIntent(draft.markdown)) ?? draft.task.title)
     : draft.task.title;
 
+/** Between an entry and the id of the item whose place the new one took: a raise key is used once, so the second item of one version has its own. */
+const AFTER = ':after-';
+
 /** The same act is the same request id, so a retry is a replay and never a second agenda. */
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
   `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
@@ -43,11 +54,13 @@ const APPROVAL_TITLE_TASK = 32;
  * through the committed-answer feed (`spec-wiring.ts`), never through a hook that runs before it is recorded.
  */
 export class AsksSpecAsks implements SpecAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>) {}
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const make = draft.task.work?.kind === 'make';
-    const rounds = make && draft.noLoop !== true;
+    const rounds = make && draft.noLoop !== true && draft.byMerge !== true;
+    // Never a promise of a check that nobody makes.
+    const alone = draft.noLoop === true ? 'No other ferret checks it: the plan says no loop.' : DONE_BY_MERGE;
     const name = planName(draft);
     const { premise, whereWeAre, context, tabs } = planItemWords({
       name,
@@ -58,7 +71,8 @@ export class AsksSpecAsks implements SpecAsks {
       fits: draft.fits,
       loop: draft.loop,
     });
-    await this.raise(specEntry(draft.task.id, draft.version), {
+    const entry = specEntry(draft.task.id, draft.version);
+    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {
       agenda: {
         title: `Approve the plan: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
         topic: AskIdSchema.parse(draft.topic.id),
@@ -76,7 +90,7 @@ export class AsksSpecAsks implements SpecAsks {
                   detail: rounds
                     ? 'Work starts. When it is built, another ferret checks it.'
                     : make
-                      ? 'Work starts. No other ferret checks it: the plan says no loop.'
+                      ? `Work starts. ${alone}`
                       : 'Work starts.',
                 },
                 { id: SPEC_CHANGE, label: 'Change', detail: 'Say what should be different.' },
@@ -143,25 +157,40 @@ export class AsksSpecAsks implements SpecAsks {
    * keeps its answer and the time it ended and gains the reason, so the Log reads "approved", "changes asked" or "not now" and not "answered".
    */
   async withdraw(entry: string, reason: SpecClose, note?: string): Promise<void> {
-    const found = await this.asks.find({ key: boardKeyOf(entry), state: ['open', 'answered'] });
-    for (const ask of found.rows)
+    for (const ask of await this.rows(entry, ['open', 'answered']))
       await this.asks.close(ask.id, note === undefined ? { reason } : { reason, note }, {
         requestId: requestIdOf('spec-close', ask.id, reason),
       });
   }
 
   async raised(entry: string): Promise<boolean> {
-    const found = await this.asks.find({
-      key: boardKeyOf(entry),
-      state: ['open', 'answered', 'dismissed', 'archived'],
-      limit: 1,
-    });
-    return found.rows.length > 0;
+    return (await this.rows(entry, ['open', 'answered', 'dismissed', 'archived'])).length > 0;
   }
 
   async open(entry: string): Promise<string | undefined> {
-    const open = await this.asks.find({ key: boardKeyOf(entry), state: ['open'] });
-    return open.rows[0]?.id;
+    return (await this.rows(entry, ['open']))[0]?.id;
+  }
+
+  async takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined> {
+    const [row] = await this.rows(entry, ['open']);
+    const read = row === undefined ? undefined : await this.asks.show(row.id);
+    if (row === undefined || read === undefined) return undefined;
+    // The look and the close are one step in Asks: an answer of the owner's that comes in between wins.
+    const closed = await this.asks.closeIfRevision(
+      row.id,
+      read.version,
+      { reason: 'superseded', note },
+      { requestId: requestIdOf('spec-take-back', row.id, String(read.version)) },
+    );
+    return closed.consumed ? { id: row.id } : 'busy';
+  }
+
+  /** The agendas an entry raised: its own, and each that took an earlier one's place. */
+  private async rows(entry: string, state: AskState[]): Promise<readonly AskRow[]> {
+    const key = boardKeyOf(entry);
+    const own = await this.asks.find({ key, state });
+    const later = await this.asks.find({ keyPrefix: `${key}${AFTER}`, state });
+    return [...own.rows, ...later.rows];
   }
 
   private async raise(entry: string, input: AgendaRaise): Promise<void> {

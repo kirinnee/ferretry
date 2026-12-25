@@ -1,3 +1,4 @@
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { TaskId } from '../../../contract/index.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 
@@ -80,6 +81,27 @@ export const loopChange = (
   return { ok: true, decision, changed: prior?.loop !== answer.answer || prior.by !== decision.by };
 };
 
-/** The line the task's page and the plan item show: "Loop: no. A mistake here is easy to see and to undo." */
-export const loopLine = (decision: LoopDecision): string =>
-  `Loop: ${decision.loop}. ${decision.why.replace(/\s+/gu, ' ').replace(/[.!?]+$/u, '')}.`;
+/** What is true of a plan whose Built check is "merged green": no round can read it (it names no check), whatever the loop answer is. */
+export const DONE_BY_MERGE = 'No other ferret checks it. It is done when it is merged and the tests are green.';
+/** Behind "Loop: yes …" of such a plan: why there is none. */
+export const LOOP_BUT_MERGE = 'But no loop runs for this plan: only its tests check it.';
+/** And what to press for one, when a FERRET chose the loop: an owner who said "use a loop" is never asked to say it again. */
+export const CHANGE_FOR_LOOP = 'If you want a loop, press Change and say so.';
+/** What the ferret is told instead when the OWNER said it: the plan has to name a check, and that is the ferret's to write. */
+export const OWNER_WANTS_LOOP =
+  'the owner wants a loop, and a loop cannot read a plan whose Built check is only "merged green": name a check there that can be run, `- run: <command> (proves G1)`, and write the plan with `fy task spec`';
+
+/** The owner's words on that line: the whole of them stands in the task's history. */
+const SAID_LENGTH = 160;
+
+/**
+ * The line the plan item shows: "Loop: no. A mistake here is easy to see and to undo." When the owner said it, the owner's own words stand
+ * there instead of a ferret's why, so the owner sees what was taken for their word: 'Loop: yes. You said: "loop it" (told by Ada).' `teller`:
+ * the ferret that brought the words, when it is known.
+ */
+export const loopLine = (decision: LoopDecision, teller?: string): string => {
+  const line = (text: string): string => text.replace(/\s+/gu, ' ').trim();
+  if (decision.by === 'owner' && decision.words !== undefined)
+    return `Loop: ${decision.loop}. You said: "${clipAtWord(line(decision.words), SAID_LENGTH)}"${teller === undefined ? '' : ` (told by ${teller})`}.`;
+  return `Loop: ${decision.loop}. ${line(decision.why).replace(/[.!?]+$/u, '')}.`;
+};

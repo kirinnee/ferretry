@@ -168,6 +168,8 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
       try {
         outcome = await writer.write(target, edit.text, {
           confirmedLoosening: verdict.mayLoosen === true,
+          // Gate admitted the call to a route that changes a file (`access.judge(target, 'write')` above refused every ferret): a person's.
+          byPerson: true,
           ...(claim === undefined ? {} : { judge: mayLoosen }),
           ...(askFirst ? { refuseIfHeld: true as const } : {}),
           ...(file === undefined || !file.exists ? {} : { ifMatch: file.etag }),

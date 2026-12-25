@@ -24,6 +24,8 @@ const LONG_CONDITION = 'the helper to finish its review of the whole change and 
 
 const sightings: readonly (readonly [string, DrivenSighting])[] = [
   ['a dead watcher', { sessionId: 'd1', kind: 'dead_monitor' }],
+  ['no sign of life, with its last sign', { sessionId: 'd1', kind: 'agent_frozen', since: ago(30), lastSeen: ago(60) }],
+  ['no sign of life, with nothing else known', { sessionId: 'd1', kind: 'agent_frozen' }],
   [
     'a wait past its time, with everything it said',
     {

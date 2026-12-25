@@ -5,6 +5,7 @@
  */
 import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { StuckRun } from '../rounds/step-failing.ts';
+import { titledItem } from './texts.ts';
 
 const STUCK_PREFIX = 'loops.stuck:';
 
@@ -14,15 +15,18 @@ const keyOfRun = (run: Pick<StuckRun, 'task' | 'generation'>): string =>
 const keyOf = (run: Pick<StuckRun, 'task' | 'generation' | 'sinceMs'>): string =>
   `${keyOfRun(run)}${String(run.sinceMs)}`;
 
-const titleOf = (run: StuckRun): string =>
+/** The task named by its own title (which task, to an owner who reads only the agenda); the plain sentence when the Board gave none. */
+const titleOf = (run: StuckRun, taskTitle: string | undefined): string =>
   run.kind === 'busy'
     ? run.cause === 'disk'
-      ? 'A task waits: the disk is nearly full'
-      : 'A task is waiting for this computer'
-    : 'A task has stopped moving';
+      ? titledItem(taskTitle, ' waits: the disk is nearly full', 'A task waits: the disk is nearly full')
+      : titledItem(taskTitle, ' is waiting for this computer', 'A task is waiting for this computer')
+    : titledItem(taskTitle, ' has stopped moving', 'A task has stopped moving');
 
 export function stuckRunItems(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;
+  /** The task's own title, for the item's title (never its id); a read that fails or finds none leaves the plain sentence. */
+  readonly titleOf?: (task: string) => Promise<string | undefined>;
   readonly warn?: (what: string, detail: Readonly<Record<string, string>>) => void;
 }): {
   reconcile(found: {
@@ -48,7 +52,10 @@ export function stuckRunItems(input: {
           await asks.raise(
             {
               kind: 'reply',
-              title: clipAtWord(titleOf(run), NOTICE_TITLE_LENGTH),
+              title: clipAtWord(
+                titleOf(run, await input.titleOf?.(run.task).catch(() => undefined)),
+                NOTICE_TITLE_LENGTH,
+              ),
               why: clipAtWord(run.line, NOTICE_LINE_LENGTH),
               context: [
                 run.line,

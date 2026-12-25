@@ -47,14 +47,22 @@ export class TmuxJobRuntime implements JobRuntimePort {
     const tmuxSession = jobTmuxSessionName(input.owner, input.id);
     const exact = `=${tmuxSession}`;
     const shell = await this.loginShell.shell();
-    const wrapper = jobPaneArgv({ dir: input.dir, shell, command: input.command, cwd: input.cwd });
+    // The proxy's environment first: the marked-secrets snapshot is the last thing waited on before tmux is asked.
+    const agent = input.limited ? await this.agentEnvironment() : {};
+    const folder = input.limited ? await this.ownKill.ask() : undefined;
+    const own = Object.entries(this.ownKill.functions(folder)).map(([name, value]) => `${name}=${value}`);
+    // The pairs are handed to the wrapper as words: its `/bin/sh` (dash) would drop them from an environment.
+    const wrapper = jobPaneArgv({
+      dir: input.dir,
+      shell,
+      command: input.command,
+      cwd: input.cwd,
+      ...(own[0] === undefined || own[1] === undefined ? {} : { ownKill: [own[0], own[1]] as const }),
+    });
     const argv =
       input.limited && this.limits !== undefined
         ? await this.limits.command(input.owner, wrapper, { terminal: true })
         : wrapper;
-    // The proxy's environment first: the marked-secrets snapshot is the last thing waited on before tmux is asked.
-    const agent = input.limited ? await this.agentEnvironment() : {};
-    const folder = input.limited ? await this.ownKill.ask() : undefined;
     const base = { ...(await this.environment()), ...agent };
     const environment = this.ownKill.into(folder, base);
     const result = await this.tmux.execute([

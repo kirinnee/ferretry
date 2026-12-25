@@ -7,6 +7,7 @@ import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
 import type { LimitStopPort } from './auto-move-limit-stop.ts';
 import type { FailedFacts } from './auto-move-failures.ts';
+import type { WardenOwnerHoldKind } from './owner-hold.ts';
 
 /** What stopping a ferret's own jobs did: what was stopped, and what is somehow still running. */
 export interface StoppedAgentJobs {
@@ -46,7 +47,7 @@ export interface WardenAutoMovePorts {
    * Why the ferret must not be moved right now — an input card open, a secret it holds, a surface it handed to
    * the owner, a prompt waiting on them — or `undefined`. Total: a check that cannot be made is a reason.
    */
-  ownerHold(sessionId: string): Promise<string | undefined>;
+  ownerHold(sessionId: string, kind?: WardenOwnerHoldKind): Promise<string | undefined>;
   /**
    * Why a ferret the OWNER drives is not at a quiet moment (text in its box, a screen that cannot be read), or `undefined` when it is.
    * Absent: a driven ferret is never moved before its limit (`auto-move-near.ts`).
@@ -94,6 +95,13 @@ export interface WardenAutoMovePorts {
    * cannot be established (no model recorded, the ferret is gone). A failed read throws. Every move is refused without it.
    */
   launchOf(sessionId: string): Promise<MoveKeep | undefined>;
+  /**
+   * The conversation the ferret is bound to and whether its harness still has it (the read a move judges first). Absent, or an answer
+   * of `undefined` (not known, cannot be read): nothing is changed from how a move behaves without it.
+   */
+  conversationOf?(
+    sessionId: string,
+  ): Promise<{ readonly id: string | undefined; readonly present: boolean | undefined } | undefined>;
   /**
    * Who has been moved, when, and what each was asked or held for (`auto-move.ts`). The mover owns it: every
    * read and write happens inside its one lock, so two paths can never both pass the hourly cap.

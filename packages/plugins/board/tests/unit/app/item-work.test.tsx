@@ -167,6 +167,13 @@ describe('the spec tab', () => {
     const other = await show(world([findOut]), { task: 'F1', kind: 'spec' });
     expect(approve(other)).not.toBeNull();
     expect(other.querySelector('.fy-work-approve__note')).toBeNull();
+    await view?.unmount();
+    // Decided no loop: no rounds build it, so no stop of rounds is named.
+    const w = world([withSpec(2, V2)]);
+    w.state.current = specState({ reasons: [{ code: 'no-loop', text: 'Loop: no. A mistake here is easy to see.' }] });
+    const alone = await show(w, { task: 'F1', kind: 'spec' });
+    expect(approve(alone)).not.toBeNull();
+    expect(alone.querySelector('.fy-work-approve__note')).toBeNull();
   });
 
   it('draws no Approve when the daemon says this caller’s yes would not be taken', async () => {

@@ -406,6 +406,35 @@ export function judgeLoosening<Shape>(
   }
 }
 
+/**
+ * The judgement a def's `heldForAgents` makes, where a throw is a hold: what an AGENT's write, or a text that arrived on
+ * disk unacknowledged (a hand edit, a copied file), adds for the owner to read. Never asked of the owner's own write or of
+ * a plugin's own write, and never of a removal (`after` is always there).
+ */
+export function judgeHeldForAgents<Shape>(
+  def: { heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[] },
+  before: Shape | undefined,
+  after: Shape | undefined,
+): readonly HeldWords[] {
+  if (def.heldForAgents === undefined) return [];
+  try {
+    return def.heldForAgents(before, after);
+  } catch {
+    const words = 'This change could not be checked, so you cannot allow it here. Open the file and add it yourself.';
+    return [{ words, plain: words }];
+  }
+}
+
+/**
+ * One hold a def says for agents, twice: `words` is what will start or be reached (the program and its arguments, an
+ * address); `plain` is the program and nothing else, for when the kernel's masking will not clear `words` (a value in it
+ * may be a credential). The kernel adds the file to `plain`; neither carries a secret's value.
+ */
+export interface HeldWords {
+  readonly words: string;
+  readonly plain: string;
+}
+
 /** A sentence a def says about a file: a plain string (its fix is the default of its kind) or one that brings its own fix. */
 export type ConfigNote = string | { readonly message: string; readonly fix: string };
 
@@ -436,6 +465,14 @@ interface ConfigBase<Shape> {
   readonly axis: CapabilityAxis;
   /** Method syntax on purpose: bivariant, so a typed `defineConfig` result is a `ConfigDef` (lead decision 4). */
   loosens(before: Shape | undefined, after: Shape | undefined, place?: LooseningPlace): readonly string[];
+  /**
+   * What an AGENT's write of this file, or a text that arrived on disk and nobody acknowledged (a hand edit, a copied
+   * file), is HELD for the owner for, in words; empty when it holds nothing. Asked ONLY for those: the owner's own write
+   * (the app, `fy`, `PUT /v1/config/file`), a plugin's own write on the owner's behalf (an install, an import) and a
+   * removal are never asked, so a def whose owner paths must stay as they are (no passkey, no prompt) says its hold here
+   * and keeps `loosens: neverLoosens`. Method syntax on purpose, as `loosens`.
+   */
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   /**
    * What a file that checks says is "not active yet": a key it may still NAME (so no file is refused) that nothing acts on.
    * `fy config check` shows each sentence as a warning on that file. Given the file as written, before defaults; never throws.
@@ -501,6 +538,7 @@ export function defineConfig<Shape>(spec: {
    * throws on it is held for the owner (`judgeLoosening`), so an older inline one fails closed.
    */
   loosens(before: Shape | undefined, after: Shape, place?: LooseningPlace): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
   readonly personOnly?: true;
@@ -513,6 +551,7 @@ export function defineConfig<Shape>(spec: {
   readonly schema: z.ZodType<Shape>;
   readonly axis: CapabilityAxis;
   loosens(before: Shape | undefined, after: Shape, place?: LooseningPlace): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
   readonly personOnly?: true;

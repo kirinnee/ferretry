@@ -171,6 +171,8 @@ shell=$2
 cmd=$3
 cwd=$4
 cap=$5
+ownp=$6
+owna=$7
 log="$dir/output.log"
 fifo="$dir/output.fifo"
 pid=
@@ -294,7 +296,11 @@ rm -f "$fifo"
 mkfifo "$fifo"
 capped <"$fifo" &
 writer=$!
-( cd -- "$cwd" && exec "$shell" -l -c "$cmd" ) >"$fifo" 2>&1 </dev/null &
+if [ -n "$ownp" ]; then
+  ( cd -- "$cwd" && exec env "$ownp" "$owna" "$shell" -l -c "$cmd" ) >"$fifo" 2>&1 </dev/null &
+else
+  ( cd -- "$cwd" && exec "$shell" -l -c "$cmd" ) >"$fifo" 2>&1 </dev/null &
+fi
 pid=$!
 ( while [ ! -e "$dir/stop" ]; do sleep 0.2; done; kill -TERM $$ ) >/dev/null 2>&1 &
 watcher=$!
@@ -355,6 +361,8 @@ export function jobPaneArgv(input: {
   readonly cwd: string;
   /** The log cap in bytes; the policy's own unless a test needs a small one. */
   readonly logCapBytes?: number;
+  /** The two `NAME=value` pairs of Ferretry's own pkill and killall functions, for a job an AGENT started; none for a person's: the argv is then exactly as before. Handed as words because `/bin/sh` (dash) drops such names from its own environment. */
+  readonly ownKill?: readonly [string, string];
 }): readonly string[] {
   return [
     '/bin/sh',
@@ -366,5 +374,6 @@ export function jobPaneArgv(input: {
     input.command,
     input.cwd,
     String(input.logCapBytes ?? JOB_LOG_CAP_BYTES),
+    ...(input.ownKill ?? []),
   ];
 }

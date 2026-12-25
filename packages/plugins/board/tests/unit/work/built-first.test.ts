@@ -169,6 +169,16 @@ describe('the words', () => {
     expect(off).toContain('Raise none yourself.');
   });
 
+  test('a tiny, clear task where no review can run goes straight on, and says where the owner learns that no loop ran', () => {
+    const tiny = builtFirstMessage('work', workTask({ triage: triage({ size: 'tiny' }) }), {
+      ...FACTS,
+      noRounds: 'no-git',
+    });
+    expect(tiny).toContain('it goes straight on, with no review and no question for the owner');
+    expect(tiny).toContain('You asked for a loop. None could run: <why>.');
+    expect(tiny).not.toContain('Raise none yourself.');
+  });
+
   test('no command holds a bare "&F7": in a shell that ends the command before it', () => {
     for (const task of [workTask({ stage: 'triage' }), workTask()])
       for (const kind of ['before', 'work'] as const)

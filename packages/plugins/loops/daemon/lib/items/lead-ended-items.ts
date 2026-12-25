@@ -7,6 +7,7 @@
  */
 import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { EndedLead, LeadNow } from '../rounds/ended-leads.ts';
+import { titledItem } from './texts.ts';
 
 const LEAD_ENDED_PREFIX = 'loops.lead-ended:';
 
@@ -33,6 +34,8 @@ const tasksIn = (tasks: readonly string[]): string =>
 
 export function leadEndedItems(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;
+  /** The task's own title, for the item's title (never its id); a read that fails or finds none leaves the plain sentence. */
+  readonly titleOf?: (task: string) => Promise<string | undefined>;
   /** Where a lead stands now: an open item is closed only by a positive answer. */
   readonly leadNow: (lead: string) => Promise<LeadNow>;
   /** The Board's press "Start <name>", when it exists. */
@@ -91,8 +94,15 @@ export function leadEndedItems(input: {
           await asks.raise(
             {
               kind: 'reply',
+              // One task is named by its own title (never its id); several are counted, as before.
               title: clipAtWord(
-                `${each.name} has ended, and ${tasksIn(each.tasks)} waiting for it`,
+                each.tasks.length === 1 && each.tasks[0] !== undefined
+                  ? titledItem(
+                      await input.titleOf?.(each.tasks[0]).catch(() => undefined),
+                      ` waits: ${each.name} has ended`,
+                      `${each.name} has ended, and ${tasksIn(each.tasks)} waiting for it`,
+                    )
+                  : `${each.name} has ended, and ${tasksIn(each.tasks)} waiting for it`,
                 NOTICE_TITLE_LENGTH,
               ),
               why: clipAtWord(why, NOTICE_LINE_LENGTH),

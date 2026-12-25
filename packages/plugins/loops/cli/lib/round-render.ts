@@ -44,6 +44,7 @@ export const renderRound = (answer: RoundsAnswer, earlier: readonly Finding[] = 
   const lines = [
     `${answer.task} round ${String(round.n)} of ${String(answer.rounds.length)}  ${round.state}${round.missed ? '  (missed)' : ''}`,
     `head     ${round.headSha ?? 'not set yet'}`,
+    ...(answer.placed === undefined ? [] : [`where    ${answer.placed}`]),
     `roles    ${round.roles.length === 0 ? 'none' : round.roles.map(role => `${role.role} ${role.ferret}`).join(', ')}`,
     `verdicts ${round.verdicts.length === 0 ? 'none' : round.verdicts.map(v => `${v.reviewer} ${v.verdict}@${v.sha.slice(0, 8)}`).join(', ')}`,
     `issues   ${answer.issues.length === 0 ? 'none' : answer.issues.map(issue => `${issue.id} (round ${String(issue.firstRound)})`).join(', ')}`,

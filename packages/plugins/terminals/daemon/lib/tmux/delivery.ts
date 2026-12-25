@@ -14,6 +14,7 @@
 import { paneShowsOpenPicker } from './picker-screen.ts';
 import type { LandingEvidence } from './composer.ts';
 import { composerHolds } from './composer.ts';
+import { readTallBox, tallTailEndsPayload } from './tall-box.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import type { ComposerCursor } from './composer-screen.ts';
 import { composerContains, readComposer, showsPayload } from './composer-screen.ts';
@@ -242,6 +243,10 @@ export function classifySubmit(frame: DeliveryFrame, text: string, evidence: Lan
  * asked solely while the payload has not yet been seen to leave.
  */
 function stillComposed(frame: DeliveryFrame, text: string, evidence: LandingEvidence): boolean {
+  // A box folded into `↑ N more` still holds a draft, whoever's words are in it: ours with a person's word after it, or a
+  // pane that changed its width, is not "delivered" — the text stands there. No second Enter follows from this: `submit`
+  // asks `composerHoldsOtherText` again before every Enter, and stops as "not confirmed" on words that are not ours.
+  if (readTallBox(frame.visible) !== undefined) return true;
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (composer === undefined || composer.placeholder === undefined)
     return frame.screen === undefined && composerHolds(frame.visible, text, evidence);
@@ -263,6 +268,8 @@ export type ComposerState =
   | { readonly kind: 'unreadable' };
 
 export function composerState(frame: DeliveryFrame): ComposerState {
+  const tall = readTallBox(frame.visible);
+  if (tall !== undefined) return { kind: 'input', text: tall.text };
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (composer === undefined) return { kind: 'unreadable' };
   if (composer.text === '' || composer.placeholder === true) return { kind: 'empty' };
@@ -279,6 +286,8 @@ export function composerState(frame: DeliveryFrame): ComposerState {
  * whose cursor tmux did not report, is not a draft.
  */
 export function occupiedComposer(frame: DeliveryFrame): string | undefined {
+  const tall = readTallBox(frame.visible);
+  if (tall !== undefined) return tall.text;
   const composer = readComposer(frame.visible, frameCursor(frame));
   return composer?.placeholder === false && composer.text !== '' ? composer.text : undefined;
 }
@@ -306,6 +315,8 @@ export function composerLanding(
   text: string,
   paste: boolean,
 ): LandingEvidence | 'unreadable' | undefined {
+  // A box folded into `↑ N more`: the visible tail must be the end of exactly this payload; anything else is not ours.
+  if (readTallBox(frame.visible) !== undefined) return tallTailEndsPayload(frame.visible, text) ? 'chars' : undefined;
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (composer === undefined || composer.placeholder === undefined) return 'unreadable';
   if (composer.placeholder) return undefined;

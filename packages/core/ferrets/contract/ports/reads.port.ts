@@ -102,6 +102,15 @@ export interface ReadsApi {
   /** Current exact launch model and effort, including newer pane observations. Unknown or unreadable: undefined. */
   launchFacts(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /**
+   * The conversation a ferret is bound to and whether its harness still has it: the SAME read a move onto another login judges
+   * before it writes anything. `id` is `undefined` when the ferret never recorded one (it has not answered once); `present`
+   * is `false` only when its absence is proved, `undefined` when the harness cannot tell. Absent where it is not served,
+   * and `undefined` for a ferret that is not known or cannot be read: callers then act as before.
+   */
+  boundConversation?(
+    ferret: FerretId,
+  ): Promise<{ readonly id: string | undefined; readonly present: boolean | undefined } | undefined>;
+  /**
    * The ferret an id or a callsign (`:name`, case-insensitive) addresses: the ONE rule every surface that takes a ferret in a
    * path applies. An exact id wins; a live holder of a name wins over a dormant one; two on one footing are `ambiguous`.
    */
@@ -188,6 +197,21 @@ export interface ReadsApi {
    * with; `undefined` when the host cannot say (additive, read only).
    */
   bootId?(): Promise<string | undefined>;
+  /**
+   * Whether the ferret's turn was FINISHED when it last ended: `true` when it sat at its prompt (so a restart can bring it back
+   * with nothing typed, `SAY_NOTHING`), `false` when it was somewhere else (mid-turn, retrying, rate limited), `undefined` when
+   * that cannot be said (no such ferret, no journal, a read that fails): a caller then keeps what it said before. Read only.
+   * Additive and optional.
+   */
+  endedBetweenTurns?(ferret: FerretId): Promise<boolean | undefined>;
+  /**
+   * The instant of the latest `session.resumed` line at the end of the ferret's journal file: the ferret was brought back with its
+   * conversation then. It is written AFTER the launch succeeded, so it is LATER than the process's real start (a reader subtracts
+   * a margin), and a start that wrote no such line (a first start, a Restart CLI, a move) leaves an OLDER one or none: too early
+   * is always safe for a reader, too late never. `undefined` when there is none in the journal's end, no journal, or a read that
+   * fails. Read only. Additive and optional.
+   */
+  lastResumedAt?(ferret: FerretId): Promise<string | undefined>;
   /**
    * One folder of a ferret's work tree, listed the way the file browser lists it (`GET /v1/ferrets/:ferretId/fs`), so
    * the composer's `@` menu offers exactly what the browser would. Additive, read only, names only.

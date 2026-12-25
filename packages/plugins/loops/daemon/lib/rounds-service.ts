@@ -70,7 +70,14 @@ const orLanded = async <T>(
 };
 
 export class RoundsService {
+  /** Where a passed run's work lives, in words (`wiring.ts` binds it once the runner exists, as the owner's items are); until then nothing is said. */
+  #placed: (task: string, sha: string) => Promise<string | undefined> = async () => undefined;
+
   constructor(private readonly deps: RoundsServiceDeps) {}
+
+  bindPlaced(read: (task: string, sha: string) => Promise<string | undefined>): void {
+    this.#placed = read;
+  }
 
   private task(raw: string): string {
     const parsed = RoundTaskSchema.safeParse(raw.startsWith('&') ? raw.slice(1) : raw);
@@ -341,6 +348,8 @@ export class RoundsService {
             findings: [...findings.rows],
             verdicts: [...(await store.verdicts(task, record.n))],
           };
+    const placed =
+      record?.headSha == null ? undefined : await this.#placed(task, record.headSha).catch(() => undefined);
     return {
       task,
       rounds: [...rounds],
@@ -348,6 +357,7 @@ export class RoundsService {
       issues: [...(await store.issues(task))],
       rulings: [...rulings.rows],
       more: { findings: findings.next, rulings: rulings.next },
+      ...(placed === undefined || placed === '' ? {} : { placed }),
     };
   }
 }

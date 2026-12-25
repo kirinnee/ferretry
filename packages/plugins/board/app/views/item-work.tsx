@@ -21,7 +21,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type BoardResult,
   formatTaskRef,
-  ROUNDS_STOPS,
+  stopsBesideApprove,
   type TaskView,
   type WorkSpecResponse,
 } from '../../contract/index.ts';
@@ -222,7 +222,7 @@ function SpecTab({
       {!newer && view.canApprove && view.version === shown.version ? (
         settled ? (
           <ApproveSpec
-            note={task.work?.kind === 'make' ? ROUNDS_STOPS : undefined}
+            note={stopsBesideApprove(task.work?.kind, view.reasons)}
             onApprove={approve}
             version={shown.version}
           />

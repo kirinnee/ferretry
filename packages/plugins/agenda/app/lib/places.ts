@@ -151,10 +151,14 @@ export const inPlaceAnswer = (row: AskRow): AskAnswer | undefined =>
  * What a row says INSTEAD of a one-tap answer it must not give: **Review** for an approval or a held change (its page shows what is
  * approved, or opens Settings), **Open** for any other answer whose raiser does not act. `undefined` when the row answers in
  * place or never would have. `agendaTap` is whether the row's agenda round would have given a "Got it" or "Use default", and
- * `look` whether that round is read on its page first (a choice of the Board): **Review** too.
+ * `first` the word of a round that is read on its page first (`opensFirst`: a choice of the Board, a to-do, a form).
  */
-export const opensInstead = (row: AskRow, agendaTap = false, look = false): 'Review' | 'Open' | undefined => {
-  if (look && row.state === 'open') return 'Review';
+export const opensInstead = (
+  row: AskRow,
+  agendaTap = false,
+  first?: 'Review' | 'Open' | undefined,
+): 'Review' | 'Open' | undefined => {
+  if (first !== undefined && row.state === 'open') return isHeldChange(row) ? 'Review' : first;
   if (row.state !== 'open' || mayAnswerInPlace(row)) return undefined;
   if (typedAnswer(row) === undefined && !(agendaTap && row.type === 'agenda')) return undefined;
   return row.type === 'permission' || isHeldChange(row) ? 'Review' : 'Open';

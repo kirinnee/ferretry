@@ -203,7 +203,7 @@ function register({
     // The send ledgers: an overdue sub-ferret is flagged `report_overdue`, nudged once, its parent told (waiting or done ferrets are skipped).
     exchanges: { sends: async ferret => await exchangeSends(conversation, ferret as FerretId) },
     // A ferret that works alone, whose turn is over, and that never said done: one push, then the way up (`idle-alone.ts`).
-    idleAlone: conversationIdleAlone(conversation, agenda),
+    idleAlone: conversationIdleAlone(conversation, agenda, ferrets, late),
     // Our typed-and-unsent message and a queue stuck past due (B187): read from Conversation, acted on only through its verified paths, ONE notice each.
     stuckInput: conversationStuckInput(
       conversation,

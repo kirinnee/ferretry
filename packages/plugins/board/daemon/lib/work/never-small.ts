@@ -218,3 +218,16 @@ export const lineNeverSmall = (line: string): boolean => {
     kind => kind.lines.some(each => words.has(each)) || kind.lineForms.some(form => form.test(line)),
   );
 };
+
+/** Money in a sentence: an amount. A bare number is none: "it costs 2 more lines of code". */
+const MONEY_AMOUNT =
+  /[$€£]\s?\d|\b\d+(?:[.,]\d+)?\s?(?:dollars?|euros?|cents?|usd|eur)\b|\bcosts? (?:about |only |up to )?\d+(?:[.,]\d+)? (?:a|per) (?:month|year|week|user|seat)\b/iu;
+/** A word that means money wherever it stands. A lead is "in charge", one pays attention, and an event has a subscription: none of them is. */
+const MONEY_WORDS =
+  /\b(?:pric(?:e|es|ed|ing)|(?<!\bin )charg(?:e|es|ed|ing)|pay(?:s|ing|ments?)?(?! attention)|paid|fees?|billing|invoices?|dollars?|euros?|(?:monthly|yearly|annual|cancel(?:s|led|ling)?(?: \w+)?) subscriptions?|subscriptions? (?:fee|plan|price|per|a (?:month|year)))\b/iu;
+
+/** Whether a line of a plan speaks of money, code spans (`$1`) left out: read in EVERY part of it, where the other words would say too much. */
+export const speaksOfMoney = (line: string): boolean => {
+  const said = line.replace(/`[^`\n]*`/gu, ' ');
+  return MONEY_AMOUNT.test(said) || MONEY_WORDS.test(said);
+};

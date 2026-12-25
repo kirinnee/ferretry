@@ -137,6 +137,14 @@ describe('the pane wrapper', () => {
     ]);
   });
 
+  it('should add the two own-pkill pairs as the last two words only when given, and run the shell through env with them', () => {
+    const pairs = ['BASH_FUNC_pkill%%=() { /o/pkill "$@"; }', 'BASH_FUNC_killall%%=() { /o/killall "$@"; }'] as const;
+    const base = { dir: 'd', shell: 's', command: 'c', cwd: '/' };
+    should(jobPaneArgv({ ...base, ownKill: pairs }).slice(-3)).deepEqual(['67108864', ...pairs]);
+    should(jobPaneArgv(base)).have.length(9);
+    should(JOB_WRAPPER_SCRIPT).containEql('exec env "$ownp" "$owna" "$shell" -l -c "$cmd"');
+  });
+
   it('should hold a log cap of 64 MiB, state it in the marker, and track each process by pid and start time', () => {
     should(JOB_LOG_CAP_BYTES).equal(64 * 1024 * 1024);
     should(jobPaneArgv({ dir: 'd', shell: 's', command: 'c', cwd: '/', logCapBytes: 5 }).at(-1)).equal('5');

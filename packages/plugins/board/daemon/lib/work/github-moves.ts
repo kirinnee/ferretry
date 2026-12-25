@@ -111,6 +111,10 @@ export const asksMergedGreen = (markdown: string | undefined, parse: Parser = fr
   return verdict;
 };
 
+/** A make task whose merge finishes it: Loops refuses its plan, which names no check to run (`readMakeSpec`). */
+export const builtByMerge = (task: Pick<Task, 'work'>): boolean =>
+  task.work.kind === 'make' && asksMergedGreen(task.work.spec?.markdown);
+
 /** How many spec texts the verdict memory holds before it forgets the oldest (a text is at most 32 KiB). */
 const MAX_REMEMBERED = 64;
 

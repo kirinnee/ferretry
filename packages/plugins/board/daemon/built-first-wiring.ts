@@ -59,6 +59,8 @@ export interface BuiltFirstNeeds {
   readonly standing: (task: Task) => Promise<ReviewStanding>;
   /** Whether it was decided that a task needs no loop; absent: nobody decides that here. */
   readonly withoutLoop?: ResultNeeds['withoutLoop'];
+  readonly ownerAskedLoop?: ResultNeeds['ownerAskedLoop'];
+  readonly whyNoRounds?: ResultNeeds['whyNoRounds'];
   readonly roundRoles: () => readonly RoundRolesSource[];
   /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
@@ -220,6 +222,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
+    ...(needs.ownerAskedLoop === undefined ? {} : { ownerAskedLoop: needs.ownerAskedLoop }),
+    ...(needs.whyNoRounds === undefined ? {} : { whyNoRounds: needs.whyNoRounds }),
   });
 
   return {

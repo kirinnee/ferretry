@@ -90,8 +90,6 @@ export const WARDEN_AUTO_MOVE_WAIT_RANGE = { min: 1, max: 60 } as const;
 export const WARDEN_AUTO_MOVE_MOVES_RANGE = { min: 1, max: 6 } as const;
 /** How much of its tightest window a login must have left to be moved onto, in percent. 0 turns the floor off. */
 export const WARDEN_AUTO_MOVE_HEADROOM_RANGE = { min: 0, max: 90 } as const;
-/** How full a login may get before its idle ferrets are moved off it, in percent of its tightest 5-hour or weekly window. 100 turns it off. */
-export const WARDEN_AUTO_MOVE_NEAR_RANGE = { min: 50, max: 100 } as const;
 
 // ─── what the routes answer ──────────────────────────────────────────────────────────────────────────────────────
 // The contract brands a ferret id; the app reads it as the text it is, so these are the contract's shapes with the

@@ -11,7 +11,7 @@
  * stored here: said again, the same case finds its item. "Leave it open" is an answer to that case only: a new commit or another
  * reason brings the question back, once. When a review has become possible meanwhile, the open item closes itself.
  */
-import { formatTaskRef, type Task, type TaskId, type WorkStageRequest } from '../../../contract/index.ts';
+import { formatTaskRef, type Task, type TaskId, tinyAndClear, type WorkStageRequest } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError, BoardUnavailableError } from '../board/index.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import { type RealChange, shortSha } from './real-change.ts';
@@ -160,7 +160,9 @@ export class NoReviewService {
     if (task === undefined) return undefined;
     const standing = await this.ports.standing(task);
     // A pass, a gate that does not hold this task, or a file nobody can read: no question for the owner.
-    if (standing.kind !== 'none' || reviewRefusal(task, 'built', standing) === null) return undefined;
+    // Judged WITHOUT the reason it already carries: a tiny, clear task is let through when its reason is known, and a look that then ended
+    // here would delete the note and make the gate refuse the very move it just told the ferret to make (the next try worked, never the one after a done).
+    if (standing.kind !== 'none' || reviewRefusal(task, 'built', { kind: 'none' }) === null) return undefined;
     const here = await this.ports.rounds(task);
     if (here.kind === 'possible') {
       // An item that cannot be closed now is closed by `tidy`: it is no reason to hide the ordinary next step.
@@ -169,6 +171,9 @@ export class NoReviewService {
     }
     if (here.kind === 'unknown') return await this.unknown(task, here);
     const { why, change } = here;
+    // A tiny, clear task decided "loop: yes" where no review can run goes straight on, with no loop (the brief: never stuck): the gate
+    // learns the reason from here, raises no item, and its result item says "Finished without a loop."
+    if (tinyAndClear(task.work.triage)) return why;
     // The owner is asked only when his yes would build it: until then the ferret reads what is really in the way.
     const other = await this.ports.otherwiseRefused(task);
     if (other !== undefined) throw other;

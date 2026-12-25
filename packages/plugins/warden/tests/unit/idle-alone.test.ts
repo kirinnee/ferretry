@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import {
   IDLE_ALONE_MS,
   IDLE_ALONE_PER_MINUTE,
-  IDLE_ALONE_RESTART_MS,
   IDLE_ALONE_WAY_UP_MS,
   type IdleAloneCandidate,
   type IdleAloneMemory,
@@ -99,6 +98,8 @@ const plan = (
     mayPush: over.mayPush ?? true,
     cli: 'fy',
     nowMs: over.nowMs ?? NOW,
+    revivedAt: {},
+    recentPushes: [],
   });
 
 const fleetOf = (...more: WardenSessionView[]) => [lead, ...more];
@@ -149,17 +150,12 @@ describe('no storm at an update', () => {
     expect(candidatesOf(fleetOf(idle(30)), NOW - 10 * MINUTE)).toEqual([]);
   });
 
-  it('a ferret a restart brought back counts only fifteen minutes after the restart', () => {
+  it('a turn that ended BEFORE the first look is the resting fleet\u2019s, however it was started', () => {
     const watch = NOW - 60 * MINUTE;
-    // It was started again a minute after the first look, and its turn (an old one, replayed) ended before it.
-    const back = fleetOf(
+    const old = fleetOf(
       idle(300, { state: { startedAt: iso(watch + MINUTE), turnStateAt: iso(watch - 20 * MINUTE) } }),
     );
-    const at = (minutesAfterStart: number) =>
-      idleAloneCandidates(back, watch + MINUTE + minutesAfterStart * MINUTE, { watchSinceMs: watch }).length;
-    expect(at(14.9)).toBe(0);
-    expect(at(15)).toBe(1);
-    expect(IDLE_ALONE_RESTART_MS).toBe(15 * MINUTE);
+    expect(idleAloneCandidates(old, NOW, { watchSinceMs: watch })).toEqual([]);
   });
 
   it('at most three pushes a minute, however many ferrets are due', () => {

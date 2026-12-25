@@ -59,7 +59,7 @@ const writer = async () => {
 /** Writes one item and answers the file the kernel put on disk for it (relative to `config/`), with its text. */
 const written = async (def: Def, name: string | undefined, patch: Record<string, unknown>) => {
   const files = await writer();
-  const outcome = await files.write(manifest.id, def, name, { patch });
+  const outcome = await files.write(manifest.id, def, name, { patch }, { byPerson: true });
   const config = `${HOME}/config`;
   const walk = async (dir: string, prefix = ''): Promise<string[]> => {
     const entries = await fs.list(dir).catch(() => []);

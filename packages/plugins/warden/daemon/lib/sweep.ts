@@ -397,6 +397,8 @@ export interface WardenStateStore {
 
 export interface WardenConfigStore {
   read(): Promise<unknown>;
+  /** The sentence to show while the settings file cannot be read and the Warden runs with everything off; `undefined` otherwise. */
+  unread?(): string | undefined;
   /**
    * Persist `config` — the settings in effect with the owner's `patch` applied. The patch travels too, so only
    * the changed keys are written. While the file holds an edit the owner has not confirmed yet, the store REFUSES
@@ -788,6 +790,9 @@ export class WardenSweepService {
   private readonly watchSinceMs: number;
   private idleRows: readonly IdleAloneRow[] = [];
   private idleHeldForLoad = false;
+  private idleHeldForHour = false;
+  /** Whether this daemon start came after a computer restart, decided at the first idle-alone look. */
+  private readonly idleRestart: { decided: boolean; atMs?: number | undefined } = { decided: false };
 
   /** The ferrets stuck NOW with no lead to tell, as rows of the one "Stuck work" item (empty until a sweep has looked). */
   idleAloneRows(): readonly IdleAloneRow[] {
@@ -834,10 +839,15 @@ export class WardenSweepService {
   async view(): Promise<WardenConfigView> {
     const stored = await this.storedConfig();
     const resolved = await this.resolveLogin(stored.config);
+    const unread = this.ports.config.unread?.();
     return {
       config: stored.config,
       accounts: [...resolved.accounts],
-      warnings: [...stored.warnings, ...wardenConfigWarnings(stored.config, resolved)],
+      warnings: [
+        ...(unread === undefined ? [] : [unread]),
+        ...stored.warnings,
+        ...wardenConfigWarnings(stored.config, resolved),
+      ],
       login: resolved.login,
     };
   }
@@ -1405,9 +1415,13 @@ export class WardenSweepService {
       down: this.down,
       stretch: loadFactor(this.ports.fleet.hostLoad?.()),
       heldForLoad: this.idleHeldForLoad,
+      heldForHour: this.idleHeldForHour,
+      lastRows: this.idleRows,
+      restartLatch: this.idleRestart,
     });
     this.idleRows = idled.rows;
     this.idleHeldForLoad = idled.heldForLoad;
+    this.idleHeldForHour = idled.heldForHour;
     const overdueTold = await this.escalateOverdue({
       ...overdue,
       fleet,

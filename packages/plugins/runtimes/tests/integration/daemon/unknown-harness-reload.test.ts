@@ -67,14 +67,21 @@ async function world(seed: Readonly<Record<string, string>>) {
     log: silentLog,
     binary: 'fy',
     defs: DEFS.map(def => ({ plugin: 'runtimes', def: def as never })),
+    // The caller of these writes is the owner; a change that loosens is still held, as from a device with no passkey proof.
+    judge: input => input.agentCall === true,
   });
-  await files.reload();
+  /** The files as the owner left them: what a hand edit makes wait, the owner allows at once. */
+  const reload = async () => {
+    await files.reload();
+    for (const held of files.held()) await files.confirm(held.id);
+  };
+  await reload();
   // A new instructions file is a loosening, held until the owner confirms it: it is written the way the app writes it.
   const writeInstructions = async (name: string, text: string) => {
     const written = await files.write('runtimes', INSTRUCTION_ITEMS as never, name, text, { confirmedLoosening: true });
     return written.kind;
   };
-  return { put, reload: async () => await files.reload(), port: files.port('runtimes'), writeInstructions };
+  return { put, reload, port: files.port('runtimes'), writeInstructions };
 }
 
 const adapter = (port: Awaited<ReturnType<typeof world>>['port']) =>

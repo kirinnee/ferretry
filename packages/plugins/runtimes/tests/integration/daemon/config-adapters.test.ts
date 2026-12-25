@@ -73,8 +73,12 @@ async function world(seed: Readonly<Record<string, string>> = {}) {
     log: silentLog,
     binary: 'fy',
     defs: DEFS.map(def => ({ plugin: 'runtimes', def: def as never })),
+    // The caller of these writes is the owner; a change that loosens is still held, as from a device with no passkey proof.
+    judge: input => input.agentCall === true,
   });
   await files.reload();
+  // Files found on the disk with no accepted record wait for the owner: these are the owner's own.
+  for (const held of files.held()) await files.confirm(held.id);
   const port = files.port('runtimes');
   return { home, configDirectory: join(home, 'config'), files, port };
 }

@@ -419,15 +419,19 @@ export type LimitedFerrets = ReadonlyMap<string, number | undefined>;
  * for it is due to be resumed: `waiting` names the ferrets the Warden remembers waiting, and each one whose limit is no
  * longer published is read again through its prompt, which still carries the limit (and its past reset time) while the
  * session document says it is parked on one. A ferret whose prompt cannot be read is simply not limited this sweep.
+ * `strict`: a read of the pane limits that fails THROWS instead of answering "none" (the stop ladder reads "none" as "running", so it
+ * would rather change nothing in that look).
  */
 export async function limitedFerrets(
   ferrets: Pick<FerretsApi, 'paneLimits' | 'prompt'>,
   waiting: readonly string[] = [],
+  strict = false,
 ): Promise<LimitedFerrets> {
   const limited = new Map<string, number | undefined>();
   try {
     for (const limit of (await ferrets.paneLimits?.()) ?? []) limited.set(limit.ferret, limit.retryAt);
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return new Map();
   }
   for (const id of waiting) {

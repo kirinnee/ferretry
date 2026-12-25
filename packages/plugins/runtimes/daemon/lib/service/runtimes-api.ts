@@ -256,9 +256,30 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
       if (!waiting(ready.find(summary => summary.id === named))) return RuntimeIdSchema.parse(named);
     }
     const fallback = ready.find(summary => summary.id === FALLBACK_DEFAULT_RUNTIME);
+    // The default that cannot start (a saved one, else the fallback name) because its login ENDED: a ready runtime of the SAME
+    // harness and provider comes first, so a Codex default goes to the other Codex login and not to the Claude login that sorts first.
+    const providerOf = (summary: RuntimeSummary): string =>
+      logins.get(summary.login)?.provider ??
+      (kindOrUndefined(summary.harness) === supportedKinds()[0] ? 'anthropic' : 'openai');
+    const passedOver =
+      named === undefined
+        ? waiting(fallback)
+          ? fallback
+          : undefined
+        : ready.find(summary => summary.id === named && waiting(summary));
+    const sameKind =
+      passedOver === undefined
+        ? undefined
+        : ready.find(
+            summary =>
+              summary.launch.available &&
+              summary.harness === passedOver.harness &&
+              providerOf(summary) === providerOf(passedOver),
+          );
     // No default named: the fallback name, else the first runtime that can launch, Claude Code's before Codex's. Only when nothing
     // else can start is a kept runtime of an ended login the default, so a start says "sign in" and not "no default runtime".
     return (
+      sameKind ??
       (waiting(fallback) ? undefined : fallback) ??
       ready.find(summary => kindOrUndefined(summary.harness) === supportedKinds()[0] && summary.launch.available) ??
       ready.find(summary => summary.launch.available) ??

@@ -55,7 +55,10 @@ async function expectHeld(before: Item | undefined, after: Item) {
   const outcome = await w.port.write(CODEX_SETTINGS, 'net', JSON.stringify(after));
 
   expect(outcome.kind).toBe('held');
-  if (outcome.kind === 'held') expect(outcome.sentences.join(' ')).not.toMatch(/secret:|sk-/u);
+  if (outcome.kind === 'held') {
+    expect(outcome.sentences[0]).not.toMatch(/secret:/u);
+    expect(outcome.sentences.join(' ')).not.toMatch(/sk-/u);
+  }
   expect(w.inEffect()).toEqual(before);
 }
 

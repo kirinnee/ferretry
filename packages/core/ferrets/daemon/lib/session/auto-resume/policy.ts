@@ -71,14 +71,25 @@ export function freshCandidates(
   return [...byId.values()];
 }
 
+/** The status a session reports between two turns: its turn finished and it sits at its prompt (`ferret-boot-exits.ts` names the same word). */
+const BETWEEN_TURNS = 'awaiting_user';
+
+/**
+ * Whether a ferret that reported this status when it ended was between two turns (its turn is over and it sits at its prompt).
+ * ONE rule, read by `FerretsApi.endedBetweenTurns`: only the between-turns word says so. It is only the FIRST proof that a turn
+ * was finished: a ferret between turns may still have background work of its own open, which the caller proves apart.
+ */
+export const finishedItsTurn = (from: string): boolean => from === BETWEEN_TURNS;
+
 /**
  * What a revived agent is told, or `undefined` for nothing.
  *
  * The restart rule (restart-notice.ts) with one difference: after a host crash there is no in-flight
  * inventory to read, so a mid-turn session is told plainly that what it was running could not be
- * checked. An idle auto session is sent a one-line "nothing was interrupted" so the resume domain
- * does not type its default "continue the assigned task" prompt over finished work; an idle
- * interactive session just gets its terminal back.
+ * checked. Every other auto session keeps the one-line "nothing was interrupted", so the resume domain does not type its
+ * default "continue the assigned task" prompt over it; an idle interactive session just gets its terminal back. This road
+ * CANNOT prove that a ferret at rest has no background work of its own open (a restart kills it, and nothing would wake the
+ * ferret again), so it never comes back silently here: only the Warden's revive, which reads the transcript, does.
  */
 export function bootNotice(status: string, mode: 'auto' | 'interactive'): string | undefined {
   if (isBusyStatus(status as SessionStatus))

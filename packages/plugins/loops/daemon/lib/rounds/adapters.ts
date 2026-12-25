@@ -4,7 +4,7 @@
  * missing answer as "no" (a run is stopped only on a fact, never on an absence).
  */
 import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
-import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import { type FerretId, type FerretsApi, RESUME_LEFT_TO_WARDEN } from '@ferretry/core-ferrets/contract';
 import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
@@ -56,6 +56,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
   return {
     task: view.id,
     title: view.title,
+    branch: view.links.branch ?? undefined,
     project: view.projectId,
     stage: work?.stage,
     kind: work?.kind,
@@ -203,14 +204,14 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
         nowMs: restart.nowMs(),
         bootedAtMs,
         // Ferretry's resume writes its report at its END, so a final no for this ferret counts only then, and only a report made after
-        // this ferret's end (never an older pass's).
+        // this ferret's end (never an older pass's). A ferret left to the Warden is on its way back: that is no "no".
         resumeSaidNo: async () => {
           const report = await ferrets.lastAutoResume?.().catch(() => undefined);
           return (
             report !== undefined &&
             report !== null &&
             Date.parse(report.at) >= endedAtMs &&
-            report.skipped.some(each => each.sessionId === ferret)
+            report.skipped.some(each => each.sessionId === ferret && each.reason !== RESUME_LEFT_TO_WARDEN)
           );
         },
         stop: async () =>
@@ -347,6 +348,40 @@ export function gitAdapter(host: Pick<HostDeps, 'spawn' | 'work'>): RoundGit {
       return run.exitCode === 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha)
         ? ok(sha)
         : err(`git could not read the head (${run.stderr.trim().slice(0, 200)})`);
+    },
+    // Reads only, in the sealed environment, from what this folder already knows (no fetch, no network): a remote branch that holds the
+    // commit means it is pushed; the main branch (the remote's or the local one, whichever exist) holding it means it is in main. A
+    // read that fails leaves its fact out: the lead is told only what git said.
+    placed: async (lead, folder, sha) => {
+      const cwd = underRoot(host.work(lead as FerretId), folder);
+      if (!cwd.ok || !/^[0-9a-f]{40,64}$/u.test(sha)) return {};
+      const git = async (args: readonly string[]) =>
+        await host.spawn.run('git', args, { cwd: cwd.value as never, sealed: true }).catch(() => undefined);
+      const remotes = await git([
+        'for-each-ref',
+        '--contains',
+        sha,
+        '--count=1',
+        '--format=%(refname)',
+        'refs/remotes',
+      ]);
+      const pushed = remotes?.exitCode === 0 ? remotes.stdout.trim() !== '' : undefined;
+      const mains: boolean[] = [];
+      for (const name of [
+        'refs/remotes/origin/main',
+        'refs/remotes/origin/master',
+        'refs/heads/main',
+        'refs/heads/master',
+      ]) {
+        const there = await git(['rev-parse', '--verify', '--quiet', `${name}^{commit}`]);
+        if (there?.exitCode !== 0) continue;
+        const holds = await git(['merge-base', '--is-ancestor', sha, name]);
+        // 0: an ancestor (main holds it); 1: not one; anything else: git could not say.
+        if (holds?.exitCode === 0) mains.push(true);
+        else if (holds?.exitCode === 1) mains.push(false);
+      }
+      const mainHas = mains.length === 0 ? undefined : mains.includes(true);
+      return { ...(pushed === undefined ? {} : { pushed }), ...(mainHas === undefined ? {} : { mainHas }) };
     },
   };
 }

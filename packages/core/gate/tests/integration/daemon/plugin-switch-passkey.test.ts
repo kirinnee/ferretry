@@ -32,7 +32,17 @@ import {
 import { FakeDeviceProvider, FakeFerretBearers, holder } from '../../../contract/testing/index.ts';
 import { CLIENT_HEADER, GateAdmission } from '../../../daemon/lib/api/admission.ts';
 import { FailClosedStepUps } from '../../../daemon/lib/step-up/witness.ts';
-import { ADMIN, carried, declaredRoute, local, request, WARDEN } from '../../unit/daemon/support.ts';
+import {
+  ADMIN,
+  carried,
+  declaredRoute,
+  FERRET,
+  FERRET_TOKEN,
+  local,
+  request,
+  WARDEN,
+} from '../../unit/daemon/support.ts';
+import { bearerDigest } from '../../../daemon/lib/api/authentication.ts';
 
 const NOW_MS = Date.parse('2026-12-24T22:00:00.000Z');
 const DISK = '/home/fy/config/plugins.yaml';
@@ -69,11 +79,13 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     expect((await access.service.stepUp(caller, await signed())).ok).toBe(true);
   };
   const devices = new FakeDeviceProvider();
+  const ferrets = new FakeFerretBearers();
+  ferrets.issue(bearerDigest(FERRET_TOKEN), FERRET);
   devices.enrol(holder(phone.deviceId), FULL_DEVICE_GRANTS, instantFromEpochMs(NOW_MS + 3_600_000));
   const witness = stepUpProvider(() => access.service);
   const gate = new GateAdmission({
     tokens: () => ({ admin: ADMIN, warden: WARDEN }),
-    ferrets: () => new FakeFerretBearers(),
+    ferrets: () => ferrets,
     devices: () => devices,
     members: () => undefined,
     policy: () => DEFAULT_GATE_CONFIG,
@@ -138,8 +150,21 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     );
     return { status: response.status, json: JSON.parse(response.body) as Record<string, unknown> };
   };
+  // The same press as a ferret's call that Gate did NOT turn away at the door: the route's own judge still refuses it.
+  const postAsFerretInside = async (body: unknown) => {
+    const served: ApiRequest = {
+      ...request({ method: 'POST', path: '/v1/plugins/switch', bearer: FERRET_TOKEN, arrival: local() }),
+      query: queryFrom([]),
+      headers: headersFrom({}),
+      text: async () => JSON.stringify(body),
+    };
+    const response = await runInCall({ actor: 'ferret', standing: {} as never }, () =>
+      handlers['POST /v1/plugins/switch']({ request: served, params: new Map() } as never),
+    );
+    return { status: response.status, json: JSON.parse(response.body) as Record<string, unknown> };
+  };
   const inEffect = () => files.port('kernel').file(PluginsConfig);
-  return { files, fs, unlock, prove, post, inEffect };
+  return { files, fs, unlock, prove, post, postAsFerretInside, inEffect };
 }
 
 const BOARD_ON = { id: 'board', to: 'on' } as const;
@@ -192,4 +217,16 @@ test('no new wall: at the computer, and on a machine that asks no passkey, the p
   expect((await host.post('/v1/plugins/switch', BOARD_ON, 'host')).json).toMatchObject({ outcome: 'applied' });
   const open = await machine({ skipsPasskey: true });
   expect((await open.post('/v1/plugins/switch', BOARD_ON)).json).toMatchObject({ outcome: 'applied' });
+});
+
+test('a FERRET that reaches POST /v1/plugins/switch is refused by the route’s own judge (Gate’s real one); plugins.yaml is untouched and nothing waits', async () => {
+  // The route has no ferret door, so "Ferretry settings" being on changes nothing here: a ferret writes a config file with config_write only.
+  const m = await machine({ seed: 'plugins:\n  voice: off\n' });
+  const before = m.fs.snapshot().get(DISK);
+  // The call is handed to the route as a ferret's, past the door: what refuses it is `access.judge(target, 'write')` in the route.
+  const inside = await m.postAsFerretInside(BOARD_ON);
+  expect(inside.status).toBe(403);
+  expect(m.fs.snapshot().get(DISK)).toBe(before);
+  expect(m.inEffect()).toEqual({ plugins: { voice: 'off' } });
+  expect(m.files.writer().held()).toEqual([]);
 });

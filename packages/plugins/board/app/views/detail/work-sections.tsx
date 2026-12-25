@@ -7,7 +7,7 @@
 
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
-import { ROUNDS_STOPS, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
+import { stopsBesideApprove, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';
@@ -166,7 +166,7 @@ function SpecSection({
       )}
       {view.canApprove ? (
         <ApproveSpec
-          note={task.work?.kind === 'make' ? ROUNDS_STOPS : undefined}
+          note={stopsBesideApprove(task.work?.kind, view.reasons)}
           onApprove={onApprove}
           version={view.version}
         />

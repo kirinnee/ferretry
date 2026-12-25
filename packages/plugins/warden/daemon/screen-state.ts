@@ -47,13 +47,13 @@ export function ferretScreenState(
   nowMs?: () => number,
   /** Told after EVERY look with the five facts it read, so a screen that reads `unknown` or `held` says which fact decided it. */
   onRead?: (sessionId: string, state: ScreenState, facts: ScreenFactsRead) => void,
-): (sessionId: string) => Promise<ScreenState> {
+): (sessionId: string, options?: { readonly sideTerminalsHold?: boolean }) => Promise<ScreenState> {
   const lastKey = new Map<string, number>();
   const typing = async (sessionId: string): Promise<boolean | undefined> => {
     const seen = await (await ferrets.harness?.(sessionId as FerretId))?.observe?.().catch(() => undefined);
     return seen?.ok === true ? seen.value.typing === true : undefined;
   };
-  return async sessionId => {
+  return async (sessionId, options) => {
     const [viewers, watchers, pages, typed] = await Promise.all([
       readers.viewers(sessionId).catch(() => undefined),
       readers.ownPane(sessionId).catch(() => undefined),
@@ -61,7 +61,7 @@ export function ferretScreenState(
       typing(sessionId).catch(() => undefined),
     ]);
     const accountsHold = readers.accountsHold(sessionId);
-    const read = screenState({ accountsHold, viewers, watchers, pages, typing: typed });
+    const read = screenState({ accountsHold, viewers, watchers, pages, typing: typed }, options);
     const state = nowMs === undefined ? read : afterPersonKey(read, lastKey.get(sessionId), nowMs());
     if (nowMs !== undefined && typed === true) lastKey.set(sessionId, nowMs());
     onRead?.(sessionId, state, {
