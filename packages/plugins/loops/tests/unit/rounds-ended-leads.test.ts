@@ -12,12 +12,12 @@ const entry = (over: Partial<Entry> = {}): Entry => ({
   ...over,
 });
 const ledgerOf = (entries: Entry[]) => ({ pending: async () => entries as never });
-type Rec = { name: string; state: string; stateAt: number } | undefined;
+type Rec = { name: string; state: string; stateAt: string } | undefined;
 const ferretsOf = (records: Record<string, Rec>, complete = true) => ({
   get: async (id: string) => records[id] as never,
   rosterComplete: async () => complete,
 });
-const STOPPED = { name: 'Nova', state: 'stopped', stateAt: 1000 };
+const STOPPED = { name: 'Nova', state: 'stopped', stateAt: '1970-01-01T00:00:01.000Z' };
 
 describe('the leads that have ended while their rounds have something to tell them', () => {
   test('an ended lead with a wake that was tried and not delivered is named, with its tasks once each and WHICH end it is', async () => {
@@ -40,7 +40,9 @@ describe('the leads that have ended while their rounds have something to tell th
       ferrets: {
         get: async (id: string) => {
           if (id === 'c') throw new Error('the records are loading');
-          return (id === 'a' ? { name: 'Ada', state: 'running', stateAt: 5 } : undefined) as never;
+          return (
+            id === 'a' ? { name: 'Ada', state: 'running', stateAt: '1970-01-01T00:00:05.000Z' } : undefined
+          ) as never;
         },
         rosterComplete: async () => true,
       },
@@ -70,7 +72,9 @@ describe('the leads that have ended while their rounds have something to tell th
   });
 
   test('where a lead stands: running, stopped at a moment, gone only in a complete roster, otherwise unknown', async () => {
-    expect(await leadNow(ferretsOf({ x: { name: 'X', state: 'running', stateAt: 1 } }), 'x')).toEqual({
+    expect(
+      await leadNow(ferretsOf({ x: { name: 'X', state: 'running', stateAt: '1970-01-01T00:00:01.000Z' } }), 'x'),
+    ).toEqual({
       state: 'running',
     });
     expect(await leadNow(ferretsOf({ x: STOPPED }), 'x')).toEqual({ state: 'stopped', stop: '1000' });

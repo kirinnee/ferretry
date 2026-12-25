@@ -5,7 +5,6 @@
  * is down. "Not readable" is never "gone" and never "running again": nothing is closed on it.
  */
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import { epochMs } from '@ferretry/std';
 import { leadStandingOf } from '../lead-standing.ts';
 import type { Ledger } from './ledger.ts';
 
@@ -38,7 +37,7 @@ export async function leadNow(ferrets: EndedLeadsDeps['ferrets'], lead: string):
   const record = await ferrets.get(lead as FerretId).catch(() => undefined);
   if (record === undefined) return { state: 'unknown' };
   return record.state === 'stopped'
-    ? { state: 'stopped', stop: String(epochMs(record.stateAt)) }
+    ? { state: 'stopped', stop: String(Date.parse(record.stateAt)) }
     : { state: 'running' };
 }
 

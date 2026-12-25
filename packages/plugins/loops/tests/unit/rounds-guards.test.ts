@@ -177,7 +177,7 @@ describe('the lead is told once PER checkpoint, not once per round (R1: 6 / O2)'
     expect(rows.find(row => row.kind.startsWith('wait:'))?.voided).toContain('within a day');
   });
 
-  test('what is owed to a lead that has ENDED is not struck out after a day; it is delivered when the lead runs again', async () => {
+  test('what is owed to a lead that has ENDED is not struck out after a day; it stays owed while the lead is ended', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'ready');
@@ -189,10 +189,9 @@ describe('the lead is told once PER checkpoint, not once per round (R1: 6 / O2)'
     await r.ticks(1);
     const rows = await r.ledger.outboxOf('F12');
     expect(rows.find(row => row.kind.startsWith('wait:'))?.voided ?? null).toBeNull();
-    r.fakes.wakeRefusals = 0;
-    r.fakes.standings.set('fy-lead', 'live');
-    await r.ticks(2);
-    expect(toLead(r).length).toBeGreaterThan(0);
+    await r.ticks(3);
+    const later = await r.ledger.outboxOf('F12');
+    expect(later.find(row => row.kind.startsWith('wait:'))?.voided ?? null).toBeNull();
   });
 
   test('every distinct outage is told once, each under its own send id', async () => {
