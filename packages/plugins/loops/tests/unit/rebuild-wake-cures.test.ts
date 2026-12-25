@@ -3,7 +3,7 @@
  * the words of its new turn cannot be typed; the owner's stop or a halt of all loops can come while the wake is on its way.
  */
 import { describe, expect, it } from 'bun:test';
-import { err } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import { act, rebuildRig, sha } from '../support/rebuild-rig.ts';
 
 const red = (fakes: { red: (commit: string) => boolean }): void => {
@@ -49,5 +49,24 @@ describe('a wake that fails', () => {
 
     expect(r.fakes.seated.filter(each => each.slot === 'builder')).toHaveLength(1);
     expect((await r.told()).some(line => line.includes('trouble with the start of the builder'))).toBe(true);
+  });
+});
+
+describe('the owner’s stop while a builder is woken', () => {
+  it('should leave no builder running', async () => {
+    const r = await readyToWake();
+    r.fakes.loopFerrets.wake = async (ferret, words) => {
+      await r.stop('the owner said stop');
+      r.fakes.advance(1000);
+      const seen = r.fakes.of(ferret);
+      seen.state = 'live';
+      seen.told.push(words);
+      return ok(undefined);
+    };
+
+    await r.tick();
+
+    expect((await r.run())?.state).toBe('stopped');
+    expect(r.fakes.live('builder')).toHaveLength(0);
   });
 });

@@ -10,6 +10,7 @@ import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
 import { resultsWiring } from '../../daemon/lib/rebuild/pass-results-wiring.ts';
 import { REPAIR_TROUBLE_MS, RepairAll, type RepairDeps } from '../../daemon/lib/rebuild/repair.ts';
 import type { ResultRecordOut } from '../../daemon/lib/rebuild/results.ts';
+import type { SeatStop } from '../../daemon/lib/rebuild/ports.ts';
 import { passedAt } from '../../daemon/lib/rebuild/small-notes.ts';
 import { facts } from '../support/rounds-facts.ts';
 import { PROVED, type RebuildRig, act, playOut, rebuildRig } from '../support/rebuild-rig.ts';
@@ -74,6 +75,8 @@ const small = (book: Book = NOTED) => {
     now: 1_000_000,
     shut: undefined as string | undefined,
     stopLeft: 0,
+    /** Who ended the repair ferret before it said it was done; `undefined`: it finished by itself. */
+    stop: undefined as SeatStop | undefined,
     openRefused: false,
     squashError: false,
     landRefused: false,
@@ -118,7 +121,7 @@ const small = (book: Book = NOTED) => {
         seen.started++;
         return { ok: true as const, value: { ferret: 'f-fix' } };
       },
-      look: async () => ({ standing: 'ended' as const }),
+      look: async () => ({ standing: 'ended' as const, stop: world.stop }),
       stopAll: async ferret => {
         seen.stopped.push(ferret);
         return world.stopLeft;
@@ -189,6 +192,44 @@ describe('a repair that cannot make up its mind about what is wrong', () => {
     await repair.settle();
     expect(seen.handed).toEqual([]);
     expect(REPAIR_TROUBLE_MS).toBe(10 * MINUTE);
+  });
+});
+
+describe('a repair ferret that was stopped half way', () => {
+  it.each([
+    ['its login ran out of what it may spend', 'limit'],
+    ['the owner stopped it', 'other'],
+  ] as const)('has nothing of its half work committed or landed: %s', async (why, by) => {
+    const { world, seen, repair } = await pressed();
+    world.stop = { by, why, atMs: world.now };
+    await repair.settle();
+    await repair.settle();
+    expect(seen.ranOn).toEqual([]);
+    expect(seen.landed).toEqual([]);
+    expect(seen.handed).toHaveLength(1);
+    expect(seen.handed[0]?.words).toContain(`The repair could not be finished: ${why}.`);
+    expect(seen.handed[0]).toMatchObject({ repair: 'not-landed' });
+  });
+
+  it('is asked again for ten minutes while nobody can say who ended it, then told', async () => {
+    const { world, seen, repair } = await pressed();
+    world.stop = { by: 'unread', why: 'it ended before it said it was done', atMs: world.now };
+    await repair.settle();
+    expect(seen.handed).toEqual([]);
+    world.now += REPAIR_TROUBLE_MS;
+    await repair.settle();
+    await repair.settle();
+    expect(seen.landed).toEqual([]);
+    expect(seen.handed).toHaveLength(1);
+  });
+
+  it('lands as before once the cause says that it finished', async () => {
+    const { world, seen, repair } = await pressed();
+    world.stop = { by: 'unread', why: 'it ended before it said it was done', atMs: world.now };
+    await repair.settle();
+    world.stop = undefined;
+    await repair.settle();
+    expect(seen.landed).toEqual([MADE]);
   });
 });
 
