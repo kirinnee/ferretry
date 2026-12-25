@@ -16,6 +16,8 @@ export default manifestFragment({
       panel('conversation.above-composer', { id: 'ferret-asks', order: 41 }),
       // A computer's first page (`docs/home-page.md`): the cards to act on, when Agenda is off (with Agenda on this draws nothing).
       panel('home.needs', { id: 'home-needs', order: 10 }),
+      // How many wait on the person, and whether something real asks, for a face the person chose (`app/features/face/face-feed-panel.tsx`, piece 7).
+      panel('face.feed', { id: 'face-feed', order: 20 }),
     ],
   },
 });

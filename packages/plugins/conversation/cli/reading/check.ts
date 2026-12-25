@@ -52,7 +52,7 @@ const MAX_DIAGNOSTIC_CHARACTERS = 200;
 
 /** C0 and C1 controls, DEL, zero-width and bidi marks, line and paragraph separators and the byte order mark. */
 const UNSAFE_CHARACTER = new RegExp(
-  '[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\ufeff]',
+  '[\\p{Cc}\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\ufeff]',
   'gu',
 );
 
