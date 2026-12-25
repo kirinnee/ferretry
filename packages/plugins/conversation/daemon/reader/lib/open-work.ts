@@ -8,7 +8,8 @@ import { endReport, leftRunning } from './time-facts.ts';
  * helper agent, a monitor, a timer): the harness wakes it when that ends. A computer restart kills the work, so a ferret
  * brought back without a word would sleep for ever. `'none'` is therefore said ONLY for what the transcript proves:
  *
- * - the window holds every event the ferret has (a window that may be cut says `'open'`: a start outside it cannot be seen);
+ * - `whole`: the events are the ferret's WHOLE transcript, read from byte zero, with fewer raw records than the read's limit (a window
+ *   that may be cut says `'open'`: a start outside it cannot be seen, and neither can its end report);
  * - the newest event is the ferret's OWN answer: an assistant message the model wrote, not the harness's (a limit line, an API
  *   error and the like are written by the harness: that turn was cut, not finished) and not a limit or error sentence;
  * - every tool call has its result, and the tool is one KNOWN to leave nothing running: a file or search tool, or Claude's shell
@@ -32,7 +33,6 @@ const LEAVES_NOTHING = new Set([
   'webfetch',
   'websearch',
   'todowrite',
-  'skill',
   'toolsearch',
   'exitplanmode',
   'enterplanmode',
@@ -41,6 +41,9 @@ const LEAVES_NOTHING = new Set([
 const SHELL = new Set(['bash']);
 /** Claude's tools that end a background command. */
 const KILLS = new Set(['killshell', 'killbash', 'taskstop']);
+
+/** How far into a shell result the lines that say the command went to the background are looked for. */
+const HEAD_CHARS = 600;
 
 /** A sentence the harness itself writes when a turn dies on the plan's limit or an API failure; never an answer. */
 const CUT_TURN =
@@ -51,8 +54,8 @@ const fieldOf = (input: unknown, key: string): unknown =>
     ? (input as Record<string, unknown>)[key]
     : undefined;
 
-export function openWorkIn(events: readonly TranscriptEvent[], window: number): OpenWork {
-  if (events.length === 0 || events.length >= window) return 'open';
+export function openWorkIn(events: readonly TranscriptEvent[], whole: boolean): OpenWork {
+  if (!whole || events.length === 0) return 'open';
   const newest = events.at(-1);
   if (newest === undefined || newest.kind !== 'message') return 'open';
   if (newest.role !== 'assistant' || newest.inputSource === 'harness') return 'open';
@@ -87,10 +90,16 @@ export function openWorkIn(events: readonly TranscriptEvent[], window: number): 
     if (!SHELL.has(name)) return 'open';
     const result = results.get(event.call.id);
     if (result === undefined) return 'open';
+    const head = result.text.slice(0, HEAD_CHARS);
     const left = leftRunning(result.text);
-    if (left !== undefined) {
-      if (left.kind !== 'background' || !ended.has(left.handle)) return 'open';
-    } else if (fieldOf(event.call.input, 'run_in_background') === true) return 'open';
+    // Claude moves a command to the background ITSELF too (a message arrived while it ran, or its own timeout passed): those
+    // results carry the task id in a different sentence and the call asked for no background at all.
+    const moved = /moved to the background \(ID: ([A-Za-z0-9_-]{1,64})\)/u.exec(head)?.[1];
+    if (left !== undefined && left.kind !== 'background') return 'open';
+    const handle = left?.handle ?? (moved === undefined ? undefined : `task:${moved}`);
+    if (handle !== undefined) {
+      if (!ended.has(handle)) return 'open';
+    } else if (fieldOf(event.call.input, 'run_in_background') === true || /background/iu.test(head)) return 'open';
   }
   return 'none';
 }

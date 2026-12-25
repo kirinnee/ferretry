@@ -64,8 +64,8 @@ const KEEP_PENDING = HARNESS_PENDING;
 const PENDING_TOOL_TAIL = 200;
 
 /**
- * How many events are read to say whether a ferret at rest has work of its own open: the widest tail a read may take. A window
- * that comes back full may be cut, so it cannot prove a start outside it is over (`openWorkIn`).
+ * How many RAW records are read to say whether a ferret at rest has work of its own open: the widest tail a read may take. Only a
+ * read that began at the start of the file and holds fewer raw records than this is the whole transcript (`openWorkIn`).
  */
 const OPEN_WORK_TAIL = 2_000;
 
@@ -418,8 +418,8 @@ export function buildReading(deps: {
       try {
         const summary = await ferrets.get(ferret);
         if (summary === undefined || harnessFamily(summary.harness) === 'codex') return undefined;
-        const tail = await reader.reads.transcriptEvents(ferret, OPEN_WORK_TAIL, true);
-        return openWorkIn(tail.events, OPEN_WORK_TAIL);
+        const { tail, whole } = await reader.reads.transcriptEventsWhole(ferret, OPEN_WORK_TAIL, true);
+        return openWorkIn(tail.events, whole);
       } catch {
         return undefined;
       }
