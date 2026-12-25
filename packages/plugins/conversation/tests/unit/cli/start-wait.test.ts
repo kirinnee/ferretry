@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ClientConversationGateway } from '../../../cli/lib/gateway.ts';
 import { ClientQueueGateway } from '../../../cli/lib/queue/gateway.ts';
-import { readStartWait, START_WAIT_ROUTE } from '../../../cli/lib/start-wait.ts';
+import { readStartWait, START_WAIT_ROUTE, START_WAIT_TIMEOUT_MS } from '../../../cli/lib/start-wait.ts';
 
 const NOTE =
   'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls';
@@ -48,6 +48,22 @@ describe('the start line’s sentence, asked for by fy', () => {
     expect(await queue.startWait('hadi')).toBeUndefined();
     expect(START_WAIT_ROUTE).toBe('GET /v1/ferrets/:ferretId/start-wait');
     expect(calls.map(call => call.route)).toEqual(Array(4).fill(START_WAIT_ROUTE));
-    expect(calls[0]?.init).toEqual({ params: { ferretId: 'hadi' } });
+    // The extra read has its own short limit: the ordinary minute would hold `fy send` back on a busy computer.
+    for (const call of calls)
+      expect(call.init).toMatchObject({ params: { ferretId: 'hadi' }, timeoutMs: START_WAIT_TIMEOUT_MS });
+    expect(START_WAIT_TIMEOUT_MS).toBe(2_000);
+  });
+
+  test("a read past its limit is today's words: the limit rides the call, and the client's failure is not an error of the send", async () => {
+    const limits: unknown[] = [];
+    const client = {
+      call: async (_route: string, init?: { timeoutMs?: number }) => {
+        limits.push(init?.timeoutMs);
+        throw new Error(`timed out after ${String(init?.timeoutMs)} ms`);
+      },
+    };
+    expect(await new ClientConversationGateway(client as never).startWait('hadi')).toBeUndefined();
+    expect(await new ClientQueueGateway(client as never).startWait('hadi')).toBeUndefined();
+    expect(limits).toEqual([2_000, 2_000]);
   });
 });

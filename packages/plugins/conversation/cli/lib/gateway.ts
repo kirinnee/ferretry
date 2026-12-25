@@ -18,7 +18,7 @@ import {
   FerretCompactAtSchema,
 } from '../../contract/index.ts';
 import { CommandError } from './errors.ts';
-import { readStartWait, START_WAIT_ROUTE } from './start-wait.ts';
+import { readStartWait, START_WAIT_ROUTE, START_WAIT_TIMEOUT_MS } from './start-wait.ts';
 import type { AnswerGateway } from './answer/controller.ts';
 import type { CompactAtGateway } from './compact-at/controller.ts';
 import type { AttachmentSource, SendGateway, UploadedAttachment } from './send/ports.ts';
@@ -72,7 +72,9 @@ export class ClientConversationGateway implements SendGateway, AnswerGateway, Co
   }
 
   async startWait(ferret: string): Promise<string | undefined> {
-    return await readStartWait(async () => await this.client.call(START_WAIT_ROUTE, at(ferret)));
+    return await readStartWait(
+      async () => await this.client.call(START_WAIT_ROUTE, { ...at(ferret), timeoutMs: START_WAIT_TIMEOUT_MS }),
+    );
   }
 
   async sendStatus(ferret: string, sendId: string, waitMs?: number): Promise<SendRecord | undefined> {

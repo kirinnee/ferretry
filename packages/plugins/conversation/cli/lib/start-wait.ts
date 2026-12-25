@@ -7,8 +7,16 @@ const StartWaitSchema = z.object({ note: z.string().min(1).max(300) });
 export const START_WAIT_ROUTE = 'GET /v1/ferrets/:ferretId/start-wait';
 
 /**
+ * How long the extra read may take, as the client's own limit on the call: it asks a computer that is busy, and `fy send` prints
+ * "queued, do not resend" only AFTER it, so a sender under a short limit of his own must never wait the ordinary minute for it.
+ * A read that has not answered by then fails like any other error, and today's words stand.
+ */
+export const START_WAIT_TIMEOUT_MS = 2_000;
+
+/**
  * The start line's sentence for a ferret, or `undefined` for anything else: nothing waits there, an older daemon without the
- * route (404), a refusal, an error, a shape nobody knows. Never throws: the words of a send are only ever made better by it.
+ * route (404), a refusal, an error (a read past its limit included), a shape nobody knows. Never throws: the words of a send are
+ * only ever made better by it.
  */
 export async function readStartWait(read: () => Promise<unknown>): Promise<string | undefined> {
   try {
