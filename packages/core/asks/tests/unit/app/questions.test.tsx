@@ -186,6 +186,11 @@ describe('what a task asks, with Agenda off', () => {
     const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
     expect(root.querySelector('details')).toBeNull();
     expect(root.textContent).toContain('cannot come back');
+    // The words stand FIRST under the title, before the sentence about the work.
+    const text = root.textContent ?? '';
+    expect(text.indexOf('cannot come back')).toBeGreaterThan(-1);
+    expect(text.indexOf('cannot come back')).toBeLessThan(text.indexOf('Why: The change lies in the folder.'));
+    expect(text.indexOf('cannot come back')).toBeLessThan(text.indexOf('The plan is written.'));
   });
 
   it('stands on the page of its task alone, and draws nothing where the task asks nothing', async () => {

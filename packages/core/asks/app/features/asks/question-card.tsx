@@ -114,6 +114,8 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
       <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
         {agenda.title}
       </h3>
+      {/* A result: what the ferret said stands FIRST under the title, before the sentences about it: the buttons stick to the lower edge of a phone. */}
+      {isResultOfTask ? <WorkProse docKey={`question:${id}:rest`} text={rest} /> : null}
       <WorkProse docKey={`question:${id}:why`} text={agenda.premise} />
       {now === '' ? null : <WorkProse docKey={`question:${id}:now`} text={now} />}
       {question.howTo === undefined ? null : (
@@ -125,7 +127,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           text={`About ${agenda.links.tasks.map(task => `&${task}`).join(', ')}`}
         />
       )}
-      {rest === '' ? null : isToRead || isShort(rest) || isResultOfTask ? (
+      {rest === '' || isResultOfTask ? null : isToRead || isShort(rest) ? (
         <WorkProse docKey={`question:${id}:rest`} text={rest} />
       ) : (
         <details className="min-w-0">

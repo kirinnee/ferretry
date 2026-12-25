@@ -135,7 +135,7 @@ describe('the words', () => {
     should(shown).containEql('The old rows are deleted and cannot come back.');
     should(shown).containEql('Shortened. Its full words are longer.');
     // The warnings stand FIRST under one line that says where they come from; then the head, cut at a sentence.
-    should(shown.startsWith('It warns, from further down in its words:\n- ')).be.true();
+    should(shown.startsWith('Warnings, from further down:\n- ')).be.true();
     should(shown.indexOf('Warning: real mail')).be.below(shown.indexOf('Step 0'));
     should(shown.split('Warning: real mail was never sent.')).have.length(2);
     should(

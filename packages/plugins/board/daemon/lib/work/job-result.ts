@@ -52,7 +52,7 @@ const CODE_LEFT_OUT = 'Code left out here.';
 /** The line that says a text was cut: a cut at the end of a sentence looks like the whole of it. */
 const SHORTENED = 'Shortened. Its full words are longer.';
 /** Above the lines that warn: they come from further down in the ferret's words, and stand first so that a phone shows them before the buttons. */
-const WARNS = 'It warns, from further down in its words:';
+const WARNS = 'Warnings, from further down:';
 
 /** The words that warn of something for certain: they are taken first, and from the END of the text (a ferret warns last). */
 const STRONG =
