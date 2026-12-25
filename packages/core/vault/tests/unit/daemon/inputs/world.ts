@@ -120,6 +120,8 @@ export interface WorldOptions {
   readonly clear?: boolean;
   /** The ferret works by itself (Asks' one rule): who it is, from what the program holds. Absent: the owner's own ferret. */
   readonly byItself?: { readonly name?: string; readonly job?: string };
+  /** Ferrets' callsigns, for the lead named on a helper's card. */
+  readonly names?: Readonly<Record<string, string>>;
   /** The owner hand-over the recording agenda forwards to (the production adapter over a fake Asks). */
   handOver?: (sessionId: string, key: string, line: string) => Promise<void>;
   /** A real notifier the recording one forwards every tell to (the production adapter over a fake Asks that dedups by send id). */
@@ -199,7 +201,7 @@ export function world(options: WorldOptions = {}) {
   const closed: string[] = [];
   const notes: string[] = [];
   /** Every time the agenda was told the owner is really needed for a card (the port then decides who works by itself). */
-  const reached: { session: string; id: string; ask: string; prompt: string }[] = [];
+  const reached: { session: string; id: string; ask: string; prompt: string; askedBy?: string | undefined }[] = [];
   const events: InputEvent[] = [];
   const audits: InputAuditEntry[] = [];
   const stores: InputStoreAuditEntry[] = [];
@@ -326,7 +328,7 @@ export function world(options: WorldOptions = {}) {
       promptOf: async () => 'GitHub login for the deploy console',
       note: async (_session, _id, _card, line) => void notes.push(line),
       reachOwner: async (session, reachedCard, id) => {
-        reached.push({ session, id, ask: reachedCard.ask, prompt: reachedCard.prompt });
+        reached.push({ session, id, ask: reachedCard.ask, prompt: reachedCard.prompt, askedBy: reachedCard.askedBy });
       },
       handOver: async (session, key, line) => {
         handOvers.push({ key, line });
@@ -334,6 +336,7 @@ export function world(options: WorldOptions = {}) {
       },
     },
     ...(options.byItself === undefined ? {} : { byItself: async () => options.byItself }),
+    ...(options.names === undefined ? {} : { nameOf: async (id: string) => options.names?.[id] }),
     notifier: {
       tell: async (_session, _agenda, message, followUp) => {
         told.push(message);

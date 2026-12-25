@@ -305,6 +305,7 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
 
   test('an update wish is refused the same way, naming the update', async () => {
     const w = needWorld({ reach: byItself });
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
     const answer = await w.need.need('f1', { tool: 'aws', why: 'newer', update: true });
     expect((answer as { refused: string }).refused).toContain('to be updated');
     expect(w.raised).toEqual([]);
@@ -318,10 +319,19 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
     };
     for (const reach of [alone, 'unreadable', 'throws'] as const) {
       const w = needWorld({ reach });
+      await w.service.add(addRequest({ project: 'liftoff-infra' }));
       const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
       expect(answer).toHaveProperty('refused');
       expect(w.raised).toEqual([]);
     }
+  });
+
+  test('a tool that is installed already answers installed, whoever asks: nothing is refused and nobody is asked', async () => {
+    const w = needWorld({ reach: byItself });
+    await w.service.add(addRequest());
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    expect(answer).toMatchObject({ installed: true, tool: 'aws' });
+    expect(w.raised).toEqual([]);
   });
 
   test("the owner's own interactive ferret asks as today", async () => {

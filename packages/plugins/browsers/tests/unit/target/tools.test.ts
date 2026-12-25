@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ferret, type TestHost } from '@ferretry/kernel/testing';
-import { type InputRaise, type SecretName, targetRef } from '@ferretry/core-vault/contract';
+import { type HelperChoice, type InputRaise, type SecretName, targetRef } from '@ferretry/core-vault/contract';
 import { FakeInputHolds, FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import type { Actor, CallContext, FerretId, InputHolds } from '@ferretry/kernel/contract';
 import { type ActRecord, TestMintedIds, testActRunner } from '@ferretry/kernel/testing';
@@ -33,6 +33,10 @@ interface World {
   readonly raised: InputRaise[];
   readonly placed: (ActedPage | undefined)[];
   readonly told: string[];
+  /** Who each raise was for, and which lead asked on its behalf. */
+  readonly raisedFor: { ferret: string; askedBy: string | undefined }[];
+  /** The ferrets whose pages were looked up. */
+  readonly lookedUpFor: string[];
   readonly identities: TypedIdentities;
   readonly tools: ReturnType<typeof pageInputTools>;
 }
@@ -46,6 +50,8 @@ function world(
     readonly fails?: Error;
     readonly noHolds?: true;
     readonly raise?: 'refuse';
+    /** Which ferret a lead means by `helper`; absent: the machine offers none. */
+    readonly helperOf?: (lead: string, reference: string) => Promise<HelperChoice>;
     /** Runs inside the act, before it answers or fails: a hold that begins while the page is being driven. */
     readonly during?: (holds: FakeInputHolds) => void;
   } = {},
@@ -57,12 +63,15 @@ function world(
   const raised: InputRaise[] = [];
   const placed: (ActedPage | undefined)[] = [];
   const told: string[] = [];
+  const raisedFor: { ferret: string; askedBy: string | undefined }[] = [];
+  const lookedUpFor: string[] = [];
   const caller: PageCaller | undefined =
     'caller' in options ? options.caller : { kind: 'agent', ferret: FERRET, name: 'kit' };
   const host: PageToolHost = {
     caller: () => caller,
-    resolve: async (_caller, key) => {
+    resolve: async (resolver, key) => {
       told.push(`resolve:${key}`);
+      lookedUpFor.push(resolver.ferret);
       if (key !== 'app' && key !== 'pg-1') throw new Error(`there is no page ${key} in this session`);
       return PAGE;
     },
@@ -91,9 +100,11 @@ function world(
     },
     host,
     identities,
+    ...(options.helperOf === undefined ? {} : { helperOf: options.helperOf }),
     vault: {
-      raiseInput: async (_ferret, raise) => {
+      raiseInput: async (ferret, raise, askedBy) => {
         raised.push(raise);
+        raisedFor.push({ ferret, askedBy });
         return options.raise === 'refuse' ? err('three requests are already pending') : ok('a'.repeat(32));
       },
     },
@@ -104,7 +115,19 @@ function world(
       },
     },
   };
-  return { holds, acts, typed, asked, raised, placed, told, identities, tools: pageInputTools(deps) };
+  return {
+    holds,
+    acts,
+    typed,
+    asked,
+    raised,
+    placed,
+    told,
+    raisedFor,
+    lookedUpFor,
+    identities,
+    tools: pageInputTools(deps),
+  };
 }
 
 const TYPE = { name: 'app', ref: 'e3', text: 'kit@example.test' };
@@ -338,6 +361,57 @@ describe('browser_request_input', () => {
       fields: [REQUEST.fields[0], REQUEST.fields[0]],
     });
     expect(answer.isError).toBe(true);
+  });
+});
+
+describe("browser_request_input for a helper: a lead asks for its helper's page", () => {
+  const REQUEST = {
+    name: 'app',
+    prompt: 'Sign in to the dashboard',
+    fields: [{ id: 'password', sensitivity: 'secret', selector: '#pw' }],
+    helper: 'Willow',
+  };
+  const mine = async (_lead: string, reference: string): Promise<HelperChoice> =>
+    reference === 'Willow' ? { ok: true, helper: 'helper-1' } : { ok: false, sentence: 'not yours' };
+
+  test("looks the page up among the HELPER's pages and raises the request for the helper, naming the lead", async () => {
+    const w = world({ helperOf: mine });
+    const answer = await w.tools.browser_request_input(CALL, REQUEST);
+    expect(answer.isError).toBeUndefined();
+    expect(w.lookedUpFor).toEqual(['helper-1']);
+    expect(w.raisedFor).toEqual([{ ferret: 'helper-1', askedBy: FERRET }]);
+    expect(answer.text).toContain('of your helper');
+    expect(answer.text).not.toContain(SECRET);
+    expect(w.acts).toHaveLength(0);
+  });
+
+  test('a stranger, a lead above the caller, a gone helper: refused with the one sentence, nothing looked up or raised', async () => {
+    const w = world({ helperOf: mine });
+    const answer = await w.tools.browser_request_input(CALL, { ...REQUEST, helper: 'someone-else' });
+    expect(answer).toEqual({ text: 'not yours', isError: true });
+    expect(w.lookedUpFor).toEqual([]);
+    expect(w.raised).toEqual([]);
+  });
+
+  test('a machine that offers no helper rule refuses it (fail closed)', async () => {
+    const w = world();
+    const answer = await w.tools.browser_request_input(CALL, REQUEST);
+    expect(answer.isError).toBe(true);
+    expect(w.raised).toEqual([]);
+  });
+
+  test('a request with no helper is bound to the caller exactly as before, and asks no one', async () => {
+    const w = world({ helperOf: mine });
+    await w.tools.browser_request_input(CALL, { ...REQUEST, helper: undefined });
+    expect(w.raisedFor).toEqual([{ ferret: FERRET, askedBy: undefined }]);
+    expect(w.lookedUpFor).toEqual([FERRET]);
+  });
+
+  test('only an agent may name a helper', async () => {
+    const w = world({ helperOf: mine, caller: { kind: 'person', ferret: FERRET } });
+    const answer = await w.tools.browser_request_input(CALL, REQUEST);
+    expect(answer.isError).toBe(true);
+    expect(w.raised).toEqual([]);
   });
 });
 

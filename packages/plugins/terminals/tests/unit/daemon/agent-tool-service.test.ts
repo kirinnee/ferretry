@@ -36,12 +36,18 @@ function world(
     /** What the one rule says of the ferret: the owner's own (the default), a ferret by itself, or no answer at all. */
     reach?: OwnerReachView | 'unreadable' | 'throws' | 'no-port';
     foreground?: () => Promise<string>;
+    /** Which ferret a lead means by `helper`; absent: the machine offers none. */
+    helperOf?: TerminalToolPorts['helperOf'];
+    /** The terminals each session has (the helper's own), by session; absent: the same rows for every session. */
+    rowsBySession?: Record<string, Row[]>;
   } = {},
 ) {
   const rows: Row[] = options.rows ?? [];
   const published: { type: string; data: unknown }[] = [];
   const written: string[] = [];
   const asked: string[] = [];
+  const listed: string[] = [];
+  const raisedFor: { ferret: string; askedBy: string | undefined }[] = [];
   const screens = [...(options.screens ?? ['$ '])];
   let now = 1_000_000;
   let historyReads = 0;
@@ -60,7 +66,10 @@ function world(
   );
   const ports: TerminalToolPorts = {
     terminals: {
-      list: async () => ({ terminals: rows, slots: 0 }) as never,
+      list: async (session: string) => {
+        listed.push(session);
+        return { terminals: options.rowsBySession?.[session] ?? rows, slots: 0 } as never;
+      },
       create: async (_session, input, openedBy) => {
         const row: Row = {
           id: `t-${rows.length + 1}`,
@@ -102,7 +111,20 @@ function world(
               : (options.reach ?? { allowed: true as const });
           },
         }),
-    ...(options.raiseInput === 'none' ? {} : { raiseInput: options.raiseInput ?? (async () => ok('r-1' as never)) }),
+    ...(options.helperOf === undefined ? {} : { helperOf: options.helperOf }),
+    ...(options.raiseInput === 'none'
+      ? {}
+      : {
+          raiseInput: async (
+            ferret: string,
+            raise: Parameters<NonNullable<TerminalToolPorts['raiseInput']>>[1],
+            askedBy?: string,
+          ) => {
+            raisedFor.push({ ferret, askedBy });
+            const inner = options.raiseInput as TerminalToolPorts['raiseInput'] | undefined;
+            return await (inner ?? (async () => ok('r-1' as never)))(ferret, raise, askedBy);
+          },
+        }),
     ...(options.raisePhoneApproval === 'none'
       ? {}
       : {
@@ -118,6 +140,8 @@ function world(
     published,
     written,
     asked,
+    listed,
+    raisedFor,
     historyReads: () => historyReads,
     advance: (ms: number) => (now += ms),
   };
@@ -606,5 +630,76 @@ describe('a ferret that works by itself does not hand a terminal to the owner', 
     await w.service.call(agent, { tool: 'terminal.request_input', name: 'dev', raise: {} as never });
     expect(raised).toEqual(['input']);
     expect(w.asked).toEqual([]);
+  });
+});
+
+describe("a lead asks for its helper's terminal", () => {
+  const helperTerminal: Row = {
+    id: 't-9',
+    name: 'dev',
+    title: 'dev',
+    openedBy: { by: 'agent', sessionId: 'helper-1' },
+  };
+  const leads = async (_lead: string, reference: string) =>
+    reference === 'Willow'
+      ? ({ ok: true, helper: 'helper-1' } as const)
+      : ({ ok: false, sentence: 'not yours' } as const);
+  const ask = (helper: string) =>
+    ({ tool: 'terminal.request_input', name: 'dev', raise: {} as never, helper }) as TerminalToolCall;
+
+  it("looks the terminal up in the HELPER's session, raises the value request for the helper naming the lead, and never says a value", async () => {
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [helperTerminal], [SESSION]: [] } });
+    const answer = await w.service.call(agent, ask('Willow'));
+    expect(w.listed).toEqual(['helper-1']);
+    expect(w.raisedFor).toEqual([{ ferret: 'helper-1', askedBy: SESSION }]);
+    expect(answer.summary).toContain('of your helper');
+    expect(answer.summary).toContain('neither you nor the helper reads it');
+  });
+
+  it("never opens the helper's terminal to the lead: the lead's own session does not have it", async () => {
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [], [SESSION]: [helperTerminal] } });
+    const refused = await refusalOf(w.service.call(agent, ask('Willow')));
+    expect(refused.code).toBe('not_found');
+    expect(w.raisedFor).toEqual([]);
+  });
+
+  it("refuses a terminal the helper did not open or was not handed (the same check as for one's own)", async () => {
+    const theirsToo: Row = { id: 't-8', name: 'dev', title: 'dev', openedBy: { by: 'local' } };
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [theirsToo] } });
+    const refused = await refusalOf(w.service.call(agent, ask('Willow')));
+    expect(refused.code).toBe('forbidden');
+    expect(w.raisedFor).toEqual([]);
+  });
+
+  it("refuses a stranger, the lead's own lead and a gone helper with the one sentence, and looks nothing up", async () => {
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [helperTerminal] } });
+    const refused = await refusalOf(w.service.call(agent, ask('someone-else')));
+    expect([refused.code, refused.message]).toEqual(['forbidden', 'not yours']);
+    expect(w.listed).toEqual([]);
+    expect(w.raisedFor).toEqual([]);
+  });
+
+  it('refuses when the machine offers no helper rule, and for a person', async () => {
+    const none = world({ rowsBySession: { 'helper-1': [helperTerminal] } });
+    expect((await refusalOf(none.service.call(agent, ask('Willow')))).code).toBe('unavailable');
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [helperTerminal] } });
+    const refused = await refusalOf(w.service.call(person, ask('Willow')));
+    expect(refused.code).toBe('bad_request');
+    expect(w.raisedFor).toEqual([]);
+  });
+
+  it('a request with no helper is bound to the caller exactly as before', async () => {
+    const w = world({ helperOf: leads, rows: [mine] });
+    await w.service.call(agent, { tool: 'terminal.request_input', name: 'dev', raise: {} as never });
+    expect(w.raisedFor).toEqual([{ ferret: SESSION, askedBy: undefined }]);
+    expect(w.listed).toEqual([SESSION]);
+  });
+
+  it("does not let a lead hand a helper's terminal to the owner or send keys to it: no other power over it", async () => {
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [helperTerminal], [SESSION]: [] } });
+    const refused = await refusalOf(
+      w.service.call(agent, { tool: 'terminal.send', name: 'dev', text: 'x', helper: 'Willow' } as never),
+    );
+    expect(refused.code).toBe('not_found');
   });
 });

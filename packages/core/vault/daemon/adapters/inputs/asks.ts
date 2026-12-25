@@ -234,7 +234,8 @@ export class InputAsksAdapter implements InputAgendaPort {
   async reachOwner(sessionId: string, card: InputCard, id: AgendaId): Promise<void> {
     try {
       const reach = await this.asks.ownerReach?.(sessionId);
-      if (reach === undefined || reach.allowed || reach.lead === undefined) return;
+      // A lead that asked for its helper's place knows: it is not told of its own ask.
+      if (card.askedBy !== undefined || reach === undefined || reach.allowed || reach.lead === undefined) return;
       const words = clipAtWord(oneLine(card.ask), QUESTION_LENGTH);
       await this.asks
         .tell?.(

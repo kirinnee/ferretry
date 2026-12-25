@@ -96,6 +96,8 @@ export interface PhoneApprovalDependencies {
 
 interface Held {
   approval: PhoneApproval;
+  /** The lead that asked on behalf of this ferret, if any: it may wait on the approval, state only. */
+  readonly askedBy?: string;
   readonly askId: string;
   readonly key: string;
   readonly matched: Matched;
@@ -154,6 +156,8 @@ export class PhoneApprovalService {
     ferret: string,
     agentName: string | undefined,
     raise: PhoneApprovalRaise,
+    /** A LEAD asked for this on behalf of `ferret` (its helper): it may wait on it, state only, and is not told of it (it asked). */
+    askedBy?: string,
   ): Promise<PhoneApprovalAgentView> {
     const now = this.deps.clock.now();
     this.prune(now);
@@ -226,6 +230,8 @@ export class PhoneApprovalService {
       };
     }
     const words = phoneApprovalWords(held.approval);
+    const askerName =
+      askedBy === undefined ? undefined : ((await this.deps.nameOf?.(askedBy).catch(() => undefined)) ?? 'a lead');
     const card = await this.deps.asks.raise(ferret, {
       approvalId: id,
       title: words.title,
@@ -233,12 +239,16 @@ export class PhoneApprovalService {
       agentName: held.approval.agentName,
       // Agenda text is every ferret's to read: the place only, never the account (the card reads it on a person route).
       why: words.agendaWhy,
-      context: [`Asked by ${held.approval.agentName}.`, words.placeLine, words.warning].join('\n'),
+      context: [
+        `Asked by ${held.approval.agentName}${askerName === undefined ? '' : `, at the request of its lead ${askerName}`}.`,
+        words.placeLine,
+        words.warning,
+      ].join('\n'),
       howToResolve:
         'Approve the sign-in on your phone if you expected it; Ferretry sees it go through. If you did not, tap Not me on the item and deny it on your phone.',
     });
     if (!card.ok) throw new PhoneApprovalError('unavailable', card.message);
-    const kept: Held = { ...held, askId: card.id };
+    const kept: Held = { ...held, askId: card.id, ...(askedBy === undefined ? {} : { askedBy }) };
     this.held.set(id, kept);
     this.noteRaise(ferret, now);
     // The watch starts first, and a log that cannot be written fails nothing: an approval always times out.
@@ -249,7 +259,7 @@ export class PhoneApprovalService {
     // A ferret that works by itself sends no push: the card stands, and its lead hears of it once.
     const by = await this.deps.reach?.byItself(ferret).catch((): { readonly lead?: string } => ({}));
     if (by === undefined) await this.buzz(kept);
-    else await this.tellLead(kept, by.lead);
+    else if (askedBy === undefined) await this.tellLead(kept, by.lead);
     return this.view(kept);
   }
 
@@ -269,7 +279,8 @@ export class PhoneApprovalService {
 
   /** What the ferret is told: where the approval stands, and a push once it moved on. Never the number. */
   async agentView(ferret: string, id: string, waitMs: number): Promise<PhoneApprovalAgentView> {
-    const held = this.mine(ferret, id);
+    // The ferret that raised it, or the lead that asked on its behalf (state only: the view never carries a number).
+    const held = this.mineOrAsked(ferret, id);
     if (waitMs > 0 && !isFinal(held.approval)) {
       await Promise.race([
         new Promise<void>(resolve => held.waiters.add(resolve)),
@@ -339,6 +350,12 @@ export class PhoneApprovalService {
       const held = this.held.get(id);
       return held !== undefined && !isFinal(held.approval);
     });
+  }
+
+  private mineOrAsked(caller: string, id: string): Held {
+    const held = this.held.get(id);
+    if (held !== undefined && held.askedBy === caller) return held;
+    return this.mine(caller, id);
   }
 
   private mine(ferret: string, id: string): Held {

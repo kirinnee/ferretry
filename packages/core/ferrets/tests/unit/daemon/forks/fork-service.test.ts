@@ -102,6 +102,31 @@ function world(
   return { service: new ForkService(ports), calls };
 }
 
+describe('the mode of a fork', () => {
+  test("should carry the source's mode into a fork the OWNER makes, so a fork of an interactive chat is an interactive chat", async () => {
+    // Arrange
+    const interactive = world({ source: source({ mode: 'interactive' }) });
+    const auto = world({ source: source({ mode: 'auto' }) });
+
+    // Act
+    await interactive.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+    await auto.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+
+    // Assert
+    expect(interactive.calls.starts[0]?.request.options?.mode).toBe('interactive');
+    expect(auto.calls.starts[0]?.request.options?.mode).toBe('auto');
+  });
+
+  test('should leave the mode out when the source has none written, and for a fork a FERRET makes (it stays autonomous)', async () => {
+    const bare = world({ source: source() });
+    const byFerret = world({ source: source({ mode: 'interactive' }) });
+    await bare.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+    await byFerret.service.fork(SOURCE, AT, { worktree: 'same' }, { kind: 'agent', ferret: SOURCE } as never);
+    expect(bare.calls.starts[0]?.request.options?.mode).toBeUndefined();
+    expect(byFerret.calls.starts[0]?.request.options?.mode).toBeUndefined();
+  });
+});
+
 describe('the fork service', () => {
   test("should hand the new ferret what the source's cut conversation points at, only once it exists", async () => {
     // Arrange

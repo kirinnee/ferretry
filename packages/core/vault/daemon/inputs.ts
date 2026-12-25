@@ -223,6 +223,8 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
         ...(who?.job === undefined ? {} : { job: who.job }),
       };
     },
+    nameOf: async ferret =>
+      (await (ctx.needs.asks as AsksThatDescribe).describeFerret?.(ferret).catch(() => undefined))?.name,
     notifier: new InputAgentNotifierAdapter(ctx.needs.asks),
     journal,
     audit: new InputGateAudit(ctx.needs.gate),

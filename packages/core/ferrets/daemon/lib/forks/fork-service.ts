@@ -25,6 +25,8 @@ export interface ForkSource {
   readonly secureBrowser?: boolean;
   /** The task title it was given, when it has one. */
   readonly title?: string;
+  /** Its mode as the ONE rule reads it (`effectiveMode`); absent when nothing says. A fork the OWNER makes carries it. */
+  readonly mode?: 'auto' | 'interactive';
   /** Whether the ferret is writing its conversation right now (starting or working). */
   readonly running: boolean;
 }
@@ -153,7 +155,13 @@ export class ForkService {
           ...(source.login === undefined ? {} : { login: source.login }),
           folder,
           harnessConversation: plan.harnessConversation,
-          options: { title: forkTitle(source), ...(source.secureBrowser === true ? { secureBrowser: true } : {}) },
+          options: {
+            title: forkTitle(source),
+            ...(source.secureBrowser === true ? { secureBrowser: true } : {}),
+            // The owner forking a chat of theirs goes on in the same kind of chat: a fork of an interactive one is interactive, or it
+            // would be shut out of every way to ask them. A fork a FERRET makes starts like any ferret it starts: by itself.
+            ...(caller.kind === 'person' && source.mode !== undefined ? { mode: source.mode } : {}),
+          },
           by: caller.kind === 'agent' ? 'ferret' : 'owner',
         },
         caller,

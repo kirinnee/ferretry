@@ -536,7 +536,11 @@ export class FakeVault implements VaultApi {
     this.taintedAsked.push({ ferret, kind, since });
     return this.steered;
   }
-  async raisePhoneApproval(ferret: FerretId, ask: PhoneApprovalAsk): Promise<Result<PhoneApprovalAgentView, string>> {
+  async raisePhoneApproval(
+    ferret: FerretId,
+    ask: PhoneApprovalAsk,
+    _askedBy?: FerretId,
+  ): Promise<Result<PhoneApprovalAgentView, string>> {
     return this.phoneApprovals === undefined
       ? err(PHONE_APPROVAL_UNAVAILABLE)
       : await this.phoneApprovals.raise(ferret, ask);

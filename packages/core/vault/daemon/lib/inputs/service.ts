@@ -174,6 +174,8 @@ export type PageMovedBy = 'site' | 'ferret';
 
 interface Held {
   request: InputRequest;
+  /** The lead that asked on behalf of this ferret (a helper's place), if any: it may wait on the request, state only. */
+  askedBy?: string;
   /** The card's own words as raised (never a value), for the one item and the lead's message when the ferret works by itself. */
   ask?: string;
   /** Whether the card blocks its ferret (how urgent the owner's item is). */
@@ -269,6 +271,8 @@ export interface InputRequestServiceDependencies {
    * ferret and the job it serves. The value goes to its place exactly as today.
    */
   readonly byItself?: (sessionId: string) => Promise<InputByItself | undefined>;
+  /** A ferret's callsign for the card's words (the lead that asked for a helper's place); absent or unknown: "a lead". */
+  readonly nameOf?: (sessionId: string) => Promise<string | undefined>;
   readonly target: InputTargetPort;
   readonly agenda: InputAgendaPort;
   readonly notifier: InputAgentNotifier;
@@ -364,8 +368,8 @@ export class InputRequestService {
   constructor(private readonly deps: InputRequestServiceDependencies) {}
 
   /** Vault's port uses the request id; the agent tool's view uses its card id. */
-  async raiseForFerret(sessionId: string, raise: InputRaise): Promise<string> {
-    const view = await this.raise(sessionId, raise);
+  async raiseForFerret(sessionId: string, raise: InputRaise, askedBy?: string): Promise<string> {
+    const view = await this.raise(sessionId, raise, askedBy);
     const held = this.byCard(sessionId, view.id);
     if (held === undefined) throw new InputRequestError('not_found', 'no such input request');
     return held.request.id;
@@ -383,7 +387,7 @@ export class InputRequestService {
   }
 
   /** The agent raises. Nothing in `raise` was observed; everything in the answer and the card was. */
-  async raise(sessionId: string, raise: InputRaise): Promise<InputAgentView> {
+  async raise(sessionId: string, raise: InputRaise, askedBy?: string): Promise<InputAgentView> {
     guardFields(raise.target, inputRaiseFields(raise));
     if (raise.target.kind === 'secret' && raise.source === undefined)
       throw new InputRequestError(
@@ -394,7 +398,7 @@ export class InputRequestService {
       throw new InputRequestError('bad_request', 'a paste fills one field: raise it with one field');
     await this.sweep();
     return await this.lock.run(sessionId, async () => {
-      if (raise.source === undefined) return await this.admit(sessionId, raise, raise.target);
+      if (raise.source === undefined) return await this.admit(sessionId, raise, raise.target, undefined, askedBy);
       // A paste is always a secret, whatever the agent said: the value is one it must not see.
       const copy = this.describeCopy(sessionId, raise.source.name);
       const refused = await this.deps.sealed?.refusal?.(sessionId, raise.source.name, raise.target);
@@ -403,7 +407,7 @@ export class InputRequestService {
         raise.fields === undefined
           ? { ...raise, sensitivity: 'secret' }
           : { ...raise, fields: raise.fields.map(field => ({ ...field, sensitivity: 'secret' as const })) };
-      return await this.admit(sessionId, secret, raise.target, copy);
+      return await this.admit(sessionId, secret, raise.target, copy, askedBy);
     });
   }
 
@@ -428,6 +432,7 @@ export class InputRequestService {
     raise: InputRaise,
     target: InputTarget,
     copy?: CopyMeta,
+    askedBy?: string,
   ): Promise<InputAgentView> {
     const now = this.deps.clock.now();
     this.guardRate(sessionId, target, now);
@@ -493,6 +498,7 @@ export class InputRequestService {
         upgraded,
         ...(copy === undefined ? {} : { copy }),
         ...(ruleId === undefined ? {} : { ruleId }),
+        ...(askedBy === undefined ? {} : { askedBy }),
       });
     } finally {
       this.quiet.delete(requestId);
@@ -519,6 +525,7 @@ export class InputRequestService {
       readonly upgraded: Set<string>;
       readonly copy?: CopyMeta;
       readonly ruleId?: string;
+      readonly askedBy?: string;
     },
   ): Promise<InputAgentView> {
     const { requestId, now, seen, shown, expiresAt, fields, sensitivity, shot, step, matchKey, title, upgraded, copy } =
@@ -530,6 +537,7 @@ export class InputRequestService {
       sessionId,
       title,
       copy === undefined ? askOf(shown, fields) : pasteAskOf(copy, shown),
+      raised.askedBy,
     );
     const askLine = said.ask;
     try {
@@ -543,6 +551,7 @@ export class InputRequestService {
           blocking: raise.blocking ?? sensitivity === 'secret',
           expiresAt,
           ...(raise.chain === undefined ? {} : { chain: raise.chain }),
+          ...(raised.askedBy === undefined ? {} : { askedBy: raised.askedBy }),
         })
         .finally(() => this.raising.delete(requestId));
       if (!card.ok) throw new InputRequestError('unavailable', card.message);
@@ -587,6 +596,7 @@ export class InputRequestService {
       }
       const held: Held = {
         request,
+        ...(raised.askedBy === undefined ? {} : { askedBy: raised.askedBy }),
         ask: askLine,
         blocking: raise.blocking ?? sensitivity === 'secret',
         names: [target.key, ...(seen.names ?? [])],
@@ -1034,17 +1044,34 @@ export class InputRequestService {
    * callsign in the title. Only what the program knows is named (never the ferret's own words, which stay under "The agent says"). The
    * owner's own ferret gets its words unchanged. A paste keeps its fixed title (its words are matched on).
    */
-  private async inItsWords(sessionId: string, title: string, ask: string): Promise<{ title: string; ask: string }> {
+  private async inItsWords(
+    sessionId: string,
+    title: string,
+    ask: string,
+    askedBy?: string,
+  ): Promise<{ title: string; ask: string }> {
     const by = await this.deps.byItself?.(sessionId).catch((): InputByItself => ({}));
-    if (by === undefined) return { title, ask };
+    // A lead that asks for its helper's place says so on the card, whoever the helper is: Ferretry's words, with both named.
+    const lead =
+      askedBy === undefined ? undefined : ((await this.deps.nameOf?.(askedBy).catch(() => undefined)) ?? 'a lead');
+    if (by === undefined && lead === undefined) return { title, ask };
+    if (by === undefined) {
+      const helper = (await this.deps.nameOf?.(sessionId).catch(() => undefined)) ?? 'its helper';
+      return { title, ask: `Ferretry asks for ${helper}, at the request of its lead ${lead ?? 'a lead'}: ${ask}` };
+    }
     // The callsign as a title names it (`Willow`); a missing name, a placeholder or a session id is "A ferret", never an id.
     const shown = ferretInTitle(by.name);
     const who = shown === 'A ferret' ? 'a ferret' : shown;
-    const job = by.job === undefined || by.job === '' ? '' : `, working on ${by.job}`;
+    // The job as the owner reads a card: `&F12` (the app shows it with its title), never "card F12".
+    const job =
+      by.job === undefined || by.job === ''
+        ? ''
+        : `, working on ${by.job.replace(/^card ([BFIC][1-9][0-9]*)$/u, '&$1')}`;
     const need = /^(Needs|Wants) (.*)$/u.exec(title);
     const named =
       need === null || title === PASTE_TITLE ? title : `${shown} ${(need[1] ?? '').toLowerCase()} ${need[2] ?? ''}`;
-    return { title: named, ask: `Ferretry asks for ${who}${job}: ${ask}` };
+    const asker = lead === undefined ? '' : `, at the request of its lead ${lead}`;
+    return { title: named, ask: `Ferretry asks for ${who}${asker}${job}: ${ask}` };
   }
 
   /**
@@ -1065,6 +1092,7 @@ export class InputRequestService {
           prompt: request.prompt,
           blocking: held.blocking ?? false,
           expiresAt: request.expiresAt,
+          ...(held.askedBy === undefined ? {} : { askedBy: held.askedBy }),
         },
         request.agendaItemId as AgendaId,
       )
@@ -1138,7 +1166,8 @@ export class InputRequestService {
   /** What the agent reads about its request: where it stands, never the value. Waits up to `waitMs` for a final state. */
   async agentView(sessionId: string, id: AgendaId, waitMs: number): Promise<InputAgentView> {
     await this.sweep();
-    const held = this.byCard(sessionId, id);
+    // The ferret that raised it, or the lead that asked on its behalf (state only: the view never carries a value).
+    const held = this.byCard(sessionId, id) ?? this.byAsker(sessionId, id);
     if (held === undefined) throw new InputRequestError('not_found', `no input request ${id} in this session`);
     if (waitMs > 0 && !isFinal(held.request)) {
       await Promise.race([
@@ -1604,7 +1633,9 @@ export class InputRequestService {
             sessionId,
             held.title ?? titleOf(fields),
             `${CODE_NOT_ACCEPTED} ${askOf(shown, fields)}`,
+            held.askedBy,
           )),
+          ...(held.askedBy === undefined ? {} : { askedBy: held.askedBy }),
           prompt: request.prompt,
           blocking: true,
           expiresAt,
@@ -2963,6 +2994,14 @@ export class InputRequestService {
           options.unsettled === true,
         ) + (options.restoration === undefined ? '' : ` ${options.restoration}`),
       );
+  }
+
+  /** The request a lead asked for on behalf of its helper, by its card. */
+  private byAsker(lead: string, id: AgendaId): Held | undefined {
+    for (const held of this.held.values()) {
+      if (held.askedBy === lead && held.request.agendaItemId === id) return held;
+    }
+    return undefined;
   }
 
   private byCard(sessionId: string, id: AgendaId): Held | undefined {

@@ -54,10 +54,6 @@ export class ToolNeedService {
   async need(ferret: string | undefined, request: ToolNeedRequest): Promise<ToolNeedAnswer> {
     if (ferret === undefined)
       return { refused: 'only a ferret asks for a tool this way; to install one yourself use `fy tool add`' };
-    const refusal = ownerReachRefusal(await this.deps.ownerReach(ferret).catch(() => undefined), {
-      lead: `I need the owner to allow the tool ${request.tool}${request.update === true ? ' to be updated' : ''}: ${request.why}`,
-    });
-    if (refusal !== undefined) return { refused: refusal };
     const folder = await this.deps.workFolder(ferret);
     const project = folder === undefined ? undefined : await this.deps.projectOf(folder);
     if (project === undefined)
@@ -70,6 +66,13 @@ export class ToolNeedService {
       };
     const installed =
       Object.keys(this.deps.installs.all().get(project.id)?.tools[request.tool]?.installs ?? {}).length > 0;
+    // A tool that is installed already asks nobody: say so, whoever asks. Only a request that would put a card on the owner's list is a door.
+    if (request.update !== true && installed)
+      return { installed: true, tool: request.tool, project: { id: project.id, name: project.name } };
+    const refusal = ownerReachRefusal(await this.deps.ownerReach(ferret).catch(() => undefined), {
+      lead: `I need the owner to allow the tool ${request.tool}${request.update === true ? ' to be updated' : ''}: ${request.why}`,
+    });
+    if (refusal !== undefined) return { refused: refusal };
     const ferretName = await this.deps.nameOf?.(ferret).catch((): undefined => undefined);
     const asked = { project, tool: request.tool, ferret, ferretName, why: request.why };
     let need: NeedRequest;

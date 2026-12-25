@@ -3,7 +3,7 @@ import type { ToolHandler, ToolResult } from '@ferretry/kernel/manifest';
 import { AccountProposeCallSchema, type LoginRecipeProposed, type SignInId } from '../../contract/routes/index.ts';
 import { LoginEntryError } from './accounts.ts';
 import { type IdentityLinkFiled, IdentityLinkError } from './identity-links.ts';
-import { RecipeValueError } from './secrets/login-recipes.ts';
+import { type RecipeOutcome, RecipeRefusedError, RecipeValueError } from './secrets/login-recipes.ts';
 import { SecureCopyError } from './secure-copy/errors.ts';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { type OwnerReachView, ownerReachRefusal } from '@ferretry/core-vault/contract';
@@ -27,6 +27,8 @@ export interface ProposalToolDeps {
       recipe: string,
       why: string,
       hosts?: readonly string[],
+      steps?: undefined,
+      beforeFiling?: (outcome: RecipeOutcome) => Promise<void>,
     ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }>;
   };
   /** Holds "S lives in I" for the owner's decision: a pending proposal, never an edge of the graph. */
@@ -71,6 +73,7 @@ const refusalWords = (error: unknown, fallback: string): string => {
   if (
     error instanceof LoginEntryError ||
     error instanceof RecipeValueError ||
+    error instanceof RecipeRefusedError ||
     error instanceof IdentityLinkError ||
     error instanceof SecureCopyError
   )
@@ -117,19 +120,29 @@ export function proposalTools(deps: ProposalToolDeps): {
       return await say(`${issue.path.length === 0 ? '' : `${issue.path.join('.')}: `}${issue.message}`, true);
     }
     const call = parsed.data;
-    // Only a RECIPE raises a card; a "lives in" proposal alone is filed with no card, so it is not a door.
-    if (call.recipe !== undefined) {
+    // Only a recipe that ASKS raises a card, so only that is a door: a "lives in" proposal alone is filed with no card, and a recipe the owner's
+    // own switch applies is applied as ever. The check runs once the sign-in is known, before anything is filed.
+    const askingTheOwner = async (outcome: RecipeOutcome): Promise<void> => {
+      if (outcome === 'applies') return;
       const refusal = ownerReachRefusal(await deps.ownerReach(ferret).catch(() => undefined), {
         lead: `I propose a new sign-in recipe for ${call.signIn} and need the owner to approve it. Why: ${call.why}`,
       });
-      if (refusal !== undefined) return await say(refusal, true);
-    }
+      if (refusal !== undefined) throw new RecipeRefusedError(refusal);
+    };
     let filed: LoginRecipeProposed | undefined;
     let words = '';
     if (call.recipe !== undefined) {
       let proposed: LoginRecipeProposed & { readonly signIn: SignInId };
       try {
-        proposed = await deps.recipes.propose(ferret, { signIn: call.signIn }, call.recipe, call.why, call.hosts);
+        proposed = await deps.recipes.propose(
+          ferret,
+          { signIn: call.signIn },
+          call.recipe,
+          call.why,
+          call.hosts,
+          undefined,
+          askingTheOwner,
+        );
       } catch (error) {
         return await say(refusalWords(error, RECIPE_FAILED), true);
       }

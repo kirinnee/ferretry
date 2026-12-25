@@ -1,3 +1,4 @@
+import { helperOf, NOT_YOUR_HELPER } from '@ferretry/core-vault/contract';
 import { RemoteLaunches } from './worker/remote-launches.ts';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
@@ -637,6 +638,13 @@ export function buildBrowsers(
     vault,
     // Approve on your phone: the raise is the Vault's, answered by Accounts (docs/input-requests.md).
     approvals: new VaultPageApprovals(() => vault),
+    // A lead may ask for the place of a helper it leads that still runs: the lineage Ferrets keeps, read per call.
+    helperOf: async (lead, reference) => {
+      const ferrets = ctx.uses.ferrets.current();
+      return ferrets === undefined
+        ? { ok: false, sentence: NOT_YOUR_HELPER }
+        : await helperOf(ferrets, lead, reference);
+    },
     acts: { acted: (ferret, script) => vault.pageActed?.(ferret, script) },
   });
 

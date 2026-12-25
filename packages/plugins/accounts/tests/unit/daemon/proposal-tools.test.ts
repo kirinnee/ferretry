@@ -23,7 +23,9 @@ interface Options {
   readonly noLinks?: boolean;
   readonly redact?: (text: string) => Promise<string>;
   /** What the one rule says of the ferret (default: the owner's own, allowed). */
-  readonly reach?: OwnerReachView | undefined;
+  readonly reach?: OwnerReachView | 'unreadable' | 'throws';
+  /** The sign-in's own switch applies the recipe at once with no card (default: it asks, which is a card). */
+  readonly autoApply?: true;
 }
 
 function world(options: Options = {}) {
@@ -35,6 +37,8 @@ function world(options: Options = {}) {
   const deps: ProposalToolDeps = {
     recipes: {
       propose: async (...args) => {
+        // What the real service does first: tell the door whether this recipe applies at once or asks the owner, and let it refuse.
+        await args[6]?.(options.autoApply === true ? 'applies' : 'asks');
         seen.recipes.push(args);
         if (options.recipeError !== undefined) throw options.recipeError;
         return {
@@ -60,6 +64,8 @@ function world(options: Options = {}) {
     redact: options.redact ?? (async text => text),
     ownerReach: async (ferret: string) => {
       seen.reach.push(ferret);
+      if (options.reach === 'throws') throw new Error('the rule is down');
+      if (options.reach === 'unreadable') return undefined;
       return options.reach ?? { allowed: true as const };
     },
   };
@@ -276,22 +282,34 @@ describe('a ferret that works by itself does not propose a recipe to the owner',
     should(w.seen.links).eql([]);
   });
 
-  it('is refused with no lead above and when the rule cannot be read', async () => {
-    for (const reach of [
-      {
+  it('is refused with no lead above', async () => {
+    const w = world({
+      reach: {
         allowed: false,
         sentence: 'You work by yourself, and no ferret above you can pass it on.',
         interactiveAbove: false,
-      } as OwnerReachView,
-      undefined,
-    ]) {
-      const w = world({
-        reach: reach ?? ({ allowed: false, sentence: 'cannot be read', interactiveAbove: false } as OwnerReachView),
-      });
+      },
+    });
+    const answer = await w.run(w.tools.account_propose, PROPOSE);
+    should(answer.isError).equal(true);
+    should(w.seen.recipes).eql([]);
+  });
+
+  it('is refused when the rule cannot be read: an answer of nothing, or a rule that throws', async () => {
+    for (const reach of ['unreadable', 'throws'] as const) {
+      const w = world({ reach });
       const answer = await w.run(w.tools.account_propose, PROPOSE);
       should(answer.isError).equal(true);
       should(w.seen.recipes).eql([]);
     }
+  });
+
+  it("applies a recipe the owner's own switch allows, as before, for a ferret that works by itself: no refusal, no question to the rule", async () => {
+    const w = world({ reach: byItself, autoApply: true, proposed: 'applied' });
+    const answer = await w.run(w.tools.account_propose, PROPOSE);
+    should(answer.isError).not.equal(true);
+    should(w.seen.recipes).have.length(1);
+    should(w.seen.reach).eql([]);
   });
 
   it('refuses a recipe together with an identity, filing neither', async () => {

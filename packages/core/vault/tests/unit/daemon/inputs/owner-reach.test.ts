@@ -5,7 +5,8 @@ import { InputAsksAdapter, leadTellSendId } from '../../../../daemon/adapters/in
 import type { InputCard } from '../../../../daemon/lib/inputs/ports.ts';
 import type { AgendaId } from '../../../../daemon/lib/inputs/wire.ts';
 import { account, page, site, SESSION } from './grant-fixtures.ts';
-import { PAGE_LOGIN, ruleLine, world } from './world.ts';
+import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
+import { OWNER, PAGE_LOGIN, PASSWORD, ruleLine, USERNAME, world } from './world.ts';
 
 /**
  * A value, a code or a phone approval wanted by a ferret that works by itself (mode auto, a lead or none): the input card IS
@@ -21,7 +22,7 @@ describe("the card of a ferret that works by itself is Ferretry's own words", ()
     const w = world({ facts: page(), byItself: { name: 'Willow', job: 'card F12' } });
     await w.service.raise(SESSION, PAGE_LOGIN);
     should(w.cards).have.length(1);
-    should(w.cards[0]?.ask.startsWith('Ferretry asks for Willow, working on card F12: ')).equal(true);
+    should(w.cards[0]?.ask.startsWith('Ferretry asks for Willow, working on &F12: ')).equal(true);
     should(w.cards[0]?.prompt).equal(PAGE_LOGIN.prompt);
   });
 
@@ -41,10 +42,26 @@ describe("the card of a ferret that works by itself is Ferretry's own words", ()
     should(own.cards[0]?.title.startsWith('Willow')).equal(false);
   });
 
-  it('should raise ONE card for one request, whoever asks', async () => {
-    const w = world({ facts: page(), byItself: { name: 'Willow' } });
+  it("should carry no typed value anywhere a ferret, a lead or a log can read, from the raise to the owner's Send", async () => {
+    const w = world({ facts: page(), byItself: { name: 'Willow', job: 'card F12' } });
     await w.service.raise(SESSION, PAGE_LOGIN);
-    should(w.cards).have.length(1);
+    const request = await w.pending();
+    const sent = await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, {
+        fields: [
+          { field: 'user', padded: padInputValue(USERNAME) },
+          { field: 'pass', padded: padInputValue(PASSWORD) },
+        ],
+      }),
+      OWNER,
+    );
+    // The value went to its place (it was typed), and appears in no card, no message, no event, no audit line, no answer.
+    should(w.writes.length).be.above(0);
+    const everything = JSON.stringify([w.cards, w.reached, w.events, w.audits, w.notes, w.told, sent]);
+    should(everything).not.containEql(PASSWORD);
+    should(everything).not.containEql(USERNAME);
   });
 });
 
@@ -79,11 +96,68 @@ describe('the owner is really needed: the service tells the agenda only then', (
   });
 });
 
+describe("a lead asks for its helper's place: the request is the helper's, the lead may wait on it", () => {
+  const LEAD = 'lead-ferret-1';
+  const names = { [LEAD]: 'Hadi', [SESSION]: 'Willow' };
+
+  it("should bind the request to the helper's surface and say on the card who asks, naming both by their names", async () => {
+    const w = world({ facts: page(), names });
+    const view = await w.service.raise(SESSION, PAGE_LOGIN, LEAD);
+    should(view.state).equal('pending');
+    should(w.cards).have.length(1);
+    should(w.cards[0]?.ask.startsWith('Ferretry asks for Willow, at the request of its lead Hadi: ')).equal(true);
+    should(w.cards[0]?.askedBy).equal(LEAD);
+  });
+
+  it("should word the card for an autonomous helper in Ferretry's words with the lead named too", async () => {
+    const w = world({ facts: page(), names, byItself: { name: 'Willow', job: 'card F12' } });
+    await w.service.raise(SESSION, PAGE_LOGIN, LEAD);
+    should(
+      w.cards[0]?.ask.startsWith('Ferretry asks for Willow, at the request of its lead Hadi, working on &F12: '),
+    ).equal(true);
+  });
+
+  it('should let the lead wait on it (state only) and read no value', async () => {
+    const w = world({ facts: page(), names });
+    const view = await w.service.raise(SESSION, PAGE_LOGIN, LEAD);
+    const seen = await w.service.agentView(LEAD, view.id, 0);
+    should(seen.state).equal('pending');
+    should(JSON.stringify(seen)).not.containEql('hunter2');
+  });
+
+  it('should refuse any other ferret asking after it, and a lead that did not ask', async () => {
+    const w = world({ facts: page(), names });
+    const view = await w.service.raise(SESSION, PAGE_LOGIN, LEAD);
+    let stranger: unknown;
+    try {
+      await w.service.agentView('some-stranger', view.id, 0);
+    } catch (error) {
+      stranger = error;
+    }
+    should(stranger).be.instanceOf(Error);
+    const own = world({ facts: page(), names });
+    const ownView = await own.service.raise(SESSION, PAGE_LOGIN);
+    let notAsked: unknown;
+    try {
+      await own.service.agentView(LEAD, ownView.id, 0);
+    } catch (error) {
+      notAsked = error;
+    }
+    should(notAsked).be.instanceOf(Error);
+  });
+
+  it('should not tell the lead of its own ask', async () => {
+    const w = world({ facts: page(), names, byItself: { name: 'Willow' } });
+    await w.service.raise(SESSION, PAGE_LOGIN, LEAD);
+    should(w.reached[0]?.askedBy).equal(LEAD);
+  });
+});
+
 describe('the adapter tells the nearest live lead once and raises nothing else', () => {
   const CARD: InputCard = {
     requestId: 'a'.repeat(32),
     title: 'Willow needs a login',
-    ask: 'Ferretry asks for Willow, working on card F12: Type the password for sudo@dev.',
+    ask: 'Ferretry asks for Willow, working on &F12: Type the password for sudo@dev.',
     prompt: 'sudo password for the deploy',
     blocking: true,
     expiresAt: '2099-01-01T00:00:00.000Z',
@@ -138,15 +212,15 @@ describe('the adapter tells the nearest live lead once and raises nothing else',
     }
   });
 
+  it('should not tell a lead that asked for the place itself', async () => {
+    const w = adapter(byItself('lead-1'));
+    await w.adapter.reachOwner('helper-1', { ...CARD, askedBy: 'lead-1' }, ID);
+    should([w.told, w.raised]).eql([[], []]);
+  });
+
   it('should never throw when the lead cannot be told', async () => {
     const w = adapter(byItself('lead-1'), { tellFails: true });
     await w.adapter.reachOwner('helper-1', CARD, ID);
     should(w.raised).eql([]);
-  });
-
-  it('should never carry a typed value', async () => {
-    const w = adapter(byItself('lead-1'));
-    await w.adapter.reachOwner('helper-1', CARD, ID);
-    should(w.told[0]?.text).not.containEql('hunter2');
   });
 });

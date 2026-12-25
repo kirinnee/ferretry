@@ -230,6 +230,8 @@ export interface InputCard {
   readonly blocking: boolean;
   readonly expiresAt: string;
   readonly chain?: AgendaId;
+  /** A lead asked for this request on behalf of the ferret it is about (a helper's place): who asks, so the card can say so. */
+  readonly askedBy?: string;
   /** Which card of the request this is: 0 for the first, one more each time a card is raised again (a code that did not go through). */
   readonly generation?: number;
 }
