@@ -938,6 +938,29 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
     run(() => renderer.unmount());
   });
 
+  it('should let Dismiss take away the refusal of Use stored key, where nothing is unsaved', async () => {
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        deps={stored}
+        createClient={async () =>
+          client({ config: async () => unnamed(), nameJevKey: async () => Promise.reject(new Error('not allowed')) })
+        }
+      />,
+    );
+    await settle();
+    await runAsync(async () => {
+      button(renderer, 'Use stored key').props.onClick();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(json(renderer)).toContain('not allowed');
+    expect(button(renderer, 'Dismiss').props.disabled).toBe(false);
+    run(() => button(renderer, 'Dismiss').props.onClick());
+    expect(json(renderer)).not.toContain('not allowed');
+    run(() => renderer.unmount());
+  });
+
   it('should not leave the button busy when the machine is switched while the key is being named', async () => {
     // Arrange — naming on machine a never answers until after the switch
     let finish: ((value: Awaited<ReturnType<WardenClient['nameJevKey']>>) => void) | undefined;
@@ -1338,6 +1361,34 @@ describe('the Warden save bar, when a change waits for the owner', () => {
       await Promise.resolve();
     });
   };
+
+  it('should drop the refusal of a save together with the draft it was about (Discard changes)', async () => {
+    // Arrange — the daemon refuses the save
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        createClient={async () =>
+          client({
+            config: async () => view(wardenConfig({ layers: { jev: false, llm: true } })),
+            updateConfig: () => Promise.reject(new Error('save refused by the daemon')),
+          })
+        }
+        deps={quiet()}
+      />,
+    );
+    await settle();
+    turnOff(renderer);
+    await save(renderer);
+    await settle();
+    expect(json(renderer)).toContain('save refused by the daemon');
+
+    // Act
+    run(() => button(renderer, 'Discard changes').props.onClick());
+
+    // Assert
+    expect(json(renderer)).not.toContain('save refused by the daemon');
+    run(() => renderer.unmount());
+  });
 
   it('should apply only the newest started status read: a slow post-save "waits" never beats a newer "no"', async () => {
     // Arrange — mount read true; the post-save read (2nd) is slow; the event read (3rd) answers false at once

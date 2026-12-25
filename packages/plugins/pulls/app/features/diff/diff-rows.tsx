@@ -1,4 +1,4 @@
-import { highlightToHtml } from '@ferretry/app';
+import { useHighlight } from '@ferretry/app';
 import { trustedHighlight } from '@ferretry/app/ui';
 import { memo, type ReactNode, useMemo } from 'react';
 import { type DiffHunk, type DiffLine, type DiffSide, splitRows } from '../../../contract/diff-hunks.ts';
@@ -30,7 +30,8 @@ const NUMBER_TONE = { add: 'text-ok', del: 'text-err', context: 'text-faint' } a
  * the transcript's code blocks rely on; a stranger's text is never forwarded as markup on either path.
  */
 const Run = memo(function Run({ text, lang }: { readonly text: string; readonly lang: string | undefined }) {
-  const html = useMemo(() => highlightToHtml(text, lang), [text, lang]);
+  const highlight = useHighlight(lang);
+  const html = useMemo(() => highlight(text, lang), [text, lang, highlight]);
   if (html === null) return <>{text === '' ? '​' : text}</>;
   // biome-ignore lint/security/noDangerouslySetInnerHtml: the highlighter's own escaped markup (see above)
   return <span dangerouslySetInnerHTML={{ __html: trustedHighlight(html) }} />;
@@ -113,7 +114,11 @@ export function UnifiedHunk({
   /** The colour of the WHOLE hunk, so a longer window of it never recolours the lines already drawn. */
   readonly colour?: HunkColour | undefined;
 }) {
-  const own = useMemo(() => (given === undefined ? hunkColour(hunk, lang) : undefined), [given, hunk, lang]);
+  const highlight = useHighlight(lang);
+  const own = useMemo(
+    () => (given === undefined ? hunkColour(hunk, lang, highlight) : undefined),
+    [given, hunk, lang, highlight],
+  );
   const colour = given ?? (own as HunkColour);
   return (
     <div className="grid grid-cols-[3rem_3rem_minmax(0,1fr)] font-mono text-code leading-base" data-diff-view="unified">
@@ -209,7 +214,11 @@ export function SplitHunk({
   readonly colour?: HunkColour | undefined;
 }) {
   const rows = useMemo(() => splitRows(hunk), [hunk]);
-  const own = useMemo(() => (given === undefined ? hunkColour(hunk, lang) : undefined), [given, hunk, lang]);
+  const highlight = useHighlight(lang);
+  const own = useMemo(
+    () => (given === undefined ? hunkColour(hunk, lang, highlight) : undefined),
+    [given, hunk, lang, highlight],
+  );
   const colour = given ?? (own as HunkColour);
   return (
     <div
