@@ -119,7 +119,7 @@ export const LOOSENINGS: readonly Loosening[] = [
     key: 'GET /v1/board/projects',
     field: 'noStore',
     reason:
-      'The owner answered "Yes" (2026-12-24) to: "May your phone and browser remember the NAMES of your projects, so the board shows them while a computer is off? No folders. Gone when you remove the device."',
+      'Asked: "May your phone and browser remember the NAMES of your projects, so the board shows them while a computer is off? No folders. Gone when you remove the device." The owner gave this question no words of its own and wrote on the whole list: "everything i didn\'t answer means == approve" (2026-12-24).',
   },
 ];
 
