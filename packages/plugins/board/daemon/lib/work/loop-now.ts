@@ -61,9 +61,19 @@ export const callNameOf = (raw: string, ferret: string): string | undefined => {
   return displayCallsign(name);
 };
 
-/** `A`, `A and B`, `A, B and C`. */
-const listed = (names: readonly string[]): string =>
-  names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+/** The most names a card lists; more is said as a count. */
+const MOST_NAMES = 3;
+
+/** `A`, `A and B`, `A, B and C`; with more than three: `A, B and 3 more`. */
+const listed = (names: readonly string[]): string => {
+  if (names.length > MOST_NAMES) return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+};
+
+/** The longest line a card says (the card view allows 300): a longer one is cut at a word and ends in an ellipsis, never unreadable. */
+const MOST_LETTERS = 280;
+const clipped = (words: string): string =>
+  words.length <= MOST_LETTERS ? words : `${words.slice(0, MOST_LETTERS - 1).replace(/\s+\S*$/u, '')}…`;
 
 const instantOf = (text: string): number => {
   const parsed = Date.parse(text);
@@ -75,7 +85,9 @@ const newer = (held: LoopNow, next: LoopNow): boolean =>
   next.generation !== held.generation ? next.generation > held.generation : instantOf(next.at) >= instantOf(held.at);
 
 /** The words of one present state: the loop began, a round runs, or it ended (Loops's own sentence). Never an id. */
-export const nowWords = (state: LoopNowState, nameOf: NameOf): string => {
+export const nowWords = (state: LoopNowState, nameOf: NameOf): string => clipped(wordsOf(state, nameOf));
+
+const wordsOf = (state: LoopNowState, nameOf: NameOf): string => {
   switch (state.kind) {
     case 'began':
       return 'The loop began';
@@ -84,7 +96,7 @@ export const nowWords = (state: LoopNowState, nameOf: NameOf): string => {
       // the owner is said to have stopped; "needs you" is the mark that asks.
       return state.how === 'asked' || hasId(state.words) ? ENDED_PLAIN[state.how] : state.words;
     case 'working': {
-      const round = state.of > 1 ? `Round ${state.round} of ${state.of}` : `Round ${state.round}`;
+      const round = state.of !== undefined && state.of > 1 ? `Round ${state.round} of ${state.of}` : `Round ${state.round}`;
       if (state.role === 'checks') return `${round}. Checks run`;
       const role = ROLES[state.role];
       if (role === undefined) return `${round} runs`;

@@ -15,7 +15,8 @@ export const LoopNowStateSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('working'),
     round: z.number().int().min(1),
-    of: z.number().int().min(1),
+    /** The most rounds the loop may run, as the loop's own breaker counts them; absent when the source does not know it (a card then says `Round 2`, never a number it cannot stand behind). */
+    of: z.number().int().min(1).optional(),
     role: z.string().min(1),
     ferrets: z.array(z.string().min(1)).max(32),
     waitsFor: z.string().min(1).max(200).optional(),
