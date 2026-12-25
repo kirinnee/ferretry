@@ -318,6 +318,10 @@ function serviceOf(
         seen.push(`check ${subject.id}`);
         return statusOf(subject.id);
       },
+      readForMove: async subject => {
+        seen.push(`move ${subject.id}`);
+        return statusOf(subject.id);
+      },
       readHostUsage: async (subject, by) => {
         seen.push(`host usage ${subject.id} ${by}`);
         return statusOf(subject.id);
@@ -340,6 +344,32 @@ function serviceOf(
   });
   return { service, seen, runs };
 }
+
+describe('FleetCredentialsService — a read just before a move', () => {
+  it('should read the logins it is asked for (the terminal\u2019s own sign-in too), leave unknown ids alone, and never reject', async () => {
+    const { service, seen } = serviceOf();
+    await service.observeForMove(['claude-work', 'codex-team', 'claude-you', 'nobody']);
+    should(seen.filter(line => line.startsWith('move '))).eql([
+      'move claude-work',
+      'move claude-you',
+      'move codex-team',
+    ]);
+    should(seen.filter(line => line.startsWith('host usage'))).eql([]);
+  });
+
+  it('should say nothing when the catalog cannot be read', async () => {
+    const { service, seen } = serviceOf(
+      {},
+      {
+        logins: () => {
+          throw new Error('unreadable');
+        },
+      },
+    );
+    await service.observeForMove(['claude-work']);
+    should(seen).eql([]);
+  });
+});
 
 describe('FleetCredentialsService — listing', () => {
   it('should mark the runtime Runtimes made automatically, and never say no runtime uses a login it made one for', async () => {
@@ -385,6 +415,7 @@ describe('FleetCredentialsService — listing', () => {
         view: async subject => statusOf(subject.id, subject.id === 'codex-team' ? 'ready' : 'needs_sign_in'),
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        readForMove: async subject => statusOf(subject.id),
         readHostUsage: async subject => statusOf(subject.id),
         renewCodex: async () => 'unchanged',
       },
@@ -458,6 +489,7 @@ describe('FleetCredentialsService — listing', () => {
         },
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        readForMove: async subject => statusOf(subject.id),
         readHostUsage: async subject => statusOf(subject.id),
         renewCodex: async () => 'unchanged',
       },
@@ -683,6 +715,7 @@ describe('FleetCredentialsService — signing out', () => {
         view: async subject => statusOf(subject.id, signedOut ? word : 'ready'),
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        readForMove: async subject => statusOf(subject.id),
         readHostUsage: async subject => statusOf(subject.id),
         renewCodex: async () => 'unchanged',
       },

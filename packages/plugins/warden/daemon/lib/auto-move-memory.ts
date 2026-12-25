@@ -1,5 +1,6 @@
 import { HOUR_MS } from './auto-move-words.ts';
 import { sameEpisode } from './move-retry.ts';
+import { proposalOfKey } from './move-proposal.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import {
   type LoginEndRecord,
@@ -126,6 +127,32 @@ export const vetoEpisode = (subject: AutoMoveSubject): string =>
 /** The owner was already asked off this login: time never clears an open question or an owner veto. */
 export const proposedFrom = (memory: AutoMoveMemory, subject: Pick<AutoMoveSubject, 'id' | 'agent'>): boolean =>
   sessionMemory(memory, subject.id).proposed?.from === subject.agent;
+
+/**
+ * Whether the owner already holds a question about ANOTHER ferret that stands on the login this one stands on, and so why this
+ * ferret is asked nothing: an OPEN question holds while it is open; a No holds only for the limit it was given for (the reset it names), so
+ * it never silences the login for a later limit, and never for longer than that limit lasts. An open question about a ferret that no
+ * longer sits at a limit of this login (stopped, resumed, moved) is moot: it mutes nobody (`stillThere`: the ferrets this look found at a limit).
+ */
+export function questionAboutLogin(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  nowMs: number,
+  stillThere: ReadonlySet<string>,
+): 'open' | 'no' | undefined {
+  let found: 'open' | 'no' | undefined;
+  for (const [id, entry] of Object.entries(memory.sessions)) {
+    const asked = entry.proposed;
+    if (id === subject.id || asked === undefined || asked.from !== subject.agent) continue;
+    if (asked.rejected !== true) {
+      if (stillThere.has(id)) return 'open';
+      continue;
+    }
+    const episode = proposalOfKey(asked.raiseKey)?.episode;
+    if (episode?.startsWith(episodeOf(subject, nowMs)) === true) found = 'no';
+  }
+  return found;
+}
 
 export const sameMemory = (left: AutoMoveMemory, right: AutoMoveMemory): boolean =>
   JSON.stringify(left) === JSON.stringify(right);

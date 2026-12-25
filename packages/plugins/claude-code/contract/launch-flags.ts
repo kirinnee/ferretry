@@ -124,5 +124,5 @@ export function launchFlagsLoosen(before: readonly string[], after: readonly str
   const had = switchesOf(before);
   return [...switchesOf(after)]
     .filter(name => !had.has(name))
-    .map(name => `a launch flag sets the permission mode (${name})`);
+    .map(name => `the launch flag ${name} is not used: Ferretry drops it at every start`);
 }

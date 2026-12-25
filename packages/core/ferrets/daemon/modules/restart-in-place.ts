@@ -49,6 +49,8 @@ interface RestartRecord {
   readonly harness: HarnessKey;
   /** The pane the runner holds for it now, which the gate looked at: the relaunch refuses if it has changed since. */
   readonly handle: string | undefined;
+  /** Whether its record says an ASKED stop ended it (a person's or a lead's): nothing may start it again behind that stop. */
+  readonly stopped?: boolean;
 }
 
 /** Which conversation the relaunch opens: the one the ferret is bound to, or a new one. */
@@ -135,10 +137,10 @@ function blockersOf(described: {
 /** What a relaunch that threw something other than a refusal answers: the cause is in the move report, not in the answer. */
 const RELAUNCH_FAILED = 'the relaunch failed before it could be completed; the move report and the journal say why';
 
-function relaunchRefusal(error: unknown): never {
+function relaunchRefusal(error: unknown, afterwards = ''): never {
   // A refusal's sentence is written to be shown. Anything else is a fault whose message can carry paths and internals.
-  if (error instanceof ResumeRefused) throw new SessionMoveError('refused', error.message);
-  throw new SessionMoveError('failed', RELAUNCH_FAILED);
+  if (error instanceof ResumeRefused) throw new SessionMoveError('refused', error.message + afterwards);
+  throw new SessionMoveError('failed', RELAUNCH_FAILED + afterwards);
 }
 
 /** Restarts ferret `id` on the runtime it is on. The caller has already proved the request names that runtime. */
@@ -201,6 +203,12 @@ export interface RelaunchShape {
   readonly keepFast?: true;
   /** The target a MOVE relaunches on (see {@link RestartRelaunch.onto}); absent for a Restart. */
   readonly onto?: RestartRelaunch['onto'];
+  /**
+   * A MOVE: the conversation the ferret was bound to BEFORE it, which a second start on the login it came from goes back to. It is
+   * what `onto.conversation` names for a resuming move; a fresh move leaves `onto.conversation` absent, and this is the only place
+   * the earlier one is still named.
+   */
+  readonly back?: { readonly conversation: string };
   /** What the move writes onto the session document beside the bookkeeping, over the document as it stands. */
   readonly restamp: (retained: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
 }
@@ -303,6 +311,7 @@ export async function relaunchInPlace(
     });
   };
   const paneBefore = await ctx.paneIdentity(id);
+  let reachedCommit = false;
   const rollBack = async (): Promise<void> => {
     const before = recordBefore;
     // Nothing to put back for a refusal that came before the document was restamped: it was never written.
@@ -312,31 +321,82 @@ export async function relaunchInPlace(
   // THE JOBS HALF, ONE FOR EVERY PANE-KILLING RELAUNCH (a Restart and a move onto another login both run here): the attachments
   // let go just before the relaunch kills the pane, and the new session's first turn carries the "Your jobs" section.
   const jobsHandOff = await handOffJobs(ctx.jobs, id, report);
+  const handover = handoverMessage(
+    request.note,
+    ctx.preflight.handoff(report, reportPath, config.mode),
+    jobsHandOff.section,
+  );
+  /**
+   * A relaunch that refused AFTER the live pane was let go (a copy that could not be written, a full disk, a login file gone)
+   * left a working ferret stopped. When the old pane is provably gone (no pane registered, none identifiable) and the failed
+   * launch started nothing, the ferret is started ONCE more on the runtime it came from, on the same conversation and with the
+   * same hand-over, and the record says so. When a pane exists or cannot be told, nothing is launched a second time.
+   */
+  const startAgainOnOrigin = async (paneNow: string | undefined): Promise<string> => {
+    if (
+      shape.onto === undefined ||
+      // ONLY A MOVE THAT GOT AS FAR AS COMMITTING: a refusal before it (a stop between the gate and the kill, a second no) never let
+      // the pane go, so a ferret that is gone then was stopped by somebody else, and nothing starts it again behind that stop.
+      !reachedCommit ||
+      paneBefore === undefined ||
+      paneNow !== undefined ||
+      ctx.restart.record(id)?.handle !== undefined ||
+      ctx.restart.record(id)?.stopped === true ||
+      from === agent
+    )
+      return '';
+    const earlier = shape.back?.conversation ?? shape.onto.conversation;
+    if (earlier === undefined) return ' It was not started again: the conversation it was bound to is not known.';
+    await rollBack();
+    try {
+      const again = await ctx.restart.relaunch({
+        id,
+        origin: request.origin,
+        ...(request.actor === undefined ? {} : { actor: request.actor }),
+        message: handover,
+        expectHandle: undefined,
+        conversation,
+        committed: async () => {},
+        onto: {
+          runtime: from,
+          ...(config.model === undefined ? {} : { model: config.model }),
+          // The effort it ran on before the move: a launch keeps what it is given and the move's restamp already dropped it.
+          ...(config.launchReasoningEffort === undefined ? {} : { effort: config.launchReasoningEffort }),
+          // The conversation it was bound to, also after a Start-fresh move (whose own onto names none).
+          conversation: earlier,
+        },
+      });
+      return again.disposition === 'revived'
+        ? ` The ferret was started again on ${from}, the login it came from, on the same conversation.`
+        : ` It could not be started again on ${from}: it stays stopped.`;
+    } catch {
+      return ` It could not be started again on ${from} either, so it stays stopped.`;
+    }
+  };
   const outcome = await ctx.restart
     .relaunch({
       id,
       origin: request.origin,
       ...(request.actor === undefined ? {} : { actor: request.actor }),
-      message: handoverMessage(
-        request.note,
-        ctx.preflight.handoff(report, reportPath, config.mode),
-        jobsHandOff.section,
-      ),
+      message: handover,
       // The pane the gate judged: if it was replaced (or stopped) between the gate and the kill, nothing is written.
       expectHandle: shape.handle,
       conversation,
-      committed: restamp,
+      // The attachments let go only here, once every refusal that leaves the ferret as it was has passed: a move that is then
+      // refused (the harness's own second no) must not have cost a working ferret its attached jobs.
+      committed: async () => {
+        reachedCommit = true;
+        await restamp();
+        await jobsHandOff.detach();
+      },
       ...(shape.onto === undefined ? {} : { onto: shape.onto }),
     })
     .catch(async (error: unknown) => {
-      const rolledBack = await settleRejectedRelaunch({
-        from,
-        paneBefore,
-        paneNow: await ctx.paneIdentity(id),
-        rollBack,
-      });
-      await settle(false, (error instanceof Error ? error.message : String(error)) + rolledBack);
-      relaunchRefusal(error);
+      const paneNow = await ctx.paneIdentity(id);
+      const rolledBack = await settleRejectedRelaunch({ from, paneBefore, paneNow, rollBack });
+      const again = rolledBack === '' ? await startAgainOnOrigin(paneNow) : '';
+      await settle(false, (error instanceof Error ? error.message : String(error)) + rolledBack + again);
+      relaunchRefusal(error, again);
     });
   if (outcome.disposition !== 'revived') {
     const detail = await settleUnrevivedRelaunch({

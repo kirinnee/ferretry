@@ -123,6 +123,7 @@ interface CredentialStatusReader {
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
   readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView>;
+  readForMove(subject: CredentialSubject): Promise<CredentialStatusView>;
   renewCodex(subject: CredentialSubject, signal?: AbortSignal, canStart?: () => boolean): Promise<RenewOutcome>;
 }
 
@@ -752,6 +753,25 @@ export class FleetCredentialsService {
       entries
         .filter(entry => stored(entry.resolution) !== undefined && (ids === undefined || ids.includes(entry.id)))
         .map(entry => this.deps.status.observe(subjectOf(entry))),
+    );
+    this.#forgetLists();
+  }
+
+  /**
+   * The free usage read of these logins, asked for by the Warden just before it moves a ferret off a login near its limit (the
+   * numbers of its targets). Never rejects: a login that is not here, or whose read fails, keeps its last known word. The
+   * limit (once a minute for each login) is the status service's; the terminal's own sign-in is read here too, only through this door and
+   * never by a timer.
+   */
+  async observeForMove(ids: readonly string[]): Promise<void> {
+    let entries: readonly CredentialEntry[];
+    try {
+      entries = (await this.deps.catalog.entries()).entries;
+    } catch {
+      return;
+    }
+    await Promise.allSettled(
+      entries.filter(entry => ids.includes(entry.id)).map(entry => this.deps.status.readForMove(subjectOf(entry))),
     );
     this.#forgetLists();
   }

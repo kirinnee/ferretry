@@ -7,10 +7,20 @@ import type { WardenAction } from './protocol.ts';
 import type { InterruptEpisode, WardenRuntimeState } from './state.ts';
 import { isoFromMs } from './time.ts';
 import { type WardenRemedyPort } from './remedy.ts';
-import { clampRetry, clampRestarts, recordTry, restartAllowed, withRestart, waitLeftMs } from './fix-ladder.ts';
+import {
+  clampRetry,
+  clampRestarts,
+  heldByMachine,
+  recordTry,
+  restartAllowed,
+  withRestart,
+  waitLeftMs,
+} from './fix-ladder.ts';
 import { type PickupNudge, runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
 import { LadderClock } from './fix-ladder-clock.ts';
 import { type ActGate, OfflineRefusedError } from './offline-guard.ts';
+/** A hold by the machine is said again no sooner than this (the longest wait of a back-off). */
+const HELD_SAY_AGAIN_MS = 5 * 60_000;
 export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
 export type LadderAct = 'nudge' | 'interrupt' | 'message' | 'restart' | 'stop';
 /** A gate also accepts a not-yet-persisted nudge proof. Recovery rows themselves are strict. */
@@ -291,7 +301,8 @@ export class WardenStuckLadder {
       'interrupt',
       judgedLaunch === undefined ? undefined : { at: isoFromMs(this.ports.nowMs()), launch: judgedLaunch },
     );
-    if (early !== undefined) return await this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`, write);
+    if (early !== undefined)
+      return await this.refusedBy(state, id, 'interrupt', early, `Not interrupted: ${early}.`, write);
     const launch = judgedLaunch ?? (await this.ports.launch(id).catch(() => undefined));
     if (launch === undefined)
       return await this.refused(state, id, 'interrupt', 'Not interrupted: its launch could not be told.', write);
@@ -387,7 +398,7 @@ export class WardenStuckLadder {
     if (!config.mayActAlone.kill || (row.stopAttempts ?? 0) >= 2)
       return { state: await this.tell(state, id, row, 'kept', write) };
     const early = await this.guard(id, 'stop', row);
-    if (early !== undefined) return await this.refused(state, id, 'stop', `Refused stop: ${early}.`, write);
+    if (early !== undefined) return await this.refusedBy(state, id, 'stop', early, `Refused stop: ${early}.`, write);
     const stopBefore = await this.ports.stopBaseline(id).catch(() => undefined);
     if (stopBefore === undefined)
       return await this.refused(
@@ -488,7 +499,8 @@ export class WardenStuckLadder {
     if (preflight !== undefined)
       return { state: await this.tell(state, id, { ...row, restartWhy: preflight }, 'restart-refused', write) };
     const early = await this.guard(id, 'restart', row);
-    if (early !== undefined) return await this.refused(state, id, 'restart', `Refused restart: ${early}.`, write);
+    if (early !== undefined)
+      return await this.refusedBy(state, id, 'restart', early, `Refused restart: ${early}.`, write);
     const stopBefore = await this.ports.stopBaseline(id).catch(() => undefined);
     if (stopBefore === undefined)
       return {
@@ -674,6 +686,29 @@ export class WardenStuckLadder {
       .catch(() => 'unsent' as const);
     if (outcome !== 'unsent') next = await this.put(next, id, { ...owed, told: true }, write);
     return next;
+  }
+  /** When each act was last said to wait for the machine: a hold that lasts says so once in a while, not at every look. */
+  private readonly toldHeld = new Map<string, number>();
+  /**
+   * A gate refusal. The machine's hold sent nothing and learnt nothing about the ferret: it is said (once per five minutes) and
+   * costs no try and no delay, so the act is looked at again at the next look. Any other refusal is a try.
+   */
+  private async refusedBy(
+    state: WardenRuntimeState,
+    id: string,
+    action: 'interrupt' | 'restart' | 'stop',
+    reason: string,
+    detail: string,
+    write: Write,
+  ): Promise<Pass> {
+    if (!heldByMachine(reason)) return await this.refused(state, id, action, detail, write);
+    const key = `${id}:${action}`;
+    const now = this.timer.now;
+    const last = this.toldHeld.get(key);
+    if (last !== undefined && now - last < HELD_SAY_AGAIN_MS) return { state };
+    this.toldHeld.set(key, now);
+    this.ports.journal.record('fleet.warden_ladder_held', { sessionId: id, action, detail });
+    return { state, act: this.act(id, action, 'held', detail) };
   }
   private async refused(
     state: WardenRuntimeState,

@@ -60,8 +60,25 @@ export interface LoginFactsApi {
     loginId: string,
     options: { readonly reporter: string },
   ): Promise<{ readonly outcome: string; readonly why?: string }>;
+  /**
+   * Read these logins' usage NOW, once, because a move is about to be made to one of them (a ferret stands near its limit and
+   * the number of its targets is too old). Never rejects. The free usage read only, on demand, at most once a minute for each
+   * login, nothing kept but the number; it never refreshes a token, and the Claude sign-in of the terminal (`store: host`) is read too, when both logins are marked; the terminal's Codex sign-in is never read.
+   * Absent: a Logins without it, and the numbers stay as they were.
+   */
+  observeForMove?(loginIds: readonly string[]): Promise<void>;
 }
 export const LoginsPort = definePort<LoginFactsApi>('logins');
+
+/**
+ * Logins' reviewed changes, as far as the one-press save reads them: stage one change, apply exactly what was staged. The
+ * port is Logins' own (`logins.changes`); this states only these two members.
+ */
+export interface LoginChangesStandIn {
+  stage(change: object): Promise<{ readonly id: string }>;
+  apply(id: string): Promise<{ readonly outcome: string; readonly sentences?: readonly string[] }>;
+}
+export const LoginChangesPort = definePort<LoginChangesStandIn>('logins.changes');
 
 /** Accounts' one yes or no: is anything of the owner's open on this ferret? Never what, never a value. */
 export interface OwnerHoldApi {
