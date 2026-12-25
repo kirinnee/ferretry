@@ -167,8 +167,11 @@ export class RepairAll {
 
   /** Whether this ferret is at work on a repair: one whose terminal went with the computer may be on its way back, like a seat of a run. */
   async holds(ferret: string): Promise<boolean> {
-    for (const task of this.watch)
-      if ((await this.deps.books.read(task)).repairs.some(row => row.ferret === ferret && row.state === 'working')) return true;
+    for (const task of this.watch) {
+      // This is asked about seats of other tasks too: one damaged book must not stop their loops.
+      const book = await this.deps.books.read(task).catch(() => undefined);
+      if (book?.repairs.some(row => row.ferret === ferret && row.state === 'working') === true) return true;
+    }
     return false;
   }
 

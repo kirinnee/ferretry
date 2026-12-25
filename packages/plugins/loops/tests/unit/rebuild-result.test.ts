@@ -462,7 +462,7 @@ describe('"Repair them all"', () => {
   });
 
   it('knows its ferret while it is at work, also after a restart, so one the computer took down is waited for', async () => {
-    const { world, make } = rig();
+    const { world, deps, make } = rig();
     const repair = make();
     await repair.press('F1', 2_000);
     expect(await repair.holds('f-fix')).toBe(true);
@@ -471,6 +471,10 @@ describe('"Repair them all"', () => {
     const again = make();
     await again.settle();
     expect(await again.holds('f-fix')).toBe(true);
+    const { read } = deps.books;
+    deps.books.read = async () => await Promise.reject(new Error('the book is damaged'));
+    expect(await again.holds('f-fix')).toBe(false);
+    deps.books.read = read.bind(deps.books);
     world.standing = 'ended';
     await again.settle();
     expect(await again.holds('f-fix')).toBe(false);
