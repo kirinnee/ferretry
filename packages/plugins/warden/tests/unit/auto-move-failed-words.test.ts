@@ -504,6 +504,34 @@ describe('a move refused for good (the conversation cannot be resumed on another
     should(raised.at(-1)!.request.context).not.containEql('fy ferret move');
   });
 
+  it('should not say a limit resets for a ferret on an ended login: it waits to be signed in again', async () => {
+    const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } });
+
+    await failures.note('a', SENTENCE, false, never({ trigger: 'login_ended' }));
+
+    should(raised.at(-1)!.request.why).equal(
+      'It stays where it is until its login is signed in again. This chat cannot move to another login. The reason is below.',
+    );
+  });
+
+  it('should say so for several on ended logins, and say neither for a mix of an ended login and a limit', async () => {
+    const { failures, raised } = list({
+      a: { agent: 'claude-a', name: 'willow' },
+      b: { agent: 'claude-a', name: 'finch' },
+    });
+
+    await failures.note('a', SENTENCE, false, never({ trigger: 'login_ended' }));
+    await failures.note('b', SENTENCE, false, never({ trigger: 'login_ended' }));
+    should(raised.at(-1)!.request.why).equal(
+      'They stay where they are until their login is signed in again. These chats cannot move to another login. The reasons are below.',
+    );
+
+    await failures.note('b', SENTENCE, false, never({ trigger: 'rate_limited' }));
+    should(raised.at(-1)!.request.why).equal(
+      'They stay where they are. These chats cannot move to another login. The reasons are below.',
+    );
+  });
+
   it('should keep the fact in the stored entry and read it back, and an older entry without it reads as before', () => {
     should(entryOf('claude-a', 'x', never())[8]).equal('never');
     should(entryOf('claude-a', 'x', { kind: 'failed' })[8]).equal('');

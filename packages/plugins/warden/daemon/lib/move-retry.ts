@@ -22,9 +22,17 @@ export class MovePreflightRefusal extends Error {
  */
 const UNRESUMABLE = 'unresumable';
 
+/**
+ * The words Ferrets starts the refusal with when the harness's check itself broke (`move-login.ts`): it gives the same code then, but
+ * nothing is known, so it is NOT for good and the old words and the command stay. A copy of a sentence, until the code says it.
+ */
+const COULD_NOT_CHECK = 'Ferretry could not check';
+
 /** A move refused for good: trying it again, or a command that is the same request, is refused again. */
 export const moveNeverSucceeds = (error: unknown): boolean =>
-  error instanceof MovePreflightRefusal && error.refusal.code === UNRESUMABLE;
+  error instanceof MovePreflightRefusal &&
+  error.refusal.code === UNRESUMABLE &&
+  !error.refusal.reason.startsWith(COULD_NOT_CHECK);
 
 /** These refusals can clear on a later look without changing the request. Unknown crashes remain failures. */
 export const retryableMoveRefusal = (error: unknown): boolean =>
