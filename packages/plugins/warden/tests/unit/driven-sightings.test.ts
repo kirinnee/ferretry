@@ -156,6 +156,27 @@ describe('what the Warden sees of the ferrets the owner drives', () => {
     should(kinds(seen)).eql(['d2:declared_wait_overdue']);
   });
 
+  it('should not say a helper has ended while the Warden started it again or the revive may still be about to', () => {
+    // Arrange: the driven lead waits for a helper that crashed a minute ago
+    const waiter = view('d1', { status: 'waiting', waiting: { since: ago(5), peer: 'h1', peerName: 'bob' } });
+    const crashed = view('h1', { status: 'failed', finishedAt: ago(1) }, { mode: 'auto' });
+
+    // Act and assert: the helper was revived in this look, or crashed so lately that the revive may still be starting it
+    should(
+      drivenSightings([waiter], NOW, options, [waiter, crashed], { ...calm, handled: new Set(['h1']) }),
+    ).be.empty();
+    should(drivenSightings([waiter], NOW, options, [waiter, crashed], calm)).be.empty();
+  });
+
+  it('should say a helper that really stays down has ended, once the revive had its time', () => {
+    // Arrange
+    const waiter = view('d1', { status: 'waiting', waiting: { since: ago(60), peer: 'h1', peerName: 'bob' } });
+    const down = view('h1', { status: 'failed', finishedAt: ago(30) }, { mode: 'auto' });
+
+    // Act and assert
+    should(kinds(drivenSightings([waiter], NOW, options, [waiter, down], calm))).eql(['d1:peer_wait_unanswerable']);
+  });
+
   it('should read a peer that is another driven ferret as the known ferret it is', () => {
     // Arrange: the waiter is driven, its peer is a driven ferret that is still running
     const waiter = view('d1', { status: 'waiting', waiting: { since: ago(5), peer: 'd2' } });
@@ -209,7 +230,12 @@ describe('what the Warden says of them', () => {
     should(drivenWords(full, 'alvina').why).match(
       /^It waits for: "the build"\. It said until .* P[SD]T, and nothing woke it\.$/u,
     );
-    should(drivenWords({ ...full, condition: undefined, until: undefined }, 'alvina').why).equal('Nothing woke it.');
+    should(drivenWords({ ...full, condition: undefined, until: undefined, since: undefined }, 'alvina').why).equal(
+      'Nothing woke it.',
+    );
+    should(drivenWords({ ...full, condition: undefined, until: undefined }, 'alvina').why).match(
+      /^It has waited since .* P[SD]T, and nothing woke it\.$/u,
+    );
     should(drivenWords(full, 'alvina').howToResolve).equal(
       'Tell alvina in its chat to go on. If the wait is still right, press Got it.',
     );

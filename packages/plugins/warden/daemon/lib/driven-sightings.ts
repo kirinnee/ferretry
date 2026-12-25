@@ -72,9 +72,23 @@ export function drivenSightings(
   const asked = sessions.filter(view => isDriven(view.config.mode)).map(asAuto);
   const byId = new Map(sessions.map(view => [view.config.id, view]));
   const knownIds = new Set(known.map(view => view.config.id));
+  const knownById = new Map(known.map(view => [view.config.id, view]));
   const found = detectAnomalies(asked, nowMs, options, known.map(asAuto)).anomalies.filter(anomaly => {
     if (look.handled.has(anomaly.sessionId)) return false;
     if (look.unwatched && anomaly.kind === 'dead_monitor') return false;
+    // A helper the Warden just started again, or that crashed so lately the revive still means to start it, has not "ended": the next look says it if it stays down.
+    if (anomaly.kind === 'peer_wait_unanswerable') {
+      const peer = byId.get(anomaly.sessionId)?.state.waiting?.peer;
+      if (peer !== undefined && look.handled.has(peer)) return false;
+      const gone = peer === undefined ? undefined : knownById.get(peer)?.state;
+      const at = gone === undefined ? undefined : instantMs(gone.finishedAt);
+      if (
+        (gone?.status === 'failed' || gone?.status === 'stalled') &&
+        at !== undefined &&
+        nowMs - at < REVIVE_STILL_TRYING_MS
+      )
+        return false;
+    }
     const row = (ROW_OF_KIND as Partial<Record<WardenAnomalyKind, CheckId>>)[anomaly.kind];
     return row !== undefined && drivenMayRun(row, 'interactive');
   });
@@ -102,6 +116,9 @@ export function drivenSightings(
       };
     });
 }
+
+/** How long after a helper crashed the revive may still be about to start it (its backoff, the brake): it is not told as "ended" before. */
+const REVIVE_STILL_TRYING_MS = 10 * 60_000;
 
 /** The ferret's own words for what it waits for, kept to a line. */
 const shortened = (text: string): string => {
@@ -153,7 +170,11 @@ export function drivenWords(
       subject: `${who} still waits, past its own time`,
       why: [
         sighting.condition === undefined ? '' : `It waits for: "${sighting.condition}".`,
-        until === undefined ? 'Nothing woke it.' : `It said until ${until}, and nothing woke it.`,
+        until === undefined
+          ? since === undefined
+            ? 'Nothing woke it.'
+            : `It has waited since ${since}, and nothing woke it.`
+          : `It said until ${until}, and nothing woke it.`,
       ]
         .filter(Boolean)
         .join(' '),
