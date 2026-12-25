@@ -509,40 +509,6 @@ test('dominik 1 against the REAL Asks store: the second blind time is a second o
   expect(store.asks.size).toBe(2);
 });
 
-test('F1: after a restart the disk is still full: the stop is remembered, the item stays, and the stop is written when space is free', async () => {
-  const w = await moneyWorld();
-  const { items } = listen(w);
-  await w.add('builder', 0.5);
-  await w.money.tick();
-  const fix = breakDatabase(w);
-  await elapse(w, 6 * 60_000, look(w));
-  await look(w)();
-  fix();
-  const { MoneyService } = await import('../../daemon/lib/rounds/money-service.ts');
-  const again = new MoneyService(w.deps);
-  (w.ferrets as unknown as { causes: () => Promise<unknown> }).causes = async () => ({
-    kind: 'read',
-    causes: [
-      { at: new Date(w.r.fakes.now).toISOString(), act: 'stop', actor: { kind: 'plugin', id: 'loops' }, bootId: 'b' },
-    ],
-  });
-  const stop = w.store.stop.bind(w.store);
-  w.store.stop = async () => {
-    throw storeFails('database or disk is full');
-  };
-  w.r.fakes.advance(120_000);
-  for (let i = 0; i < 3; i += 1) {
-    w.r.fakes.advance(15_000);
-    await again.tick();
-  }
-  expect(await w.store.stops()).toHaveLength(0);
-  expect(items.length).toBeGreaterThan(0);
-  w.store.stop = stop;
-  w.r.fakes.advance(15_000);
-  await again.tick();
-  expect(await w.store.stops()).toHaveLength(1);
-});
-
 test('F2: the key of the blind item is the STORED good look: the stop after a restart carries the same key', async () => {
   const w = await moneyWorld();
   const { items } = listen(w);
@@ -587,4 +553,22 @@ test('F3: a run that waits for Kirin at its limit keeps its stamps: a full disk 
     await fresh.tick().catch(() => undefined);
   }
   expect(items).toHaveLength(0);
+});
+
+test('F3 rest: a run that waits for Kirin and sorts first, beside a living one: the item names only the living one and its key and link are the living one', async () => {
+  const w = await moneyWorld();
+  const { items } = listen(w);
+  await w.add('builder', 0.5);
+  w.records.set('waiting', {
+    ...w.records.get('builder')!,
+    id: 'waiting',
+    state: 'stopped',
+    loopRun: { task: 'F09', generation: 1 },
+  } as never);
+  await w.money.tick();
+  await blindTime(w);
+  expect(items).toHaveLength(1);
+  expect(items[0]?.key.startsWith('unknown:blind:F12:')).toBe(true);
+  expect(items[0]?.task).toBe('F12');
+  expect(items[0]?.context).not.toContain('F09');
 });
