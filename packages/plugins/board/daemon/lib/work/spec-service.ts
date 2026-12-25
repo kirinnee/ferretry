@@ -39,7 +39,6 @@ import {
   approvalInputOf,
   boundMoved,
   formatTaskRef,
-  specIntent,
   specPhaseFacts,
   supersede as planSupersede,
   triageDepth,
@@ -89,11 +88,13 @@ export interface SpecTopics {
 }
 
 export interface SpecApprovalDraft {
-  readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind'> };
+  readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind' | 'triage'> };
   /** The topic the agenda is raised on: the task's own top task's. */
   readonly topic: AskRef;
   readonly version: number;
-  readonly intent: string;
+  /** The stored text of exactly that version: what the owner is shown is what the yes is for. */
+  readonly markdown: string;
+  /** The codes of the reasons this plan comes to the owner for. */
   readonly reasons: readonly string[];
 }
 
@@ -852,8 +853,8 @@ export class SpecService {
           task,
           topic: decided.topic,
           version: spec.version,
-          intent: specIntent(spec.markdown ?? ''),
-          reasons: decided.reasons.map(reason => reason.text),
+          markdown: spec.markdown ?? '',
+          reasons: decided.reasons.map(reason => reason.code),
         });
     } catch (error) {
       await this.noteFailure(
