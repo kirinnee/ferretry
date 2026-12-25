@@ -28,6 +28,7 @@ import {
 } from './wire.ts';
 import { settingsAddressSentences } from './address-facts.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
+import { settingsItemAgentHeld } from './settings-hold.ts';
 
 export * from './wire.ts';
 export { hooksItemAgentHeld } from './agent-hold.ts';
@@ -274,6 +275,7 @@ export const CLAUDE_CODE_SETTINGS = configDef(
     schema: SettingsItemSchema,
     axis: 'configure',
     loosens: settingsItemLoosens,
+    heldForAgents: settingsItemAgentHeld,
   }),
 );
 

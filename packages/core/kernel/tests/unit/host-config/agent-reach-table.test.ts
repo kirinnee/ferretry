@@ -57,7 +57,7 @@ interface Row {
   /** For a file no edit of which loosens (and none did today): a change that is applied at once, and why. */
   readonly neverLoosens?: { readonly text: string; readonly why: string };
   /**
-   * A file that starts a program (an MCP server, a Claude Code hook): an agent's ADD is held for the owner (`heldForAgents`),
+   * A file that starts a program or says what one runs with (an MCP server, a Claude Code hook, a runtime): an agent's ADD is held for the owner (`heldForAgents`),
    * so the base is put in effect by the OWNER, and the agent's edits are judged against it.
    */
   readonly programs?: true;
@@ -155,6 +155,7 @@ const ROWS: readonly Row[] = [
   },
   {
     path: 'runtimes/r.yaml',
+    programs: true,
     base: 'login: first\nprofile: p\n',
     loosening: { text: 'login: second\nprofile: p\n', sentence: 'a runtime moves off login "first" to "second"' },
   },
