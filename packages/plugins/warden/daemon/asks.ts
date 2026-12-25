@@ -333,6 +333,11 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     );
   }
 
+  /** Closes the open question a proposal's raise key names, because what it asked about no longer holds. An answer already given is never touched. */
+  async withdrawMove(raiseKey: string): Promise<void> {
+    await this.close(await this.openByKey(RaiseKeySchema.parse(raiseKey)));
+  }
+
   /**
    * Resolve exact approvals, including archived answers, for a ferret and source login. Never close an approval here.
    * Missing rows, missing answer actors and unread pages are unknown: callers must hold, never move or re-ask.

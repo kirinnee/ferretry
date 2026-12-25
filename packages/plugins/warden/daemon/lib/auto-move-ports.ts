@@ -137,6 +137,11 @@ export interface WardenAutoMovePorts {
    * that fails: the lead is told the old way (`lead`).
    */
   readonly stops?: LimitStopPort;
+  /**
+   * Closes the one open question "Move X to Y?" the key names (a login that ended and works again before the owner answered). Absent,
+   * or a failure: the question stays and a Yes then says the login works again, so nothing is moved.
+   */
+  withdraw?(raiseKey: string): Promise<void>;
   /** Exact approvals and original raise times on this source login, including archived owner answers. Throws on unknown. */
   approvals(
     sessionId: string,
