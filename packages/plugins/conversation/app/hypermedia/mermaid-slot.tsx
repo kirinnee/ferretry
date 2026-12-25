@@ -1,6 +1,6 @@
 import { type MarkdownAstFenceNode, useReferenceSurface } from '@ferretry/app';
 import type { BlockDef, HostBlock } from 'durian-markdown';
-import { type ComponentType, type KeyboardEvent, type ReactNode, useMemo, useState } from 'react';
+import { type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode, useMemo, useState } from 'react';
 import { FY_RENDER_FENCE_ATTRIBUTE } from '../render/fy-render-attribute.ts';
 import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';
 import { MERMAID_BLOCK_NAME, type MermaidData } from './mermaid-parse.ts';
@@ -125,6 +125,8 @@ function MermaidDiagram({ data }: { readonly data: MermaidData }): ReactNode {
                 min={0}
                 onChange={event => go(Number(event.target.value))}
                 step={1}
+                // Durian's slider paints its track filled up to this share.
+                style={{ '--pct': `${String((at / last) * 100)}%` } as CSSProperties}
                 type="range"
                 value={at}
               />

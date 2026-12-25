@@ -196,6 +196,14 @@
   --fs-3xl: var(--md-h1-size);
   --lh-body: var(--md-leading);
   --ls-head: var(--tracking-display);
+  /* Durian sets tables and cards in a face and a scale of their own ("data"): here they are the message's, so a table reads as it always has. */
+  --font-data: var(--font-prose);
+  --fs-d1: calc(var(--md-font-size) * 0.76);
+  --fs-d2: calc(var(--md-font-size) * 0.82);
+  --fs-d3: calc(var(--md-font-size) * 0.92);
+  --fs-d4: var(--md-font-size);
+  --ls-data: normal;
+  --ls-data-xl: normal;
 
   /* ---- shape: the style's corners, strokes and shadows ---- */
   --r-s: calc(var(--hm-radius, 9px) * 0.6);

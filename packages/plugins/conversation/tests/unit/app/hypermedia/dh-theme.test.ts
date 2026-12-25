@@ -52,9 +52,9 @@ describe('the hypermedia folder draws no colour of its own', () => {
 
 describe('dh-theme.css names every colour Durian defines', () => {
   /** The sheets of the package that are drawn (`drawnStyles`), as its source files. */
-  const sheets = DRAWN_SHEETS.filter(name => name.endsWith('.css (scoped)')).map(name => {
-    const file = name.replace(' (scoped)', '');
-    return withoutComments(readFileSync(join(durian, 'src', file.startsWith('parts/') ? file : `ui/${file}`), 'utf8'));
+  const sheets = DRAWN_SHEETS.flatMap(name => /^\S+\.css/u.exec(name) ?? []).map(file => {
+    const path = file === 'dh.css' ? 'styles/dh.css' : file.includes('/') ? file : `ui/${file}`;
+    return withoutComments(readFileSync(join(durian, 'src', path), 'utf8'));
   });
   const defined = new Map<string, string[]>();
   for (const sheet of sheets)
@@ -72,8 +72,18 @@ describe('dh-theme.css names every colour Durian defines', () => {
   for (const sheet of sheets) follow(sheet.replace(/--[\w-]+\s*:[^;}]+[;}]/gu, ''));
   const tokens = [...read].filter(name => (defined.get(name) ?? []).some(value => LITERAL.test(value)));
 
+  /** The tokens of type (a face, a size, a weight, a spacing) that hold a value of the package's own, not another token's. */
+  const type = [...read].filter(
+    name => /^--(?:font|fs|w|lh|ls)-/u.test(name) && (defined.get(name) ?? []).some(value => !value.startsWith('var(')),
+  );
+  it('sets every face, size and weight too: a table or a card never falls to a font of the package', () => {
+    expect(type).toContain('--font-sans');
+    expect(type).toContain('--font-data');
+    expect(type.filter(token => !new RegExp(`${token}\\s*:`, 'u').test(theme))).toEqual([]);
+  });
+
   it('finds the package tokens it is checking', () => {
-    expect(sheets).toHaveLength(9);
+    expect(sheets).toHaveLength(11);
     expect(tokens.length).toBeGreaterThan(40);
     expect(tokens).toContain('--acc');
     expect(tokens).toContain('--term');
