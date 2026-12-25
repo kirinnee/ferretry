@@ -67,6 +67,7 @@ const planned = async (title: string): Promise<string> => {
   );
   const { id } = (made.json as { task: { id: string } }).task;
   await f1(['task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'medium']);
+  await f1(['task', 'stage', id, 'spec', '--reason', 'triaged']);
   const file = join(dir, `${id}.md`);
   // The kind's own template, so every heading a plan needs is there; the words under each are ours.
   const template = (await owner(['task', 'spec', '--template', 'make'])).out;
@@ -124,7 +125,7 @@ describe('tasks and the agenda, each without the other, on a real daemon', () =>
 
   it('tasks off: a ferret raises an item and the owner answers it, and no task is spoken of', async () => {
     await owner(['plugin', 'off', 'board']);
-    const file = join(dir, 'item.md');
+    const file = join(dir, 'item.yaml');
     await writeFile(
       file,
       [
