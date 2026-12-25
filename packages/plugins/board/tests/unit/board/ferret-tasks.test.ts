@@ -1227,6 +1227,32 @@ describe("a ferret's done on the board", () => {
     should(told[0]?.message).containEql('fy round start F2 --folder <path> --builder <builder-runtime>');
   });
 
+  it('should log, and never throw, when nobody can be told that a task was not reviewed', async () => {
+    // Arrange
+    const { subject, focus, warnings } = build({
+      tell: async () => {
+        throw new Error('the ferret is gone');
+      },
+      reviews: new MemoryReviewMarks('on'),
+      cards: [
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          assignee: 'child',
+          ask: AGENT_ASK,
+          work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }) },
+        }),
+      ],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(warnings).containEql('could not say that &F2 was not reviewed: the ferret is gone');
+  });
+
   it('should tell the lead of a child held in New under his untriaged ask, and nobody when the child is already at work', async () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];

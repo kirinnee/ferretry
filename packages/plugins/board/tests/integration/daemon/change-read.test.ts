@@ -209,6 +209,44 @@ describe('the real change of a folder since a task began', () => {
     expect(await broken.read()).toMatchObject({ kind: 'unread', lacks: 'folder' });
   });
 
+  test('says that a folder with no files of its own, or no log, shows nothing: never that nothing changed', async () => {
+    const bare = await folderWith({ git: false });
+    await bare.git(BEFORE, 'init', '-q', '--bare');
+    expect(await bare.read()).toMatchObject({ kind: 'unread', lacks: 'log', why: 'the folder is not a working copy' });
+    const silent = await folderWith();
+    await rm(join(silent.folder, '.git/logs'), { recursive: true });
+    expect(await silent.read()).toMatchObject({ kind: 'unread', lacks: 'log', why: 'git keeps no log of this folder' });
+  });
+
+  test('says that it cannot name the change when far too much happened, by the log or by the commits', async () => {
+    const world = await folderWith();
+    const sha = await world.git(AFTER, 'rev-parse', 'HEAD');
+    const at = String(Date.parse(AFTER) / 1000);
+    const files = { resolve: () => ({ ok: false }), lstat: async () => undefined } as never;
+    const reader = (say: (args: readonly string[]) => string | undefined) =>
+      new GitChangeRead({
+        run: async (program: string, args: readonly string[], options: { env?: Readonly<Record<string, string>> }) => {
+          const stdout = say(args);
+          return stdout === undefined
+            ? await run(program, args, options.env)
+            : { stdout, stderr: '', exitCode: 0, signal: null };
+        },
+      } as never);
+    const line = `${sha}\0HEAD@{${at}}\0commit: one more\0${at}\n`;
+    const busy = reader(args => (args.includes('-g') ? line.repeat(400) : undefined));
+    expect(await busy.read(world.folder, T, [], files)).toMatchObject({
+      kind: 'unread',
+      why: 'too much happened in this folder since the task began',
+    });
+    const names = Array.from({ length: 51 }, (_, index) => String(index).padStart(40, 'a'));
+    const many = reader(args => args.at(-1)?.match(/^(a+[0-9]+)\^\{commit\}$/u)?.[1]);
+    expect(await many.read(world.folder, T, names, files)).toMatchObject({
+      kind: 'unread',
+      lacks: 'log',
+      why: '51 commits were made since the task began',
+    });
+  });
+
   test('says "not now" when git takes too long or cannot start, and nothing about the change', async () => {
     const files = { resolve: () => ({ ok: false }), lstat: async () => undefined } as never;
     const reader = (answer: () => Promise<unknown>) => new GitChangeRead({ run: answer } as never);

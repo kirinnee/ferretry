@@ -152,7 +152,9 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
         premise: `Its ferret says ${ref} is built; nobody else has looked. No review can run here: ${WHY[why]}.`,
         context: [`Task: ${ref}`, changeWords(change), linked, riskWords(task), HOW_TO_GET_REVIEWS[why]]
           .filter(line => line !== '')
-          .join('\n'),
+          .join('\n')
+          // As a list: the page runs plain lines together.
+          .replaceAll(/^/gmu, '- '),
         whereWeAre: `${ref} waits at work until you accept it, or until a review can run.`,
         presses: [
           { id: ACCEPT, label: 'Accept without a review', detail: 'It counts as built on your word.' },
