@@ -57,6 +57,7 @@ import {
 export * from './login-names.ts';
 export * from './login-need.ts';
 export * from './quota-notes.ts';
+export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
 export * from './renewal-wire.ts';
