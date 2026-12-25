@@ -12813,6 +12813,31 @@ async function s109(rig: Rig, w: World): Promise<void> {
   );
 }
 
+/** The tmux socket and pane of a ferret's terminal, found by the FY_SESSION_ID in the pane's process environment. */
+const paneAddrOf = (m: Machine, id: string): { sock: string; target: string } | undefined => {
+  for (const sock of spawnSync('find', [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], {
+    encoding: 'utf8',
+  })
+    .stdout.split('\n')
+    .filter(l => l !== '')) {
+    for (const line of spawnSync(
+      'tmux',
+      ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+      { encoding: 'utf8' },
+    ).stdout.split('\n')) {
+      const [target, pid] = line.split(' ');
+      if (target === undefined || pid === undefined) continue;
+      try {
+        if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+          return { sock, target };
+      } catch {
+        /* not ours */
+      }
+    }
+  }
+  return undefined;
+};
+
 async function s110(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S110',
@@ -12850,11 +12875,21 @@ async function s110(rig: Rig, w: World): Promise<void> {
       const made: Record<string, { id: string; what: string }> = {};
       const make = async (key: string, what: string, brief: string): Promise<void> => {
         const known = new Set((await rig.ferrets(m)).map(x => x.id));
-        await rig.sayAs(m, lead, `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${key} "${brief}"`);
+        // the real program only knows PERMIT:, so the lead runs 'fy new' as a Bash call of its own (the helper's lead is then the lead for real)
+        await rig.sayAs(
+          m,
+          lead,
+          `PERMIT: fy new --runtime claude-default --cwd ${PROJECT} --name ${key} "${brief}" ## mk-${key}`,
+          'owner',
+        );
         let fresh: string | undefined;
         await rig.waitFor(
           `${key} listed`,
           async () => {
+            if (/"permissionRequest":\{/u.test((await rig.api(m, 'GET', `/v1/ferrets/${lead}/prompt`)).text)) {
+              const pa = paneAddrOf(m, lead);
+              if (pa !== undefined) spawnSync('tmux', ['-S', pa.sock, 'send-keys', '-t', pa.target, 'Enter']);
+            }
             fresh = (await rig.ferrets(m)).find(x => !known.has(x.id))?.id;
             return fresh !== undefined;
           },
@@ -12884,7 +12919,7 @@ async function s110(rig: Rig, w: World): Promise<void> {
       await make(
         'h-quiet',
         'sent its lead a report after its last input, then rests: NEVER a word',
-        `RUN: fy send ${lead} 'report: my part is done' ; SAY: waiting`,
+        `PERMIT: fy send ${lead} 'report: my part is done'`,
       );
       await make(
         'h-other',
@@ -12904,13 +12939,14 @@ async function s110(rig: Rig, w: World): Promise<void> {
         const q = await rig.sayAs(
           m,
           hOther,
-          `RUN: fy send ${hGiver} "RUN: fy send ${hOther} 'my answer to you, not to the lead'"`,
+          `PERMIT: fy send ${hGiver} "PERMIT: fy send ${hOther} 'my answer to you, not to the lead'" ## ask1`,
+          'owner',
         );
         api.seen(`h-other asked h-giver: ${String(q.code)} ${flat(q.out + q.err).slice(0, 120)}`);
       }
       if (hQuiet !== undefined) {
         await sleep(5000);
-        const t = await rig.sayAs(m, lead, `RUN: fy send ${hQuiet} --kind fyi 'thank you'`);
+        const t = await rig.sayAs(m, lead, `PERMIT: fy send ${hQuiet} --kind fyi 'thank you' ## ty1`, 'owner');
         api.seen(
           `the lead sent h-quiet a 'thank you' (--kind fyi): ${String(t.code)} ${flat(t.out + t.err).slice(0, 120)}`,
         );
