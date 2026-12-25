@@ -167,6 +167,9 @@ export const LIMITS = {
   noticesMs: 15_000,
 } as const;
 
+/** The one notice waits at most this long for the ferrets that were not asked to stop yet. */
+const UNASKED_WAIT_MS = 3 * 60_000;
+
 /** How many ferrets of one login are stopped at once: a few, not all at once. */
 const STOPS_AT_ONCE = 4;
 
@@ -184,6 +187,10 @@ interface PendingNotice {
   readonly partial: boolean;
   readonly stopped: readonly BudgetSession[];
   readonly failed: readonly BudgetSession[];
+  /** Not asked to stop yet (the time of this login ran out first). */
+  readonly unasked: readonly BudgetSession[];
+  /** When this notice began to wait. */
+  readonly sinceMs: number;
   readonly relocated: readonly BudgetSession[];
 }
 
@@ -413,6 +420,8 @@ export class BudgetService {
     const stopped: BudgetSession[] = [];
     const failed: BudgetSession[] = [];
     const relocated: BudgetSession[] = [];
+    /** Not asked at all this minute (this login's time ran out first): not told as "could not stop" until it has been asked. */
+    const unasked: BudgetSession[] = [];
     const one = async (session: BudgetSession): Promise<void> => {
       const moved =
         this.ports.relocate === undefined
@@ -423,9 +432,13 @@ export class BudgetService {
         relocated.push(session);
         return;
       }
-      // Past the time this login has, or still being stopped by an earlier minute's call: not stopped yet, looked at again next minute.
-      const running = [...this.#stopping.values()].filter(login => login === state.id).length;
-      if (this.ports.nowMs() >= until || this.#stopping.has(session.id) || running >= STOPS_AT_ONCE) {
+      // Past the time this login has: not asked this minute, asked next minute (and not told as "could not be stopped" before it was).
+      if (this.ports.nowMs() >= until) {
+        unasked.push(session);
+        return;
+      }
+      // Still being stopped by an earlier minute's call: asked already, not stopped yet.
+      if (this.#stopping.has(session.id)) {
         failed.push(session);
         return;
       }
@@ -448,8 +461,12 @@ export class BudgetService {
       (answer === true ? stopped : failed).push(session);
     };
     const queue = [...live];
+    // A few at a time, MINUS the stops of this login that never ended (they keep their place), but never fewer than one: the ones that hang
+    // must not take every worker, and no worker gives up the ferrets it has not asked.
+    const hung = [...this.#stopping.values()].filter(login => login === state.id).length;
+    const workers = Math.max(1, STOPS_AT_ONCE - hung);
     await Promise.all(
-      Array.from({ length: Math.min(STOPS_AT_ONCE, queue.length) }, async () => {
+      Array.from({ length: Math.min(workers, queue.length) }, async () => {
         for (let next = queue.shift(); next !== undefined; next = queue.shift()) await one(next);
       }),
     );
@@ -477,6 +494,8 @@ export class BudgetService {
       partial: over.partial,
       stopped: merged,
       failed: failed.filter(session => !merged.some(done => done.id === session.id)),
+      unasked,
+      sinceMs: before?.sinceMs ?? this.ports.nowMs(),
       relocated: [
         ...(before?.relocated ?? []),
         ...relocated.filter(now => !(before?.relocated ?? []).some(old => old.id === now.id)),
@@ -521,8 +540,10 @@ export class BudgetService {
       this.#pending.delete(key);
       return;
     }
+    // The one notice goes when every ferret has been asked once, or after 3 minutes at the latest (then the ones not asked count as not stopped yet).
+    if (pending.unasked.length > 0 && this.ports.nowMs() - pending.sinceMs < UNASKED_WAIT_MS) return;
     const stopped = [...pending.stopped, ...pending.failed.filter(session => this.#stoppedLate.has(session.id))];
-    const failed = pending.failed.filter(session => !this.#stoppedLate.has(session.id));
+    const failed = [...pending.failed.filter(session => !this.#stoppedLate.has(session.id)), ...pending.unasked];
     const sessions = new Set(pending.agents);
     const anchor =
       stopped[0] ??
