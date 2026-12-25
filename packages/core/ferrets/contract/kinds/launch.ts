@@ -153,8 +153,8 @@ export type LaunchPart =
    */
   | { readonly kind: 'model'; readonly model: string }
   /**
-   * What a plugin adds, in its own words, to what a ferret is told around a compaction (Board's task lines, while Board is
-   * on). The harness composes its compaction texts from it (`compactionExtrasOf`); absent, the texts name core's verbs only.
+   * What a plugin adds, in its own words, to what a ferret is told around a compaction (Board's task, the agenda's items), one part
+   * for each thing. The harness composes its compaction texts from all of them (`compactionExtrasOf`); none, and the texts name no plugin.
    */
   | ({ readonly kind: 'compaction' } & CompactionExtras)
   /**

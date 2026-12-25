@@ -114,6 +114,7 @@ describe('what Board adds to the compaction texts', () => {
         'Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
       keep: 'your task id and its status (now, done so far, next)',
       reread: 'the task',
+      order: 10,
     });
   });
 
@@ -129,7 +130,7 @@ describe('what Board adds to the compaction texts', () => {
     );
     expect(named).toEqual(['task show', 'board status']);
     for (const verb of named) expect([verb, declared.has(verb)]).toEqual([verb, true]);
-    for (const words of Object.values(BOARD_COMPACTION)) expect(words).not.toMatch(/['%]/u);
+    for (const words of Object.values(BOARD_COMPACTION)) expect(String(words)).not.toMatch(/['%]/u);
   });
 
   test('is taken by the manifest as a launch.parts hook', () => {
