@@ -25,6 +25,7 @@ import {
   gitAdapter,
   limitsAdapter,
   makersAdapter,
+  runtimesHere,
   wakeAdapter,
 } from './adapters.ts';
 import { judgePassedOn } from './judged.ts';
@@ -107,6 +108,7 @@ export function buildRounds(input: {
     limits,
     commands,
     makers: makersAdapter(input.runtimes),
+    ready: async () => (await runtimesHere(input.runtimes)).filter(each => each.usable).map(each => each.name),
     runner,
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),

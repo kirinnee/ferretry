@@ -144,6 +144,8 @@ export class Fakes {
     ['codex-review-b', 'openai'],
     ['opus-review', 'anthropic'],
   ]);
+  /** The runtimes that are set up and signed in (what the refusal of one runtime names). */
+  readyRuntimes: string[] = [];
   makers: RoundMakers = { makerOf: async runtime => this.makerByRuntime.get(runtime) };
   limits: RoundLimits = {
     gate: async () => (this.gateRefusal === undefined ? { open: true } : { open: false, reason: this.gateRefusal }),
@@ -207,6 +209,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       limits: fakes.limits,
       commands: fakes.commands,
       makers: fakes.makers,
+      ready: async () => fakes.readyRuntimes,
       runner,
       nowMs: () => fakes.now,
       kick: () => kicks.push('kick'),

@@ -141,6 +141,36 @@ describe('putting a task on rounds', () => {
   });
 });
 
+describe('the refusal of one runtime names the ready ones', () => {
+  const request = { folder: '/work/x', runtimes: { builder: 'claude-work', reviewers: ['claude-work'] } };
+  const lead = { kind: 'ferret', ferret: 'fy-lead' } as const;
+  const said = async (r: Awaited<ReturnType<typeof rig>>): Promise<string> => {
+    try {
+      await r.service().start(lead, 'req-1', 'F12', request);
+      return 'started';
+    } catch (error) {
+      return error instanceof ApiError ? error.message : String(error);
+    }
+  };
+
+  test('another runtime is ready: it is named with the whole command, and Settings is not spoken of', async () => {
+    const r = await rig();
+    r.fakes.readyRuntimes = ['claude-work', 'claude-sonnet'];
+    const message = await said(r);
+    expect(message).toContain('Ready here: claude-sonnet.');
+    expect(message).toContain('fy round start F12 --folder /work/x --builder claude-work --reviewer claude-sonnet');
+    expect(message).not.toContain('Settings');
+    expect(message).not.toContain('fy recommend');
+  });
+
+  test('none is ready: the words are the contract\'s, as before', async () => {
+    const r = await rig();
+    r.fakes.readyRuntimes = ['claude-work'];
+    const message = await said(r);
+    expect(message).toContain('Settings > Runtimes; until then this task cannot be reviewed.');
+  });
+});
+
 describe('the request words', () => {
   test('the refusal of the builder as reviewer names that runtime and says what to do', () => {
     const refused = RoundStartRequestSchema.safeParse({
