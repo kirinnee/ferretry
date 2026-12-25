@@ -571,9 +571,8 @@ export class WardenAutoMoveService {
   async moveCandidates(
     sessions: readonly Pick<WardenSessionView, 'config'>[],
     config: WardenConfig,
-    options: { readonly onlyMarked?: boolean } = {},
   ): Promise<readonly WardenMoveCandidates[]> {
-    return await moveCandidates(this.ports, sessions, config, options);
+    return await moveCandidates(this.ports, sessions, config);
   }
 
   private async exclusive<T>(work: () => Promise<T>): Promise<T> {

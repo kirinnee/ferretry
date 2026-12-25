@@ -580,30 +580,16 @@ describe('the commands a lead is offered', () => {
     .join('\n');
 
   it('should name no verb that is gone in the other words it gives', () => {
-    for (const gone of [
-      'fy move',
-      '} move ',
-      'credential signin',
-      'stop cascade',
-      '} snapshot',
-      '} events ',
-      'task move ',
-    ])
+    for (const gone of ['fy move', '} move ', 'credential signin', 'stop cascade', '} snapshot', '} events ', 'task move '])
       should(otherWords).not.containEql(gone);
   });
 
   it('should name the verbs that exist, and the CLI declares each of them', () => {
-    for (const named of ['ferret move', 'login signin', '} logs ', '} status ', 'task stage'])
-      should(otherWords).containEql(named);
+    for (const named of ['ferret move', 'login signin', '} logs ', '} status ', 'task stage']) should(otherWords).containEql(named);
     should(otherWords).containEql('stop ${id} -r');
-    for (const verb of ['ferret move <id>', 'stop [ferret]', 'login signin'])
-      should(source).containEql(`verb('${verb}`);
+    for (const verb of ['ferret move <id>', 'stop [ferret]', 'login signin']) should(source).containEql(`verb('${verb}`);
     // `logs` and `status` are the investigator's first steps; `task stage` is the lane move of a lead that was started again.
-    const others = declared(
-      'plugins/conversation/manifest/actions',
-      'core/ferrets/manifest/actions',
-      'plugins/board/manifest.ts',
-    );
+    const others = declared('plugins/conversation/manifest/actions', 'core/ferrets/manifest/actions', 'plugins/board/manifest.ts');
     for (const verb of ['logs', 'status [id]', 'task stage']) should(others).containEql(`verb('${verb}`);
   });
 

@@ -443,11 +443,6 @@ describe('a MOVE verdict, in the sweep', () => {
     ],
     tools: [tool('claude', true)],
   };
-  /** The same logins, each marked allowed for automatic moves by the owner. */
-  const marked = (world: typeof three) => ({
-    ...world,
-    credentials: world.credentials.map(row => ({ ...row, allowAutoMove: true as const })),
-  });
   const run = async (login: string, fleet?: Parameters<typeof mover>[1]) => {
     const subject = harness({
       config: verdictsOnly(),
@@ -626,8 +621,7 @@ describe('a MOVE verdict, in the sweep', () => {
           config: { ...flagged.config, agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
         },
       ],
-      // Only logins the owner marked are offered: all three are marked here.
-      unobservedAutoMove: mover([], marked(three)),
+      unobservedAutoMove: mover([], three),
     });
 
     // Act
@@ -637,27 +631,5 @@ describe('a MOVE verdict, in the sweep', () => {
     should(subject.spawns[0]?.prompt).containEql('## Move candidates');
     should(subject.spawns[0]?.prompt).containEql('claude-c-wrapper');
     should(subject.spawns[0]?.prompt).not.containEql('claude-b-wrapper');
-  });
-
-  it('should hand the investigation NO login to move to when the owner marked none of them', async () => {
-    // Arrange
-    const flagged = session({ id: 's1', status: 'rate_limited', state: { quota: { resetAt: NOW - 60_000 } } });
-    const subject = harness({
-      config: verdictsOnly(),
-      fleet: [
-        {
-          ...flagged,
-          config: { ...flagged.config, agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
-        },
-      ],
-      unobservedAutoMove: mover([], three),
-    });
-
-    // Act
-    await subject.service.run({ force: false });
-
-    // Assert: the corrected `fy ferret move` really moves, so an unmarked login is never listed
-    should(subject.spawns[0]?.prompt).containEql('"candidates": []');
-    should(subject.spawns[0]?.prompt).not.containEql('"claude-c-wrapper"');
   });
 });

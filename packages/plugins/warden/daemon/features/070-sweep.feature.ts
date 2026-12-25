@@ -190,6 +190,8 @@ function register({
     clientName: BINARY,
     wardenCwd: '',
     supervisesMonitors: true,
+    // The investigation holds no credential and cannot move a ferret: its `MOVE (agent)` is only a question the owner approves, marked login or not.
+    // If this is ever switched on, its "Move candidates" must list only logins the owner marked (`allowedMove`) THAT day.
     mayAct: false,
     machineName: () => undefined,
   };
