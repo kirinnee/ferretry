@@ -4,7 +4,7 @@ import { OfflineRefusedError } from './offline-guard.ts';
 import type { LadderNudge } from '../../contract/state.ts';
 import type { NudgeStatus, NudgeReceipt } from './remedy.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
-import { NUDGE_BUDGET, recordTry, waitLeftMs } from './fix-ladder.ts';
+import { heldByMachine, NUDGE_BUDGET, recordTry, waitLeftMs } from './fix-ladder.ts';
 import type { StuckLadderPorts } from './stuck-ladder.ts';
 import type { WardenRuntimeState } from './state.ts';
 import type { WardenAction } from './protocol.ts';
@@ -147,6 +147,9 @@ export async function runLadderNudge(
     ...(cause === undefined ? {} : { cause }),
   };
   const early = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
+  // The machine holds the act: nothing was sent and nothing about the ferret was learnt, so no try is counted and no delay is
+  // spent. The unsent nudge is kept as a record (once), so the next look of the sweep asks again, whatever the monitor says.
+  if (heldByMachine(early)) return { state: same === undefined ? await put(start, id, planned, write) : start };
   const retry = {
     ...start,
     recoveryDelays: { ...start.recoveryDelays, [id]: recordTry(start.recoveryDelays?.[id], now) },
@@ -167,9 +170,16 @@ export async function runLadderNudge(
   let state = await put(retry, id, row, write);
   const late = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
   if (late !== undefined) {
-    // No call was made: restore the preceding proof, leaving only the durable retry delay.
+    // No call was made: restore the preceding proof, leaving only the durable retry delay (none when the machine held it).
     const { [id]: _intent, ...rest } = state.recoveryNotes ?? {};
-    state = { ...state, recoveryNotes: { ...rest, [id]: planned } };
+    if (heldByMachine(late)) {
+      const { recoveryDelays: _spent, ...undelayed } = state;
+      state = {
+        ...undelayed,
+        recoveryNotes: { ...rest, [id]: planned },
+        ...(start.recoveryDelays === undefined ? {} : { recoveryDelays: start.recoveryDelays }),
+      };
+    } else state = { ...state, recoveryNotes: { ...rest, [id]: planned } };
     await write(state);
     return { state };
   }
