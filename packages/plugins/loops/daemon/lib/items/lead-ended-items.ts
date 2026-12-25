@@ -83,7 +83,7 @@ export function leadEndedItems(input: {
               })
             ).rows[0];
             if (row === undefined) free = time;
-            else if (row.state === 'open' || (await asks.show(row.id))?.closeReason === 'dismissed') break;
+            else if (row.state === 'open' || (await asks.show(row.id))?.closeReason !== 'withdrawn') break;
           }
           if (free === undefined) continue;
           const why = `Resume ${each.name} so that it gets the result of the last round.`;

@@ -87,7 +87,13 @@ describe('the leads that have ended while their rounds have something to tell th
 const agenda = () => {
   const rows = new Map<
     string,
-    { id: string; key: string; state: 'open' | 'answered'; raised: Record<string, unknown>; reason?: string }
+    {
+      id: string;
+      key: string;
+      state: 'open' | 'answered' | 'dismissed';
+      raised: Record<string, unknown>;
+      reason?: string;
+    }
   >();
   let id = 0;
   return {
@@ -103,10 +109,14 @@ const agenda = () => {
           .filter(row => query.state === undefined || query.state.includes(row.state))
           .map(row => ({ id: row.id, ref: row.id, state: row.state })),
       }),
+      /** The owner ANSWERS a reply item (real Asks: state 'answered', no close reason). */
+      answer: (itemId: string) => {
+        for (const row of rows.values()) if (row.id === itemId) row.state = 'answered';
+      },
       dismiss: (itemId: string) => {
         for (const row of rows.values())
           if (row.id === itemId) {
-            row.state = 'answered';
+            row.state = 'dismissed';
             row.reason = 'dismissed';
           }
       },
@@ -122,7 +132,7 @@ const agenda = () => {
       close: async (itemId: string, how: { reason: string }) => {
         for (const row of rows.values())
           if (row.id === itemId) {
-            row.state = 'answered';
+            row.state = 'dismissed';
             row.reason = how.reason;
           }
         return {} as never;
@@ -177,7 +187,7 @@ describe('one item for each END of a lead', () => {
     await items.reconcile({ leads: [nova('2000')] });
     const rows = [...a.rows.values()];
     expect(rows.map(row => row.key)).toEqual(['loops.lead-ended:lead-1:1000:1', 'loops.lead-ended:lead-1:2000:1']);
-    expect(rows.map(row => row.state)).toEqual(['answered', 'open']);
+    expect(rows.map(row => row.state)).toEqual(['dismissed', 'open']);
     expect(rows[0]?.reason).toBe('withdrawn');
   });
 
@@ -189,7 +199,7 @@ describe('one item for each END of a lead', () => {
     await items.reconcile({ leads: [], complete: false });
     expect([...a.rows.values()].map(row => row.state)).toEqual(['open']);
     await items.reconcile({ leads: [], complete: true });
-    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered']);
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['dismissed']);
   });
 
   test('an item Loops withdrew itself comes again as the next number when the same end waits again; one the owner put away does not', async () => {
@@ -198,14 +208,25 @@ describe('one item for each END of a lead', () => {
     const items = make(a);
     await items.reconcile({ leads: [nova()], complete: true });
     await items.reconcile({ leads: [], complete: true });
-    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered']);
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['dismissed']);
     await items.reconcile({ leads: [nova()], complete: true });
     expect([...a.rows.keys()]).toEqual(['loops.lead-ended:lead-1:1000:1', 'loops.lead-ended:lead-1:1000:2']);
-    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered', 'open']);
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['dismissed', 'open']);
     // the owner puts the second away: never again for this end, even when it is named again
     a.asks.dismiss([...a.rows.values()][1]?.id ?? '');
     await items.reconcile({ leads: [nova()], complete: true });
     expect(a.rows.size).toBe(2);
+  });
+
+  test('an item the owner ANSWERED ends it: the same end named again brings no second', async () => {
+    standing = { state: 'stopped', stop: '1000' };
+    const a = agenda();
+    const items = make(a);
+    await items.reconcile({ leads: [nova()], complete: true });
+    a.asks.answer([...a.rows.values()][0]?.id ?? '');
+    for (let look = 0; look < 3; look += 1) await items.reconcile({ leads: [nova()], complete: true });
+    expect(a.rows.size).toBe(1);
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered']);
   });
 
   test('it closes when the lead is gone', async () => {
@@ -215,7 +236,7 @@ describe('one item for each END of a lead', () => {
     await items.reconcile({ leads: [nova()] });
     standing = { state: 'gone' };
     await items.reconcile({ leads: [] });
-    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered']);
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['dismissed']);
   });
 
   test('the Board that answers "asked" or "running" holds the item: none of ours is raised, an open one is closed', async () => {
@@ -232,7 +253,7 @@ describe('one item for each END of a lead', () => {
     });
     await items.reconcile({ leads: [nova()] });
     expect(asked).toEqual(['lead-1:F1,F2:The rounds of F1, F2 wait.']);
-    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered']);
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['dismissed']);
   });
 
   test('a Board that throws leaves our sentence and the page link standing', async () => {
