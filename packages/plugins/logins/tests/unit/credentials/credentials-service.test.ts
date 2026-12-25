@@ -393,6 +393,12 @@ describe('FleetCredentialsService — the account ids of a move target', () => {
     should(asked).equal(1);
   });
 
+  it('should take the terminal’s ids even when Logins cannot name the person’s home (no account file place of its own)', async () => {
+    const { service } = serviceOf({ hostAccountIds: async () => IDS }, { paths: undefined });
+
+    should(await service.accountIds('claude-you')).eql(IDS);
+  });
+
   it('should answer nothing for the terminal’s login when the door gives none or fails, and never reject', async () => {
     should(await serviceOf({ hostAccountIds: async () => undefined }).service.accountIds('claude-you')).be.undefined();
     should(await serviceOf({}).service.accountIds('claude-you')).be.undefined();
