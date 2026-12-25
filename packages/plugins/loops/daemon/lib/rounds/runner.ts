@@ -73,7 +73,8 @@ import {
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
-import { forLead, passWords, tripWords } from './lead-words.ts';
+import { HELPERS_LINE } from './ended-leads.ts';
+import { forLead, helpersWords, passWords, tripWords } from './lead-words.ts';
 import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
@@ -1344,7 +1345,10 @@ export class RoundRunner {
     );
   }
 
-  /** Told ONCE, in the same write as the run's end: which helpers stop with it and where their work is. Nobody to stop: no line. */
+  /**
+   * Told ONCE, in the same write as the run's end: a short message to the lead with who stops, and a note on the task with every name and
+   * folder. Nobody to stop: no line.
+   */
   private async helpersLine(
     run: RoundRunRow,
     at: Pick<OutboxEntry, 'round' | 'visit'>,
@@ -1352,15 +1356,15 @@ export class RoundRunner {
     const helpers = await this.deps.family.helpersOf(run);
     if (helpers.length === 0) return [];
     const named = helpers.map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`));
-    const text = `The loop is over, so the ferrets its workers started stop too: ${named.join(', ')}. Their work stays in their folders. To go on with one, start it with \`${SHOWN_COMMANDS.ferretResume()}\`: a message alone does not start it.`;
+    const line = { ...at, terminal: true, recipient: run.lead };
+    const text = helpersWords(
+      run.task,
+      helpers.map(each => each.name),
+    );
+    const all = `The helpers that stopped with the loop, and their folders: ${named.join(', ')}.`;
     return [
-      {
-        ...at,
-        kind: 'helpers',
-        terminal: true,
-        recipient: run.lead,
-        message: { type: 'text', text, note: true, wake: true },
-      },
+      { ...line, kind: HELPERS_LINE, message: { type: 'text', text, note: false, wake: true } },
+      { ...line, kind: 'helpers-note', message: { type: 'text', text: all, note: true, wake: false } },
     ];
   }
 
