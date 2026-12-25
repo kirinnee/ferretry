@@ -9,8 +9,13 @@ import { z } from 'zod';
  *
  * Somebody waits = the poll itself: `POST /v1/ferrets/:ferretId/waited` renews a lease in memory ("somebody waits until now +
  * n seconds"). There is no "I stop waiting" call: a closed terminal lets the lease run out. Only while a lease holds may the
- * judge ask the helper its one question (owner ruling d, 2026-12-24).
+ * judge ask the helper its one question, so nobody loses a minute for a helper nobody waits for.
  */
+
+/** The most characters of the agent's last words a wait is told, counted from the end of its text. */
+export const OVER_LAST_WORDS_MAX = 2_000;
+/** What a text cut to {@link OVER_LAST_WORDS_MAX} characters starts with, so the reader knows the start is missing. */
+export const OVER_LAST_WORDS_CUT = '[earlier words cut] ';
 
 /** The route a `fy wait` renews its lease on and reads the word from; the same right as reading that ferret's summary. */
 export const WAITED_ROUTE = 'POST /v1/ferrets/:ferretId/waited';
@@ -32,8 +37,12 @@ export type WaitedRequest = z.infer<typeof WaitedRequestSchema>;
 export const OverWordSchema = z.strictObject({
   /** When that turn ended (the daemon's clock). */
   since: InstantSchema,
-  /** The closing words of its screen, masked and bounded (`lastWordsOf`); absent when the screen showed nothing. */
-  lastWords: z.string().min(1).optional(),
+  /**
+   * The newest text the agent itself said, from its transcript (never its screen: an idle pane shows an input box, status
+   * lines and a grey suggestion), masked, and at most {@link OVER_LAST_WORDS_MAX} characters from the END; a longer text
+   * starts with {@link OVER_LAST_WORDS_CUT}. Absent when the transcript could not be read or holds none.
+   */
+  lastWords: z.string().min(1).max(OVER_LAST_WORDS_MAX).optional(),
 });
 export type OverWord = z.infer<typeof OverWordSchema>;
 
@@ -70,13 +79,28 @@ export const overQuestionKey = (ferret: string, launch: number, askedAt: string)
   `over:${ferret}:${launch}:${askedAt}`;
 
 /**
- * How many ends of turns (`turn-done` reports of the same launch) after a claim keep the claim held: the first is the end of the
- * turn that answered (the over-judge reads it), the second is a later turn, which takes the word away and allows one new question.
+ * How many ends of turns (`turn-done` reports of the same launch) after the QUESTION WAS DELIVERED keep the judge's own claim
+ * held: the first is the end of the turn that answered (the judge reads it), the second is a later turn, which frees one new
+ * question. Until the question is delivered no end counts (one on its way is the old turn's late report).
  */
 export const TURN_ENDS_HOLDING_A_CLAIM = 2;
+/** The Warden's claim is spent after ONE end of a turn: its question got its answer, and the judge may then ask its own. */
+export const WARDEN_CLAIM_ENDS = 1;
 
 /**
- * Whether a background fact lets the judge ask: only a positive "none" does. `some` and `unknown` (Codex until it is proven
- * readable, Claude's report without its two lists, a screen that could not be read) never ask; the wait goes on as before.
+ * Whether anything runs in the background after a turn: only a positive `none` lets the judge ask. `some` and `unknown` (a
+ * harness that cannot say, Claude's report without its two lists, a screen or transcript that could not be read) never ask; the
+ * wait goes on as before.
  */
 export type BackgroundFact = 'none' | 'some' | 'unknown';
+
+/** What the daemon hands a harness when it asks `Harness.backgroundWork`. */
+export interface BackgroundWorkInput {
+  /**
+   * What the harness's own report of the END of its last turn said (Claude's `Stop` word), and only while no later turn has
+   * begun; `undefined` when it said nothing, none was seen since the daemon started, or a later turn made it old.
+   */
+  readonly report: 'none' | 'some' | undefined;
+  /** The masked text of the ferret's pane (screen and scrollback), or `undefined` when it could not be read. */
+  screen(): Promise<string | undefined>;
+}

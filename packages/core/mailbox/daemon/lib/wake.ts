@@ -4,6 +4,7 @@ import { QueueRefused, SendRefused, type SendResult, parseSessionId } from '../.
 import type { MailboxParts } from '../mailbox-api.ts';
 import { MailboxHostMissingError } from './host-slot.ts';
 import { SessionSendError } from './delivery/mounts/session-send.ts';
+import { pendingFor } from './wake-pending.ts';
 
 /** Where a wake stands once the Mailbox kept it: still waiting its turn, or typed into the pane. */
 const stateOf = (result: SendResult): 'queued' | 'delivered' =>
@@ -28,6 +29,7 @@ const isRefusal = (error: unknown): error is Error =>
  */
 export function wakeDelivery(parts: () => MailboxParts): WakeDelivery {
   return {
+    pendingFor: async ferret => await pendingFor(parts, ferret),
     wake: async (ferret: FerretId, request): Promise<WakeReceipt> => {
       try {
         const { send } = parts();

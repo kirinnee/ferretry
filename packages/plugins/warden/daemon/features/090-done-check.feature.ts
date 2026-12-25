@@ -1,7 +1,9 @@
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { StateMachineMembers } from '../adapters/index.ts';
 import { type DoneFactsDeps, doneFacts, doneFresh, doneLast } from '../done-check.ts';
 import { DONE_CHECK_REF } from '../lib/done-check.ts';
+import { askUnlessClaimed } from '../lib/over-guard.ts';
 import { WardenDoneCheck } from '../lib/done-check-service.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DONE_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -53,8 +55,14 @@ function register({
     ...doneLast(doneReads),
     ask: async (ferret, message) => {
       // Only a question Mailbox says was DELIVERED starts the ten minutes: without a receipt nothing is typed.
-      if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');
-      return await remedies.nudgeReceipt(ferret, message);
+      const nudge = remedies.nudgeReceipt;
+      if (nudge === undefined) throw new Error('delivery of the question cannot be confirmed');
+      const claim = ferrets.claimTurnQuestion;
+      // Never both with the over-without-done judge for the same turn: whoever claimed first asks, the other stays quiet.
+      return await askUnlessClaimed(
+        claim === undefined ? undefined : async () => await claim.call(ferrets, ferret as FerretId, 'warden'),
+        async () => await nudge.call(remedies, ferret, message),
+      );
     },
     stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
     offlineNow: async () => await late.outage.offlineNow(),

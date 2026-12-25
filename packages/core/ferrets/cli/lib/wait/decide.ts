@@ -67,6 +67,8 @@ export type WaitOutcome =
   | { readonly kind: 'ended'; readonly state: string; readonly marker?: string }
   /** The ferret asked for a person and cannot go on without an answer. */
   | { readonly kind: 'needs-human'; readonly state: string; readonly request: string }
+  /** A helper's turn ended without `signal done` (the daemon's one judge, asked once and answered by a second end). Not stopped. */
+  | { readonly kind: 'over'; readonly name: string; readonly lastWords?: string }
   /** The caller's deadline passed while the ferret was still going. */
   | { readonly kind: 'timed-out'; readonly state?: string }
   /** The daemon connection failed, independently of what state the ferret may be in. */
@@ -95,6 +97,9 @@ export function waitExitCode(outcome: EndedWait): number {
     // v4's code for a ferret that needs a person: a script branches on it to answer, not to retry.
     case 'needs-human':
       return 3;
+    // The helper's turn is over and it never said done: a lead decides (`fy send`, `fy stop`), a script does not retry.
+    case 'over':
+      return 4;
     // What timeout(1) uses.
     case 'timed-out':
       return 124;
@@ -182,6 +187,8 @@ export function renderWaitOutcome(outcome: EndedWait): string | undefined {
         : `the ferret is ${outcome.state} and ${outcome.marker} never appeared`;
     case 'needs-human':
       return `the ferret is asking for a person: ${outcome.request}`;
+    case 'over':
+      return `${outcome.name}’s turn ended without done.${outcome.lastWords === undefined ? '' : ` Its last words: ${outcome.lastWords}`}`;
     case 'timed-out':
       return outcome.state === undefined
         ? 'timed out before the daemon returned a ferret'

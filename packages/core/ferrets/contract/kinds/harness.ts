@@ -17,6 +17,7 @@ import type {
 } from './runner.ts';
 import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
 import type { ChannelKind } from '../tail/send.ts';
+import type { HarnessBackground } from './harness-background.ts';
 
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -336,12 +337,9 @@ export interface HarnessFacts {
   readonly transcriptFormat: TranscriptFormatId;
   /** The key of this harness's half in a model catalog file (`claude`, `codex`): the catalog side's name for it. */
   readonly catalogHalf: string;
-  /**
-   * The conversation-history pool the harness writes its conversations to, as the conversation lease names it (`claude`,
-   * `codex`). Absent: the harness has no pool the daemon can name, so a ferret on it launches nothing that can be leased.
-   */
+  /** The history pool the harness writes to, as the conversation lease names it (`claude`, `codex`). Absent: none the daemon can name, so nothing is leased. */
   readonly historyPool?: string;
-  /** Whether the harness's pane footer reports background terminals (only Codex's does). Absent: it does not, and none is counted. */
+  /** Whether the pane footer reports background terminals (only Codex's does). Absent: none is counted. */
   readonly paneReportsBackgroundTerminals?: boolean;
   /**
    * The protocol this harness can be talked to over, and what was MEASURED of it. Absent: the harness offers none (Claude
@@ -440,7 +438,7 @@ export type HarnessLaunchSettings =
   | { readonly kind: 'unknown' };
 
 /** The value of `harnesses:<key>` (§4.3). */
-export interface Harness {
+export interface Harness extends HarnessBackground {
   /** Registered native reader, also used when adopting a persisted pane after a restart. */
   readonly screenReader?: HarnessScreenReader;
   readonly key: HarnessKey;

@@ -13,6 +13,7 @@ import { CLAUDE_PARTS } from '../../../daemon/harness/parts/list.ts';
  * through the real `git` is the integration file of this name (a unit test starts no program).
  */
 const SERVED = {
+  backgroundPart: ['backgroundWork'],
   deliverPart: ['deliver'],
   dialogsPart: ['dialogs'],
   draftPart: ['replyDraft'],
@@ -74,6 +75,7 @@ describe('the Claude harness parts', () => {
   it('keeps every member of Harness either served or deliberately left out', () => {
     const served = new Set<string>(Object.values(SERVED).flat());
     const ABSENT: Record<keyof Harness, true> = {
+      backgroundWork: true,
       scratchFolder: true,
       screenReader: true,
       accepts: true,

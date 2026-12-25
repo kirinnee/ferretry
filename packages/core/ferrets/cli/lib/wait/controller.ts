@@ -1,4 +1,4 @@
-import type { FerretResultRead, FerretSummary, FyEvent } from '../../../contract/index.ts';
+import type { FerretResultRead, FerretSummary, FyEvent, WaitedAnswer } from '../../../contract/index.ts';
 import { SessionCommandError } from '../session/errors.ts';
 import type { WaitFailure } from './failure.ts';
 import {
@@ -35,6 +35,11 @@ export interface WaitPorts {
    * it rejects when the daemon cannot say (an older daemon has no such route), and the wait still ends as it did.
    */
   result(reference: string, signal?: AbortSignal): Promise<FerretResultRead>;
+  /**
+   * Renews this wait's lease (somebody waits for `forSeconds` more) and reads the daemon's word "over without done". A read
+   * that fails (a busy daemon) is passed over once and asked again at the next poll.
+   */
+  waited(reference: string, forSeconds: number, signal?: AbortSignal): Promise<WaitedAnswer>;
   /** Whether the deliverable named by `--until-marker` exists yet. */
   markerExists(path: string): Promise<boolean>;
   nowMs(): number;
@@ -65,6 +70,8 @@ export interface WaitOutput {
  * time, a dozen of them each asking every second, would keep the daemon answering for seconds yet to come.
  */
 const POLL_LADDER_MS: readonly number[] = [1_000, 2_000, 3_000, 5_000];
+/** How long one poll's lease lasts: three of the slowest polls, so one slow look never lets it lapse. */
+const LEASE_SECONDS = 20;
 const pollDelayMs = (rung: number): number => POLL_LADDER_MS[Math.min(rung, POLL_LADDER_MS.length - 1)] as number;
 
 /** Whether the ferret moved between two asks in a way that makes its end nearer. */
@@ -119,6 +126,17 @@ export class WaitController {
     }
     const explanation = renderWaitOutcome(outcome);
     if (explanation !== undefined) this.out.error(`${this.binaryName} wait: ${explanation}`);
+    if (outcome.kind === 'over') {
+      // The helper is NOT stopped: the lead chooses. Its last words come from its transcript; with none, name the way to read its chat.
+      if (outcome.lastWords === undefined)
+        this.out.error(
+          `${this.binaryName} wait: read its chat: ${this.binaryName} transcript ${shellWord(reference)} --tail`,
+        );
+      this.out.error(
+        `${this.binaryName} wait: tell it something: ${this.binaryName} send ${shellWord(reference)} "<message>"`,
+      );
+      this.out.error(`${this.binaryName} wait: stop it: ${this.binaryName} stop ${shellWord(reference)}`);
+    }
     this.out.setExitCode(waitExitCode(outcome));
   }
 
@@ -295,6 +313,20 @@ export class WaitController {
       notices = decision.notices;
       if (decision.outcome.kind !== 'keep-waiting') {
         await this.finish(reference, options, ferret, decision.outcome, deadline?.signal);
+        return;
+      }
+      const word = await this.ports.waited(reference, LEASE_SECONDS, deadline?.signal).then(
+        answer => answer.over,
+        () => null,
+      );
+      if (word !== null) {
+        await this.finish(
+          reference,
+          options,
+          ferret,
+          { kind: 'over', name: ferret.name, ...(word.lastWords === undefined ? {} : { lastWords: word.lastWords }) },
+          deadline?.signal,
+        );
         return;
       }
       if (decision.outcome.note !== undefined) this.out.error(`${this.binaryName} wait: ${decision.outcome.note}`);

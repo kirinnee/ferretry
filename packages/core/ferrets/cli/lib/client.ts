@@ -18,6 +18,9 @@ import {
   type RestartResult,
   type RestartStatus,
   startFingerprintText,
+  WAITED_ROUTE,
+  type WaitedAnswer,
+  WaitedAnswerSchema,
 } from '../../contract/index.ts';
 import { EVENT_PAGE } from './events/ports.ts';
 import type { IRestartGateway } from './restart/ports.ts';
@@ -50,6 +53,8 @@ export const FERRET_ROUTES = {
   lastScreen: 'GET /v1/ferrets/:ferretId/last-screen',
   /** What a finished ferret reported (`signal done`): masked and bounded by the daemon. */
   result: 'GET /v1/ferrets/:ferretId/result',
+  /** A wait renews its lease and reads "over without done" (`WAITED_ROUTE`). */
+  waited: WAITED_ROUTE,
   get: 'GET /v1/ferrets/:ferretId',
   events: 'GET /v1/ferrets/:ferretId/events',
   live: 'GET /v1/ferrets/:ferretId/live',
@@ -233,6 +238,16 @@ export class ClientSessionApi
   async result(reference: string, signal?: AbortSignal): Promise<FerretResultRead> {
     const call = this.client.call<unknown>(FERRET_ROUTES.result, { ...at(reference), quiet: true });
     return FerretResultReadSchema.parse(signal === undefined ? await call : await abandonOnAbort(call, signal));
+  }
+
+  /** Renews this wait’s lease and reads the word "over without done". */
+  async waited(reference: string, forSeconds: number, signal?: AbortSignal): Promise<WaitedAnswer> {
+    const call = this.client.call<unknown>(FERRET_ROUTES.waited, {
+      ...at(reference),
+      body: { forSeconds },
+      quiet: true,
+    });
+    return WaitedAnswerSchema.parse(signal === undefined ? await call : await abandonOnAbort(call, signal));
   }
 
   async suggestNames(count: number): Promise<string[]> {

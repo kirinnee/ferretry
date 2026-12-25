@@ -27,6 +27,7 @@ import { forkPortFor } from './features/forks.feature.ts';
 import { scratchPortFor } from './features/scratch.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { harnessVersionReader } from './lib/ferrets/harness-version.ts';
+import { overPortFor } from './features/over-without-done.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
@@ -1326,7 +1327,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(
           needer.id,
-          scratchPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
+          scratchPortFor(
+            needer.id,
+            worktreePortFor(needer.id, relocationPortFor(needer.id, overPortFor(needer.id, served.port))),
+          ),
         ),
         displayModel: displayModelOf,
         launchRecord: async ferret => {

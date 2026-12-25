@@ -60,7 +60,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       knows: ferret => registry.get(ferret) !== undefined,
       admit: (ferret, conversationReport) =>
         (conversationReport ? conversations : limiter).admit(ferret, kernel.clock.nowMs()),
-      report: (ferret, kind) => hooks.observe(FerretSignal, { ferret, kind, at: kernel.clock.now() }),
+      report: (ferret, kind, background) => {
+        if (kind === 'turn-done') f.late.over?.turnEnded(ferret, background);
+        hooks.observe(FerretSignal, { ferret, kind, at: kernel.clock.now() });
+      },
+      began: ferret => f.late.over?.turnBegan(ferret),
       conversation: (ferret, conversation) => followed.seen(ferret, conversation),
     }),
   };

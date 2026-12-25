@@ -8440,6 +8440,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/waited",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/hook-event",
       "minimum": "operator",
       "caller": "any",

@@ -32,6 +32,7 @@
  */
 
 import type { FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import { turnDoneCommand } from './turn-done-hook.ts';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
 const REPORT_URL = 'http://localhost/v1/ferrets/hook-event';
@@ -56,6 +57,8 @@ const configOf = (body: string): string =>
 
 /** A state report's config: the `%s` of its body is the kind word. */
 const CONFIG = configOf('{\\\\"kind\\\\":\\\\"%s\\\\"}');
+/** The `Stop` report's config when it also carries the background word (`turn-done-hook.ts`). */
+const TURN_DONE_CONFIG = configOf('{\\\\"kind\\\\":\\\\"turn-done\\\\",\\\\"background\\\\":\\\\"%s\\\\"}');
 /** A conversation report's config: the kind word it always has, and the `%s` of its body is the conversation id. */
 const CONVERSATION_CONFIG = configOf(
   '{\\\\"kind\\\\":\\\\"conversation-seen\\\\",\\\\"conversation\\\\":\\\\"%s\\\\"}',
@@ -121,6 +124,9 @@ export const claudeConversationCommand = (): string =>
     'exit 0',
   ].join('\n');
 
+/** The `Stop` hook's command: `turn-done`, plus what Claude's own lists say about work in the background. */
+export const claudeTurnDoneCommand = (): string => turnDoneCommand({ plain: CONFIG, withBackground: TURN_DONE_CONFIG });
+
 const hook = (kind: FerretSignalKind) => ({ type: 'command', command: claudeSignalCommand(kind) }) as const;
 const conversationHook = () => ({ type: 'command', command: claudeConversationCommand() }) as const;
 
@@ -130,7 +136,7 @@ export const CLAUDE_IDLE_MATCHER = 'idle_prompt';
 
 /** The report hooks of one launch, by Claude event. `PreCompact` and `SessionStart` are merged with the print hooks by the fixed layer. */
 export const CLAUDE_SIGNAL_HOOKS = {
-  Stop: [{ hooks: [hook('turn-done')] }],
+  Stop: [{ hooks: [{ type: 'command', command: claudeTurnDoneCommand() }] }],
   Notification: [
     { matcher: CLAUDE_PERMISSION_MATCHER, hooks: [hook('waiting-permission')] },
     { matcher: CLAUDE_IDLE_MATCHER, hooks: [hook('waiting-idle')] },

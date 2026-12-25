@@ -9,6 +9,7 @@ import {
   CLAUDE_SIGNAL_HOOKS,
   claudeConversationCommand,
   claudeSignalCommand,
+  claudeTurnDoneCommand,
   withSignalHooks,
 } from '../../../daemon/lib/harness/signal-hook.ts';
 
@@ -34,7 +35,7 @@ describe('the Claude report hooks in the fixed layer', () => {
         'Stop',
         'UserPromptSubmit',
       ]);
-      should(commands('Stop')).eql([claudeSignalCommand('turn-done')]);
+      should(commands('Stop')).eql([claudeTurnDoneCommand()]);
       should(overlay.hooks.Notification).eql([
         {
           matcher: CLAUDE_PERMISSION_MATCHER,

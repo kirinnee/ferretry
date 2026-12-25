@@ -21,6 +21,7 @@ function mailbox(receipt: WakeReceipt) {
       calls.push({ ferret, key: request.key, text: request.text });
       return receipt;
     },
+    pendingFor: async () => 'unknown',
   };
   return { delivery, calls };
 }

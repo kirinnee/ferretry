@@ -1,4 +1,4 @@
-import type { FerretSummary } from '../../../../contract/index.ts';
+import type { FerretSummary, WaitedAnswer } from '../../../../contract/index.ts';
 import type {
   ISessionApi,
   ISessionIo,
@@ -71,6 +71,11 @@ export class RecordingApi implements ISessionApi {
   async list(): Promise<readonly FerretSummary[]> {
     this.record('list');
     return this.responses.list ?? [];
+  }
+
+  async waited(reference: string, forSeconds: number): Promise<WaitedAnswer> {
+    this.record('waited', reference, forSeconds);
+    return { asked: false, over: null };
   }
 
   async get(reference: string): Promise<FerretSummary> {

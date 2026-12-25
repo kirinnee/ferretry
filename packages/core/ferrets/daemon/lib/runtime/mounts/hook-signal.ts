@@ -6,6 +6,7 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import {
+  type BackgroundReport,
   CONVERSATION_SEEN_KIND,
   type FerretId,
   type FerretSignalKind,
@@ -38,7 +39,9 @@ export interface HookSignalDeps {
   /** Whether this ferret's report is inside its rate limit (counts it when it is; a conversation report has a window of its own). */
   readonly admit: (ferret: FerretId, conversationReport: boolean) => boolean;
   /** Tells whoever listens (the `ferret.signal` hook). */
-  readonly report: (ferret: FerretId, kind: FerretSignalKind) => void;
+  readonly report: (ferret: FerretId, kind: FerretSignalKind, background?: BackgroundReport) => void;
+  /** A conversation report is the sign that a turn began (a prompt was submitted): it makes the last turn's background word old. */
+  readonly began?: (ferret: FerretId) => void;
   /** The conversation id the ferret's harness says it is in now: judged by Ferrets, told to no hook. */
   readonly conversation: (ferret: FerretId, conversation: string) => void;
 }
@@ -56,7 +59,8 @@ async function hookSignal(deps: HookSignalDeps, call: CallContext): Promise<ApiR
   if (!deps.knows(ferret)) throw new ApiError(404, 'the daemon holds no such ferret', 'not-found');
   if (request.kind === CONVERSATION_SEEN_KIND) {
     if (request.conversation !== undefined) deps.conversation(ferret, request.conversation);
-  } else deps.report(ferret, request.kind);
+    deps.began?.(ferret);
+  } else deps.report(ferret, request.kind, request.background);
   return jsonResponse(TAKEN, 202);
 }
 
