@@ -67,6 +67,8 @@ export interface TryFolder {
   reset(n: number): Promise<Result<void, string>>;
   /** Files the builder did not commit (they are in the squash all the same; the builder is told). */
   leftovers(): Promise<readonly string[]>;
+  /** An id of what stands in the folder now (a tree): the same files give the same id, one new change a new one. */
+  snapshot(): Promise<Result<string, string>>;
   /** Everything in the folder as ONE commit on the base, kept under a ref. Asked again on the same files, the same content. */
   squash(message: string): Promise<Result<Squashed, string>>;
   /** Puts the folder on `sha`, runs the named tools there and answers a new commit on the SAME base, or nothing changed. */
@@ -108,8 +110,20 @@ export interface SeatStart {
   readonly prompt: string;
 }
 
+/** Why a ferret that ended did not finish: only the cause `completed` (its own `fy signal done`) is an end of work. */
+export interface SeatStop {
+  /** `limit`: its login ran out, it goes on when the login may start. `other`: somebody or something else ended it, the round is unfinished. `unread`: the cause could not be read. */
+  readonly by: 'limit' | 'other' | 'unread';
+  /** One plain sentence for the lead. */
+  readonly why: string;
+  /** When it ended. */
+  readonly atMs: number;
+}
+
 export interface SeatLook {
   readonly standing: 'live' | 'ended' | 'gone';
+  /** Set only for a ferret that ended and did not say it was done. */
+  readonly stop?: SeatStop | undefined;
   /** It stands in the machine's start line and does not run yet: what it waits for, so "waits for <this>" can be said ("memory, 2 ahead of it"). */
   readonly waitsFor?: string | undefined;
 }
