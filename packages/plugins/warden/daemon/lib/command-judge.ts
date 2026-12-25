@@ -175,7 +175,7 @@ function namesSecretFile(raw: string): boolean {
   const base = (segments[segments.length - 1] ?? '').toLowerCase();
   return (
     segments.includes('.ssh') ||
-    base.startsWith('.env') ||
+    (base.startsWith('.env') && !/\.(?:example|sample|template)$/u.test(base)) ||
     /\.(?:pem|key)$/u.test(base) ||
     /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)/u.test(base) ||
     base === 'credentials' ||
