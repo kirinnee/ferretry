@@ -78,6 +78,7 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
 import { sitrepLines } from './lib/board/sitrep-lines.ts';
+import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
@@ -244,6 +245,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const switches = new BoardSwitchService(new BoardSwitchFiles(files), clock, archived);
 
   const projectBoards = new ProjectBoardService(registry, ferretProjects);
+  // Which tasks have a round run now, as Loops last said: a task at work with one stands under Doing (`round-runs.ts`).
+  const rounds = new RoundRuns();
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,
@@ -251,6 +254,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     machineId,
     now: clock.now,
     attached: topicAttached(asks),
+    rounds,
   });
   const adoption = new ProjectAdoption({
     ferrets: facts,
@@ -314,6 +318,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     liveness,
     asks: askLinks,
     reviews,
+    rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
         // The job is started first: a publication that fails must not leave a written task unindexed.
@@ -351,6 +356,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
+    rounds,
   };
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({

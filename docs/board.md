@@ -1011,6 +1011,12 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   block**: a built task that keeps the ferret that built it stays Built), proven, done, failed, dropped and superseded are
   Done, stalled is Ready, parked is Parked. The row's `lane`, `category` and `stage` columns and the body's `laneId` are
   written from it in the same write, so a lane page stays one indexed read.
+- **A task whose rounds run stands under Doing.** Loops tells the Board WHICH tasks have a round run (`roundsRunning`, the whole set,
+  every 15 seconds and at boot; a read that fails says nothing, so an empty set never puts everything back). A task at `work`
+  with a run reads as Doing with or without an assignee: its stored lane, the lane pages, the counts and the view change in the
+  same write, and the run counts as a holder, so it is never orphaned or stale while it runs. The set is kept in memory
+  (`round-runs.ts`), a copy of Loops' own truth rebuilt within one tick of a boot; with Loops off it is empty and a task reads as
+  today, never as Doing by guess. A lane change a hold on the move refuses is left for the next tick.
 - **Badges, not lanes:** a view carries `badges` (`blocked`, `stalled`, `needs-you`, `deadline`, `not-reviewed`,
   `nobody-looked`, `failed`, `superseded`, `dropped`) beside its `lane`. `not-reviewed` ("Built, not reviewed") is worn by a
   built, proven or done make task that no round passed for the plan that stands (a merge or a hand move built it, or it was

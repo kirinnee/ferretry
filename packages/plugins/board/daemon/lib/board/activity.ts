@@ -265,9 +265,11 @@ const stateOf = (
   nowMs: number,
   walk: (task: Task) => Walked,
 ): TaskActivity => {
-  const category = taskCategory(task);
+  const held = inputs.rounds?.has(task.id) === true;
+  const category = taskCategory(task, held);
   if (task.dropped !== null || category === 'closed') return 'idle';
-  if (own.active) return 'active';
+  // A round run holds its task: whoever the assignee is, the task is being worked, so it is never orphaned and never stale while it runs.
+  if (own.active || held) return 'active';
   if (
     category === 'active' &&
     presenceOf(roster, effectiveAssignee(task)) === 'dead' &&

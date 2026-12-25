@@ -37,6 +37,8 @@ export interface WorkViewInputs {
   readonly openAsks: TaskView['openAsks'];
   /** Whether the built task was looked at by somebody else (`review-words.ts`); absent: nothing to say. */
   readonly review?: 'not-reviewed' | 'nobody-looked' | undefined;
+  /** A round run is on it now (`round-runs.ts`): at work it stands under Doing. */
+  readonly onRounds?: boolean | undefined;
 }
 
 export const workViewFacts = (
@@ -45,7 +47,7 @@ export const workViewFacts = (
 ): Pick<TaskView, 'lane' | 'badges' | 'effectiveTopic'> => {
   const dropped = task.dropped !== null;
   return {
-    lane: workLaneOfTask(task),
+    lane: workLaneOfTask({ work: task.work, assignee: task.assignee, onRounds: inputs.onRounds }),
     badges: [
       ...workBadges({
         stage: task.work.stage,

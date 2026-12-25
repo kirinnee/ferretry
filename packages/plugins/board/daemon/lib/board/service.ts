@@ -132,6 +132,8 @@ export interface BoardServiceDependencies {
   readonly asks: TaskAskLinkSource;
   /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
   readonly reviews?: Pick<ReviewMarks, 'standing'>;
+  /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean };
   readonly changes: BoardChangeSink;
   readonly clock: BoardClock;
   readonly diagnostics: BoardDiagnostics;

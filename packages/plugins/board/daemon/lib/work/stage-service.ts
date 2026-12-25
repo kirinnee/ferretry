@@ -58,6 +58,7 @@ import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
+import type { RoundRuns } from './round-runs.ts';
 import {
   NEEDS_UNBLOCKED,
   stagedWork,
@@ -103,6 +104,8 @@ export type WorkPorts = Pick<
   readonly actorOf: (caller: BoardCaller) => Promise<Task['createdBy']>;
   /** Which tasks a round passed: read by a ferret's move to built, written by the rounds' pass. */
   readonly reviews: ReviewMarks;
+  /** Which tasks have a round run now (`round-runs.ts`): the lane of a task at work. Absent in a board with no Loops. */
+  readonly rounds?: RoundRuns;
 };
 
 /** What each choice on a stop the rounds made is called in the task's history. */

@@ -1,0 +1,93 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  type Task,
+  type TaskId,
+  type TaskView,
+  type WorkBlock,
+  workLaneOf,
+  workLaneOfTask,
+} from '../../../contract/index.ts';
+import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
+import { RoundRuns } from '../../../daemon/lib/work/round-runs.ts';
+import { workViewFacts } from '../../../daemon/lib/work/view-facts.ts';
+import { boardTask, NOW } from '../../support/board.ts';
+import { workWorld } from '../../support/work.ts';
+import { triage } from './fixtures.ts';
+
+const approved = {
+  version: 1,
+  markdown: '## Goal\n\nit is said\n',
+  approved: { via: 'owner' as const, at: NOW, by: 'owner' },
+};
+
+/** F12, a make task at work that nobody is assigned to (the lead holds it only as owner). */
+const atWork = (over: Partial<Task> = {}, work: Partial<WorkBlock> = {}): Task =>
+  boardTask({
+    id: 'F12',
+    owner: 'lead',
+    assignee: null,
+    work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }), spec: approved as never, ...work },
+    ...over,
+  });
+
+const lane = (world: ReturnType<typeof workWorld>): string =>
+  (world.store.cards.get('F12' as TaskId) as Task).laneId as string;
+
+describe('a task whose rounds run stands under Doing', () => {
+  it('should read as doing at work with a run, with or without an assignee, and change nothing for any other stage', () => {
+    should(workLaneOf('work', { working: false, proving: false })).equal('ready');
+    should(workLaneOf('work', { working: false, proving: false, onRounds: true })).equal('doing');
+    should(workLaneOf('work', { working: true, proving: false })).equal('doing');
+    should(workLaneOf('built', { working: false, proving: false, onRounds: true })).equal('built');
+    should(workLaneOf('stalled', { working: false, proving: false, onRounds: true })).equal('ready');
+    should(workLaneOfTask({ work: atWork().work, assignee: null, onRounds: true })).equal('doing');
+  });
+
+  it('should keep the whole set Loops says and hand back only the tasks whose standing changed', () => {
+    const runs = new RoundRuns();
+    should([...runs.replace(['F1' as TaskId, 'F2' as TaskId])].sort()).eql(['F1', 'F2']);
+    should(runs.has('F1' as TaskId)).be.true();
+    should([...runs.replace(['F2' as TaskId, 'F3' as TaskId])].sort()).eql(['F1', 'F3']);
+    should(runs.has('F1' as TaskId)).be.false();
+    should(runs.replace([])).eql(['F2', 'F3']);
+  });
+
+  it('should put a task at work under Doing while its run lasts, and back to Ready when the run is gone', async () => {
+    const world = workWorld([atWork()]);
+
+    await world.rounds.running(['F12' as TaskId]);
+    should(lane(world)).equal('doing');
+    should(world.roundRuns.has('F12' as TaskId)).be.true();
+
+    // a run that ended any way at all (a pass, a trip, a money stop, a drop, a restart) is simply no longer in the set
+    await world.rounds.running([]);
+    should(lane(world)).equal('ready');
+  });
+
+  it('should leave a task that is not at work, and a task nobody ran, as it was', async () => {
+    const world = workWorld([atWork({}, { stage: 'built' })]);
+    await world.rounds.running(['F12' as TaskId]);
+    should((world.store.cards.get('F12' as TaskId) as Task).work.stage).equal('built');
+    should(lane(world)).not.equal('doing');
+  });
+
+  it('should not fail when the board refuses the lane change: it is looked at again next time', async () => {
+    const world = workWorld([atWork()], { moving: async () => ({ allow: false as const, reason: 'held' }) });
+    await world.rounds.running(['F12' as TaskId]);
+    should(lane(world)).equal('ready');
+  });
+
+  it('should show the view under Doing for a task with a run, and not otherwise', () => {
+    const task = atWork();
+    const index = new BoardIndex([task], 'm');
+    const base = {
+      index,
+      blockedBy: [] as TaskView['blockedBy'],
+      dangling: false,
+      openAsks: [] as TaskView['openAsks'],
+    };
+    should(workViewFacts(task, { ...base, onRounds: true }).lane).equal('doing');
+    should(workViewFacts(task, base).lane).equal('ready');
+  });
+});
