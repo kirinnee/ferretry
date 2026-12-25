@@ -248,10 +248,11 @@ const NEGATION =
  * "only when I ask"). A model it is said of is never taken by Auto; a person who names the model starts it as before.
  */
 const NEEDS_YES =
-  /(?<![\p{L}\p{N}-])(?:(?<ahead>(?:ask|check\s+with)\s+me(?:\s+first)?\s+before)|only\s+(?:with|after)\s+my\s+(?:yes|ok|okay|approval|permission|say[- ]so|go[- ]ahead)|with\s+my\s+(?:approval|permission)|(?:needs?|requires?)\s+my\s+(?:approval|permission|ok|okay|yes)|only\s+on\s+my\s+request|only\s+if\s+i\s+(?:say\s+so|ask(?:\s+for\s+it)?|tell\s+you)|only\s+when\s+i\s+(?:ask|say\s+so|tell\s+you)(?:\s+for\s+it)?|(?:ask|check\s+with)\s+me\s+first)(?![\p{L}\p{N}-])/giu;
+  /(?<![\p{L}\p{N}-])(?:(?<ahead>(?:ask|check\s+with)\s+me(?:\s+first)?\s+before)|only\s+(?:with|after)\s+my\s+(?:yes|ok|okay|approval|permission|say[- ]so|go[- ]ahead)|with\s+my\s+(?:approval|permission)|(?:(?:never|not)\s+)?without\s+(?:asking\s+me|my\s+(?:yes|ok|okay|approval|permission))|(?:needs?|requires?)\s+my\s+(?:approval|permission|ok|okay|yes)|only\s+on\s+my\s+request|only\s+if\s+i\s+(?:say\s+so|ask(?:\s+for\s+it)?|tell\s+you)|only\s+when\s+i\s+(?:ask|say\s+so|tell\s+you)(?:\s+for\s+it)?|(?:ask|check\s+with)\s+me\s+first)(?![\p{L}\p{N}-])/giu;
 /** What may stand between the words of a condition and the name it is about, when it leads straight to it ("before", "for", ":"). */
-const LEADS_TO_NAME =
-  /^\s*:?\s*(?:(?:before|for|on|with|using|use|you\s+use|you\s+take|taking|if\s+you\s+use|the|any)\s+)*$/iu;
+const LEAD =
+  /^\s*:?\s*(?:(?:before|for|on|with|using|use|you|we|i|start|starting|take|taking|pick|picking|run|running|try|trying|switch\s+to|go\s+to|move\s+to|want\s+to|need\s+to|plan\s+to|wish\s+to|decide\s+to|to|if|ever|the|any|an?)\s+)*/iu;
+const leadLength = (words: string): number => LEAD.exec(words)?.[0].length ?? 0;
 const PERMISSION = /(?<![\p{L}\p{N}-])(?:then|but|instead|prefer|take|try|use)(?![\p{L}\p{N}-])/giu;
 /** An effort that the negation is about, and nothing more of the word: `never max`, `not at high`, `never at max or low`. */
 const EFFORT_NEGATED =
@@ -613,13 +614,16 @@ function readBans(
       const to = from + condition[0].length;
       here2 ??= elementsOf(clauseStart, clauseEnd);
       const before = here2.filter(element => element.end <= from);
-      // Where permission is given again, the list that follows ends.
+      // Where permission is given again, the list that follows ends (the words that only lead to the name, "you use", "before taking", are no permission).
+      const scanFrom = to + leadLength(text.slice(to, clauseEnd));
       const stop = (() => {
-        for (const permission of text.slice(to, clauseEnd).matchAll(PERMISSION)) return to + (permission.index ?? 0);
+        for (const permission of text.slice(scanFrom, clauseEnd).matchAll(PERMISSION))
+          return scanFrom + (permission.index ?? 0);
         return clauseEnd;
       })();
       const after = here2.filter(element => element.start >= to && element.end <= stop);
-      const leads = after[0] !== undefined && LEADS_TO_NAME.test(text.slice(to, after[0].start));
+      const between = after[0] === undefined ? '' : text.slice(to, after[0].start);
+      const leads = after[0] !== undefined && leadLength(between) === between.length;
       if (condition.groups?.ahead !== undefined || leads) {
         if (after.length > 0) {
           tieAhead(after);

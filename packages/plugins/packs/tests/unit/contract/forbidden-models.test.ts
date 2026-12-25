@@ -310,6 +310,56 @@ describe('a condition Auto cannot meet by itself ties a model to the owner’s y
     expect(result.never).toEqual([]);
   });
 
+  test.each([
+    [
+      '"Never without my yes" in its own sentence',
+      'model-b is for hard work. Never without my yes. Use model-a.',
+      ['model-a'],
+      ['model-b'],
+    ],
+    [
+      '"not without my approval"',
+      'model-b: hard work. Not without my approval. Use model-a.',
+      ['model-a'],
+      ['model-b'],
+    ],
+    ['"never without asking me"', 'Chores: model-b. Never without asking me. Use model-a.', ['model-a'], ['model-b']],
+    ['"ask me before you use X"', 'Ask me before you use model-b. Use model-a.', ['model-a'], ['model-b']],
+    ['"ask me first before you use X"', 'Ask me first before you use model-b. Use model-a.', ['model-a'], ['model-b']],
+    ['"ask me before you start X"', 'Ask me before you start model-b, then use model-a.', ['model-a'], ['model-b']],
+    ['"ask me before using X"', 'Ask me before using model-b. Use model-a.', ['model-a'], ['model-b']],
+    ['"ask me before we take X"', 'Ask me before we take model-b. Use model-a.', ['model-a'], ['model-b']],
+    [
+      'a name before: "ask me first before you use X"',
+      'Everyday model-a. Ask me first before you use model-b.',
+      ['model-a'],
+      ['model-b'],
+    ],
+    [
+      'a list after: "ask me before you use X or Y"',
+      'Everyday model-a. Ask me before you use model-b or model-c.',
+      ['model-a'],
+      ['model-b', 'model-c'],
+    ],
+    [
+      '"check with me before you take X"',
+      'Everyday model-a. Check with me before you take model-b.',
+      ['model-a'],
+      ['model-b'],
+    ],
+    [
+      '"ask me first if you want to use X"',
+      'Everyday model-a. Ask me first if you want to use model-b.',
+      ['model-a'],
+      ['model-b'],
+    ],
+  ])('the words with leading words between: %s', (_what, prompt, allowed, askFirst) => {
+    const result = run(prompt);
+    expect(result.allowed.toSorted()).toEqual([...allowed].toSorted());
+    expect(result.askFirst.toSorted()).toEqual([...askFirst].toSorted());
+    expect(promptBans(prompt, vocabulary).loose).toEqual([]);
+  });
+
   test('words that tie to no model at all are told, and not guessed', () => {
     expect(promptBans('Ask me first.', vocabulary).loose).toEqual(['ask me first']);
     expect(promptBans('Chores: model-a. Ask me first.', vocabulary).loose).toEqual([]);
