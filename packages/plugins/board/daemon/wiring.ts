@@ -6,6 +6,7 @@ import {
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
 import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
+import { LoopNowBoard } from './lib/work/loop-now.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -135,6 +136,10 @@ export interface BoardWiringNeeds {
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
+  /** Where each task's loop is, as Loops told it: the words of the line "now" on a card. */
+  readonly loopNow: LoopNowBoard;
+  /** Writes a task's row again so a card is read afresh. */
+  readonly relane: (task: string) => Promise<void>;
   /** The board's topics: a topic's tree and to-do list, a split's move and the ranked decisions (Work wiring E7b). */
   readonly topics: TopicsService;
   readonly topicHooks: BoardTopics;
@@ -310,7 +315,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
   let stackKeeper: StackKeeper | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
-  const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
+  // Where each task's loop is (told by Loops, held in memory, asked again at a boot): the words of the line "now" on its card.
+  const loopNow = new LoopNowBoard();
+  const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow });
   const names = new FerretsNames(ferrets);
   const service = new BoardService({
     store,
@@ -682,7 +689,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
+  /** Writes a task's row again, unchanged, so the card is read afresh: the line of its loop changed. */
+  const relane = async (task: string): Promise<void> => await service.relane(task as TaskId);
   return {
+    loopNow,
+    relane,
     topics: assembleTopics({
       asks,
       db: cardsDb,
