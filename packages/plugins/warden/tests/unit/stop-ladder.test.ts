@@ -852,6 +852,41 @@ describe('the service', () => {
     expect(r.listed.at(-1)).toEqual([]);
     expect((await r.service.read(['warden:stuck:worker']))[0]).toMatchObject({ state: 'acked', byName: 'Lead' });
   });
+  test('masks a secret BEFORE the schema cuts it: across letter 400 and over several lines, in the stop and in the settle words', async () => {
+    const r = rig();
+    const secret = 'sk-secret';
+    const long = `${'a'.repeat(395)}${secret}`;
+    await r.service.report(stopOf({ sentence: long, canDo: [`line one\n${secret}\nline three`] }));
+    await r.service.settle('warden:stuck:worker', `done with ${secret}`);
+    const stored = JSON.stringify(parseStopsMemory(r.store.memory));
+    expect(stored).not.toContain('sk-');
+    expect(stored).not.toContain('secret');
+    expect(stored).toContain('***');
+  });
+  test('masks the words of an answer, and keeps none that cannot be checked', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    await r.service.tick();
+    await r.service.ack(
+      { numbers: [1], outcome: 'handled', words: 'used sk-secret to start it' },
+      { kind: 'ferret', id: 'lead' },
+    );
+    await r.service.tick();
+    expect(r.acked[0]).toMatchObject({ words: 'used *** to start it' });
+    // what the stops file holds (the point, read back whole) has no secret in any field
+    expect(JSON.stringify(await r.service.read(['warden:stuck:worker']))).not.toContain('sk-secret');
+    const other = rig();
+    await other.service.report(stopOf());
+    other.clock.now = T0 + MIN;
+    await other.service.tick();
+    other.fail.mask = true;
+    await other.service.ack({ numbers: [1], outcome: 'handled', words: 'sk-secret' }, { kind: 'ferret', id: 'lead' });
+    other.fail.mask = false;
+    await other.service.tick();
+    expect(JSON.stringify(other.acked)).not.toContain('sk-secret');
+    expect(JSON.stringify(other.acked)).toContain('words withheld');
+  });
   test('answers one above the asked ferret, by the fleet; an unreadable fleet answers only the owner and the asked', async () => {
     const r = rig();
     await r.service.report(stopOf());
@@ -978,6 +1013,9 @@ describe('the service', () => {
     // the Warden's old message for a finished ferret stays quiet only where its point exists
     expect(await r.service.hasPoint('warden:stuck:worker')).toBe(true);
     expect(await r.service.hasPoint('warden:finished:worker:')).toBe(false);
+    // an acked (closed) point says nothing about a LATER stop of the same ferret: the old message must reach the lead then
+    expect(await r.service.hasLivePoint('warden:stuck:worker')).toBe(false);
+    expect(await r.service.hasLivePoint('second')).toBe(true);
   });
   test('the next one up sees why the one before passed the stop up', async () => {
     const r = rig();

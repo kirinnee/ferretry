@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { StopSchema, type StopInput } from '../../contract/stops.ts';
 import {
+  diedNeedsDecision,
   endOwnStop,
   notRestartedWords,
   ownStopOf,
@@ -85,6 +86,22 @@ describe('the Warden’s own stops as open points', () => {
     expect(notRestartedWords({ code: 'something_new' })).toBe('the start was refused');
     const own = ownStopOf({ ferret: 'w1', kind: 'died', reason: 'x', canDo: ['look at it'] }, 'Worker', NOW);
     expect(own.stop.canDo).toEqual(['look at it']);
+  });
+  test('a death is a stop only where nobody starts it again by itself: one list, the revive service ownerFallback', () => {
+    const left = (code: string, extra: object = {}) => ({
+      cause: { kind: 'died', outcome: { status: 'left', why: { code } }, ...extra },
+    });
+    // 24 ferrets after a restart: the brake is open, the cap is hit, the machine is busy: no stop for any of them
+    for (const code of ['breaker_open', 'hourly_cap', 'machine_busy', 'internet_down', 'too_old', 'held_too_long'])
+      expect(diedNeedsDecision({ ...left(code), ownerFallback: false })).toBe(false);
+    // one that really stays down is one stop
+    expect(diedNeedsDecision(left('crash_repeat'))).toBe(true);
+    expect(diedNeedsDecision(left('refused'))).toBe(true);
+    // on purpose, unknown whether it runs, revived, or not a death: none
+    expect(diedNeedsDecision(left('stopped'))).toBe(false);
+    expect(diedNeedsDecision(left('crash_repeat', { doubt: 'start_unknown' }))).toBe(false);
+    expect(diedNeedsDecision({ cause: { kind: 'died', outcome: { status: 'revived' } } })).toBe(false);
+    expect(diedNeedsDecision({ cause: { kind: 'finished' } })).toBe(false);
   });
   test('are written before the act, with the callsign, or the id when the callsign cannot be read', async () => {
     const rig = ports();

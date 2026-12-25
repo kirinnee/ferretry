@@ -166,7 +166,16 @@ export default {
       },
       stopped: stoppedReading,
       start: async (id, message) => await startStopped(id, message, WARDEN_SWEEP_ORIGIN),
-      lead: async request => await late.leadTeller.tell(request),
+      lead: async request => {
+        // Where the stop of this stuck ferret has its open point, only the ladder speaks (the old notice says "no reply is needed").
+        if (
+          request.cause.kind === 'unanswered' &&
+          request.cause.stopped &&
+          (await late.stopLadder?.hasLivePoint(`warden:stuck:${request.sessionId}:`).catch(() => false)) === true
+        )
+          return 'already';
+        return await late.leadTeller.tell(request);
+      },
       journal: {
         record: (type, data) => {
           if (

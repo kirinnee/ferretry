@@ -63,23 +63,21 @@ function register({
           subject: stops.length === 1 ? 'A stop needs you' : `${String(stops.length)} stops need you`,
           why: clipAtWord(stops[0]?.line ?? 'a stop needs you', NOTICE_LINE_LENGTH),
           context: lines.join('\n'),
-          howToResolve: `To leave them stopped: Mark as done. To start one again: fy resume <name>. Or say what happens now: ${STOP_ACK_COMMAND} <number> "<what happens now>".`,
+          howToResolve: `Open the ferret and tell it what happens now. If it has ended, start it again: fy resume <name>. To leave it as it is: Mark as done. Or say it here: ${STOP_ACK_COMMAND} <number> "<what happens now>".`,
           needsOwner: true,
         },
         stops.map(stop => stop.key),
       );
     },
     cardOpen: async key => await agenda.raiseKeyOpen(key),
-    ownerItem: async () => {
-      const standing = await machineNotices.standing(STOPS_ITEM_REF);
-      return { raised: standing.raised, open: standing.open };
-    },
+    // The item is raised under its own ref (not an episode key): ask the agenda for exactly that key. Only listed points look at it.
+    ownerItem: async () => ({ raised: true, open: await agenda.raiseKeyOpen(STOPS_ITEM_REF) }),
     plainItem: async (key, stop) => {
       await agenda.raiseOnce(key, {
         subject: 'A stop needs you',
         why: clipAtWord(stop.line, NOTICE_LINE_LENGTH),
         context: stop.line,
-        howToResolve: `To leave it stopped: Mark as done. To start it again: fy resume <name>. Or say what happens now: ${STOP_ACK_COMMAND} ${String(stop.number)} "<what happens now>".`,
+        howToResolve: `Open the ferret and tell it what happens now. If it has ended, start it again: fy resume <name>. To leave it as it is: Mark as done. Or say it here: ${STOP_ACK_COMMAND} ${String(stop.number)} "<what happens now>".`,
         needsOwner: true,
       });
     },
@@ -107,9 +105,10 @@ function register({
     port: { stops: ladder },
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {
-      const looking = kernel.clock.every(milliseconds(STOP_LADDER_TICK_SECONDS * 1000), () => {
+      const stopLadderTick = (): void => {
         if (!stopped()) void ladder.tick();
-      });
+      };
+      const looking = kernel.clock.every(milliseconds(STOP_LADDER_TICK_SECONDS * 1000), stopLadderTick);
       return { stopTick: looking };
     },
   };

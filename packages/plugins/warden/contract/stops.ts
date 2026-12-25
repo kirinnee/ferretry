@@ -303,8 +303,8 @@ export const ownerStillNeeded = (read: StopRead): boolean =>
 
 /**
  * `fy warden ack <number>... "<what happens now>"` takes the stop over: no item for the owner.
- * `fy warden ack <number>... --needs-owner "<why>" [--usd <amount>]` gives the owner the item at once; `--usd` is for a stop about
- * money, and is what the ferret ASKS for. Without words it is not taken. One ack may name every stop of one message. For an
+ * `fy warden ack <number>... --needs-owner "<why>"` passes it UP to the next one above, and the owner gets the item (raised by the
+ * program) when nobody is left; for a stop about money the why says how much is asked. Without words it is not taken. One ack may name every stop of one message. For an
  * `ownerOnly` stop `handled` settles the ladder only (the plugin's own card for the owner stays open).
  */
 export const WardenAckBodySchema = z
@@ -343,12 +343,12 @@ export function ackLine(numbers: readonly number[]): string {
 }
 
 /**
- * The line that gives the owner the item at once. `--usd <amount>` belongs to an item about MONEY (a plugin's own card,
- * `ownerCard`) and nothing else, or a ferret writes an amount where none belongs.
+ * The line that passes the stop up. For a stop about MONEY (a plugin's own card, `ownerCard`) the why says how much is asked: there is
+ * no other flag to type.
  */
 export function needsOwnerLine(numbers: readonly number[], aboutMoney = false): string {
   return aboutMoney
-    ? `${STOP_ACK_COMMAND} ${numbers.join(' ')} --needs-owner "<why, how much>" --usd <amount>`
+    ? `${STOP_ACK_COMMAND} ${numbers.join(' ')} --needs-owner "<why, how much>"`
     : `${STOP_ACK_COMMAND} ${numbers.join(' ')} --needs-owner "<why>"`;
 }
 
@@ -379,7 +379,7 @@ export interface StopQuestionItem {
   readonly ownerOnly?: boolean;
   /** The one asked before passed it UP and said why: the next one sees it. */
   readonly passedUp?: { readonly name: string; readonly words: string };
-  /** The stop has an `ownerCard` (money): the owner line then asks for `--usd`. */
+  /** The stop has an `ownerCard` (money): the line that passes it up asks for how much. */
   readonly aboutMoney?: boolean;
 }
 
