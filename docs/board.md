@@ -1233,7 +1233,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   word is worn on the Board; a task decided `yes` is held as before. The owner's word wins: a ferret that gives the other answer where the owner decided is refused
   (`forbidden`) unless it brings new words of his; the same answer again changes nothing; a ferret turns round its own. A change is a note in the task's history (who and
   why). A task with no row (older, a quick start) and a file that cannot be read are as they were: a review is asked for. The plan item before the yes carries the one line
-  "Loop: no. <why>." (`SpecApprovalDraft.loop`). Declared gaps: rounds already running are not stopped when the answer turns from yes to no (they end by their own pass or
+  "Loop: no. <why>." (`SpecApprovalDraft.loop`). Going back: an older build never opens `state/board/loops.json` (the kernel looks only at the files a plugin declares), so
+  the answers stay where they are and are read again by a newer build. Declared gaps: rounds already running are not stopped when the answer turns from yes to no (they end by their own pass or
   trip), and the line is not yet on the task's own page.
 - **Nobody else has looked: a ferret does not build a make task alone (`daemon/lib/work/review-gate.ts`).** A `make` task that is not quick goes
   `work → built` by a FERRET's move (`fy task stage <id> built`) only when a round PASSED for the spec version that stands. The pass is kept in the Board's own small
