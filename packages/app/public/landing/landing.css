@@ -1068,7 +1068,7 @@ footer {
     margin-top: 40px;
   }
   .stage {
-    aspect-ratio: 1000 / 1500;
+    aspect-ratio: 1000 / 1600;
     --line: 64%;
   }
   .stage .ground {
@@ -1076,8 +1076,10 @@ footer {
   }
   .stage .ground.g2 {
     display: block;
-    inset: 31% -4% 0;
+    inset: 35% -4% 46%;
     background-image: url(ridge2.webp);
+    -webkit-mask-image: linear-gradient(#000 55%, transparent 100%);
+    mask-image: linear-gradient(#000 55%, transparent 100%);
   }
   .stage .order,
   .stage .done,
@@ -1093,14 +1095,14 @@ footer {
     left: 3%;
     right: 3%;
     width: auto;
-    top: 82%;
+    top: 81%;
   }
   .stage .lead-say {
     left: 47%;
-    top: 20%;
+    top: 24%;
   }
   .stage .sf.lead {
-    --line: 36%;
+    --line: 40%;
     --x: 6% !important;
     --w: 38% !important;
   }
@@ -1115,17 +1117,17 @@ footer {
   .stage .sign[style*='--i: 0'] {
     --x: 6% !important;
     --w: 38% !important;
-    top: calc(36% + 3.5%);
+    top: calc(40% + 3.5%);
   }
   .stage .chk {
-    top: 49%;
+    top: 44%;
     font-size: clamp(10px, 3.3cqw, 16px);
   }
   .stage .chk.c3 {
-    left: 26%;
+    left: 50%;
   }
   .stage .chk.c4 {
-    left: 52%;
+    left: 73%;
   }
   .stage .note {
     left: 30%;
