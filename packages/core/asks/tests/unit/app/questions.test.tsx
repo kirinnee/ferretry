@@ -207,6 +207,51 @@ describe('what a task asks, with Agenda off', () => {
     expect(shown(await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f2" />))).toEqual([]);
   });
 
+  it('in the chat the answers and what a yes costs stand in one foot that stays in sight, and only the text scrolls', async () => {
+    const w = await board();
+    await w.ask('Approve the plan', 'F12', PLAN);
+    const { call } = w.client;
+    let where = '';
+    w.client.call = (async (route, init) => {
+      if (route !== 'GET /v1/questions') return await call(route, init);
+      // This made-up board names no ferrets of a task: the chat is handed what the task asks.
+      const got = await call(route, { ...init, query: { task: 'F12' } });
+      const { questions, more } = got as unknown as OpenQuestions;
+      const said = questions.map(each => ({
+        ...each,
+        read: { ...each.read, agenda: { ...each.read.agenda, whereWeAre: where } },
+      }));
+      return { more, questions: said };
+    }) as typeof call;
+    const chat = <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />;
+
+    where = 'It stands alone.\n\n**Before you say yes:** It can spend money.';
+    const root = await draw(chat);
+    const foot = must(root.querySelector('[data-question-foot]'), 'the foot');
+    expect(foot.className).toContain('sticky');
+    expect(foot.textContent).toContain('It can spend money.');
+    expect(root.textContent?.split('It can spend money.')).toHaveLength(2);
+    expect([...foot.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(['Approve', 'Change']);
+    expect(foot.querySelector('textarea')).not.toBeNull();
+    // What each answer brings is said in the text.
+    expect(foot.textContent).not.toContain('Work starts.');
+    expect(root.textContent).toContain('Approve: Work starts.');
+    await mounted?.unmount();
+
+    where = '**Before you say yes:** It can spend money. The plan makes a decision, in its own words:\n\n- One page';
+    const listed = await draw(chat);
+    const beside = must(listed.querySelector('[data-question-foot]'), 'the foot').textContent;
+    expect(beside).toContain('in its own words: read above.');
+    expect(beside).not.toContain('One page');
+    expect(listed.textContent).toContain('One page');
+    await mounted?.unmount();
+
+    where = 'It stands alone.';
+    const plain = await draw(chat);
+    expect(must(plain.querySelector('[data-question-foot]'), 'the foot').textContent).not.toContain('It stands alone.');
+    expect(plain.textContent).toContain('It stands alone.');
+  });
+
   it('a form says where it is filled in, and more than one page says that older ones wait', async () => {
     const w = await board();
     await w.ask('Three sizes', 'F12', {

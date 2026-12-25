@@ -1,8 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
@@ -36,14 +35,21 @@ const SPEC = [
 
 let daemon: RealDaemon;
 let folder: string;
+/** The task on a running loop, as the home from before the update holds it. */
+let id: string;
+/** How many rows of each table spoke of the task while its loop ran. */
+let running: [string, number][];
 beforeAll(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'fy-loops-off-'));
   daemon = await bootRealDaemon([{ id: LEAD, mode: 'auto' }], TWO_RUNTIMES, { workOn: LOOPS_ON, restartable: true });
+  // A round runs in its lead's own work folder: the one beside the daemon's home.
+  folder = dirname(daemon.home);
+  id = await onALoop();
+  expect(await runState(id)).toBe('active');
+  running = rowsOf(loopRows(), id);
+  // The update: the same home, on a daemon that has Loops off where nobody said yes.
+  await restartWith('work: on\n');
 });
-afterAll(async () => {
-  await daemon?.dispose();
-  if (folder !== undefined) await rm(folder, { recursive: true, force: true });
-});
+afterAll(async () => await daemon?.dispose());
 
 const ran = async (who: string, ...args: string[]) => {
   const done = await daemon.fy(who, args);
@@ -72,10 +78,10 @@ const loopRows = (): Record<string, unknown[]> => {
 };
 
 /** How many rows of each table speak of the task. */
-const rowsOf = (rows: Record<string, unknown[]>, id: string): [string, number][] =>
+const rowsOf = (rows: Record<string, unknown[]>, task: string): [string, number][] =>
   Object.entries(rows).map(([table, all]) => [
     table,
-    all.filter(row => JSON.stringify(row).includes(`"${id}"`)).length,
+    all.filter(row => JSON.stringify(row).includes(`"${task}"`)).length,
   ]);
 
 const runState = async (id: string): Promise<unknown> =>
@@ -85,30 +91,24 @@ const runState = async (id: string): Promise<unknown> =>
 const onALoop = async (): Promise<string> => {
   const flags = ['--kind', 'feature', '--ask', 'Please sort the ledger.', '--ask-source', 'https://example.test/pine'];
   const made = await ran('owner', 'task', 'new', 'Pine ledger', ...flags, '--assignee', LEAD, '--json');
-  const { id } = (made.json as { task: { id: string } }).task;
+  const task = (made.json as { task: { id: string } }).task.id;
   const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes'];
-  await ran(LEAD, 'task', 'triage', id, ...triage, '--loop-why', 'a wrong order is hard to see');
-  await ran('owner', 'task', 'stage', id, 'spec', '--reason', 'triaged');
+  await ran(LEAD, 'task', 'triage', task, ...triage, '--loop-why', 'a wrong order is hard to see');
+  await ran('owner', 'task', 'stage', task, 'spec', '--reason', 'triaged');
   const spec = join(folder, 'spec.md');
   await writeFile(spec, SPEC);
-  await ran('owner', 'task', 'spec', id, '--file', spec);
-  await ran('owner', 'task', 'approve', id);
+  await ran('owner', 'task', 'spec', task, '--file', spec);
+  await ran('owner', 'task', 'approve', task);
   const roles = ['--builder', 'build', '--reviewer', 'check', '--lead', LEAD];
-  await ran(LEAD, 'round', 'start', id, '--folder', folder, ...roles);
-  return id;
+  await ran(LEAD, 'round', 'start', task, '--folder', folder, ...roles);
+  return task;
 };
 
 describe('Loops starts off', () => {
   it('after an update a home that never said yes has it off, and a running loop is all there when it is switched on', async () => {
-    const id = await onALoop();
-    expect(await runState(id)).toBe('active');
-
-    const running = rowsOf(loopRows(), id);
-    expect(running.some(([, count]) => count > 0)).toBe(true);
-
-    await restartWith('work: on\n');
     const before = loopRows();
     // The switch-off itself loses none of them (the loop may have written one more until it stopped).
+    expect(running.some(([, count]) => count > 0)).toBe(true);
     const kept = new Map(rowsOf(before, id));
     for (const [table, count] of running) expect(kept.get(table) ?? 0, table).toBeGreaterThanOrEqual(count);
     const off = await daemon.fy('owner', ['round', 'status', id]);
