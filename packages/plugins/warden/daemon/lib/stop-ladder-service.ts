@@ -370,7 +370,10 @@ export class StopLadderService {
 
   /** Whether any point (live or not) was opened for the keys that start like this: the Warden's old message for it then stays quiet. */
   async hasPoint(prefix: string): Promise<boolean> {
-    return Object.keys((await this.load()).points).some(key => key.startsWith(prefix));
+    // A point settled as "it did not happen" (the act failed) is no stop: the old message must still go.
+    return Object.entries((await this.load()).points).some(
+      ([key, point]) => key.startsWith(prefix) && !(point.state === 'settled' && point.settled === 'it did not happen'),
+    );
   }
 
   private async tellOwner(memory: StopsMemory): Promise<StopsMemory> {
