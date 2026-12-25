@@ -6,6 +6,7 @@ import type { WardenSessionView } from './types.ts';
 import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
 import type { FailedFacts } from './auto-move-failures.ts';
+import type { WardenOwnerHoldKind } from './owner-hold.ts';
 
 /** What stopping a ferret's own jobs did: what was stopped, and what is somehow still running. */
 export interface StoppedAgentJobs {
@@ -45,7 +46,7 @@ export interface WardenAutoMovePorts {
    * Why the ferret must not be moved right now — an input card open, a secret it holds, a surface it handed to
    * the owner, a prompt waiting on them — or `undefined`. Total: a check that cannot be made is a reason.
    */
-  ownerHold(sessionId: string): Promise<string | undefined>;
+  ownerHold(sessionId: string, kind?: WardenOwnerHoldKind): Promise<string | undefined>;
   /**
    * Why a ferret the OWNER drives is not at a quiet moment (text in its box, a screen that cannot be read), or `undefined` when it is.
    * Absent: a driven ferret is never moved before its limit (`auto-move-near.ts`).

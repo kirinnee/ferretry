@@ -145,10 +145,11 @@ function register({
     // A ferret Ferrets itself reports as STOPPED (a crashed one, a third death in a row) has no screen a person can hold, so its
     // missing prompt is not read as one; a ferret that cannot be read, or that is live, keeps every check (side terminals, its own
     // screen, the owner's hold) and an unreadable screen holds it.
-    ownerHold: async sessionId =>
+    ownerHold: async (sessionId, kind) =>
       await ladderHeld(
         sessionId,
         (await ferrets.get(sessionId as FerretId).catch(() => undefined))?.state === 'stopped',
+        kind,
       ),
     // A ferret the owner drives is moved near its limit only while nobody types in its box (the runner's own look; it presses nothing).
     // The number of a target, asked of Logins only just before a near-limit move (it reads the free usage number, at most once a minute each).
