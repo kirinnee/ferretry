@@ -59,6 +59,40 @@ export const MINIMUM_SUS_SECONDS = 60;
  *  daemon never starts spending on its own. Detection still runs and the evidence is still served. */
 export const defaultWardenConfig: WardenConfig = DEFAULT_WARDEN_CONFIG;
 
+/**
+ * What the Warden runs on when `warden.yaml` is THERE but cannot be read and no good older copy is in effect (a file that does not
+ * check, with a kept copy that no longer checks either): EVERYTHING OFF. Never the defaults — they are looser than what the
+ * owner may have set, so an unreadable file would silently loosen the Warden. It still looks and tells (`enabled`: it may
+ * write to a lead, which is a turn of the lead's), but it moves nobody, restarts nothing, stops nothing, starts no paid check
+ * (both paid layers off, the smallest cap the schema allows) and no act is its own to take alone. A home with NO `warden.yaml` has nothing set and keeps the defaults.
+ */
+export const unreadableWardenConfig: WardenConfig = {
+  ...DEFAULT_WARDEN_CONFIG,
+  revive: { ...DEFAULT_WARDEN_CONFIG.revive, enabled: false },
+  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: false, when: [], targets: [] },
+  layers: { jev: false, llm: false },
+  caps: { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 },
+  mayActAlone: {
+    nudge: false,
+    resume: false,
+    restart: false,
+    failover: false,
+    stop: false,
+    closeLeftovers: false,
+    cleanUpWorktrees: false,
+    kill: false,
+  },
+  jevActs: { nudge: 1, resume: 1, restart: 1, stop: 1 },
+};
+
+/** The sentence the page says while {@link unreadableWardenConfig} runs because `warden.yaml` cannot be read. */
+export const UNREADABLE_WARDEN_SENTENCE =
+  'Ferretry cannot read warden.yaml, so your Warden settings do not count right now. Until it is fixed the Warden moves, restarts, stops and nudges no ferret, answers no prompt and starts no paid check. It still watches and tells the leads. Settings › Files shows what is wrong.';
+
+/** The sentence while a first `warden.yaml` (or one whose kept copy is lost) WAITS for the owner's yes: nothing is in effect, so the same state runs. */
+export const WAITING_WARDEN_SENTENCE =
+  'warden.yaml waits for your yes, and no earlier settings are kept. Until you answer, the Warden moves, restarts, stops and nudges no ferret, answers no prompt and starts no paid check.';
+
 export interface StoredWardenConfig {
   readonly config: WardenConfig;
   /** Non-empty exactly when the stored document could not be used as written. */
