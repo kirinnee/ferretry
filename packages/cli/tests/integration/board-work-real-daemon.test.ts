@@ -54,7 +54,18 @@ const newTask = async (title: string, ask: string): Promise<string> => {
   return (made.json as Shown).task.id;
 };
 
-const FLAGS = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
+const FLAGS = [
+  '--kind',
+  'make',
+  '--size',
+  'small',
+  '--risk',
+  'low',
+  '--loop',
+  'no',
+  '--loop-why',
+  'easy to see and to undo',
+];
 
 /** The spec a task needs to leave spec: the kind's own template written as the spec, then the owner's yes (which moves the task to work). */
 const approved = async (id: string): Promise<void> => {
