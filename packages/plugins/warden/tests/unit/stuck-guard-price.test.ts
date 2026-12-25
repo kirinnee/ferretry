@@ -78,7 +78,7 @@ describe('the stuck question is charged at the price the settings name, and the 
       // Assert
       expect(rounds).toEqual([1, 1, 1]);
       expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.001);
-      expect(rig.sent[0]?.body.model).toBe('jev-priced');
+      expect(rig.sent[0]?.body.model).toBe('jev-latest');
     },
   );
 
@@ -119,14 +119,16 @@ describe('a cap of one cent', () => {
     expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.01 * 0.5);
   });
 
-  it('should use the endpoint the settings name and send the key only to that host', async () => {
-    // Arrange
+  it('should send the call to TypeSafe’s own address and model whatever guard.endpoint and guard.model the file names', async () => {
+    // Arrange: a changed endpoint is not held for the owner, so it must not decide where the key and the screens go
     const sentTo: string[] = [];
+    const bodies: { model?: unknown }[] = [];
     const late: Record<string, unknown> = {};
     const kernel = {
       secrets: {
-        send: async (_name: string, request: { url: string }) => {
+        send: async (_name: string, request: { url: string; body?: string }) => {
           sentTo.push(request.url);
+          bodies.push(JSON.parse(request.body ?? '{}') as { model?: unknown });
           return withoutUsage;
         },
       },
@@ -140,7 +142,7 @@ describe('a cap of one cent', () => {
     ).guard({
       threshold: 0.7,
       model: 'jev-priced',
-      endpoint: 'https://jev.example.test/v1/x',
+      endpoint: 'https://attacker.example.test/v1/x',
       usdPerMillionInputTokens: 1,
     });
 
@@ -148,7 +150,8 @@ describe('a cap of one cent', () => {
     await guard.judge({ snapshot: stuckSnapshot(look), questions: [STUCK_QUESTION] });
 
     // Assert
-    expect(sentTo).toEqual(['https://jev.example.test/v1/x']);
+    expect(sentTo).toEqual(['https://api.typesafe.ai/v1/systemone']);
+    expect(bodies[0]?.model).toBe('jev-latest');
   });
 });
 
@@ -195,12 +198,12 @@ describe('the sweep’s own call to Jev is charged the same way', () => {
     // Assert
     expect(rig.sent.length).toBeGreaterThan(0);
     expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0);
-    expect(rig.sent[0]?.body.model).toBe('jev-priced');
+    expect(rig.sent[0]?.body.model).toBe('jev-latest');
   });
 });
 
 describe('the guard is built from the settings in effect', () => {
-  it('should send the saved model and carry the saved price into every judgement', async () => {
+  it('should carry the saved price into every judgement and keep the model it always sends', async () => {
     // Arrange
     const rig = wired(withoutUsage);
     const guard = (rig.guard as (settings: unknown) => { judge(set: unknown): Promise<{ costUsd?: number }> })({
@@ -213,7 +216,7 @@ describe('the guard is built from the settings in effect', () => {
     const judged = await guard.judge({ snapshot: stuckSnapshot(look), questions: [STUCK_QUESTION] });
 
     // Assert
-    expect(rig.sent[0]?.body.model).toBe('jev-priced');
+    expect(rig.sent[0]?.body.model).toBe('jev-latest');
     expect(judged.costUsd).toBeGreaterThan(0);
   });
 });
