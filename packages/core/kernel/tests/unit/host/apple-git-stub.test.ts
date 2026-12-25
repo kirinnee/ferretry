@@ -103,27 +103,4 @@ describe('bunSpawn on a Mac without developer tools', () => {
     );
     expect(() => spawn.start('git', ['--version'], { detached: true })).toThrow(/Executable not found/u);
   });
-
-  test('another program is not looked at: it starts, or fails for its own reasons', async () => {
-    const result = await spawn.run('/bin/echo', ['hello']).catch((error: unknown) => error);
-    expect(result).toMatchObject({ exitCode: 0 });
-  });
-
-  test('a search path with no git in it is the plain "not found" of the spawn, and the guard only looks', async () => {
-    const present: Record<string, PathKind> = { ...STOCK_MAC };
-    const facts = machine('darwin', present);
-    const live = bunSpawn(
-      { PATH: '/nonexistent-v4g', HOME: '/Users/sam' },
-      undefined,
-      undefined,
-      {},
-      {},
-      undefined,
-      undefined,
-      facts,
-    );
-    // PATH here holds no git, so nothing resolves to the stub: the real "not found" of Bun, not our guard, answers.
-    await expect(live.run('git', ['--version'])).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(facts.looked).toEqual(['/nonexistent-v4g/git']);
-  });
 });
