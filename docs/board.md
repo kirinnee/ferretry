@@ -2045,6 +2045,8 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
     code of others and nothing sent out. Then **it is told, not asked**: the history and the item he pressed say "Decided on the way: Only - and \_
     are allowed.", and he can write "change it" there. Without a press a new decision asks him, as ever.
 
+  The other order (the plan first, then an item of the ferret's own) would ask the owner twice: `fy task spec` therefore answers that the Board asks the owner itself and that the
+  ferret raises no item, unless the task's history says that this question could not be raised: the Board does not try again by itself (GAP). GAP: a "Build it" pressed on such an item while the plan waits is not read as its yes.
   GAP: that an item was used for another plan is read from the newest line of that task's history, so a later line there hides it; the rules
   above cover the ordinary ways. GAP: what he writes on the topic after the press, and not on the item or in the chat, is not seen.
   GAP: no program can see whether the plan goes further than the item showed, or takes something away from it. The ferret is told to ask him on the item about what the
