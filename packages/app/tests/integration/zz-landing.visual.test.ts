@@ -142,18 +142,20 @@ const tab = (page: Page, shape: Shape, name: RegExp) =>
   page.locator(shape === 'desktop' ? '[data-ferret-side] [role="tab"]' : '[data-phone-tab-row] [role="tab"]').filter({ hasText: name });
 
 const showTerminal = async (page: Page, run: VisualRun, mode: Mode, shape: Shape): Promise<void> => {
-  await mika(page, run, mode, shape, shape === 'phone' ? '&terms=1' : '');
+  await mika(page, run, mode, shape, '?terms=1');
   await tab(page, shape, /dev server/).click();
   await until(page, 'the terminal to say its size', snap => snap.termSize !== null, 40_000, DEV_SERVER_ID);
   const size = (await snapOf(page, DEV_SERVER_ID)).termSize;
   console.log(`TERMINAL ${shape}: ${JSON.stringify(size)}`);
+  await page.waitForSelector('.xterm', { timeout: 20_000 }).catch(() => undefined);
+  await page.waitForTimeout(1_500);
   await page.evaluate(id => (window as unknown as { __fy: Drive }).__fy.devServerLog(id), DEV_SERVER_ID);
   // The terminal draws its rows on its own clock; give it a moment to put the log on screen.
   await page.waitForTimeout(1_200);
 };
 
 const showBrowser = async (page: Page, run: VisualRun, mode: Mode, shape: Shape, browser: Browser): Promise<void> => {
-  await mika(page, run, mode, shape, '&terms=1&pages=1');
+  await mika(page, run, mode, shape, '?terms=1&pages=1');
   await tab(page, shape, /Rate limits|Harbor/).click();
   await until(page, 'the browser stream to open', streamOpen('/browser/stream'));
   // The screen says the size it wants for the page; the machine keeps it (as a real one does).
