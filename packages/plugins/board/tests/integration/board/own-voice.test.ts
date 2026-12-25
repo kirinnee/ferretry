@@ -128,6 +128,22 @@ describe('a message to a stopped ferret never starts it by itself', () => {
     expect(notes).toEqual([]);
   });
 
+  test('a turn check for a helper, its lead stopped by the owner (the rehearsal of 24 Dec): nothing is sent, the lead is not started, the drop is said in the log', async () => {
+    const { conversation, ferrets, messages, notes, warnings } = world('stopped');
+    ferrets.setCauses(F1, {
+      kind: 'read',
+      causes: [{ at: '2026-12-24T10:00:00.000Z', act: 'stop', actor: { kind: 'owner' }, bootId: 'b' }],
+    } as never);
+
+    // The turn check carries no task (it is about the helper's turn, not a task's words): the stopped path drops it.
+    await messages.send('f1', 'You changed code in this turn, did you finish?', 'board-turn-check-helper');
+
+    expect(ferrets.resumes).toEqual([]);
+    expect(notes).toEqual([]);
+    expect(await conversation.sendRecord(F1, 'board-turn-check-helper')).toBeUndefined();
+    expect(warnings.filter(line => line.includes('dropped'))).toHaveLength(1);
+  });
+
   test('a ferret the Warden or the owner stopped is never started again, whatever the alert: a note, and its cause record is untouched', async () => {
     for (const actor of [{ kind: 'warden' }, { kind: 'owner' }] as const) {
       const { ferrets, messages, notes } = world('stopped');
