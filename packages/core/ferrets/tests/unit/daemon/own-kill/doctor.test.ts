@@ -16,7 +16,7 @@ describe('the own-kill doctor row', () => {
     expect(finding).toEqual({
       state: 'ok',
       detail:
-        "Every ferret finds Ferretry's own pkill and killall first. A start file that sets PATH from nothing, direnv or nix develop can put the real ones first again in a terminal or a new shell.",
+        "Every ferret finds Ferretry's own pkill and killall first. Under Claude that holds in a new shell, a script and a task runner too, also behind a Nix wrapper or direnv. Where a start file or a program builds PATH from nothing, the real ones can come first again: bash -l, nix develop -c, direnv exec, and Codex.",
     });
   });
 
