@@ -451,8 +451,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async (id, caller, write) => await specs.service.turnLoop(id, caller, write),
   );
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
+  const tellOutcome = async (
+    ferret: string,
+    message: string,
+    key: string,
+    about?: AlertAbout,
+  ): Promise<'stopped' | undefined> => await messages.send(ferret, message, `board-${key}`, about);
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
-    await messages.send(ferret, message, `board-${key}`, about);
+    await tellOutcome(ferret, message, key, about);
   };
   // Work nobody else has looked at and no review can run for: the owner's one item about it.
   const unreviewed = unreviewedWiring({
@@ -625,7 +631,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       tail: tailEvents,
       roundRoles: needs.roundRoles,
       openOn: course.open,
-      tell: tellFerret,
+      tell: tellOutcome,
       warn: diagnostics.warn,
     },
     unreviewed,

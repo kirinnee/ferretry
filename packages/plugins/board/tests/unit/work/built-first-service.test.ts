@@ -65,6 +65,10 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     who: LEAD as TurnFerret | undefined,
     task: workTask(work, { id: ID, owner: 'f1', assignee: 'f1', ...over }) as Task | undefined,
     boardOn: true,
+    stoppedAt: undefined as number | undefined,
+    bounce: false,
+    clock: Date.parse('2026-12-24T12:00:00.000Z'),
+    cases: [] as readonly Task[],
     skipped: false,
     tail: [person('show the time first'), edit('src/card.ts')] as readonly TranscriptEvent[],
     pointsAt: false,
@@ -86,6 +90,9 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
   const ports: BuiltFirstPorts = {
     ferret: async () => now.who,
     boardOn: async () => now.boardOn,
+    stoppedSince: async () => now.stoppedAt,
+    nowMs: () => now.clock,
+    cases: async () => (now.task === undefined ? [] : now.cases.length > 0 ? now.cases : [now.task]),
     skipped: async () => now.skipped,
     tail: async () => now.tail,
     pointsAt: async () => now.pointsAt,
@@ -118,6 +125,7 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
       heard.told.push(text);
       starts.push(about.start);
       keys.push(key);
+      return now.bounce ? 'stopped' : undefined;
     },
     warn: message => void warned.push(message),
   };
@@ -218,6 +226,95 @@ describe('when it is sent back', () => {
     w.now.pointsAt = true;
     await w.service.turnEnded('f1');
     expect(w.heard.notes).toEqual([toldNote('before', 2)]);
+  });
+});
+
+/** Minutes before the world's clock (12:00): when the ferret stopped. */
+const minutesAgo = (n: number): number => Date.parse('2026-12-24T12:00:00.000Z') - n * 60_000;
+
+describe('a ferret that has stopped cannot be sent back: the owner has it, once', () => {
+  test('the send itself finds it stopped: the question comes at once, from the same entry, and the clock raises no second one', async () => {
+    const w = world();
+    w.now.bounce = true;
+    w.now.stoppedAt = minutesAgo(0);
+    expect(await w.service.turnEnded('f1')).toBe(true);
+    expect(w.heard.told).toHaveLength(1);
+    expect(w.heard.raised).toEqual([builtFirstEntry(ID, 'before')]);
+    // The item now stands (the entry is the one that was raised): a later look of the clock asks nothing more.
+    w.now.item = 'open';
+    w.now.task = { ...(w.now.task as Task), history: told('before', 1, '2026-12-24T11:59:00.000Z') } as Task;
+    w.now.stoppedAt = minutesAgo(30);
+    await w.service.tidy();
+    expect(w.heard.raised).toHaveLength(1);
+  });
+
+  test('a ferret that is alive, or one the send reached, is sent back as ever: no question', async () => {
+    const reached = world();
+    reached.now.stoppedAt = minutesAgo(0);
+    await reached.service.turnEnded('f1');
+    expect(reached.heard.told).toHaveLength(1);
+    expect(reached.heard.raised).toEqual([]);
+  });
+
+  test('stopped by the owner or the Warden, or by a limit (the Board may not start it again): nobody is asked, on either road', async () => {
+    const turn = world();
+    turn.now.bounce = true;
+    turn.now.stoppedAt = undefined;
+    await turn.service.turnEnded('f1');
+    expect(turn.heard.raised).toEqual([]);
+    const clock = world({ stage: 'triage' }, { history: told('before', 1, '2026-12-24T11:00:00.000Z') });
+    clock.now.stoppedAt = undefined;
+    await clock.service.tidy();
+    expect(clock.heard.raised).toEqual([]);
+  });
+
+  test('never twice for the same change: an item that stands or was answered is the only one', async () => {
+    for (const item of ['open', 'answered'] as const) {
+      const w = world();
+      w.now.bounce = true;
+      w.now.stoppedAt = minutesAgo(0);
+      w.now.item = item;
+      await w.service.turnEnded('f1');
+      expect(w.heard.raised).toEqual([]);
+    }
+  });
+
+  test('the clock: stopped 1 minute = nothing, 10 minutes = one question, and back again before that = nothing', async () => {
+    const asks = async (stoppedAt: number | undefined): Promise<readonly string[]> => {
+      const w = world({ stage: 'triage' }, { history: told('before', 1, '2026-12-24T11:00:00.000Z') });
+      w.now.stoppedAt = stoppedAt;
+      await w.service.tidy();
+      expect(w.heard.told).toEqual([]);
+      return w.heard.raised;
+    };
+    expect(await asks(minutesAgo(1))).toEqual([]);
+    expect(await asks(minutesAgo(9))).toEqual([]);
+    expect(await asks(minutesAgo(10))).toEqual([builtFirstEntry(ID, 'before')]);
+    expect(await asks(undefined)).toEqual([]);
+  });
+
+  test('the clock asks only about work sent back in the last 24 hours: 23 h asks, 25 h does not, a line with no readable time does not', async () => {
+    const hours = (n: number): string => new Date(Date.parse('2026-12-24T12:00:00.000Z') - n * 3_600_000).toISOString();
+    for (const [at, asks] of [
+      [hours(23), true],
+      [hours(25), false],
+      ['not a time', false],
+    ] as const) {
+      const w = world({ stage: 'triage' }, { history: told('before', 1, at) });
+      w.now.stoppedAt = minutesAgo(60);
+      await w.service.tidy();
+      expect(w.heard.raised).toEqual(asks ? [builtFirstEntry(ID, 'before')] : []);
+    }
+  });
+
+  test('the clock leaves a task nobody was sent back for, and a ferret that runs, alone', async () => {
+    const idle = world({ stage: 'triage' }, { history: told('before', 1) });
+    await idle.service.tidy();
+    expect(idle.heard.raised).toEqual([]);
+    const never = world({ stage: 'triage' });
+    never.now.stoppedAt = minutesAgo(60);
+    await never.service.tidy();
+    expect(never.heard.raised).toEqual([]);
   });
 });
 
