@@ -12,6 +12,7 @@ import type { FerretSummary } from '../../../contract/index.ts';
 import { displayCallsign } from '../../lib/callsign.ts';
 import type { FerretsClient } from '../../lib/client.ts';
 import { StatusMark, statusMark } from '../../lib/status-mark.tsx';
+import { answersRefused, useChangeAuthority } from '../../ui.ts';
 import { resumeFerret, stopFerret } from './ferret-operations.ts';
 import { reviveOffer } from './revive-offer.ts';
 
@@ -69,8 +70,11 @@ export function FerretLifecycle({
 }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const resumable = reviveOffer(ferret, canControl).offered;
-  const stoppable = canControl && !compact && ferret.state !== 'stopped';
+  // A limited device (reads and chats) is offered neither Stop nor Resume.
+  const limited = answersRefused(useChangeAuthority(client));
+  const mayChange = canControl && !limited;
+  const resumable = reviveOffer(ferret, mayChange).offered;
+  const stoppable = mayChange && !compact && ferret.state !== 'stopped';
   if (!resumable && !stoppable) return null;
 
   const run = (work: () => Promise<void | { readonly notice?: string }>, what: 'Resume' | 'Stop'): void => {
@@ -108,7 +112,7 @@ export function FerretLifecycle({
           data-ferret-start=""
           disabled={busy}
           onClick={() => run(() => resumeFerret(client, ferret.id), 'Resume')}
-          title={reviveOffer(ferret, canControl).reason}
+          title={reviveOffer(ferret, mayChange).reason}
           type="button"
         >
           <Play aria-hidden="true" size={14} />

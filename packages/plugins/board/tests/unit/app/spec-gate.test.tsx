@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 import { isDecisionActionSlotProps, SPEC_APPROVE } from '../../../contract/index.ts';
@@ -60,6 +60,8 @@ const draw = async (
   answers: Record<string, unknown | ((call: { init?: { body?: unknown } }) => unknown)>,
   tasks: readonly string[] = ['F1'],
   agenda = 'A5',
+  /** What this device may change on the machine the row is drawn for (a view place of one real paired machine); none given: no place, as in a bare suite. */
+  change?: { readonly kind: string; readonly refusal?: string },
 ): Promise<Scene> => {
   const calls: Scene['calls'] = [];
   const claims: (readonly string[])[] = [];
@@ -77,18 +79,27 @@ const draw = async (
   const panel = createSurfaces(client).panels['decision-action'] as FunctionComponent<PanelProps>;
   view = await mount(
     createElement(
-      Suspense,
-      { fallback: null },
-      createElement(panel, {
-        subject: agenda,
-        agenda,
-        topic: 'A1',
-        tasks,
-        stamp: 's1',
-        claim: (ids: readonly string[]) => void claims.push(ids),
-        onDone: () => void done.push(done.length),
-        outcome: (task: string, sentence: string | null) => void outcomes.push({ task, sentence }),
-      } as PanelProps),
+      WithViewPlace as never,
+      {
+        place:
+          change === undefined
+            ? null
+            : { daemon: 'fy_daemon_paired_1', machine: 'Durian', authority: () => change, authorityOf: () => change },
+      },
+      createElement(
+        Suspense,
+        { fallback: null },
+        createElement(panel, {
+          subject: agenda,
+          agenda,
+          topic: 'A1',
+          tasks,
+          stamp: 's1',
+          claim: (ids: readonly string[]) => void claims.push(ids),
+          onDone: () => void done.push(done.length),
+          outcome: (task: string, sentence: string | null) => void outcomes.push({ task, sentence }),
+        } as PanelProps),
+      ),
     ),
   );
   const root = view.container as HTMLElement;
@@ -106,6 +117,22 @@ const approveButton = (root: HTMLElement): HTMLButtonElement | null =>
   root.querySelector<HTMLButtonElement>('.fy-work-approve button');
 
 describe('the spec gate', () => {
+  it('draws one line and no Approve on a LIMITED device (it reads and chats), and keeps Approve for a full one and an unknown one', async () => {
+    const limited = await draw({ [SPEC]: stateOf() }, ['F1'], 'A5', { kind: 'refused', refusal: 'device-not-granted' });
+    expect(limited.root.querySelector('[data-spec-gate="F1"]')).not.toBeNull();
+    expect(approveButton(limited.root)).toBeNull();
+    expect(limited.root.querySelector('[data-ask-limited]')?.textContent).toBe(
+      'This device can read and chat. Answer on another one, or at the computer.',
+    );
+    await view?.unmount();
+    for (const change of [{ kind: 'open' }, { kind: 'unknown' }] as const) {
+      const scene = await draw({ [SPEC]: stateOf() }, ['F1'], 'A5', change);
+      expect(approveButton(scene.root)).not.toBeNull();
+      expect(scene.root.querySelector('[data-ask-limited]')).toBeNull();
+      await view?.unmount();
+    }
+  });
+
   it('shows the version and an Approve when the daemon says the owner’s yes is awaited, and claims the agenda’s own approve option', async () => {
     const scene = await draw({ [SPEC]: stateOf() });
     expect(scene.root.querySelector('[data-spec-gate="F1"]')?.textContent).toContain('Spec version 2 of &F1');

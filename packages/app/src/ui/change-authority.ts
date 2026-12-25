@@ -15,7 +15,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { daemonOfClient } from '../connect/daemon-of.ts';
 import { useOptionalShell } from '../shell/context.tsx';
-import type { Authority } from '../shell/view-place.tsx';
+import { type Authority, useViewPlace } from '../shell/view-place.tsx';
 
 /** Gate's route. The shell's client sends it as it sends every route key, under the caller's own session. */
 export const GRANTS_ROUTE = 'GET /v1/grants' as const;
@@ -152,4 +152,26 @@ export function useChangeAuthority(client: Pick<PluginClient, 'call'>): ChangeAu
     };
   }, [client, cached]);
   return fromCache === null ? own : changeAuthorityFrom(fromCache);
+}
+
+/**
+ * The one line a LIMITED device (one that holds no right to change the machine) reads where the answer buttons would stand. A limited
+ * device reads and chats; it never answers, puts off, dismisses, stops or resumes, and the daemon refuses those acts with the same words.
+ */
+export const LIMITED_DEVICE_LINE = 'This device can read and chat. Answer on another one, or at the computer.';
+
+/**
+ * Whether the answer buttons are NOT drawn: only when the authority was READ and says `refused`. Still loading (`null`), unreadable and a
+ * passkey-to-come (`step-up`) draw the buttons as before, and a refusal then says the daemon's own words: no sentence about the owner's
+ * decisions is put on screen on the strength of no answer.
+ */
+export const answersRefused = (authority: ChangeAuthority | null): boolean => authority?.kind === 'refused';
+
+/**
+ * The authority for the machine THIS VIEW is drawn for, read from the view's own place (the shell's per-daemon view, which knows the real paired id
+ * of the machine and what this device may do on it); `null` outside a per-daemon view. For a view whose store has no client of its own (the Board's).
+ */
+export function useViewChangeAuthority(): ChangeAuthority | null {
+  const place = useViewPlace();
+  return place === null ? null : changeAuthorityFrom(place.authority('fleet', 'configure'));
 }

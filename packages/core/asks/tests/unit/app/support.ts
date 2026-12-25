@@ -63,6 +63,8 @@ export async function world(home?: string) {
       route: string,
       init?: { readonly params?: Readonly<Record<string, string>>; readonly body?: unknown; readonly quiet?: boolean },
     ): Promise<Answer> => {
+      // The grant read of the app (a limited device draws no answer controls) is no part of the asks traffic these suites count: it is not served here, so the grant reads as unreadable.
+      if (route === 'GET /v1/grants') throw Object.assign(new Error('not served here'), { status: 404 });
       calls.push({ route, params: init?.params, body: init?.body, quiet: init?.quiet });
       if (refuse.next !== undefined) {
         const refusal = refuse.next;

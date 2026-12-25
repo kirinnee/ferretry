@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, WithViewPlace } from '@ferretry/app/testing';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
@@ -23,7 +23,26 @@ afterEach(async () => {
 
 const NOW = Date.parse('2026-08-01T10:00:00.000Z');
 
-const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort> = {}): Promise<HTMLElement> => {
+/**
+ * The view place of ONE real machine (its paired id is not the board's own 'this'): it answers for what this device may change there, and
+ * says `unknown` for every other capability, as the shell's grants cache does for a machine it has not read.
+ */
+const placeAnswering = (change: { readonly kind: string; readonly refusal?: string }) =>
+  ({
+    daemon: 'fy_daemon_paired_1',
+    machine: 'Laptop',
+    online: true,
+    authority: (capability: string, axis: string) =>
+      capability === 'fleet' && axis === 'configure' ? change : { kind: 'unknown' },
+    authorityOf: () => ({ kind: 'unknown' }),
+    press: async <T,>(act: () => Promise<T>) => await act(),
+  }) as never;
+
+const open = async (
+  task: ReturnType<typeof boardTask>,
+  port: Partial<BoardPort> = {},
+  authority?: { readonly kind: string; readonly refusal?: string },
+): Promise<HTMLElement> => {
   const store = new DaemonBoardStore(
     fakePort({
       card: async () => ({ card: task }),
@@ -33,18 +52,20 @@ const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort>
     fakeEnvironment(),
   );
   view = await mount(
-    <BoardDetail
-      machine={{ connection: laptop, name: 'Laptop' }}
-      names={ferretNamer(new Map())}
-      now={NOW}
-      onClose={() => undefined}
-      onNavigate={() => undefined}
-      phone
-      projectName={id => id}
-      siblings={[]}
-      store={store}
-      taskId={task.id}
-    />,
+    <WithViewPlace place={authority === undefined ? null : placeAnswering(authority)}>
+      <BoardDetail
+        machine={{ connection: laptop, name: 'Laptop' }}
+        names={ferretNamer(new Map())}
+        now={NOW}
+        onClose={() => undefined}
+        onNavigate={() => undefined}
+        phone
+        projectName={id => id}
+        siblings={[]}
+        store={store}
+        taskId={task.id}
+      />
+    </WithViewPlace>,
   );
   await flush();
   await flush();
@@ -67,6 +88,25 @@ const approveButtons = (root: ParentNode): HTMLButtonElement[] =>
   ) as HTMLButtonElement[];
 
 describe('a Work task’s detail', () => {
+  it('draws no Approve for a LIMITED device (it reads and chats), says one line instead, and keeps it for a full and an unknown one', async () => {
+    const limited = await open(specTask(), {}, { kind: 'refused', refusal: 'device-not-granted' });
+    expect(approveButtons(limited)).toHaveLength(0);
+    expect(limited.querySelector('[data-ask-limited]')?.textContent).toBe(
+      'This device can read and chat. Answer on another one, or at the computer.',
+    );
+    await view?.unmount();
+    const full = await open(specTask(), {}, { kind: 'open' });
+    expect(approveButtons(full)).toHaveLength(1);
+    expect(full.querySelector('[data-ask-limited]')).toBeNull();
+    await view?.unmount();
+    const unknown = await open(specTask(), {}, { kind: 'unknown' });
+    expect(approveButtons(unknown)).toHaveLength(1);
+    await view?.unmount();
+    // Outside a per-daemon view (no place at all) nothing is known, so the button stays as before.
+    const none = await open(specTask());
+    expect(approveButtons(none)).toHaveLength(1);
+  });
+
   it('draws the triage, and the spec with its versions, in shared badges', async () => {
     const root = await open(specTask());
     expect(sections(root)).toEqual(expect.arrayContaining(['triage', 'spec']));

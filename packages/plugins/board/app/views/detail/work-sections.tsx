@@ -5,6 +5,7 @@
  * daemon refuses it unless the caller may say yes, so a refusal is shown as the daemon's own sentence and the button stays.
  */
 
+import { answersRefused, LIMITED_DEVICE_LINE, useViewChangeAuthority } from '@ferretry/app/ui';
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { ROUNDS_STOPS, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
@@ -93,6 +94,7 @@ export function ApproveSpec({
     pending: false,
     refusal: null,
   });
+  const limited = answersRefused(useViewChangeAuthority());
   const press = (): void => {
     setState({ pending: true, refusal: null });
     onRefusal?.(null);
@@ -108,6 +110,12 @@ export function ApproveSpec({
       () => refused('The yes was not saved: the machine did not answer.'),
     );
   };
+  if (limited)
+    return (
+      <p className="fy-work-approve__note" data-ask-limited="" role="status">
+        {LIMITED_DEVICE_LINE}
+      </p>
+    );
   return (
     <div className="fy-work-approve">
       <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={press} type="button">

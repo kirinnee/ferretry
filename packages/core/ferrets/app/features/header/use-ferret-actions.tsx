@@ -17,7 +17,7 @@ import { type ReactNode, useCallback, useMemo } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
 import { displayCallsign } from '../../lib/callsign.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
-import { browserClipboardWriter } from '../../ui.ts';
+import { answersRefused, browserClipboardWriter, useChangeAuthority } from '../../ui.ts';
 import { CORE_FERRET_ACTIONS, type CoreActionContext, FERRET_ACTION_IDS } from './core-actions.ts';
 import {
   newRestartRequestId,
@@ -64,6 +64,8 @@ export interface FerretActions {
   /** The daemon the page is under, or `undefined` when the route has none. */
   readonly daemon: string | undefined;
   readonly canControl: boolean;
+  /** False on a limited device (it reads and chats): Stop and Resume are not offered. */
+  readonly canStopResume: boolean;
   readonly context: CoreActionContext;
   readonly sections: readonly FerretActionSection[];
   /** The rows other plugins have offered so far, and the `offer` a mounted `ferrets.actions-row` panel is handed. */
@@ -83,6 +85,8 @@ export function useFerretActions(
   { canControl = true, contributions = [], extra }: FerretActionsOptions = {},
 ): FerretActions {
   canControl = canControl && ferret.movedTo === undefined;
+  // A limited device reads and chats: Stop and Resume are not offered to it (the daemon refuses them with the same reading).
+  const canStopResume = !answersRefused(useChangeAuthority(client));
   const router = useOptionalRouter();
   const daemon = router === null ? undefined : daemonOfRoute(router.route);
   const name = displayCallsign(ferret.name) || ferret.id;
@@ -156,6 +160,7 @@ export function useFerretActions(
     ferret,
     name,
     canControl,
+    canStopResume,
     copyId: () => {
       void clipboard(ferret.id).catch(() => fail('Copying the id was blocked — select it instead.'));
     },
@@ -205,6 +210,7 @@ export function useFerretActions(
     name,
     daemon,
     canControl,
+    canStopResume,
     context,
     sections,
     offer: offered.offer,

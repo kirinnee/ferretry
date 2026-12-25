@@ -76,12 +76,15 @@ import {
 } from '../../lib/ask-view.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import {
+  answersRefused,
   Button,
   composeQuotedDraft,
   composerQuoteTarget,
   daemonFerretScope,
+  LIMITED_DEVICE_LINE,
   PanelSlot,
   ReferenceSurfaceProvider,
+  useChangeAuthority,
   useFerretWorkspace,
   useProjectReferences,
   useReferenceSurface,
@@ -95,9 +98,10 @@ import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
 import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
 import { ChangeWords } from './change-words.tsx';
-import { type AskChoice, AskNeed } from './ask-need.tsx';
+import { type AskChoice, AskNeed, LimitedOptions } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
+import { FieldsRead } from './item/item-read-only.tsx';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { EarlierWords } from './left-words.tsx';
@@ -226,6 +230,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   );
   /** The round of a send whose arrival is not known (a broken line): a later refusal as answered may be this device's own answer. */
   const maybeSent = useRef<string | null>(null);
+  /** A limited device (one that holds no right to change the machine) reads and chats and answers nothing: no answer buttons, once the line. Unknown or unreadable = the buttons as before. */
+  const limited = answersRefused(useChangeAuthority(runtime.client));
   /** The question under the buttons: brought into view when it appears (above the box, so a phone shows it). */
   const heldLine = useRef<HTMLParagraphElement | null>(null);
   /** This page saw the item open: a block that shows later was brought about by the item closing under the owner. */
@@ -636,7 +642,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       : askFormFor(daemon, shown, from ?? { ferret: '', ferretName: '' });
   // A closed approval of repository files (or of a Loops watch or stopped loop) is a record: what was asked about, never the live card, which could approve what is there now.
   const forms: ReturnType<typeof askFormFor> =
-    !open && (shown?.raiser === 'mcp' || shown?.raiser === 'loops') && drawn.planForm !== undefined ? {} : drawn;
+    !open && (shown?.raiser === 'mcp' || shown?.raiser === 'loops') && drawn.planForm !== undefined
+      ? {}
+      : limited && open
+        ? // A device that reads and chats answers nothing: another plugin's live card (More rounds, Approve, Reject) is not drawn, its words are.
+          drawn.details === undefined
+          ? {}
+          : { details: drawn.details }
+        : drawn;
   /** Another plugin draws this ask's own part: it says the background itself. */
   const owned = forms.planForm !== undefined || forms.inputForm !== undefined || forms.details !== undefined;
   /** The plugin that owns the answer draws its own controls: a generic button or box beside them would answer past it. */
@@ -735,7 +748,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     }
   };
   /** Only a notice has no clock; an agenda round is put off by its own reply, which needs the round read and open. */
-  const canLater = putOff && sendable && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
+  const canLater = !limited && putOff && sendable && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
   /** Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot. */
   const deckLater: LaterAct | null = deck === undefined || !open || !canLater ? null : laterWith;
   const sure = shown !== undefined && sureOf === shown.version && sendable;
@@ -773,7 +786,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               : undefined
         }
         onNotNeeded={
-          putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
+          !limited && putOff && (!agenda || readyRound !== undefined) && sendable
+            ? () => setSureOf(shown.version)
+            : undefined
         }
         onOwnTime={() => setOwn(true)}
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
@@ -783,12 +798,42 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   // Nothing is replied to a held change, so no "After you reply" line.
   const after = heldChange ? undefined : readyRound?.agenda.rounds.at(-1)?.after;
   const changeShown =
+    !limited &&
     changeOpen &&
     open &&
     readyRound !== undefined &&
     roundIsOpen(readyRound) &&
     readyRound.action.type === 'choice' &&
     readyRound.action.options.some(option => asksForWords(subject, option.id));
+  /** What the page says about the last press: a hint, "Sending…", "Sent", or the machine's own refusal. A limited device draws them too. */
+  const statusLines = (
+    <>
+      {hint === null ? null : (
+        <p className="fy-ask-page__line" data-ask-hint="" role="status">
+          {hint}
+        </p>
+      )}
+      {phase.kind === 'sending' ? (
+        <p className="fy-ask-page__line" role="status">
+          Sending…
+        </p>
+      ) : null}
+      {phase.kind === 'sent' ? (
+        <p className="fy-ask-page__sent" data-ask-sent="" role="status">
+          {phase.maybe
+            ? 'Sent — the machine may already have had it.'
+            : pressed === 'not-needed'
+              ? 'Closed as not needed.'
+              : 'Sent'}
+        </p>
+      ) : null}
+      {phase.kind === 'refused' ? (
+        <p className="fy-ask-page__error" data-ask-refused="" role="alert">
+          {phase.message}
+        </p>
+      ) : null}
+    </>
+  );
   const note = (
     <>
       {/* Directly above the box, next to the buttons that were pressed: below it the question would sit under the edge of a phone. */}
@@ -897,7 +942,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           }}
         />
       ) : null}
-      {later === null ? null : (
+      {later === null || limited ? null : (
         <AskLaterBar
           back={later.at}
           busy={later.busy}
@@ -910,30 +955,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           {laterNote}
         </p>
       )}
-      {hint === null ? null : (
-        <p className="fy-ask-page__line" data-ask-hint="" role="status">
-          {hint}
-        </p>
-      )}
-      {phase.kind === 'sending' ? (
-        <p className="fy-ask-page__line" role="status">
-          Sending…
-        </p>
-      ) : null}
-      {phase.kind === 'sent' ? (
-        <p className="fy-ask-page__sent" data-ask-sent="" role="status">
-          {phase.maybe
-            ? 'Sent — the machine may already have had it.'
-            : pressed === 'not-needed'
-              ? 'Closed as not needed.'
-              : 'Sent'}
-        </p>
-      ) : null}
-      {phase.kind === 'refused' ? (
-        <p className="fy-ask-page__error" data-ask-refused="" role="alert">
-          {phase.message}
-        </p>
-      ) : null}
+      {statusLines}
     </>
   );
   const slot: AgendaConversationSlotProps | undefined =
@@ -948,12 +970,12 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           topic: plainTitle(subject.title),
           onReplied: () => {
             setHint(
-              `Sent${who === undefined ? '' : ` to ${who}`}. ${open ? 'This stays open until you answer it.' : ''}`.trim(),
+              `Sent${who === undefined ? '' : ` to ${who}`}. ${open && !limited ? 'This stays open until you answer it.' : ''}`.trim(),
             );
           },
           // Send is the answer until the ask is closed: while one is on its way, or sent, another press is never a second message.
           // Before the whole ask is read nobody knows whether Send answers it: it waits, rather than go out as the wrong one.
-          ...((inWords !== undefined || (open && shown === undefined)) && !asking
+          ...((inWords !== undefined || (open && shown === undefined)) && !asking && !limited
             ? {
                 answerForm: () => {
                   if (inWords === undefined)
@@ -1077,6 +1099,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             ) : null}
             {readyRound === undefined ? null : (
               <ItemRound
+                limited={limited && open}
                 disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
@@ -1124,14 +1147,31 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 </Button>
               </div>
             ) : null}
-            {!open || shown === undefined ? (
+            {!open || shown === undefined || limited ? (
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
                 {need === undefined || owned || itemPage !== undefined ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
-                <div className="fy-ask-page__after">{note}</div>
+                {limited && open ? (
+                  <>
+                    {itemPage === undefined && readyRound?.action.type === 'form' ? (
+                      <FieldsRead fields={readyRound.action.fields} />
+                    ) : null}
+                    {olderForm.state === 'ready' ? <FieldsRead fields={olderForm.fields} /> : null}
+                    <LimitedOptions
+                      choices={choices}
+                      why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
+                    />
+                    <p className="fy-ask-page__line" data-ask-limited="" role="status">
+                      {LIMITED_DEVICE_LINE}
+                    </p>
+                    {statusLines}
+                  </>
+                ) : (
+                  <div className="fy-ask-page__after">{note}</div>
+                )}
               </>
             ) : (
               <AskNeed
@@ -1240,7 +1280,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 )}
               </AskNeed>
             )}
-            {after === undefined || !open ? null : (
+            {after === undefined || !open || limited ? null : (
               <p className="fy-ask-page__line" data-agenda-after="">
                 After you reply: {after}
               </p>

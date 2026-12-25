@@ -47,6 +47,8 @@ const harness = (): Harness => {
     bodies: [],
     client: {
       call: async <Answer = unknown>(route: string, init?: { body?: unknown }): Promise<Answer> => {
+        // The app's own grant read (a limited device is offered neither Stop nor Resume) is not a ferret call: it is unreadable here, so every action stays.
+        if (route === 'GET /v1/grants') throw Object.assign(new Error('not served here'), { status: 404 });
         state.calls.push(route);
         state.bodies.push(init?.body);
         const refusal = state.refuse.get(route);
