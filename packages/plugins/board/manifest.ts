@@ -30,7 +30,6 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
-import { LoopsWatchStartedV1 } from '@ferretry/plugin-loops/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
@@ -62,6 +61,7 @@ import {
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
   HeldLinesFileSchema,
+  TaskWorkStarted,
 } from './contract/index.ts';
 import { LOOPS } from './contract/loops-file.ts';
 import { REVIEWS } from './contract/reviews-file.ts';
@@ -1124,8 +1124,8 @@ export default definePlugin({
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
-    // `loops.v1.watch-started`: a watch now runs on a task, so the topic it hangs on is brought back if it was archived.
-    subscribes: [AskAnsweredV2, AsksChangedV2, LoopsWatchStartedV1],
+    // `board.task-work-started`: something of another plugin now works on a task, so the topic it hangs on is brought back if it was archived.
+    subscribes: [AskAnsweredV2, AsksChangedV2, TaskWorkStarted],
   },
 
   hooks: {

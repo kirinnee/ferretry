@@ -401,10 +401,10 @@ export default implementDaemon(manifest, {
           world.asksChanged();
           needsRead.asksChanged();
         },
-        // A watch started on a task (Loops): the topic the task hangs on is brought back if it was archived.
-        'loops.v1.watch-started': async started => {
-          // Loops names the task by its id as Board wrote it; an id Board does not hold wakes nothing.
-          await world.topicHooks.watchStarted(started.task as TaskId);
+        // Something of another plugin began to work on a task: the topic the task hangs on is brought back if it was archived.
+        'board.task-work-started': async started => {
+          // The task is named by its id as Board wrote it; an id Board does not hold wakes nothing.
+          await world.topicHooks.workStarted(started.task as TaskId);
         },
         'asks.v2.answered': async wake => {
           if (wake.raiser !== manifest.id) return;

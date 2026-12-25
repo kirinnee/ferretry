@@ -1,0 +1,62 @@
+/* WHAT AGENDA DRAWS ON A TOPIC'S PAGE (Work E16): the rows of Decisions and of the Log. The page round them, and its quiet words
+   (`fy-topic__muted`), are Topics'. Tokens and `kt-` classes only. */
+.fy-topic__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-topic__decision,
+.fy-topic__log-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  padding: var(--gap-sm);
+  min-width: 0;
+}
+.fy-topic__decision-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  align-items: baseline;
+}
+.fy-topic__decision-title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-topic__why {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+.fy-topic__answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-topic__error {
+  color: var(--err);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .fy-topic__answers .kt-btn {
+    flex: 1 1 100%;
+    min-height: var(--control-h);
+  }
+}
+/* A task's title in the Log opens that task: a tap target of the floor's height (the phone's 44 px; no change where the floor is 0). */
+.fy-topic__log-row a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-floor);
+}
+.fy-topic__log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+}

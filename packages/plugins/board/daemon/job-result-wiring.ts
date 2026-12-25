@@ -4,7 +4,15 @@ import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract
 import type { ResultRepairTaker, Task, TaskId } from '../contract/index.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import { type AlertAbout, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
-import { GOT_IT, type OwnItem, parsePassEntry, REPAIR_ALL, resultPresses, resultWords } from './lib/work/job-result.ts';
+import {
+  GOT_IT,
+  type OwnItem,
+  parsePassEntry,
+  parseResultEntry,
+  REPAIR_ALL,
+  resultPresses,
+  resultWords,
+} from './lib/work/job-result.ts';
 import { ResultService } from './lib/work/job-result-service.ts';
 import { TinyDoneService } from './lib/work/tiny-done-service.ts';
 import type { ItemApplied } from './lib/work/no-review-service.ts';
@@ -15,6 +23,7 @@ import {
   isBuiltBefore,
   isNotCommitted,
   LEAVE_IT,
+  NOT_COMMITTED,
   offersCommit,
 } from './lib/work/not-committed.ts';
 import type { RealChange } from './lib/work/real-change.ts';
@@ -60,11 +69,15 @@ export interface ResultNeeds {
     /** The tasks a watch runs on; `undefined`: nobody can say. */
     readonly watched: () => Promise<readonly string[]>;
   };
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
+  /** `'stopped'`: its ferret does not run and was not started, so nobody read it. */
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
+  /** The ferret that would not hear a word now, because it is stopped and the Board may not start it; `undefined`: it is heard. */
+  readonly deaf?: (ferret: string) => Promise<{ readonly ferret: string; readonly byOwner: boolean } | undefined>;
   readonly warn: (message: string) => void;
 }
 
 export function resultWiring(needs: ResultNeeds) {
+  const holderOf = (task: Task): string => task.assignee ?? task.owner;
   const own = async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> => {
     const pages = await Promise.all(
       ([`ferret:${ferret}`, `task:${task}`] as const).map(
@@ -101,6 +114,20 @@ export function resultWiring(needs: ResultNeeds) {
     return id.success ? await needs.ferrets.get(id.data) : undefined;
   };
 
+  const nameOf = async (ferret: string): Promise<string> => (await known(ferret))?.name ?? ferret;
+
+  /** Why "Commit it" would reach nobody now; `undefined`: its ferret hears it, or is started for it. */
+  const notHeard = async (id: TaskId): Promise<ItemApplied | undefined> => {
+    const task = await needs.store.get(id, { tail: HISTORY });
+    const deaf = task === undefined ? undefined : await needs.deaf?.(holderOf(task));
+    if (deaf === undefined) return undefined;
+    const name = await nameOf(deaf.ferret);
+    return {
+      refused: `${name} has stopped${deaf.byOwner ? ' (you stopped it)' : ''}, so nobody commits this yet. Press Resume on ${name}'s page, then press Commit it here again.`,
+      kind: 'final',
+    };
+  };
+
   const working = async (ferret: string): Promise<boolean> => {
     const state = (await known(ferret))?.state;
     return state === 'working' || state === 'starting';
@@ -135,7 +162,7 @@ export function resultWiring(needs: ResultNeeds) {
       if (!isBuiltBefore(await needs.change(task), await needs.change(task, since))) return false;
       return (await heldBy(effectiveAssignee(task))).every(held => held === task.id);
     },
-    nameOf: async ferret => (await known(ferret))?.name ?? ferret,
+    nameOf,
     working,
     lastWords: async ferret => {
       const last = (await needs.tail(ferret, TAIL)).findLast(
@@ -148,7 +175,9 @@ export function resultWiring(needs: ResultNeeds) {
     items: {
       own,
       known: async entry => (await needs.asks.state(entry)) !== 'none',
-      raisedSince: async (prefix, since) => await needs.asks.raisedSince(prefix, since),
+      // An item that says an answer was not heard tells no result: it never stands in for one.
+      raisedSince: async (prefix, since) =>
+        await needs.asks.raisedSince(prefix, since, entry => parsePassEntry(entry) !== undefined),
       raise: async (entry, record, task) =>
         await needs.asks.raise(entry, {
           task: record.task,
@@ -168,8 +197,32 @@ export function resultWiring(needs: ResultNeeds) {
       addFact: async (by, item, fact, key) =>
         (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
     },
-    tell: async (task, text, key) =>
-      await needs.tell(task.assignee ?? task.owner, text, key, { task: task.id, start: true }),
+    tell: async (task, text, key) => await needs.tell(holderOf(task), text, key, { task: task.id, start: true }),
+    unheard: async (task, entry, said) => {
+      const holder = holderOf(task);
+      const name = await nameOf((await needs.deaf?.(holder))?.ferret ?? holder);
+      await needs.asks.raise(entry, {
+        ...{ task, topic: await needs.topicOf(task), about: 'Not heard' },
+        premise: `${name} has stopped and did not start again, so your answer did not reach it.${said.commit ? ` ${NOT_COMMITTED}` : ''}`,
+        context: said.repair === true ? 'You pressed: Repair them all' : said.words === undefined ? '' : `You wrote: ${said.words}`,
+        whereWeAre: `${inWords(task)} is finished.`,
+        ...(said.commit
+          ? {
+              ...COMMIT_QUESTION,
+              recommended: COMMIT_IT,
+              after: `First press Resume on ${name}'s page.${said.words === undefined ? '' : ' Write your words again with your press: it does not send the old ones.'} ${COMMIT_QUESTION.after}`,
+            }
+          : {
+              presses: [{ id: GOT_IT, label: 'Got it', detail: 'You have read it.' }],
+              recommended: GOT_IT,
+              why: 'It only wants to be read.',
+              after:
+                said.repair === true
+                  ? `Press Resume on ${name}'s page and ask it there to repair the small notes. They stand on the task.`
+                  : `Press Resume on ${name}'s page and write it there. Your words stand on the task too.`,
+            }),
+      });
+    },
     warn: needs.warn,
   });
 
@@ -201,20 +254,25 @@ export function resultWiring(needs: ResultNeeds) {
     },
     /** An answer to a result item; `undefined` when the entry is another's. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
+      const task = parseResultEntry(entry);
+      if (task === undefined) return undefined;
+      // Only an item that tells a result has the press to repair its notes; one that says an answer was not heard has none.
       const pass = parsePassEntry(entry);
-      if (pass === undefined) return undefined;
-      const { task, at } = pass;
       const { effect, text, choice } = answer.answer;
       if (effect === 'choose') {
         if (!isOwner(answer.by)) return { refused: 'only the owner answers this', kind: 'final' };
         if (choice === undefined || ![COMMIT_IT, LEAVE_IT, GOT_IT, REPAIR_ALL].includes(choice))
           return { refused: 'that is not one of the answers this question offers', kind: 'final' };
         if (choice === COMMIT_IT) {
+          // Said before the press is recorded, so the item stays. With words it is recorded all the same: a refused press would lose them.
+          if (!committed && text === undefined) return (await notHeard(task)) ?? 'applied';
           if (committed) await service.commit(task, text, answer.answerId);
           return 'applied';
         }
       }
       // Asked BEFORE the answer is recorded: refused now, the item stays open and the press can be made again. Recorded, it would be gone.
+      if (choice === REPAIR_ALL && pass === undefined)
+        return { refused: 'that is not one of the answers this question offers', kind: 'final' };
       if (!committed && choice === REPAIR_ALL && needs.repairer?.() === undefined)
         return {
           refused:
@@ -224,8 +282,8 @@ export function resultWiring(needs: ResultNeeds) {
       if (committed && effect !== 'dismiss' && text !== undefined)
         await service.wrote(task, text, answer.answerId, isOwner(answer.by));
       // The press is given on to the repairer whose request is the pass's own, so a press again, or one replayed after a restart, starts nothing.
-      if (committed && choice === REPAIR_ALL) {
-        const pressed = await service.repair(task, at, answer.answerId);
+      if (committed && choice === REPAIR_ALL && pass !== undefined) {
+        const pressed = await service.repair(task, pass.at, answer.answerId);
         if (pressed.kind === 'refused') needs.warn(`the small notes of ${task} were not repaired: ${pressed.why}`);
       }
       return 'applied';

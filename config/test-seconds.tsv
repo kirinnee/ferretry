@@ -7157,7 +7157,7 @@ int	0.9	packages/plugins/board/tests/integration/board/task-search.test.ts
 int	0.9	packages/plugins/board/tests/integration/board/topic-activity.test.ts
 int	0.6	packages/plugins/board/tests/integration/board/topic-archive-probes.test.ts
 int	1.3	packages/plugins/board/tests/integration/board/topic-attach.test.ts
-int	0.9	packages/plugins/board/tests/integration/board/work-dispatch-loops.test.ts
+int	0.9	packages/plugins/loops/tests/integration/work-dispatch-loops.test.ts
 int	3.5	packages/plugins/board/tests/integration/board/work-dispatch.test.ts
 int	0.6	packages/plugins/board/tests/integration/board/work-join.test.ts
 int	0.1	packages/plugins/board/tests/integration/board/work-lane-pages.test.ts

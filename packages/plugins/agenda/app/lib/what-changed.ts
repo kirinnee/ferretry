@@ -1,100 +1,73 @@
 /**
- * WHAT CHANGED SINCE THE REWRITE (Work wiring E20b). A topic and an agenda are written WHOLE, so what changed is the current
- * document against the PREVIOUS STORED version of the same object, which the daemon keeps (`GET …/previous`): no per-device
- * "last read", no receipt. Which parts differ is Asks' rule (`topicChanges`, `agendaChanges`, called here, never copied); this
- * file only reads the two documents, checks they are one pair, and hands the changes on.
- *
- * A pair is one pair: the previous version names the version it precedes (`of`), and when that is not the document just read
- * (it was rewritten between the two reads) both are read once more, then the control says it moved.
+ * WHAT THE LAST REWRITE OF AN ITEM (or of a topic opened as an ask) CHANGED: which routes hold the document and the version before it,
+ * and which parts differ (Asks' `agendaChanges` and `topicChanges`, called, never copied). That the two are one pair is the shell's
+ * (`changeReads`); both documents are read here by their own two routes.
  */
 
 import {
   AgendaBodySchema,
   AgendaRoundSchema,
   agendaChanges,
-  type Change,
   TopicBodySchema,
   topicChanges,
 } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
+import { type ChangeReads, changeReads } from '../shell.ts';
 import { type AgendaCall, agendaCall } from './agenda-call.ts';
 import { AGENDA_ONE, AGENDA_PREVIOUS, TOPIC_ONE, TOPIC_PREVIOUS } from './agenda-wire.ts';
 
 export type ChangeKind = 'topic' | 'agenda';
-
-const StampSchema = z.object({ etag: z.string(), at: z.string() });
 
 /** The agenda's document as a read gives it: the rounds carry the reply stamped on them. Lenient: an extra field is not a refusal. */
 const AgendaDocSchema = AgendaBodySchema.omit({ rounds: true })
   .extend({ rounds: z.array(AgendaRoundSchema) })
   .loose();
 
-const TopicReadSchema = z.object({
-  etag: z.string(),
-  previous: StampSchema.optional(),
-  topic: TopicBodySchema.loose(),
-});
 const AgendaReadSchema = z.object({
   etag: z.string(),
-  previous: StampSchema.optional(),
+  previous: z.object({ etag: z.string(), at: z.string() }).optional(),
   agenda: AgendaDocSchema,
-});
-const TopicPreviousSchema = z.object({
-  etag: z.string(),
-  of: z.string(),
-  at: z.string(),
-  topic: TopicBodySchema.loose(),
 });
 const AgendaPreviousSchema = z.object({ etag: z.string(), of: z.string(), at: z.string(), agenda: AgendaDocSchema });
 
-/** Whether the object has a previous version, and when that version was written. `undefined`: it has been written once. */
-export const readPrevious = async (
-  client: AgendaCall,
-  kind: ChangeKind,
-  id: string,
-): Promise<{ readonly at: string } | undefined> => {
+const TopicDocSchema = TopicBodySchema.loose();
+const TopicReadSchema = z.object({
+  etag: z.string(),
+  previous: z.object({ etag: z.string(), at: z.string() }).optional(),
+  topic: TopicDocSchema,
+});
+const TopicPreviousSchema = z.object({ etag: z.string(), of: z.string(), at: z.string(), topic: TopicDocSchema });
+
+const topicVersions = (client: AgendaCall, id: string) => {
   const params = { id };
-  const read =
-    kind === 'topic'
-      ? TopicReadSchema.parse(await agendaCall(client, TOPIC_ONE, { params }))
-      : AgendaReadSchema.parse(await agendaCall(client, AGENDA_ONE, { params }));
-  return read.previous === undefined ? undefined : { at: read.previous.at };
+  return {
+    current: async () => {
+      const read = TopicReadSchema.parse(await agendaCall(client, TOPIC_ONE, { params }));
+      return { etag: read.etag, previous: read.previous, document: read.topic };
+    },
+    previous: async () => {
+      const read = TopicPreviousSchema.parse(await agendaCall(client, TOPIC_PREVIOUS, { params }));
+      return { of: read.of, at: read.at, document: read.topic };
+    },
+    changes: topicChanges,
+  };
 };
 
-/** What the last rewrite changed, and when the version it replaced was written; `'moved'` when it was rewritten under the reader twice. */
-export interface ReadChanges {
-  readonly at: string;
-  readonly changes: readonly Change[];
-}
-
-const pairOf = async (client: AgendaCall, kind: ChangeKind, id: string): Promise<ReadChanges | 'moved' | 'none'> => {
+const agendaVersions = (client: AgendaCall, id: string) => {
   const params = { id };
-  if (kind === 'topic') {
-    const current = TopicReadSchema.parse(await agendaCall(client, TOPIC_ONE, { params }));
-    if (current.previous === undefined) return 'none';
-    const previous = TopicPreviousSchema.parse(await agendaCall(client, TOPIC_PREVIOUS, { params }));
-    return previous.of === current.etag
-      ? { at: previous.at, changes: topicChanges(previous.topic, current.topic) }
-      : 'moved';
-  }
-  const current = AgendaReadSchema.parse(await agendaCall(client, AGENDA_ONE, { params }));
-  if (current.previous === undefined) return 'none';
-  const previous = AgendaPreviousSchema.parse(await agendaCall(client, AGENDA_PREVIOUS, { params }));
-  return previous.of === current.etag
-    ? { at: previous.at, changes: agendaChanges(previous.agenda, current.agenda) }
-    : 'moved';
+  return {
+    current: async () => {
+      const read = AgendaReadSchema.parse(await agendaCall(client, AGENDA_ONE, { params }));
+      return { etag: read.etag, previous: read.previous, document: read.agenda };
+    },
+    previous: async () => {
+      const read = AgendaPreviousSchema.parse(await agendaCall(client, AGENDA_PREVIOUS, { params }));
+      return { of: read.of, at: read.at, document: read.agenda };
+    },
+    changes: agendaChanges,
+  };
 };
 
-/** The changes of the last rewrite of a topic or an agenda, as one consistent pair of reads (`undefined`: nothing earlier to compare with). */
-export const readChanges = async (
-  client: AgendaCall,
-  kind: ChangeKind,
-  id: string,
-): Promise<ReadChanges | undefined> => {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const pair = await pairOf(client, kind, id);
-    if (pair === 'none') return undefined;
-    if (pair !== 'moved') return pair;
-  }
-  throw new Error('It was rewritten while it was read. Try again.');
-};
+/** The reads behind "What changed" for one object. */
+export const changesOf = (client: AgendaCall, kind: ChangeKind, id: string): ChangeReads =>
+  kind === 'topic' ? changeReads(topicVersions(client, id)) : changeReads(agendaVersions(client, id));

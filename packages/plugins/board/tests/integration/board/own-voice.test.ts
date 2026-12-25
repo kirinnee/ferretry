@@ -3,7 +3,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { ConversationMessages, reminderPrefix } from '../../../daemon/adapters/messages.ts';
 import { ScheduledFerrets } from '../../../daemon/adapters/scheduled-ferrets.ts';
-import { startRefusal } from '../../../daemon/adapters/may-start.ts';
+import { ownersStop, startRefusal } from '../../../daemon/adapters/may-start.ts';
 
 /**
  * The Board speaks as the Board: its words are the daemon's own (never the owner's), a stopped ferret is never started by
@@ -161,6 +161,21 @@ describe('a message to a stopped ferret never starts it by itself', () => {
       expect(notes).toHaveLength(1);
       expect(notes[0]?.text).toContain('stopped on purpose');
     }
+  });
+
+  test('who would not hear is known before anything is sent: a ferret nobody may start, never one that runs or is started for the words', async () => {
+    expect(await world().messages.deaf('f1')).toBeUndefined();
+    // It ended by itself: it is started for the words, so it hears them.
+    expect(await world('stopped').messages.deaf('f1')).toBeUndefined();
+    const held = world('stopped');
+    expect(await ownersStop(held.ferrets, 'f1')).toBe(false);
+    held.ferrets.setCauses(F1, {
+      kind: 'read',
+      causes: [{ at: '2026-12-25T10:00:00.000Z', act: 'stop', actor: { kind: 'owner' }, bootId: 'b' }],
+    } as never);
+    expect(await held.messages.deaf('f1')).toBe('f1');
+    expect(await ownersStop(held.ferrets, 'f1')).toBe(true);
+    expect(held.notes).toEqual([]);
   });
 
   test('a damaged or unreadable cause record starts nothing either; one that ended by itself (a crash) is started again', async () => {

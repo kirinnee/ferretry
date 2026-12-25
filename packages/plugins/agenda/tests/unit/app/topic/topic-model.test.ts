@@ -1,27 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  answerChoices,
-  endedAgendas,
-  isWaiting,
-  mayHaveMoreOpen,
-  OPEN_AGENDAS_LISTED,
-  parseTopicTab,
-  rankedWaiting,
-  TOPIC_TABS,
-  updatedAgo,
-  waitingAgendas,
-} from '../../../../app/lib/topic-model.ts';
+import { isWaiting } from '@ferretry/core-asks/contract/v2';
+import { answerChoices, endedAgendas, rankedWaiting, waitingAgendas } from '../../../../app/lib/topic-model.ts';
 import { NO_RANKING } from '../../../../app/lib/topic-read.ts';
 import { summary } from '../../../support/app/topic-world.ts';
-
-describe('the topic page tabs', () => {
-  it('opens on Now unless the address names another of the five', () => {
-    expect(TOPIC_TABS).toEqual(['now', 'tasks', 'decisions', 'watches', 'log']);
-    expect(parseTopicTab(null)).toBe('now');
-    expect(parseTopicTab('nonsense')).toBe('now');
-    expect(parseTopicTab('watches')).toBe('watches');
-  });
-});
 
 describe('which agendas wait on the owner', () => {
   it('lists the open ones, most urgent first, then the one that waited longest', () => {
@@ -91,20 +72,6 @@ describe('the buttons an action offers', () => {
   });
 });
 
-describe('how long ago the topic moved', () => {
-  const now = Date.parse('2026-12-18T12:00:00.000Z');
-  it('says minutes, hours and days from the newest agenda', () => {
-    expect(updatedAgo(['2026-12-18T11:30:00.000Z', '2026-12-01T00:00:00.000Z'], now)).toBe('Updated 30 min ago');
-    expect(updatedAgo(['2026-12-18T11:59:59.000Z'], now)).toBe('Updated 1 min ago');
-    expect(updatedAgo(['2026-12-18T09:00:00.000Z'], now)).toBe('Updated 3 h ago');
-    expect(updatedAgo(['2026-12-15T12:00:00.000Z'], now)).toBe('Updated 3 d ago');
-  });
-  it('says nothing when no agenda says when', () => {
-    expect(updatedAgo([], now)).toBe('');
-    expect(updatedAgo(['not a time'], now)).toBe('');
-  });
-});
-
 describe('a choice with an option called later', () => {
   it('keeps Later apart: two buttons, two keys, and Later is still the snooze', () => {
     const choices = answerChoices({
@@ -128,12 +95,5 @@ describe('the order the board ranks the decisions in', () => {
 
   it('orders by urgency and age when the board ranks nothing', () => {
     expect(rankedWaiting(agendas, NO_RANKING).map(each => String(each.id))).toEqual(['A1', 'A2', 'A3']);
-  });
-
-  it('says there may be more when the read lists as many open agendas as it can', () => {
-    const full = Array.from({ length: OPEN_AGENDAS_LISTED }, (_, n) => summary(n + 1));
-    expect(mayHaveMoreOpen(full)).toBe(true);
-    expect(mayHaveMoreOpen(full.slice(1))).toBe(false);
-    expect(mayHaveMoreOpen([...full.slice(1), summary(99, { state: 'answered' })])).toBe(false);
   });
 });

@@ -17,6 +17,27 @@ export const neverTiny = (task: Wish): ReturnType<typeof neverTinyIn> =>
 
 /** A plan says the sign-in like this too; read in its Risk part alone, a wish may mean a door. */
 const WHO_GETS_IN = /\bwho (?:gets|can get) in\b/iu;
+/** "Nothing is deleted", "it does not wipe the list": the plan says that it leaves it alone. */
+const NOT = "(?<!\\b(?:nothing|none|no|not|never|nobody|without|doesn't|don't|won't)(?: [\\w-]+){0,3} )";
+const GONE =
+  '(?:deleted|erased|wiped|purged|removed|dropped|emptied|cleaned out|cleared out|thrown (?:away|out)|gone|lost|destroyed)';
+/**
+ * The deleting, as a plan's Risk part says it: in other words than a wish ("the old one is thrown away for good"), and with what goes
+ * standing before the word. A bare "removed" or "dropped" may be a button, so those count with "for good" or with something that is kept.
+ */
+const TAKES_AWAY: readonly RegExp[] = [
+  new RegExp(`${NOT}\\b${GONE} (?:for ?(?:good|ever)|permanently)\\b`, 'iu'),
+  new RegExp(`${NOT}\\bpermanently ${GONE}\\b`, 'iu'),
+  new RegExp(
+    `${NOT}\\b(?:is|are|be|gets?|being) (?:[\\w-]+ )?(?:deleted|erased|wiped|purged|thrown away|cleaned out|emptied|destroyed)\\b`,
+    'iu',
+  ),
+  new RegExp(
+    `${NOT}\\b(?:(?:delet|eras|wip|purg|remov)(?:e|es|ed|ing)|drop(?:s|ped|ping)?|destroy(?:s|ed|ing)?|empt(?:ies|ied|ying|y (?:the|all|out))|(?:throw|clean|clear)(?:s|ed|ing|n)? (?:away|out))(?: [\\w-]+){0,3} (?:entries|rows|records|data|databases?|tables?|backups?|users|accounts?|projects|orders|notes|messages|photos|history|everything|files|folders?)\\b(?! (?:column|button|heading|tab|icon|page|title|field|menu)s?\\b)`,
+    'iu',
+  ),
+  /\bcan(?:not| ?not|'t) (?:be (?:brought|got|put) back|be (?:restored|recovered)|come back)\b/iu,
+];
 
 /**
  * The same at the END, for the second look alone (`unseen.ts`): a wish need not name what its ferret then found ("an old code should stop
@@ -30,7 +51,8 @@ export const fourAtTheEnd = (task: Wish & Pick<Task, 'work'>): { readonly what: 
   if (wish !== undefined || triage === undefined) return wish;
   if (triage.risk.level === 'low' || spec?.approved === undefined) return undefined;
   const own = specSection(spec.markdown ?? '', 'Risk') ?? '';
-  return neverTinyIn(own) ?? (WHO_GETS_IN.test(own) ? { what: 'the sign-in' } : undefined);
+  const found = neverTinyIn(own) ?? (WHO_GETS_IN.test(own) ? { what: 'the sign-in' } : undefined);
+  return found ?? (TAKES_AWAY.some(each => each.test(own)) ? { what: 'deleting something' } : undefined);
 };
 
 const about = (task: Wish & Pick<Task, 'id'>, found: { readonly what: NeverTiny; readonly words: string }): string =>

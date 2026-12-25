@@ -3,7 +3,7 @@ import type { WatchActivitySource } from '@ferretry/core-asks/contract/v2';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
-import { LoopsWatchStartedV1 } from '../../contract/index.ts';
+import { TaskWorkStarted } from '@ferretry/plugin-board/contract';
 import { loopsDaemon } from '../../daemon/index.ts';
 import { memoryDb } from '../support/memory-db.ts';
 
@@ -35,7 +35,7 @@ const boot = async () => {
   const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets, board: {} } });
   const source = (): WatchActivitySource => taken.half?.hooks['topic.activity:loops'] as WatchActivitySource;
   const started = () =>
-    host.published.filter(event => event.event === LoopsWatchStartedV1.name).map(event => event.payload);
+    host.published.filter(event => event.event === TaskWorkStarted.name).map(event => event.payload);
   const call = async (method: string, path: string, body?: unknown) =>
     await host.request(method, path, body === undefined ? {} : { body });
   return { host, source, started, call };
@@ -53,7 +53,7 @@ describe('Loops’ half of topic.activity (key loops)', () => {
     await w.host.stop();
   });
 
-  test('a watch that starts publishes loops.v1.watch-started once; a start that is refused publishes nothing', async () => {
+  test('a watch that starts publishes board.task-work-started once; a start that is refused publishes nothing', async () => {
     const w = await boot();
     expect((await w.call('POST', '/v1/watches/F1', { spec: SPEC })).status).toBe(200);
     expect(w.started()).toEqual([{ task: 'F1' }]);
