@@ -306,7 +306,7 @@ words. A declaration without that map reaches no ferret, and a file the map cann
 `scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
 
 - **Texts stack.** A plugin's text speaks of its own thing only: it says "ask the owner", never where. Where the owner reads is said by one text, `agenda.md` (the agenda on) or `chat.md` (off).
-  A rule about two plugins is a few lines of their own, given only while both run (`when.withPlugin`): `agenda-topics.md`, `tasks-agenda.md`, `tasks-topics.md`. The loop's text (`loops.md`) alone says when a loop is worth it.
+  A rule about two plugins is a few lines of their own, given only while both run (`when.withPlugin`): `agenda-topics.md`, `tasks-agenda.md` (`tasks-chat.md` with the agenda off), `tasks-topics.md`. The loop's text (`loops.md`) alone says when a loop is worth it.
   `scripts/gen/tests/ferret-texts.test.ts` puts the texts together for each combination and holds three things: no word of what is off, nothing twice, at most 10,118 characters for all of them.
 
 ### Ferretry's own rules

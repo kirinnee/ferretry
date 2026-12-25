@@ -1155,6 +1155,7 @@ export default definePlugin({
     // Tasks only: no word of a loop, an item or a topic; a text about two is given only where both run.
     { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
     { id: 'tasks-agenda', text: 'instructions/tasks-agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'tasks-chat', text: 'instructions/tasks-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
     { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead' } },
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],

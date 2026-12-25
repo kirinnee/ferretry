@@ -12,6 +12,7 @@ const textOf = (name: string): string =>
   readFileSync(new URL(`../../instructions/${name}.md`, import.meta.url), 'utf8').trim();
 const BOARD_RULE = textOf('board');
 const WITH_ITEMS = textOf('tasks-agenda');
+const WITHOUT_ITEMS = textOf('tasks-chat');
 const WITH_TOPICS = textOf('tasks-topics');
 const HELPER_RULE = textOf('board-helper');
 
@@ -40,8 +41,14 @@ describe('the Board instruction', () => {
   // The owner, 25 Dec 2026: "make sure tasks are just tasks, without loops".
   test('speaks of tasks alone: of no loop, no agenda and no topic; a ferret may start helpers of its own', () => {
     expect(BOARD_RULE).not.toMatch(/loop|\brounds?\b|agenda|\bitems?\b|topic/iu);
-    expect(`${WITH_ITEMS}${WITH_TOPICS}`).not.toMatch(/loop|\brounds?\b/iu);
+    expect(`${WITH_ITEMS}${WITHOUT_ITEMS}${WITH_TOPICS}`).not.toMatch(/loop|\brounds?\b/iu);
     expect(BOARD_RULE).toContain('You may start helpers of your own, a builder and a reviewer, each with a sub-task');
+  });
+
+  test('with the agenda off the Board asks for the yes, and the ferret asks nothing about it', () => {
+    expect(WITHOUT_ITEMS).toContain('is asked for by the Board itself');
+    expect(WITHOUT_ITEMS).toContain('Ask nothing about it yourself.');
+    expect(WITHOUT_ITEMS).not.toMatch(/agenda|\bitems?\b/iu);
   });
 
   test('with items: the yes, one item for a spec, and one result; with topics: where the state of work stands', () => {

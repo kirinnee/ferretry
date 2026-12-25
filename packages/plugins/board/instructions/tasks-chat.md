@@ -1,0 +1,1 @@
+**Tasks and this chat.** A plan that needs the owner's yes is asked for by the Board itself; they press it under "Waiting on you", on the task's page or in the chat. Ask nothing about it yourself. Your own questions go here, and so does the result of a job; the result stands on the task too.
