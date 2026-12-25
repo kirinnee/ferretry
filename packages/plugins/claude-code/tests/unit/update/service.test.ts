@@ -7,9 +7,9 @@ import {
   HarnessUpdateService,
 } from '../../../daemon/lib/update/service.ts';
 import type { ClaudeLocation, RunRequest, RunResult, StartupCheck } from '../../../daemon/lib/update/ports.ts';
-import type { HarnessInstalledVersion } from '../../../daemon/lib/update/recipes.ts';
+import { type HarnessInstalledVersion, VERIFIED_CLAUDE_CODE_VERSION } from '../../../daemon/lib/update/recipes.ts';
 
-const HOME = '/home/kirin';
+const HOME = '/home/sam';
 const PREFIX = `${HOME}/.nvm/versions/node/v22`;
 const CLAUDE = `${PREFIX}/bin/claude`;
 const T0 = Date.parse('2026-10-20T09:00:00.000Z');
@@ -22,7 +22,7 @@ class World {
   resolved = `${PREFIX}/lib/node_modules/@anthropic-ai/claude-code/cli.js`;
   version: HarnessInstalledVersion = { state: 'ok', version: '2.1.200' };
   startup: StartupCheck = { ok: true };
-  latest = { kind: 'ok', release: { version: '2.1.230', url: CHANGELOG } } as const;
+  latest = { kind: 'ok', release: { version: '2.1.999', url: CHANGELOG } } as const;
   latestAsked = 0;
   runs: RunRequest[] = [];
   script: ((run: RunRequest) => RunResult)[] = [];
@@ -171,13 +171,13 @@ describe('HarnessUpdateService.start', () => {
     const refusal = await refusalOf(service.start({}));
 
     should(refusal.code).equal(HARNESS_UPDATE_CODES.unverified);
-    should(refusal.unverified).eql({ target: '2.1.230', verified: '2.1.220' });
+    should(refusal.unverified).eql({ target: '2.1.999', verified: VERIFIED_CLAUDE_CODE_VERSION });
     should(world.runs).eql([]);
   });
 
   it('goes past the verified version with the yes', async () => {
     const world = new World();
-    world.script = [world.installs('2.1.230')];
+    world.script = [world.installs('2.1.999')];
     const service = world.service();
 
     await service.start({ confirmUnverified: true });
@@ -186,13 +186,24 @@ describe('HarnessUpdateService.start', () => {
     should(after.job?.state === 'finished' && after.job.report.outcome).equal('succeeded');
   });
 
+  it('a machine NEWER than the tested version is never offered a step back and never blocked from its own version', async () => {
+    const world = new World();
+    world.version = { state: 'ok', version: '2.1.999' };
+    const view = await world.service().view();
+    should(view.verification).equal('unverified');
+    // Asking for the tested version (what `--to verified` does) is refused as not older: nothing is run, nothing is downgraded.
+    const refusal = await refusalOf(world.service().start({ target: VERIFIED_CLAUDE_CODE_VERSION }));
+    should(refusal.code).equal(HARNESS_UPDATE_CODES.notAvailable);
+    should(world.runs).eql([]);
+  });
+
   it('refuses when nothing is located, when already newest and when one is running', async () => {
     const world = new World();
     world.location = { outcome: 'absent', searched: [] };
     should((await refusalOf(world.service().start({}))).code).equal(HARNESS_UPDATE_CODES.notLocated);
 
     const newest = new World();
-    newest.version = { state: 'ok', version: '2.1.230' };
+    newest.version = { state: 'ok', version: '2.1.999' };
     should((await refusalOf(newest.service().start({}))).code).equal(HARNESS_UPDATE_CODES.notAvailable);
 
     const busy = new World();
@@ -323,7 +334,7 @@ describe('HarnessUpdateService, what a view and a refusal say about the less usu
     const view = await service.view();
 
     should(view.check).containEql({ state: 'failed', reason: 'could not reach npm' });
-    should(view.check.state === 'failed' && view.check.lastKnown?.latest.version).equal('2.1.230');
+    should(view.check.state === 'failed' && view.check.lastKnown?.latest.version).equal('2.1.999');
     should(view.available).be.true();
   });
 
@@ -355,7 +366,7 @@ describe('HarnessUpdateService, what a view and a refusal say about the less usu
 
     should(refusal.code).equal(HARNESS_UPDATE_CODES.unverified);
     should(refusal.message).containEql('could not learn which Claude Code version this would install');
-    should(refusal.unverified).eql({ verified: '2.1.220' });
+    should(refusal.unverified).eql({ verified: VERIFIED_CLAUDE_CODE_VERSION });
     should(world.runs).eql([]);
   });
 });
@@ -444,10 +455,10 @@ describe('HarnessUpdateService, the updates that do not go as planned', () => {
 
   it('says when the install went past the version it was offered, and when its method is still behind npm', async () => {
     const past = new World();
-    past.script = [past.installs('2.1.240')];
+    past.script = [past.installs('2.1.1000')];
     const service = past.service();
     await service.start({ confirmUnverified: true });
-    should(reportOf(await finished(service))?.message).containEql('(newer than the 2.1.230 you were offered)');
+    should(reportOf(await finished(service))?.message).containEql('(newer than the 2.1.999 you were offered)');
 
     const behind = new World();
     behind.resolved = '/opt/homebrew/Caskroom/claude-code/2.1.200/claude';
@@ -456,7 +467,7 @@ describe('HarnessUpdateService, the updates that do not go as planned', () => {
     await brew.start({ confirmUnverified: true });
     const report = reportOf(await finished(brew));
     should(report?.outcome).equal('succeeded');
-    should(report?.message).containEql('This install method does not have 2.1.230 yet.');
+    should(report?.message).containEql('This install method does not have 2.1.999 yet.');
   });
 
   it('says the old version could not be put back when the rollback fails or does not restore it, with the command to run', async () => {

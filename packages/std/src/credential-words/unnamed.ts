@@ -1,4 +1,5 @@
 import { namesCredential } from './words.ts';
+import { versionWordRanges } from './version-word.ts';
 import { shannonEntropy } from './write-rule.ts';
 
 /**
@@ -9,8 +10,10 @@ import { shannonEntropy } from './write-rule.ts';
  */
 export function unnamedSecretRanges(text: string): readonly { readonly start: number; readonly end: number }[] {
   const ranges: { start: number; end: number }[] = [];
+  const versions = versionWordRanges(text);
   for (const match of text.matchAll(/[A-Za-z0-9+/_-]{32,}={0,2}/gu))
     if (
+      !isVersionRun(text, match.index, match[0], versions) &&
       !isPathLike(match[0]) &&
       !(isCodeIdentifier(match[0]) && !assignedToCredential(text, match.index)) &&
       shannonEntropy(match[0]) >= 3.5
@@ -29,6 +32,23 @@ const ASSIGNED_KEY = /([A-Za-z0-9_.-]+)["'`]?\s*(?::=|=>|[=:])\s*["'`]?$/u;
 export function assignedToCredential(text: string, at: number): boolean {
   const key = ASSIGNED_KEY.exec(text.slice(Math.max(0, at - 64), at))?.[1];
   return key !== undefined && namesCredential(key.split('.').at(-1) ?? key);
+}
+
+/**
+ * Whether a run is a VERSION WORD (`version-word.ts`) and nothing more: the run IS the hex, or ends in it with only a path
+ * of words (`NixOS/nixpkgs/`) in front. A place assigned to a credential name (`TOKEN=github:…`) is no version.
+ */
+function isVersionRun(
+  text: string,
+  start: number,
+  run: string,
+  versions: readonly { readonly start: number; readonly end: number; readonly placeStart: number }[],
+): boolean {
+  const end = start + run.length;
+  const version = versions.find(word => word.end === end && word.start >= start);
+  if (version === undefined || assignedToCredential(text, version.placeStart)) return false;
+  const lead = text.slice(start, version.start);
+  return lead === '' || isPathLike(lead);
 }
 
 /** Spelled-out acronyms that carry no vowel; any other all-caps token must look like a word. */

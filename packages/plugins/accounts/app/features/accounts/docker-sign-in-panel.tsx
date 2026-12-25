@@ -5,8 +5,8 @@
  * there too).
  *
  * It shows what the daemon reads (never a guess): while it loads, nothing can be chosen. Turning it OFF is written at
- * once. Turning it ON is the loosening, so the daemon holds it for the owner: the switch stays off and the line below says
- * it waits. A refused or failed change leaves the switch where it was and says so in fixed words, never an echo.
+ * once. Turning it ON is the loosening, so the daemon asks for the passkey first; where it has to wait for the owner all the same,
+ * the switch stays off and the line below says so. A refused or failed change leaves the switch where it was and says so in fixed words, never an echo.
  */
 import { type ReactNode, useEffect, useState } from 'react';
 import { DOCKER_SIGN_IN_WORDS, type DockerSignInView } from '../../../contract/docker-sign-in.ts';

@@ -488,6 +488,7 @@ export const ReviveStateSchema = z.object({
         crashRevives: z.number().int().min(0),
         streak: z.object({ login: z.string().min(1).optional(), times: z.array(Instant) }).optional(),
         recent: z.array(Instant).optional(),
+        restarts: z.array(Instant).optional(),
         capNoticedAt: Instant.optional(),
       }),
     )

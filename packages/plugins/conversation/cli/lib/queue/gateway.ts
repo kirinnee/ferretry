@@ -5,6 +5,7 @@ import {
   type QueuedMessage,
   QueuedMessageSchema,
 } from '@ferretry/core-mailbox/contract';
+import { readStartWait, START_WAIT_ROUTE, START_WAIT_TIMEOUT_MS } from '../start-wait.ts';
 import type { QueueGateway } from './ports.ts';
 
 /** Reads and changes the queue routes through the plugin client; replies are parsed against the contract. */
@@ -16,6 +17,13 @@ export class ClientQueueGateway implements QueueGateway {
       params: { ferretId: ferret },
     });
     return FerretQueueSchema.parse(answer).messages;
+  }
+
+  async startWait(ferret: string): Promise<string | undefined> {
+    return await readStartWait(
+      async () =>
+        await this.client.call(START_WAIT_ROUTE, { params: { ferretId: ferret }, timeoutMs: START_WAIT_TIMEOUT_MS }),
+    );
   }
 
   async edit(ferret: string, messageId: string, text: string): Promise<QueuedMessage> {

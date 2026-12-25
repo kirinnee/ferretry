@@ -1,3 +1,4 @@
+import type { DrivenAssist } from '../lib/driven-keys.ts';
 import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
 import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
@@ -6,8 +7,10 @@ import { episodeFingerprint, StateMachineMembers } from '../adapters/index.ts';
 import { agendaDialogNotices, dialogWait } from '../dialogs.ts';
 import { watchableDialogs } from '../login-ended-dialog.ts';
 import { ferretCommandPrompt } from '../command-prompt.ts';
-import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';
-import { ferretScreenState } from '../screen-state.ts';
+import { dialogRuleSource, ferretClearPane, type SayHint } from '../dialog-clear.ts';
+import { hintSay } from '../hint-say.ts';
+import { isTerminalStatus } from '../lib/types.ts';
+import { ferretScreenState, unreadOf } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
 import { apartFromHooksReview } from '../lib/hooks-trust.ts';
@@ -67,16 +70,42 @@ function register({
   const offlineNow = async (): Promise<boolean> => (await late.outage?.offlineNow()) ?? false;
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
-  const screenStateOf = ferretScreenState(ferrets, {
-    accountsHold: id => host.accounts?.()?.ownerHold?.(id),
-    // SIDE terminals the ferret opened, and its OWN pane (the app's Console, a `tmux attach`): the same two reads the stuck ladder makes
-    // (`terminal-holds.ts`). A read that cannot be proved is `undefined`, which is held.
-    viewers: async id => await sideTerminalViewers(terminals(), id as FerretId),
-    ownPane: async id =>
-      await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret)),
-    // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
-    pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
-  });
+  // One journal line whenever what a ferret's screen reads changes, with the FIVE facts that decided it (`unread` = could not be proved):
+  // a driven ferret that is never pressed says which fact it could not read.
+  const lastScreenRead = new Map<string, string>();
+  const screenStateOf = ferretScreenState(
+    ferrets,
+    {
+      accountsHold: id => host.accounts?.()?.ownerHold?.(id),
+      // SIDE terminals the ferret opened, and its OWN pane (the app's Console, a `tmux attach`): the same two reads the stuck ladder makes
+      // (`terminal-holds.ts`). A read that cannot be proved is `undefined`, which is held.
+      viewers: async id => await sideTerminalViewers(terminals(), id as FerretId),
+      ownPane: async id =>
+        await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret)),
+      // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
+      pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
+    },
+    nowMs,
+    (sessionId, state, facts) => {
+      const line = `${state} ${JSON.stringify(facts)}`;
+      if (lastScreenRead.get(sessionId) === line) return;
+      lastScreenRead.set(sessionId, line);
+      kernel.log.info('fleet.warden_screen_read', { sessionId, state, ...facts, unread: unreadOf(facts) });
+    },
+  );
+  // The proof every key in a ferret the owner drives passes, and the one Activity line it leaves (`driven-keys.ts`).
+  const driven: DrivenAssist = {
+    screen: screenStateOf,
+    memory: new StateMachineMembers(kernel.state, 'warden:driven-keys'),
+    note: ({ sessionId, outcome, detail, reason }) => {
+      acted(sessionId, 'nudge', outcome);
+      void late.service
+        .noteAct({ at: nowIso(), sessionId, action: 'nudge', outcome, by: 'warden', actor: 'auto', detail, reason })
+        .catch(error => kernel.log.info('fleet.warden_driven_note_failed', { reason: String(error).slice(0, 200) }));
+    },
+    record: (type, data) => kernel.log.info(type, data),
+    nowMs,
+  };
   const mayNudge = async (): Promise<boolean> => !(await offlineNow());
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);
   // One row per screen Warden leaves on its own: the same Activity line for the rule clear and the trust-folder keys.
@@ -86,7 +115,10 @@ function register({
       .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
       .catch(error => kernel.log.info('fleet.warden_dialog_dismiss_unlisted', { reason: String(error).slice(0, 200) }));
   };
-  const pane = ferretClearPane(ferrets, mayNudge);
+  // The hint after a decline goes through Conversation's verified send as the Warden (never as the owner or a ferret): its ledger drops a
+  // repeat of one `sendId`, a busy ferret's hint is ONE queued message, and a dead ferret's is refused and forgotten.
+  const sayHint: SayHint = hintSay(conversation, fleetNow);
+  const pane = ferretClearPane(ferrets, mayNudge, sayHint);
   const mechanical = new MechanicalPrompts({
     offlineNow,
     offlineKnown,
@@ -111,7 +143,8 @@ function register({
       builtIn: dialogRules.isBuiltIn,
       screenState: screenStateOf,
       nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
-      ...ferretClearPane(ferrets, mayNudge),
+      ...ferretClearPane(ferrets, mayNudge, sayHint),
+      nowMs,
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
       memory: new StateMachineMembers(kernel.state, ref),
       record: (type, data) => kernel.log.info(type, data),
@@ -154,9 +187,13 @@ function register({
     },
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
-    ...ferretClearPane(ferrets, mayNudge),
+    ...ferretClearPane(ferrets, mayNudge, sayHint),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
+    alive: async id => {
+      const session = (await fleetNow()).find(each => each.config.id === id);
+      return session === undefined ? undefined : !isTerminalStatus(session.state.status);
+    },
     fingerprint,
     deleteHint: async (sessionId, command) => await trashHints.hint(sessionId, command),
     ends: new DeclineEnds(new StateMachineMembers(kernel.state, DECLINE_ENDS_REF)),
@@ -176,6 +213,7 @@ function register({
         );
     },
     record: (type, data) => kernel.log.info(type, data),
+    left: (sessionId, why) => kernel.log.info('fleet.warden_command_left', { sessionId, why }),
   });
   // The ferrets on the hooks review screen this look: not this feature's to clear, so their receipts are kept (200 honours them).
   let onHooksReview: readonly string[] = [];
@@ -227,7 +265,7 @@ function register({
   };
   contributeRoutes(host.routes, commandOverruleRoutes(overrules));
   return {
-    bindings: { builtInRules, newDialogClear },
+    bindings: { builtInRules, newDialogClear, driven },
     port,
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {

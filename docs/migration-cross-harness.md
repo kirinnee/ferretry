@@ -30,6 +30,8 @@ with one plain sentence and starts nothing; a relaunch on the runtime and login 
 The 256 MB bound applies only to a copy (an ordinary resume reads the owner records in windows, whatever the size); the transcript is found under the logical or the physical (linked-folder) spelling Claude keys it by, the copy is written beside it, the launch record names that folder (`project`) so Ferretry's own transcript reader (the mailbox's proof of a send) opens the file Claude resumes, and a conversation found under neither is said, not skipped. Nobody ever chooses
 "Change login".
 
+**A move asks first.** Every one of those refusals is also a read-only question the harness answers (`Harness.resumeRefusal`: the refusal's own sentence, or nothing). A move onto another login asks it BEFORE it writes or stops anything, and again right before the live pane is let go (a ferret that only wrote more still goes; one that ran a subagent in between does not). A no is a `409 conversation_unresumable` that ends "Nothing was changed.": the ferret stays alive where it is, the record untouched. A question that breaks is a refusal, never a yes; a harness without the question keeps the launch's own check.
+
 That copy is written BEFORE the launch, so the launch already names it. Claude can also make such a copy by itself while a ferret
 runs (its "Copy and continue" screen) or start another conversation (`/clear`); Ferretry then follows the conversation Claude
 reports when the new file's own lineage line (`derived-from`) proves it came from the held one (an older Claude without it: a copy whose
