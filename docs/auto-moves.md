@@ -42,7 +42,7 @@ cache across a change of the mark.
 
 A move by itself still stops for everything an approved move stops for: something of the owner's open on the ferret, a
 background job the Warden may not stop (it first waits `waitMinutes` for such jobs to end by itself, moves at once if they do, and
-tells the lead once with their names if they have not), the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
+tells the lead once with their names if they have not; a move you approved waits the same and is then made without a second approval), the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
 stays where it is, the reason is recorded under Recent actions, and **no proposal is raised** for it (the owner already said
 the Warden may move it; what is in the way is not a question for them).
 
