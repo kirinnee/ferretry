@@ -51,6 +51,11 @@ export interface TaskFacts {
 export interface RoundBoard {
   /** The task, or `undefined` when there is none. */
   facts(task: string): Promise<TaskFacts | undefined>;
+  /**
+   * Loop or no loop, as the Board keeps it: `no` says nobody puts this task on rounds. `undefined` when nothing was decided, its file
+   * cannot be read, or the Board has no such answer: then rounds start as ever.
+   */
+  loopOf(task: string): Promise<'yes' | 'no' | undefined>;
   /** The owner's own words the task comes from, as the Board says whose they are. A Board that is off, or a task that is gone, THROWS: no role starts without them. */
   words(task: string): Promise<OwnerWords>;
   /**
@@ -103,6 +108,16 @@ interface StartedRole {
   readonly ferret: string;
 }
 
+/**
+ * Why a start was refused. A plain sentence may clear by waiting; `certain` cannot (no such harness, a model that cannot be served, the
+ * folder, the state home); `over` is a request id that a launch which FAILED used up, so it answers the same for ever.
+ */
+export type StartRefusal =
+  | string
+  | { readonly certain: true; readonly sentence: string }
+  | { readonly over: true; readonly sentence: string }
+  | { readonly sentence: string };
+
 export interface RoundFerrets {
   /**
    * Starts a role's ferret under the lead (`by: 'loop'`), idempotent on `requestId`: a replay answers the SAME ferret. A refusal
@@ -115,7 +130,7 @@ export interface RoundFerrets {
     readonly runtime: string;
     readonly title: string;
     readonly prompt: string;
-  }): Promise<Result<StartedRole, string>>;
+  }): Promise<Result<StartedRole, StartRefusal>>;
   standing(ferret: string): Promise<RoleStanding>;
   /** Asks a live role to stop (polite). Never kills. */
   stop(ferret: string, reason: string): Promise<void>;
@@ -182,6 +197,6 @@ export interface RoundLimits {
   gate(project: string): Promise<{ readonly open: true } | { readonly open: false; readonly reason: string }>;
   /** How many round ferrets may be alive at once on the machine (`concurrentRuns`), and in this project. */
   ceiling(project: string): { readonly machine: number; readonly project: number };
-  /** The wall clock one role may have (the project's `run.minutes`). */
+  /** The wall clock the project bounds a role with: its `run.minutes` when its file NAMES one, else infinite (a role keeps only its own clock: `ROUND_TIMES`). */
   roleMs(project: string): number;
 }

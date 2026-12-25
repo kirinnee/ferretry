@@ -8,7 +8,7 @@ import should from 'should';
 import { FindQuerySchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { FindViews } from '../../../daemon/lib/board/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
-import { PROJECT, world, FakeProjects } from '../../support/board.ts';
+import { PROJECT, world, FakeProjects, findPorts } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -21,7 +21,7 @@ const open = async () => {
   const rig = await boardDbRig();
   rigs.push(rig);
   const ports = world({ store: rig.store as never, projects: new FakeProjects() });
-  const views = new FindViews({ ...ports, store: rig.store });
+  const views = new FindViews({ ...findPorts(ports), store: rig.store });
   const find = new FindReader({
     store: rig.store,
     viewsOf: async tasks => await views.viewsOf(tasks),

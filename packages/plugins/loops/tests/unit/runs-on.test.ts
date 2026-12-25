@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { reportRunsOn } from '../../daemon/lib/rounds/runs-on.ts';
+import { buildRunsOn, reportRunsOn } from '../../daemon/lib/rounds/runs-on.ts';
 
 const run = (task: string) => ({ task }) as never;
 
@@ -56,5 +56,40 @@ describe('telling the Board which tasks have a round run now', () => {
     });
     await report();
     expect(warned).toHaveLength(1);
+  });
+});
+
+describe('the job that tells the Board every 15 seconds', () => {
+  const rigJob = (active: () => Promise<readonly unknown[]>) => {
+    const jobs: { id: string; schedule: unknown; run: () => Promise<void> }[] = [];
+    const warned: string[] = [];
+    const told: (readonly string[])[] = [];
+    buildRunsOn({
+      kernel: {
+        jobs: { add: (job: never) => void jobs.push(job) },
+        log: { warn: (what: string) => void warned.push(what) },
+      } as never,
+      runs: { active } as never,
+      board: () => ({ work: { roundsRunning: async (tasks: readonly string[]) => void told.push(tasks) } }) as never,
+    });
+    return { jobs, warned, told };
+  };
+
+  test('adds ONE job that reads the runs and hands the Board the set', async () => {
+    const { jobs, told } = rigJob(async () => [run('F1')]);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.id).toBe('loops-runs-on');
+    await jobs[0]?.run();
+    expect(told).toEqual([['F1']]);
+  });
+
+  test('says through the kernel log when the runs cannot be read, and tells the Board nothing', async () => {
+    const { jobs, warned, told } = rigJob(async () => {
+      throw new Error('disk full');
+    });
+    await jobs[0]?.run();
+    expect(told).toEqual([]);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('loops: ');
   });
 });

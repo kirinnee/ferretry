@@ -22,8 +22,8 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
-import { ownerWordsOf } from './owner-words.ts';
 import { standingAfterRestart } from './restart-wait.ts';
+import { ownerWordsOf } from './owner-words.ts';
 import type { RoundFamily } from './run-family.ts';
 import type {
   CommandResult,
@@ -104,6 +104,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
+    loopOf: async task => await board()?.work?.loopOf(task as never),
     words: async task => {
       const api = present('the Board', board());
       const view = await api.card(task as never);
@@ -143,6 +144,16 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Ferrets' own codes of a refusal that waiting never clears. Any other code (and a code this build does not know) is NOT certain. */
+const CERTAIN_REFUSALS: ReadonlySet<string> = new Set([
+  'harness_not_installed',
+  'harness_no_member',
+  'unservable_model',
+  'folder',
+  'state_home',
+  'state_home_unresolved',
+]);
+
 /** What the look needs to know to wait for a restart's member: the clock, and whether a run names the ferret as one of its roles. */
 export interface RestartWatch {
   readonly nowMs: () => number;
@@ -168,7 +179,15 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
         { kind: 'agent', ferret: request.lead as FerretId },
         { requestId: request.requestId },
       );
-      return started.ok ? ok({ ferret: started.value }) : err(started.error.reason);
+      if (started.ok) return ok({ ferret: started.value });
+      const sentence = started.error.reason;
+      return err(
+        'over' in started.error && started.error.over === true
+          ? { over: true as const, sentence }
+          : CERTAIN_REFUSALS.has(started.error.code)
+            ? { certain: true as const, sentence }
+            : sentence,
+      );
     },
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
@@ -307,7 +326,11 @@ export const limitsAdapter = (sources: LimitSources): RoundLimits => ({
     machine: (sources.machine() ?? DEFAULT_MACHINE_LOOP_CEILING).concurrentRuns,
     project: (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).concurrentRuns,
   }),
-  roleMs: project => (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).run.minutes * 60_000,
+  // A project file that does not NAME `run.minutes` bounds no role (its own clock, 90 or 45 minutes, is the only one).
+  roleMs: project => {
+    const named = sources.project(project)?.run.minutes;
+    return named === undefined ? Number.POSITIVE_INFINITY : named * 60_000;
+  },
 });
 
 // ── git head and commands ───────────────────────────────────────────────────────────────────────────────────────────────

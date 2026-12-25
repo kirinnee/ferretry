@@ -10,6 +10,7 @@ import { defineConfig } from '@ferretry/kernel/contract';
 import {
   DEFAULT_MACHINE_LOOP_CEILING,
   DEFAULT_PROJECT_LOOP_SETTINGS,
+  DEFAULT_RUN_MINUTES,
 } from './limits.ts';
 import { type LoopFile, LoopFileSchema } from './loop-file.ts';
 import { loopFileNotes, machineCeilingNotes, projectSettingsNotes } from './not-in-effect.ts';
@@ -39,13 +40,29 @@ export const LOOPS_CONFIG = defineConfig({
   notes: loopFileNotes,
 });
 
+/**
+ * Naming `run.minutes` where none stood is a tightening for the rounds (a role keeps its own clock under it), but a REPEATING loop reads an
+ * unnamed one as {@link DEFAULT_RUN_MINUTES}: a number above that gives every repeating loop of the project more time, so it waits for the owner.
+ */
+const repeatingLoopRaise = (
+  before: ProjectSettingsFile | undefined,
+  after: ProjectSettingsFile | undefined,
+): readonly string[] => {
+  const now = after?.run.minutes;
+  return before?.run.minutes === undefined && now !== undefined && now > DEFAULT_RUN_MINUTES
+    ? [`run.minutes: a repeating loop may then run ${String(now)} minutes, not ${String(DEFAULT_RUN_MINUTES)}`]
+    : [];
+};
+
 export const LOOP_PROJECTS_CONFIG = defineConfig({
   collection: 'loop-projects',
   name: LOOP_PROJECT_NAME_PATTERN,
   schema: ProjectSettingsFileSchema,
   axis: 'configure',
-  loosens: (before: ProjectSettingsFile | undefined, after: ProjectSettingsFile | undefined) =>
-    settingsFileLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS, projectBuildLoosens)(before, after),
+  loosens: (before: ProjectSettingsFile | undefined, after: ProjectSettingsFile | undefined) => [
+    ...settingsFileLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS, projectBuildLoosens)(before, after),
+    ...repeatingLoopRaise(before, after),
+  ],
   notes: projectSettingsNotes,
 });
 

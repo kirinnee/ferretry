@@ -25,6 +25,7 @@ import {
   BoardQuerySchema,
   type SweepFile,
   type AnswersFile,
+  type HeldLinesFile,
 } from '../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
@@ -33,7 +34,9 @@ import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
+import { KernelLoopDecisions } from './adapters/store/loop-decisions.ts';
 import { KernelReviewMarks } from './adapters/store/review-marks.ts';
+import type { LoopsFile } from '../contract/loops-file.ts';
 import type { ReviewsFile } from '../contract/reviews-file.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -89,6 +92,8 @@ import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
+import { isLineEntry } from './adapters/line-asks.ts';
+import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
@@ -111,7 +116,9 @@ export interface BoardDefs {
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
+  readonly heldLines: StateFileDef<string, HeldLinesFile>;
   readonly reviews: StateFileDef<string, ReviewsFile>;
+  readonly loops: StateFileDef<string, LoopsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -152,6 +159,8 @@ export interface BoardWorld {
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
+  /** What the owner decided while a task's ferret was stopped. */
+  readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
@@ -325,6 +334,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const loopNow = new LoopNowBoard();
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow });
   const names = new FerretsNames(ferrets);
+  // Loop or no loop, decided at triage (`state/board/loops.json`): a task decided no loop is held back by nothing.
+  const loops = new KernelLoopDecisions(kernel.state, defs.loops, () => needs.roundRoles().length > 0, diagnostics);
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
   const reviews = new KernelReviewMarks(
     kernel.state,
@@ -333,6 +344,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async id => await store.get(id),
     diagnostics,
     async id => await unreviewed.owned(id),
+    loops,
   );
   const service = new BoardService({
     store,
@@ -383,11 +395,25 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
     rounds,
+    loops,
+    loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
     await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
   };
+  const leadLines = leadLinesWiring({
+    kernel,
+    file: defs.heldLines,
+    asks,
+    ferrets,
+    store,
+    names,
+    machineId,
+    serial,
+    diagnostics,
+    note,
+  });
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
     ports: workPorts,
@@ -397,6 +423,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
     ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),
     effects: { hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret) },
+    tell: leadLines.tell,
+    lines: leadLines.lines,
   });
   const work = new WorkService(
     workPorts,
@@ -584,6 +612,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
     repairer: () => needs.resultRepairs()[0],
+    // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
+    withoutLoop: async task => await loops.withoutLoop(task.id),
   });
   const turnEnded = async (ferret: string): Promise<void> => {
     await builtFirst
@@ -633,6 +663,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const applied = await part.apply(entry, answer, committed);
       if (applied !== undefined) return applied;
     }
+    if (isLineEntry(entry)) return 'applied';
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };
@@ -681,7 +712,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
 
   // ── the Find: pages, deltas and counts, each bounded by a page and never the board whole (B3) ───────────────────
-  const findViews = new FindViews({ store, machineId, activity, asks: askLinks, parents, clock });
+  const findViews = new FindViews({ store, machineId, activity, asks: askLinks, parents, clock, reviews, rounds });
   const find = new FindReader({
     store,
     viewsOf: async tasks => await findViews.viewsOf(tasks),
@@ -716,6 +747,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     store,
     work,
     spec: specs.service,
+    leadLines,
     outcomes,
     find,
     counts,

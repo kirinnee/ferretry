@@ -91,7 +91,9 @@ export default implementDaemon(manifest, {
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
+      heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
       reviews: stateOf('reviews') as BoardDefs['reviews'],
+      loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
@@ -287,6 +289,8 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
+        // A ferret that runs again gets what the owner decided meanwhile.
+        await world.leadLines.look();
         const line = dispatchLine((await planner.tick()).dispatch);
         if (line !== undefined) kernel.log.info(line);
       },

@@ -19,9 +19,19 @@ export class WorkOutcomes {
   readonly rounds: RoundOutcomeService;
 
   /** `handIn` is the result item's (asked at the pass, never before the board is wired). */
-  constructor(ports: WorkPorts, host: WorkHost, private readonly handIn: HandIn) {
+  constructor(
+    private readonly ports: WorkPorts,
+    host: WorkHost,
+    private readonly handIn: HandIn,
+  ) {
     this.prove = new ProveService(ports, host);
     this.rounds = new RoundOutcomeService(ports, host);
+  }
+
+  /** The decision "loop or no loop" of a task: `undefined` when none was made or the file cannot be read (a review is asked for as before). */
+  private async loopOf(task: TaskId): Promise<'yes' | 'no' | undefined> {
+    const decision = await this.ports.loops?.of(task).catch(() => 'unreadable' as const);
+    return decision === undefined || decision === 'unreadable' ? undefined : decision.loop;
   }
 
   /** The board port's `work` half. */
@@ -32,6 +42,7 @@ export class WorkOutcomes {
       roundTripped: async (task, trip) => await settle(async () => await this.rounds.tripped(task, trip)),
       roundsRunning: async tasks => await this.rounds.running(tasks),
       loopResult: async (task, result) => await settle(async () => await this.handIn(task, result)),
+      loopOf: async task => await this.loopOf(task),
     };
   }
 }

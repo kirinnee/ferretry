@@ -1,0 +1,101 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { FetchPort } from '@ferretry/kernel/contract';
+import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
+import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
+import { createWardenSubsystem } from '../../daemon/subsystem.ts';
+import { daemonNotices, wardenAsks } from '../support/asks.ts';
+import { fakeKernel, wardenConfig } from '../support/kernel.ts';
+import { taskView } from '../unit/board-fixtures.ts';
+
+/**
+ * The way up through the real subsystem: a task whose ferret has ended and that the board calls stale is a row of the ONE quiet
+ * "Stuck work" item, but not before the first hour after the Warden's first look, and the item closes when the task moves.
+ */
+
+const stale = (id: string): TaskView =>
+  taskView(
+    { owner: 'nora', assignee: 'nora', id: id as never },
+    { activity: 'stale', lastTouchedAt: '2026-12-22T08:00:00.000Z' as never },
+  );
+
+/** A board that answers the stale query in two pages (so the walk across pages is read), and nothing else. */
+const board = (stuck: () => readonly TaskView[]): BoardApi =>
+  new Proxy({} as BoardApi, {
+    get: (_target, property) => {
+      if (property === 'then') return undefined;
+      if (property === 'cardsPage')
+        return async (query: { readonly cursor?: string }) =>
+          query.cursor === undefined
+            ? { cards: stuck().slice(0, 1), nextCursor: stuck().length > 1 ? 'next' : null }
+            : { cards: stuck().slice(1), nextCursor: null };
+      if (property === 'orphanedCards') return async () => ({ cards: [] });
+      if (property === 'cardWaits') return async () => [];
+      return async () => undefined;
+    },
+  });
+
+const online: FetchPort = { request: async () => new Response('', { status: 401 }) };
+
+const world = (stuck: () => readonly TaskView[], withBoard = true) => {
+  const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-22T08:00:00.000Z' });
+  const ferrets = new FakeFerrets();
+  Object.assign(ferrets, { rosterComplete: async () => true });
+  ferrets.add({ id: ferretId('nora'), name: 'Nora', mode: 'auto', state: 'stopped' });
+  const { asks } = wardenAsks();
+  const subsystem = createWardenSubsystem({
+    // The network answers (a 401 is "reachable"): a computer that reaches nobody is offline, and nothing is told then.
+    kernel: { ...fake.kernel, fetch: online } as typeof fake.kernel,
+    accounts: () => ({ ownerHold: () => false }) as never,
+    ferrets,
+    conversation: fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never }),
+    asks,
+    usage: () => undefined,
+    board: () => (withBoard ? board(stuck) : undefined),
+    runtimes: () => fakeRuntimes(),
+    terminals: () => fakeTerminals([], {}),
+    monotonicMs: () => fake.kernel.clock.nowMs(),
+  });
+  const pass = async (minutes: number): Promise<readonly string[]> => {
+    for (let half = 0; half < minutes * 2; half += 1) {
+      await fake.clock.advance(30_000);
+      for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
+    }
+    return (await daemonNotices(asks)).map(notice => notice.title);
+  };
+  const said = (): readonly string[] => fake.logged.filter(line => line.includes('stuck') || line.includes('unread'));
+  return { subsystem, pass, said };
+};
+
+describe('the way up for stuck work, through the real subsystem', () => {
+  it('should say nothing in the first hour, raise one quiet item after it, and close it when the tasks move', async () => {
+    // Arrange
+    let tasks: readonly TaskView[] = [stale('F1'), stale('F2')];
+    const { subsystem, pass, said } = world(() => tasks);
+    const disarm = subsystem.arm();
+    try {
+      // Act + Assert
+      should(await pass(30)).not.containEql('2 things are stuck');
+      should([...(await pass(40)), ...said()]).containEql('2 things are stuck');
+      tasks = [];
+      should(await pass(11)).not.containEql('2 things are stuck');
+    } finally {
+      disarm();
+    }
+  });
+
+  it('should look at nothing when the board is off', async () => {
+    // Arrange
+    const { subsystem, pass } = world(() => [], false);
+    const disarm = subsystem.arm();
+    try {
+      // Act + Assert
+      should((await pass(80)).filter(title => title.includes('stuck'))).be.empty();
+    } finally {
+      disarm();
+    }
+  });
+});

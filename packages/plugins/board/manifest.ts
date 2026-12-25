@@ -60,7 +60,9 @@ import {
   TOPIC_TASKS_SLOT,
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
+  HeldLinesFileSchema,
 } from './contract/index.ts';
+import { LOOPS } from './contract/loops-file.ts';
 import { REVIEWS } from './contract/reviews-file.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`. The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
@@ -74,6 +76,15 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
+/** What the owner decided while a task's ferret was stopped: told once it runs again. */
+const HELD_LINES = defineState({
+  name: 'held-lines',
+  path: 'held-lines.json',
+  store: 'json',
+  maxBytes: 3 * 1024 * 1024,
+  format: 1,
+  schema: HeldLinesFileSchema,
+});
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
   name: 'answers',
@@ -699,6 +710,29 @@ export default definePlugin({
             help: 'a performance parameter, most important first (repeatable) (default: [])',
           },
           { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
+          {
+            flag: '--loop <yes|no>',
+            help: 'a make task: does a mistake here hurt? yes = rounds build and review it; no = you build it, run its checks and report',
+          },
+          { flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
+          {
+            flag: '--loop-said <text>',
+            help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
+          },
+        ],
+      }),
+      verb('task loop', {
+        summary:
+          'loop or no loop for a make task that is past triage: yes = rounds build it, no = its ferret builds it and reports',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'answer', help: 'yes or no' },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--why <text>', help: 'one line: why that answer' },
+          { flag: '--said <text>', help: "the owner's own words, when he said it: his word wins from then on" },
         ],
       }),
       verb('task stage', {
@@ -734,6 +768,7 @@ export default definePlugin({
             flag: '--template <kind>',
             help: 'print the spec template of a kind (find-out | make | act | watch) and write nothing',
           },
+          { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],
       }),
       verb('task approve', {
@@ -1061,7 +1096,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, REVIEWS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],

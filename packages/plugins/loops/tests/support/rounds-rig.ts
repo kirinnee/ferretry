@@ -15,6 +15,7 @@ import type {
   RoundLimits,
   RoundMakers,
   RoundWake,
+  StartRefusal,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
 import type { LoopElsewhere } from '../../daemon/lib/rebuild/ports.ts';
@@ -41,9 +42,10 @@ export class Fakes {
   started: { requestId: string; runtime: string; prompt: string; lead: string; folder: string }[] = [];
   /** requestId -> ferret id: a replay of a start answers the SAME ferret, as the real one does. */
   private byRequest = new Map<string, string>();
-  standings = new Map<string, RoleStanding>();
+  /** The lead is running unless a test says it ended. */
+  standings = new Map<string, RoleStanding>([['fy-lead', 'live']]);
   stopped: string[] = [];
-  startRefusal: string | undefined;
+  startRefusal: StartRefusal | undefined;
   leads = new Set(['fy-lead']);
   /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
   rosterComplete = true;
@@ -70,8 +72,15 @@ export class Fakes {
   /** The log lines that are no warning. */
   said: string[] = [];
 
+  /** Loop or no loop, as the Board answers it. */
+  loop: 'yes' | 'no' | 'throws' | undefined;
+
   board: RoundBoard = {
     facts: async () => this.task,
+    loopOf: async () => {
+      if (this.loop === 'throws') throw new Error('the Board is off');
+      return this.loop;
+    },
     words: async () => this.words,
     built: async (task, sha) => {
       this.moved.push({ task, sha });

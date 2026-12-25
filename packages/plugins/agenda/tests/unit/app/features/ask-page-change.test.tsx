@@ -96,6 +96,25 @@ describe('Change on the Board’s plan and spec question', () => {
     expect(answers(table)).toHaveLength(0);
   });
 
+  it('opens the box on an item that shows the plan in a tab too, and sends the words with Change', async () => {
+    const page = {
+      v: 1,
+      type: 'choice',
+      need: 'Say whether this is what you want.',
+      leftOut: [],
+      tabs: [{ id: 'plan', title: 'Plan', body: '## Goal' }],
+      ticks: { round: 1, done: {} },
+    };
+    const table = setup('board', round({ page }));
+    const root = await open(table);
+    expect(root.querySelector('[data-item-tab="plan"]')?.textContent).toBe('Plan');
+    await click(root, '[data-answer="change"]');
+    await typeInto(box(root) as HTMLTextAreaElement, 'Loop: yes, please.');
+    await click(root, '[data-ask-change-send]');
+    expect(answers(table)).toHaveLength(1);
+    expect(JSON.stringify(answers(table)[0])).toContain('Loop: yes, please.');
+  });
+
   it('brings the WHOLE block on screen (the box, Send and Cancel), not only the text field, so Send shows on a phone', async () => {
     const seen: Element[] = [];
     const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
@@ -479,7 +498,7 @@ describe('Change on the Board’s plan and spec question', () => {
   });
 });
 
-describe('a list row never sends Change without the box', () => {
+describe('a list row never answers a choice of the Board', () => {
   const row = (raiser: string) =>
     ({
       type: 'agenda',
@@ -488,11 +507,14 @@ describe('a list row never sends Change without the box', () => {
       raiser,
       raisedBy: raiser === 'board' ? 'person' : 'agent',
     }) as never;
-  it('offers no one-tap default when the Board’s recommended answer is Change; any other default stays', () => {
-    const shown = { type: 'choice', etag: 'e', recommended: 'change' } as const;
-    expect(agendaInPlace(row('board'), shown)).toBeUndefined();
-    expect(agendaInPlace(row('mcp'), shown)).toEqual({ label: 'Use default' });
-    expect(agendaInPlace(row('board'), { type: 'choice', etag: 'e', recommended: 'approve' })).toEqual({
+  it('offers no one-tap answer to a plan or to how a topic runs, whatever is recommended', () => {
+    // The plan's three options, and the two of "How should this topic run?".
+    for (const recommended of ['approve', 'change', 'not-now', 'own', 'ask'])
+      expect(agendaInPlace(row('board'), { type: 'choice', etag: 'e', recommended })).toBeUndefined();
+  });
+  it('keeps the one-tap answer of a Got it of the Board and of a choice of a ferret', () => {
+    expect(agendaInPlace(row('board'), { type: 'got-it', etag: 'e' })).toEqual({ label: 'Got it' });
+    expect(agendaInPlace(row('mcp'), { type: 'choice', etag: 'e', recommended: 'approve' })).toEqual({
       label: 'Use default',
     });
   });
