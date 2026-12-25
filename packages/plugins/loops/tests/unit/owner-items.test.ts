@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { heldAskKey, leadGoneAskKey, loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
+import { heldAskKey, leadGoneAskKey, loopsAskCardOf, parseLeadGoneKey, watchAskKey } from '../../contract/index.ts';
+import { isLeadGoneReason, LEAD_GONE_REASON_LIKE, leadGoneReason } from '../../contract/round-run.ts';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { itemsRig, watchFacts } from '../support/items-rig.ts';
 // The raiser these words belong to: ../../daemon/lib/items/owner-items.ts
@@ -576,9 +577,54 @@ describe('e: the rounds of a task ended because the ferret that led it is gone',
     checkNoticeWords({ title: input.title, why: input.why, context: input.context });
   });
 
+  test('z2: a task that is finished, dropped, replaced, failed or gone from the board gets no notice; an open one closes when its task ends', async () => {
+    for (const stage of ['done', 'dropped', 'superseded', 'built', 'proven', 'failed', undefined]) {
+      const r = itemsRig();
+      r.world.leadGone = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
+      if (stage !== undefined) r.world.holds.set('F12', { stage, hold: undefined });
+      await r.items.reconcile();
+      expect(r.raised, `stage ${String(stage)}`).toHaveLength(0);
+    }
+    const r = itemsRig();
+    r.world.leadGone = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
+    r.world.holds.set('F12', { stage: 'work', hold: undefined });
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    r.world.holds.set('F12', { stage: 'done', hold: undefined });
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).not.toBe('open');
+  });
+
+  test('z3: an open item closes only when THAT run no longer stands ended that way, never because the bounded list no longer shows it', async () => {
+    const r = itemsRig();
+    r.world.leadGone = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
+    r.world.holds.set('F12', { stage: 'work', hold: undefined });
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    // 200 newer runs push it off the list; the run itself still stands ended that way.
+    r.world.leadGone = [];
+    r.world.leadGoneStanding = () => true;
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    r.world.leadGoneStanding = () => false;
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).not.toBe('open');
+  });
+
+  test('z4: the words of the reason are ONE spelling: the runner writes it, the store pattern and the reader match it', () => {
+    expect(isLeadGoneReason(leadGoneReason('my2-abc'))).toBe(true);
+    expect(leadGoneReason('my2-abc')).toMatch(/^the lead .+ no longer exists$/u);
+    expect(isLeadGoneReason('the lead was asked')).toBe(false);
+    expect(isLeadGoneReason(null)).toBe(false);
+    expect(LEAD_GONE_REASON_LIKE).toBe('the lead % no longer exists');
+    expect(parseLeadGoneKey(leadGoneAskKey('F12', 2))).toEqual({ task: 'F12', generation: 2 });
+    expect(parseLeadGoneKey('loops.trip:F12:g2:3')).toBeUndefined();
+  });
+
   test('it closes when the run is no longer ended that way, and a closed one is never raised again', async () => {
     const r = itemsRig();
     r.world.leadGone = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
+    r.world.holds.set('F12', { stage: 'work', hold: undefined });
     await r.items.reconcile();
     expect(r.itemsList()[0]?.state).toBe('open');
     r.world.leadGone = [];

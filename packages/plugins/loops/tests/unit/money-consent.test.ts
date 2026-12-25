@@ -145,6 +145,11 @@ describe('only the paired person can end a money hold', () => {
     expect(taken).not.toContain('this ferret');
     const bare = world({ ...snapshot, ...small });
     expect(await summaryOf(() => bare.detach(context({ ...small, ferret: 'invented' })))).toContain('`invented`');
+    // z1: the sentence names the AMOUNT in force ($25.00 approved), never the usual setting ($3.00).
+    const approved = world({ ...snapshot }, { invented: 'Maple' });
+    const taken25 = await summaryOf(() => approved.detach(context({ ...consent, ferret: 'invented' })));
+    expect(taken25).toBe('Take "Maple" (`invented`) out of task F12 and end its share of the $25.00 money limit.');
+    expect(taken25).not.toContain('$3.00');
     const more = await summaryOf(() => world().allow(context(consent)));
     expect(more).toContain('F12');
     expect(more).toContain('$25.00');

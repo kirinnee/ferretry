@@ -9,6 +9,7 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { RoundBoard, RoundFerrets } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 import type { WatchService } from '../watch/service.ts';
+import { isLeadGoneReason } from '../../../contract/round-run.ts';
 import { WATCH_APPROVAL_ON_AGENDA } from '../../../contract/watch-approval.ts';
 import { OwnerItems } from './owner-items.ts';
 import { wakeAdapter } from '../rounds/adapters.ts';
@@ -54,6 +55,12 @@ export function buildOwnerItems(input: {
           generation: run.generation,
           lead: run.lead,
         })),
+      leadGoneOf: async (task, generation) => {
+        const run = await input.runs.get(task);
+        return (
+          run !== undefined && run.generation === generation && run.state === 'stopped' && isLeadGoneReason(run.reason)
+        );
+      },
       leadOf: async task => (await input.runs.get(task))?.lead,
     },
     board: input.board,

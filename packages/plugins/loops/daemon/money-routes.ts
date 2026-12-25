@@ -40,7 +40,7 @@ export function moneyRoutes(money: MoneyControls) {
       const who = await money.label?.(body.ferret).catch(() => undefined);
       requireMoneyConsent(call, params.task, body, body.ferret, true, {
         ...(who === undefined ? {} : { who }),
-        limitUsd: shown.settingUsd,
+        limitUsd: shown.amountUsd,
       });
       await money.detach(params.task, body, body.ferret);
       return {
