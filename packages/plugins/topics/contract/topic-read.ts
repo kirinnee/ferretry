@@ -1,6 +1,5 @@
 /**
- * A TOPIC AS AN APP READS IT (`GET /v1/topics/:id`), parsed at the boundary: the topic's words, its pages and the items on it. The page of
- * this plugin and the Agenda's item page (a `from-topic` tab) both read it, so its shape and the two reads are here, once. Pure over a
+ * THE TWO READS OF A TOPIC'S PAGE (`GET /v1/topics/:id` and the version before it), parsed at the boundary in Asks' own shapes. Pure over a
  * `call` by route key: no client, no React.
  */
 import { TopicBodySchema, type TopicReadView, TopicReadSchema, topicChanges } from '@ferretry/core-asks/contract/v2';

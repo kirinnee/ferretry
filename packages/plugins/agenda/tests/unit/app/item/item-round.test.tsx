@@ -13,6 +13,7 @@ import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { SlotShell } from '../../../support/app/slot-shell.tsx';
 import { ItemTopicPageShell } from '../../../support/app/topic-page-host.tsx';
 import { topicRead, topicWorld } from '../../../support/app/topic-world.ts';
 
@@ -269,6 +270,28 @@ describe('a page of the topic inside an item', () => {
     await interact(() => undefined);
     expect(mounted.container.textContent).toContain('Building.');
     expect(mounted.container.textContent).not.toContain('This page is not in the topic any more.');
+  });
+
+  it('never calls a page gone or switched off that is in the topic and only not drawn yet (the plugins are read again)', async () => {
+    const world = topicWorld();
+    world.topic = topicRead();
+    mounted = await mountShell(
+      <SlotShell>
+        <ItemRound
+          disabled={false}
+          onAnswer={() => {}}
+          onRefresh={() => {}}
+          pressed={null}
+          read={read}
+          runtime={world.runtime}
+          wordsStay={false}
+        />
+      </SlotShell>,
+    );
+    await click(mounted.container, '[data-item-tab="garden"]');
+    const said = mounted.container.textContent ?? '';
+    expect(said).not.toContain('switched off');
+    expect(said).not.toContain('not in the topic any more');
   });
 
   it('says it could not read the page, with a way to try again, when it never could', async () => {
