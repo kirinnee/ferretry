@@ -102,6 +102,15 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
     await halt(first.child);
     await options.seed?.(home);
+    const fill = (globalThis as { fillHome?: (home: string, url: string, admin: string) => Promise<void> }).fillHome;
+    if (fill !== undefined) {
+      const full = await boot();
+      try {
+        await fill(home, full.url, await adminTokenOf(home));
+      } finally {
+        await halt(full.child);
+      }
+    }
     const second = await boot();
     return {
       home,
