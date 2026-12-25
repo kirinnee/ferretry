@@ -32,7 +32,7 @@ function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
   /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
-  questions?: { id: string; title: string; tasks: string[]; lead?: string }[],
+  questions?: { id: string; title: string; tasks: string[] }[],
 ): { client: AllClient; calls: string[] } {
   const calls: string[] = [];
   const client: AllClient = {
@@ -41,9 +41,7 @@ function world(
       if (route === 'GET /v1/ferrets/:ferretId/agenda') return board;
       if (route === 'GET /v1/questions' && questions !== undefined)
         return {
-          questions: questions.map(each => ({
-            read: { id: each.id, lead: each.lead, agenda: { title: each.title, links: { tasks: each.tasks } } },
-          })),
+          questions: questions.map(each => ({ id: each.id, title: each.title, tasks: each.tasks })),
           more: false,
         };
       if (route === 'GET /v1/topics')
@@ -235,18 +233,14 @@ describe('fy agenda all', () => {
     expect(page.split('Approve the plan: show the time first')).toHaveLength(2);
   });
 
-  test('without such a question, with a daemon that has no such route, or with one the ferret raised itself, the page is as it was', async () => {
+  test('without such a question, with a daemon that has no such route, or with one that names no task, the page is as it was', async () => {
     const none = await agendaAll(world([], snapshot([], { sessionId: ME }), []).client, options());
     const noRoute = await agendaAll(world([], snapshot([], { sessionId: ME })).client, options());
-    const lead = await agendaAll(
-      world([], snapshot([], { sessionId: ME }), [{ id: 'A6', title: 'its own', tasks: ['F7'], lead: ME }]).client,
-      options(),
-    );
     const noTask = await agendaAll(
       world([], snapshot([], { sessionId: ME }), [{ id: 'A7', title: 'on no task', tasks: [] }]).client,
       options(),
     );
-    for (const page of [none, noRoute, lead, noTask]) expect(page).not.toContain('The Board has asked the owner');
+    for (const page of [none, noRoute, noTask]) expect(page).not.toContain('The Board has asked the owner');
     expect(noRoute).toBe(none);
   });
 

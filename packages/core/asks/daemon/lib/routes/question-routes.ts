@@ -5,6 +5,7 @@ import {
   type AskFull,
   type AskRef,
   type AskRow,
+  type FerretQuestions,
   isOwner,
   oneOffProducerKey,
   OPEN_QUESTIONS_LIMIT,
@@ -73,6 +74,18 @@ export function questionRoutes(reads: QuestionReads) {
       const asked = task === undefined ? open : open.filter(each => each.read.agenda.links.tasks.includes(task));
       const belongs = await Promise.all(asked.map(async each => ferret === undefined || (await isOf(each, ferret))));
       const questions = asked.filter((_, index) => belongs[index]);
+      // A ferret reads the title and the tasks of what the owner was asked about ITS tasks, never the question whole, and not what it raised itself.
+      if (!isOwner(caller))
+        return jsonResponse({
+          questions: questions
+            .filter(each => each.read.lead !== caller && each.read.agenda.links.tasks.length > 0)
+            .map(each => ({
+              id: each.read.id,
+              title: each.read.agenda.title,
+              tasks: [...each.read.agenda.links.tasks],
+            })),
+          more: page.next !== null,
+        } satisfies FerretQuestions);
       return jsonResponse({ questions, more: page.next !== null } satisfies OpenQuestions);
     }) satisfies RouteHandler,
   } as const;

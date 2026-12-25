@@ -20,5 +20,20 @@ export interface OpenQuestions {
   readonly more: boolean;
 }
 
+/**
+ * What a FERRET gets of the owner's questions about ITS OWN tasks: the title and the tasks, nothing else. No premise, no round, no answer,
+ * no prompt and no config value of what the question shows: only that the owner was asked, so that the ferret asks nothing twice.
+ */
+export interface FerretQuestion {
+  readonly id: string;
+  readonly title: string;
+  readonly tasks: readonly string[];
+}
+
+export interface FerretQuestions {
+  readonly questions: readonly FerretQuestion[];
+  readonly more: boolean;
+}
+
 /** The most questions one answer holds. */
 export const OPEN_QUESTIONS_LIMIT = 100;

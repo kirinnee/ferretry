@@ -1,4 +1,5 @@
 import { agendaState, type AgendaItem, AgendaListSnapshotSchema } from '@ferretry/core-asks/contract';
+import type { FerretQuestions } from '../../contract/v2/questions.ts';
 import { clipText } from '../../contract/v2/text.ts';
 import { describeAnswer } from './answer.ts';
 import { type Rule, RulesReadSchema } from '../../contract/rules.ts';
@@ -62,13 +63,7 @@ interface AllClient {
 }
 
 /** One question that waits on the owner (`GET /v1/questions`), as far as this page reads it. */
-interface AskedQuestion {
-  readonly read: {
-    readonly id: string;
-    readonly lead?: string;
-    readonly agenda: { readonly title: string; readonly links: { readonly tasks: readonly string[] } };
-  };
-}
+type AskedQuestion = FerretQuestions['questions'][number];
 
 interface TopicRow {
   readonly id: string;
@@ -460,8 +455,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   // What stands on the owner's list for this ferret's tasks and is not its own item: one line each, nothing to press or close.
   const own = new Set(topics.flatMap(view => view.items.map(item => item.id)));
   const questions = (await Promise.race([asked, aborted.then(() => [] as readonly AskedQuestion[])])).filter(
-    question =>
-      question.read.lead !== ferret && !own.has(question.read.id) && question.read.agenda.links.tasks.length > 0,
+    question => !own.has(question.id) && question.tasks.length > 0,
   );
   const ruleLines = rulePage(await ruleRows);
   const lines: string[] = [head, RECORD_SENTENCE, ...ruleLines, ...(signal.aborted ? [TIME_SENTENCE] : [])];
@@ -489,7 +483,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   used += Buffer.byteLength(`\n${summary}`);
   for (const question of questions.slice(0, ASKED_LISTED))
     fit([
-      `The Board has asked the owner: ${plain(question.read.agenda.title, 120)} (your task &${plain(question.read.agenda.links.tasks[0] ?? '', 30)}). Raise nothing for it.`,
+      `The Board has asked the owner: ${plain(question.title, 120)} (your task &${plain(question.tasks[0] ?? '', 30)}). Raise nothing for it.`,
     ]);
   if (questions.length > ASKED_LISTED)
     fit([`…and ${questions.length - ASKED_LISTED} more the owner was asked about your tasks.`]);

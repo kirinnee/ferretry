@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ferretStanding } from '@ferretry/core-gate/contract/testing';
-import type { AskId, OpenQuestions } from '../../../contract/v2/index.ts';
+import type { AskId, FerretQuestions, OpenQuestions } from '../../../contract/v2/index.ts';
 import { asksHalf } from '../../support/daemon/asks-half.ts';
 
 const halves: { close(): Promise<void> }[] = [];
@@ -138,6 +138,13 @@ describe('GET /v1/questions', () => {
     expect((await w.list({ task: 'F12' }, ferretStanding('f1' as never))).status).toBe(404);
     const own = await w.list({ ferret: 'f1' }, ferretStanding('f1' as never));
     expect(own.status).toBe(200);
-    expect(own.json<OpenQuestions>().questions.map(each => each.read.agenda.title)).toEqual(['the plan']);
+    // What a ferret reads of its own: the title and the task, and no word of the question or of what the owner answered.
+    const body = own.json<FerretQuestions>();
+    expect(body.questions.map(each => ({ title: each.title, tasks: each.tasks }))).toEqual([
+      { title: 'the plan', tasks: ['F12'] },
+    ]);
+    expect(Object.keys(body.questions[0] ?? {}).toSorted()).toEqual(['id', 'tasks', 'title']);
+    expect(JSON.stringify(body)).not.toContain('Why the plan');
+    expect(JSON.stringify(body)).not.toContain('rounds');
   });
 });
