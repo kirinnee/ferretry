@@ -9,13 +9,14 @@
 import type { CardStage, Task, TaskId } from '../../../contract/index.ts';
 import { needsRounds } from './needs-rounds.ts';
 
-/** Why no review can run for a task on this machine: only one runtime, a folder with no git, a part of a split plan that is empty. */
-export type NoRoundsWhy = 'one-runtime' | 'no-git' | 'empty-part';
+/** Why no review can run for a task on this machine: only one runtime, a folder with no git, a part of a split plan that is empty, or no plan to review against (the owner let it begin without one). */
+export type NoRoundsWhy = 'no-plan' | 'one-runtime' | 'no-git' | 'empty-part';
 
 /** The ONE question the board asks of whoever knows the runtimes and the folder: why can no review run for this task? `undefined` = nothing known against it (never guessed: rounds are possible). */
 export type WhyNoRounds = (task: TaskId) => Promise<NoRoundsWhy | undefined>;
 
 export const NO_ROUNDS_REASON: Readonly<Record<NoRoundsWhy, string>> = {
+  'no-plan': 'it was begun without a plan on the owner’s word, so there is nothing to review it against',
   'one-runtime': 'only one runtime is set up, and a reviewer may not be the builder’s',
   'no-git': 'the folder has no git',
   'empty-part': 'its own part of the plan is empty',
