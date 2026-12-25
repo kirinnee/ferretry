@@ -155,9 +155,10 @@ describe('the spec tab', () => {
     expect(w.approvals).toEqual([{ id: 'F1', version: 2 }]);
   });
 
-  it('says beside Approve, for a make task only, that rounds have no money limit yet (as the task page and the agenda ask do)', async () => {
+  it('says beside Approve, for a make task only, the real stops of rounds and nothing about money (as the task page and the agenda ask do)', async () => {
     const make = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
     expect(make.querySelector('.fy-work-approve__note')?.textContent).toBe(ROUNDS_STOPS);
+    expect(make.querySelector('.fy-work-approve__note')?.textContent).not.toMatch(/money/u);
     await view?.unmount();
     const findOut = specTask(
       { id: 'F1', lastTouchedAt: '2026-08-01T09:02:00.000Z' },
