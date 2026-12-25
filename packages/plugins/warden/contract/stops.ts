@@ -118,6 +118,16 @@ const folded = (max: number, fallback = 'no words given') =>
 const exactLine = (max: number) =>
   z.string().min(1).max(max).refine(isOneLine, { message: 'one line, no line break and no hidden character' });
 
+/**
+ * One line of what can be done. A line that begins with a command (`fy ...`) and is too long is NOT cut (half a command is worse than
+ * none): it becomes "see the ferret".
+ */
+const canDoLine = z.string().transform(text => {
+  const one = foldLine(text);
+  return one.startsWith('fy ') && one.length > STOP_CAN_DO_LENGTH ? 'see the ferret' : clipAtWord(one, STOP_CAN_DO_LENGTH);
+});
+const STOP_CAN_DO_LENGTH = 200;
+
 /** At most this many ferrets and what-can-be-done lines are kept in a stop; the rest are counted ("and N more"), never refused. */
 export const STOP_MAX_FERRETS = 50;
 export const STOP_MAX_CAN_DO = 6;
@@ -174,7 +184,7 @@ export const StopSchema = z
     /** What happened and why: one plain line. */
     sentence: folded(400, 'stopped, no reason given'),
     /** What can be done now: each a short line, a command where there is one. */
-    canDo: z.array(folded(200, '')).transform(keepCanDo),
+    canDo: z.array(canDoLine).transform(keepCanDo),
     /**
      * The work was FINISHED (the ferret was not stuck): the stop is told once, needs no ack, and NEVER climbs to the owner, so no
      * item is raised for a closed helper.
@@ -416,7 +426,9 @@ export function needsOwnerWords(why: NeedsOwnerWhy): string {
       ? `${why.name} asked for you: ${quoted(why.words)}`
       : `${why.name} asks for $${why.amountUsd.toFixed(2)} more: ${quoted(why.words)}`;
   if (why.by === 'nobody-acked')
-    return `nobody took it over (asked ${why.asked.join(', ')}; ${stopMinutes(STOP_REACHES_OWNER_WITHIN_MS)} at most)`;
+    return why.asked.length === 0
+      ? `nobody took it over within ${stopMinutes(STOP_REACHES_OWNER_WITHIN_MS)}`
+      : `nobody took it over (asked ${why.asked.join(', ')}; ${stopMinutes(STOP_REACHES_OWNER_WITHIN_MS)} at most)`;
   if (why.by === 'nobody-can')
     return `nobody could be asked (${why.passedOver.map(each => `${each.name}: ${each.state.replaceAll('-', ' ')}`).join('; ')})`;
   return 'it has no parent to ask';
