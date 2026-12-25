@@ -46,6 +46,11 @@ export interface WardenAutoMovePorts {
    * the owner, a prompt waiting on them — or `undefined`. Total: a check that cannot be made is a reason.
    */
   ownerHold(sessionId: string): Promise<string | undefined>;
+  /**
+   * Why a ferret the OWNER drives is not at a quiet moment (text in its box, a screen that cannot be read), or `undefined` when it is.
+   * Absent: a driven ferret is never moved before its limit (`auto-move-near.ts`).
+   */
+  drivenQuiet?(sessionId: string): Promise<string | undefined>;
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** Stop the ferret's own jobs under its own pane, and nothing else. */
