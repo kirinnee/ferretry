@@ -135,6 +135,21 @@ describe('a plugin that is off is not talked about', () => {
     };
     should((await runWith(false, ['--help'])).out).not.match(/\bjob\b/u);
     should((await runWith(true, ['--help'])).out).match(/\bjob\b/u);
+    // The group that is gone says that it is off, with help and without, instead of "unknown verb" or a list to choose from.
+    const group = async (words: readonly string[]) => {
+      const { world, io } = fakeWorld({
+        registry: registryOf(work([]), loops()),
+        inventory: inventoryOf({ id: 'work', on: false, contract: 'w' }, { id: 'loops', contract: 'l' }),
+        environment: { FY_SESSION_ID: 'lead', FY_SESSION_TOKEN: 'fys_made-up' },
+      });
+      return { code: await runFy(words, world), err: io.stderr() };
+    };
+    for (const words of [['job', '--help'], ['job']]) {
+      const said = await group(words);
+      should(said.code).not.equal(0);
+      should(said.err).containEql('Work is turned off.');
+      should(said.err).not.containEql('unknown verb');
+    }
     // Loops' own verbs stay while Loops is on, whatever Work does.
     should((await runWith(false, ['--help'])).out).match(/\bround\b/u);
   });
