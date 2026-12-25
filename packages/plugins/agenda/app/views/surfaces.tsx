@@ -6,7 +6,7 @@
 import type { AppComponent, PanelProps, PluginClient, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { AgendaFleet, fleetIn } from '../lib/agenda-fleet.ts';
 import { createAgendaAskScreen } from './agenda-ask-screen.tsx';
-import { createAgendaTopicScreen } from './agenda-topic-screen.tsx';
+import { createTopicDecisionsPanel, createTopicLogPanel } from './agenda-topic-panels.tsx';
 import { createAgendaHomeNeedsPanel } from './agenda-home-needs-panel.tsx';
 import { createAgendaLinePanel } from './agenda-line-panel.tsx';
 import { createAgendaModePanel } from './agenda-mode-panel.tsx';
@@ -19,13 +19,14 @@ export interface AgendaSurfaces {
   readonly screens: {
     readonly agenda: AppComponent<ScreenProps>;
     readonly 'agenda-ask': AppComponent<ScreenProps>;
-    readonly 'agenda-topic': AppComponent<ScreenProps>;
   };
   readonly panels: {
     readonly 'ferret-agenda': AppComponent<PanelProps>;
     readonly 'ferret-agenda-line': AppComponent<PanelProps>;
     readonly 'ferret-agenda-mode': AppComponent<PanelProps>;
     readonly 'home-needs': AppComponent<PanelProps>;
+    readonly 'topic-decisions': AppComponent<PanelProps>;
+    readonly 'topic-log': AppComponent<PanelProps>;
   };
   readonly settings: { readonly agenda: AppComponent<SettingsProps> };
 }
@@ -41,13 +42,14 @@ export const createSurfaces = (client: PluginClient, holder?: object): AgendaSur
     screens: {
       agenda: createAgendaScreen(runtime, fleet),
       'agenda-ask': createAgendaAskScreen(runtime, fleet),
-      'agenda-topic': createAgendaTopicScreen(runtime),
     },
     panels: {
       'ferret-agenda': createAgendaPanel(runtime),
       'ferret-agenda-line': createAgendaLinePanel(runtime),
       'ferret-agenda-mode': createAgendaModePanel(runtime),
       'home-needs': createAgendaHomeNeedsPanel(runtime),
+      'topic-decisions': createTopicDecisionsPanel(runtime),
+      'topic-log': createTopicLogPanel(runtime),
     },
     settings: { agenda: createAgendaSettings(runtime) },
   };

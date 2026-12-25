@@ -13,6 +13,7 @@ import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { ItemTopicPageShell } from '../../../support/app/topic-page-host.tsx';
 import { topicRead, topicWorld } from '../../../support/app/topic-world.ts';
 
 ensureDom();
@@ -248,15 +249,17 @@ describe('a page of the topic inside an item', () => {
     const world = topicWorld();
     world.topic = topicRead();
     mounted = await mountShell(
-      <ItemRound
-        disabled={false}
-        onAnswer={() => {}}
-        onRefresh={() => {}}
-        pressed={null}
-        read={read}
-        runtime={world.runtime}
-        wordsStay={false}
-      />,
+      <ItemTopicPageShell>
+        <ItemRound
+          disabled={false}
+          onAnswer={() => {}}
+          onRefresh={() => {}}
+          pressed={null}
+          read={read}
+          runtime={world.runtime}
+          wordsStay={false}
+        />
+      </ItemTopicPageShell>,
     );
     await click(mounted.container, '[data-item-tab="garden"]');
     expect(mounted.container.textContent).toContain('Building.');
@@ -272,15 +275,17 @@ describe('a page of the topic inside an item', () => {
     const world = topicWorld();
     world.topic = { status: 500 };
     mounted = await mountShell(
-      <ItemRound
-        disabled={false}
-        onAnswer={() => {}}
-        onRefresh={() => {}}
-        pressed={null}
-        read={read}
-        runtime={world.runtime}
-        wordsStay={false}
-      />,
+      <ItemTopicPageShell>
+        <ItemRound
+          disabled={false}
+          onAnswer={() => {}}
+          onRefresh={() => {}}
+          pressed={null}
+          read={read}
+          runtime={world.runtime}
+          wordsStay={false}
+        />
+      </ItemTopicPageShell>,
     );
     await click(mounted.container, '[data-item-tab="garden"]');
     expect(mounted.container.querySelector('[data-item-topic-failed]')?.textContent).toContain(

@@ -13,9 +13,9 @@
  * gone, under the list.
  */
 
+import type { AgendaSummaryRead, MoreOpen } from '@ferretry/plugin-topics/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
-import type { MoreOpen } from '../../hooks/use-open-agendas.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { readAsk } from '../../lib/ask-find.ts';
@@ -25,7 +25,7 @@ import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../..
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
-import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
+import { type AgendaOpenRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
 import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
 
 type Phase =
@@ -330,7 +330,7 @@ export function TopicDecisions({
   readonly topic: string;
   /** The topic's lead ferret, whose page an old ask opens on. */
   readonly lead: string | undefined;
-  /** Every open agenda of the topic that could be read (see `useOpenAgendas`), and the closed ones its read listed. */
+  /** Every open agenda of the topic that could be read, and the closed ones its read listed (the topic's page reads them). */
   readonly agendas: readonly AgendaSummaryRead[];
   /** Whether open agendas may still be missing from `agendas`. */
   readonly more: MoreOpen;
