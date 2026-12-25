@@ -766,6 +766,7 @@ export function harvest(
       `${settingsFile}, ${item.place}`,
       item.name,
       'only this was left out and the rest of the file was imported',
+      format === 'json',
     ),
   );
   // The model set is its own choice (`<harness>:model-set`): the model the settings name is read before skipped settings drop it.
@@ -908,24 +909,26 @@ export interface Candidate {
 }
 
 /**
- * What leaving this out MEANS when it sat in a permission list: a deny entry no longer blocks, an ask entry no longer asks
- * (a whole list gone says so for every command in it). Nothing for any other place.
+ * What leaving this out MEANS when it sat in a permission list of a JSON settings file (`settings.json, permissions.deny` or
+ * `…permissions.ask`, with or without `, entry N` at the END of the place): a deny entry no longer blocks, an ask entry no longer
+ * asks (a whole list gone says so for every command in it). Nothing for any other place: a server called "docs ask" or an
+ * `mcp_servers.ask.env` key is not a permission list.
  */
-function consequenceOf(what: string): string {
+function consequenceOf(what: string, permissionLists: boolean): string {
+  const list = permissionLists ? /^[^,]+, permissions\.(deny|ask)(, entry \d+)?$/u.exec(what) : null;
+  if (list === null) return '';
   const whole = !/, entry \d+$/u.test(what);
-  if (/(?:^|[.\s])deny\b/u.test(what))
+  if (list[1] === 'deny')
     return whole ? ' None of the commands in this list is blocked any more.' : ' This command is no longer blocked.';
-  if (/(?:^|[.\s])ask\b/u.test(what))
-    return whole
-      ? ' Ferrets no longer ask before any command in this list.'
-      : ' Ferrets no longer ask before this command.';
-  return '';
+  return whole
+    ? ' Ferrets may now run the commands in this list without asking.'
+    : ' Ferrets may now run this command without asking.';
 }
 
 /** What an import left out of a file because a write rule refuses it: the place and the NAME beside the value, never the value. */
-const leftOutNote = (what: string, name: string | undefined, scope: string): LeftBehind => ({
+const leftOutNote = (what: string, name: string | undefined, scope: string, permissionLists = false): LeftBehind => ({
   what,
-  why: `${name === undefined ? 'It looks like a key or a secret' : `It looks like a key beside the name “${name}”`}, so ${scope}.${consequenceOf(what)} Take the key out of it, or store it with \`fy secret set NAME\` and write \${secret:NAME}, then import again.`,
+  why: `${name === undefined ? 'It looks like a key or a secret' : `It looks like a key beside the name “${name}”`}, so ${scope}.${consequenceOf(what, permissionLists)} Take the key out of it, or store it with \`fy secret set NAME\` and write \${secret:NAME}, then import again.`,
 });
 
 /**
