@@ -108,7 +108,8 @@ const up = (request: TransportRequest): TransportAnswer => {
   }
 };
 
-const held = new HeldStores(new MemoryHeldBacking(), () => Date.now());
+/** What the first opening keeps was kept five minutes ago: old enough for the page to say its age. */
+const held = new HeldStores(new MemoryHeldBacking(), () => Date.now() - 300_000);
 const shape = new ShapeMemory(memoryStore());
 
 /** The app of this browser opened at the Board page: the same kept store and the same remembered machine each time. */
@@ -156,6 +157,8 @@ describe('the board of a machine that removed this device', () => {
     try {
       await settleUntil(() => page.shows(TITLE), 'the kept task, before any answer', interact);
       expect(page.runtime.isRefused('ws')).toBe(false);
+      expect(page.shows('What changed on Laptop since then is not here yet.')).toBe(true);
+      expect(page.shows('A project on Laptop')).toBe(true);
 
       verdict.reject(new RelaySessionError('this device is not accepted', RELAY_CLOSE_CODES.authRejected));
       await settleUntil(() => page.runtime.isRefused('ws'), 'the refusal', interact);
