@@ -15,6 +15,8 @@ export interface MoneyMember extends Omit<MoneySession, 'usdMicros' | 'unknown'>
 }
 
 /** A running ferret's figure not read for this long is OLD: it still counts as a floor, but what it spends now is not known. */
+/** A read stamped later than this after now was made on a clock that has been set back since: it is old. */
+const FUTURE_SLACK_MS = 5_000;
 const MONEY_STALE_MS = 75_000;
 
 export interface MoneySource {
@@ -128,7 +130,10 @@ export function moneySource(input: {
             read !== undefined &&
             'cost' in read &&
             input.nowMs !== undefined &&
-            (read.readAtMs === undefined || input.nowMs() - read.readAtMs > MONEY_STALE_MS);
+            // A read "from the future" (the clock was set back since) is old too: never current, never final.
+            (read.readAtMs === undefined ||
+              input.nowMs() - read.readAtMs > MONEY_STALE_MS ||
+              read.readAtMs > input.nowMs() + FUTURE_SLACK_MS);
           const figured: Figures = unreached.has(member.id)
             ? { unknown: 'Usage could not be reached.' }
             : figures(read);
@@ -160,7 +165,8 @@ export function moneySource(input: {
             cost.usdMicros !== undefined &&
             read.readAtMs !== undefined &&
             member.endedAt !== null &&
-            read.readAtMs >= member.endedAt
+            read.readAtMs >= member.endedAt &&
+            (input.nowMs === undefined || read.readAtMs <= input.nowMs() + FUTURE_SLACK_MS)
           )
             await input.rememberFinal(member, cost.usdMicros);
           const raw = cost.usdMicros ?? lastKnown.get(member.id) ?? member.finalUsdMicros;
