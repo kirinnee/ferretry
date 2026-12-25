@@ -119,6 +119,47 @@ describe('the liveness look at a ferret’s own pane (today’s InlineObserverHo
     should(sample.paneHash).equal('digest(35)');
   });
 
+  it('should read the screen alone, and walk no process tree, when only the screen is asked for', async () => {
+    // Arrange
+    const { look, asked } = subject({
+      rows: [HARNESS_ROW, MCP_ROW, command, commandChild],
+      screen: '✢ Fixing… (5m 45s · ↓ 17.2k tokens)',
+    });
+
+    // Act
+    const sample = await look.liveness('f1', { screenOnly: true });
+
+    // Assert
+    should(asked.walked).eql([]);
+    should(asked.screens).eql(['%7']);
+    should(sample.pane).equal('✢ Fixing… (5m 45s · ↓ 17.2k tokens)');
+    should(sample.paneHash).equal('digest(35)');
+    should(sample.subprocessAlive).equal(undefined);
+    should(sample.subprocessKey).equal(undefined);
+  });
+
+  it("should still carry the harness footer's background terminals on a screen-only look", async () => {
+    // Arrange
+    const { look } = subject({ screen: '⏵⏵ 2 background terminals running' });
+
+    // Act
+    const sample = await look.liveness('f1', { screenOnly: true });
+
+    // Assert
+    should(sample.subprocessAlive).equal(true);
+  });
+
+  it('should say nothing, never throw, when the pane cannot be proved on a screen-only look', async () => {
+    // Arrange
+    const { look } = subject({ refusal: new Error('no pane') });
+
+    // Act
+    const sample = await look.liveness('f1', { screenOnly: true });
+
+    // Assert
+    should(sample).eql({});
+  });
+
   it('should say a tool command runs, keyed by the youngest one, when a shell the harness started is working', async () => {
     // Arrange
     const { look } = subject({ rows: [HARNESS_ROW, MCP_ROW, command, commandChild], screen: '' });
