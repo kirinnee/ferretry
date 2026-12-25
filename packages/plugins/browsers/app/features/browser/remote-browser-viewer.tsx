@@ -782,8 +782,11 @@ export function RemoteBrowserViewer({
       modifiers: remoteInputModifiers(event),
     });
   const finger = useFingerOnPage({
+    // Nothing is shown to a finger whose surface is gone: its press would never be let go of.
     shown: () =>
-      paintedPageRef.current === undefined ? undefined : `${identityRef.current} ${paintedPageRef.current}`,
+      canInteract && paintedPageRef.current !== undefined
+        ? `${identityRef.current} ${paintedPageRef.current}`
+        : undefined,
     press: pressTouch,
     scroll: (start, pixels) => {
       const picture = pictureOnScreen();

@@ -1888,6 +1888,30 @@ describe('RemoteBrowserViewer pictures that wait to be decoded', () => {
     expect(socket.inputs().at(-1)).toMatchObject({ type: 'mouseWheel', deltaY: 40 });
   });
 
+  it('never presses for a resting finger whose surface went away: nobody would hear it lifted', () => {
+    jest.useFakeTimers();
+    try {
+      for (const gone of ['the picture stopped', 'read only'] as const) {
+        const props = { interactive: true };
+        const { renderer, socket, element } = rig(props);
+        painted(renderer, 'blob:p1');
+        run(() =>
+          surface(renderer)[0]?.props.onPointerDown(pointerEvent({ clientY: 200, pointerId: 1, pointerType: 'touch' })),
+        );
+        if (gone === 'the picture stopped') stops(socket);
+        else {
+          props.interactive = false;
+          run(() => renderer.update(element('page-a')));
+        }
+        expect(surface(renderer), gone).toHaveLength(0);
+        run(() => jest.advanceTimersByTime(500));
+        expect(socket.inputs(), gone).toEqual([]);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('asks once for a press, and offers the button again when it stopped again or the ask did not get there', async () => {
     const asked: ((there: boolean) => void)[] = [];
     const { renderer, socket } = rig({
