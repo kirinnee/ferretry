@@ -300,7 +300,7 @@ test('a word that begins with digits is that number (zsh reads "1181-1190" as 11
   const mine = sleeper(ownPath);
   const holdsSystemd = leader([systemdCopy, '-c', 'sleep 60 & wait']);
   const words = [`${String(theirs)}-1190`, `${String(mine)}-1190`, `-${String(holdsSystemd)}-5`, `x${String(theirs)}`];
-  expect(run(words).refused).toEqual([words[0], words[2]]);
+  expect(run(words).refused).toEqual(words.filter((_, at) => at === 0 || at === 2));
   everyoneAlive();
 });
 
