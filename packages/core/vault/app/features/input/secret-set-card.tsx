@@ -23,7 +23,10 @@ import type { VaultClient } from '../../shell.tsx';
 /** The one fixed line under the card's heading. It is TRUE: a ferret may use a stored secret in a command it writes itself. */
 export const SET_PROMISE = 'Goes straight to the Vault. The ferret is not shown it, but can use it in commands.';
 /** The tag every ordinary row carries. */
-export const READS_TAG = 'The ferret reads this answer.';
+export /** A help, not a protection: a plain answer goes to the ferret whatever it is called. */
+const ASKS_FOR_A_SECRET = /pass(word|phrase)|secret|token|api.?key/iu;
+const SECRET_HELP = 'This is a plain answer and the ferret reads it. A password belongs in a secret row.';
+const READS_TAG = 'The ferret reads this answer.';
 const ANY_SITE_NOTE = 'It may be used with any site. Limit it in Settings › Secrets.';
 const MACHINE_NOTE = 'Every ferret on this computer can use it.';
 const PROJECT_NOTE = 'Ferrets of this project can use it.';
@@ -375,15 +378,22 @@ function OrdinaryRowView({
         {READS_TAG}
       </span>
       {row.kind === 'text' ? (
-        <input
-          aria-labelledby={`${id}-label`}
-          className="min-h-[44px] w-full min-w-0 rounded-panel border border-border-strong bg-surface px-2 text-ui text-fg"
-          disabled={off}
-          maxLength={500}
-          onChange={event => onAnswer(event.currentTarget.value)}
-          type="text"
-          value={value}
-        />
+        <>
+          <input
+            aria-labelledby={`${id}-label`}
+            className="min-h-[44px] w-full min-w-0 rounded-panel border border-border-strong bg-surface px-2 text-ui text-fg"
+            disabled={off}
+            maxLength={500}
+            onChange={event => onAnswer(event.currentTarget.value)}
+            type="text"
+            value={value}
+          />
+          {ASKS_FOR_A_SECRET.test(row.label) ? (
+            <span className="text-meta text-muted" data-input-row-help="">
+              {SECRET_HELP}
+            </span>
+          ) : null}
+        </>
       ) : (
         <div aria-labelledby={`${id}-label`} className="flex flex-wrap gap-2" role="radiogroup">
           {(row.kind === 'yesno' ? ['No', 'Yes'] : row.options).map(option => (

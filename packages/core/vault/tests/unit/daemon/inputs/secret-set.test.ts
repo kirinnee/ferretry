@@ -244,6 +244,30 @@ describe('a card of many secrets', () => {
     should(w.writes.length).equal(0);
   });
 
+  it('should keep one audit line per written row, by name only, and none for a row that was not given or refused', async () => {
+    const w = world({ facts: storeFacts });
+    await w.service.raise(SESSION, RAISE);
+    const request = await w.pending();
+    await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, {
+        submit: false,
+        fields: [
+          { field: 'a', padded: padded(VALUES.a) },
+          { field: 'b', padded: padded(VALUES.b) },
+        ],
+      }),
+      OWNER,
+    );
+
+    const kept = w.stores.map(entry => entry.name);
+    should(kept).containEql('DEMO_ALPHA');
+    should(kept.length).equal(new Set(kept).size);
+    should(JSON.stringify(w.stores)).not.containEql(VALUES.a);
+    should(JSON.stringify(w.stores)).not.containEql(VALUES.b);
+  });
+
   it('should leave no typed value in any event, audit line, card, note, message, result or error, on the good way or a failing one', async () => {
     const w = world({ facts: storeFacts });
     await w.service.raise(SESSION, RAISE);

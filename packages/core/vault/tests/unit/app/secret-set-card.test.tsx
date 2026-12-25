@@ -92,6 +92,22 @@ describe('the card of many secrets', () => {
     expect(q(root, '[data-input-row="a"]').querySelector('[data-input-row-reads]')).toBeNull();
   });
 
+  it('should help a plain text row that asks for a password, as a help and not as protection', async () => {
+    const rows = [
+      ...ROWS.filter(row => row.kind === 'secret'),
+      { id: 'pw', kind: 'text', label: 'Your password for the demo site' },
+    ];
+    const request = setRequest({ target: { kind: 'secrets', key: 'set', rows } });
+    const { mounted } = await card(request);
+    const root = mounted.container;
+
+    expect(q(root, '[data-input-row="pw"] [data-input-row-help]').textContent).toContain(
+      'A password belongs in a secret row',
+    );
+    expect(root.querySelector('[data-input-row="note"]')).toBeNull();
+    expect(root.querySelectorAll('[data-input-row-help]').length).toBe(1);
+  });
+
   it('should flag the row that replaces, with its own tick off by default, and the scope in words', async () => {
     const { mounted } = await card();
     const root = mounted.container;

@@ -368,6 +368,19 @@ export async function deliverSet(
         wrote = 'uncertain';
       }
       results.push(resultOf(row.id, saw.exists, wrote));
+      // A change to the secret store is KEPT like `fy secret set`: the name, the scope and whether it replaced one; never a value.
+      if (wrote === 'typed' || wrote === 'uncertain')
+        await host.deps.audit
+          .stored({
+            sessionId: request.sessionId,
+            requestId: request.id,
+            actor: by,
+            name: saw.name,
+            replaced: saw.exists,
+            ...(saw.scope === undefined || saw.scopeId === undefined ? {} : { scope: saw.scope, scopeId: saw.scopeId }),
+            ...(wrote === 'uncertain' ? { uncertain: true as const } : {}),
+          })
+          .catch(() => undefined);
       // Each row's result is durable before the next row is written: a stop in the middle loses no row's word.
       held.request = { ...held.request, results: snapshot() };
       await host.journal(held.request, 'delivering', undefined, undefined, body.deliveryId).catch(() => undefined);

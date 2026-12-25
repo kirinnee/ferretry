@@ -71,6 +71,7 @@ import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
+import { groupBySession } from './group-by-session.ts';
 import * as rows from './secret-set.ts';
 import { CODE_REJECTION_LIMIT, CodeRejections } from './code-rejections.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
@@ -319,16 +320,6 @@ function rekey(held: Held, matchKey: string | undefined, noSavedSignIns: boolean
 const NO_ACCOUNTS: SavedListing = { accounts: [], signIns: [] };
 
 const isFinal = (request: InputRequest): boolean => FINAL.has(request.state);
-
-function groupBySession<T extends { readonly sessionId: string }>(events: readonly T[]): Map<string, T[]> {
-  const grouped = new Map<string, T[]>();
-  for (const event of events) {
-    const list = grouped.get(event.sessionId);
-    if (list === undefined) grouped.set(event.sessionId, [event]);
-    else list.push(event);
-  }
-  return grouped;
-}
 
 export class InputRequestService {
   readonly held = new Map<string, Held>();
