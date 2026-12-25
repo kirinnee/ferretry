@@ -10,6 +10,9 @@ import manifest from '../../manifest.ts';
  */
 const BOARD_RULE = readFileSync(new URL('../../instructions/board.md', import.meta.url), 'utf8').trim();
 
+/** What a lead reads instead while Loops is off. */
+const WITHOUT_LOOPS = readFileSync(new URL('../../instructions/board-no-loops.md', import.meta.url), 'utf8').trim();
+
 const HELPER_RULE = readFileSync(new URL('../../instructions/board-helper.md', import.meta.url), 'utf8').trim();
 
 const declared = new Set<string>(manifest.actions?.cli?.map(entry => entry.verb) ?? []);
@@ -55,6 +58,22 @@ describe('the Board instruction', () => {
       expect(BOARD_RULE).toContain(word);
   });
 
+  test('while Loops is off a lead reads the same text, but for the words of a loop, and none of those', () => {
+    const lines = BOARD_RULE.split('\n');
+    const without = WITHOUT_LOOPS.split('\n');
+    expect(without).toHaveLength(lines.length);
+    const other = without.filter((line, index) => line !== lines[index]);
+    expect(other.map(line => line.slice(0, 14))).toEqual(['2. **Triage** ', '6. **Build it*']);
+    expect(without[12]).toBe(
+      (lines[12] ?? '').replace(' --loop no --loop-why "<why>"', '').replace(/ Loop `yes` if a mistake hurts .*$/u, ''),
+    );
+    expect(without[16]).toBe(
+      '6. **Build it** after the yes, or at once if none is needed: build, check, say. Tiny: a small, clear job where a plan would take longer than the work. You decide; do it, check it, end on one plain result item.',
+    );
+    expect(WITHOUT_LOOPS).not.toMatch(/loop|round|review|another ferret/iu);
+    expect(Buffer.byteLength(WITHOUT_LOOPS)).toBeLessThan(Buffer.byteLength(BOARD_RULE));
+  });
+
   test('a helper says exactly this for its task lines', () => {
     expect(HELPER_RULE).toBe(
       "With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Writing: every title, summary and spec you write follows the owner's writing prompt (given when you start; `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write), in Durian Markdown.",
@@ -64,7 +83,8 @@ describe('the Board instruction', () => {
   test("is Board's own, in two roles: a lead reads the whole rule, a helper its task lines", () => {
     const entries = manifest.instructions?.filter(candidate => candidate.id === 'board') ?? [];
     expect(entries.map(entry => [entry.text, entry.when])).toEqual([
-      ['instructions/board.md', { role: 'lead' }],
+      ['instructions/board.md', { role: 'lead', withPlugin: 'loops' }],
+      ['instructions/board-no-loops.md', { role: 'lead', withoutPlugin: 'loops' }],
       ['instructions/board-helper.md', { role: 'helper' }],
     ]);
   });
