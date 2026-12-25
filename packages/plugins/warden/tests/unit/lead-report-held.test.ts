@@ -25,7 +25,7 @@ describe('a ferret that waits for a busy computer', () => {
     if (read.kind !== 'died') return;
     should(read.ownerLine).equal('It waits because the computer is busy. It starts by itself.');
     should(read.happened).equal(
-      'Fern died because its pane is gone. It waits because the computer is busy and starts by itself.',
+      'Fern died because its pane is gone at Dec 24, 10:00 AM PST. It waits because the computer is busy and starts by itself.',
     );
     should(read.happened).not.match(/did not start it again/u);
     should(read.options.map(option => option.label)).eql([
