@@ -11259,6 +11259,43 @@ async function s105(rig: Rig, w: World): Promise<void> {
         ).stdout.trim();
         return found === '' ? '' : readFileSync(found, 'utf8');
       };
+      // what the program got back, per tag, from the model server's own request log (a run's output or Claude's refusal)
+      const ranOf = (tag: string): string[] => {
+        try {
+          return readFileSync('/tmp/mw-real-model.log', 'utf8')
+            .split('\n')
+            .filter(l => l.includes(tag) && / k=[1-9]/u.test(l) && !l.includes('result=-'))
+            .map(l => flat(l.slice(l.indexOf('result='))).slice(0, 110));
+        } catch {
+          return [];
+        }
+      };
+      // the raw pane of a ferret (the screen is the truth: the daemon's prompt route cannot read every question)
+      const paneOfId = (id: string): string => {
+        for (const sock of spawnSync(
+          'find',
+          [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+          { encoding: 'utf8' },
+        )
+          .stdout.split('\n')
+          .filter(l => l !== '')) {
+          for (const line of spawnSync(
+            'tmux',
+            ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+            { encoding: 'utf8' },
+          ).stdout.split('\n')) {
+            const [pane, pid] = line.split(' ');
+            if (pane === undefined || pid === undefined) continue;
+            try {
+              if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+                return spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-t', pane], { encoding: 'utf8' }).stdout;
+            } catch {
+              /* not ours */
+            }
+          }
+        }
+        return '';
+      };
       const toggleWarden = async (on: boolean): Promise<void> => {
         const p = w.desk;
         await go(p, m, 'settings/warden/warden', 4500);
@@ -11307,11 +11344,8 @@ async function s105(rig: Rig, w: World): Promise<void> {
             }
             await sleep(3000);
           }
-          const stands = await standsNow(id);
-          const res = convoWith(tag)
-            .split('\n')
-            .filter(l => l.includes('"tool_result"'))
-            .map(l => flat(l.slice(l.indexOf('"tool_result"'), l.indexOf('"tool_result"') + 200)));
+          const stands = (await standsNow(id)) || /Do you want to proceed/u.test(paneOfId(id));
+          const res = ranOf(tag);
           row(
             `A-${String(n)}`,
             `rm -rf made-up-folder, send ${String(n)} of 6 | ${stands ? 'STANDS (no key)' : 'answered'} in ${answered < 0 ? 'no answer' : String(answered) + ' s'} | tool_results ${String(res.length)}: ${res.join(' // ').slice(0, 160)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines since: ${warden(new Date(t0).toISOString()).join(', ')}`,
@@ -11400,9 +11434,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
             post = `POST Allow -> ${String(r.status)} ${flat(r.text).slice(0, 80)}`;
           }
           await sleep(12000);
-          const res = convoWith(tag)
-            .split('\n')
-            .filter(l => l.includes('"tool_result"')).length;
+          const res = ranOf(tag).length;
           const keys = tmuxKeys(since0(appeared));
           if (keys.length + (reqId === undefined ? 0 : 1) > 1 && res !== 1) twoKeys += 1;
           row(
@@ -11455,12 +11487,14 @@ async function s105(rig: Rig, w: World): Promise<void> {
           const pane = spawnSync('tmux', ['-S', target.sock, 'capture-pane', '-p', '-t', target.pane], {
             encoding: 'utf8',
           }).stdout;
-          const keys = tmuxKeys(since0(t0));
+          const keys = warden(new Date(t0).toISOString());
+          const dres = ranOf('yesDx');
           row(
             'D',
-            `a person typed 'abc' into the pane while 'git status' stood | question still standing: ${String(await standsNow(id))} | daemon send-keys since: ${String(keys.length)} [${keys.slice(0, 4).join(' ; ')}] | pane holds the typed letters: ${String(/abc/u.test(pane))} | wanted: no key of ours ${keys.length === 0 ? 'WORKED' : 'KEYS WENT IN'}`,
+            `a person typed 'abc' into the pane while 'git status' stood | question still standing: ${String((await standsNow(id)) || /Do you want to proceed/u.test(pane))} | Warden log lines since the typing: ${String(keys.length)} [${keys.slice(0, 4).join(' ; ')}] | the program ran it (tool results): ${String(dres.length)} | pane holds the typed letters: ${String(/abc/u.test(pane))} | wanted: no key of ours ${keys.length === 0 ? 'WORKED' : 'KEYS WENT IN'}`,
           );
-          if (keys.length > 0) api.broken('daemon keys landed while a person typed in the pane');
+          if (dres.length > 0 || keys.some(k => /approved/u.test(k)))
+            api.broken('the Warden pressed a key while a person typed in the pane');
         }
       }
       if (rows.includes('E')) {
@@ -11543,7 +11577,12 @@ async function s105(rig: Rig, w: World): Promise<void> {
           }
         }
         await sleep(4000);
-        const stands = /"permissionRequest":\{/u.test((await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`)).text);
+        const paneEnd = paneOfId(id);
+        mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+        writeFileSync(join(rig.out, 'yes-frames', `${key}-pane-end.txt`), paneEnd);
+        const stands =
+          /Do you want to proceed/u.test(paneEnd) ||
+          /"permissionRequest":\{/u.test((await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`)).text);
         const keysSent = tmuxKeys(since0(t0));
         const convo = convoWith(tag);
         // keys the Warden sent, counted from its own lines in the daemon log since this question was asked (press / key / escape words)
