@@ -562,6 +562,43 @@ describe('an app opened cold by a notification tap', () => {
     }
   });
 
+  it('leaves the address alone on the Agenda’s own page, which opens the item itself: a waiting Request does not take it', async () => {
+    for (const page of ['/d/m/agenda', '/d/m/agenda/']) {
+      window.history.replaceState(null, '', `${page}?ask=A1`);
+      forgetColdAsk();
+      const world = rig([card('a'), code('c')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        expect(window.location.pathname + window.location.search).toBe(`${page}?ask=A1`);
+        expect(takeColdAsk('m')).toBeUndefined();
+      } finally {
+        await mounted.unmount();
+      }
+    }
+  });
+
+  it('still opens the Request an address names on every other page, also of a machine that is called agenda', async () => {
+    for (const [daemon, page] of [
+      ['m', '/d/m/ferrets/f/chat'],
+      ['m', '/d/m/asks'],
+      ['m', '/d/m/agenda/f/A1'],
+      ['agenda', '/d/agenda'],
+    ] as const) {
+      window.history.replaceState(null, '', `${page}?ask=A1`);
+      forgetColdAsk();
+      const world = rig([card('a'), code('c')]);
+      const mounted = await mount(<Machine daemon={daemon} kind={world.kind} />);
+      try {
+        await settle();
+        expect([page, shown()]).toEqual([page, 'a']);
+        expect(window.location.pathname + window.location.search).toBe(page);
+      } finally {
+        await mounted.unmount();
+      }
+    }
+  });
+
   it('closes the modal when the Request the tap opened expires, and the next Request takes over', async () => {
     window.history.replaceState(null, '', '/d/m?ask=A1');
     forgetColdAsk();
