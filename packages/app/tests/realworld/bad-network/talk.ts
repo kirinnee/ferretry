@@ -38,6 +38,7 @@ const TOOLS = [
   'dd',
   'stty',
   'which',
+  'git',
 ] as const;
 
 /** Where the talking ferret works: a sibling of the daemon's state home (a ferret never starts inside it). */
