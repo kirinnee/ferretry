@@ -16,6 +16,7 @@ import {
   type ListedFerret,
 } from '../../../../contract/index.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
+import { fakeSync } from '../list/fake-sync.ts';
 import { listDaemon, summary } from '../list/support.ts';
 
 let mounted: Mounted | undefined;
@@ -35,6 +36,7 @@ const Total = () => {
   const { count, reading, failed } = useNeedsTotal();
   return <output data-total={`${String(count)}|${reading ? 'reading' : 'read'}|${failed.join(',')}`} />;
 };
+const Held = () => <output data-held={String(useNeedsTotal().held)} />;
 /** Asks, saying what it says. */
 const Asks = ({ said }: { readonly said: Parameters<typeof useNeeds>[1] }) => {
   useNeeds('asks.home-needs', said);
@@ -56,17 +58,32 @@ const agendaOn = (asking: readonly string[] = []): FerretsNeedsYou => {
   return { subscribe: () => () => undefined, watch: () => () => undefined, needing: () => held };
 };
 
+/** What the prompt route says of each ferret (default: it waits for nothing); a ferret idle under 100 s is looked at. */
+const prompts: Record<string, unknown> = {};
+afterEach(() => {
+  for (const key of Object.keys(prompts)) delete prompts[key];
+});
+
 const draw = async (
   ferrets: ReturnType<typeof summary>[],
   options: { readonly hook?: FerretsNeedsYou; readonly asks?: Parameters<typeof useNeeds>[1] | 'silent' } = {},
 ) => {
   window.history.pushState(null, '', '/d/alpha');
   const list = listDaemon(ferrets);
+  const listCall = list.client.call;
+  list.client.call = (async (route: string, init?: { params?: { ferretId?: string } }) => {
+    if (route !== 'GET /v1/ferrets/:ferretId/prompt')
+      return await (listCall as (...a: unknown[]) => unknown)(route, init);
+    const said = prompts[init?.params?.ferretId ?? ''];
+    if (said instanceof Error) throw said;
+    return said ?? { turnState: 'your-turn' };
+  }) as typeof list.client.call;
   mounted = await mount(
     <WithAppHooks provided={options.hook === undefined ? {} : { [FERRETS_NEEDS_YOU_HOOK]: options.hook }}>
       <RouterProvider screens={[{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }]}>
         <NeedsBoard>
           <Total />
+          <Held />
           {options.asks === undefined || options.asks === 'silent' ? null : <Asks said={options.asks} />}
           <HomeParked client={list.client} />
         </NeedsBoard>
@@ -79,6 +96,7 @@ const draw = async (
     list,
     root,
     total: () => root.querySelector('[data-total]')?.getAttribute('data-total'),
+    held: () => root.querySelector('[data-held]')?.getAttribute('data-held'),
     titles: () => [...root.querySelectorAll('.fy-need__title')].map(each => each.textContent),
     whys: () => [...root.querySelectorAll('.fy-need__why')].map(each => each.textContent),
   };
@@ -168,6 +186,69 @@ describe('the panel', () => {
     );
     await settle();
     expect(mounted.container.querySelector('[data-total]')?.getAttribute('data-total')).toBe('0|read|ferrets');
+  });
+});
+
+describe('a ferret that just asked something (its first minute, no line yet)', () => {
+  it('holds the head with a "just asked" word instead of "nothing", while it is idle under 100 s and stopped on a question', async () => {
+    prompts.q = { turnState: 'needs-input' };
+    const view = await draw([summary('q', { state: 'idle', stateAt: ago(10_000) })], { hook: agendaOn() });
+    expect(view.total()).toBe('0|reading|');
+    expect(view.held()).toBe('true');
+  });
+
+  it('says nothing is held when the recent ferret waits for nothing, and when the prompt read is refused', async () => {
+    const calm = await draw([summary('c', { state: 'idle', stateAt: ago(10_000) })], { hook: agendaOn() });
+    expect(calm.total()).toBe('0|read|');
+    expect(calm.held()).toBe('false');
+    await mounted?.unmount();
+    prompts.r = Object.assign(new Error('no'), { status: 403 });
+    const refused = await draw([summary('r', { state: 'idle', stateAt: ago(10_000) })], { hook: agendaOn() });
+    expect(refused.total()).toBe('0|read|');
+  });
+
+  it('holds the all-clear back while a prompt read fails (not known is not "nothing")', async () => {
+    prompts.f = new Error('down');
+    const view = await draw([summary('f', { state: 'idle', stateAt: ago(10_000) })], { hook: agendaOn() });
+    expect(view.total()).toBe('0|reading|');
+  });
+});
+
+describe('a list from Device Sync (a new array at every draw)', () => {
+  it('is read once for a just idle ferret, then settles on "nothing held" and keeps settled', async () => {
+    window.history.pushState(null, '', '/d/alpha');
+    const fake = fakeSync();
+    const idleAt = ago(10_000);
+    fake.setFleet([summary('q', { state: 'idle', stateAt: idleAt })]);
+    const list = listDaemon([]);
+    const listCall = list.client.call;
+    let promptReads = 0;
+    list.client.call = (async (route: string, init?: unknown) => {
+      if (route !== 'GET /v1/ferrets/:ferretId/prompt')
+        return await (listCall as (...a: unknown[]) => unknown)(route, init);
+      promptReads += 1;
+      return { turnState: 'your-turn' };
+    }) as typeof list.client.call;
+    mounted = await mount(
+      <WithAppHooks provided={{ [FERRETS_NEEDS_YOU_HOOK]: agendaOn() }} sync={() => fake.sync}>
+        <RouterProvider screens={[]}>
+          <NeedsBoard>
+            <Total />
+            <Held />
+            <HomeParked client={list.client} />
+          </NeedsBoard>
+        </RouterProvider>
+      </WithAppHooks>,
+    );
+    await settle();
+    const total = () => mounted?.container.querySelector('[data-total]')?.getAttribute('data-total');
+    expect(total()).toBe('0|read|');
+    expect(promptReads).toBe(1);
+    // The list moves (a ferret that is not idle changes): another array, the same idle ferrets, no new read and no flip.
+    fake.setFleet([summary('q', { state: 'idle', stateAt: idleAt }), summary('w', { state: 'working' })]);
+    await settle();
+    expect(total()).toBe('0|read|');
+    expect(promptReads).toBe(1);
   });
 });
 
