@@ -142,6 +142,9 @@ const SETTLE_STEPS = 10;
  */
 const SENT = 'sent';
 const SENT_LOOKS_BEFORE_HANDBACK = 2;
+/** What a question seen gone only after its hand-back is told as: only what is known (a person may have answered in between). */
+const LATE_NOTE = (answer: 'Yes' | 'No'): string =>
+  `The Warden sent ${answer}; the question was still there and went away later. Who ended it is not known.`;
 const KEY_SENT_NOTE = 'Left for you: the key was sent and the question is still on screen.';
 const sentEntry = (
   episode: string,
@@ -811,8 +814,8 @@ export class WardenCommandPrompts {
 
   /** The ordinary Activity row and journal line of a question that was answered (written once, when the screen has moved on). */
   private rowFor(sessionId: string, safe: boolean, kind: string, by: 'jev' | 'owner' | undefined, late = false): void {
-    // A key we sent whose question was seen gone only AFTER it had been handed back: the log says so, so it is true (no hint follows).
-    const seenLate = ' The question was seen gone late: after the first looks it was still on screen.';
+    // A key we sent whose question was seen gone only AFTER it had been handed back: the log says only what is KNOWN. A person may have
+    // answered in between (even the other way), so it never says the Warden declined or approved it. No hint follows.
     this.ports.acted(
       sessionId,
       safe ? 'approve_command' : 'refuse_command',
@@ -820,13 +823,22 @@ export class WardenCommandPrompts {
       safe
         ? by === 'owner'
           ? 'Pressed Yes once on the exact command the owner allowed.'
-          : `Pressed Yes on a command prompt: a command allowed by the local rules.${late ? seenLate : ''}`
+          : late
+            ? LATE_NOTE('Yes')
+            : 'Pressed Yes on a command prompt: a command allowed by the local rules.'
         : late
-          ? `Declined a command prompt (${kind}), seen late.${seenLate}`
+          ? LATE_NOTE('No')
           : `Declined a command prompt (${kind}) and told the ferret how to send it again.`,
       by,
     );
-    this.ports.record(safe ? 'fleet.warden_command_approved' : 'fleet.warden_command_refused', { sessionId, kind });
+    this.ports.record(
+      late
+        ? 'fleet.warden_command_key_sent_late'
+        : safe
+          ? 'fleet.warden_command_approved'
+          : 'fleet.warden_command_refused',
+      { sessionId, kind },
+    );
   }
 
   /** A question our ONE key was sent for and that is still up: only watched, never a second key; handed back after a few looks. */
