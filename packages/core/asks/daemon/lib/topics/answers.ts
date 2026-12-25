@@ -1,5 +1,6 @@
 import { HELD_ANSWER_REFUSED, isHeldChangeRow } from './held-change.ts';
 import {
+  REQUEST_ENDED,
   type AgendaReplyInput,
   AgendaReplyInputSchema,
   type AgendaRound,
@@ -90,9 +91,6 @@ export async function answerAgenda(
   );
   return { until: parked.until };
 }
-
-/** What a late press on a Request that ran out of time is told. */
-const REQUEST_ENDED = 'This request has ended: its time ran out. Nothing was done.';
 
 /** Whether a reply is a yes the Request names (a choice of one of its yes options). */
 function yesOfReply(request: StoredRequest, reply: AgendaReplyInput['reply']): boolean {
