@@ -226,7 +226,13 @@ await step('T1: an answered choice', async () => {
 // What a FERRET (lead1, by its own token) raises: the dismissed item and the threads that tasks carry out.
 const ferretItem = async (key: string, topic: string, body: Record<string, unknown>) => {
   const made = need(
-    await call(d, 'POST', '/v1/agendas', { item: { ...common(topic), ...body } }, asFerret),
+    await call(
+      d,
+      'POST',
+      '/v1/agendas',
+      { item: { ...common(topic), ...body }, newItem: { reason: 'a different job on the same topic' } },
+      asFerret,
+    ),
     `ferret item ${key}`,
   );
   ids[key] = made.id;

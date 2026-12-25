@@ -45,15 +45,15 @@ interface Stop {
   readonly name: string;
   readonly tree: string;
   readonly stand: number;
-  /** The text of config/plugins.yaml for this stop; undefined = leave it as it is. */
-  readonly plugins?: string;
+  /** Topics switched like the owner does it: the switch route, then the daemon starts again (a hand edit of plugins.yaml is only HELD). */
+  readonly switchTopics?: 'on' | 'off';
 }
 const base = await readPlugins();
 const stops: Stop[] = [
   { name: '1 old', tree: OLD, stand: STAND },
   { name: '2 new, topics on (long)', tree: NEW, stand: LONG },
-  { name: '3 new, topics off', tree: NEW, stand: STAND, plugins: `${base.trimEnd()}\ntopics: off\n` },
-  { name: '4 new, topics on again', tree: NEW, stand: STAND, plugins: base },
+  { name: '3 new, topics off (switch route)', tree: NEW, stand: STAND, switchTopics: 'off' },
+  { name: '4 new, topics on again (switch route)', tree: NEW, stand: STAND, switchTopics: 'on' },
   { name: '5 old again', tree: OLD, stand: STAND },
 ];
 
@@ -71,6 +71,12 @@ const probe = async (d: Running): Promise<Record<string, string>> => {
   }
   return out;
 };
+/** What the DAEMON says is running (never what the file says). */
+const pluginsOn = async (d: Running): Promise<string> => {
+  const r = await call(d, 'GET', '/v1/plugins');
+  const running = [...r.text.matchAll(/"id":"([a-z0-9-]+)"[^{}]*?"running":true/gu)].map(m => m[1]);
+  return `${String(r.status)} running=${running.length > 0 ? running.join(',') : r.text.slice(0, 500)}`;
+};
 const startedFerrets = async (): Promise<number> =>
   (await readdir(join(rig.home, 'state/ferrets'), { withFileTypes: true })).filter(e => e.isDirectory()).length;
 
@@ -78,7 +84,6 @@ const columns: Counts[] = [countHome(rig.home, '0 as filled')];
 say(`# column 0 read, plugins.yaml: ${JSON.stringify(base)}`);
 const stopNotes: Record<string, Record<string, unknown>> = {};
 for (const stop of stops) {
-  if (stop.plugins !== undefined) await writeFile(plugins, stop.plugins);
   const before = await startedFerrets();
   const note: Record<string, unknown> = {
     tree: stop.tree,
@@ -88,6 +93,17 @@ for (const stop of stops) {
   let d: Running | undefined;
   try {
     d = await boot(rig, stop.tree);
+    if (stop.switchTopics !== undefined) {
+      const sw = await call(d, 'POST', '/v1/plugins/switch', {
+        id: 'topics',
+        to: stop.switchTopics,
+        withDependents: true,
+      });
+      note.switch = `${String(sw.status)} ${sw.text.slice(0, 400)}`;
+      await d.stop();
+      d = await boot(rig, stop.tree);
+    }
+    note.daemonSays = await pluginsOn(d);
     note.probeAtStart = await probe(d);
     await Bun.sleep(stop.stand * 1000);
     note.probeAtEnd = await probe(d);
