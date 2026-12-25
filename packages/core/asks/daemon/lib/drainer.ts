@@ -118,8 +118,11 @@ export class OutboxDrainer {
       return false;
     }
     try {
-      const mayStart = !target.hold && effect.attempts <= START_TRIES;
+      let mayStart = !target.hold && effect.attempts <= START_TRIES;
       const answeredAt = mayStart ? await this.#answeredAt(effect.effectId) : undefined;
+      // An ANSWER whose time cannot be read cannot be compared with a stop that came after it: this try may not start the ferret (a running one still
+      // gets it, a stopped one is a plain refusal, looked at again next time).
+      if (mayStart && answeredAt === undefined && effect.effectId.startsWith('deliver:')) mayStart = false;
       await delivery.send(target.ferret, target.text, effect.effectId, {
         mayStart,
         ...(answeredAt === undefined ? {} : { answeredAt }),

@@ -206,6 +206,7 @@ export default {
               return {
                 state: TERMINAL_SEND_STATUSES.has(statusOf(summary)) ? ('stopped' as const) : ('running' as const),
                 since: summary.stateAt,
+                ...(summary.cause === undefined ? {} : { cause: summary.cause.kind }),
               };
             },
           ),

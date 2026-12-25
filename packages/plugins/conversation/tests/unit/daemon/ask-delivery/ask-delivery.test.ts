@@ -78,9 +78,10 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
 });
 
 describe('a waiting answer never starts a ferret (mayStart: false)', () => {
-  const states = (state: 'running' | 'stopped' | 'unknown', since?: string) => async () => ({
+  const states = (state: 'running' | 'stopped' | 'unknown', since?: string, cause?: string) => async () => ({
     state,
     ...(since === undefined ? {} : { since }),
+    ...(cause === undefined ? {} : { cause }),
   });
 
   test('a stopped ferret is a plain refusal and the send path is not touched at all', async () => {
@@ -132,16 +133,21 @@ describe('a waiting answer never starts a ferret (mayStart: false)', () => {
   test('M1b: a first-ten try does not start a ferret that was stopped AFTER the answer; one stopped BEFORE it (the answer wakes it) is started', async () => {
     const answeredAt = '2026-12-24T12:00:00.000Z';
     const { api, sent } = apiOf();
-    const after = askDeliveryOf(api, async () => true, states('stopped', '2026-12-24T12:00:05.000Z'));
+    const after = askDeliveryOf(api, async () => true, states('stopped', '2026-12-24T12:00:05.000Z', 'stopped'));
     await expect(after.send(FERRET, 'x', 's', { mayStart: true, answeredAt })).rejects.toBeInstanceOf(
       AskFerretStoppedError,
     );
     expect(sent).toEqual([]);
-    const before = askDeliveryOf(api, async () => true, states('stopped', '2026-12-24T11:59:00.000Z'));
+    const before = askDeliveryOf(api, async () => true, states('stopped', '2026-12-24T11:59:00.000Z', 'stopped'));
     await before.send(FERRET, 'x', 's', { mayStart: true, answeredAt });
     expect(sent).toHaveLength(1);
-    // Running, unknown, or no time to compare: the send goes on (an unreadable look never blocks the first tries).
-    for (const look of [states('running', '2026-12-24T12:00:05.000Z'), states('unknown'), states('stopped')]) {
+    // Running, no time to compare, or a stop that is NOT a decision (a start that failed, no cause): the send goes on.
+    for (const look of [
+      states('running', '2026-12-24T12:00:05.000Z'),
+      states('stopped'),
+      states('stopped', '2026-12-24T12:00:05.000Z', 'start_failed'),
+      states('stopped', '2026-12-24T12:00:05.000Z'),
+    ]) {
       const again = apiOf();
       await askDeliveryOf(again.api, async () => true, look).send(FERRET, 'x', 's', { mayStart: true, answeredAt });
       expect(again.sent).toHaveLength(1);
@@ -157,5 +163,169 @@ describe('a waiting answer never starts a ferret (mayStart: false)', () => {
       await askDeliveryOf(api, async () => true, reader).send(FERRET, 'x', 's', options);
       expect(sent).toHaveLength(1);
     }
+  });
+});
+
+describe("three refusals and a failed start, through the REAL adapter, over three hours (the drainer's rule driven by hand)", () => {
+  const ANSWERED = '2026-12-24T12:00:00.000Z';
+  const BEFORE = '2026-12-24T11:00:00.000Z';
+  type Record = { state: 'running' | 'stopped'; since: string; cause?: string };
+
+  /**
+   * One answer and one ferret: `tries` drives `askDeliveryOf` as the drainer does (try n gets `mayStart` for n <= 10 and the answer's time, then
+   * mayStart false; the wait is 5 s doubling to 5 minutes) until `ms` have passed. `send` is what the send path answers (it may change the record).
+   */
+  function scene(record: Record, send: (at: number) => unknown) {
+    let clock = 0;
+    const calls: number[] = [];
+    const typed: string[] = [];
+    const api = {
+      send: async (_f: unknown, _c: unknown, request: { sendId: string }) => {
+        calls.push(clock);
+        const answer = send(clock) as { ok: boolean };
+        if (answer.ok) typed.push(request.sendId);
+        return answer;
+      },
+      sendRecord: async () => undefined,
+    };
+    const delivery = askDeliveryOf(
+      api as never,
+      async () => true,
+      async () => ({
+        state: record.state,
+        since: record.since,
+        ...(record.cause === undefined ? {} : { cause: record.cause }),
+      }),
+    );
+    const errors: unknown[] = [];
+    const tries = async (ms: number, onTry?: (n: number, at: number) => void): Promise<void> => {
+      let wait = 5_000;
+      for (let n = 1; clock <= ms; n += 1) {
+        onTry?.(n, clock);
+        try {
+          await delivery.send(
+            FERRET,
+            'yes',
+            'deliver:an_1',
+            n <= 10 ? { mayStart: true, answeredAt: ANSWERED } : { mayStart: false },
+          );
+          errors.push(undefined);
+          return;
+        } catch (error) {
+          errors.push(error);
+        }
+        clock += wait;
+        wait = Math.min(300_000, wait * 2);
+      }
+    };
+    return { calls, typed, errors, tries, record };
+  }
+
+  const HOURS = 3 * 60 * 60_000;
+  const refusal = (message: string) => err({ code: 'send_refused', message });
+
+  for (const [name, message] of [
+    ['folder away (refused before anything is written)', 'the ferret could not be started: its folder is not there'],
+    [
+      'a refusing decision (money, or the Warden for a full login)',
+      'the ferret could not be revived: the loop is over its money limit',
+    ],
+  ] as const) {
+    test(`${name}: only the first ten tries reach the send path, the first try already says "stopped", nothing after the tenth; it arrives ONCE when the ferret runs`, async () => {
+      const record: Record = { state: 'stopped', since: BEFORE, cause: 'stopped' };
+      const s = scene(record, () => refusal(message));
+      await s.tries(HOURS);
+      expect(s.calls).toHaveLength(10);
+      expect(s.typed).toEqual([]);
+      expect(s.errors[0]).toBeInstanceOf(AskFerretStoppedError);
+      expect((s.errors[0] as Error).message).toBe(message);
+      expect(s.errors.every(error => error instanceof AskFerretStoppedError)).toBe(true);
+      // Somebody starts the ferret by another way: the next try finds it running and the answer arrives once.
+      record.state = 'running';
+      const running = scene(record, () => ok({ ferret: FERRET, disposition: 'queued', sendId: 'deliver:an_1' }));
+      await running.tries(HOURS);
+      expect(running.typed).toEqual(['deliver:an_1']);
+    });
+  }
+
+  test('a login that ENDED: each failed start sets the state time anew, and still the first ten tries all reach the send path; from the eleventh none', async () => {
+    const record: Record = { state: 'stopped', since: BEFORE, cause: 'stopped' };
+    const s = scene(record, at => {
+      record.since = new Date(Date.parse(ANSWERED) + at + 1_000).toISOString();
+      record.cause = 'start_failed';
+      return refusal('the login has ended');
+    });
+    await s.tries(HOURS);
+    expect(s.calls).toHaveLength(10);
+    expect(s.errors[0]).toBeInstanceOf(AskFerretStoppedError);
+    expect(s.typed).toEqual([]);
+  });
+
+  test('a login that ended, GOOD AGAIN after two minutes: the ferret is started by a later try and gets the answer ONCE', async () => {
+    const record: Record = { state: 'stopped', since: BEFORE, cause: 'stopped' };
+    const s = scene(record, at => {
+      if (at < 120_000) {
+        record.since = new Date(Date.parse(ANSWERED) + at + 1_000).toISOString();
+        record.cause = 'start_failed';
+        return refusal('the login has ended');
+      }
+      record.state = 'running';
+      return ok({ ferret: FERRET, disposition: 'revived', sendId: 'deliver:an_1' });
+    });
+    await s.tries(HOURS);
+    expect(s.typed).toEqual(['deliver:an_1']);
+    expect(s.calls.length).toBeGreaterThan(2);
+    expect(s.calls.length).toBeLessThanOrEqual(10);
+    expect(s.errors.at(-1)).toBeUndefined();
+  });
+
+  test('a login that ended, then KIRIN stops the ferret (a decision after the answer): never started again, the send path is not touched', async () => {
+    const record: Record = { state: 'stopped', since: BEFORE, cause: 'stopped' };
+    const s = scene(record, () => refusal('the login has ended'));
+    await s.tries(30_000, n => {
+      if (n === 3) {
+        record.since = new Date(Date.parse(ANSWERED) + 60_000).toISOString();
+        record.cause = 'stopped';
+      }
+    });
+    // Tries 1 and 2 reached the send path (the ferret was stopped before the answer); from the stop after the answer none.
+    expect(s.calls).toHaveLength(2);
+    expect(s.typed).toEqual([]);
+    const later = scene(record, () => refusal('the login has ended'));
+    await later.tries(HOURS);
+    expect(later.calls).toEqual([]);
+    expect(later.errors.every(error => error instanceof AskFerretStoppedError)).toBe(true);
+  });
+
+  test('a ferret that RUNS on a full login is another path: the send is accepted and nothing here refuses', async () => {
+    const record: Record = { state: 'running', since: BEFORE };
+    const s = scene(record, () => ok({ ferret: FERRET, disposition: 'queued', sendId: 'deliver:an_1' }));
+    await s.tries(HOURS);
+    expect(s.typed).toEqual(['deliver:an_1']);
+    expect(s.calls).toHaveLength(1);
+  });
+
+  test('the record cannot be read within the first ten tries: that try is a plain refusal, nothing is sent, and it is looked at again', async () => {
+    const api = {
+      send: async () => ok({ ferret: FERRET, disposition: 'queued', sendId: 's' }),
+      sendRecord: async () => undefined,
+    };
+    let readable = false;
+    const delivery = askDeliveryOf(
+      api as never,
+      async () => true,
+      async () => {
+        if (!readable) throw new Error('roster busy');
+        return { state: 'running' as const };
+      },
+    );
+    const failed = delivery.send(FERRET, 'x', 'deliver:an_1', { mayStart: true, answeredAt: ANSWERED });
+    await expect(failed).rejects.toThrow('could not be looked up');
+    await failed.catch((e: unknown) => {
+      expect(e).not.toBeInstanceOf(AskFerretStoppedError);
+      expect(e).not.toBeInstanceOf(AskFerretGoneError);
+    });
+    readable = true;
+    await delivery.send(FERRET, 'x', 'deliver:an_1', { mayStart: true, answeredAt: ANSWERED });
   });
 });

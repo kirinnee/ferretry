@@ -323,7 +323,10 @@ describe('a waiting answer starts a ferret only in its first tries; a refusal in
     let attempts = 1;
     const seen: boolean[] = [];
     const one = new OutboxDrainer({
-      store: { db: dbOf(() => attempts) } as unknown as AsksStore,
+      store: {
+        db: dbOf(() => attempts),
+        one: async () => ({ at: '2026-12-24T12:00:00.000Z' }),
+      } as unknown as AsksStore,
       nowMs: () => 1_000,
       warn: () => undefined,
       delivery: () => ({
@@ -448,5 +451,42 @@ describe('M2: the item says the answer waits, at the FIRST refusal that says the
     );
     expect(told).toEqual(['deliver:an_1|f1']);
     expect(warned.some(message => message.includes('asks: deliver:an_1 could not be marked as waiting'))).toBe(true);
+  });
+});
+
+describe('an answer whose time cannot be read may not start the ferret this try', () => {
+  const tries = async (one: unknown, effectId: string): Promise<unknown[]> => {
+    const seen: unknown[] = [];
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: [{ ...effect(1, 1), effectId }], dead: 0 } }),
+      complete: async () => ({ ok: true as const, value: null }),
+      release: async () => ({ ok: true as const, value: { dead: false, deadTotal: 0 } }),
+    };
+    const drainer = new OutboxDrainer({
+      store: { db, one } as unknown as AsksStore,
+      nowMs: () => 1_000,
+      warn: () => undefined,
+      delivery: () => ({
+        send: async (_f, _t, _id, options) => {
+          seen.push(options);
+          throw new Error('stopped');
+        },
+      }),
+    });
+    await drainer.drain();
+    return seen;
+  };
+
+  test('the act row is missing, or the read fails: this try is mayStart false (a running ferret still gets it; a stopped one is a plain refusal)', async () => {
+    expect(await tries(async () => undefined, 'deliver:an_1')).toEqual([{ mayStart: false }]);
+    expect(
+      await tries(async () => {
+        throw new Error('busy');
+      }, 'deliver:an_1'),
+    ).toEqual([{ mayStart: false }]);
+  });
+
+  test('a notice or a tell (no act, no answer time) keeps today: it may start the ferret', async () => {
+    expect(await tries(async () => undefined, 'tell:vault:x')).toEqual([{ mayStart: true }]);
   });
 });
