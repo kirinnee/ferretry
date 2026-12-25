@@ -492,6 +492,26 @@ describe('the answer', () => {
     expect(stranger.taken).toEqual([]);
     expect(stranger.refused).toEqual([{ id: 1, why: 'it was not asked of you' }]);
   });
+  test('a late "needs the owner" of one not asked gets its own entry; the step of the one still asked stays and he can take it', () => {
+    const memory = markAsked(
+      open({ lead: 'boss' }),
+      { parent: { id: 'lead', name: 'Lead', state: 'ready' }, numbers: [1] },
+      T0 + MIN,
+    );
+    const late = ackStops(
+      memory,
+      { numbers: [1], outcome: 'needs-owner', words: 'cannot decide' },
+      ferret('boss'),
+      T0 + 2 * MIN,
+    );
+    const asked = late.memory.points['warden:stuck:worker']!.asked;
+    expect(asked.map(each => each.name)).toEqual(['boss', 'Lead']);
+    expect(asked[0]?.passedUp).toMatchObject({ words: 'cannot decide' });
+    expect(asked[1]?.passedUp).toBeUndefined();
+    expect(asked[1]?.at).toBe(iso(T0 + MIN));
+    const taken = ackStops(late.memory, ack, ferret('lead'), T0 + 3 * MIN);
+    expect(taken.memory.points['warden:stuck:worker']).toMatchObject({ state: 'acked', by: 'lead' });
+  });
   test('is taken from the lead a plugin named, even before anybody was asked', () => {
     const memory = open({ lead: 'boss' });
     expect(ackStops(memory, ack, ferret('boss'), T0).taken).toEqual([1]);
@@ -834,6 +854,25 @@ describe('the service', () => {
     expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.passedOver?.[0]).toMatchObject({
       name: 'Lead',
     });
+  });
+  test('a failed send is forgotten when its point closed another way: an hour later one failure is not a whole step', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    r.fail.ask = true;
+    await r.service.tick();
+    await r.service.ack({ numbers: [1], outcome: 'handled', words: 'done' }, { kind: 'owner' });
+    r.clock.now = T0 + 2 * MIN;
+    await r.service.tick();
+    r.clock.now = T0 + 70 * MIN;
+    await r.service.report(stopOf({ key: 'later', at: new Date(T0 + 69 * MIN).toISOString() }));
+    r.clock.now = T0 + 71 * MIN;
+    r.fail.ask = true;
+    await r.service.tick();
+    r.fail.ask = false;
+    r.clock.now = T0 + 72 * MIN;
+    await r.service.tick();
+    expect(r.asked.map(each => each.parent)).toEqual(['lead']);
   });
   test('an old closed point of the same ferret silences nothing: the old message reaches the lead for a new hang', async () => {
     const r = rig();
