@@ -31,7 +31,7 @@ function feedRow(ferret: ListedFerret, needing: boolean): FaceFeedFerret {
     key: ferret.id,
     name: ferret.name,
     state,
-    since: Number.isFinite(since) ? since : Date.now(),
+    since: Number.isFinite(since) ? since : 0, // a fixed value: a new one at every draw would start the circle again
     harness: ferret.runtime ?? '',
     ...(ferret.parent === undefined ? {} : { lead: ferret.parent }),
   };

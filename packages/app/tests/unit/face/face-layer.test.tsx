@@ -42,12 +42,15 @@ const seen = {
   shown: [] as boolean[],
   markAtMount: [] as boolean[],
   mounts: 0,
+  /** Every draw of the frame double: the stage drawing again and again shows here. */
+  renders: 0,
   /** A frame that has not drawn its first picture: the double does not say `onReady` by itself. */
   holdReady: false,
 };
 
 function FrameDouble(props: FaceFrameProps) {
   seen.props = props;
+  seen.renders += 1;
   useState(() => {
     seen.mounts += 1;
     seen.markAtMount.push(window.localStorage.getItem(STARTING_KEY) !== null);
@@ -66,6 +69,8 @@ function FrameDouble(props: FaceFrameProps) {
 }
 
 let feedNow: unknown;
+/** A panel that says the SAME facts at every draw, in an array and a map built anew each time (what a plugin's list often does). */
+let loopFeed = false;
 // Every ferret quiet (nothing asks): the chat opens in the hole. The fixture's second ferret asks, for the tests of the asking chat.
 const calm = (): void =>
   (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const })));
@@ -77,6 +82,11 @@ const feedPanel = ({ feed }: PanelProps & { readonly feed?: unknown }) => {
     feed.needsYou(2);
     feed.justAsked('no');
   }, [feed]);
+  useEffect(() => {
+    if (!loopFeed || !isFaceFeed(feed)) return;
+    feed.ferrets(FERRETS.map(row => ({ ...row })));
+    feed.asks(new Map([['real-bbb-2', 1]]));
+  });
   return null;
 };
 const chatPanel = ({ ferret }: PanelProps & { readonly ferret?: unknown }) => (
@@ -119,6 +129,8 @@ beforeEach(() => {
   seen.mounts = 0;
   pressed.length = 0;
   seen.holdReady = false;
+  seen.renders = 0;
+  loopFeed = false;
 });
 afterEach(async () => {
   await view?.unmount();
@@ -159,6 +171,16 @@ describe('with no face chosen', () => {
     const page = await open();
     expect(layer(page)).toBeNull();
     expect(seen.mounts).toBe(0);
+  });
+
+  test('a panel that says the same rows at every draw does not make the stage draw for ever (React kept "Loading …" waiting at 100 % of a core)', async () => {
+    loopFeed = true;
+    lookStore.choose(FACE);
+    await open();
+    await pass(300);
+    const before = seen.renders;
+    await pass(200);
+    expect(seen.renders - before).toBeLessThan(10);
   });
 
   test('the feed panel (and with it the hook of the first minute, which asks every 5 s) is not mounted', async () => {
