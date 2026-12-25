@@ -22,6 +22,11 @@ export interface AskToStart {
 /** The key of one END of one lead. */
 const keyOf = (lead: string, stop: string): string => `${LEAD_ENDED_PREFIX}${lead}:${stop}`;
 
+/** The same end asked again after Loops itself withdrew the item (it stopped being true and then was again): the next number. */
+const numbered = (end: string, time: number): string => `${end}:${String(time)}`;
+/** How many times one end may be asked for (a bound, never reached in practice). */
+const MAX_ASKED = 20;
+
 const taskWords = (tasks: readonly string[]): string =>
   tasks.length === 1 ? `${tasks[0]} is` : `${tasks.join(' and ')} are`;
 
@@ -66,8 +71,21 @@ export function leadEndedItems(input: {
           });
         }
         try {
-          const known = await asks.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 });
-          if (known.rows.length > 0) continue;
+          // An item Loops itself withdrew is never reopened: the same end asked again is the next number. One that is open, or that the owner
+          // put away, is the end of it.
+          let free: number | undefined;
+          for (let time = 1; time <= MAX_ASKED && free === undefined; time += 1) {
+            const row = (
+              await asks.find({
+                key: numbered(key, time),
+                state: ['open', 'answered', 'dismissed', 'archived'],
+                limit: 1,
+              })
+            ).rows[0];
+            if (row === undefined) free = time;
+            else if (row.state === 'open' || (await asks.show(row.id))?.closeReason === 'dismissed') break;
+          }
+          if (free === undefined) continue;
           const why = `Resume ${each.name} so that it gets the result of the last round.`;
           await asks.raise(
             {
@@ -82,7 +100,7 @@ export function leadEndedItems(input: {
               ...(each.tasks[0] === undefined ? {} : { about: { kind: 'task' as const, ref: each.tasks[0] } }),
               raisedBy: 'daemon',
             },
-            { requestId: `lead-ended:${each.lead}:${each.stop}`, raiseKey: key },
+            { requestId: `lead-ended:${each.lead}:${each.stop}:${String(free)}`, raiseKey: numbered(key, free) },
           );
         } catch (error) {
           input.warn?.('an ended-lead item could not be raised', { lead: each.lead, error: String(error) });
@@ -94,16 +112,18 @@ export function leadEndedItems(input: {
           const full = await asks.show(item.id);
           const key = full?.raiseKey;
           if (key === undefined) continue;
-          const cut = key.lastIndexOf(':');
-          const lead = key.slice(LEAD_ENDED_PREFIX.length, cut);
-          const stop = key.slice(cut + 1);
+          // loops.lead-ended:<lead>:<stop>:<number>
+          const end = key.slice(0, key.lastIndexOf(':'));
+          const cut = end.lastIndexOf(':');
+          const lead = end.slice(LEAD_ENDED_PREFIX.length, cut);
+          const stop = end.slice(cut + 1);
           // Only the truth closes it: the lead runs again, is gone, or stopped again at another moment. Not readable, or still the same end: it stays.
           const now = await input.leadNow(lead);
           const over =
             now.state === 'running' || now.state === 'gone' || (now.state === 'stopped' && now.stop !== stop);
           // Nothing waits any more (a complete look that does not name this end): "X is waiting for it" would be untrue.
-          const nothingWaits = complete === true && !named.has(key);
-          if (!over && !nothingWaits && !boardHolds.has(key)) continue;
+          const nothingWaits = complete === true && !named.has(end);
+          if (!over && !nothingWaits && !boardHolds.has(end)) continue;
           await asks.close(item.id, { reason: 'withdrawn' }, { requestId: `lead-ended-closed:${key}:${item.id}` });
         }
       } catch (error) {

@@ -101,11 +101,18 @@ const agenda = () => {
               (query.keyPrefix === undefined || row.key.startsWith(query.keyPrefix)),
           )
           .filter(row => query.state === undefined || query.state.includes(row.state))
-          .map(row => ({ id: row.id, ref: row.id })),
+          .map(row => ({ id: row.id, ref: row.id, state: row.state })),
       }),
+      dismiss: (itemId: string) => {
+        for (const row of rows.values())
+          if (row.id === itemId) {
+            row.state = 'answered';
+            row.reason = 'dismissed';
+          }
+      },
       show: async (itemId: string) => {
         const row = [...rows.values()].find(each => each.id === itemId);
-        return row && { raiseKey: row.key };
+        return row && { raiseKey: row.key, closeReason: row.reason };
       },
       raise: async (input: Record<string, unknown>, options: { raiseKey: string }) => {
         id += 1;
@@ -169,7 +176,7 @@ describe('one item for each END of a lead', () => {
     standing = { state: 'stopped', stop: '2000' };
     await items.reconcile({ leads: [nova('2000')] });
     const rows = [...a.rows.values()];
-    expect(rows.map(row => row.key)).toEqual(['loops.lead-ended:lead-1:1000', 'loops.lead-ended:lead-1:2000']);
+    expect(rows.map(row => row.key)).toEqual(['loops.lead-ended:lead-1:1000:1', 'loops.lead-ended:lead-1:2000:1']);
     expect(rows.map(row => row.state)).toEqual(['answered', 'open']);
     expect(rows[0]?.reason).toBe('withdrawn');
   });
@@ -183,6 +190,22 @@ describe('one item for each END of a lead', () => {
     expect([...a.rows.values()].map(row => row.state)).toEqual(['open']);
     await items.reconcile({ leads: [], complete: true });
     expect([...a.rows.values()].map(row => row.state)).toEqual(['answered']);
+  });
+
+  test('an item Loops withdrew itself comes again as the next number when the same end waits again; one the owner put away does not', async () => {
+    standing = { state: 'stopped', stop: '1000' };
+    const a = agenda();
+    const items = make(a);
+    await items.reconcile({ leads: [nova()], complete: true });
+    await items.reconcile({ leads: [], complete: true });
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered']);
+    await items.reconcile({ leads: [nova()], complete: true });
+    expect([...a.rows.keys()]).toEqual(['loops.lead-ended:lead-1:1000:1', 'loops.lead-ended:lead-1:1000:2']);
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered', 'open']);
+    // the owner puts the second away: never again for this end, even when it is named again
+    a.asks.dismiss([...a.rows.values()][1]?.id ?? '');
+    await items.reconcile({ leads: [nova()], complete: true });
+    expect(a.rows.size).toBe(2);
   });
 
   test('it closes when the lead is gone', async () => {
@@ -232,6 +255,6 @@ describe('one item for each END of a lead', () => {
     await leadEndedItems({ asks: () => undefined, leadNow: async () => standing }).reconcile({ leads: [nova()] });
     const a = agenda();
     await make(a).reconcile({ leads: [nova(), { lead: 'lead-2', name: 'Ada', tasks: ['F3'], stop: '7' }] });
-    expect([...a.rows.keys()].sort()).toEqual(['loops.lead-ended:lead-1:1000', 'loops.lead-ended:lead-2:7']);
+    expect([...a.rows.keys()].sort()).toEqual(['loops.lead-ended:lead-1:1000:1', 'loops.lead-ended:lead-2:7:1']);
   });
 });
