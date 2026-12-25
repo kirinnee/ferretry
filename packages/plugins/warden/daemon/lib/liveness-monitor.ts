@@ -98,6 +98,8 @@ export interface WardenLivenessPorts {
    * network returns. Absent, or nothing: silence is measured as before.
    */
   silenceFloor?(): Promise<number | undefined>;
+  /** The long-process look (`long-process-service.ts`): true while a running command looks like real work. Absent: no look. */
+  longProcess?(target: LivenessTarget, sample: LivenessSample, nowMs: number, declared: boolean): Promise<boolean>;
 }
 
 /** What the monitor shows the model step about a quiet ferret. */
@@ -511,17 +513,24 @@ export class WardenLivenessMonitor {
           });
         }
       }
+      const longReal =
+        (await this.ports.longProcess?.(target, sample, nowMs, declaredLongWork(target, nowMs))) === true;
       const suspended =
         late ||
         !timely ||
         handedBack ||
         waitingOnOwner(target.turnState, false) ||
         declaredLongWork(target, nowMs) ||
-        grace;
+        grace ||
+        longReal;
       const normal =
         !suspended && !clockJumped && (sample.paneHash !== undefined || sample.transcriptHash !== undefined);
       this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn, normal));
-      const step = reflexStep(anchored, nowMs, this.settings(target), {
+      // A command the look reads as real work is movement: the old quiet flag (sus_subprocess) must not call it stuck.
+      const working = longReal
+        ? { ...anchored, ledger: { ...anchored.ledger, lastMeaningfulPaneAt: new Date(nowMs).toISOString() } }
+        : anchored;
+      const step = reflexStep(working, nowMs, this.settings(target), {
         nudgeAllowed: options.nudgeAllowed,
         suspended,
       });
