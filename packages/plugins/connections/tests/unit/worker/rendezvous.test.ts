@@ -18,6 +18,7 @@ import {
   isClaimProbe,
   MAX_ENDED_SESSIONS,
   MAX_PENDING_DAEMON_SOCKETS,
+  ADMITTED_SESSIONS_PER_RENDEZVOUS,
   MAX_SESSIONS_PER_RENDEZVOUS,
   newSendWindow,
   SESSION_CLOSE_CODES,
@@ -565,26 +566,37 @@ describe('rendezvous: sessions', () => {
     should(closures(reserved.effects)[0]?.code).equal(SESSION_CLOSE_CODES.relayInternal);
   });
 
-  guarantee(['R102'], 'should carry several clients at once and then refuse the next', () => {
-    let state = withDaemon().daemon === null ? initialRendezvousState(daemonId) : withDaemon();
-    for (let index = 0; index < MAX_SESSIONS_PER_RENDEZVOUS; index += 1) {
-      state = reduceRendezvous(state, {
+  guarantee(
+    ['R102'],
+    'should carry several clients at once and then refuse the next, still announcing the number every client parses',
+    () => {
+      // Three devices on a chat hold five sessions each; every installed app and daemon refuses a `ready` whose limit is not 8.
+      should(ADMITTED_SESSIONS_PER_RENDEZVOUS).equal(16);
+      should(MAX_SESSIONS_PER_RENDEZVOUS).equal(8);
+      let state = withDaemon().daemon === null ? initialRendezvousState(daemonId) : withDaemon();
+      for (let index = 0; index < 16; index += 1) {
+        const step = reduceRendezvous(state, {
+          kind: 'client-arrived',
+          socketId: `client-${index}`,
+          sessionId: sessionId(index + 1),
+          at: 2_000 + index,
+        });
+        should(closures(step.effects)).deepEqual([]);
+        const ready = messagesTo(step.effects, `client-${index}`)[0];
+        should(ready?.t === 'ready' ? ready.limits.maxSessions : undefined).equal(8);
+        state = step.state;
+      }
+      should(state.sessions.length).equal(16);
+      const overflowing = reduceRendezvous(state, {
         kind: 'client-arrived',
-        socketId: `client-${index}`,
-        sessionId: sessionId(index + 1),
-        at: 2_000 + index,
-      }).state;
-    }
-    should(state.sessions.length).equal(MAX_SESSIONS_PER_RENDEZVOUS);
-    const overflowing = reduceRendezvous(state, {
-      kind: 'client-arrived',
-      socketId: 'one-too-many',
-      sessionId: sessionId(200),
-      at: 2_100,
-    });
-    // The words the app tells "every place is taken" by.
-    should(closures(overflowing.effects)[0]?.reason).equal(RELAY_PLACES_TAKEN);
-  });
+        socketId: 'one-too-many',
+        sessionId: sessionId(200),
+        at: 2_100,
+      });
+      // The words the app tells "every place is taken" by.
+      should(closures(overflowing.effects)[0]?.reason).equal(RELAY_PLACES_TAKEN);
+    },
+  );
 });
 
 describe('rendezvous: forwarding', () => {

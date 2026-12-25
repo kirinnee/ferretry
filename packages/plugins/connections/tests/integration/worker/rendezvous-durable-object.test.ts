@@ -13,7 +13,9 @@ import {
   workersRuntime,
 } from '../../../worker/src/adapters/worker.ts';
 import {
+  ADMITTED_SESSIONS_PER_RENDEZVOUS,
   CONNECTION_RATE_LIMIT,
+  CONNECTION_RATE_WINDOW_SECONDS,
   type ControlMessage,
   claimContextForChallenge,
   DEFAULT_HOSTED_RELAY_LIMITS,
@@ -27,6 +29,7 @@ import {
   HEARTBEAT_GRACE_SECONDS,
   HOSTED_RELAY_RESERVATION_HANDOFF_GRACE_MILLISECONDS,
   initialRendezvousState,
+  MAX_PENDING_DAEMON_SOCKETS,
   NONCE_BYTES,
   SESSION_CLOSE_CODES,
   RELAY_PROTOCOL_ID,
@@ -1573,9 +1576,9 @@ describe('hosted reservations a rendezvous lost without a close', () => {
       };
     };
     /** Dial through the Worker, as a phone or the daemon would. The newest socket is the one it got. */
-    const dial = async (daemonId: string, role: 'daemon' | 'client') => {
+    const dial = async (daemonId: string, role: 'daemon' | 'client', query = '') => {
       const before = objectState.sockets.length;
-      should((await relayFetch(socketRequest(daemonId, role), value, runtime)).status).equal(101);
+      should((await relayFetch(socketRequest(daemonId, role, undefined, query), value, runtime)).status).equal(101);
       const refusal = runtime.pairs.at(-1)?.server;
       // A refusal is upgraded too, so it can be explained; admission is the rendezvous accepting a socket.
       return objectState.sockets.length > before
@@ -1601,10 +1604,16 @@ describe('hosted reservations a rendezvous lost without a close', () => {
   async function claimThroughWorker(
     hosted: Awaited<ReturnType<typeof hostedRelay>>,
     known?: Awaited<ReturnType<typeof newDaemonIdentity>>,
+    {
+      query = '',
+      replaces,
+      challenged,
+    }: { readonly query?: string; readonly replaces?: string; readonly challenged?: () => void } = {},
   ) {
     const identity = known ?? (await newDaemonIdentity());
-    const dialled = await hosted.dial(identity.daemonId, 'daemon');
+    const dialled = await hosted.dial(identity.daemonId, 'daemon', query);
     if (!dialled.admitted || dialled.socket === undefined) throw new Error('the daemon was not admitted');
+    challenged?.();
     const challengeMessage = controlOf(dialled.socket.drain()[0]);
     if (challengeMessage?.t !== 'challenge') throw new Error('expected a challenge');
     const challenge = fromBase64UrlFixed(challengeMessage.nonce, NONCE_BYTES);
@@ -1618,19 +1627,81 @@ describe('hosted reservations a rendezvous lost without a close', () => {
         kind: FRAME_KINDS.control,
         sessionId: RENDEZVOUS_SESSION_ID,
         sequence: 0,
-        payload: encodeControlMessage({ t: 'claim', protocol: RELAY_PROTOCOL_ID, ...claim }),
+        payload: encodeControlMessage({
+          t: 'claim',
+          protocol: RELAY_PROTOCOL_ID,
+          ...claim,
+          ...(replaces === undefined ? {} : { replaces }),
+        }),
       }),
     );
-    should(controlOf(dialled.socket.drain()[0])).match({ t: 'claimed' });
-    return { identity, socket: dialled.socket };
+    const claimed = controlOf(dialled.socket.drain()[0]);
+    if (claimed?.t !== 'claimed') throw new Error('the claim did not win the rendezvous');
+    return { identity, socket: dialled.socket, handover: claimed.handover };
   }
+
+  it('should take the daemon back at once while every client place is held and its dead socket still counts', async () => {
+    // The daemon's network dies with no close delivered. It dials again with its handover token while the relay still
+    // counts the old socket. Refused 4432 it waits one to two minutes, and every device waits with it.
+    const hosted = await hostedRelay();
+    const handing = '?features=claim-probe,claim-handover';
+    const first = await claimThroughWorker(hosted, undefined, { query: handing });
+    const fill = async (): Promise<FakeSocket[]> => {
+      const clients: FakeSocket[] = [];
+      for (let client = 0; client < ADMITTED_SESSIONS_PER_RENDEZVOUS; client += 1) {
+        const dialled = await hosted.dial(first.identity.daemonId, 'client');
+        if (!dialled.admitted || dialled.socket === undefined) throw new Error(`client ${client} was not admitted`);
+        should(dialled.socket.closed).be.null();
+        clients.push(dialled.socket);
+      }
+      return clients;
+    };
+    const clients = await fill();
+    // One client too many is the rendezvous's own answer, never the hosted ceiling's, and its reservation goes back.
+    const extra = await hosted.dial(first.identity.daemonId, 'client');
+    should(extra).match({ admitted: true, socket: { closed: { reason: 'session limit reached' } } });
+    should(hosted.counts().reservations).equal(ADMITTED_SESSIONS_PER_RENDEZVOUS + 1);
+
+    // A stranger holds all but one of the places for unproved daemon sockets.
+    const pending = () => (hosted.objectState.storage.values.get('rendezvous') as RendezvousState).pending.length;
+    for (let socket = 0; socket < MAX_PENDING_DAEMON_SOCKETS - 1; socket += 1)
+      should(await hosted.dial(first.identity.daemonId, 'daemon', handing)).match({ socket: { closed: null } });
+    should(pending()).equal(MAX_PENDING_DAEMON_SOCKETS - 1);
+
+    // Act: the redial, counted beside its own dead socket until the claim is verified.
+    const peak: { pending: number; reservations: number }[] = [];
+    const back = await claimThroughWorker(hosted, first.identity, {
+      query: handing,
+      replaces: first.handover,
+      challenged: () => peak.push({ pending: pending(), reservations: hosted.counts().reservations }),
+    });
+    should(peak).deepEqual([
+      {
+        pending: MAX_PENDING_DAEMON_SOCKETS,
+        reservations: ADMITTED_SESSIONS_PER_RENDEZVOUS + 1 + MAX_PENDING_DAEMON_SOCKETS,
+      },
+    ]);
+
+    // Assert: the claim won, the dead socket and the sessions behind it ended, and what they held is free again.
+    should(first.socket.closed?.code).equal(SESSION_CLOSE_CODES.claimLost);
+    should(back.socket.closed).be.null();
+    for (const client of clients) should(client.closed?.code).equal(SESSION_CLOSE_CODES.daemonAbsent);
+    should(hosted.counts().reservations).equal(MAX_PENDING_DAEMON_SOCKETS);
+
+    // The devices come back to the new claim, and a close that IS delivered lets the next daemon in without a token.
+    hosted.advance(CONNECTION_RATE_WINDOW_SECONDS * 1_000);
+    hosted.objectState.lastSeen.set(back.socket, new Date(hosted.runtime.clock));
+    await fill();
+    await hosted.relay.object.webSocketClose(back.socket);
+    await claimThroughWorker(hosted, first.identity, { query: handing });
+  });
 
   it('should replay the 2026-10-19 lockout and let the daemon back in on the next sweep', async () => {
     const hosted = await hostedRelay();
     const identity = await newDaemonIdentity();
-    // Four times over: the daemon holds the slot with three phones on it, then Cloudflare resets the
+    // Six times over: the daemon holds the slot with three phones on it, then Cloudflare resets the
     // object — every socket gone, and not one `webSocketClose` delivered. Each reset strands four.
-    for (let reset = 0; reset < 4; reset += 1) {
+    for (let reset = 0; reset < 6; reset += 1) {
       await claimThroughWorker(hosted, identity);
       for (let phone = 0; phone < 3; phone += 1)
         should((await hosted.dial(identity.daemonId, 'client')).admitted).be.true();
@@ -1638,7 +1709,7 @@ describe('hosted reservations a rendezvous lost without a close', () => {
       hosted.relay.object = new RendezvousDurableObject(hosted.objectState, hosted.value, hosted.runtime);
       hosted.advance(4_000);
     }
-    should(hosted.counts()).deepEqual({ global: 16, reservations: 16 });
+    should(hosted.counts()).deepEqual({ global: 24, reservations: 24 });
 
     hosted.advance(4_000);
     should(await hosted.dial(identity.daemonId, 'daemon')).match({
