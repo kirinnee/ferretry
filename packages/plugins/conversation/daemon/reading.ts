@@ -426,10 +426,16 @@ export function buildReading(deps: {
         // always safe, too late never). No such line is the first start, and only a whole transcript proves anything then.
         const resumed = await ferrets.lastResumedAt?.(ferret).catch(() => undefined);
         const start = resumed === undefined ? Number.NaN : Date.parse(resumed) - START_MARGIN_MS;
+        // Older work is dead only for a ferret that has SPOKEN since its last start: the newest event is its own answer and it is
+        // LATER than the resume line itself (no margin). One cut twice before it said a word still knows nothing of the work it
+        // began before the first cut, so it ignores nothing and only a whole transcript proves anything.
+        const answered = tail.events.at(-1)?.timestamp;
+        const spoke = resumed !== undefined && answered !== undefined && Date.parse(answered) > Date.parse(resumed);
         const oldest = tail.events.find(event => event.timestamp !== undefined)?.timestamp;
         const oldestAt = oldest === undefined ? Number.NaN : Date.parse(oldest);
-        const reaches = Number.isFinite(start) && Number.isFinite(oldestAt) && oldestAt < start;
-        return openWorkIn(tail.events, whole || reaches, Number.isFinite(start) ? start : undefined);
+        const known = spoke && Number.isFinite(start);
+        const reaches = known && Number.isFinite(oldestAt) && oldestAt < start;
+        return openWorkIn(tail.events, whole || reaches, known ? start : undefined);
       } catch {
         return undefined;
       }
