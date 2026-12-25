@@ -182,6 +182,17 @@ describe('the words', () => {
     should(warned).containEql('\n- Real mail was not sent');
     should(warned).not.containEql('- - Real mail');
   });
+  it('should show the part around the warning word of a long warning sentence, not its first characters', () => {
+    const lead = 'A plain sentence of the report. '.repeat(60);
+    const warning = `${'Word '.repeat(60)}but the old rows cannot come back ${'after '.repeat(60)}end.`;
+    const shown = plainWords(`${lead}\n${warning}`, 900);
+    should(shown).containEql('cannot come back');
+    should(shown).containEql('… ');
+    should(shown.length).be.belowOrEqual(900);
+    // A long sentence whose only mark is a weak word is cut around it too; one with no mark at all is cut at its start.
+    const weak = plainWords(`${lead}\n${'Word '.repeat(80)}only a rename ${'after '.repeat(80)}end.`, 900);
+    should(weak).containEql('only a rename');
+  });
   it('should leave a name or a path as it is in a long text, and cut nothing in a word', () => {
     const words = 'See __init__.py and src/**/*.ts. ' + 'Plain words of the report go on. '.repeat(60);
     const shown = plainWords(words, 400);
