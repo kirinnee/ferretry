@@ -56,6 +56,8 @@ export class LoopFakes extends Fakes {
   /** A start is refused with this, for as long as it is set. */
   refusal: SeatRefusal | undefined;
   /** Why a ferret that ended did not say it was done; one that is not named here finished by itself. */
+  /** The cap is far above what a round needs, unless a row is about the cap. */
+  override ceiling = { machine: 64, project: 32 };
   endedBy = new Map<string, SeatStop>();
   /** What stands in the folder now: another word is a new change. */
   folderNow = 'tree-0';
