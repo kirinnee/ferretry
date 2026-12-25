@@ -71,7 +71,8 @@ describe('fy plugin on|off against a real daemon: one command, really on', () =>
     should(await stateOf('board')).equal('on');
     const status = await daemon.fy('owner', ['daemon', 'status']);
     should(status.out).not.containEql('turn Work on').and.not.containEql('work     ');
-    should(status.out).match(/plugins\s+\d+ plugins, 0 off/u);
+    // Loops starts off, and only its own line turns it on.
+    should(status.out).match(/plugins\s+\d+ plugins, 1 off \(loops\)/u);
   });
 
   it('says already on the second time, writes nothing and does not restart again', async () => {
