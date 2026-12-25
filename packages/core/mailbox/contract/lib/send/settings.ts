@@ -55,7 +55,7 @@ const SessionSendSettingsSchema = z.object({
 
 export const defaultSessionSendSettings: SessionSendSettings = {
   controlLaunchWaitMs: 60_000,
-  nativeQueueInlineMaxChars: 500,
+  nativeQueueInlineMaxChars: 1_000,
   directSendMaxChars: 500,
   directPasteMaxChars: 2_000,
   startupParkWaitMs: 600_000,

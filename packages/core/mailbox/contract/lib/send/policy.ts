@@ -281,21 +281,9 @@ export function queuedPayloadInstruction(payloadFile: string): string {
   return queuedMessageInstruction(payloadFile);
 }
 
-/**
- * The most lines a message may have and still be typed INLINE into a busy pane's queue; one more goes by file. A tall
- * message fills Claude's box to its top and the box then shows only its last rows, so a short one by lines is the safe one.
- * Ferrets keeps the same number beside its own copy of the rule (`turn-handoff.ts`): both must judge a text alike.
- */
-export const NATIVE_QUEUE_INLINE_MAX_LINES = 5;
-
-/** The lines of a text as the queue rule counts them: line ends of either kind, and no empty tail. */
-export function queueLinesOf(payload: string): number {
-  return payload.replaceAll('\r\n', '\n').replace(/\n+$/u, '').split('\n').length;
-}
-
-/** Whether a native-queue ride must go through a file rather than the composer: too many characters, or too many lines. */
+/** Whether a native-queue ride must go through a file rather than the composer. */
 export function isFileBackedQueue(payload: string, settings: SessionSendSettings): boolean {
-  return payload.length > settings.nativeQueueInlineMaxChars || queueLinesOf(payload) > NATIVE_QUEUE_INLINE_MAX_LINES;
+  return payload.length > settings.nativeQueueInlineMaxChars;
 }
 
 /**

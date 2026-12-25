@@ -906,10 +906,10 @@ describe('a send to a ferret still working on its turn goes to the harness’s o
 
 describe('ruling #45: the queue is told WHICH send it carries, so a message that goes by file is named by its row', () => {
   /** Ferrets' own rule, stood in for here: over this many characters the pane is typed a pointer to a file, never the text. */
-  const INLINE_MAX = 500;
+  const INLINE_MAX = 1_000;
   const POINTER = (sendId: string) => `read channel/queued-${sendId}.md`;
   /**
-   * What Ferrets' harness does with a queued message (its own tests prove the real file: written 0600, the 500/501
+   * What Ferrets' harness does with a queued message (its own tests prove the real file: written 0600, the 1000/1001
    * boundary, a fresh id for one outside the grammar): a long text is written to `queued-<sendId>.md` and the pane is
    * typed its one-line pointer. Records what the PANE was typed and what files exist.
    */

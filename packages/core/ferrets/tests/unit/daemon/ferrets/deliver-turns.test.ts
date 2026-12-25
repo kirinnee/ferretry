@@ -21,11 +21,7 @@ import {
 } from '../../../../daemon/lib/ferrets/service.ts';
 import { SessionConfigSchema, SessionStateSchema } from '../../../../daemon/lib/protocol/session.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
-import {
-  isFileBackedQueue,
-  queuedMessageInstruction,
-  turnFileInstruction,
-} from '../../../../daemon/lib/protocol/turn-handoff.ts';
+import { queuedMessageInstruction, turnFileInstruction } from '../../../../daemon/lib/protocol/turn-handoff.ts';
 import { defaultSessionResumeSettings } from '../../../../daemon/lib/session/resume/settings.ts';
 import type { ResumeActor } from '../../../../daemon/lib/session/resume/types.ts';
 import { IDS, parents, started, turnFile, world, type World } from '../../../support/daemon/deliver-turns-world.ts';
@@ -883,7 +879,7 @@ describe('ruling #45 (a): one look before deliver, so a send to a working ferret
   });
 });
 
-describe("ruling #45 (b): a queued message over 500 characters or 5 lines goes by file (today's native-file path)", () => {
+describe("ruling #45 (b): a queued message over 1000 characters goes by file (today's native-file path)", () => {
   const queuedFile = (w: World, id: string, sendId: string) => `${w.folderOf(id)}/channel/queued-${sendId}.md`;
   const live = async (w: World) => {
     const id = await started(w);
@@ -918,28 +914,11 @@ describe("ruling #45 (b): a queued message over 500 characters or 5 lines goes b
     expect(await readdir(`${w.folderOf(id)}/channel`)).toEqual(['queued-send-mw7a-0001.md']);
   });
 
-  test("ruling #45 Ferrets' copy of the rule judges the same texts as Mailbox's (500/501 characters, 5/6 lines, tails, CRLF)", () => {
-    // The same table stands in Mailbox's policy.test.ts: the row of a send says inline only if the box holds the text.
-    for (const [text, byFile] of [
-      ['x'.repeat(500), false],
-      ['x'.repeat(501), true],
-      ['a\nb\nc\nd\ne', false],
-      ['a\nb\nc\nd\ne\nf', true],
-      ['a\nb\nc\nd\ne\n', false],
-      ['a\nb\nc\nd\ne\n\n\n', false],
-      ['a\r\nb\r\nc\r\nd\r\ne', false],
-      ['a\r\nb\r\nc\r\nd\r\ne\r\nf', true],
-      ['a\n\nb\n\nc', false],
-      ['a\n\nb\n\nc\n\nd', true],
-    ] as const)
-      expect(isFileBackedQueue(text)).toBe(byFile);
-  });
-
-  test('ruling #45 the 500/501 boundary: 500 characters are typed inline, 501 go by file', async () => {
+  test('ruling #45 the 1000/1001 boundary: 1000 characters are typed inline, 1001 go by file', async () => {
     const w = await world();
     const { id, seam } = await live(w);
-    const inline = 'a'.repeat(500);
-    const byFile = 'b'.repeat(501);
+    const inline = 'a'.repeat(1_000);
+    const byFile = 'b'.repeat(1_001);
 
     expect(await seam.queue(inline, { sendId: 'send-at' })).toEqual(ok('held'));
     expect(await seam.queue(byFile, { sendId: 'send-over' })).toEqual(ok('held'));
