@@ -205,6 +205,12 @@ function register({
     resume: async (sessionId, message) => {
       await remedies.resume(sessionId, message, WARDEN_SWEEP_ORIGIN);
     },
+    // One queued message, with Mailbox's receipt: the way a driven ferret is gone on for (never a start of its pane).
+    say: async (sessionId, message) => {
+      if (remedies.nudgeReceipt === undefined) throw new Error('the delivery of a message cannot be confirmed here');
+      const receipt = await remedies.nudgeReceipt(sessionId, message);
+      return { delivered: receipt.delivered };
+    },
     agentOf: async sessionId => {
       const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);

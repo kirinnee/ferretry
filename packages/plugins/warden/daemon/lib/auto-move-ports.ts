@@ -85,6 +85,12 @@ export interface WardenAutoMovePorts {
    */
   resume(sessionId: string, message: string): Promise<void>;
   /**
+   * ONE ordinary queued message to a ferret that is alive and idle at its prompt (the Warden's `nudgeReceipt`: what Mailbox said of it comes
+   * back, and the message is held only while a turn runs, which a ferret stopped by a limit has none). Used for a ferret the owner drives,
+   * where `resume` could start its pane again. Absent: such a ferret is never gone on for. Throws when the message was refused.
+   */
+  say?(sessionId: string, message: string): Promise<{ readonly delivered: boolean }>;
+  /**
    * The login the ferret is on NOW, read inside the mover's lock — a sweep and a budget stop may both have meant to
    * move it, and the second must see that the first already did. `undefined` when it cannot be read or is gone.
    */

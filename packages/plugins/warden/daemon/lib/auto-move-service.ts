@@ -64,6 +64,7 @@ import type { WardenMoveCandidates } from './prompt.ts';
 import { dayTimeOf, instantMs, isoFromMs, pacificOf } from './time.ts';
 import { type FailedFacts, harnessFamily, NO_OTHER_LOGIN } from './auto-move-failures.ts';
 import { FactsUnavailableError } from './facts-unavailable.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import { fitOwnerNotice } from './owner-notice.ts';
 import type { WardenSessionView } from './types.ts';
 import { type AllowedMove, allowedMove } from './auto-move-allowed.ts';
@@ -131,6 +132,17 @@ const limitPassed = (subject: Pick<AutoMoveSubject, 'trigger' | 'resetAt'>, nowM
 /** How long a ferret sent to a login counts against it, whatever its own number says yet. */
 const PLACED_KEPT_MS = 10 * 60_000;
 
+/**
+ * A ferret the owner drives is gone on for only this long AFTER its limit reset: Claude goes on by itself some thirty seconds after
+ * a reset (its own continuation clears the limit), and the Warden never types over that. A ferret that still reads `rate_limited`
+ * after this was cut by the limit and did not go on.
+ */
+const DRIVEN_GO_ON_GRACE_MS = 60_000;
+
+/** Whether the Warden may continue this ferret by itself at its reset: an automatic one, or a driven one the table lets run. */
+const goesOnAlone = (mode: string, config: WardenConfig): boolean =>
+  config.mayActAlone.resume && (mode === 'auto' || drivenMayRun('go-on-at-reset', 'interactive'));
+
 export class WardenAutoMoveService {
   /**
    * The one lock every move runs under — a sweep's and a budget stop's alike. The ledger is read and written only
@@ -157,6 +169,9 @@ export class WardenAutoMoveService {
    */
   private readonly limiter = new MoveLimiter();
 
+  /** The logins a driven ferret was gone on for in this look: one per login, the rest are told in the next look (never all in one second). */
+  private readonly wentOn = new Set<string>();
+
   /** The facts one look reads ONCE for every ferret at a usage limit, and how many of them each login was given so far. */
   private lookFacts: PackFleetFacts | undefined;
   private readonly lookPlaced = new Map<string, number>();
@@ -177,6 +192,7 @@ export class WardenAutoMoveService {
       this.lookFacts = undefined;
       this.placedLog = this.placedLog.filter(placed => nowMs - placed.at < PLACED_KEPT_MS);
       this.lookPlaced.clear();
+      this.wentOn.clear();
       for (const placed of this.placedLog)
         this.lookPlaced.set(placed.target, (this.lookPlaced.get(placed.target) ?? 0) + 1);
       const stored = await this.load();
@@ -389,8 +405,9 @@ export class WardenAutoMoveService {
   ): Promise<{ readonly memory: AutoMoveMemory; readonly action?: WardenAction; readonly resumed: boolean }> {
     const { resetAt } = subject;
     const none = { memory, resumed: false };
-    // Never a turn typed into the owner's own terminal, and no wait remembered for it: the notice is all it gets.
-    if (subject.mode === 'interactive') return none;
+    // A ferret the owner drives is gone on only where the table says so (`go-on-at-reset`) and only by ONE message, never a start.
+    const driven = subject.mode === 'interactive';
+    if (driven && !drivenMayRun('go-on-at-reset', subject.mode)) return none;
     if (resetAt === undefined || !config.mayActAlone.resume) return none;
     const reset = isoFromMs(resetAt);
     if (resetAt > nowMs) {
@@ -399,9 +416,14 @@ export class WardenAutoMoveService {
       return { memory: withSession(memory, subject.id, entry => ({ ...entry, waiting: reset })), resumed: false };
     }
     if (sessionMemory(memory, subject.id).resumed === reset) return none;
+    // Claude's own continuation comes first: only a ferret still cut by the limit a minute after the reset is gone on for.
+    if (driven && nowMs < resetAt + DRIVEN_GO_ON_GRACE_MS) return none;
     try {
       if ((await this.ports.agentOf(subject.id)) !== subject.agent) return none;
       if ((await this.holdNow(subject.id)) !== undefined) return none;
+      // Many ferrets on one login: one in this look, the next the look after.
+      if (driven && this.wentOn.has(subject.agent)) return none;
+      if (driven && this.ports.say === undefined) return none;
       const next = withSession(memory, subject.id, entry => ({ ...entry, resumed: reset }));
       const base = {
         at: isoFromMs(nowMs),
@@ -412,10 +434,17 @@ export class WardenAutoMoveService {
         fromAgent: subject.agent,
       };
       try {
-        await this.ports.resume(
-          subject.id,
-          `Ferretry's Warden: the usage limit on ${subject.agent} has reset (${pacificOf(resetAt)}). Re-read your last turn, then continue from where you stopped.`,
-        );
+        if (driven && this.ports.say !== undefined) {
+          this.wentOn.add(subject.agent);
+          await this.ports.say(
+            subject.id,
+            `Ferretry's Warden: the usage limit on ${subject.agent} has reset (${pacificOf(resetAt)}). Continue from where you stopped.`,
+          );
+        } else
+          await this.ports.resume(
+            subject.id,
+            `Ferretry's Warden: the usage limit on ${subject.agent} has reset (${pacificOf(resetAt)}). Re-read your last turn, then continue from where you stopped.`,
+          );
       } catch (error) {
         // The internet was down at the call: nothing was asked of Ferrets, so this reset is NOT marked used and is tried again.
         if (error instanceof OfflineRefusedError) return none;
@@ -435,7 +464,9 @@ export class WardenAutoMoveService {
         return { memory: next, action: { ...base, outcome: 'failed', detail }, resumed: false };
       }
       this.ports.journal.record('fleet.warden_auto_resumed', { sessionId: subject.id, agent: subject.agent });
-      const detail = `Resumed it on its own: the ${subject.agent} limit reset at ${dayTimeOf(resetAt)}.`;
+      const detail = driven
+        ? `Went on for it: the ${subject.agent} limit reset at ${dayTimeOf(resetAt)} and it was still stopped by it a minute later. One message, nothing pressed.`
+        : `Resumed it on its own: the ${subject.agent} limit reset at ${dayTimeOf(resetAt)}.`;
       return { memory: next, action: { ...base, outcome: 'done', detail }, resumed: true };
     } catch (error) {
       this.ports.journal.record('fleet.warden_auto_move_failed', {
@@ -1929,7 +1960,7 @@ export class WardenAutoMoveService {
         code: 'parked',
         words,
         ...(subject.loginId === undefined ? {} : { login: subject.loginId }),
-        ...(subject.mode === 'auto' && config.mayActAlone.resume ? { resumesItself: true } : {}),
+        ...(goesOnAlone(subject.mode, config) ? { resumesItself: true } : {}),
       },
     };
     const reason = ownOnly ? 'not_moved' : 'no_target';
@@ -2064,8 +2095,7 @@ export class WardenAutoMoveService {
       ...(reset === undefined ? {} : { resetAtMs: reset }),
       // Only while resuming is allowed now and nobody holds the ferret: a held ferret is not resumed by itself.
       ...(reset !== undefined &&
-      subject.mode === 'auto' &&
-      config.mayActAlone.resume &&
+      goesOnAlone(subject.mode, config) &&
       (await this.holdNow(subject.id).catch(() => 'unread')) === undefined
         ? { resumesItself: true }
         : {}),
@@ -2075,7 +2105,7 @@ export class WardenAutoMoveService {
 
   /** Whether the Warden resumes this ferret by itself at its reset, now: automatic, resuming allowed, not held. `undefined`: not read. */
   async resumesItself(sessionId: string, mode: string, config: WardenConfig): Promise<boolean | undefined> {
-    if (mode !== 'auto' || !config.mayActAlone.resume) return false;
+    if (!goesOnAlone(mode, config)) return false;
     const held = await this.holdNow(sessionId).catch(() => 'unread' as const);
     return held === undefined;
   }
