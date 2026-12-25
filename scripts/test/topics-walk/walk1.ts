@@ -150,11 +150,26 @@ for (const stop of stops) {
     const todo = open.find(i => i.title === 'Three jobs on the shed frame');
     if (todo !== undefined) {
       const read = await call(d, 'GET', `/v1/agendas/${todo.id}`);
-      const body = read.json?.agenda;
-      const rewritten = await call(d, 'PUT', `/v1/agendas/${todo.id}`, {
-        etag: read.json?.etag,
-        agenda: { ...body, whereWeAre: `${String(body?.whereWeAre)} (rewritten by the walk)` },
-      });
+      const doc = {
+        topic: 'A1',
+        title: 'Three jobs on the shed frame',
+        type: 'todo',
+        about: 'The shed frame needs three small jobs before the roof goes on.',
+        where: 'The base is level and the frame boards are cut (rewritten by the walk).',
+        need: 'Tick the jobs as you finish them.',
+        tabs: [
+          { id: 'notes', title: 'Notes', body: 'The saw is in the blue box.' },
+          { id: 'plan-ref', 'from-topic': 'plan' },
+        ],
+        steps: [
+          { id: 'level', text: 'Check the base is level', detail: 'Use the long spirit level.' },
+          { id: 'brace', text: 'Fit the corner braces' },
+          { id: 'paint', text: 'Paint the lower boards' },
+        ],
+        after: 'Then the roof boards are ordered.',
+      };
+      const rewritten = await call(d, 'PUT', `/v1/agendas/${todo.id}`, { etag: read.json?.etag, item: doc });
+      note.readKeys = Object.keys(read.json ?? {}).join(',');
       note.rewriteOne = `${String(rewritten.status)} ${rewritten.text.slice(0, 160)}`;
       const after = await call(d, 'GET', `/v1/agendas/${todo.id}`);
       note.tickKept = JSON.stringify(after.json?.page?.ticks ?? after.json?.agenda?.ticks ?? null).slice(0, 200);

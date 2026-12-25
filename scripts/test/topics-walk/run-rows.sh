@@ -20,6 +20,7 @@ for pair in "$OLD:$OLDSHA" "$NEW:$NEWSHA"; do
     echo "INSTALL FAILED $sha"
     exit 6
   }
+  [ -f "$dir/.tw-gen" ] || { (cd "$dir" && ./scripts/local/gen.sh 2>&1 | tail -2) && touch "$dir/.tw-gen"; }
   echo "head: $(git -C "$dir" rev-parse HEAD)"
 done
 mkdir -p "$OUT/src"
