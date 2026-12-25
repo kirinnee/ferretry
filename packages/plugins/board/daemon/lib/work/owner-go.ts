@@ -1,7 +1,8 @@
 /**
  * THE OWNER'S OWN "JUST DO IT, NO PLAN" (docs/board.md "The owner says: no plan") counts as his yes to begin. The ferret records it with his
  * exact words in the move's reason (`fy task stage <id> work --reason 'the owner said: "just do it, no plan"'`), and the program looks:
- * the words have to say so, and they have to stand in a message the OWNER wrote to this ferret about this task. Not found is not a yes.
+ * the words have to stand in a message the OWNER wrote to this ferret about this task, and HIS WHOLE SENTENCE has to say so, not the piece
+ * the ferret picked: his own rule "nothing starts without a plan" holds the same words. Not found, or in doubt, is not a yes.
  *
  * It replaces the plan and its yes, never the look of somebody else: the task stands at work with no plan, so no round can run and the
  * review gate asks the owner at the end (`no-review-service.ts`). Pure: the messages are handed in.
@@ -17,7 +18,8 @@ export const quotesIn = (reason: string): readonly string[] =>
 
 /** Words that say "begin without a plan". Anything else he said is no leave to skip it, so the ordinary way stays. */
 const GO: readonly RegExp[] = [
-  /\b(?:no|without|skip|forget|no need for|don['’]?t (?:need|write|make)) (?:a |the |any )?(?:spec|plan)(?:ning)?\b/iu,
+  /\bno (?:spec|plan)(?:ning)? (?:needed|necessary|required)\b/iu,
+  /\b(?:no|without|skip|forget|no need for|(?:don['’]?t|do not) (?:need|write|make)) (?:a |the |any )?(?:spec|plan)(?:ning)?\b/iu,
   /\bjust (?:do|build|make|fix|change|write|ship) (?:it|this|that|them)\b/iu,
 ];
 export const saysGo = (quote: string): boolean => GO.some(pattern => pattern.test(quote));
@@ -44,16 +46,44 @@ export const messageWith = (quote: string, messages: readonly string[]): string 
 };
 
 const SENTENCE = /[^.!?\n]+[.!?]*/gu;
-/** A question, or a word about a plan that is missing ("there is no plan yet"). */
-const NO_WISH =
-  /\?\s*$|\bwhy\b|\b(?:there|it|this|that)(?:['’]s| is| was| has| had| are| were)(?: still| yet)? no (?:plan|spec)\b/iu;
+/** What is left of a sentence once the words that give leave are out. */
+const besides = (sentence: string): string =>
+  GO.reduce((left, pattern) => left.replaceAll(new RegExp(pattern.source, 'giu'), ' '), sentence);
+/** Beside the words that give leave, any of these may turn them round ("nothing starts without a plan", "plan first, then just build it"). */
+const TURNS =
+  /\b(?:not|never|nothing|nobody|none|no|cannot|cant|dont|wont|isnt|arent|doesnt|didnt|shouldnt|wouldnt|couldnt|mustnt|without|unless|until|till|if|once|when|only|first|before|after|write|writing|ask|asks|asked|asking|need|needs|needed|approve|approves|approved|approval|wait|waits|stop|should|why|plan|plans|planning|spec|specs)\b|n['’]t\b/iu;
+/** "You have no plan", "I see no plan", "there is no plan": what is missing, no wish. */
+const MISSING =
+  /\b(?:have|has|had|got|see|find|is|was|are|were|there['’]s|it['’]s|that['’]s)(?: still| yet| currently)? no (?:plan|spec)/iu;
+const QUESTION = /\?\s*$/u;
+/** In another sentence of the same message: he asks for the plan, or takes his word back. */
+const ASKS_FOR_IT =
+  /\b(?:plan|plans|planning|spec|specs|approve|approves|approved|approval|ask me|my (?:yes|ok|okay|word)|write (?:it|one|that|this)|wait|stop|not yet|never mind)\b|^\W*(?:no|nope)\W*$/iu;
 
-/** Whether `message` says the quote as a wish. A quote longer than one sentence is taken as it stands. */
-export const meansGo = (quote: string, message: string): boolean => {
-  const holding = [...message.matchAll(SENTENCE)]
-    .map(found => found[0])
-    .filter(sentence => messageWith(quote, [sentence]) !== undefined);
-  return holding.length === 0 || holding.some(sentence => !NO_WISH.test(sentence));
+const turnsRound = (sentence: string): boolean =>
+  QUESTION.test(sentence) || MISSING.test(sentence) || TURNS.test(besides(sentence));
+
+/**
+ * The whole of what he said, when it gives leave, and `undefined` when it does not: every sentence `quote` stands in, judged WHOLE and never
+ * by the piece a ferret picked, and what the rest of the message says about a plan. IN DOUBT IT IS NO LEAVE: the price is a plan he did not
+ * need, the other way it is work he did not want.
+ */
+export const leaveIn = (quote: string, message: string): string | undefined => {
+  if (messageWith(quote, [message]) === undefined) return undefined;
+  const sentences = [...message.matchAll(SENTENCE)].map(found => found[0].trim()).filter(each => letters(each) !== '');
+  const others = (from: number, to: number): readonly string[] => sentences.filter((_, at) => at < from || at > to);
+  for (let length = 1; length <= sentences.length; length += 1) {
+    for (let from = 0; from + length <= sentences.length; from += 1) {
+      const held = sentences.slice(from, from + length);
+      const whole = held.join(' ');
+      if (messageWith(quote, [whole]) === undefined || held.some(turnsRound)) continue;
+      const against = others(from, from + length - 1).some(
+        each => ASKS_FOR_IT.test(besides(each)) || (saysGo(each) && !QUESTION.test(each) && turnsRound(each)),
+      );
+      if (!against) return whole;
+    }
+  }
+  return undefined;
 };
 
 const BEFORE_WORK: ReadonlySet<string> = new Set(['triage', 'discovery', 'spec']);
@@ -70,7 +100,7 @@ export const claimedGo = (task: Task, stage: string, reason: string | undefined)
 
 /** The refusal when the words are not his. */
 export const notHisWords = (task: Task, quote: string): string =>
-  `"${quote}" stands in no message the owner wrote to you about ${formatTaskRef(task)}, so it is not his yes. Quote his own words exactly, or write the plan: fy task stage ${task.id} spec --reason "…"`;
+  `"${quote}" is not his leave to begin ${formatTaskRef(task)} without a plan: it stands in no message the owner wrote to you about it, or his whole sentence does not say so. Write the plan: fy task stage ${task.id} spec --reason "…"`;
 
 /** The move to work on his word: every other rule of a move into `spec` and out of it still holds (discovery, waits, holds). */
 export const startedOnHisWord = (
