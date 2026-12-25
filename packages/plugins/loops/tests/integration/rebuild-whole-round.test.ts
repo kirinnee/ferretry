@@ -537,7 +537,9 @@ describe('a whole loop with its real parts', () => {
       w.say(`${who}: ${words}`);
       expect(words, who).toContain(`It is not worth going on: ${why}`);
       expect(words, who).not.toMatch(/same (faults|needs)/iu);
+      expect(words, who).not.toContain('..');
     }
+    expect(said['the item of the owner']).toContain(`${why}. Nothing goes on until you choose.`);
     // What was built last is kept and named, and the loop's own folder is gone.
     const kept = /refs\/ferretry\/loops\/F12\/[^\s\x60.]+/u.exec(w.sent.join('\n'))?.[0] ?? '';
     expect(git(w.lead, 'show', `${kept}:greeting.txt`)).toBe('hello, try 3');
@@ -571,5 +573,6 @@ describe('a whole loop with its real parts', () => {
     expect((await w.wiring.runs.get('F12'))?.state).toBe('tripped');
     expect(w.trips).toHaveLength(1);
     expect(w.trips[0]?.words).not.toMatch(/not worth|cannot be reached/iu);
+    expect(w.sent.join('\n')).not.toContain('..');
   });
 });

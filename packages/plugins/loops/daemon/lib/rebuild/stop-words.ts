@@ -9,9 +9,12 @@ const HEADS = {
   'not-worth-it': 'It is not worth going on',
 } as const;
 
+/** A ferret often leaves the full stop out, and the item goes on with a sentence of its own. */
+const sentence = (words: string): string => (/[.!?…]$/u.test(words.trim()) ? words.trim() : `${words.trim()}.`);
+
 /** `undefined`: it said "go on". */
 export const checkpointStop = (said: CheckpointRequest): string | undefined =>
-  said.answer === 'go-on' ? undefined : `${HEADS[said.answer]}: ${said.why}`;
+  said.answer === 'go-on' ? undefined : sentence(`${HEADS[said.answer]}: ${said.why}`);
 
 /** What a limit's stop says: which one, and what was still wrong with the last build. */
 export const limitStop = (limit: string, faults: number, others: readonly string[]): string => {

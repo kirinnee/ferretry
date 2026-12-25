@@ -73,7 +73,10 @@ describe('the result wiring of the rebuild loop', () => {
   it('hands the Board the pass with its own time, plain words, the checks and the notes', async () => {
     const handed: { task: string; record: ResultRecordOut }[] = [];
     const { wiring } = rig({
-      loopResult: async (task: string, record: ResultRecordOut) => (handed.push({ task, record }), { ok: true }),
+      loopResult: async (task: string, record: ResultRecordOut) => {
+        handed.push({ task, record });
+        return { ok: true };
+      },
     });
     await wiring.results.passed(run, SHA);
     expect(handed).toEqual([

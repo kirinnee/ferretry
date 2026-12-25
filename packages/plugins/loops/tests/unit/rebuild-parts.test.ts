@@ -38,7 +38,7 @@ const starting = async (setup?: Parameters<typeof rebuildRig>[0], loopOf?: () =>
   const start = new RebuildStart({
     runs: r.runs,
     board: r.fakes.board,
-    choice: { loopOf: loopOf ?? (async () => r.fakes.loop) },
+    choice: loopOf === undefined ? r.fakes.board : { loopOf },
     ferrets: r.fakes.loopFerrets,
     limits: r.fakes.limits,
     commands: { reaches: (_lead, folder) => folder.startsWith('/work/lead') },
@@ -541,7 +541,7 @@ describe('why a run is over', () => {
   });
 
   it('should be the checkpointer’s words only when it stopped this very run', () => {
-    expect(stopWords(run, said(2, 'not-worth-it'))).toBe('It is not worth going on: it costs more than it gives');
+    expect(stopWords(run, said(2, 'not-worth-it'))).toBe('It is not worth going on: it costs more than it gives.');
     expect(stopWords(run, said(2, 'go-on'))).toBe('The round limit is used up.');
     expect(stopWords(run, said(1, 'not-worth-it'))).toBe('The round limit is used up.');
     expect(stopWords({ ...run, state: 'stopped', reason: null }, said(2, 'not-worth-it'))).toBe('the loop is over');

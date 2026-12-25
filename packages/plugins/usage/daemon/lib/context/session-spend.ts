@@ -194,12 +194,10 @@ export class SessionSpendReader {
             Number(states.get(b) === undefined || states.get(b) === 'stopped'),
         );
         const catalog = await this.deps.rates().catch(() => undefined);
-        {
-          for (const session of ordered) {
-            const running = states.get(session) !== undefined && states.get(session) !== 'stopped';
-            await this.#one(session, catalog, running);
-            await this.deps.yieldToLoop();
-          }
+        for (const session of ordered) {
+          const running = states.get(session) !== undefined && states.get(session) !== 'stopped';
+          await this.#one(session, catalog, running);
+          await this.deps.yieldToLoop();
         }
       }
       return true;

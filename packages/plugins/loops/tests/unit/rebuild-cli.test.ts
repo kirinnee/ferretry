@@ -11,9 +11,11 @@ function rig(files: Record<string, string> = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const client = {
-    call: async (route: string, init: { body?: unknown; params?: { task?: unknown } } = {}) => (
-      sent.push({ route, body: init.body }), tasks.push(init.params?.task), RECEIPT
-    ),
+    call: async (route: string, init: { body?: unknown; params?: { task?: unknown } } = {}) => {
+      sent.push({ route, body: init.body });
+      tasks.push(init.params?.task);
+      return RECEIPT;
+    },
   } as unknown as PluginClient;
   const io: TerminalIo = { out: text => out.push(text), err: text => err.push(text), isTty: false };
   const readText = async (path: string): Promise<string> => {

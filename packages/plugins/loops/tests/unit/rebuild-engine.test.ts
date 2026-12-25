@@ -250,7 +250,7 @@ describe('the late checks', () => {
 
     await playOut(r, { ...faultIn(1, 2, 3), checkpoint: 'cannot-be-reached' });
 
-    const words = 'The goal cannot be reached this way: the library cannot do it';
+    const words = 'The goal cannot be reached this way: the library cannot do it.';
     const run = await r.run();
     expect(run).toMatchObject({ state: 'tripped', reason: words });
     expect((await r.told()).at(-1)).toBe(words);

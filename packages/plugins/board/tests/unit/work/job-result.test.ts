@@ -564,7 +564,7 @@ describe('a loop hands its result in', () => {
   it('should refuse in words a task that is gone or is not the owner’s own ask, and raise nothing', async () => {
     const gone = rig();
     gone.world.task = undefined;
-    should(await gone.service.handIn(ID, PASS)).match({ raised: false, why: 'there is no task F1' });
+    should(await gone.service.handIn(ID, PASS)).match({ raised: false, why: 'there is no task &F1' });
     const other = rig({ ...job(), askedBy: 'ferret' } as never);
     should(await other.service.handIn(ID, PASS)).match({ raised: false });
     should(gone.world.raised.concat(other.world.raised)).eql([]);
