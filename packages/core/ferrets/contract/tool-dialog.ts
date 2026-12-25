@@ -120,7 +120,8 @@ const hasBrokenValue = (rows: readonly string[]): boolean =>
 const VALUE_NAME = /^([A-Za-z_][\w.-]*):$/u;
 
 /** Names whose value RUNS or is queried: its line breaks decide what is done, so a broken one is never allowed (any case, any prefix). */
-const RUNS_NAME = /(?:command|cmd|script|code|sql)$/iu;
+const RUNS_NAME =
+  /(?:commands?|cmds?|scripts?|code|sql|quer(?:y|ies)|statements?|js|javascript|python|bash|shell|expression|program|source|eval|exec)$/iu;
 
 /** What the card says before its button when a value stands broken over rows. */
 const BREAKS_NOTE = 'Line breaks may differ from what is sent.';

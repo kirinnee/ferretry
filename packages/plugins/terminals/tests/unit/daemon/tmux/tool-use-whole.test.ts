@@ -179,7 +179,18 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
 
   it('the same value under a name that runs (command, script, code, sql) or under no name: only Deny', () => {
     const pane = real('mcp-120x24');
-    for (const name of ['command', 'script', 'code', 'run_sql', 'shellCommand']) {
+    for (const name of [
+      'command',
+      'commands',
+      'script',
+      'code',
+      'run_sql',
+      'shellCommand',
+      'query',
+      'db_query',
+      'statement',
+      'python',
+    ]) {
       const run = pane.replace(' body:', ` ${name}:`);
       should(run).not.equal(pane);
       should(parsePermissionPrompt(run)?.what).be.undefined();

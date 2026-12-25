@@ -178,10 +178,38 @@ describe('a tool use: the call, every argument, and the server’s own line name
       expect(detail.length).toBeLessThanOrEqual(300);
     });
 
-    test('a name that is or ends in command, cmd, script, code or sql (any case) is not known whole', () => {
-      for (const name of ['command', 'cmd', 'script', 'code', 'sql', 'shellCommand', 'run_sql', 'SCRIPT', 'Post-Cmd'])
+    test('a name that is or ends in a word of things that run (command, script, code, sql, query, statement, js, python, bash, shell, expression, program, source, eval, exec; any case) is not known whole', () => {
+      for (const name of [
+        'command',
+        'commands',
+        'cmd',
+        'script',
+        'scripts',
+        'code',
+        'sql',
+        'shellCommand',
+        'run_sql',
+        'SCRIPT',
+        'Post-Cmd',
+        'query',
+        'queries',
+        'db_query',
+        'statement',
+        'statements',
+        'js',
+        'javascript',
+        'python',
+        'bash',
+        'shell',
+        'expression',
+        'program',
+        'source',
+        'eval',
+        'exec',
+        'Query',
+      ])
         expect(broken(name).sure).toBe(false);
-      for (const name of ['body', 'description', 'commands', 'codex', 'sqlite_note', 'text'])
+      for (const name of ['body', 'title', 'description', 'codex', 'sqlite_note', 'text', 'json', 'notes'])
         expect(broken(name).sure).toBe(true);
     });
 
