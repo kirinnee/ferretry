@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import type { PrLink, Task } from '../../../contract/index.ts';
+import { type PrLink, type Task, workSpecOf } from '../../../contract/index.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -181,6 +181,34 @@ describe('a task about one of the four, with Loops switched off', () => {
     await w.sweep();
     expect(w.items()).toHaveLength(1);
     expect(w.items()[0]?.state).not.toBe('open');
+    await w.host.stop();
+  });
+
+  test('risk medium and a plan that decides who gets in: each way to the end reads the plan’s text, and the item stands', async () => {
+    const markdown = '## Goal\n\nA new code for a guest.\n\n## Risk\n\nThis decides who gets in.\n';
+    const work = {
+      triage: triage({ risk: { level: 'medium', tags: [] } }),
+      spec: workSpecOf({ version: 1, markdown, approved: APPROVED_SPEC.approved }),
+    };
+    const w = await world(work, 'New code for guests');
+    // A page of tasks never carries the text, so a decision taken from one would be silent here.
+    const [short] = await w.store.workAt(['work']);
+    expect(short?.work.spec?.markdown).toBeUndefined();
+    expect((await w.move('built')).status).toBe(409);
+    expect(w.items()).toHaveLength(1);
+    expect(w.items()[0]?.context).toContain('It is about the sign-in.');
+    await w.sweep();
+    await w.sweep();
+    expect(w.items().map(item => item.state)).toEqual(['open']);
+
+    const focus = { body: { action: 'focus' }, headers: as('ferret:f1') };
+    expect((await w.host.request('POST', `/v1/board/tasks/${w.id}`, focus)).status).toBe(200);
+    await w.observe('ferret.done', { ferret: 'f1', message: 'the new code works' });
+    await w.sweep();
+    expect(await w.stage()).toBe('work');
+    expect(w.items().map(item => item.state)).toEqual(['open']);
+    await w.press('accept');
+    expect(await w.stage()).toBe('built');
     await w.host.stop();
   });
 
