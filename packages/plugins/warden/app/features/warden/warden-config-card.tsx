@@ -101,7 +101,7 @@ const WARDEN_SAVE_HELD_NOW_WORDS = 'Saved for your approval.';
 
 /** The line on top of the page while a change to these settings waits for the owner. */
 const WARDEN_CHANGE_WAITS_WORDS =
-  'A change to these settings waits for your yes. Until then the previous settings stay in effect.';
+  'A change to these settings waits for your yes. Until then the old settings stay in effect.';
 
 export function WardenConfigCard({
   view,
@@ -151,7 +151,7 @@ export function WardenConfigCard({
             {...(onNavigate === undefined ? {} : { onNavigate })}
             className="font-semibold text-accent"
           >
-            Settings › Files
+            Confirm it in Settings › Files
           </RouteLink>
         </p>
       ) : null}
@@ -189,9 +189,10 @@ export function WardenConfigCard({
       </SettingFieldset>
       <div className={plan.length === 0 ? undefined : 'sticky bottom-0 z-10 bg-bg'} data-warden-save-foot="">
         {plan.length === 0 ? null : (
-          <div className="px-panel pt-2 text-meta text-fg" data-warden-save-plan="">
+          <div className="border-t border-border px-panel pt-2 text-meta text-fg" data-warden-save-plan="">
             <p className="m-0 font-semibold">{`Save changes ${plan.length === 1 ? '1 thing' : `${plan.length} things`}:`}</p>
-            <ul className="m-0 list-disc pl-5">
+            {/* At most about a third of the window with the bar: a longer list scrolls inside, the count above stays in view. */}
+            <ul className="m-0 max-h-[22vh] list-disc overflow-y-auto pl-5" data-warden-save-plan-list="">
               {plan.map(line => (
                 <li key={line}>{line}</li>
               ))}
