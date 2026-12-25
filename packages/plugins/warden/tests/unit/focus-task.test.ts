@@ -50,7 +50,7 @@ describe('focusCardBrief', () => {
       'build the board',
     ]);
     should(text).endWith(
-      'Carry on with &F1: move it as you work (`fy task move F1 <lane>`), and note why if you stop.',
+      'Carry on with &F1: move it as you work (`fy task stage F1 <stage>`), and note why if you stop.',
     );
   });
 
@@ -63,6 +63,7 @@ describe('focusCardBrief', () => {
       'Carry on with &F1: your task moves itself (start, PR, merge, `fy signal done`); note why if you stop.',
     );
     should(text).not.containEql('fy task move');
+    should(text).not.containEql('fy task stage');
   });
 
   it('should quote every clarification verbatim', () => {
