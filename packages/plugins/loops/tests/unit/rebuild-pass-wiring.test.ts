@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'bun:test';
+import { EMPTY_BOOK, type Book, type RebuildSettings, type RoundRunRow } from '../../contract/index.ts';
+import { resultsWiring } from '../../daemon/lib/rebuild/pass-results-wiring.ts';
+import type { ResultRecordOut } from '../../daemon/lib/rebuild/results.ts';
+
+const SHA = 'c'.repeat(40);
+const run = { task: 'F1', project: 'unfiled', lead: 'lead-1', state: 'passed', config: { folder: '/w', runtimes: { builder: 'b', reviewers: ['r'] } }, generation: 1 } as unknown as RoundRunRow;
+const book: Book = {
+  ...EMPTY_BOOK,
+  tries: [{ generation: 1, round: 1, at: 4_000, base: 'a'.repeat(40), sha: SHA, sentBack: 0 }],
+  weighings: [
+    {
+      generation: 1,
+      round: 1,
+      at: 4_500,
+      by: 'f',
+      weighing: { sha: SHA, places: [{ place: 'note', finding: 'fnd-1', why: 'x', line: 'one unused import' }], earlier: [], keep: [] },
+    },
+  ],
+};
+
+const rig = (work: unknown) => {
+  const jobs: { id: string }[] = [];
+  const warned: string[] = [];
+  const wiring = resultsWiring({
+    kernel: { jobs: { add: (job: { id: string }) => void jobs.push(job) } } as never,
+    board: () => (work === undefined ? undefined : ({ work } as never)),
+    parts: {
+      runs: { get: async () => run },
+      board: { facts: async () => ({ task: 'F1', title: 'Add the switch', project: 'unfiled', size: 'tiny', specMarkdown: undefined }) },
+    } as never,
+    books: { read: async () => book },
+    tries: {} as never,
+    ferrets: {} as never,
+    settings: () => ({ checks: ['bun test'] }) as unknown as RebuildSettings,
+    warn: what => void warned.push(what),
+  });
+  return { wiring, jobs, warned };
+};
+
+describe('the result wiring of the rebuild loop', () => {
+  it('hands the Board the pass with its own time, plain words, the checks and the notes', async () => {
+    const handed: { task: string; record: ResultRecordOut }[] = [];
+    const { wiring } = rig({
+      loopResult: async (task: string, record: ResultRecordOut) => (handed.push({ task, record }), { ok: true }),
+    });
+    await wiring.results.passed(run, SHA);
+    expect(handed).toEqual([
+      {
+        task: 'F1',
+        record: { at: 4_500, words: 'The loop passed it after one round, and other ferrets reviewed it.', checks: ['bun test'], notes: ['one unused import'] },
+      },
+    ]);
+  });
+
+  it('does nothing, quietly, on a Board that has no such call, or none at all', async () => {
+    const bare = rig({});
+    await bare.wiring.results.passed(run, SHA);
+    const off = rig(undefined);
+    await off.wiring.results.passed(run, SHA);
+    expect(bare.warned.concat(off.warned)).toEqual([]);
+  });
+
+  it('says so when the Board refuses, and throws when the Board is not ready, so the pass is told again', async () => {
+    const refusing = rig({ loopResult: async () => ({ ok: false, error: 'not the owner’s task' }) });
+    await refusing.wiring.results.passed(run, SHA);
+    expect(refusing.warned).toHaveLength(1);
+    const notReady = rig({
+      loopResult: async () => {
+        throw new Error('the result item is not ready yet');
+      },
+    });
+    await expect(notReady.wiring.results.passed(run, SHA)).rejects.toThrow('not ready');
+  });
+
+  it('registers one small job that finishes repairs, and answers a press it cannot start in words', async () => {
+    const { wiring, jobs } = rig({});
+    expect(jobs.map(job => job.id)).toEqual(['loops-repair-results']);
+    expect(await wiring.repair.repair('F1', 1)).toMatchObject({ kind: 'nothing', why: 'a newer result has replaced this one' });
+    expect(await wiring.repair.repair('F1', 4_500)).toMatchObject({ kind: 'refused' });
+  });
+});
