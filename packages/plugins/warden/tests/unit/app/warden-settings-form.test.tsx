@@ -246,7 +246,7 @@ describe('WardenSettingsForm', () => {
     expect(slider.props.step).toBe(0.05);
     expect(last(changes).guard.threshold).toBe(0.9);
     expect(text(renderer)).toContain('90%');
-    expect(text(renderer)).toContain('sent to TypeSafe AI (Jev)');
+    expect(text(renderer)).toContain('go to TypeSafe AI (Jev)');
     expect(text(renderer)).toContain('Jev cap ($/day)');
     expect(text(renderer)).toContain('stays quiet for (min)');
     expect(text(renderer)).not.toContain('Investigations run on your own login');

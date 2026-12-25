@@ -52,7 +52,7 @@ export const wardenPrivacyNote = (layers: WardenLayers, login: string): string =
     ? ` Investigations run on your own login (${login}) and read the transcript, pane, diffs and CI.`
     : '';
   const jev = layers.jev
-    ? ' A short, redacted summary of a flagged ferret — its recent turns and screen tail, with every stored secret masked — is sent to TypeSafe AI (Jev).'
+    ? ' About a ferret that looks stuck, the end of its screen and a short note from the Warden go to TypeSafe AI (Jev), with every stored secret masked.'
     : '';
   return `What leaves this machine:${jev}${investigation}`;
 };
