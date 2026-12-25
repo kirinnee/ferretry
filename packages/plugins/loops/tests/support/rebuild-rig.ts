@@ -57,6 +57,8 @@ export class LoopFakes extends Fakes {
   /** Every new ferret stands in the start line with this word. */
   line: string | undefined;
   wakeRefused: string | undefined;
+  /** The words of the owner a seat is started with; a test lets it throw for a Board that cannot say them. */
+  ownerWords: () => Promise<string> = async () => 'Please refuse a blank name.';
   uncommitted = 0;
   /** Ferrets that do not stop when they are asked to. */
   stubborn = new Set<string>();
@@ -305,7 +307,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
       },
       limits: fakes.limits,
       tries: fakes.tries,
-      words: createSeatWords({ ownerWords: async () => 'Please refuse a blank name.' }),
+      words: createSeatWords({ ownerWords: async () => await fakes.ownerWords() }),
       results: {
         passed: async (run, commit) => {
           if (fakes.resultError !== undefined) throw new Error(fakes.resultError);

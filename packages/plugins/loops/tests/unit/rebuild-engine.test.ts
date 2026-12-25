@@ -26,6 +26,24 @@ describe('a round that passes', () => {
     expect(r.fakes.closedFolders).toEqual(['F12-g1']);
   });
 
+  it('should start nobody while the Board cannot say the words of the owner, and one builder with them once it can', async () => {
+    const r = await rebuildRig();
+    const words = r.fakes.ownerWords;
+    r.fakes.ownerWords = async () => {
+      throw new Error('the Board is not running');
+    };
+
+    await r.tick();
+    await r.tick();
+
+    expect(r.fakes.seated).toEqual([]);
+    expect((await r.run())?.state).toBe('active');
+    r.fakes.ownerWords = words;
+    await r.tick();
+    expect(seatsOf(r)).toEqual(['1 builder']);
+    expect(r.fakes.seated[0]?.told[0]).toContain('Please refuse a blank name.');
+  });
+
   it('should pass a round whose findings are only small notes', async () => {
     const r = await rebuildRig();
 
