@@ -1,13 +1,17 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { Task, TaskId } from '../../../contract/index.ts';
+import type { RepairPressed, Task, TaskId } from '../../../contract/index.ts';
 import {
   closingWords,
   finishOf,
   isHisJob,
   type OwnItem,
+  parsePassEntry,
   parseResultEntry,
+  passEntry,
   resultEntry,
+  resultPresses,
+  resultPrefix,
   type ResultRecord,
   resultWords,
   tellsResult,
@@ -16,6 +20,8 @@ import { ResultService } from '../../../daemon/lib/work/job-result-service.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
+/** The parts of a result that only a loop's pass fills. */
+const PLAIN = { notes: [], checks: [], byLoop: false } as const;
 const T = (minute: number): string => `2026-12-24T10:${String(minute).padStart(2, '0')}:00.000Z`;
 const FERRET = { kind: 'ferret', name: 'Nova', ferret: 'nova' } as const;
 const staged = (to: string, minute: number, reason: string | null = null) =>
@@ -96,7 +102,7 @@ describe('the words', () => {
     should(closingWords(task, finish, undefined)).equal('');
   });
   it('should say who says it, and warn of nothing', () => {
-    const record: ResultRecord = { task: job(), by: 'Nova', words: 'Its checks ran: 3 of 3 passed.', reviewed: false };
+    const record: ResultRecord = { task: job(), by: 'Nova', words: 'Its checks ran: 3 of 3 passed.', reviewed: false, ...PLAIN };
     should(resultWords(record)).eql({
       premise: 'Finished without a loop.',
       context: 'Nova says: Its checks ran: 3 of 3 passed.',
@@ -105,12 +111,12 @@ describe('the words', () => {
   });
   it('should show the beginning of a very long last line', () => {
     const words = 'word '.repeat(2_000);
-    const { context } = resultWords({ task: job(), by: 'Nova', words, reviewed: false });
+    const { context } = resultWords({ task: job(), by: 'Nova', words, reviewed: false, ...PLAIN });
     should(context).startWith('Nova says: word word');
     should(context.length).be.below(1_300);
   });
   it('should say that a round passed it, and leave out a line nobody wrote', () => {
-    should(resultWords({ task: job(), by: 'Nova', words: '', reviewed: true })).eql({
+    should(resultWords({ task: job(), by: 'Nova', words: '', reviewed: true, ...PLAIN })).eql({
       premise: 'One other ferret reviewed it.',
       context: '',
     });
@@ -144,6 +150,10 @@ const rig = (task: Task | undefined = job()) => {
     own: [] as OwnItem[],
     raised: [] as { entry: string; record: ResultRecord }[],
     told: [] as string[],
+    repairs: [] as string[],
+    pressed: { kind: 'started', ferret: 'fixer' } as RepairPressed,
+    noted: [] as { text: string; requestId: string }[],
+    noteFails: false,
     warned: [] as string[],
     fails: false,
     scans: 0,
@@ -171,6 +181,16 @@ const rig = (task: Task | undefined = job()) => {
         },
         raise: async (entry, record) => void world.raised.push({ entry, record }),
         known: async entry => world.raised.some(each => each.entry === entry),
+        raisedSince: async (prefix, since) =>
+          world.raised.some(each => each.entry.startsWith(prefix) && Number(each.entry.split(':')[2]) >= Date.parse(since)),
+      },
+      repair: async (task, at) => {
+        world.repairs.push(`${task}@${String(at)}`);
+        return world.pressed;
+      },
+      note: async (_task, text, requestId) => {
+        if (world.noteFails) throw new Error('the task is gone');
+        world.noted.push({ text, requestId });
       },
       tell: async (_task, text) => void world.told.push(text),
       warn: message => void world.warned.push(message),
@@ -288,5 +308,131 @@ describe('the one result item', () => {
     world.task = undefined;
     await service.wrote(ID, 'gone', 'a2');
     should(world.told).have.length(1);
+  });
+});
+
+const NOTES = ['the title wraps on a narrow phone', 'one unused import'];
+const PASS = { at: Date.parse(T(2)), words: 'The loop passed it in 2 rounds.', checks: ['unit tests', 'type check'], notes: NOTES };
+
+describe('the words and presses of a loop’s result', () => {
+  const record = (more: Partial<ResultRecord> = {}): ResultRecord => ({
+    task: job(),
+    by: '',
+    words: PASS.words,
+    reviewed: true,
+    notes: NOTES,
+    checks: PASS.checks,
+    byLoop: true,
+    ...more,
+  });
+  it('should give the loop’s own words, the checks and every small note', () => {
+    should(resultWords(record())).eql({
+      premise: 'The loop passed it: other ferrets reviewed it.',
+      context: [
+        'The loop passed it in 2 rounds.',
+        'Its 2 checks passed.',
+        'Small notes (2):\n- the title wraps on a narrow phone\n- one unused import',
+      ].join('\n\n'),
+    });
+  });
+  it('should say how many checks passed and name none of them: the names stay on the task', () => {
+    const one = resultWords(record({ checks: ['bun test packages/x/tests/a.test.ts'] })).context;
+    should(one).containEql('Its check passed.');
+    const { context } = resultWords(record());
+    should(context).not.containEql('unit tests').and.not.containEql('type check');
+    should(resultWords(record({ checks: [] })).context).not.containEql('passed.');
+  });
+  it('should show the first 15 notes and count the rest', () => {
+    const many = Array.from({ length: 20 }, (_, index) => `note ${String(index + 1)}`);
+    const { context } = resultWords(record({ notes: many }));
+    should(context).containEql('Small notes (20):');
+    should(context).containEql('- note 15').and.not.containEql('- note 16');
+    should(context).endWith('...and 5 more.');
+  });
+  it('should offer "Repair them all" beside "Got it" only when there are notes', () => {
+    should(resultPresses({ notes: NOTES }).map(press => press.id)).eql(['got-it', 'repair-all']);
+    should(resultPresses({ notes: [] }).map(press => press.id)).eql(['got-it']);
+  });
+  it('should key a pass by its time, under the prefix every result of the task shares', () => {
+    should(passEntry(ID, 5)).equal('result:F1:5');
+    should(passEntry(ID, 5).startsWith(resultPrefix(ID))).be.true();
+    should(parseResultEntry(passEntry(ID, 5))).equal('F1');
+    should(parsePassEntry(passEntry(ID, 5))).eql({ task: 'F1', at: 5 });
+    should(parsePassEntry('no-review:F1:v1')).be.undefined();
+  });
+});
+
+describe('a loop hands its result in', () => {
+  it('should raise the one item at once, before the task is built, with the notes', async () => {
+    const { world, service } = rig(job('work', []));
+    should(await service.handIn(ID, PASS)).eql({ raised: true });
+    should(world.raised.map(each => each.entry)).eql([`result:F1:${String(PASS.at)}`]);
+    should(world.raised[0]?.record).match({ byLoop: true, notes: NOTES, checks: PASS.checks, words: PASS.words });
+  });
+  it('should be one item when it is told twice', async () => {
+    const { world, service } = rig(job('work', []));
+    await service.handIn(ID, PASS);
+    await service.handIn(ID, PASS);
+    should(world.raised).have.length(1);
+  });
+  it('should be one item when the task is then built and done: the finish raises nothing more', async () => {
+    const { world, service } = rig(job('work', []));
+    await service.handIn(ID, PASS);
+    world.task = job('done', [staged('built', 3), staged('done', 9)]);
+    world.working = false;
+    service.moved(ID);
+    await service.turnEnded('nova');
+    await service.tidy();
+    should(world.raised).have.length(1);
+  });
+  it('should be one item also across a restart: a fresh service hands in again, then the build ends', async () => {
+    const { world, make } = rig(job('work', []));
+    await make().handIn(ID, PASS);
+    const restarted = make();
+    await restarted.handIn(ID, PASS);
+    world.task = job('done', [staged('built', 3), staged('done', 9)]);
+    world.working = false;
+    restarted.moved(ID);
+    await restarted.turnEnded('nova');
+    await restarted.tidy();
+    should(world.raised.map(each => each.entry)).eql([passEntry(ID, PASS.at)]);
+  });
+  it('should not stop the item of a later finish: a pass from before this work began was another result', async () => {
+    const { world, service } = rig(job('built', [staged('built', 3), staged('work', 5), staged('built', 7)]));
+    world.raised.push({ entry: passEntry(ID, 1), record: {} as ResultRecord });
+    service.moved(ID);
+    await service.turnEnded('nova');
+    should(world.raised.map(each => each.entry)).eql([passEntry(ID, 1), resultEntry(ID, { begunAt: T(5), at: T(7) })]);
+  });
+  it('should refuse in words a task that is gone or is not the owner’s own ask, and raise nothing', async () => {
+    const gone = rig(undefined);
+    should(await gone.service.handIn(ID, PASS)).match({ raised: false, why: 'there is no task F1' });
+    const other = rig({ ...job(), askedBy: 'ferret' } as never);
+    should(await other.service.handIn(ID, PASS)).match({ raised: false });
+    should(gone.world.raised.concat(other.world.raised)).eql([]);
+  });
+  it('should give the press to the repairer WITH the time of its pass, and say nothing on the task when it started', async () => {
+    const { world, service } = rig();
+    should(await service.repair(ID, 5_000, 'a1')).eql({ kind: 'started', ferret: 'fixer' });
+    should(world.repairs).eql(['F1@5000']);
+    should(world.noted).eql([]);
+  });
+  it('should write on the task why a press came to nothing or was refused, under the answer’s own request id', async () => {
+    const { world, service } = rig();
+    world.pressed = { kind: 'nothing', why: 'a newer result has replaced this one' };
+    await service.repair(ID, 5_000, 'a1');
+    world.pressed = { kind: 'refused', why: 'no runtime is free' };
+    await service.repair(ID, 5_000, 'a2');
+    should(world.noted).eql([
+      { text: '"Repair them all" did nothing: a newer result has replaced this one', requestId: 'repair-a1' },
+      { text: '"Repair them all" could not start: no runtime is free', requestId: 'repair-a2' },
+    ]);
+  });
+  it('should still answer, and warn, when the note cannot be written', async () => {
+    const { world, service } = rig();
+    world.pressed = { kind: 'nothing', why: 'there are no small notes' };
+    world.noteFails = true;
+    should(await service.repair(ID, 5_000, 'a1')).eql(world.pressed);
+    should(world.warned).have.length(1);
   });
 });
