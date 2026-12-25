@@ -153,7 +153,9 @@ describe('fy pair', () => {
     await pair(h);
 
     // Assert
-    should(h.progress.ending).equal('fail:The code expired unused. Run `fy pair` for a new one.');
+    should(h.progress.ending).equal(
+      'fail:The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
+    );
     should(h.exit.code).equal(1);
   });
 
@@ -166,7 +168,9 @@ describe('fy pair', () => {
 
     // Assert
     should(h.gateway.polled).have.length(120);
-    should(h.progress.ending).equal('fail:The code expired unused. Run `fy pair` for a new one.');
+    should(h.progress.ending).equal(
+      'fail:The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
+    );
     should(h.exit.code).equal(1);
   });
 
@@ -181,7 +185,7 @@ describe('fy pair', () => {
     should(h.progress.ending).startWith(
       'fail:The code has expired and whether anything used it is unknown: fetch failed',
     );
-    should(h.progress.ending).not.containEql('expired unused');
+    should(h.progress.ending).not.containEql('nobody used them');
     should(h.exit.code).equal(1);
   });
 
@@ -193,7 +197,9 @@ describe('fy pair', () => {
     await pair(h);
 
     // Assert — a recovered daemon means the ordinary ending, not the unknown one.
-    should(h.progress.ending).equal('fail:The code expired unused. Run `fy pair` for a new one.');
+    should(h.progress.ending).equal(
+      'fail:The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
+    );
   });
 
   it('should print the screen and leave under --no-wait, with nothing polled', async () => {
@@ -283,6 +289,16 @@ describe('fy pair', () => {
     should(h.progress.ending).equal('succeed:Pixel is paired with workstation — it holds its own token now.');
   });
 
+  it('should name the same kind of code again when it expired, never a wider one', async () => {
+    const h = harness({}, new ScriptedPairGateway([expired]));
+
+    await pair(h, { limited: true, form: 'phone' });
+
+    should(h.progress.ending).equal(
+      'fail:The link and its code expired: nobody used them in time. For new ones, run `fy pair --limited --phone`.',
+    );
+  });
+
   it('should tell an operator who asked for --open that there was no link to open', async () => {
     const h = harness({}, new ScriptedPairGateway([expired], NO_LINK_MINT));
 
@@ -290,6 +306,8 @@ describe('fy pair', () => {
 
     should(h.browser.opened).be.empty();
     should(h.screen.text).containEql('no link to open');
+    // No link was shown, so none is said to have expired.
+    should(h.progress.ending).equal('fail:The code expired: nobody used it in time. For a new one, run `fy pair`.');
   });
 
   it('should refuse a mint that is already dead instead of drawing a QR for it', async () => {
@@ -437,6 +455,17 @@ describe('fy pair --host', () => {
     should(h.progress.events.join('\n')).containEql('build box is paired');
   });
 
+  it('should name --host again when a host code expired: without it a new code would be for a device', async () => {
+    const h = harness({}, new ScriptedPairGateway([expired], HOST_MINT));
+
+    await h.subject.pair({ host: true });
+
+    should(h.progress.ending).equal(
+      'fail:The code expired: nobody used it in time. For a new one, run `fy pair --host`.',
+    );
+    should(h.exit.code).equal(1);
+  });
+
   it.each([
     ['an address only this machine can dial', LOCAL_ONLY_MINT],
     ['no address at all', NO_LINK_MINT],
@@ -531,7 +560,7 @@ describe('fy pair --limited', () => {
     should(gateway.mintedWith).eql(['limited']);
     const screen = h.screen.writes.join('\n');
     should(screen).containEql('LIMITED:');
-    should(screen.indexOf('LIMITED:')).be.below(screen.indexOf('Or scan this compact QR:'));
+    should(screen.indexOf('LIMITED:')).be.below(screen.indexOf('Scan this compact QR:'));
   });
 
   it('should ask for the full set by default, and never call the device limited', async () => {
