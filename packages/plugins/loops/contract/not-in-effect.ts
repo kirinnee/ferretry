@@ -18,7 +18,6 @@ export const MACHINE_DEAD_KEYS: readonly DeadKey[] = [
   { path: ['runsPerDay'], words: 'how many loop runs may start in a day (runsPerDay)' },
   { path: ['startsPerMinute'], words: 'how many ferrets loops may start in a minute (startsPerMinute)' },
   { path: ['queueMax'], words: 'how many runs one loop may keep waiting (queueMax)' },
-  { path: ['concurrentRuns'], words: 'how many runs may be alive at once on the machine (concurrentRuns)' },
 ];
 
 /** `config/loop-projects/<id>.yaml`. Money first. */
@@ -36,7 +35,6 @@ export const PROJECT_DEAD_KEYS: readonly DeadKey[] = [
   },
   { path: ['haltAfter'], words: 'how many failures of one kind in a row halt a loop (haltAfter)' },
   { path: ['selfHalt'], words: 'how many loops halting within an hour pause the project (selfHalt)' },
-  { path: ['concurrentRuns'], words: 'how many runs of the project may be alive at once (concurrentRuns)' },
 ];
 
 const valueAt = (value: unknown, path: readonly string[]): unknown =>

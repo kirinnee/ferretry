@@ -43,7 +43,7 @@ export interface SeatPlace {
   readonly lead: string;
   readonly folder: string;
   /** Why nothing new may start now (a halt, a settings file that does not check). */
-  readonly shut: () => Promise<string | undefined>;
+  readonly shut: (leaveOut?: string) => Promise<string | undefined>;
   /** Asked right before every start: is this still the round to start for? */
   readonly holds: () => Promise<boolean>;
 }
@@ -123,8 +123,20 @@ export class Seats {
     return { ...saved, task, round, generation, ferret: null, savedAt, startedAt: null };
   }
 
+  /** Starts go one after another: the cap of living loop ferrets is counted before each, and a start that is not yet recorded is not counted. */
+  private starting: Promise<unknown> = Promise.resolve();
+
   /** Starts a saved ferret. A ferret nothing could record (the run ended meanwhile) is stopped again: nobody else knows it. */
   async launch(at: SeatPlace, row: SeatRow): Promise<SeatState> {
+    const turn = this.starting.then(
+      async () => await this.launchOne(at, row),
+      async () => await this.launchOne(at, row),
+    );
+    this.starting = turn.catch(() => undefined);
+    return await turn;
+  }
+
+  private async launchOne(at: SeatPlace, row: SeatRow): Promise<SeatState> {
     const { ledger, ferrets, nowMs } = this.deps;
     const prompt = await ledger.promptOf(row);
     const shut = await at.shut();

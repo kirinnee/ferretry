@@ -75,7 +75,7 @@ export interface EngineDeps {
   readonly leadFolder: LeadFolder;
   /** The clean copy is made inside the try folder (`checks.ts`). */
   readonly commands: RoundCommands;
-  readonly limits: Pick<RoundLimits, 'gate'>;
+  readonly limits: Pick<RoundLimits, 'gate' | 'ceiling'>;
   readonly tries: Tries;
   readonly words: SeatWords;
   readonly results: LoopResults;
@@ -522,7 +522,7 @@ export class RebuildEngine {
         `it ran for ${String(step.settings.minutes.builder)} minutes in all and was not finished`,
       );
     if (!(await this.holds(step))) return 'waits';
-    const shut = await this.place(step, folder.path).shut();
+    const shut = await this.place(step, folder.path).shut(ended.ferret);
     if (shut !== undefined) return await this.waitsFor(step, 'builder', shut);
     const woken = await this.deps.ferrets.wake(ended.ferret, LOGIN_BACK_WORDS);
     if (!woken.ok) {
@@ -625,7 +625,7 @@ export class RebuildEngine {
       const words = await this.deps.ledger.promptOf(row);
       if (words === undefined || !(await this.holds(step))) return { kind: 'moved' } as const;
       // A halt of all loops stops a wake as it stops a start.
-      const shut = await place.shut();
+      const shut = await place.shut(before);
       if (shut !== undefined) return { kind: 'waits', why: shut } as const;
       // One that still runs is stopped first: Ferrets would say the wake went out and type nothing.
       if (
@@ -1002,12 +1002,31 @@ export class RebuildEngine {
       epoch: epochOf(step),
       lead: step.run.lead,
       folder,
-      shut: async () => {
+      // `leaveOut`: the ferret that is about to be woken is not counted against itself.
+      shut: async leaveOut => {
         const gate = await this.deps.limits.gate(step.run.project);
-        return gate.open ? undefined : gate.reason;
+        return gate.open ? await this.full(step.run.project, leaveOut) : gate.reason;
       },
       holds: async () => await this.holds(step),
     };
+  }
+
+  /**
+   * The owner's cap on living loop ferrets (`concurrentRuns`), counted before EVERY start and every wake: each role that still lives on the
+   * machine and in the project. Full = the seat waits with these words and no round is used up.
+   */
+  private async full(project: string, leaveOut?: string): Promise<string | undefined> {
+    const ceiling = this.deps.limits.ceiling(project);
+    const live: string[] = [];
+    for (const role of await this.deps.rounds.unendedRoles()) {
+      // Only counted, never crossed off: the sweep of closed rounds finds a seat by its open row, and it is what stops the helpers the seat started.
+      if (role.ferret !== leaveOut && (await this.deps.ferrets.look(role.ferret)).standing === 'live')
+        live.push(role.project);
+    }
+    if (live.length >= ceiling.machine) return 'the machine is at its limit of live loop ferrets';
+    if (live.filter(each => each === project).length >= ceiling.project)
+      return `project ${project} is at its limit of live loop ferrets`;
+    return undefined;
   }
 
   private seatFacts(step: Step, folder: TryFolder, base: string, minutes: number): SeatFacts {

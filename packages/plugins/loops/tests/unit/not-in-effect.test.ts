@@ -33,8 +33,7 @@ describe('loop limits that nothing acts on', () => {
     expect(machine).toHaveLength(1);
     expect(machine[0]).toContain('(usdPerDay)');
     expect(machine[0]).toContain('(queueMax)');
-    expect(machine[0]).toContain('(concurrentRuns)');
-    expect(machine[0]).not.toContain('What holds today');
+    expect(machine[0]?.split('What holds today')[0]).not.toContain('concurrentRuns');
     expect(machine[0]?.indexOf('usdPerDay')).toBeLessThan(machine[0]?.indexOf('queueMax') ?? 0);
     const project = messageOf(LOOP_PROJECTS_CONFIG.notes?.(withAll(PROJECT_DEAD_KEYS, 7)) ?? []);
     expect(project).toHaveLength(1);
@@ -49,10 +48,12 @@ describe('loop limits that nothing acts on', () => {
     }
   });
 
-  it('should say nothing for a file at its defaults', () => {
+  it('should say nothing for a file at its defaults, or a key that is read', () => {
     expect(LOOP_CEILING_CONFIG.notes?.({})).toEqual([]);
     expect(LOOP_CEILING_CONFIG.notes?.({ ...DEFAULT_MACHINE_LOOP_CEILING })).toEqual([]);
+    expect(LOOP_CEILING_CONFIG.notes?.({ concurrentRuns: 1 })).toEqual([]);
     expect(LOOP_PROJECTS_CONFIG.notes?.({ ...DEFAULT_PROJECT_LOOP_SETTINGS })).toEqual([]);
+    expect(LOOP_PROJECTS_CONFIG.notes?.({ concurrentRuns: 1 })).toEqual([]);
   });
 
   it('should name each listed key alone when it alone is changed', () => {
@@ -63,7 +64,7 @@ describe('loop limits that nothing acts on', () => {
   });
 
   it("should change nothing in the runner's only reader of these limits (the proof the warning is true)", async () => {
-    // `limitsAdapter` is the ONLY channel by which a loop learns a limit, and a loop asks it for the start gate alone (start.ts, engine.ts).
+    // `limitsAdapter` is the ONLY channel by which the runner learns a limit (rounds/ports.ts RoundLimits: gate, ceiling, roleMs).
     const readers = (machine: unknown, project: unknown) => {
       const gates: string[] = [];
       const limits = limitsAdapter({
@@ -98,6 +99,7 @@ describe('loop limits that nothing acts on', () => {
         perLoop: { usdPerDay: 1, runsPerDay: 1, maxRuns: 1, concurrent: 9 },
       },
     );
+    expect(changed.limits.ceiling('p')).toEqual(base.limits.ceiling('p'));
     expect(await changed.limits.gate('p')).toEqual(await base.limits.gate('p'));
     expect(changed.gates).toEqual(base.gates);
   });
