@@ -284,8 +284,6 @@
         "zod": "4.4.3",
       },
       "devDependencies": {
-        "@ferretry/plugin-board": "workspace:*",
-        "@ferretry/plugin-loops": "workspace:*",
         "@happy-dom/global-registrator": "^20.11.1",
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
@@ -322,7 +320,6 @@
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
-        "@ferretry/plugin-loops": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/plugin-usage": "workspace:*",
         "@ferretry/std": "workspace:*",

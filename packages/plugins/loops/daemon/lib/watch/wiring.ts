@@ -58,7 +58,7 @@ export function buildWatches(input: {
   readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
-  /** A watch was stored as started on this task (published as `loops.v1.watch-started`). */
+  /** A watch was stored as started on this task (published as Board's `board.task-work-started`). */
   readonly started: (task: string) => void;
   /** A watch was started, approved or stopped by a request: the owner's items are looked at now. */
   readonly changed: (task: string) => void;

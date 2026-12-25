@@ -21,14 +21,19 @@ describe('the Asks instructions', () => {
       ['asks', 'agenda.md', { role: 'lead', withPlugin: 'agenda' }],
       ['asks', 'chat.md', { role: 'lead', withoutPlugin: 'agenda' }],
       ['writing', 'writing.md', { role: 'lead' }],
-      ['notify', 'notify.md', { role: 'lead' }],
+      ['notify', 'notify.md', { role: 'lead', withoutPlugin: 'agenda' }],
     ]);
   });
 
   test('the agenda text: split a message, look at everything open, place every wish, and the answer on an item', () => {
     for (const word of [
       '## The owner reads only the agenda',
-      'They do not read this chat',
+      'Only what stands on the agenda is guaranteed to reach the owner. What you write in this chat may never be read.',
+      'a blocker, a decision you made for them, and all they must do, is an agenda item',
+      // Without the empty line Markdown draws the answer as part of the quote.
+      '`> <question>`, an empty line, the answer. One quote per question',
+      // The example is what a ferret copies: it answers the same way, and in quote marks (a bare `>` is something else in YAML).
+      String.raw`where: "> how does the bus go?\n\nBus 12, every 20 minutes."`,
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',
