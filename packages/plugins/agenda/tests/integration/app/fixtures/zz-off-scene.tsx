@@ -31,7 +31,7 @@ const world = placesWorld({
   archived: [row(41, { type: 'topic', state: 'archived', title: 'Old compost heap', at: ago(900) })],
 });
 world.daemon.routes = {
-  'GET /v1/topics/:id': () => ({
+  'GET /v1/topics/:id': () => view === 'item' ? { ...topicRead(), id: 'A40' } : ({
     ...topicRead(),
     id: 'A40',
     agendas: ['A1', 'A2', 'A3'].map(id => ({ id, state: 'open', waiting: 'owner', action: id === 'A2' ? 'choice' : 'got-it' })),
@@ -55,7 +55,7 @@ world.daemon.asks.A1 = full(1, { ...base, title: 'Look at the new flower bed', a
 world.daemon.asks.A40 = full(40, { type: 'topic', title: 'Garden plan', from: 'fern' });
 const base2 = world.client();
 const client = { ...base2, conditional: async (route: string, p: unknown, init?: unknown) =>
-  route === 'GET /v1/ferrets' ? { status: 200, etag: '"f"', body: [{ id: 'fern', name: 'fern' }] } : await (base2.conditional as (a: string, b: unknown, c?: unknown) => Promise<unknown>)(route, p, init) } as typeof base2;
+  route === 'GET /v1/ferrets' ? { status: 200, etag: '"f"', body: [{ id: 'fern', name: 'fern' }] } : route === 'GET /v1/agenda/asks' ? { status: 200, etag: JSON.stringify((init as { query?: unknown })?.query ?? {}), body: world.daemon.pagesFor?.((init as { query?: Record<string, string> })?.query ?? {}) } : await (base2.conditional as (a: string, b: unknown, c?: unknown) => Promise<unknown>)(route, p, init) } as typeof base2;
 noteClientDaemon(client as never, 'fy_daemon_scene');
 const store = new AskStore();
 const answers = new AgendaAnswers(store, () => client, () => undefined, { backend: new MemoryAgendaOutboxBackend(), locks: null });
