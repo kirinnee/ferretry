@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  COMPACTION_FOLDER_PLACEHOLDER,
   COMPACTION_KEEP_LINES,
   COMPACTION_REABSORB_LINES,
+  COMPACTION_SESSION_PLACEHOLDER,
   FERRET_SESSIONS_FOLDER,
   ferretSessionFolderOf,
   ferretTurnFile,
@@ -23,9 +25,11 @@ describe('the Codex compaction prompt', () => {
   test('carries the one keep text and the one re-read text Claude gets, with the ferret’s own session id filled in', () => {
     for (const line of COMPACTION_KEEP_LINES) expect(CODEX_COMPACT_PROMPT).toContain(line);
     for (const line of COMPACTION_REABSORB_LINES)
-      expect(CODEX_COMPACT_PROMPT).toContain(line.replaceAll('%F', FOLDER).replaceAll('%s', SESSION));
-    expect(CODEX_COMPACT_PROMPT).not.toContain('%s');
-    expect(CODEX_COMPACT_PROMPT).not.toContain('%F');
+      expect(CODEX_COMPACT_PROMPT).toContain(
+        line.replaceAll(COMPACTION_FOLDER_PLACEHOLDER, FOLDER).replaceAll(COMPACTION_SESSION_PLACEHOLDER, SESSION),
+      );
+    expect(CODEX_COMPACT_PROMPT).not.toContain(COMPACTION_SESSION_PLACEHOLDER);
+    expect(CODEX_COMPACT_PROMPT).not.toContain(COMPACTION_FOLDER_PLACEHOLDER);
   });
 
   test('the prompt a Codex ferret gets holds its id and no $FY_ text', () => {
@@ -43,7 +47,7 @@ describe('the Codex compaction prompt', () => {
     expect(ferretSessionFolderOf(['/elsewhere'])).toBeUndefined();
     const prompt = codexCompactPrompt(SESSION, undefined, ferretSessionFolderOf(readable));
     expect(prompt).toContain(`/h/state/ferrets/sessions/f1/${ferretTurnFile(1)}`);
-    expect(prompt).not.toContain('%F');
+    expect(prompt).not.toContain(COMPACTION_FOLDER_PLACEHOLDER);
     expect(prompt).not.toContain('fy logs');
   });
 
@@ -114,7 +118,7 @@ describe('the Codex compaction prompt, with the work switch on and off', () => {
     expect(prompt).toContain(BASE_REABSORB);
     expect(prompt).toContain('fy task show <task id>');
     expect(prompt).toContain('fy board status');
-    expect(prompt).not.toContain('%s');
+    expect(prompt).not.toContain(COMPACTION_SESSION_PLACEHOLDER);
   });
 
   test('with Board off (no part) it is core’s alone and names no plugin', () => {

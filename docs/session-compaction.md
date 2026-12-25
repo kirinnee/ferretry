@@ -102,4 +102,7 @@ owner's standing rules beside its topics and items, so a ferret that holds a rul
   `fy agenda all`, which prints the rules first. A helper, which raises nothing for the owner, is told of its rules alone.
 - **The page** (Claude, after a compaction and after a `/clear`) says "Your rules in force are printed below", and to a lead that everything it holds open is there too.
 
+With the agenda off the rules themselves stand in the list instead (`docs/agenda.md`). They are the owner's own words inside a shell command, so Claude's
+hook spells out every quote, percent sign and backslash: nothing in a rule can end the text or run.
+
 What the page prints when the topics are late is not in this text: `fy agenda all` itself decides it (`packages/core/asks/cli/lib/all.ts`).

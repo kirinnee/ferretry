@@ -138,6 +138,7 @@ import { loginKeyChanged } from './lib/ferrets/changed-key.ts';
 import { outdatedReasons } from './lib/ferrets/launch-basis.ts';
 import { LAUNCH_INSTRUCTION_FILES } from './lib/ferrets/launch-record.ts';
 import { lifecycleStatus, withLifecycleStatus } from './lib/ferrets/session-document.ts';
+import { standingRulesSource } from './lib/ferrets/standing-rules.ts';
 import features from './generated/features.ts';
 import { callerFerret, NOT_OWN_FERRET_CODE } from './features/caller.ts';
 import { registerFeatures } from './features/compose.ts';
@@ -797,6 +798,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     launchParts: () => [
       ...hooks.contributions(LaunchParts).map(contribution => contribution.item),
       ...(late.ownKill === undefined ? [] : [late.ownKill]),
+      standingRulesSource(needs.asks.rulesOf),
     ],
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
     launchFailed: (step, errorClass) => log.warn('a launch failed', { step, error: errorClass }),

@@ -1,11 +1,6 @@
 import { describe, it } from 'bun:test';
 import { join } from 'node:path';
-import {
-  compactionExtrasOf,
-  compactionKeepLines,
-  compactionPageTemplate,
-  compactionReabsorbTemplate,
-} from '@ferretry/core-ferrets/contract';
+import { compactionExtrasOf, compactionKeepLines, compactionReabsorbTemplate } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import {
@@ -14,7 +9,6 @@ import {
   CLAUDE_COMPACT_MATCHER,
   CLAUDE_COMPACTION_HOOKS,
   CLAUDE_KEEP_COMMAND,
-  CLAUDE_KEEP_LINES,
   CLAUDE_REABSORB_COMMAND,
   CLAUDE_REABSORB_LINES,
 } from '../../../daemon/lib/harness/compaction.ts';
@@ -118,16 +112,6 @@ describe('the compaction hooks in the fixed layer', () => {
       for (const source of ['startup', 'resume', 'clear', 'compact'])
         should(fires(groups, source).filter(command => command.includes('conversation-seen'))).have.length(1);
     }
-  });
-
-  it('holds no quote, backslash or stray percent sign: the Claude hook prints these lines through a single-quoted printf', () => {
-    // After a compaction AND after a /clear: both go through the same printf, and the clear text names the session folder (`%F`).
-    const lines = (['compact', 'clear'] as const).flatMap(cause => {
-      const page = compactionPageTemplate(AGENDA, cause);
-      return [...compactionReabsorbTemplate(AGENDA, cause), ...(page?.before ?? []), ...(page?.after ?? [])];
-    });
-    for (const line of [...CLAUDE_REABSORB_LINES, ...CLAUDE_KEEP_LINES, ...lines])
-      should(line.replaceAll(/%[sF]/gu, '')).not.match(/['\\%]/u);
   });
 
   it('names only verbs the 5.0 manifests declare, and exactly the ones it should', async () => {

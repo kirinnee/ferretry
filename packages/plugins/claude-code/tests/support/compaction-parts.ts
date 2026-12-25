@@ -11,6 +11,7 @@ export const AGENDA_ADDS: readonly LaunchPart[] = [
     page: 'Your rules in force are printed below, as of now; `fy agenda rules` prints them again.',
     keep: 'the rules in force from the owner (their ids and words)',
     reread: 'the rules',
+    says: 'rules',
   },
   {
     kind: 'compaction',

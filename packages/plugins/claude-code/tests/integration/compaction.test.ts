@@ -7,6 +7,7 @@ import {
   FERRET_SESSIONS_FOLDER,
   FERRET_TURNS_FOLDER,
   type LaunchPart,
+  compactionExtrasOf,
   ferretTurnFile,
   ferretTurnFileName,
 } from '@ferretry/core-ferrets/contract';
@@ -16,6 +17,7 @@ import {
   CLAUDE_COMPACTION_HOOKS,
   CLAUDE_KEEP_COMMAND,
   CLAUDE_REABSORB_COMMAND,
+  claudeCompactionHooks,
 } from '../../daemon/lib/harness/compaction.ts';
 import {
   AGENDA_ADDS,
@@ -72,7 +74,7 @@ describe('the compaction hooks in the fixed layer', () => {
       should(out).containEql(needle);
     // With the agenda on and Board off, no verb of Board is named.
     should(out).not.match(/\bfy (?:task|board)\b/u);
-    should(out).not.containEql('%s');
+    should(out).not.match(/[\uE0F0\uE0F1]/u);
     should(out).not.containEql(SECRET);
   });
 
@@ -174,6 +176,38 @@ describe('the compaction hooks a launch writes, with the work switch on and off'
   });
 });
 
+describe('the owner’s own words in the hook', () => {
+  it('stand there letter by letter and run nothing, whatever quote, percent sign, backslash or command they hold', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hook-words-'));
+    try {
+      const planted = join(dir, 'planted');
+      const words = [
+        `Don't merge; it's mine'; touch ${planted}; echo '`,
+        '100% sure: %s %d %n and %F stay',
+        'a \\n b \\\\ c \\',
+        `$(touch ${planted}) \`touch ${planted}\` "$HOME" ${'$'}{HOME}`,
+      ];
+      const parts = [
+        { kind: 'compaction', reabsorb: `The rules:\n   - ${words.join('\n   - ')}`, keep: words[0] },
+      ] as const;
+      const hooks = claudeCompactionHooks(compactionExtrasOf(parts as unknown as readonly LaunchPart[]));
+      const env = { FY_SESSION_ID: 'sess-42', HOME: '/home/made-up' };
+      for (const group of hooks.SessionStart) {
+        const { code, out, err } = await run(group.hooks[0]?.command ?? '', env);
+        should([code, err]).eql([0, '']);
+        for (const each of words) should(out).containEql(`\n   - ${each}\n`);
+        should(out).containEql('fy transcript sess-42 --tail');
+      }
+      const keep = await run(hooks.PreCompact[0]?.hooks[0]?.command ?? '', env);
+      should([keep.code, keep.err]).eql([0, '']);
+      should(keep.out).containEql(words[0] ?? '');
+      should(await Bun.file(planted).exists()).equal(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the re-read hook hands over `fy agenda all`, and falls back to today’s sentence', () => {
   /** A folder with a stand-in `fy` script on the PATH: what it prints, and what it does, is the case. */
   async function withFy(body: string, check: (path: string) => Promise<void>): Promise<void> {
@@ -202,7 +236,7 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to today�
         should(out.split('A107').length).equal(2);
         should(out).not.containEql('fy topic ls');
         should(out).not.containEql('fy agenda ls');
-        should(out).not.containEql('%s');
+        should(out).not.match(/[\uE0F0\uE0F1]/u);
         // The page sits between the assignment and the owed messages.
         should(out.indexOf('Your assignment')).be.below(out.indexOf('A107'));
         should(out.indexOf('A107')).be.below(out.indexOf('Messages you still owe'));
@@ -314,7 +348,7 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
       should(out).containEql(`${folderOf('sess-42')}/${ferretTurnFile(1)}`);
       should(out).containEql('A107  [choice]  ANSWERED, your turn');
       should(out).containEql('fy transcript sess-42 --tail');
-      should(out).not.containEql('%s');
+      should(out).not.match(/[\uE0F0\uE0F1]/u);
     });
   });
 
@@ -417,7 +451,7 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
           const { code, out } = await run(command, { FY_SESSION_ID: id, FY_HOME: home, PATH: path });
           should(code).equal(0);
           should(out).not.containEql('fy logs');
-          should(out).not.containEql('%F');
+          should(out).not.match(/[\uE0F0\uE0F1]/u);
           const named = [...out.matchAll(/`(\/[^`]+)`/gu)].map(each => each[1] ?? '');
           should(named).containEql(`${folder}/${ferretTurnFile(1)}`);
           for (const file of named.filter(each => !each.includes('*')))

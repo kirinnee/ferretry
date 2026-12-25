@@ -8,7 +8,7 @@
  *
  * CORE NAMES NO PLUGIN. What a ferret has to read again of its tasks, its agenda or its topics is said by the plugin that has them, in its own
  * words, as a `compaction` launch part ({@link CompactionExtras}), and only to a ferret it concerns: a plugin that is off says nothing here, as it
- * says nothing in the start text. Core has the frame, the assignment and the messages the ferret owes a reply to. `%s` stands for the ferret's
+ * says nothing in the start text. Core has the frame, the assignment and the messages the ferret owes a reply to. {@link COMPACTION_SESSION_PLACEHOLDER} stands for the ferret's
  * session id (`FY_SESSION_ID`, which every launch hands the pane); each harness fills it in its own way.
  */
 
@@ -21,8 +21,11 @@ import {
   ferretTurnFileName,
 } from './sessions-root.ts';
 
-/** The session id placeholder in {@link COMPACTION_REABSORB_LINES}: a `printf` conversion, replaced by the harness. */
-export const COMPACTION_SESSION_PLACEHOLDER = '%s';
+/**
+ * The session id placeholder in {@link COMPACTION_REABSORB_LINES}, replaced by the harness. It and the folder's are private-use characters, which no
+ * rule of the owner and no plugin's words may hold: everything else in a line is literal, whatever quote or percent sign it has.
+ */
+export const COMPACTION_SESSION_PLACEHOLDER = '\uE0F0';
 
 /**
  * The placeholder for the ferret's own session folder (absolute), where its turn documents and queued messages are files it may
@@ -30,9 +33,10 @@ export const COMPACTION_SESSION_PLACEHOLDER = '%s';
  * folders. `fy logs --turn` is not how a ferret reads its first turn again: the reader finds a turn only where the transcript says
  * one STARTED, which Claude's does not, and counts from zero where Codex's does.
  */
-export const COMPACTION_FOLDER_PLACEHOLDER = '%F';
+export const COMPACTION_FOLDER_PLACEHOLDER = '\uE0F1';
 
 const FOLDER = COMPACTION_FOLDER_PLACEHOLDER;
+const SESSION = COMPACTION_SESSION_PLACEHOLDER;
 
 /**
  * The assignment item: the first turn is a file in the ferret's own session folder. After a `/clear` the ferret also does not know what it
@@ -44,8 +48,8 @@ const assignmentItem = (cause: ContextLoss): string =>
 /** The owed-messages item. After a `/clear` the transcript is the NEW conversation, so the long messages sent since are named as files. */
 const owedItem = (cause: ContextLoss): string =>
   cause === 'clear'
-    ? `Messages you still owe a reply to: the long ones sent to you are files, \`${FOLDER}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}\` and any later turn, and \`${FOLDER}/${FERRET_CHANNEL_FOLDER}/queued-*.md\` if that folder exists (list them, read the newest first); \`fy transcript %s --tail\` shows only what came after the clear, and short messages sent before it are not listed anywhere. If you have a lead, tell your lead that your context was cleared. Answer with \`fy reply <id> <text>\`.`
-    : 'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.';
+    ? `Messages you still owe a reply to: the long ones sent to you are files, \`${FOLDER}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}\` and any later turn, and \`${FOLDER}/${FERRET_CHANNEL_FOLDER}/queued-*.md\` if that folder exists (list them, read the newest first); \`fy transcript ${SESSION} --tail\` shows only what came after the clear, and short messages sent before it are not listed anywhere. If you have a lead, tell your lead that your context was cleared. Answer with \`fy reply <id> <text>\`.`
+    : `Messages you still owe a reply to: \`fy transcript ${SESSION} --tail\`, then answer with \`fy reply <id> <text>\`.`;
 
 /**
  * What a plugin adds to the two texts while it is on, in its own words. It reaches a launch as a `compaction` launch part, one for each thing to
@@ -65,6 +69,8 @@ export interface CompactionExtras {
   readonly page?: string;
   /** Its place in the lists, small first; parts with the same one stand as they came. Board's task is 10, the agenda 50. */
   readonly order?: number;
+  /** This part says how the ferret reads its rules. In a launch where none does, core prints the rules in force themselves (`standing-rules.ts`). */
+  readonly says?: 'rules';
 }
 
 /** The additions a launch's parts carry, in their order. */
@@ -83,11 +89,11 @@ export const compactionExtrasOf = (parts: readonly LaunchPart[]): readonly Compa
  */
 export type ContextLoss = 'compact' | 'clear';
 
-/** The first sentence of the re-read text, true for the cause. `%s` is the session id. */
+/** The first sentence of the re-read text, true for the cause. {@link COMPACTION_SESSION_PLACEHOLDER} is the session id. */
 const compactionOpening = (cause: ContextLoss): string =>
   cause === 'clear'
-    ? 'Your context was cleared, so all of your earlier context is gone. This is session %s.'
-    : 'You were just compacted, so part of your earlier context is gone. This is session %s.';
+    ? `Your context was cleared, so all of your earlier context is gone. This is session ${SESSION}.`
+    : `You were just compacted, so part of your earlier context is gone. This is session ${SESSION}.`;
 
 const HEAD = 'Before you continue, take back in everything you still owe:';
 const GO_ON = 'Then carry on with your next step. Do not ask the owner for what you have just read.';
