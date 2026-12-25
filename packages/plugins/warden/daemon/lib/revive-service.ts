@@ -622,6 +622,8 @@ export class WardenReviveService {
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
       ...(outcome.status === 'left' &&
       (outcome.why.code === 'hourly_cap' ||
+        // The brake's own notice ("Auto-revive is paused until …") says it once for all of them: no card of its own for each ferret.
+        outcome.why.code === 'breaker_open' ||
         outcome.why.code === 'machine_busy' ||
         outcome.why.code === 'internet_down' ||
         (listed && (outcome.why.code === 'too_old' || outcome.why.code === 'held_too_long')))

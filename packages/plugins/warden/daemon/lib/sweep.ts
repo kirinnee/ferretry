@@ -125,6 +125,7 @@ import { recordWardenAsk, recordWardenJevCheck, wardenAskActor, wardenHistory, w
 import type { WardenAnomaly, WardenDetectResult } from './detect.ts';
 import type { WardenReadScope } from './ferret-view.ts';
 import { detectAnomalies, fingerprintAnomalies, isWardenScannableStatus } from './detect.ts';
+import { type DrivenLook, type DrivenSighting, drivenSightings } from './driven-sightings.ts';
 import {
   planWardenEscalations,
   planWardenRemedy,
@@ -580,6 +581,11 @@ interface WardenOrphanList {
 }
 
 export interface WardenSweepPorts {
+  /**
+   * SEE AND TELL for the ferrets the owner drives (`driven-sightings.ts`): what this sweep saw of them, handed over every sweep
+   * (an empty list too, which is how a notice of a sighting that is gone closes). It presses nothing, starts nothing, stops nothing.
+   */
+  readonly driven?: { readonly tell: (sightings: readonly DrivenSighting[]) => Promise<void> };
   /** Host pressure pauses optional triage and starts; durable queues remain intact. */
   readonly investigationsHeld?: () => boolean;
   readonly orphans: WardenOrphanList;
@@ -1174,6 +1180,35 @@ export class WardenSweepService {
   }
 
   /**
+   * The ferrets the owner drives, seen and told and nothing more (`driven-sightings.ts`). A failure to tell is said in the log and
+   * never stops the sweep.
+   */
+  private async tellDriven(
+    scannable: readonly WardenFleetSession[],
+    nowMs: number,
+    config: WardenConfig,
+    fleet: readonly WardenFleetSession[],
+    look: DrivenLook,
+  ): Promise<void> {
+    if (this.ports.driven === undefined) return;
+    try {
+      await this.ports.driven.tell(
+        drivenSightings(
+          scannable,
+          nowMs,
+          { ...wardenDetectOptions(config), loadFactor: loadFactor(this.ports.fleet.hostLoad?.()) },
+          fleet,
+          look,
+        ),
+      );
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_driven_unread', {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
    * One sweep.
    *
    * `force` is a manual `warden run --spawn`: it bypasses the enabled flag, the
@@ -1245,6 +1280,13 @@ export class WardenSweepService {
     state = reviveRun.state;
     const moveRun = await this.moveLimited(state, fleet, config, nowMs);
     state = moveRun.state;
+    // After the revive and the move, and after the machine's one unwatched line is known: what they started or moved is no longer
+    // what was seen, and a stalled monitor is no ferret's fault.
+    if (options.force || config.enabled)
+      await this.tellDriven(scannable, nowMs, config, fleet, {
+        unwatched: unwatched !== undefined,
+        handled: new Set([...reviveRun.revived, ...moveRun.moved]),
+      });
     const anomalies = detected.anomalies.filter(
       anomaly =>
         !reviveRun.revived.has(anomaly.sessionId) &&
