@@ -36,6 +36,13 @@ export interface HostLaunchGuard {
   readonly active: boolean;
   /** The daemon's `PATH`; absent when it has none. */
   readonly searchPath?: string;
+  /**
+   * Where the client program this daemon belongs to would stand, as an absolute path: BESIDE the running daemon (the install's link,
+   * not the store path behind it). Never one found on a `PATH`: another version's client, or a ferret's own folder, could stand
+   * there. No file is looked at: whether a runnable file stands there is for the caller to ask. Absent when no name or no absolute
+   * program is known. Read when asked.
+   */
+  readonly clientProgram?: string;
 }
 
 /**
