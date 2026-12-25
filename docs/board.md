@@ -1248,11 +1248,13 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   kept in the Board's own small file `state/board/loops.json` (`{task: {loop, why, by, words?, at}}`, `contract/loops-file.ts`), written BEFORE the task is, and it is the ONE
   question the review gate asks: a task decided `no` stands as `no-loop` (`review-gate.ts`), so a ferret moves it to built, its done says no "have it reviewed", and no
   word is worn on the Board; a task decided `yes` is held as before. The owner's word wins: a ferret that gives the other answer where the owner decided is refused
-  (`forbidden`) unless it brings new words of his; the same answer again changes nothing; a ferret turns round its own. A change is a note in the task's history (who and
+  (`forbidden`) unless it brings new words of his; the same answer again changes nothing; a ferret turns round its own, but once a round of the task has run its
+  yes does not become no without the owner's words (`loopChange`, `ran`): the ferret that was judged would switch the review off. GAP: a run is known by its trip on the task (`work.roundTrips`)
+  or because the Board saw it since its start (`RoundRuns.ran`), so one that was stopped by hand before a restart of the daemon is not remembered. From a start until Loops has said its runs (15 s at most) a ferret's yes to no waits. A change is a note in the task's history (who and
   why). The one plain result item also comes for a bigger task decided no loop (`loops.withoutLoop`, handed to the built-first wiring): nobody else will look at it, so the item is the report. A task with no row (older, a quick start) and a file that cannot be read are as they were: a review is asked for. The plan item before the yes carries the one line
   "Loop: no. <why>." (`SpecApprovalDraft.loop`). Going back: an older build never opens `state/board/loops.json` (the kernel looks only at the files a plugin declares), so
-  the answers stay where they are and are read again by a newer build. Declared gaps: rounds already running are not stopped when the answer turns from yes to no (they end by their own pass or
-  trip), and the line is not yet on the task's own page.
+  the answers stay where they are and are read again by a newer build. Declared gaps: rounds already running are not stopped when the answer turns from yes to no: the answer says so (`rounds: running | not-known`) and names
+  `fy round stop`; without that they end by their own pass or trip; the Board hears of a new run within 15 s, and the line is not yet on the task's own page.
 - **Nobody else has looked: a ferret does not build a make task alone (`daemon/lib/work/review-gate.ts`).** A `make` task that is not quick goes
   `work → built` by a FERRET's move (`fy task stage <id> built`) only when a round PASSED for the spec version that stands. The pass is kept in the Board's own small
   file `state/board/reviews.json` (`{task: {specVersion, sha, at}}`, `contract/reviews-file.ts`, written by `roundPassed` BEFORE it moves the task, so a pass an open

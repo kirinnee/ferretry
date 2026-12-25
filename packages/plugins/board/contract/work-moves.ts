@@ -82,6 +82,11 @@ export type WorkHoldRequestInput = z.input<typeof WorkHoldRequestSchema>;
 export const WorkMoveResponseSchema = CardResponseSchema.extend({
   route: z.enum(TRIAGE_ROUTES).optional(),
   made: z.array(CardRefSchema).default([]),
+  /**
+   * Only beside a "no loop": rounds of the task still run, or (just after a start) the Board does not know yet. The Board ends none itself, so
+   * whoever gave the answer is told how.
+   */
+  rounds: z.enum(['running', 'not-known']).optional(),
 });
 export type WorkMoveResponse = z.infer<typeof WorkMoveResponseSchema>;
 

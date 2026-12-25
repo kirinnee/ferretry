@@ -2,7 +2,7 @@
 
 A make task's rounds (`fy round start`) end in one of three ways each time the judge reads a round: the work **passes**, the loop goes on with **another fix round**, or it **stops**. This page owns the two rules that decide the last two when the work is not yet ready. The rules are pure code in `packages/plugins/loops/contract/round/` (`breaker.ts`, `step-back.ts`); the runner (`daemon/lib/rounds/runner.ts`) only applies them.
 
-A task decided to go **without a loop** (`fy task loop`, [board.md](board.md) "Loop or no loop") is not put on rounds at all: `fy round start` refuses it, whoever asks, and names the command that turns the decision round. Rounds that already run are not ended by it.
+A task decided to go **without a loop** (`fy task loop`, [board.md](board.md) "Loop or no loop") is not put on rounds at all: `fy round start` refuses it, whoever asks, and names the command that turns the decision round. Rounds that already run are not ended by it: the answer to "no loop" then says so and names `fy round stop`.
 
 ## The breaker
 
