@@ -950,8 +950,9 @@ export class MoneyService implements RoundMoney {
         sentence = `${preview.sentence}${preview.bound?.limit.setBy === 'spec' ? ` ${SPEC_MONEY_RECOVERY}` : ''}`;
       } else if (stop?.setBy === 'spec')
         sentence = `May use up to $${leftUsd?.toFixed(2)} more. Press Go on here. What this task used today counts toward the new amount.`;
-      // The ferret is taken out, or its record can be read again: "take it out" is over, so what helps now is said.
+      // The ferret is taken out, its record can be read again or the settings file is repaired: that is over, so what helps now is said.
       else if (
+        stop?.because === 'settings' ||
         stop?.because === 'record-unread' ||
         stop?.because === 'inner-agents' ||
         stop?.because === 'agents-unread'

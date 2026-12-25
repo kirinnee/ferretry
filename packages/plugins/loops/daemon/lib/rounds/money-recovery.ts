@@ -174,7 +174,10 @@ export function moneyRecovery(input: {
                 : `The task is ${board.stage ?? 'not available'}. Leave it stopped.`;
             } else if (
               money.allowAvailable &&
-              (stop.because === 'record-unread' || stop.because === 'inner-agents' || stop.because === 'agents-unread')
+              (stop.because === 'settings' ||
+                stop.because === 'record-unread' ||
+                stop.because === 'inner-agents' ||
+                stop.because === 'agents-unread')
             ) {
               sentence = money.sentence; // what the stop said to do is done
             } else if (!money.allowAvailable) {

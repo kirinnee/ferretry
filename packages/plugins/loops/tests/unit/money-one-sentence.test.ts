@@ -42,6 +42,23 @@ const AGENTS =
   'Stopped: Invented started agents of its own, and we cannot see what they spent. Take it out of this run, then press Go on.';
 const AGENTS_UNREAD =
   'Stopped: we could not read whether Invented started agents of its own. Take it out of this run, then press Go on.';
+/** What the card needs of the board: the task stalled on this stop, and the owner has not answered. */
+const cardOf = (w: World) =>
+  moneyRecovery({
+    money: w.money,
+    store: w.store,
+    runs: w.r.runs,
+    ferrets: w.ferrets,
+    board: {
+      facts: w.deps.facts,
+      hold: async () => ({
+        stage: 'stalled',
+        title: 'Sort the pine ledger',
+        hold: { ask: 'loops.trip:F12:g1:1', words: 'The money limit stopped the run.' },
+        lastReason: 'money stop',
+      }),
+    },
+  });
 const kinds: readonly [string, string, (w: World) => Promise<void>][] = [
   [
     'the limit of one run is reached',
@@ -281,22 +298,36 @@ describe('the item, the card and the message to the lead say one sentence', () =
       ).toHaveLength(1);
       expect(told, 'and nothing else').toHaveLength(1);
 
-      const recovery = moneyRecovery({
-        money: w.money,
-        store: w.store,
-        runs: w.r.runs,
-        ferrets: w.ferrets,
-        board: {
-          facts: w.deps.facts,
-          hold: async () => ({
-            stage: 'stalled',
-            title: 'Sort the pine ledger',
-            hold: { ask: 'loops.trip:F12:g1:1', words: 'The money limit stopped the run.' },
-            lastReason: 'money stop',
-          }),
-        },
-      });
+      const recovery = cardOf(w);
       const card = (await recovery.read(stop.key)).runs[0];
       expect(card?.sentence.startsWith(sentence), `the card: ${String(card?.sentence)}`).toBe(true);
     });
+});
+
+test('a repaired settings file: the card stops asking for the repair, names what is left, and Go on lets the task start', async () => {
+  const w = await world();
+  await w.add('builder', 0.5);
+  w.settings.file = 'loops.yaml';
+  await elapse(w, 6 * 60_000, async () => await w.money.tick());
+  await w.money.tick();
+  const [stop] = await w.store.stops();
+  if (stop === undefined) throw new Error('no stop');
+  const card = async () => (await cardOf(w).read(stop.key)).runs[0];
+  const broken = await card();
+  expect(broken?.sentence).toContain('Repair the file, then press Go on');
+  expect(broken?.money?.allowAvailable).toBe(false);
+
+  w.settings.file = undefined;
+  fresh(w, 'builder');
+  const repaired = await card();
+  expect(repaired?.sentence).toBe('May use up to $3.00 more. Press Go on here.');
+  expect(repaired?.money?.sentence).toBe('May use up to $3.00 more. Press Go on here.');
+  expect(repaired?.money?.allowAvailable).toBe(true);
+
+  w.settings.file = 'loops.yaml';
+  expect((await card())?.sentence, 'broken again').toContain('Repair the file, then press Go on');
+
+  w.settings.file = undefined;
+  await w.money.allow('F12', await w.money.snapshot('F12'));
+  expect((await w.store.run('F12', 1))?.stopKey).toBeNull();
 });
