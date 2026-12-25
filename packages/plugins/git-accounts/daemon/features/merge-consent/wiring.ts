@@ -34,6 +34,8 @@ export interface MergeWiringPorts {
   readonly board: () => Pick<BoardApi, 'card' | 'mergeGate'> | undefined;
   readonly loops: () => Pick<LoopsApi, 'judgePassed'> | undefined;
   readonly api: (account: GitAccountId, call: GitApiCall) => Promise<GitApiAnswer>;
+  /** Whether the Topics plugin is on, asked at each call: off, no refusal speaks of a topic or its grant. */
+  readonly topicsLive: () => boolean;
 }
 
 export function mergeWiring(ports: MergeWiringPorts) {
@@ -52,6 +54,7 @@ export function mergeWiring(ports: MergeWiringPorts) {
     nameOf: async ferret => (await ports.ferrets()?.get(ferret as never))?.name,
     reviewProof: async request => await reviewProof(facts, request),
     topicGrant: async request => await topicGrant(facts, request),
+    topicsLive: ports.topicsLive,
     claim: async (identity, ask) => await claims.claim(identity, ask),
     claimed: async (identity, ask) => await claims.claimed(identity, ask),
     setting: async project => (await ports.projects()?.mergeConsent(project as ProjectId)) ?? 'ask',
@@ -80,6 +83,7 @@ export function mergeWiring(ports: MergeWiringPorts) {
     routes: mergeGrantRoutes({
       grants: new EndedGrants(ports.state),
       resolve: async reference => (await ports.ferrets()?.resolve(reference)) ?? { kind: 'unknown' },
+      topicsLive: ports.topicsLive,
     }),
   };
 }

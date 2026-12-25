@@ -1,3 +1,4 @@
+import { TopicsLive } from '@ferretry/core-asks/contract/v2';
 import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
@@ -259,6 +260,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         board: () => board.current(),
         loops: () => loops.current(),
         api: (account, call) => service.api(account, call),
+        topicsLive: () => hooks.provider(TopicsLive, 'topics') !== 'unavailable',
       });
       const { consent } = merge;
       const gh = new GhRunner({

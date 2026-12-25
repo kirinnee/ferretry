@@ -8,6 +8,7 @@ import {
   REQUEST_PUSH_BODY,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
+  TopicsLive,
 } from '@ferretry/core-asks/contract/v2';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -72,7 +73,7 @@ const DEFAULT_CONFIG: AgendaConfig = { agendaMode: true, agendaNudge: true, dead
  *   turn-end check is `lib/turn-nudge.ts`, taken on `turn.ended`; the rest nudge is `lib/rest-nudge.ts`, a job.)
  */
 export default implementDaemon(manifest, {
-  build({ needs, uses, kernel }) {
+  build({ needs, uses, kernel, hooks }) {
     const { asks, ferrets } = needs;
     const { clock, log, state } = kernel;
 
@@ -196,6 +197,7 @@ export default implementDaemon(manifest, {
             : undefined;
         },
         enabled: () => config().agendaNudge,
+        topicsLive: () => hooks.provider(TopicsLive, 'topics') !== 'unavailable',
         subject: async ferret => {
           const summary = await ferrets.get(ferret as FerretId);
           if (summary === undefined || summary.state === 'stopped') return undefined;
