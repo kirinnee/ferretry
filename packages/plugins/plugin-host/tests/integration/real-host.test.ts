@@ -21,7 +21,7 @@ import {
 } from '@ferretry/core-gate/contract/testing';
 import { type ApiRequest, type CallStanding, headersFrom, OutputGuardPort, queryFrom } from '@ferretry/kernel/contract';
 import { bootHost, realAdapters, type RunningHost } from '@ferretry/kernel/host';
-import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { type DaemonImplementation, definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { owner, testArrival } from '@ferretry/kernel/testing';
 import { AddedPluginListSchema, PluginListSchema } from '../../contract/index.ts';
 import plugin from '../../daemon/index.ts';
@@ -137,6 +137,66 @@ const waitingHash = async (host: RunningHost, id: string, not?: string): Promise
   return found as string;
 };
 
+describe('the signed list over the REAL generated registry', () => {
+  test('lists every built-in package, carries no bridges for any, and stays small', async () => {
+    // Written by `scripts/gen/registries.ts` (git-ignored): the packages, hashes and consumed sets the compiled daemon has.
+    const registry = (await import('../../../../core/kernel/src/generated/plugins.ts')) as unknown as {
+      readonly daemonImplementations: readonly DaemonImplementation[];
+      readonly clientHalfHashes?: Readonly<Record<string, string>>;
+      readonly clientConsumes?: Readonly<Record<string, readonly string[]>>;
+    };
+    standing = ownerStandingWithPasskey();
+    const parent = await mkdtemp(join(tmpdir(), 'fy-plugin-host-'));
+    parents.push(parent);
+    const home = join(parent, 'home');
+    // This test's own four packages are real; every other plugin is its real manifest with nothing running behind it, which is
+    // all the list reads (id, version, hash, and what the inventory would say of its routes, sockets and events). The two core
+    // pieces left (Ferrets, Mailbox) need ports this test does not stand in for, so they are not part of it.
+    const own = new Set(['gate', 'asks', 'vault', 'plugin-host']);
+    const outcome = await bootHost({
+      home,
+      version: '5.0.0',
+      clientHash: id => registry.clientHalfHashes?.[id],
+      clientConsumes: id => registry.clientConsumes?.[id],
+      implementations: [
+        implementDaemon(gate, {
+          build: () => ({ provides: { admission: new StandInAdmission(() => standing), gate: new FakeGate() } }),
+        }),
+        implementDaemon(asks, { build: () => ({ provides: { asks: new StubAsksV2() } }) }),
+        implementDaemon(vault, {
+          build: () => ({
+            provides: { outputGuard: { stamp: () => ({ generation: 0, targets: [] }), stillShowable: () => true } },
+          }),
+        }),
+        plugin,
+        ...registry.daemonImplementations
+          .filter(implementation => !own.has(implementation.manifest.id) && !implementation.manifest.core)
+          .map(
+            (implementation): DaemonImplementation => ({
+              half: 'daemon',
+              manifest: implementation.manifest,
+              skeleton: true,
+            }),
+          ),
+      ],
+      adapters: realAdapters(home, () => {}, {
+        binary: 'fy',
+        sealedEnv: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
+      }),
+    });
+    if (outcome.kind !== 'running') throw new Error(outcome.sentence);
+    hosts.push(outcome.host);
+    const response = await send(outcome.host, 'GET', '/v1/plugins/list');
+    expect(response.status, response.body).toBe(200);
+    const list = PluginListSchema.parse(JSON.parse(response.body));
+    expect(list.entries.length).toBeGreaterThan(20);
+    expect(list.entries.filter(entry => entry.bridges !== undefined).map(entry => entry.id)).toEqual([]);
+    // About 15 KB after the cure (about 52 KB before it, with each package's routes, sockets and events in it); the limit
+    // is the measured size plus a fifth, so a heavy field added later turns this red instead of slowing every app open.
+    expect(response.body.length, `the list is ${response.body.length} bytes`).toBeLessThan(18_000);
+  }, 60_000);
+});
+
 describe('an added plugin, from starter to running process', () => {
   test('approved commands, tools and jobs share the live child and disappear together on removal', async () => {
     standing = ownerStandingWithPasskey();
@@ -251,10 +311,9 @@ describe('an added plugin, from starter to running process', () => {
     const list = PluginListSchema.parse(JSON.parse((await send(host, 'GET', '/v1/plugins/list')).body));
     const entry = list.entries.find(candidate => candidate.id === 'hello-there')!;
     expect(entry).toMatchObject({ origin: 'added', state: 'running' });
-    // A built-in package carries its declared bridges inside the signed document; an added one never does.
+    // The list carries no `bridges` for anybody: no app code reads them and they were most of its bytes.
     const own = list.entries.find(candidate => candidate.id === 'plugin-host')!;
-    expect(own.bridges?.consumes).toEqual(['kernel']);
-    expect(own.bridges?.routes).toContain('GET /v1/plugins/list');
+    expect(own.bridges).toBeUndefined();
     expect(entry.bridges).toBeUndefined();
     const client = await send(host, 'GET', entry.client!.url);
     expect(client.status).toBe(200);
