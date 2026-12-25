@@ -151,7 +151,9 @@ test('the tick says what it could not do, and goes on', async () => {
   };
   await w.money.tick();
   w.store.rememberRun = remember;
-  expect(told).toContain('the task’s money could not be checked; no new member may start');
+  // MUST 3: a save that fails never skips the check (it used to end the check of that run: the first row of money-blind.test.ts).
+  expect(told).toContain('what the task spent could not be saved; its limits are still checked');
+  expect(told).not.toContain('the task’s money could not be checked; no new member may start');
 });
 
 test('an item that cannot be updated is said, and the stops stay enforced', async () => {

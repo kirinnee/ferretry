@@ -1,6 +1,7 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import { serveEndpoints } from '@ferretry/kernel/manifest';
 import { MoneyEndpoints, type MoneyConsent, type MoneySnapshot } from '../contract/money.ts';
+import { restate } from './lib/restate.ts';
 import { requireMoneyConsent } from './lib/rounds/money-consent.ts';
 
 interface MoneyControls {
@@ -41,5 +42,5 @@ export function moneyRoutes(money: MoneyControls) {
         sentence: 'This ferret is out of the run. Its work is kept; it is now outside this run’s money limit.',
       };
     },
-  });
+  }, restate);
 }
