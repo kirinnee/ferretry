@@ -254,14 +254,19 @@ export function keyRouteSentences(
     // A secret already sent, put on ANOTHER PROGRAM's variable (`OPENAI_API_KEY` beside `ANTHROPIC_AUTH_TOKEN`), goes to another company.
     const family = (variable: string): string => variable.split('_')[0] ?? variable;
     const heldFamilies = new Set(earlier.pairs.map(([variable, secret]) => `${family(variable)}\u0000${secret}`));
-    const newKey = unit.pairs.some(
-      ([variable, secret]) =>
-        !had.has(`${variable}\u0000${secret}`) &&
-        (heldVariables.has(variable) ||
-          !heldSecrets.has(secret) ||
-          !heldFamilies.has(`${family(variable)}\u0000${secret}`)),
-    );
-    return newKey ? [`${who} would send another key to ${hostsOf(placesOf(unit))} (the secret is not named here)`] : [];
+    const added = unit.pairs.filter(([variable, secret]) => !had.has(`${variable}\u0000${secret}`));
+    const another = added.some(([variable, secret]) => heldVariables.has(variable) || !heldSecrets.has(secret));
+    // The SAME key given to another program's variable: it is not another key, it goes to another program.
+    const elsewhere = added
+      .filter(([variable, secret]) => !heldVariables.has(variable) && heldSecrets.has(secret))
+      .filter(([variable, secret]) => !heldFamilies.has(`${family(variable)}\u0000${secret}`))
+      .map(([variable]) => `${who} would also give its key to another program (${variable})`);
+    return [
+      ...(another
+        ? [`${who} would send another key to ${hostsOf(placesOf(unit))} (the secret is not named here)`]
+        : []),
+      ...elsewhere,
+    ];
   });
   const sends = [...now.values()].some(unit => unit.secret);
   if (sends && before.preset !== after.preset) {

@@ -356,7 +356,9 @@ describe('keyRouteSentences: the comparison is by variable, and a reference hide
       });
     expect(said(keys('KEY_ONE', 'KEY_TWO'), keys('KEY_TWO', 'KEY_ONE'))).toContain('another key');
     expect(keyRouteSentences(WHO, claude({}), claude({ ANTHROPIC_API_KEY: '${secret:ACME_KEY}' }))).toEqual([]);
-    expect(said(claude({}), claude({ OPENAI_API_KEY: '${secret:ACME_KEY}' }))).toContain('another key');
+    expect(said(claude({}), claude({ OPENAI_API_KEY: '${secret:ACME_KEY}' }))).toBe(
+      'this login would also give its key to another program (OPENAI_API_KEY)',
+    );
     expect(said(claude({}), claude({ ANTHROPIC_API_KEY: '${secret:NEW_KEY}' }))).toContain('another key');
   });
 

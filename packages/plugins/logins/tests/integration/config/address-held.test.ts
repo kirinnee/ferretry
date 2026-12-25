@@ -974,7 +974,12 @@ describe('M13 a key reaches a place it did not', () => {
   });
 
   test('the same secret put on ANOTHER program’s variable (OPENAI_API_KEY beside ANTHROPIC_AUTH_TOKEN) is held', async () => {
-    await expectHeld(claudeLogin(), claudeLogin({ OPENAI_API_KEY: '${secret:GOLDEN_KEY}' }), 'old.example.test');
+    await expectHeld(
+      claudeLogin(),
+      claudeLogin({ OPENAI_API_KEY: '${secret:GOLDEN_KEY}' }),
+      'would also give its key to another program (OPENAI_API_KEY)',
+      '',
+    );
   });
 
   test('a key given to a login that had none, with an address already in it, is held', async () => {
