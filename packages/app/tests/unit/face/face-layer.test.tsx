@@ -232,6 +232,25 @@ describe('with no face chosen', () => {
     expect(seen.renders - before).toBeLessThanOrEqual(3); // measured: 1 on the fixed code (a server run, Dec 25); the old code never ends
   }, 30_000);
 
+  test('a look that has NOT drawn yet cannot move the app: go() and open() do nothing until its first picture; then they work', async () => {
+    seen.holdReady = true;
+    lookStore.choose(FACE);
+    await open();
+    await pass(300);
+    const where = window.location.pathname;
+    await interact(() => frame().onGo('home'));
+    await interact(() => frame().onOpen(2));
+    await pass(ARM_MS + 200);
+    expect(window.location.pathname).toBe(where);
+    expect(document.querySelector('[data-testid="real-chat"]')).toBeNull();
+    // Not away: the corner still has its Normal look button (away leaves only the round menu).
+    expect(document.querySelector('.fy-face__normal')).not.toBeNull();
+    await interact(() => seen.props?.onReady?.());
+    await interact(() => frame().onOpen(2));
+    await pass(300);
+    expect(document.querySelector('[data-testid="real-chat"]')).not.toBeNull();
+  }, 30_000);
+
   test('the late work of React still gets its turn beside the look: a part that suspends is drawn within 1 s, with a feed panel that says the same rows at every draw (old code: "Loading Conversation" stands for ever)', async () => {
     loopFeed = true;
     lateOn = true;
