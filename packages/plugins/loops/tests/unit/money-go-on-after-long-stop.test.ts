@@ -77,3 +77,22 @@ test('after Go on the RUNNER over the same database starts the next generationâ€
   expect(w.r.fakes.sent.length).toBe(told);
   expect(stop.key).toBeString();
 });
+
+test('Go on does not depend on the stopped builder or on an answer waiting for it: it stands `stopped`, an answer is open to it, Go on still releases the hold', async () => {
+  const { w, stop } = await stoppedRun();
+  // The money stop ended the builder: it stands stopped. An answer waits for it (the loops code reads no answer anywhere on this path).
+  const builder = w.records.get('builder');
+  if (builder === undefined) throw new Error('no builder');
+  expect(builder.state).toBe('stopped');
+  w.records.set('builder', { ...builder, name: 'peggie' });
+  w.r.fakes.advance(3 * 60 * 60_000);
+  const restarted = new MoneyService(w.deps);
+  await restarted.boot();
+  const card = await restarted.snapshot('F12');
+  expect(card.allowAvailable).toBe(true);
+  await restarted.allow('F12', card);
+  expect((await w.store.run('F12', 1))?.stopKey).toBeNull();
+  expect(stop.key).toBeString();
+  // The stopped ferret was not started by Go on: only the runner's start of the next generation starts a seat.
+  expect(w.records.get('builder')?.state).toBe('stopped');
+});
