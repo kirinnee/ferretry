@@ -1,0 +1,121 @@
+/**
+ * WHERE EACH REBUILD LOOP IS NOW, for the Board's own line (`board.loop-now`). Always computed from the rows and the book, so what is
+ * said after a restart is right by itself; a change only says "read this task again". The other loop has a source of its own.
+ */
+import {
+  DAMPENER_SEAT,
+  REDESIGN_SEAT,
+  type RebuildSettings,
+  type RoundRunRow,
+  loopRoleOf,
+} from '../../../contract/index.ts';
+import type { RoundStore } from '../round-store.ts';
+import type { RunStore } from '../rounds/run-store.ts';
+import type { BookStore } from './book-store.ts';
+import { History } from './history.ts';
+import type { LoopFerrets, LoopNow, LoopNowRole, LoopNowSource, LoopNowState } from './ports.ts';
+import type { SeatStore } from './seat-store.ts';
+
+export interface NowDeps {
+  readonly runs: RunStore;
+  readonly rounds: RoundStore;
+  readonly seats: Pick<SeatStore, 'seats' | 'endedSince'>;
+  readonly books: Pick<BookStore, 'read'>;
+  readonly ferrets: Pick<LoopFerrets, 'look'>;
+  readonly settings: (project: string) => Pick<RebuildSettings, 'rounds'>;
+  readonly nowMs: () => number;
+  readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
+}
+
+/** How long a finished loop is still told: longer than any daemon is down for an update. */
+const TOLD_AFTER_END_MS = 24 * 60 * 60_000;
+const MAX_WORDS = 300;
+const MAX_WAITS = 200;
+const HOW = { passed: 'passed', completed: 'stopped', stopped: 'stopped', tripped: 'asked' } as const;
+
+export class NowSource implements LoopNowSource {
+  private readonly listeners = new Set<(now: LoopNow) => void>();
+  private readonly history: History;
+  constructor(private readonly deps: NowDeps) {
+    this.history = new History(deps.rounds, deps.books);
+  }
+
+  async all(): Promise<readonly LoopNow[]> {
+    const { runs, seats, nowMs } = this.deps;
+    const active = await runs.active();
+    const ended = await Promise.all(
+      (await seats.endedSince(nowMs() - TOLD_AFTER_END_MS)).map(async task => await runs.get(task)),
+    );
+    const mine = [...active, ...ended].filter((run): run is RoundRunRow => run?.config.loop === 'rebuild');
+    return await Promise.all(mine.map(async run => await this.of(run)));
+  }
+
+  subscribe(listener: (now: LoopNow) => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  /** A run changed. Never throws and is never waited for: the Board also asks for everything afresh. */
+  changed(task: string): void {
+    if (this.listeners.size === 0) return;
+    void (async () => {
+      const run = await this.deps.runs.get(task);
+      if (run?.config.loop !== 'rebuild') return;
+      const now = await this.of(run);
+      for (const listener of this.listeners) listener(now);
+    })().catch((error: unknown) =>
+      this.deps.warn('where a loop stands could not be told', { task, error: String(error) }),
+    );
+  }
+
+  private async of(run: RoundRunRow): Promise<LoopNow> {
+    const at = new Date(this.deps.nowMs()).toISOString();
+    return { task: run.task, generation: run.generation, loop: 'rebuild', at, now: await this.state(run) };
+  }
+
+  private async state(run: RoundRunRow): Promise<LoopNowState> {
+    if (run.state !== 'active') {
+      const words = run.reason ?? 'the loop is over';
+      return { kind: 'ended', how: HOW[run.state], words: words.slice(0, MAX_WORDS) };
+    }
+    const round = await this.deps.rounds.latestRoundMeta(run.task);
+    if (round === undefined || round.generation !== run.generation) return { kind: 'began' };
+    const seated = await Promise.all(
+      (await this.deps.seats.seats(run.task, round.n)).map(async row => ({
+        role: loopRoleOf(row.slot),
+        slot: row.slot,
+        ferret: row.ferret,
+        look: row.ferret === null ? undefined : await this.deps.ferrets.look(row.ferret),
+      })),
+    );
+    const live = (role: LoopNowRole) => seated.filter(seat => seat.role === role && seat.look?.standing === 'live');
+    const sat = (slot: string): boolean => seated.some(seat => seat.slot === slot);
+    const role = await (async (): Promise<LoopNowRole> => {
+      switch (round.state) {
+        case 'building':
+          // Between two ferrets of the building state only the program works.
+          return seated.length === 0 || live('builder').length > 0 || seated.at(-1)?.ferret === null ? 'builder' : 'checks';
+        case 'reviewing': {
+          const book = await this.deps.books.read(run.task);
+          const weighed = book.weighings.some(each => each.generation === run.generation && each.round === round.n);
+          return weighed ? 'quick-fix' : sat(DAMPENER_SEAT) ? 'dampener' : 'reviewer';
+        }
+        case 'designing':
+          return sat(REDESIGN_SEAT) ? 'redesign' : 'checkpointer';
+        case 'judging':
+        case 'closed':
+          return 'judge';
+      }
+    })();
+    const here = live(role);
+    const waitsFor = here.find(seat => seat.look?.waitsFor !== undefined)?.look?.waitsFor;
+    return {
+      kind: 'working',
+      round: round.n,
+      of: Math.max(round.n, (await this.history.before(run)) + this.deps.settings(run.project).rounds),
+      role,
+      ferrets: here.flatMap(seat => (seat.ferret === null ? [] : [seat.ferret])),
+      ...(waitsFor === undefined ? {} : { waitsFor: waitsFor.slice(0, MAX_WAITS) }),
+    };
+  }
+}

@@ -34,6 +34,7 @@ import { RoundDetailService } from './detail-service.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
+import type { LoopElsewhere, LoopParts } from '../rebuild/ports.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -63,6 +64,8 @@ export function buildRounds(input: {
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   readonly runtimes: () => RuntimesApi | undefined;
+  /** The rebuild loop, built over the same rows; absent, every run is this loop's. */
+  readonly elsewhere?: (parts: LoopParts) => LoopElsewhere;
 }): RoundsWiring {
   const { kernel } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
@@ -96,6 +99,7 @@ export function buildRounds(input: {
     commands,
     wake: wakeAdapter(input.conversation, warn),
     limits,
+    elsewhere: input.elsewhere?.({ runs, ledger, board, git, commands, limits }),
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
