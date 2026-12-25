@@ -93,6 +93,14 @@ describe('SpecController.spec', () => {
 
     should(gateway.calls[0]).eql({ verb: 'write', id: 'F7', request: { markdown: '## Goal\n\nx\n' } });
     should(output.lines[0]).containEql('spec version 3 written: waiting for the owner');
+    // The owner is asked once: the ferret does not raise a second item because the Board's is a moment late.
+    should(output.lines[0]).containEql('The Board asks the owner itself, now, with its own item "Approve the plan: …"');
+    should(output.lines[0]).containEql('raise no item of your own about this, and wait for the answer');
+    // The Board does not try a failed question again: then the ferret asks, or nobody ever does.
+    should(output.lines[0]).containEql(
+      'Only if the history in `fy task show F7` says that this question could not be raised',
+    );
+    should(output.lines[0]).containEql('ask the owner yourself');
   });
 
   it('should say a spec that needs no yes is approved and the task has moved on, and name the lead’s yes', async () => {
