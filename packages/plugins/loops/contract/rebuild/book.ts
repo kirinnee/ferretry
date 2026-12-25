@@ -1,6 +1,6 @@
 /**
  * THE BOOK of one task's rebuild loop (`state/loops/rebuild/<task>.json`): what the round tables have no word for. Tries, weighings,
- * the two checks' answers. One small file per task, so no table and no stored format of today's loop changes. A row names the run
+ * the two checks' answers. One small file per task, so no table and no stored format changes. A row names the run
  * GENERATION and the round it is about; a row of an older generation is history, never an answer to a question asked now.
  */
 import { defineState } from '@ferretry/kernel/contract';

@@ -1,6 +1,6 @@
 /**
  * The engine's own reads and writes of the start intents and role rows (`round_starts`, `round_roles`): no table and no column is new.
- * What today's ledger does for both loops (write an intent, record a launch) is called there. Here is what only this loop asks: who
+ * What the ledger does (write an intent, record a launch) is called there. Here is what only the engine asks: who
  * sits where with the moment their clock began, a builder woken for a further turn, a ferret that stands in the start line, and which
  * ferrets of a finished round are still to be stopped.
  */

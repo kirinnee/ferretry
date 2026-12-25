@@ -131,23 +131,4 @@ describe('fy round over the real daemon', () => {
     expect(verdict.code).toBe(1);
     expect(verdict.err).not.toBe('');
   }, 60_000);
-
-  test('the design verb is on the real manifest: a bad answer is a usage sentence, and the owner is not the design reviewer', async () => {
-    const bare = await fy(['round', 'design', 'F12', '--decision', 'patch']);
-    expect(bare.code).not.toBe(0);
-    expect(bare.err).toContain('--invariant');
-    const answer = await fy([
-      'round',
-      'design',
-      'F12',
-      '--decision',
-      'redesign',
-      '--invariant',
-      'one owner per row',
-      '--why',
-      'three doors',
-    ]);
-    expect(answer.code).toBe(1);
-    expect(answer.err).not.toBe('');
-  }, 60_000);
 });

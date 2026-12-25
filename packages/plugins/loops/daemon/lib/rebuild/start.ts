@@ -1,6 +1,6 @@
 /**
- * PUTTING A TASK ON THE REBUILD LOOP, and the words of its pass. Who may start it and what the task must be are today's rules
- * (`../rounds/runs-service.ts`); what is NOT refused here is anything the owner already said yes to: a check that only GitHub runs is
+ * PUTTING A TASK ON THE LOOP, and the words of its pass. Only its holder or the owner may start it, and
+ * only for a make task in the work stage. What is NOT refused here is anything the owner already said yes to: a check that only GitHub runs is
  * named with the pass, and with fewer reviewer runtimes than wanted each area is read by those that are there.
  */
 import { ApiError } from '@ferretry/kernel/contract';

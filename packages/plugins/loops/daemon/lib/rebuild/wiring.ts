@@ -1,4 +1,4 @@
-/** Builds the rebuild loop over the rows both loops share: the one place that knows who answers which of its ports. */
+/** Builds the loop over the stored rows: the one place that knows who answers which of its ports. */
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
