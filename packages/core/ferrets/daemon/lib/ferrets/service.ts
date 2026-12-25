@@ -742,6 +742,10 @@ export type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
 import type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
 
 /** Why a resume that found the ferret no longer in the state its caller expected was refused (W2-a). */
+/** The sentence when the harness's own question about a resume could not be answered: never read as a yes. */
+const RESUME_UNJUDGED =
+  'Ferretry could not check whether this conversation can be resumed on that login, so it was not moved. Nothing was changed.';
+
 const NO_LONGER_OWED = 'it is no longer owed this resume: it was stopped, resumed or ended by something else first';
 
 /**
@@ -1857,6 +1861,66 @@ export class FerretsService
     }
   }
 
+  /**
+   * Whether the ferret's harness would REFUSE the resume a move onto `target` makes, asked read-only and BEFORE any live pane is
+   * stopped (a launch that refuses AFTER the stop leaves a working ferret stopped). The login is the one `target`'s runtime
+   * resolves to, the very resolution the launch uses. `undefined`: it would go, or there is nothing to ask (no conversation,
+   * a harness without the question, a resume the service refuses by itself). A question that throws is a refusal, never a yes.
+   */
+  async resumeRefusal(ferret: FerretId, target: ResumeTarget | undefined): Promise<string | undefined> {
+    const found = this.registry.get(ferret);
+    if (found === undefined || !hasLocalFolder(found)) return undefined;
+    const record = target === undefined ? found : this.retarget(found, target);
+    if (typeof record === 'string') return undefined;
+    if (this.ports.harness(record.harness)?.resumeRefusal === undefined || record.harnessConversation === undefined)
+      return undefined;
+    try {
+      const resolved = await this.resolveRuntime(
+        record.runtime,
+        { harness: record.harness, relaunch: true },
+        record.login,
+        launchMode(effectiveMode(record, this.registry.detailsOf(record.id))),
+      );
+      if (!resolved.ok) return undefined;
+      return await this.resumeRefusalOn(
+        resolved.value === undefined ? record : withLogin(record, resolved.value.login),
+      );
+    } catch {
+      return RESUME_UNJUDGED;
+    }
+  }
+
+  /** The harness's own refusal of resuming `record`'s conversation on its login, or `undefined`; a question that breaks is a refusal. */
+  private async resumeRefusalOn(record: FerretRecord): Promise<string | undefined> {
+    const harness = this.ports.harness(record.harness);
+    const conversation = record.harnessConversation;
+    if (harness?.resumeRefusal === undefined || conversation === undefined || !hasLocalFolder(record)) return undefined;
+    try {
+      const home = await this.home(record, harness);
+      if (!home.ok) return undefined;
+      const account =
+        record.login === undefined
+          ? undefined
+          : await this.ports.loginAccount?.(record.login, record.harness).catch(() => undefined);
+      const spec: LaunchSpec = {
+        ferret: record.id,
+        name: record.name,
+        role: record.role,
+        harness: record.harness,
+        ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
+        ...(record.login === undefined ? {} : { login: record.login }),
+        ...(account === undefined ? {} : { account }),
+        folder: record.folder as FencedPath,
+        home: home.value,
+        instructions: [],
+        parts: [],
+      };
+      return await harness.resumeRefusal(spec, conversation);
+    } catch {
+      return RESUME_UNJUDGED;
+    }
+  }
+
   private async resumeHeld(
     ferret: FerretId,
     message: string | undefined,
@@ -1928,6 +1992,10 @@ export class FerretsService
         if (replacing) {
           const ready = await this.launchable(retargeted);
           if (!ready.ok) return ready;
+          // ASKED ANEW, right before the live pane is let go: a conversation that changed since a move first asked (a subagent
+          // started in between) is refused HERE, with the ferret still alive where it is and nothing written.
+          const refused = await this.resumeRefusalOn(retargeted);
+          if (refused !== undefined) return failed('refused', refused);
           if (this.ports.harness(retargeted.harness)?.stagesRelaunch === true) {
             const staged = await this.prepareLaunch(
               retargeted,
