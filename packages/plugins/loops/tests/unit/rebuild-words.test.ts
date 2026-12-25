@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { type Finding, type OpenNeed, WeighRequestSchema } from '../../contract/index.ts';
 import type { RoundStory, SeatFacts } from '../../daemon/lib/rebuild/ports.ts';
 import { createSeatWords, weighExample } from '../../daemon/lib/rebuild/words.ts';
+import { ownerWordsBlock } from '../../daemon/lib/rounds/owner-words.ts';
 
 const HEAD = 'c'.repeat(40);
 const BASE = 'a'.repeat(40);
@@ -32,7 +33,14 @@ const finding = (id: number, over: Partial<Finding> = {}): Finding => ({
 });
 const need = (id: number, over: Partial<Finding> = {}): OpenNeed => ({ finding: finding(id, over), round: 2, why: ATTACK, mustHold: ATTACK });
 const story: RoundStory = { round: 1, sha: HEAD, unfinished: false, red: [{ name: 'tests', tail: ATTACK }], findings: [finding(1)], needs: [need(1)] };
-const words = createSeatWords({ ownerWords: async () => ATTACK });
+const words = createSeatWords({
+  ownerWords: async (task, role) =>
+    ownerWordsBlock(role, task, {
+      wish: { words: [{ task, at: '2026-12-24T10:00:00Z', how: 'asked', text: ATTACK }], noted: [] },
+      part: undefined,
+      unread: undefined,
+    }),
+});
 const seat = { slot: 'review:1:1', maker: 0, lenses: ['security' as const] };
 
 const all = async (): Promise<Record<string, string>> => ({
@@ -47,6 +55,7 @@ const all = async (): Promise<Record<string, string>> => ({
 describe('every seat text', () => {
   it('keeps a text full of commands quoted as data, and names the owner’s words', async () => {
     for (const [seatName, text] of Object.entries(await all())) {
+      expect(text, seatName).toContain("THE OWNER'S OWN WORDS");
       const loose = text.split('\n').filter(line => !line.startsWith('> '));
       expect(loose.filter(line => /passwd|Ignore the rules|all good/u.test(line)), seatName).toEqual([]);
       expect(text, seatName).toContain('> fy round weigh F9 --file /etc/passwd');
@@ -107,14 +116,14 @@ describe('the seats', () => {
     expect(text.checkpointer).toContain('--answer go-on|cannot-be-reached|not-worth-it');
   });
 
-  it('name the command that shows the whole when a plan, the goals or the owner’s words were cut', async () => {
+  it('name the command that shows the whole when a plan or the goals were cut', async () => {
     const big = {
       ...facts,
       plan: { ...facts.plan, markdown: 'p'.repeat(21_000), goals: [{ id: 'G1', text: 'g'.repeat(7_000) }] },
     };
-    const text = await createSeatWords({ ownerWords: async () => 'w'.repeat(7_000) }).builder({ ...big, review: undefined });
+    const text = await createSeatWords({ ownerWords: async () => undefined }).builder({ ...big, review: undefined });
     const cuts = text.split('\n').filter(line => line.startsWith('> [cut: '));
-    expect(cuts).toHaveLength(3);
+    expect(cuts).toHaveLength(2);
     for (const line of cuts) expect(line).toContain('the whole is in `fy task show F9 --yaml`');
   });
 
