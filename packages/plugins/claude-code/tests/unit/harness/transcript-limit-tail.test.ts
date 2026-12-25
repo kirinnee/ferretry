@@ -31,7 +31,39 @@ describe('the tail of a Claude Code 2.1.353 turn that ended on its subscription 
 
     // Assert
     should(boundary).containDeep({ kind: 'turn', state: 'completed' });
-    should(error).containDeep({ kind: 'error', code, notice });
+    should(error).containDeep({ kind: 'error', code });
+    should((error as { notice?: string }).notice?.split('\n')[0]).equal(notice);
+  });
+
+  it("should carry the record's own reset time as a number on the second line, never as the harness's words", () => {
+    // Arrange: the fixture's rate_limit_info names the instant in seconds; the notice carries it in milliseconds
+    const resetsAt = Number(/"resetsAt":(\d+)/u.exec(fiveHour)?.[1]);
+
+    // Act
+    const [, error] = END(fiveHour);
+
+    // Assert
+    should(Number.isFinite(resetsAt)).be.true();
+    should((error as { notice?: string }).notice).equal(
+      `The login hit its 5-hour usage limit\nuntil-ms: ${resetsAt * 1000}`,
+    );
+  });
+
+  it.each([
+    ['has no resetsAt at all', (jsonl: string) => jsonl.replaceAll('"resetsAt"', '"resetsAtNot"')],
+    ['has a resetsAt of 0', (jsonl: string) => jsonl.replace(/"resetsAt":\d+/u, '"resetsAt":0')],
+    ['has a resetsAt that is text', (jsonl: string) => jsonl.replace(/"resetsAt":\d+/u, '"resetsAt":"soon"')],
+  ])('should say the sentence alone, with no until-ms line, when the record %s', (_name, change) => {
+    // Arrange: the same real record, with its one time taken out or made unusable
+    const unusable = change(fiveHour);
+    should(unusable).not.equal(fiveHour);
+
+    // Act
+    const [, error] = END(unusable);
+
+    // Assert
+    should(error).containDeep({ kind: 'error', code: 'usage_limit_reached' });
+    should((error as { notice?: string }).notice).equal('The login hit its 5-hour usage limit');
   });
 
   it('should read a window it has never heard of as the whole login’s', () => {
@@ -44,7 +76,8 @@ describe('the tail of a Claude Code 2.1.353 turn that ended on its subscription 
     const [, error] = END(unknown);
 
     // Assert
-    should(error).containDeep({ kind: 'error', code: 'usage_limit_reached', notice: 'The login hit its usage limit' });
+    should(error).containDeep({ kind: 'error', code: 'usage_limit_reached' });
+    should((error as { notice?: string }).notice?.split('\n')[0]).equal('The login hit its usage limit');
   });
 
   it('should carry none of the words the harness wrote', () => {
@@ -92,12 +125,14 @@ describe('the tail of a Claude Code 2.1.337 turn (no limit_kind in the record: r
 
     // Assert
     should(boundary).containDeep({ kind: 'turn', state: 'completed' });
-    should(error).containDeep({ kind: 'error', code, notice });
+    should(error).containDeep({ kind: 'error', code });
+    should((error as { notice?: string }).notice?.split('\n')[0]).equal(notice);
   });
 
   it('should read a limit that names neither a kind nor a window as the whole login’s', () => {
     const [, error] = END(as2_1_337(opus, undefined));
-    should(error).containDeep({ kind: 'error', code: 'usage_limit_reached', notice: 'The login hit its usage limit' });
+    should(error).containDeep({ kind: 'error', code: 'usage_limit_reached' });
+    should((error as { notice?: string }).notice?.split('\n')[0]).equal('The login hit its usage limit');
   });
 
   it('should leave the window alone when the harness DOES say the kind: limit_kind wins', () => {

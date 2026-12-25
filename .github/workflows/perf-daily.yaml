@@ -8,10 +8,16 @@ name: Speed check (daily)
 #
 # WHEN IT MEASURES. A `push` measures UNLESS another run of this workflow on this branch started in the last 24 h (FY_PERF_DAILY_HOURS)
 # and is still going or FINISHED measuring (every part measured: ended success, or failure in its "Run the perf tier" step). A red finished
-# run holds the day on purpose: a `workflow_dispatch` ALWAYS measures (its gate has its own concurrency group, so a push never replaces it),
+# run holds the day on purpose: a `workflow_dispatch` ALWAYS measures, within the cap of 10 a day (its gate has its own concurrency group, so a push never replaces it),
 # and is how a fix is proved. An unfinished run (a part cancelled, timed out, missing, or broken in checkout/Nix/the runner) holds nothing. A skipped push says
 # "measured by run <id> (started <time>)" and is green. There is NO `schedule`: GitHub fires it only from the DEFAULT branch and this
 # file is not on `main`. The logic is scripts/ci/perf-daily.sh (`gate`, `verdict`, and `watch` for a timer on a computer outside GitHub).
+#
+# BY HAND, FOR A LIVE ROUND. nella starts it after each round goes live (a start by hand always measures and holds the day for the pushes after
+# it): `gh workflow run perf-daily.yaml --ref rebuild/5.0-after -f sha=<the full sha of the round>`. The `sha` input is optional: when given
+# it must be a commit of rebuild/5.0-after (else the run is REFUSED with a sentence and ends red, no issue), every speed part checks out exactly
+# that commit and the verdict names it. THE DAILY CAP: at most 10 runs may be going or have finished measuring in any 24 h (FY_PERF_DAILY_MAX), by
+# hand and by push together; the 11th is refused with a sentence and ends GREEN and clearly "not measured" (scripts/ci/perf-daily.sh).
 #
 # WHAT A RED DAY DOES. `verdict` (always) opens or comments on ONE issue "Daily speed check red" (label `speed-red`) assigned to the named
 # owner (FY_PERF_DAILY_OWNER, set once below) with the failing files and their numbers, and closes every open one of that title on a green
@@ -25,6 +31,11 @@ on:
   push:
     branches: [rebuild/5.0-after]
   workflow_dispatch:
+    inputs:
+      sha:
+        description: 'The full sha (40 hex characters) of a commit of rebuild/5.0-after to measure, e.g. a round that went live. Blank: the head this run starts on.'
+        required: false
+        type: string
 
 jobs:
   # Cheap: decides whether the six parts run. The gate jobs of two pushes never overlap (their own group per event, never cancelled), so the
@@ -44,6 +55,10 @@ jobs:
       run: ${{ steps.gate.outputs.run }}
       covered_by: ${{ steps.gate.outputs.covered_by }}
       covered_at: ${{ steps.gate.outputs.covered_at }}
+      # The commit given by hand (empty for a push and for a start without one), and why nothing was measured (the cap, a refused sha).
+      sha: ${{ steps.gate.outputs.sha }}
+      not_measured: ${{ steps.gate.outputs.not_measured }}
+      refusal: ${{ steps.gate.outputs.refusal }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -52,6 +67,8 @@ jobs:
         run: ./scripts/ci/perf-daily.sh gate
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FY_PERF_SHA: ${{ inputs.sha }}
 
   # THE SPEED CHECKS, as a MATRIX OF PARTS (`matrix.parts` jobs, each a quiet 4x8 with two processes): ONE job over all 146 files never
   # finished - 25 minutes of test time (11-14 min on two processes) plus the second run of the ~12 files that fail, one by one, ~80 s each,
@@ -88,6 +105,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          # Exactly the commit asked for by hand (checked by the gate), else the commit this run is for.
+          ref: ${{ needs.gate.outputs.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/install-nix
       - name: Choose where the test homes live
@@ -133,7 +152,16 @@ jobs:
           pattern: perf-results-*
           path: results
       - name: Judge the day, file or close the issue
-        run: ./scripts/ci/perf-daily.sh verdict results "${{ needs.gate.result }}" "${{ needs.gate.outputs.run }}" "${{ needs.speed.result }}" "${{ needs.gate.outputs.covered_by }}" "${{ needs.gate.outputs.covered_at }}"
+        # Every value of the gate reaches the shell through env, never pasted into this line (an output can hold what a person typed).
+        run: ./scripts/ci/perf-daily.sh verdict results "$FY_GATE_RESULT" "$FY_GATE_RUN" "$FY_SPEED_RESULT" "$FY_COVERED_BY" "$FY_COVERED_AT"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          FY_GATE_RESULT: ${{ needs.gate.result }}
+          FY_GATE_RUN: ${{ needs.gate.outputs.run }}
+          FY_SPEED_RESULT: ${{ needs.speed.result }}
+          FY_COVERED_BY: ${{ needs.gate.outputs.covered_by }}
+          FY_COVERED_AT: ${{ needs.gate.outputs.covered_at }}
+          FY_PERF_MEASURED_SHA: ${{ needs.gate.outputs.sha }}
+          FY_PERF_NOT_MEASURED: ${{ needs.gate.outputs.not_measured }}
+          FY_PERF_REFUSAL: ${{ needs.gate.outputs.refusal }}

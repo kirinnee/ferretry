@@ -21,9 +21,9 @@ const NEED = /^\W*what i need from you\b.*$/gimu;
 const isAbout = (task: Task, about: AskFull['about'], agenda: AgendaRead | undefined): boolean => {
   const named = [...(agenda?.agenda.links.tasks ?? []), ...(about.kind === 'task' ? [about.ref] : [])];
   if (named.length > 0) return named.includes(task.id);
-  // An older item is its own topic: it names none.
-  if (agenda === undefined || agenda.topic === agenda.id) return true;
-  return agenda.topic === task.work.topic?.id;
+  // One that names no task counts only on the task's own topic. A plain item lies on none, and one raised with no topic has its own id
+  // there: his "just do it" on either opens no task it does not name.
+  return agenda !== undefined && agenda.topic === task.work.topic?.id;
 };
 
 const valuesOf = (values: Readonly<Record<string, string | readonly string[]>> | undefined): readonly string[] =>

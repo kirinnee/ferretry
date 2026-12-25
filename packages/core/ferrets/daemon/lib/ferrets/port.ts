@@ -14,6 +14,7 @@ import {
 import type { CauseActor } from '../../../contract/causes.ts';
 import { WARDEN_LABEL } from '../session/peers/warden-lifecycle.ts';
 import { InstallReadings } from './install-readings.ts';
+import { readBoundConversation } from './bound-conversation.ts';
 import type { FerretsService } from './service.ts';
 import { stopOnly } from './stop-only.ts';
 import type { StartGate } from './start-gate.ts';
@@ -152,6 +153,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     effectiveLimits: () => service.effectiveLimits(),
     get: ferret => service.get(ferret),
     launchFacts: ferret => service.launchFacts(ferret),
+    boundConversation: ferret => readBoundConversation(service.core, ferret),
     resolve: reference => service.resolve(reference),
     list: filter => service.list(filter),
     rosterComplete: () => service.rosterComplete(),

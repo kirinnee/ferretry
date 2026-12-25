@@ -4,7 +4,7 @@
  * what it is about, the background, where we are, what I need from you, the options below, then the rest.
  */
 
-import { DEFAULT_HOW_TO_RESOLVE } from '@ferretry/core-asks/contract/v2';
+import { DEFAULT_HOW_TO_RESOLVE, LINKS_TAB_NAME } from '@ferretry/core-asks/contract/v2';
 import type { AskFull, AskTabsPage } from '../../contract/index.ts';
 
 /** One of the ferret's own tabs, whole (a long body comes in several rows). */
@@ -29,6 +29,9 @@ export const joinTabs = (rows: AskTabsPage['rows']): readonly AskTabText[] => {
 
 /** The one tab that says where things stand ("Where we are", or v4's "Where we are now"): drawn as its own part, above the ask. */
 export const isWhereTab = (tab: AskTabText): boolean => /^where we are\b/iu.test(tab.name.trim());
+
+/** The tab of the links the text does not hold: drawn open under where things stand, never among the folded ones. */
+export const isLinksTab = (tab: AskTabText): boolean => tab.name.trim().toLowerCase() === LINKS_TAB_NAME.toLowerCase();
 
 export const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
 

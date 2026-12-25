@@ -305,3 +305,10 @@ test("N: 50 real outbox acceptances are distinct from the detector's single stat
     `LOOP50_REAL notes=50 note_bytes=${noteBytes} state_with_outbox_bytes=${combinedBytes} detector_writes=1 outbox_intent_writes=50 unchanged_tick_writes=0`,
   );
 });
+test('N: a Claude ferret whose harness arrives as its plugin key (claude-code) is read, as the family word is', async () => {
+  const t = world();
+  t.w.targets[0]!.harness = 'claude-code';
+  await t.tick();
+  expect(t.w.reads).toBe(1);
+  expect(t.w.notices).toHaveLength(1);
+});

@@ -195,8 +195,8 @@ describe('a ferret that died, and its lead', () => {
     const early = await w.ownerItems();
     await w.pass(HARD_END_MS);
 
-    // Assert: nobody was marked as asked, and the owner heard once, through the one joint item
-    should((await w.points()).map(point => point.asked.length)).eql([0]);
+    // Assert: a lead that could not be asked for a whole step is written into the stop as asked at that time (his step is over and he is passed over), and the owner heard once, through the one joint item
+    should((await w.points()).map(point => point.asked.length)).eql([1]);
     should(early).eql([]);
     should(await w.ownerItems()).have.length(1);
     should(await w.notices()).eql([]);
@@ -434,5 +434,34 @@ describe('the memory of what was told', () => {
     should(points).have.length(1);
     should(points[0]?.asked.map(each => each.name)).eql(['boss']);
     should(points[0]?.stop.key).startWith('warden:died:dead:');
+  });
+});
+
+describe('a ferret on a usage limit, read by the stop ladder', () => {
+  const stateOf = async (w: ReturnType<typeof world>) =>
+    (await w.points()).find(point => point.stop.key.startsWith('warden:died:dead:'))?.state;
+  it('should keep a stop open while its ferret only stands still on a limit, and close it two looks after the limit is over', async () => {
+    // Arrange: the ferret died, the ladder saw it stopped, then it is started again but its pane shows a usage limit (Ferrets says plain "working")
+    const w = world({ autoResume: false, parent: {} });
+    await w.sweep();
+    await w.pass(10_000);
+    should(await stateOf(w)).equal('open');
+    w.ferrets.setState(ferretId('dead'), 'working');
+    w.ferrets.setPaneLimits([
+      { ferret: ferretId('dead'), notice: 'usage window', spend: false, retryAt: DIED_AT + 3_600_000 },
+    ]);
+
+    // Act: many looks while it is limited
+    await w.pass(40_000);
+
+    // Assert: a limited ferret is not going on, so nobody took the stop over
+    should(await stateOf(w)).equal('open');
+
+    // Act: the limit is over and the ferret runs
+    w.ferrets.setPaneLimits([]);
+    await w.pass(30_000);
+
+    // Assert
+    should(await stateOf(w)).equal('settled');
   });
 });

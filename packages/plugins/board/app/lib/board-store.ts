@@ -50,7 +50,7 @@ import {
   safeReadChanged,
   WORK_LANES,
 } from '../../contract/index.ts';
-import type { BoardPort, BoardWriteError } from './board-client.ts';
+import type { BoardPort, BoardWriteError, KeptProjectNames } from './board-client.ts';
 import { isPrivateTask } from './board-human.ts';
 import { showsCategory } from './board-work-lanes.ts';
 import {
@@ -111,6 +111,8 @@ export interface BoardProjectsState {
   readonly error: string | null;
   /** `null` until read. */
   readonly projects: readonly BoardProject[] | null;
+  /** The names this device kept, drawn until the machine says its list. */
+  readonly keptNames: KeptProjectNames;
 }
 
 /** Every task id one machine holds, for proving a `&F12` reference whatever project the task is on. */
@@ -244,6 +246,7 @@ const IDLE_BOARD_PROJECTS: BoardProjectsState = Object.freeze({
   status: 'idle' as const,
   error: null,
   projects: null,
+  keptNames: [],
 });
 
 const failureMessage = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
@@ -1056,14 +1059,24 @@ export class DaemonBoardStore {
     const generation = this.#generation(daemonId);
     const before = this.projectsState(daemonId);
     if (before.status !== 'ready') this.#setProjects(daemonId, { ...before, status: 'loading', error: null });
+    if (before.status === 'idle') void this.#nameFromKept(machine, generation);
     try {
       const projects = await this.#port.projects(machine, press);
       if (this.#generation(daemonId) !== generation) return;
-      this.#setProjects(daemonId, { status: 'ready', error: null, projects });
+      this.#setProjects(daemonId, { status: 'ready', error: null, projects, keptNames: [] });
     } catch (reason) {
       if (this.#generation(daemonId) !== generation) return;
       this.#setProjects(daemonId, { ...this.projectsState(daemonId), status: 'error', error: failureMessage(reason) });
     }
+  }
+
+  /** The names the device kept, so its kept tasks do not stand under a bare id while the machine is away. */
+  async #nameFromKept(machine: DaemonConnection, generation: number): Promise<void> {
+    const { daemonId } = machine;
+    const keptNames = await this.#port.peekProjectNames(machine).catch(() => []);
+    const now = this.projectsState(daemonId);
+    if (keptNames.length > 0 && now.projects === null && this.#generation(daemonId) === generation)
+      this.#setProjects(daemonId, { ...now, keptNames });
   }
 
   #setProjects(daemonId: DaemonId, state: BoardProjectsState): void {

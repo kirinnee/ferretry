@@ -37,10 +37,10 @@ describe('release files', () => {
     should(message).equal('ferretry-daemon-release-v1\nsums');
   });
 
-  it('names the installer, and ships with no trusted key until the owner adds one', () => {
+  it('names the installer, and trusts exactly the release key made for 5.0', () => {
     should(installerCommand('5.0.1')).equal(
       'curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash',
     );
-    should(DAEMON_RELEASE_KEYS).deepEqual([]);
+    should(DAEMON_RELEASE_KEYS).deepEqual(['MCowBQYDK2VwAyEAFjudBwbguLAlpF7pT5eU_abTcaf7zEN8cX-xDrmms28']);
   });
 });

@@ -85,6 +85,7 @@ export default {
         // The answer is parsed on the way out: a closed word and a closed reason, nothing else can leave this door.
         renewNow: async (id, options) =>
           RenewNowAnswerSchema.parse(await registered.health.renewNow(String(id), String(options.reporter))),
+        observeForMove: async ids => await credentials.observeForMove(ids.map(String)),
       },
     };
   },

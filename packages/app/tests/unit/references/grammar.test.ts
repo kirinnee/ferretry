@@ -57,8 +57,8 @@ describe('parseReferenceToken', () => {
     ['&F12', { kind: 'task', id: 'F12' }],
     ['&f12', { kind: 'task', id: 'F12' }],
     ['^A3', { kind: 'attention', id: 'A3' }],
-    ['/liftoff-ops', { kind: 'skill', name: 'liftoff-ops' }],
-    ['$liftoff-ops', { kind: 'skill', name: 'liftoff-ops' }],
+    ['/office-ops', { kind: 'skill', name: 'office-ops' }],
+    ['$office-ops', { kind: 'skill', name: 'office-ops' }],
   ];
 
   for (const [raw, expected] of canonical) {
@@ -99,7 +99,7 @@ describe('parseReferenceToken', () => {
     '/1skill',
     '/skill_name',
     // Lowercase only: `$HOME` is a shell variable, not the `home` skill.
-    '/Liftoff-Ops',
+    '/Office-Ops',
     '$HOME',
     // A harness may accept these invocation forms; this grammar does not,
     // because `:` and `/` are its own boundaries.
@@ -223,7 +223,7 @@ describe('formatReference', () => {
 
   test('should answer with the sigil a reader can type on either harness', () => {
     // Assert — `$name` is an accepted authored alias, never the canonical form.
-    should(formatReference({ kind: 'skill', name: 'liftoff-ops' })).equal('/liftoff-ops');
+    should(formatReference({ kind: 'skill', name: 'office-ops' })).equal('/office-ops');
   });
 
   test('should refuse to format an instance or skill reference it could not have parsed', () => {
@@ -518,9 +518,9 @@ describe('skill references', () => {
   });
 
   test('should leave a path-shaped or shell-shaped token alone entirely', () => {
-    // Arrange — `/home/kirin` is a path and `$HOME` is a variable. Neither is a
+    // Arrange — `/home/sam` is a path and `$HOME` is a variable. Neither is a
     // skill name, so neither is even a candidate.
-    const text = 'look in /home/kirin and $HOME';
+    const text = 'look in /home/sam and $HOME';
 
     // Act
     const actual = findReferences(text);

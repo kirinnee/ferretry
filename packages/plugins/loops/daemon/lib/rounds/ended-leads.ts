@@ -8,6 +8,9 @@ import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { leadStandingOf } from '../lead-standing.ts';
 import type { Ledger } from './ledger.ts';
 
+/** The outbox kind of the line that says which helpers stopped with a run (`RoundRunner.helpersLine`). */
+export const HELPERS_LINE = 'helpers';
+
 export interface EndedLead {
   /** The ferret's id as the run stores it. */
   readonly lead: string;
@@ -57,7 +60,8 @@ export async function endedLeads(
   const tasks = new Map<string, string[]>();
   for (const entry of entries) {
     // Told to the lead (a reviewer is another wait), and tried at least once without being delivered.
-    if (entry.recipient !== entry.lead || entry.tries < 1 || entry.sent) continue;
+    // Which helpers stopped with a run asks nobody for anything: alone it is never worth an item to the owner.
+    if (entry.recipient !== entry.lead || entry.tries < 1 || entry.sent || entry.kind === HELPERS_LINE) continue;
     tasks.set(entry.lead, [...new Set([...(tasks.get(entry.lead) ?? []), entry.task])]);
   }
   const leads: EndedLead[] = [];

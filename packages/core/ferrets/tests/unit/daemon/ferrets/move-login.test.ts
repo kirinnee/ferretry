@@ -579,6 +579,8 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
       const answer = await move(h, id, {});
 
       expect(answer.status).toBe(409);
+      // The chain a caller reads: the FIRST no is 'unresumable'; the second, right before the stop, is a plain refusal (try later), never another login.
+      expect(answer.json<{ code: string }>().code).toBe('move_refused');
       expect(answer.json<{ error: string }>().error).toContain('subagent');
       expect(times).toBe(2);
       // The second question was the last act before the stop: the pane was never let go.
@@ -683,16 +685,41 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
   });
 });
 
-describe('a failure after the pane was released leaves both documents on the target', () => {
-  test('a launch that does not come up: the record and config name the target, and the failure says so', async () => {
+describe('a launch that fails AFTER the pane was released starts the ferret again on the login it came from', () => {
+  test('the first launch does not come up: it is started once more on the old login and conversation, and the failure says so', async () => {
+    const { h, runner, harness, id, launches } = await boot();
+    const conversation = recordOf(h, id).harnessConversation;
+    let resumes = 0;
+    const resume = runner.resume.bind(runner);
+    runner.resume = async (...args) => (++resumes === 1 ? err('unavailable' as never) : await resume(...args));
+
+    const answer = await move(h, id, {});
+
+    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect(answer.json<{ error: string }>().error).toContain(`started again on ${MAIN}`);
+    // The record, the config and the live launch all name the login it came from, on the very conversation it was bound to.
+    expect(recordOf(h, id)).toMatchObject({ runtime: MAIN, login: 'login-main', harnessConversation: conversation });
+    expect(configOf(h, id)).toMatchObject({ agent: MAIN });
+    expect(resumes).toBe(2);
+    expect(harness.launched.at(-1)).toMatchObject({
+      runtime: MAIN,
+      login: 'login-main',
+      harnessConversation: conversation,
+    });
+    expect(harness.launched.length).toBeGreaterThan(launches);
+    await h.stop();
+  });
+
+  test('both launches fail: the ferret stays stopped on the login it came from, and the failure says so', async () => {
     const { h, runner, id } = await boot();
     runner.resume = async () => err('unavailable' as never);
 
     const answer = await move(h, id, {});
 
     expect(answer.status).toBeGreaterThanOrEqual(400);
-    expect(recordOf(h, id)).toMatchObject({ runtime: TWO, login: 'login-two' });
-    expect(configOf(h, id)).toMatchObject({ agent: TWO });
+    expect(answer.json<{ error: string }>().error).toContain('could not be started again');
+    expect(recordOf(h, id)).toMatchObject({ runtime: MAIN, login: 'login-main' });
+    expect(configOf(h, id)).toMatchObject({ agent: MAIN });
     await h.stop();
   });
 });

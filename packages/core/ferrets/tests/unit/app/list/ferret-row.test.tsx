@@ -68,12 +68,12 @@ describe('a ferret row that waits on a question with no line yet', () => {
 
 describe('a ferret row title', () => {
   it('S-0405 a labelled ferret shows its task, so a rename is seen, and never its batch label', async () => {
-    const row = await draw(ferretSummary('cyan', { title: 'CyanPrint', label: 'diene-cyan' }));
+    const row = await draw(ferretSummary('cyan', { title: 'CyanPrint', label: 'meadow-cyan' }));
     expect(row.querySelector('.fy-sbar__name')?.textContent).toBe('CyanPrint');
-    expect(row.textContent).not.toContain('diene-cyan');
+    expect(row.textContent).not.toContain('meadow-cyan');
     await mounted?.unmount();
 
-    const renamed = await draw(ferretSummary('cyan', { title: 'CyanPrint v2', label: 'diene-cyan' }));
+    const renamed = await draw(ferretSummary('cyan', { title: 'CyanPrint v2', label: 'meadow-cyan' }));
     expect(renamed.querySelector('.fy-sbar__name')?.textContent).toBe('CyanPrint v2');
   });
 
@@ -81,7 +81,7 @@ describe('a ferret row title', () => {
     const row = await draw(
       ferretSummary('secret', {
         title: 'A task',
-        transcript: { path: '/home/kirin/.claude/projects/x/secret.jsonl' } as never,
+        transcript: { path: '/home/sam/.claude/projects/x/secret.jsonl' } as never,
       }),
     );
     expect(row.textContent).not.toContain('secret.jsonl');

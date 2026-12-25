@@ -74,7 +74,8 @@ export function readTallBox(visible: string): TallBox | undefined {
 
 /**
  * The rows `text` takes at `columns`, one string each: every line wrapped greedily at word breaks, a word longer than a
- * row cut, the spaces in front of a line counted into its first row's width.
+ * row cut, the spaces in front of a line counted into its first row's width, and a row filled exactly to the edge passing
+ * its trailing space to the row after it.
  */
 export function rowsOf(text: string, columns: number): readonly string[] {
   const width = Math.max(1, columns - TEXT_MARGIN);
@@ -87,8 +88,11 @@ export function rowsOf(text: string, columns: number): readonly string[] {
         row += glue + word;
         continue;
       }
+      // A row filled EXACTLY to the edge leaves the space after its last word to the next row, which then holds one letter less
+      // (measured on a real Claude Code 2.1.353: 46 letters at 50 columns, then the next row holds 45).
+      const carriesSpace = row.trim() !== '' && [...row].length === width;
       if (row.trim() !== '') rows.push(row);
-      let rest = [...word];
+      let rest = [...(carriesSpace ? ` ${word}` : word)];
       while (rest.length > width) {
         rows.push(rest.slice(0, width).join(''));
         rest = rest.slice(width);

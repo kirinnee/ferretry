@@ -1,5 +1,6 @@
 import type { FencedPath } from '@ferretry/kernel/contract';
-import type { FerretRecord, Harness } from '../../../contract/index.ts';
+import type { FerretId, FerretRecord, Harness } from '../../../contract/index.ts';
+import type { FerretsCore } from './core.ts';
 
 /**
  * The conversation a ferret is bound to, and whether its harness still has it, for a move to judge BEFORE it writes or
@@ -37,4 +38,14 @@ export async function boundConversation(
     parts: [],
   };
   return { id, present: await harness.hasConversation(spec, id).catch(() => undefined) };
+}
+
+/** The same read, for a ferret by id (what the port serves): nothing for a ferret that is not known. */
+export async function readBoundConversation(
+  { registry, ports }: FerretsCore,
+  ferret: FerretId,
+): Promise<BoundConversation | undefined> {
+  await ports.ready?.();
+  const record = registry.get(ferret);
+  return record === undefined ? undefined : await boundConversation(record, ports.harness(record.harness));
 }

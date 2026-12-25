@@ -95,7 +95,7 @@ describe('POST /v1/projects', () => {
 });
 
 describe('POST /v1/projects with kind clone', () => {
-  const CLONE = { kind: 'clone', url: 'https://github.com/o/nitroso.git', path: '/work/nitroso' };
+  const CLONE = { kind: 'clone', url: 'https://github.com/o/lantern.git', path: '/work/lantern' };
 
   test('answers 202 at once with the job in its first phase, and starts the registration in the background', async () => {
     const { registry } = over(['/work']);
@@ -105,7 +105,7 @@ describe('POST /v1/projects with kind clone', () => {
     expect(response.json).toMatchObject({ kind: 'clone', phase: 'connecting' });
     await new Promise(resolve => setTimeout(resolve, 0));
     const id = (response.json as { id: string }).id;
-    expect(jobs.get(id)).toMatchObject({ phase: 'done', project: { path: '/work/nitroso', source: 'clone' } });
+    expect(jobs.get(id)).toMatchObject({ phase: 'done', project: { path: '/work/lantern', source: 'clone' } });
   });
   test('a full table of running jobs is a 429 in the table’s own words, and nothing is started', async () => {
     const { registry, machine } = over(['/work']);
@@ -118,12 +118,12 @@ describe('POST /v1/projects with kind clone', () => {
 });
 
 describe('POST /v1/projects with kind clone, into a folder inside a project (B5-19 S2 + S3)', () => {
-  const INSIDE = { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/nitroso/zinc' };
+  const INSIDE = { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/lantern/zinc' };
 
   test('is refused BEFORE a job starts: the same 422 inside_project naming the project, no job, no clone, no second project', async () => {
-    const { registry, machine, store } = over(['/work', '/work/nitroso']);
-    const nitroso = await registry.register({ kind: 'existing-folder', path: '/work/nitroso', name: 'Nitroso' });
-    if (!nitroso.ok) throw new Error('setup');
+    const { registry, machine, store } = over(['/work', '/work/lantern']);
+    const lantern = await registry.register({ kind: 'existing-folder', path: '/work/lantern', name: 'Lantern' });
+    if (!lantern.ok) throw new Error('setup');
     const jobs = testJobs();
 
     const refused = (await failure(() => registerRoute(registry, jobs)(callWith(INSIDE)))) as {
@@ -136,20 +136,20 @@ describe('POST /v1/projects with kind clone, into a folder inside a project (B5-
     expect(refused).toMatchObject({
       status: 422,
       code: 'inside_project',
-      message: 'zinc is inside Nitroso, which is already a project.',
+      message: 'zinc is inside Lantern, which is already a project.',
     });
-    expect(refused.extra).toEqual({ project: { id: nitroso.value.id, name: 'Nitroso' } });
+    expect(refused.extra).toEqual({ project: { id: lantern.value.id, name: 'Lantern' } });
     expect(machine.calls.some(call => call.startsWith('git clone'))).toBe(false);
-    expect(store.file.projects.map(project => project.path)).toEqual(['/work/nitroso']);
+    expect(store.file.projects.map(project => project.path)).toEqual(['/work/lantern']);
   });
   test('a job that is already running when the project lands ends failed with the same refusal, and registers nothing', async () => {
-    const { registry, store } = over(['/work', '/work/nitroso']);
+    const { registry, store } = over(['/work', '/work/lantern']);
     const jobs = testJobs();
     // The clone's own check ran (and passed) before the project existed: only the job's registration can catch it.
     const started = jobs.startClone(async report => {
-      await registry.register({ kind: 'existing-folder', path: '/work/nitroso', name: 'Nitroso' });
+      await registry.register({ kind: 'existing-folder', path: '/work/lantern', name: 'Lantern' });
       return await registry.register(
-        { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/nitroso/zinc' },
+        { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/lantern/zinc' },
         report,
       );
     });
@@ -157,9 +157,9 @@ describe('POST /v1/projects with kind clone, into a folder inside a project (B5-
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(jobs.get(started.value.id)).toMatchObject({
       phase: 'failed',
-      refusal: { code: 'inside_project', project: { name: 'Nitroso' } },
+      refusal: { code: 'inside_project', project: { name: 'Lantern' } },
     });
-    expect(store.file.projects.map(project => project.path)).toEqual(['/work/nitroso']);
+    expect(store.file.projects.map(project => project.path)).toEqual(['/work/lantern']);
   });
 });
 

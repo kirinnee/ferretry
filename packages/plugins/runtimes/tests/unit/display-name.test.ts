@@ -108,13 +108,13 @@ describe('how a runtime is named for a person (O9-5)', () => {
 
   it('tells two runtimes on one login apart by their profile, and by their stored name when that is the same too', () => {
     const first = source({ harness: 'claude-code', name: 'claude-default', profile: 'Default' });
-    const second = source({ harness: 'claude-code', name: 'claude-atomi', profile: 'Atomi' });
+    const second = source({ harness: 'claude-code', name: 'claude-acorn', profile: 'Acorn' });
     const owned = source({ harness: 'claude-code', name: 'Atelier' });
     const other = source({ harness: 'codex' });
     expect(runtimeDisplayName(first, [first, second, owned, other])).toBe(
       'Claude · signed in on this machine — Default profile',
     );
-    expect(runtimeDisplayName(second, [first, second])).toBe('Claude · signed in on this machine — Atomi profile');
+    expect(runtimeDisplayName(second, [first, second])).toBe('Claude · signed in on this machine — Acorn profile');
     const same = source({ harness: 'claude-code', name: 'claude-twin', profile: 'Default' });
     expect(runtimeDisplayName(same, [first, same])).toBe('Claude · signed in on this machine — claude-twin');
     expect(runtimeDisplayName(first, [first, same])).toBe('Claude · signed in on this machine — claude-default');
@@ -127,15 +127,11 @@ describe('how a runtime is named for a person (O9-5)', () => {
     const one = source({ harness: 'claude-code', name: 'claude-you', credential: { id: 'login-a', store: 'host' } });
     const two = source({ harness: 'claude-code', name: 'claude-you-2', credential: { id: 'login-b', store: 'host' } });
     const accounts = runtimeAccounts([
-      { id: 'login-a', email: 'kirin@one.example', status: {} },
-      { id: 'login-b', email: 'kirin@two.example', status: {} },
+      { id: 'login-a', email: 'sam@one.example', status: {} },
+      { id: 'login-b', email: 'sam@two.example', status: {} },
     ]);
-    expect(runtimeDisplayName(one, [one, two], accounts)).toBe(
-      'Claude · signed in on this machine — kirin@one.example',
-    );
-    expect(runtimeDisplayName(two, [one, two], accounts)).toBe(
-      'Claude · signed in on this machine — kirin@two.example',
-    );
+    expect(runtimeDisplayName(one, [one, two], accounts)).toBe('Claude · signed in on this machine — sam@one.example');
+    expect(runtimeDisplayName(two, [one, two], accounts)).toBe('Claude · signed in on this machine — sam@two.example');
     // Without the account words the stored names are the only thing left, as before.
     expect(runtimeDisplayName(one, [one, two])).toBe('Claude · signed in on this machine — claude-you');
     // A login that shows a plan and no email is told apart by its plan.
@@ -160,8 +156,8 @@ describe('how a runtime is named for a person (O9-5)', () => {
       credential: { id: 'b', store: 'host' },
     });
     const same = runtimeAccounts([
-      { id: 'a', email: 'kirin@one.example', status: {} },
-      { id: 'b', email: 'kirin@one.example', status: {} },
+      { id: 'a', email: 'sam@one.example', status: {} },
+      { id: 'b', email: 'sam@one.example', status: {} },
     ]);
     expect(runtimeDisplayName(one, [one, two], same)).toBe('Claude · signed in on this machine — Default profile');
     expect(runtimeDisplayName(two, [one, two], same)).toBe('Claude · signed in on this machine — Fast profile');
@@ -171,13 +167,13 @@ describe('how a runtime is named for a person (O9-5)', () => {
     const answer = {
       format: 1,
       logins: [
-        { id: 'a', email: 'kirin@one.example', status: { word: 'ready' }, token: 'never-read' },
+        { id: 'a', email: 'sam@one.example', status: { word: 'ready' }, token: 'never-read' },
         { id: 'b', status: { word: 'ready', planType: 'Pro' } },
         { id: 'c', status: { word: 'ready' } },
       ],
     };
     expect([...runtimeAccountsFrom(answer)]).toEqual([
-      ['a', 'kirin@one.example'],
+      ['a', 'sam@one.example'],
       ['b', 'Pro'],
     ]);
     expect(runtimeAccountsFrom(undefined).size).toBe(0);
@@ -207,10 +203,10 @@ describe('how a runtime is named for a person (O9-5)', () => {
       ),
     ).toBe('Claude · Anthropic');
     // Two logins of one kind are told apart by their account, as their runtimes are.
-    const one = login('a', { email: 'kirin@one.example' });
-    const two = login('b', { email: 'kirin@two.example' });
-    expect(loginDisplayName(one, [one, two])).toBe('Claude · signed in on this machine — kirin@one.example');
-    expect(loginDisplayName(two, [one, two])).toBe('Claude · signed in on this machine — kirin@two.example');
+    const one = login('a', { email: 'sam@one.example' });
+    const two = login('b', { email: 'sam@two.example' });
+    expect(loginDisplayName(one, [one, two])).toBe('Claude · signed in on this machine — sam@one.example');
+    expect(loginDisplayName(two, [one, two])).toBe('Claude · signed in on this machine — sam@two.example');
   });
 
   it('names the built-in profiles in words and leaves the owner’s own profile as typed', () => {

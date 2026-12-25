@@ -22,6 +22,13 @@ export const UPDATES_REPORT = defineState({
   format: 1,
   schema: UpdateReportSchema,
 });
+/**
+ * Where the update the `fy` CLI runs keeps its looks at how the data is stored (`update/forms.json`, beside the report). The
+ * daemon declares and reads only the files above, so this one is a stranger to it and is neither read nor called damaged.
+ * `UPDATES_STATE_ID` is the folder under `state/` that holds Updates' files: the manifest's `id`, which a test pins.
+ */
+export const UPDATES_STATE_ID = 'updates';
+export const UPDATES_FORMS_FILE = 'update/forms.json';
 /** The output of the update process the daemon started. */
 export const UPDATES_LOG = defineState({ name: 'log', path: 'update.log', store: 'opaque', format: 1 });
 

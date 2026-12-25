@@ -152,18 +152,20 @@ const MANY = 5;
 
 /**
  * What `config confirm <file>` shows BEFORE it asks. The sentences name only what LOOSENS; the file goes into effect whole, so
- * the text says so and where to read all of it. A REMOVED file is said as that: everything in it goes back to its defaults.
+ * the text says so and where to read all of it. A REMOVED file is said as that: its defaults apply, or, with none, it is gone.
  */
-function renderToConfirm(pending: Waiting, removed: boolean, bin: string): string {
+function renderToConfirm(pending: Waiting, removed: boolean, bin: string, notes: readonly Issue[] = []): string {
   const file = terminalLine(pending.path);
   const keys = (pending.keys ?? []).map(terminalLine);
   const many = pending.changes.length > MANY;
   return [
     removed
-      ? `${file} was REMOVED. Confirming that puts everything in it back to its defaults. That loosens this:`
+      ? `${file} was REMOVED. Confirming that takes it away: where the file has defaults they apply, and where it has none it is gone. That loosens this:`
       : `${file} has a change waiting for you. It loosens this:`,
     ...(many ? [`ALL ${String(pending.changes.length)} of these:`] : []),
     ...pending.changes.map(change => `  - ${terminalLine(change)}`),
+    // The same notes the app card shows under the sentences ("not in effect yet", and the like), so a yes is never given beside a silent dead setting.
+    ...notes.map(note => `  note: ${terminalLine(note.message)}`),
     ...(keys.length === 0
       ? []
       : [`  keys: ${keys.join(', ')}${pending.keysMore === undefined ? '' : ` and ${String(pending.keysMore)} more`}`]),
@@ -395,7 +397,7 @@ export const configWriteVerb: ShellVerb = async ctx => {
  * refuses, unless `--etag <full etag>` equals the etag waiting now (never a prefix; never for a removal).
  */
 export const configConfirmVerb: ShellVerb = async ctx => {
-  const { pending } = await readStatus(ctx);
+  const { pending, issues } = await readStatus(ctx);
   const bin = binary(ctx);
   const file = ctx.invocation.args[0];
   if (ctx.invocation.args.length > 1) {
@@ -417,7 +419,8 @@ export const configConfirmVerb: ShellVerb = async ctx => {
   // A bare "absent" is no etag at all: only the sentences, read again, vouch for it. "absent:<digest>" is a real etag.
   const bareRemoval = held.etag === BARE_REMOVAL_ETAG;
   const again = `run ${bin} config confirm ${terminalLine(held.path)} and read it again`;
-  ctx.world.io.out(`${renderToConfirm(held, removed, bin)}\n`);
+  const notes = issues.filter(issue => issue.severity === 'warning' && issue.path === held.path);
+  ctx.world.io.out(`${renderToConfirm(held, removed, bin, notes)}\n`);
   const given = text(ctx, 'etag');
   if (given !== undefined) {
     if (bareRemoval) {
@@ -440,9 +443,7 @@ export const configConfirmVerb: ShellVerb = async ctx => {
     return EXIT.failure;
   } else {
     const many = held.changes.length > MANY ? ` (ALL ${String(held.changes.length)} loosenings above)` : '';
-    const question = removed
-      ? `Go back to the defaults${many}? [y/N]`
-      : `Put ALL of the file into effect${many}? [y/N]`;
+    const question = removed ? `Confirm the removal${many}? [y/N]` : `Put ALL of the file into effect${many}? [y/N]`;
     const answer = await ctx.world.io.ask(question).catch(() => '');
     if (!/^\s*(y|yes)\s*$/iu.test(answer)) {
       ctx.world.io.err(`Nothing was confirmed: ${terminalLine(held.path)} still waits for your confirmation.\n`);
@@ -467,7 +468,7 @@ export const configConfirmVerb: ShellVerb = async ctx => {
     return EXIT.failure;
   }
   ctx.world.io.out(
-    `Confirmed ${terminalLine(held.path)}: ${held.changes.map(terminalLine).join('; ')}. It is in effect now.\n`,
+    `Confirmed ${terminalLine(held.path)}: ${held.changes.map(terminalLine).join('; ')}. It is saved; what it names takes hold when the daemon or a ferret next reads it: a daemon restart or the next launch may be needed.\n`,
   );
   return EXIT.ok;
 };

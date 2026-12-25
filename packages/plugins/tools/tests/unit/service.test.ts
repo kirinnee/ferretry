@@ -60,7 +60,7 @@ describe('adding an install', () => {
     const { service, installs } = world();
     await service.add(addRequest());
     const second = await service.add({
-      project: 'liftoff-infra',
+      project: 'office-infra',
       as: 'work',
       tool: 'aws',
       secrets: { AWS_PROFILE: 'WORK_PROFILE' },
@@ -69,7 +69,7 @@ describe('adding an install', () => {
     expect(second.install.secrets.find(secret => secret.slot === 'AWS_PROFILE')?.reference).toBe(
       '${secret:WORK_PROFILE}',
     );
-    const third = await service.add({ project: 'liftoff-infra', as: 'work-admin', tool: 'aws' } as never);
+    const third = await service.add({ project: 'office-infra', as: 'work-admin', tool: 'aws' } as never);
     expect(third.install.default).toBe(false);
     expect([...Object.keys(installs.files.get(ID_B)?.tools.aws?.installs ?? {})]).toEqual(['work', 'work-admin']);
   });
@@ -138,11 +138,11 @@ describe('adding an install', () => {
     };
     const message = 'tool aws is already added with a different package; remove its installs first';
     expect(
-      await refused(service.add(addRequest({ project: 'liftoff-infra', as: 'work', package: other }))),
+      await refused(service.add(addRequest({ project: 'office-infra', as: 'work', package: other }))),
     ).toMatchObject({ status: 409, message });
     installs.holdNext.add(ID_B);
     expect(
-      (await refused(service.add(addRequest({ project: 'liftoff-infra', as: 'work', package: other })))).message,
+      (await refused(service.add(addRequest({ project: 'office-infra', as: 'work', package: other })))).message,
     ).toBe(message);
     const changedSkill = {
       manifest: manifest(),
@@ -159,7 +159,7 @@ describe('adding an install', () => {
     await service.add(addRequest());
     const again = await service.add(
       addRequest({
-        project: 'liftoff-infra',
+        project: 'office-infra',
         as: 'work',
         package: { manifest: manifest(), skill: skill().toReversed() },
       }),
@@ -205,7 +205,7 @@ describe('a held add (REG-W4a-2)', () => {
     expect(await held(service, installs)).toMatchObject({ held: true });
     expect((await service.list()).packages).toMatchObject([{ name: 'aws', installs: 0, pending: true }]);
     expect((await service.show('aws')).package.pending).toBe(true);
-    const error = await refused(service.add({ project: 'liftoff-infra', as: 'work', tool: 'aws' } as never));
+    const error = await refused(service.add({ project: 'office-infra', as: 'work', tool: 'aws' } as never));
     expect(error).toMatchObject({ status: 409, message: expect.stringContaining('waits for the owner') });
     expect(installs.files.size).toBe(0);
     expect(packages.stored.has('aws')).toBe(true);
@@ -217,7 +217,7 @@ describe('a held add (REG-W4a-2)', () => {
     installs.heldProjects.clear();
     installs.files.set(ID_A, { tools: { aws: { default: 'personal', installs: { personal: stubInstall() } } } });
     expect((await service.list()).packages[0]?.pending).toBe(false);
-    expect((await service.add({ project: 'liftoff-infra', as: 'work', tool: 'aws' } as never)) as never).toMatchObject({
+    expect((await service.add({ project: 'office-infra', as: 'work', tool: 'aws' } as never)) as never).toMatchObject({
       packageStored: false,
     });
   });
@@ -282,7 +282,7 @@ describe('a held add (REG-W4a-2)', () => {
     await held(service, installs);
     const stored = packages.stored.get('aws');
     const other = { manifest: manifest({ title: 'AWS two' }), skill: skill() };
-    const error = await refused(service.add(addRequest({ project: 'liftoff-infra', as: 'work', package: other })));
+    const error = await refused(service.add(addRequest({ project: 'office-infra', as: 'work', package: other })));
     expect(error).toMatchObject({ status: 409, message: expect.stringContaining('different package') });
     expect(packages.stored.get('aws')).toBe(stored);
     expect(installs.files.size).toBe(0);
@@ -291,7 +291,7 @@ describe('a held add (REG-W4a-2)', () => {
   test('the same package folder while it is pending is the caller’s own act and is accepted', async () => {
     const { service, installs } = world();
     await held(service, installs);
-    const answer = await service.add(addRequest({ project: 'liftoff-infra', as: 'work' }));
+    const answer = await service.add(addRequest({ project: 'office-infra', as: 'work' }));
     expect(answer).toMatchObject({ install: { label: 'aws · work' }, packageStored: false });
     expect((await service.list()).packages[0]?.pending).toBe(false);
   });
@@ -319,7 +319,7 @@ describe('a held add (REG-W4a-2)', () => {
     // The refused add of a new tool took its package back out; the tool in use stays.
     expect([...packages.stored.keys()]).toEqual(['aws']);
     // Another project is not held, so it takes its own add.
-    expect(await service.add(addRequest({ project: 'liftoff-infra', as: 'work', tool: undefined }))).toMatchObject({
+    expect(await service.add(addRequest({ project: 'office-infra', as: 'work', tool: undefined }))).toMatchObject({
       packageStored: false,
     });
   });
@@ -363,7 +363,7 @@ describe('one act at a time per tool (REG-W4a-2)', () => {
     const aws = service.add(addRequest());
     const jq = service.add(
       addRequest({
-        project: 'liftoff-infra',
+        project: 'office-infra',
         as: 'one',
         package: {
           manifest: manifest({ name: 'jq', setup: { kind: 'none' }, expiry: 'never', secrets: [] }),
@@ -382,14 +382,14 @@ describe('reading', () => {
   test('ls lists packages with their install counts and every install, or one project’s', async () => {
     const { service } = world();
     await service.add(addRequest());
-    await service.add({ project: 'liftoff-infra', as: 'work', tool: 'aws' } as never);
+    await service.add({ project: 'office-infra', as: 'work', tool: 'aws' } as never);
     const all = await service.list();
     expect(all.packages).toMatchObject([
       { name: 'aws', installs: 2, skillFiles: 2, timeLeft: { command: ['aws-time-left'] } },
     ]);
     expect(all.installs.map(row => row.label)).toEqual(['aws · personal', 'aws · work']);
     const one = await service.list(ID_B);
-    expect(one.installs.map(row => row.project.name)).toEqual(['liftoff-infra']);
+    expect(one.installs.map(row => row.project.name)).toEqual(['office-infra']);
     expect(one.packages[0]?.installs).toBe(2);
   });
 
@@ -399,7 +399,7 @@ describe('reading', () => {
     const shown = await service.show('aws');
     expect(shown.package.name).toBe('aws');
     expect(shown.installs).toHaveLength(1);
-    expect((await service.show('aws', 'liftoff-infra')).installs).toEqual([]);
+    expect((await service.show('aws', 'office-infra')).installs).toEqual([]);
     expect((await refused(service.show('ghost'))).status).toBe(404);
   });
 
@@ -445,14 +445,14 @@ describe('use and remove', () => {
 
   test('an install in two projects needs the project named; one that is nowhere is not found', async () => {
     const { service } = await two();
-    await service.add({ project: 'liftoff-infra', as: 'work', tool: 'aws' } as never);
+    await service.add({ project: 'office-infra', as: 'work', tool: 'aws' } as never);
     expect((await refused(service.use({ tool: 'aws', install: 'work' }))).status).toBe(409);
     expect((await refused(service.use({ tool: 'aws', install: 'nope' }))).status).toBe(404);
-    expect((await refused(service.use({ tool: 'aws', install: 'personal', project: 'liftoff-infra' }))).status).toBe(
+    expect((await refused(service.use({ tool: 'aws', install: 'personal', project: 'office-infra' }))).status).toBe(
       404,
     );
-    expect((await service.use({ tool: 'aws', install: 'work', project: 'liftoff-infra' })).project.name).toBe(
-      'liftoff-infra',
+    expect((await service.use({ tool: 'aws', install: 'work', project: 'office-infra' })).project.name).toBe(
+      'office-infra',
     );
   });
 
@@ -473,7 +473,7 @@ describe('use and remove', () => {
 
   test('the last install takes the package, the file and the skill with it, but a package another project uses stays', async () => {
     const { service, installs, packages } = await two();
-    await service.add({ project: 'liftoff-infra', as: 'work', tool: 'aws' } as never);
+    await service.add({ project: 'office-infra', as: 'work', tool: 'aws' } as never);
     await service.remove('aws', 'personal');
     expect((await service.remove('aws', 'work', 'ferretry')).packageRemoved).toBe(false);
     expect(installs.files.has(ID_A)).toBe(false);
@@ -527,7 +527,7 @@ describe('the ferret’s project', () => {
     expect(await toolsOf('/work/ferretry')).toEqual(['aws']);
     expect(await toolsOf('/work/ferretry/.worktrees/x')).toEqual(['aws']);
     expect(await toolsOf('/work/ferretry-other')).toEqual([]);
-    expect(await toolsOf('/work/liftoff')).toEqual([]);
+    expect(await toolsOf('/work/office')).toEqual([]);
   });
 
   test('the project of a folder is the one Projects names for it, even a hand-made work tree under a broader project', async () => {
@@ -554,7 +554,7 @@ describe('the ferret’s project', () => {
   test('a launch is ONE snapshot: an owner that changes between reads cannot pair one project’s tools with another’s wrapper folder', async () => {
     const { installs, packages } = world();
     let asked = 0;
-    // The first read names ferretry; any later read of the same folder would name liftoff-infra (a scan moved the owner).
+    // The first read names ferretry; any later read of the same folder would name office-infra (a scan moved the owner).
     const service = new ToolsService({
       packages,
       installs,
@@ -565,7 +565,7 @@ describe('the ferret’s project', () => {
     await service.add(addRequest());
     await service.add(
       addRequest({
-        project: 'liftoff-infra',
+        project: 'office-infra',
         as: 'x',
         package: {
           manifest: manifest({ name: 'jq', setup: { kind: 'none' }, expiry: 'never', secrets: [] }),
@@ -583,7 +583,7 @@ describe('the ferret’s project', () => {
       warn: () => {},
     });
     await source.parts({ ferret: 'f1', harness: 'codex', folder: '/work/ferretry' } as never);
-    // Ferretry's tool list, Ferretry's revisions and Ferretry's folder: never liftoff-infra's jq published into Ferretry's shims.
+    // Ferretry's tool list, Ferretry's revisions and Ferretry's folder: never office-infra's jq published into Ferretry's shims.
     expect(published).toEqual([[ID_A, ['aws']]]);
     expect(asked).toBe(1);
   });

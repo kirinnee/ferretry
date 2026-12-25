@@ -410,17 +410,17 @@ describe('shapeMakeSpec: the small points of the second reading', () => {
 describe('shapeMakeSpec: only "- run: <command>" is a command; every free form is refused with the form', () => {
   const never: readonly string[] = [
     '- `make deploy` is never run by a ferret',
-    '- Kirin runs `make deploy` himself',
+    '- Sam runs `make deploy` himself',
     '- check that `make clean` still removes only build files',
     '- `bun test` must fail before the change',
     '- `bun test` does not pass yet',
     '- `bun test` passes',
-    '- npm run deploy by Kirin himself',
-    '- npm run deploy, Kirin does that on Friday',
+    '- npm run deploy by Sam himself',
+    '- npm run deploy, Sam does that on Friday',
     '- bun test packages/x',
     'Never run this:\n\n```\nmake deploy\n```',
     '```\nmake deploy\n```',
-    'Kirin runs this on Friday:\n\n```\nmake deploy\n```',
+    'Sam runs this on Friday:\n\n```\nmake deploy\n```',
     '- `make deploy`\n  never run by a ferret',
     '- `make deploy`\n  - never run by a ferret',
     '- `make deploy`\nnever run by a ferret',
@@ -448,7 +448,7 @@ describe('shapeMakeSpec: only "- run: <command>" is a command; every free form i
         command: line,
       });
     }
-    const detail = shapeMakeSpec(spec('- G1: a', '- run: bun test\n  Kirin reads the result on Friday'));
+    const detail = shapeMakeSpec(spec('- G1: a', '- run: bun test\n  Sam reads the result on Friday'));
     expect(checksOf(detail.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
   });
 

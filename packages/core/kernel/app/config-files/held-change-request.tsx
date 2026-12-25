@@ -131,7 +131,7 @@ export function HeldChangeCard({
       >
         {doing.act === 'refuse'
           ? 'Refused. The earlier version stays in effect.'
-          : `${pending.removal === true ? 'The removal of' : 'The change to'} ${pending.path} is in effect now.`}
+          : `${pending.removal === true ? 'The removal of' : 'The change to'} ${pending.path} is saved; what it names takes hold when the daemon or a ferret next reads it (a daemon restart or the next launch may be needed).`}
       </p>
     );
   return (

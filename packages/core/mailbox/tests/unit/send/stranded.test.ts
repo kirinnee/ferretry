@@ -23,7 +23,7 @@ import { at } from '../../support/instant.ts';
  * tolerance below is one a TUI's redraw needs, and nothing a person's edit could produce.
  */
 
-const HOME = '/Users/erng/.ferretry/state/sessions';
+const HOME = '/Users/sam/.ferretry/state/sessions';
 const OURS = turnFileInstruction(`${HOME}/mvgrhw4h-8d1d074e/turns/turn-012.md`);
 const THEIRS = turnFileInstruction(`${HOME}/mvzzzzzz-00000000/turns/turn-012.md`);
 
@@ -103,7 +103,7 @@ describe('leaving everything else alone', () => {
   it('refuses another session’s pointer, and a clip that cut into the path so it could be anyone’s', () => {
     should(strandedPointerSend(THEIRS, [record()])).be.undefined();
     // Exactly what the owner's refusal quoted: the path is cut before the session id.
-    should(showsOwnPointer('Read the file /Users/erng/.ferretry/stat…', OURS)).be.false();
+    should(showsOwnPointer('Read the file /Users/sam/.ferretry/stat…', OURS)).be.false();
     should(showsOwnPointer(`${OURS.slice(0, OURS.indexOf('turn-012'))}…`, OURS)).be.false();
     should(showsOwnPointer(`${THEIRS.slice(0, THEIRS.indexOf('.md') + 10)}…`, OURS)).be.false();
   });

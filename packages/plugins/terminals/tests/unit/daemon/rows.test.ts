@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { targetRef } from '@ferretry/core-vault/contract';
+import { InputRequestSchema, targetRef } from '@ferretry/core-vault/contract';
 import { inputTargetConformance } from '@ferretry/core-vault/contract/testing';
 import should from 'should';
 import { TerminalRuntimeError } from '../../../daemon/adapters/terminal/tmux-terminal-runtime.ts';
@@ -109,6 +109,38 @@ describe('the terminal rows', () => {
     should(half.raised[0]?.raise.target).eql({ kind: 'terminal', key: 'dev' });
     should(half.host.acts.length).equal(acts);
     should(half.runtime.typed).have.length(0);
+  });
+
+  it('the owner’s page can read every card a ferret asks for in a terminal: no word of it is one the Vault does not know', async () => {
+    const half = await opened();
+    const call = { name: 'dev', prompt: 'sudo asks for your password', sensitivity: 'secret' };
+    for (const more of [{}, { submit: 'agent' }, { submit: 'offer-owner' }, { submit: 'owner-default' }])
+      should((await half.host.tool('terminal_request_input', { ...call, ...more })).isError).not.equal(true);
+    await half.host.tool('terminal_request_input', { ...call, label: 'Password', chain: 'A7', expiresInSeconds: 60 });
+
+    // The page parses the whole request and drops one it cannot read (vault `app/lib/input-api.ts`).
+    const { submit, chain, prompt } = InputRequestSchema.shape;
+    should(half.raised.map(each => submit.parse(each.raise.submit))).eql([
+      'offer-owner',
+      'agent',
+      'offer-owner',
+      'owner-default',
+      'offer-owner',
+    ]);
+    for (const { raise } of half.raised) {
+      chain.parse(raise.chain);
+      prompt.parse(raise.prompt);
+    }
+
+    // A word the page could not read is refused where the ferret says it, never dropped where the owner looks.
+    for (const wrong of [
+      { submit: 'auto' },
+      { chain: 'the last one' },
+      { label: 'x'.repeat(61) },
+      { expiresInSeconds: 1 },
+    ])
+      should((await half.host.tool('terminal_request_input', { ...call, ...wrong })).isError).equal(true);
+    should(half.raised).have.length(5);
   });
 
   it('B14 terminal_request_input push:true raises a phone approval through the Vault for the ferret’s own terminal and types nothing', async () => {

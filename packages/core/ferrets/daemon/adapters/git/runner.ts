@@ -1,20 +1,23 @@
 import { type Duration, milliseconds } from '@ferretry/std';
-import type { GitReadMetadata } from '@ferretry/kernel/contract';
+import { ApiError, type GitReadMetadata } from '@ferretry/kernel/contract';
 import type { GitExecution, GitInvocation, GitRunner, GitWorkingDirectory } from '../../lib/worktrees/ports.ts';
 import {
   checkedLimit,
   DEFAULT_GIT_STDERR_LIMIT,
   DEFAULT_GIT_STDOUT_LIMIT,
   DEFAULT_GIT_TIMEOUT_MS,
+  GitNotInstalledError,
   GitProcessError,
   gitEnvironment,
   HARDENED_GIT_ARGUMENTS,
+  isProgramMissing,
 } from '../../lib/worktrees/git-invocation.ts';
 
 export {
   DEFAULT_GIT_STDERR_LIMIT,
   DEFAULT_GIT_STDOUT_LIMIT,
   DEFAULT_GIT_TIMEOUT_MS,
+  GitNotInstalledError,
   GitProcessError,
 } from '../../lib/worktrees/git-invocation.ts';
 
@@ -73,6 +76,9 @@ export class KernelGitRunner implements GitRunner {
       });
     } catch (error) {
       if (error instanceof GitProcessError) throw error;
+      // A refusal a person can read (the folder is none Ferretry manages, ...) goes on as it is; git itself missing says so.
+      if (error instanceof ApiError) throw error;
+      if (isProgramMissing(error)) throw new GitNotInstalledError();
       throw new GitProcessError('spawn_failed', 'could not start Git', { cause: error });
     }
   }

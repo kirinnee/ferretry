@@ -232,7 +232,7 @@ export interface CloneOptions {
   /** The source's daemon id as the copying browser verified it, recorded on everything copied. */
   readonly sourceDaemon?: string;
   /**
-   * The source as the person names it in their app (`Liftoff EC2`), for the sentences. The bundle's own
+   * The source as the person names it in their app (`Office EC2`), for the sentences. The bundle's own
    * `machine` is only what the source called itself, which is usually a hostname.
    */
   readonly sourceName?: string;

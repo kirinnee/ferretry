@@ -21,11 +21,20 @@ const KINDS: readonly { readonly id: SearchKind; readonly label: string }[] = [
   { id: 'ask', label: 'Agendas and topics' },
   { id: 'card', label: 'Tasks' },
 ];
+const KINDS_WITHOUT_TOPICS: typeof KINDS = KINDS.map(each =>
+  each.id === 'ask' ? { ...each, label: 'Agendas' } : each,
+);
 const STATES: readonly { readonly id: SearchState; readonly label: string }[] = [
   { id: 'all', label: 'Open and closed' },
   { id: 'open', label: 'Open' },
   { id: 'closed', label: 'Closed' },
 ];
+
+/** What the box says it searches: only what this machine has switched on. */
+const boxWords = (topicsOff: boolean, tasksOff: boolean): string => {
+  const kinds = ['agendas', ...(topicsOff ? [] : ['topics']), ...(tasksOff ? [] : ['tasks'])];
+  return `Search ${kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`}`;
+};
 
 /** What a tap on a result opens. */
 export type SearchOpen =
@@ -38,19 +47,26 @@ const openOf = (hit: SearchHit): SearchOpen =>
 export function PlaceSearch({
   client,
   topics,
+  topicsOff = false,
+  tasksOff = false,
   onOpen,
   children,
 }: {
   readonly client: AgendaCall;
   /** The topics the owner can narrow to. */
   readonly topics: readonly { readonly id: string; readonly title: string }[];
+  /** Topics are switched off on this machine: the box does not speak of them. */
+  readonly topicsOff?: boolean;
+  /** Tasks are switched off on this machine: the box does not speak of them, and asks for none. */
+  readonly tasksOff?: boolean;
   readonly onOpen: (target: SearchOpen) => void;
   /** The place's own list: shown while the box is empty. */
   readonly children: ReactNode;
 }) {
   const { search, view } = usePlacesSearch(client);
   const [text, setText] = useState('');
-  const [kind, setKind] = useState<SearchKind>('any');
+  const [picked, setKind] = useState<SearchKind>('any');
+  const kind = tasksOff ? 'ask' : picked;
   const [state, setState] = useState<SearchState>('all');
   const [topic, setTopic] = useState<string | undefined>();
   const filters: SearchFilters = { kind, state, ...(topic === undefined ? {} : { topic }) };
@@ -65,13 +81,20 @@ export function PlaceSearch({
           className="fy-places__input"
           maxLength={PLACES_SEARCH_MAX_LENGTH}
           onChange={event => setText(event.target.value)}
-          placeholder="Search agendas, topics and tasks"
+          placeholder={boxWords(topicsOff, tasksOff)}
           type="search"
           value={text}
         />
         {searching ? (
           <div className="fy-places__filters" data-search-filters="">
-            <FilterGroup label="Kind" onPick={setKind} options={KINDS} value={kind} />
+            {tasksOff ? null : (
+              <FilterGroup
+                label="Kind"
+                onPick={setKind}
+                options={topicsOff ? KINDS_WITHOUT_TOPICS : KINDS}
+                value={kind}
+              />
+            )}
             <FilterGroup label="State" onPick={setState} options={STATES} value={state} />
             {topics.length === 0 ? null : (
               <SelectBox
@@ -88,7 +111,11 @@ export function PlaceSearch({
           </div>
         ) : null}
       </div>
-      {searching ? <Results onMore={() => search.more()} onOpen={onOpen} view={view} /> : children}
+      {searching ? (
+        <Results onMore={() => search.more()} onOpen={onOpen} topicsOff={topicsOff} view={view} />
+      ) : (
+        children
+      )}
     </>
   );
 }
@@ -125,10 +152,12 @@ function FilterGroup<T extends string>({
 
 function Results({
   view,
+  topicsOff,
   onMore,
   onOpen,
 }: {
   readonly view: ReturnType<typeof usePlacesSearch>['view'];
+  readonly topicsOff: boolean;
   readonly onMore: () => void;
   readonly onOpen: (target: SearchOpen) => void;
 }) {
@@ -176,7 +205,9 @@ function Results({
                 <span className="fy-ask-row__summary">{hit.match.line}</span>
               )}
               <span className="fy-ask-row__meta">
-                <span className="fy-ask-row__kind">{hit.kind === 'ask' ? 'Agenda or topic' : 'Task'}</span>
+                <span className="fy-ask-row__kind">
+                  {hit.kind === 'card' ? 'Task' : topicsOff ? 'Agenda' : 'Agenda or topic'}
+                </span>
                 <span>{hit.standing}</span>
               </span>
             </button>

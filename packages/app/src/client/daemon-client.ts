@@ -1124,12 +1124,21 @@ export class DaemonClient {
    * Waits for the inventory, then checks the caller and the owner. Throws `plugin_paused` without sending. A plugin's own
    * call that INTRODUCES a carrier never waits: the inventory may be waiting for the carrier it opens. A call `atOnce` does not
    * wait for a relay that turned the page away, or for a machine that is away: it is sent, and meets that answer.
+   *
+   * THE SCREEN BEFORE THE REST. Everything that waited for the list leaves in one turn, and one session answers in the order it
+   * was asked. The screen mounts after the background views, so its own read stood behind all of theirs, and on a slow link each
+   * of them can hold it up. A background read that waited steps back until the others have been sent; it is checked after that.
+   * A background WRITE keeps its place: a press that came after a kept message must not reach the machine before it.
    */
-  async #admit(caller: string, owner: string, introduces = false, atOnce = false): Promise<void> {
+  async #admit(caller: string, owner: string, introduces = false, atOnce = false, stepsBack = false): Promise<void> {
     const listed = (): boolean => this.#inventory !== undefined && !this.#provisional;
     // A list that could not be read says nothing either: its next read may need the same carrier.
     const early = introduces && caller === owner && (!listed() || saidNothing(this.#inventory));
-    while (!early && !listed() && !this.#stopped && !(atOnce && (this.#turnedAway || this.#away))) await this.#ready;
+    while (!early && !listed() && !this.#stopped && !(atOnce && (this.#turnedAway || this.#away))) {
+      await this.#ready;
+      // One step is enough: the others woke with this one and are one step from being sent. No timer: it is the same turn of the page.
+      if (stepsBack) await Promise.resolve();
+    }
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
     // A machine that refused this device, or is not the one paired, is not asked again, whatever list was held.
@@ -1206,7 +1215,7 @@ export class DaemonClient {
     // Every write, a background one too: its sender knows that it failed and tries again (the chat's outbox), and one that hung
     // could not be taken back. And a read a person pressed for.
     const atOnce = requestOrigin(method) !== 'background' || (!background && init.quiet === false);
-    await this.#admit(caller, owner, init.introduces, atOnce);
+    await this.#admit(caller, owner, init.introduces, atOnce, background && !atOnce);
     // The outbox tries again by its own clock, up to once a second: a dial each time would spend the relay's count for this page.
     if (atOnce && background && this.#away)
       throw new DaemonCallError(0, CARRIER_OUTAGE_CODE, CARRIER_OUTAGE_SENTENCE, undefined, true, undefined, 'unsent');

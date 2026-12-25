@@ -28,7 +28,8 @@ import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
 import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
-import { ownerHoldReason } from '../lib/owner-hold.ts';
+import type { LoadWait } from '../lib/load-wait.ts';
+import { ownerHoldReason, type WardenOwnerHoldKind } from '../lib/owner-hold.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
 import type { WardenInboxFix } from '../lib/inbox-fix.ts';
@@ -116,6 +117,8 @@ export function scalars(data: Readonly<Record<string, unknown>>): Record<string,
 }
 
 export interface WardenBindings {
+  /** The core's boot hand-over answers (the idle-alone rule reads which ferrets were brought back at this start). */
+  bootRecovery: StateBootRecovery;
   mcpOutdated: () => Promise<readonly { ferret: string; servers: string[] }[]>;
   takeSample: (target: { readonly id: string }) => Promise<LivenessSample>;
   liveness: WardenLivenessMonitor;
@@ -151,6 +154,8 @@ export interface WardenBindings {
   stopLadder: StopLadderService;
   strayLogins: WardenStrayLogins;
   syncMachineReading: () => Promise<void>;
+  /** Whether a busy computer holds the optional work now, and since when (`load-wait.ts`). */
+  loadWait: () => LoadWait | undefined;
   /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
   outage: OutageGate;
   /**
@@ -193,6 +198,7 @@ export function createWardenShared(host: WardenHost) {
   });
   const configStore = new ConfigWardenConfigStore(kernel.config);
   const bootRecovery = new StateBootRecovery(kernel.state, kernel.clock);
+  late.bootRecovery = bootRecovery;
   let bootId: string | undefined;
   void Promise.resolve(ferrets.bootId?.())
     .then(id => {
@@ -293,7 +299,11 @@ export function createWardenShared(host: WardenHost) {
   // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to act: the mover reads it, and so
   // does the stuck ladder before it types Escape or stops a ferret (a screen a person holds is theirs).
   // GAP(warden): a terminal or browser the ferret handed to the owner is not on any 5.0 port, so it is not checked.
-  const ownerHeld = async (sessionId: string, stopped = false): Promise<string | undefined> => {
+  const ownerHeld = async (
+    sessionId: string,
+    stopped = false,
+    kind?: WardenOwnerHoldKind,
+  ): Promise<string | undefined> => {
     const held = host.accounts?.()?.ownerHold?.(sessionId);
     if (held === undefined)
       return "whether something of the owner's is open on it could not be checked (Accounts did not answer)";
@@ -321,11 +331,12 @@ export function createWardenShared(host: WardenHost) {
         },
       },
       sessionId,
+      kind,
     );
   };
   /** Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. */
-  const ladderHeld = async (id: string, stopped = false): Promise<string | undefined> => {
-    const held = await ownerHeld(id, stopped);
+  const ladderHeld = async (id: string, stopped = false, kind?: WardenOwnerHoldKind): Promise<string | undefined> => {
+    const held = await ownerHeld(id, stopped, kind);
     if (held !== undefined) return held;
     if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
     const viewers = await sideTerminalViewers(terminals(), id as FerretId);

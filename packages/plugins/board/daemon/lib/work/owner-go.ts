@@ -107,7 +107,7 @@ const BEFORE_WORK: ReadonlySet<string> = new Set(['triage', 'discovery', 'spec']
 export const claimedGo = (task: Task, stage: string, reason: string | undefined): string | undefined =>
   stage === 'work' &&
   task.dropped === null &&
-  task.work.kind === 'make' &&
+  (task.work.kind === 'make' || task.work.kind === 'act') &&
   BEFORE_WORK.has(task.work.stage) &&
   task.work.spec?.approved === undefined
     ? quotesIn(reason ?? '').find(saysGo)

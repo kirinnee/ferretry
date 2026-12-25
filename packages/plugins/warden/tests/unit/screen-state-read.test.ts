@@ -86,3 +86,64 @@ describe('what a look at a driven ferret’s screen says it read', () => {
     should(state).equal('idle');
   });
 });
+
+describe('answering a safe command question: a side terminal is another pane, not a person at this one', () => {
+  const quiet = harnessOf(async () => ({ ok: true, value: { typing: false } }));
+  const typingNow = harnessOf(async () => ({ ok: true, value: { typing: true } }));
+  const side = (overrides: Partial<typeof clear> = {}) => ({ ...clear, viewers: async () => 2, ...overrides });
+  const answering = { sideTerminalsHold: false } as const;
+
+  it('should read idle with a side terminal open, shown or not, while the own pane is free', async () => {
+    // Act
+    const state = await ferretScreenState(quiet, side())('f1', answering);
+
+    // Assert
+    should(state).equal('idle');
+  });
+  it('should still be held with the own pane open, and typing when a person types', async () => {
+    // Act
+    const watched = await ferretScreenState(quiet, side({ ownPane: async () => 1 }))('f1', answering);
+    const typed = await ferretScreenState(typingNow, side())('f1', answering);
+
+    // Assert
+    should(watched).equal('held');
+    should(typed).equal('typing');
+  });
+  it('should still read typing for the quiet time after a key a look saw', async () => {
+    // Arrange
+    let now = 1_000_000;
+    let typing = true;
+    const read = ferretScreenState(
+      harnessOf(async () => ({ ok: true, value: { typing } })),
+      side(),
+      () => now,
+    );
+
+    // Act
+    const first = await read('f1', answering);
+    typing = false;
+    now += 20_000;
+    const soon = await read('f1', answering);
+    now += 60_000;
+    const later = await read('f1', answering);
+
+    // Assert
+    should([first, soon, later]).eql(['typing', 'typing', 'idle']);
+  });
+  it('should not be idle when the side terminals could not be read, and still hold on any other fact', async () => {
+    // Act
+    const unread = await ferretScreenState(quiet, side({ viewers: async () => undefined }))('f1', answering);
+    const accounts = await ferretScreenState(quiet, side({ accountsHold: () => true }))('f1', answering);
+    const pages = await ferretScreenState(quiet, side({ pages: async () => 1 }))('f1', answering);
+
+    // Assert
+    should([unread, accounts, pages]).eql(['unknown', 'held', 'held']);
+  });
+  it('should keep a side terminal as a hold for every other act (a stop, a move, Escape, a nudge): no option asked', async () => {
+    // Act
+    const state = await ferretScreenState(quiet, side())('f1');
+
+    // Assert
+    should(state).equal('held');
+  });
+});

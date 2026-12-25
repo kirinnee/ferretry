@@ -8,23 +8,32 @@
 import type { JevJudgement, TriageDecision } from './jev.ts';
 import { parseStoredWardenConfig } from './config.ts';
 import { jevHeldBy } from './jev-memory.ts';
+import type { SpendStopDay } from './spend-stop.ts';
 import { parseWardenRuntimeState } from './state.ts';
 import { STUCK_QUESTION, type StuckLook, type StuckVerdict, stuckSnapshot, stuckVerdict } from './stuck-judge.ts';
 import type { WardenSweepPorts } from './sweep.ts';
 import {
   guardBackingOff,
   guardHealthAfter,
+  jevUsdThisHour,
   jevWithinBudget,
   recordGuardDecision,
+  recordJevSpend,
   redactTriageSnapshot,
   triageDayFor,
 } from './triage.ts';
+
+/** How many of the one small question the Warden asks in an hour (the same budget class as `decisions.ts`); past it the question is held. */
+const STUCK_QUESTIONS_PER_HOUR = 60;
 
 /** What the sweep's ports give the question: the guard, the redactor, the settings and state, the journal, the clock. */
 export type StuckAskerPorts = Pick<
   WardenSweepPorts,
   'guard' | 'redactor' | 'config' | 'state' | 'journal' | 'nowMs' | 'investigationsHeld' | 'jevHeld'
->;
+> & {
+  /** This question's own hour (sliding, in memory like `decisions.ts`'s): unset, no hourly limit is applied. */
+  readonly stuckBudget?: { take(limit: number): boolean };
+};
 
 export interface StuckAnswer {
   readonly verdict: StuckVerdict;
@@ -36,11 +45,11 @@ export class WardenStuckAsker {
   constructor(private readonly ports: StuckAskerPorts) {}
 
   /** Held because the daemon itself is busy: ONE log line (the ladder's own pause keeps it from repeating) so the owner can find why Jev was not asked. */
-  private heldAnswer(look: StuckLook): StuckAnswer {
+  private heldAnswer(look: StuckLook, why: 'busy' | 'hourly' = 'busy'): StuckAnswer {
     this.ports.journal.record('fleet.warden_jev_held', {
       sessionId: look.sessionId,
       kind: 'reflex_quiet',
-      why: 'busy',
+      why,
     });
     return { verdict: 'unavailable' };
   }
@@ -71,6 +80,8 @@ export class WardenStuckAsker {
     }
     // Read again: pressure may have risen while the settings, the state and the screen were read.
     if (jevHeldBy(this.ports)) return this.heldAnswer(look);
+    // This question's own hourly count, taken just before the call that costs: past it the ferret is judged anew at a later look.
+    if (this.ports.stuckBudget?.take(STUCK_QUESTIONS_PER_HOUR) === false) return this.heldAnswer(look, 'hourly');
     const judgement: JevJudgement = await this.ports
       .guard(config.guard)
       .judge({ snapshot, questions: [STUCK_QUESTION] })
@@ -90,6 +101,31 @@ export class WardenStuckAsker {
       ...(judgement.failure === undefined ? {} : { failure: judgement.failure.code }),
     });
     return { verdict, judgement };
+  }
+
+  /** What the stored day and hour have spent of Jev's dollars, the cap, and the price a call is charged at. Throws when the state cannot be read. */
+  async day(): Promise<SpendStopDay> {
+    const config = parseStoredWardenConfig(await this.ports.config.read()).config;
+    const nowMs = this.ports.nowMs();
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    const today = triageDayFor(state.triageDay, nowMs);
+    return {
+      usd: today.jevUsd,
+      hourUsd: jevUsdThisHour(today, nowMs),
+      capUsd: config.caps.jevUsdPerDay,
+      usdPerMillionInputTokens: config.guard.usdPerMillionInputTokens,
+    };
+  }
+
+  /** Count what a call of ANOTHER asker (the decision API) cost into the same day's dollars. The caller holds the sweep's exclusive section. */
+  async noteSpend(costUsd: number): Promise<void> {
+    if (!(costUsd > 0)) return;
+    const nowMs = this.ports.nowMs();
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    await this.ports.state.write({
+      ...state,
+      triageDay: recordJevSpend(triageDayFor(state.triageDay, nowMs), costUsd, nowMs),
+    });
   }
 
   /**

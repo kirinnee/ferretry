@@ -229,8 +229,8 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
       { flag: '--when-idle', help: 'wait until every turn has finished before restarting the daemon' },
       { flag: '--switch-to-profile', help: 'move a nix-shell install onto the nix profile' },
       { flag: '--report <file>', help: 'write the result of the update to this file' },
-      // The daemon's Update button starts `fy update --run --to <version> --report <file>` (update-host.ts): the one
-      // word the launch adds to the verb, read by nothing and never typed by a person.
+      // The daemon's Update button starts `fy update --run --yes --to <version> --report <file>` (update-host.ts):
+      // `--run` only marks the launch; it is read by nothing and never typed by a person. `--yes` is the consent.
       { flag: '--run', help: 'how the daemon launches an update: no other meaning', hidden: true },
       JSON_OPTION,
     ],
@@ -368,6 +368,8 @@ export interface VerbEntry {
   readonly quiet?: true;
   /** Declared the default of its group: the bare group runs it. */
   readonly default?: true;
+  /** The other plugin it speaks of: while that is off it is not listed (`unsaid-plugins.ts`). */
+  readonly withPlugin?: string;
 }
 
 export interface VerbConflict {
@@ -444,6 +446,7 @@ export function buildVerbTable(registry: CommandRegistry): VerbTable {
         ...(decl.options === undefined ? {} : { options: decl.options }),
         ...(decl.alias === undefined ? {} : { alias: decl.alias }),
         ...(decl.default === true ? { default: true as const } : {}),
+        ...(decl.withPlugin === undefined ? {} : { withPlugin: decl.withPlugin }),
       });
     }
   return { entries: [...held.values()], conflicts };

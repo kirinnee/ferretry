@@ -34,6 +34,8 @@ const ChangePreviousSchema = z.object({
   topic: z.unknown().optional(),
   agenda: z.unknown().optional(),
 });
+/** The two names the agenda verbs go by (one set of verbs, two homes). */
+export type AgendaVerbWords = 'topic agenda' | 'agenda doc';
 const ReadAgendaSchema = AgendaBodySchema.omit({ rounds: true }).extend({ rounds: z.array(AgendaRoundSchema) });
 
 /** One row of the topic list, as far as `topic ls` reads it: `from` / `raiser` say whose it is. */
@@ -81,6 +83,8 @@ export class TopicsController {
     private readonly owner = true,
     /** The ferret this `fy` runs inside (`FY_SESSION_ID`): `topic ls` puts its own topics first. Absent at the owner's terminal. */
     private readonly ferret?: string,
+    /** The words the agenda verbs are run by: `topic agenda` (they go on working) or `agenda doc` (their home when topics are off); the sentences name the one that was run. */
+    private readonly agendaVerb: AgendaVerbWords = 'topic agenda',
   ) {}
 
   async newTopic(file: string | undefined, distinct = false, reason?: string): Promise<void> {
@@ -219,7 +223,7 @@ export class TopicsController {
   }
 
   async newAgenda(file: string | undefined, distinct = false, reason?: string): Promise<void> {
-    const document = await this.#document(file, 'topic agenda new --file <path | ->');
+    const document = await this.#document(file, `${this.agendaVerb} new --file <path | ->`);
     if (distinct && (reason === undefined || reason.trim() === ''))
       throw new Error('--new needs --reason "<why this is a different agenda>"');
     if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
@@ -238,7 +242,7 @@ export class TopicsController {
     this.io.success(
       yaml
         ? documentYaml({ etag: read.etag, agenda: read.agenda as Record<string, unknown> }, [
-            `${id} as one document: edit it, then \`fy topic agenda put ${id} --file <this file>\`.`,
+            `${id} as one document: edit it, then \`fy ${this.agendaVerb} put ${id} --file <this file>\`.`,
             'An agenda is written whole. Keep the rounds already answered as they are; rewrite the last in place, or add one after a reply.',
           ])
         : JSON.stringify(read, null, 2),
@@ -246,7 +250,8 @@ export class TopicsController {
   }
 
   async putAgenda(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
-    const document = await this.#document(file, `topic agenda put ${id} --file <path | ->`);
+    const document = await this.#document(file, `${this.agendaVerb} put ${id} --file <path | ->`);
+    needsEtag(document, this.agendaVerb, id);
     const written = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
     const body =
       stillTrue.length === 0 ? written : { ...written, stillTrue: [...(written.stillTrue ?? []), ...stillTrue] };
@@ -254,7 +259,7 @@ export class TopicsController {
   }
 
   async listAgendas(topic: string | undefined, state: string | undefined, before?: string): Promise<void> {
-    if (topic === undefined) throw new Error('say which topic: `fy topic agenda ls --topic A12`');
+    if (topic === undefined) throw new Error(`say which topic: \`fy ${this.agendaVerb} ls --topic A12\``);
     const read = (await this.client.call('GET /v1/agendas', {
       query: { topic, ...(state === undefined ? {} : { state }), ...(before === undefined ? {} : { before }) },
     })) as {
@@ -300,7 +305,7 @@ export class TopicsController {
         'give exactly one reply: --reply got-it, --choice <option id>, --values <file> or --later <instant>',
       );
     if (flags.reply !== undefined && flags.reply !== 'got-it') throw new Error('--reply takes got-it');
-    if (flags.etag === undefined) throw new Error('give --etag: the one `fy topic agenda show` printed');
+    if (flags.etag === undefined) throw new Error(`give --etag: the one \`fy ${this.agendaVerb} show\` printed`);
     const reply =
       flags.reply === 'got-it'
         ? { type: 'got-it' }
@@ -313,7 +318,10 @@ export class TopicsController {
                 ...(flags.text === undefined ? {} : { text: flags.text }),
                 ...(flags.match === undefined ? {} : { match: flags.match }),
               }
-            : { type: 'form', values: await this.#document(flags.values, 'topic agenda answer --values <path | ->') };
+            : {
+                type: 'form',
+                values: await this.#document(flags.values, `${this.agendaVerb} answer --values <path | ->`),
+              };
     const sent = await this.#send(
       'POST /v1/agendas/:id/answer',
       this.#parse(AgendaReplyInputSchema, { etag: flags.etag, reply }, undefined),
@@ -331,17 +339,18 @@ export class TopicsController {
       throw new Error('--new needs --reason "<why this is a different question>"');
     if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
     if (document === null || typeof document !== 'object' || !('type' in document))
-      throw new Error(
-        `${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it) and \`topic: A12\` or \`newTopic: "<title>"\`: ${ITEM_HELP}`,
-      );
+      throw new Error(`${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it): ${ITEM_HELP}`);
     const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
     const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
-    this.io.success(`item ${made.id ?? ''} created on ${made.topic ?? 'its topic'} (${made.etag ?? ''})`);
+    // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
+    const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${made.topic}` : '';
+    this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
   }
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
   async putItem(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
     const document = await this.#document(file, `agenda put ${id} --file <path | ->`);
+    needsEtag(document, 'agenda', id);
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
     const written = this.#parse(
       ItemReplaceSchema,
@@ -381,7 +390,7 @@ export class TopicsController {
         }
       | undefined;
     if (read?.page === undefined) return false;
-    const item = itemOfRead({ topic: read.topic, agenda: read.agenda, page: read.page });
+    const item = itemOfRead({ id, topic: read.topic, agenda: read.agenda, page: read.page });
     this.io.success(
       documentYaml({ etag: read.etag, ...(item as Record<string, unknown>) }, [
         `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
@@ -458,6 +467,14 @@ export class TopicsController {
   }
 }
 
+/** A rewrite stands on the version it was read at: a file made by hand has none, so the refusal names the way that works, in one line to run. */
+function needsEtag(document: unknown, verb: 'agenda' | AgendaVerbWords, id: string): void {
+  if (document === null || typeof document !== 'object' || 'etag' in document) return;
+  throw new Error(
+    `nothing was written: the file has no \`etag\` (which version of ${id} you changed). Run \`fy ${verb} show ${id} --yaml > item.yaml\`, change the words in item.yaml, then run \`fy ${verb} put ${id} --file item.yaml\`.`,
+  );
+}
+
 /** A file may be the document itself or the document under its key (`topic:` / `agenda:`); anything else is wrapped for the schema to refuse. */
 function wrap(document: unknown, key: string): unknown {
   return document !== null && typeof document === 'object' && key in document ? document : { [key]: document };
@@ -483,7 +500,7 @@ function withoutReplies(document: unknown): unknown {
 
 /** What a ferret reads when its file has no `type`: the one sentence of how an item is written. */
 const ITEM_HELP =
-  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters.';
+  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters; a link goes into its sentence: [what it is](address).';
 
 /** His ticks as comment lines: which steps are done and which are open, in the round they belong to. */
 export function ticksComment(page: ItemPage): readonly string[] {

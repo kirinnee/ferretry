@@ -58,6 +58,22 @@ export class CallBudget {
   }
 }
 
+/**
+ * The ONE daily dollar stop of every ask to Jev: the Warden's own checks and the stuck question spend into the same day's and hour's
+ * dollars under the same cap, so the decision API (Work's waits, the command prompts) asks THROUGH it. A `claim` says whether another call
+ * fits and at what price it is charged; the ticket's `settle` counts what the call cost (a call that failed after sending included).
+ */
+export interface SpendTicket {
+  readonly usdPerMillionInputTokens: number;
+  /** Say what the call cost (nothing given: the estimate stands). Once; at once; the stored day takes it later. */
+  settle(costUsd?: number): void;
+}
+
+export interface DecisionSpend {
+  /** Room for one call of about this many characters: a ticket, or `undefined` when the day or hour is spent. Throws when the day cannot be read. */
+  claim(estimatedChars: number): Promise<SpendTicket | undefined>;
+}
+
 export interface DecisionDeps {
   /** `decisionApi` of the `warden.yaml` in effect. */
   readonly config: () => DecisionApiFile | undefined;
@@ -95,7 +111,14 @@ const questionSet = async (request: DecisionRequest, redactor: WardenTextRedacto
 };
 
 export class WardenDecisions implements DecisionApi {
+  #spend: DecisionSpend | undefined;
+
   constructor(private readonly deps: DecisionDeps) {}
+
+  /** The daily dollar stop, bound once the Warden's own state is there (the feature that owns the day's counters). */
+  bindSpend(spend: DecisionSpend): void {
+    this.#spend = spend;
+  }
 
   async decide(request: DecisionRequest): Promise<DecisionAnswer | null> {
     const settings = this.settings();
@@ -126,16 +149,34 @@ export class WardenDecisions implements DecisionApi {
       });
       return null;
     }
-    if (!this.deps.budget.take(settings.callsPerHour)) return null;
+    let ticket: SpendTicket | undefined;
     try {
       const set = await questionSet(parsed.data, this.deps.redactor);
+      // The day's dollars first: a closed day answers "not sure" without burning an hour's ask. A day that cannot be read is closed
+      // too (fail closed); only a stop that was never bound (no Warden state) lets an ask through unmetered.
+      if (this.#spend !== undefined) {
+        ticket = await this.#spend.claim(JSON.stringify(set).length);
+        if (ticket === undefined) return null;
+      }
+      if (!this.deps.budget.take(settings.callsPerHour)) {
+        ticket?.settle(0);
+        return null;
+      }
       const guard = new JevTriageGuard(this.deps.authorizer, this.deps.stopwatch, {
         endpoint: settings.endpoint,
         model,
         timeoutMs: settings.timeoutMs,
         hosts: [new URL(settings.endpoint).hostname],
+        ...(ticket === undefined ? {} : { usdPerMillionInputTokens: ticket.usdPerMillionInputTokens }),
       });
-      const judged = await guard.judge(set);
+      let judged: Awaited<ReturnType<JevTriageGuard['judge']>>;
+      try {
+        judged = await guard.judge(set);
+      } catch (error) {
+        ticket?.settle(); // it may have been sent: the estimate stands
+        throw error;
+      }
+      ticket?.settle(judged.costUsd ?? 0);
       const yesNo = judged.failure === undefined ? judged.answers[WAKE_QUESTION] : undefined;
       if (yesNo === undefined) return null;
       const answer = DecisionAnswerSchema.safeParse({
@@ -145,6 +186,7 @@ export class WardenDecisions implements DecisionApi {
       return answer.success ? answer.data : null;
     } catch (error) {
       // Text that could not be masked, or a call that threw: nothing is sent or nothing came back, and the caller doubts.
+      ticket?.settle(0); // a reservation that never became a call is given back (a no-op once settled)
       this.deps.warn('a decision could not be asked', { error: String(error) });
       return null;
     }

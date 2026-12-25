@@ -112,9 +112,9 @@ describe('accountPickerOptions', () => {
     const options = accountPickerOptions(
       [
         claudeAccount({
-          displayName: 'Nitroso Studio',
+          displayName: 'Lantern Studio',
           kind: 'claude-code',
-          wrapper: 'claude-auto-nitroso',
+          wrapper: 'claude-auto-lantern',
           defaultModel: 'opus-5',
           models: [
             { id: 'opus-5', available: true },
@@ -127,7 +127,7 @@ describe('accountPickerOptions', () => {
     );
     const searchText = options?.[0]?.searchText ?? '';
 
-    for (const needle of ['nitroso studio', 'claude', 'claude-auto-nitroso', 'opus-5', 'sonnet-5']) {
+    for (const needle of ['lantern studio', 'claude', 'claude-auto-lantern', 'opus-5', 'sonnet-5']) {
       expect(searchText).toContain(needle);
     }
   });
@@ -211,12 +211,12 @@ describe('hintedAccountOption', () => {
     expect(hintedAccountOption(options, 'Claude Atelier')).toBeNull();
     // The stored identities still find the row after its label changes.
     const relabelled = accountPickerOptions(
-      [claudeAccount({ displayName: 'Claude · signed in on this machine — kirin@example.com' })],
+      [claudeAccount({ displayName: 'Claude · signed in on this machine — sam@example.com' })],
       [],
       null,
     );
     expect(hintedAccountOption(relabelled, 'claude-atelier')?.id).toBe(CLAUDE_ID);
-    expect(hintedAccountOption(relabelled, 'Claude · signed in on this machine — kirin@example.com')).toBeNull();
+    expect(hintedAccountOption(relabelled, 'Claude · signed in on this machine — sam@example.com')).toBeNull();
   });
 
   it('ignores a hint naming a runtime that cannot launch, or none at all', () => {
@@ -235,7 +235,7 @@ describe('fleetHarnessLabel', () => {
 });
 
 describe('the New ferret runtime list: one runtime per ready login (O8-9)', () => {
-  const four = ['atomi', 'llm1', 'llm2', 'personal'].map(login =>
+  const four = ['acorn', 'team1', 'team2', 'personal'].map(login =>
     claudeAccount({ id: `rt-${login}`, wrapper: login, displayName: login, credentialId: login }),
   );
 
@@ -251,7 +251,7 @@ describe('the New ferret runtime list: one runtime per ready login (O8-9)', () =
   it('lists four ready Claude logins as four runtimes, pre-filling the first, then Codex after them', () => {
     const options = accountPickerOptions([...four, codexAccount({ wrapper: 'codex-personal' })], [], new Map());
 
-    expect(options?.map(option => option.wrapper)).toEqual(['atomi', 'llm1', 'llm2', 'personal', 'codex-personal']);
+    expect(options?.map(option => option.wrapper)).toEqual(['acorn', 'team1', 'team2', 'personal', 'codex-personal']);
     expect(options?.map(option => option.kind)).toEqual([
       'claude-code',
       'claude-code',
@@ -259,7 +259,7 @@ describe('the New ferret runtime list: one runtime per ready login (O8-9)', () =
       'claude-code',
       'codex',
     ]);
-    expect(firstUsableAccountOption(options)?.wrapper).toBe('atomi');
+    expect(firstUsableAccountOption(options)?.wrapper).toBe('acorn');
   });
 
   it('says nothing is startable only when there is truly no ready login', () => {

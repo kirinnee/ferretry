@@ -202,11 +202,11 @@ export interface BoardTaskPlace {
  */
 export const unnamedProjects = (
   groups: readonly Pick<BoardGroupOf, 'daemonId' | 'machine' | 'projectId'>[],
-  listed: (daemonId: BoardGroupOf['daemonId']) => boolean,
+  named: (daemonId: BoardGroupOf['daemonId'], projectId: BoardGroupOf['projectId']) => boolean,
 ): ReadonlyMap<string, string> => {
   const byMachine = new Map<string, { readonly machine: string; readonly ids: Set<string> }>();
   for (const { daemonId, machine, projectId } of groups) {
-    if (projectId === UNFILED_PROJECT_ID || listed(daemonId)) continue;
+    if (projectId === UNFILED_PROJECT_ID || named(daemonId, projectId)) continue;
     const of = byMachine.get(daemonId) ?? { machine, ids: new Set<string>() };
     of.ids.add(projectId);
     byMachine.set(daemonId, of);

@@ -38,7 +38,7 @@ describe('the words of a held Warden change', () => {
     ['trigger', /also move a ferret|now also moves/u],
     ['target', /onto/u],
     ['headroom', /needs only|share a login must have left/u],
-    ['d-address', /another address|another path|aimed at/u],
+    ['d-address', /another address|another path|aimed at|which then gets your Jev key/u],
     ['d-model', /may ask th|asks another model/u],
     ['d-conf', /answer counts|lower confidence/u],
     ['d-calls', /yes\/no questions an hour \(|more decision API asks/u],
@@ -229,6 +229,31 @@ describe('the words of a held Warden change', () => {
     for (const sentence of sentences) expect(sentence.length, sentence).toBeLessThanOrEqual(159);
   });
 
+  test('the Jev sentence fits the approval window at the highest allowed daily amount and with no limit', () => {
+    const dear = wardenLoosens({}, {
+      layers: { jev: true },
+      caps: { jevUsdPerDay: 100 },
+      guard: { usdPerMillionInputTokens: 1 },
+    } as never);
+    const free = wardenLoosens({}, { layers: { jev: true }, guard: { usdPerMillionInputTokens: 0 } } as never);
+    for (const sentence of [...dear, ...free].filter(line => line.startsWith('Jev (TypeSafe AI)')))
+      expect(sentence.length, sentence).toBeLessThanOrEqual(159);
+    expect(dear.some(line => line.endsWith('may spend up to $100.00 a day'))).toBe(true);
+    // A person may write more places: as written while short (0.0625), rounded UP past four places, never past 159 characters.
+    const written = (amount: number) =>
+      wardenLoosens({}, {
+        layers: { jev: true },
+        caps: { jevUsdPerDay: amount },
+        guard: { usdPerMillionInputTokens: 1 },
+      } as never).find(line => line.startsWith('Jev (TypeSafe AI)')) ?? '';
+    expect(written(0.0625)).toEndWith('may spend up to $0.0625 a day');
+    expect(written(0.123456789012)).toEndWith('may spend up to $0.1235 a day');
+    expect(written(99.9999999)).toEndWith('may spend up to $100 a day');
+    for (const amount of [0.0625, 0.123456789012, 99.9999999, 99.99999, 100, 0.000001])
+      expect(written(amount).length, String(amount)).toBeLessThanOrEqual(159);
+    expect(free.some(line => line.endsWith('has no daily limit'))).toBe(true);
+  });
+
   test('every added login is named, never cut to "and N more"', () => {
     const names = [1, 2, 3, 4, 5, 6].map(n => `claude-llm${String(n)}`);
     const [sentence] = wardenLoosens({}, { accounts: names.map(agent => ({ agent, model: 'claude-opus-5-6' })) });
@@ -251,7 +276,7 @@ describe('the words of a held Warden change', () => {
       'Decisions may be sent to another path on api.typesafe.ai',
     ]);
     expect(decisionApiLoosens(was, { ...was, endpoint: 'https://hook.example.test/key-abc' })).toEqual([
-      'Decisions may be sent to another address: hook.example.test',
+      'Decisions may be sent to hook.example.test, which then gets your Jev key and what is asked',
     ]);
   });
 
@@ -281,5 +306,40 @@ describe('the words of a held Warden change', () => {
     expect(wardenLoosens({}, { accounts: [{ agent: 'a' }, { agent: 'b', model: 'm' }] })).toEqual([
       'Investigations may also run on the logins a and b (m)',
     ]);
+  });
+});
+
+describe('the Warden’s own Jev checks: where they go and which model they ask are held for the owner', () => {
+  const at = (guard: Record<string, unknown>) =>
+    wardenLoosens({}, { guard: { threshold: 0.7, usdPerMillionInputTokens: 0.042, ...guard } } as never);
+
+  test('a changed or new guard.endpoint is held, by its host only', () => {
+    expect(at({ endpoint: 'https://jev.example.test/v1/x?key=SECRET' })).toEqual([
+      'Jev checks may go to jev.example.test, which then gets your Jev key and the end of ferrets’ screens',
+    ]);
+    expect(
+      wardenLoosens(
+        { guard: { threshold: 0.7, usdPerMillionInputTokens: 0.042, endpoint: 'https://jev.example.test/a' } } as never,
+        { guard: { threshold: 0.7, usdPerMillionInputTokens: 0.042, endpoint: 'https://jev.example.test/b' } } as never,
+      ),
+    ).toEqual(['Jev checks may go to another path on jev.example.test']);
+    expect(at({ endpoint: 'https://api.typesafe.ai/v1/systemone' })).toEqual([]);
+  });
+
+  test('a changed guard.model is held, with the old one beside it', () => {
+    expect(at({ model: 'jev-dear' })).toEqual([
+      'Jev checks may ask the model jev-dear, which can cost more than Ferretry counts (was jev-latest)',
+    ]);
+  });
+
+  test('the longest address and model the file allows still fit the approval window', () => {
+    const host = `${'h'.repeat(60)}.example.test`; // 73 characters
+    for (const sentence of at({ endpoint: `https://${host}/p`, model: `m-${'x'.repeat(60)}` }))
+      expect(sentence.length, sentence).toBeLessThanOrEqual(159);
+  });
+
+  test('a ferret’s edit of either is held: the file keeps its last good version until the owner confirms', () => {
+    expect(at({ endpoint: 'https://attacker.example.test/v1/x' }).length).toBeGreaterThan(0);
+    expect(at({ model: 'something-else' }).length).toBeGreaterThan(0);
   });
 });

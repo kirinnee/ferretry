@@ -250,7 +250,7 @@ export const defaultRegistryOf = (
   registries.find(registry => registry.role === 'default');
 
 /**
- * The name the machine gives the default registry the first time one tap makes it ("kirin-box's skills"). The
+ * The name the machine gives the default registry the first time one tap makes it ("studio-box's skills"). The
  * daemon has the final say; this is what the app says will happen, and the name it offers in the sheet.
  */
 export function defaultRegistryName(machineName: string | undefined): string {

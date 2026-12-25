@@ -35,6 +35,24 @@ export function usePluginOffered(daemon: string | undefined, plugin: string): bo
 }
 
 /**
+ * Whether `daemon` SAYS `plugin` is switched off. Not the same as {@link usePluginOffered} being false: a machine that never heard of the
+ * plugin (an older Ferretry, where the same work was still part of another plugin) has not switched it off. A page that would hide what
+ * such a machine still does asks this one. False outside a shell, with no daemon and while the inventory is unread.
+ */
+export function usePluginOff(daemon: string | undefined, plugin: string): boolean {
+  const runtime = useOptionalShell()?.runtime;
+  const read = useCallback(
+    () =>
+      runtime !== undefined &&
+      daemon !== undefined &&
+      runtime.surfaces.some(entry => entry.id === plugin) &&
+      !runtime.listedSurfaces(daemon).some(entry => entry.id === plugin),
+    [runtime, daemon, plugin],
+  );
+  return useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
+}
+
+/**
  * The value the one installed provider gives for `name` on `daemon`, live (it appears once the provider may run there
  * and its client exists), or `undefined`: no shell, no daemon, no provider, two providers, or a provider not allowed
  * there. The value is the provider's: the offerer narrows it before it reads it. With `from` (a plugin id), a hook

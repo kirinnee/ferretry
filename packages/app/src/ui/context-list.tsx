@@ -91,7 +91,7 @@ export function ContextNote({ children }: { readonly children: string }) {
 // ── Failures, in plain words ───────────────────────────────────────────────────────────────────────────────────────
 
 export interface PlainFailure {
-  /** The sentence a person reads: "Liftoff MBP isn't reachable right now". */
+  /** The sentence a person reads: "Office MBP isn't reachable right now". */
   readonly headline: string;
   /** The raw text, for Details only. Absent when the headline already is it. */
   readonly details?: string;
@@ -105,7 +105,7 @@ const ALREADY_PLAIN = /has not granted|passkey|unlock|not allowed|no ferret/iu;
 
 /**
  * A failed read or act, in words a person reads, with the transport's own text kept for Details:
- * "Liftoff MBP isn't reachable right now" rather than "could not reach fyd at 127.0.0.1:…".
+ * "Office MBP isn't reachable right now" rather than "could not reach fyd at 127.0.0.1:…".
  *
  * `answered`: the machine itself answered with a refusal it worded. Its text can say "couldn't reach" or
  * "network error" about somewhere ELSE — a sign-in provider — so it is never read as this machine being

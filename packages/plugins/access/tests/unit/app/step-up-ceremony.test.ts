@@ -394,12 +394,12 @@ describe('running the presence ceremony', () => {
       }))(daemon);
     const held = [{ id: 'aabb', createdAt: INSTANT, origin: ORIGIN }];
 
-    should(await offer([], 'closed', 'Liftoff Browser')).equal("fy passkey window 'Liftoff Browser'");
+    should(await offer([], 'closed', 'Office Browser')).equal("fy passkey window 'Office Browser'");
     // An older machine sends no name: the device's id stands in, which `fy` accepts too.
     should(await offer([], 'closed')).equal('fy passkey window device-one');
-    should(await offer([], 'first-window', 'Liftoff Browser')).be.undefined();
-    should(await offer([], 'reopened', 'Liftoff Browser')).be.undefined();
-    should(await offer(held, 'confirm-existing', 'Liftoff Browser')).be.undefined();
+    should(await offer([], 'first-window', 'Office Browser')).be.undefined();
+    should(await offer([], 'reopened', 'Office Browser')).be.undefined();
+    should(await offer(held, 'confirm-existing', 'Office Browser')).be.undefined();
   });
 
   it('U-P should print the client program the machine says it runs (fy5 on a preview), never a bare fy', async () => {
@@ -409,13 +409,13 @@ describe('running the presence ceremony', () => {
           schema.parse({
             passkeys: [],
             registration: 'closed',
-            deviceName: 'Liftoff Browser',
+            deviceName: 'Office Browser',
             ...(clientName === undefined ? {} : { clientName }),
           }),
       }))(daemon);
 
-    should(await offer('fy5')).equal("fy5 passkey window 'Liftoff Browser'");
-    should(await offer()).equal("fy passkey window 'Liftoff Browser'");
+    should(await offer('fy5')).equal("fy5 passkey window 'Office Browser'");
+    should(await offer()).equal("fy passkey window 'Office Browser'");
   });
 
   it('U-P should answer a closed window with the command already on screen, and keep the old sentence when none is', () => {

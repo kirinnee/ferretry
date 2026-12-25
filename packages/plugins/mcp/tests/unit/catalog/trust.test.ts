@@ -17,7 +17,7 @@ const NOW = '2026-12-17T00:00:00.000Z';
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
 
-const clone = (branch?: string, repo = 'liftoff/app', common = '/w/app/.git'): McpRepoIdentity => ({
+const clone = (branch?: string, repo = 'office/app', common = '/w/app/.git'): McpRepoIdentity => ({
   key: `github.com/${repo}`,
   common,
   origin: `github.com/${repo}`,
@@ -34,7 +34,7 @@ const approve = (
   approveInto(grants, {
     identity,
     scope,
-    ...(scope === 'org' ? { org: 'Liftoff' } : {}),
+    ...(scope === 'org' ? { org: 'Office' } : {}),
     rides: more.rides ?? true,
     name: more.name ?? 'build',
     digest: more.digest ?? A,
@@ -55,7 +55,7 @@ describe('grant ids', () => {
     expect(grantIdOf('repo', clone('a'), true)).toBe(grantIdOf('repo', clone('b'), true));
     expect(grantIdOf('branch', clone('a'), true)).not.toBe(grantIdOf('branch', clone('b'), true));
     expect(grantIdOf('repo', clone('a'), true)).not.toBe(grantIdOf('branch', clone('a'), true));
-    expect(grantIdOf('org', clone('a'), false, 'Liftoff')).toBe(orgGrantId('liftoff'));
+    expect(grantIdOf('org', clone('a'), false, 'Office')).toBe(orgGrantId('office'));
     expect(grantIdOf('org', clone('a'), true)).toBe(orgGrantId(''));
   });
 
@@ -63,7 +63,7 @@ describe('grant ids', () => {
     expect(grantIdOf('repo', clone('a'), false)).not.toBe(grantIdOf('repo', clone('a'), true));
     expect(grantIdOf('repo', clone('a'), false)).not.toBe(grantIdOf('repo', clone('b'), false));
     expect(grantIdOf('repo', clone('a'), false)).not.toBe(
-      grantIdOf('repo', clone('a', 'liftoff/app', '/x/.git'), false),
+      grantIdOf('repo', clone('a', 'office/app', '/x/.git'), false),
     );
     expect(grantIdOf('repo', clone(), false)).toBe(grantIdOf('repo', clone(), false));
   });
@@ -83,7 +83,7 @@ describe('approving into a scope', () => {
     expect(Object.values(branch.grants)).toEqual([
       {
         scope: 'branch',
-        repo: 'github.com/liftoff/app',
+        repo: 'github.com/office/app',
         branch: 'main',
         rides: true,
         via: clone('main'),
@@ -96,13 +96,13 @@ describe('approving into a scope', () => {
     const repo = approve({}, clone('main'), 'repo', { rides: false });
     expect(Object.values(repo.grants)[0]).toMatchObject({
       scope: 'repo',
-      repo: 'github.com/liftoff/app',
+      repo: 'github.com/office/app',
       rides: false,
     });
 
     const org = approve({}, clone('main'), 'org');
-    expect(org.id).toBe(orgGrantId('liftoff'));
-    expect(Object.values(org.grants)[0]).toMatchObject({ scope: 'org', org: 'liftoff', servers: { build: A } });
+    expect(org.id).toBe(orgGrantId('office'));
+    expect(Object.values(org.grants)[0]).toMatchObject({ scope: 'org', org: 'office', servers: { build: A } });
   });
 
   test('approving again changes nothing; another server joins the grant, and the first place stays the grant’s place', () => {
@@ -138,7 +138,7 @@ describe('what covers a repository', () => {
 
   test('a repository grant that rides covers every branch, a worktree (same origin and common directory) and a second clone, never a fork', () => {
     expect(coversOf(repoGrant, clone('other'), []).map(cover => cover.scope)).toEqual(['repo']);
-    expect(coversOf(repoGrant, clone('main', 'liftoff/app', '/elsewhere/app/.git'), [])).toHaveLength(1);
+    expect(coversOf(repoGrant, clone('main', 'office/app', '/elsewhere/app/.git'), [])).toHaveLength(1);
     expect(coversOf(repoGrant, clone('main', 'someone/app'), [])).toEqual([]);
   });
 
@@ -146,7 +146,7 @@ describe('what covers a repository', () => {
     const strict = approve({}, clone('main'), 'repo', { rides: false }).grants;
     expect(coversOf(strict, clone('main'), [])).toHaveLength(1);
     expect(coversOf(strict, clone('other'), [])).toEqual([]);
-    expect(coversOf(strict, clone('main', 'liftoff/app', '/elsewhere/.git'), [])).toEqual([]);
+    expect(coversOf(strict, clone('main', 'office/app', '/elsewhere/.git'), [])).toEqual([]);
   });
 
   test('a folder with no origin is covered only as the folder it is', () => {
@@ -158,19 +158,19 @@ describe('what covers a repository', () => {
 
   test('an organization covers every repository it owns while it is listed, and nothing once it is not', () => {
     const grants = approve({}, clone('main'), 'org').grants;
-    expect(coversOf(grants, clone('x', 'liftoff/other'), ['Liftoff']).map(cover => cover.scope)).toEqual(['org']);
-    expect(coversOf(grants, clone('x', 'liftoff/other'), [])).toEqual([]);
-    expect(coversOf(grants, clone('x', 'someone/other'), ['Liftoff'])).toEqual([]);
-    expect(coversOf(grants, local, ['Liftoff'])).toEqual([]);
+    expect(coversOf(grants, clone('x', 'office/other'), ['Office']).map(cover => cover.scope)).toEqual(['org']);
+    expect(coversOf(grants, clone('x', 'office/other'), [])).toEqual([]);
+    expect(coversOf(grants, clone('x', 'someone/other'), ['Office'])).toEqual([]);
+    expect(coversOf(grants, local, ['Office'])).toEqual([]);
     // Listed by hand, nothing approved in it yet: it covers the repository, and no server.
-    const bare = coversOf({}, clone('x', 'liftoff/other'), ['liftoff']);
+    const bare = coversOf({}, clone('x', 'office/other'), ['office']);
     expect(bare).toHaveLength(1);
     expect(bare[0]?.servers).toEqual({});
   });
 
   test('the widest cover comes first', () => {
     const all = { ...branchGrant, ...repoGrant, ...approve({}, clone('main'), 'org').grants };
-    expect(coversOf(all, clone('main'), ['liftoff']).map(cover => cover.scope)).toEqual(['org', 'repo', 'branch']);
+    expect(coversOf(all, clone('main'), ['office']).map(cover => cover.scope)).toEqual(['org', 'repo', 'branch']);
   });
 });
 

@@ -28,7 +28,7 @@ const git = async (cwd: string, ...args: string[]): Promise<void> => {
 beforeAll(async () => {
   temp = await mkdtemp(path.join(tmpdir(), 'projects-existing-repos-sit-'));
   const home = path.join(temp, 'fy-home');
-  const folder = path.join(temp, 'user-home', 'Workspace', 'nitroso');
+  const folder = path.join(temp, 'user-home', 'Workspace', 'lantern');
   for (const name of ['argon', 'helium']) {
     await mkdir(path.join(folder, name), { recursive: true });
     await git(path.join(folder, name), 'init', '--quiet');
@@ -48,7 +48,7 @@ beforeAll(async () => {
       projects: [
         ProjectInfoSchema.parse({
           id: projectId,
-          name: 'nitroso',
+          name: 'lantern',
           path: folder,
           source: 'existing-folder',
           createdAt: STAMP,

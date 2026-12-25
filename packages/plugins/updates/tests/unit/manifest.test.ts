@@ -1,7 +1,19 @@
 import { describe, expect, test } from 'bun:test';
+import {
+  UPDATES_FORMS_FILE,
+  UPDATES_LATEST,
+  UPDATES_LOG,
+  UPDATES_REPORT,
+  UPDATES_STATE_ID,
+} from '../../contract/index.ts';
 import manifest from '../../manifest.ts';
 
 describe('updates manifest', () => {
+  test('the folder the CLI keeps its looks in is this plugin’s own, and none of the declared files is that file', () => {
+    expect(UPDATES_STATE_ID).toBe(manifest.id);
+    const declared = [UPDATES_LATEST.path, UPDATES_REPORT.path, UPDATES_LOG.path];
+    expect(declared).not.toContain(UPDATES_FORMS_FILE);
+  });
   test("declares today's daemon update routes (harness updates are the harness plugins')", () => {
     expect(manifest.actions.routes.map(route => route.key).sort()).toEqual([
       'GET /v1/daemon/update',

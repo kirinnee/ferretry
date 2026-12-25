@@ -19,9 +19,12 @@ import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtu
 const board = surface('board');
 (board.manifest as unknown as { actions: { routes: unknown[] } }).actions.routes = [
   { key: 'GET /v1/ferrets', keep: true },
+  { key: 'GET /v1/board/projects', keep: true },
 ];
 const surfaces: SurfaceEntry[] = [...CORE, board];
 const READ = '["GET /v1/ferrets",[],[],[]]';
+/** The Board's kept project names: gone at every moment the ferret list is. */
+const NAMES = '["GET /v1/board/projects",[],[],[]]';
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
@@ -44,11 +47,18 @@ function rig(answer: ConstructorParameters<typeof FakeTransport>[0]) {
   /** The device already holds one read of this machine, and of another one. */
   const seed = async (): Promise<void> => {
     for (const daemon of ['d1', 'other']) {
-      await held.for(daemon).get(READ);
-      await held.for(daemon).put(READ, { etag: '"e1"', body: { rows: [daemon] } });
+      for (const read of [READ, NAMES]) {
+        await held.for(daemon).get(read);
+        await held.for(daemon).put(read, { etag: '"e1"', body: { rows: [daemon] } });
+      }
     }
   };
-  const holds = async (daemon: string): Promise<boolean> => (await held.for(daemon).get(READ)) !== undefined;
+  const holds = async (daemon: string): Promise<boolean> => {
+    const [read, names] = [await held.for(daemon).get(READ), await held.for(daemon).get(NAMES)];
+    // They go together: a machine whose names stayed while its ferrets went is a fault, never "held".
+    if ((read === undefined) !== (names === undefined)) throw new Error('one kept read went without the other');
+    return read !== undefined;
+  };
   return { backing, held, transport, daemons, runtime, seed, holds };
 }
 
@@ -188,10 +198,16 @@ function device() {
     runtime.connection('d1');
     await settle();
     const seed = async (): Promise<void> => {
-      await held.for('d1').get(READ);
-      await held.for('d1').put(READ, { etag: '"e1"', body: { rows: ['d1'] } });
+      for (const read of [READ, NAMES]) {
+        await held.for('d1').get(read);
+        await held.for('d1').put(read, { etag: '"e1"', body: { rows: ['d1'] } });
+      }
     };
-    const holds = async (): Promise<boolean> => (await held.for('d1').get(READ)) !== undefined;
+    const holds = async (): Promise<boolean> => {
+      const [read, names] = [await held.for('d1').get(READ), await held.for('d1').get(NAMES)];
+      if ((read === undefined) !== (names === undefined)) throw new Error('one kept read went without the other');
+      return read !== undefined;
+    };
     return { runtime, seed, holds };
   };
   return { open };

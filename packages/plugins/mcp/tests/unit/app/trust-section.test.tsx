@@ -21,7 +21,7 @@ const ITEMS: readonly McpTrustItem[] = [
   {
     id: '0000000000000001',
     scope: 'branch',
-    label: 'github.com/liftoff/app',
+    label: 'github.com/office/app',
     branch: 'feature/x',
     where: 'feature/x',
     servers: ['build'],
@@ -39,7 +39,7 @@ const ITEMS: readonly McpTrustItem[] = [
   {
     id: '0000000000000003',
     scope: 'org',
-    label: 'liftoff',
+    label: 'office',
     servers: [],
     rides: true,
     org: 'waiting',
@@ -62,7 +62,7 @@ describe('DOM tests — Settings › MCP › Trusted repositories', () => {
       [...root.querySelectorAll('[data-mcp-trust-item]')].map(item => item.getAttribute('data-mcp-trust-item')),
     ).toEqual(['branch', 'repo', 'org', 'org']);
     const first = root.querySelector('[data-mcp-trust-item="branch"]') as HTMLElement;
-    expect(first.querySelector('[data-mcp-trust-label]')?.textContent).toBe('github.com/liftoff/app');
+    expect(first.querySelector('[data-mcp-trust-label]')?.textContent).toBe('github.com/office/app');
     expect(first.querySelector('[data-mcp-trust-scope-text]')?.textContent).toBe(
       'Branch feature/x · approved servers run only where you approved them (feature/x)',
     );

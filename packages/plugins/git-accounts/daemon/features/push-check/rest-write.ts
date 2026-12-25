@@ -1,4 +1,7 @@
-/** Known writes whose effects stay inside the repository named by the endpoint. No repository administration. */
+/**
+ * Known writes whose effects stay inside the repository named by the endpoint. No repository administration, and no commit
+ * status or check run: a ferret may start a check again, but a result it wrote itself would count as a green check for a merge.
+ */
 const WRITES: Readonly<Record<string, readonly RegExp[]>> = {
   POST: [
     /^pulls$/u,
@@ -10,7 +13,6 @@ const WRITES: Readonly<Record<string, readonly RegExp[]>> = {
     /^actions\/runs\/[0-9]+\/(?:rerun|rerun-failed-jobs|cancel)$/u,
     /^actions\/jobs\/[0-9]+\/rerun$/u,
     /^check-runs\/[0-9]+\/rerequest$/u,
-    /^statuses\/[A-Za-z0-9_-]+$/u,
   ],
   PATCH: [/^(?:pulls|issues)\/[0-9]+$/u, /^(?:pulls|issues)\/comments\/[0-9]+$/u],
   PUT: [
