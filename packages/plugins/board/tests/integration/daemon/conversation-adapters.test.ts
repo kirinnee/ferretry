@@ -137,7 +137,7 @@ describe('git asked about a working copy', () => {
     });
 
     expect(await world.copies.repositoryOf('/a')).toBe('kirinnee/ferretry');
-    expect(await world.copies.repositoryOf('/b')).toBe('sam-oss/other');
+    expect(await world.copies.repositoryOf('/b')).toBe('kirinnee/other');
     expect(await world.copies.repositoryOf('/c')).toBeNull();
     expect(world.asked.filter(line => line.includes('ssh -G work-gh'))).toHaveLength(1);
   });
