@@ -4,6 +4,7 @@
  * a wait that is not answered is ended by `clock.elapse`, never by a real timer.
  */
 import { describe, it } from 'bun:test';
+import type { Pause } from '../../../contract/index.ts';
 import should from 'should';
 import { METER_WAIT_MS, type MeterRead, SpendMeter } from '../../../daemon/lib/budget/meter.ts';
 import { WINDOW_BUCKET_MS } from '../../../daemon/lib/context/fold-state.ts';
@@ -51,8 +52,15 @@ class Clock {
 /** A port that can be made never to answer, and answers what it held when it is let go. */
 class Gate {
   hang = false;
+  /** Only the NEXT call never answers; the ones after it do. */
+  hangFirst = false;
   #held: (() => void)[] = [];
   async pass(): Promise<void> {
+    if (this.hangFirst) {
+      this.hangFirst = false;
+      await new Promise<void>(resolve => this.#held.push(resolve));
+      return;
+    }
     if (!this.hang) return;
     await new Promise<void>(resolve => this.#held.push(resolve));
   }
@@ -98,6 +106,10 @@ interface Rig {
   notifyCalls: number;
   /** The most stops that ran at the same time. */
   mostStopsAtOnce: number;
+  /** What the check said in the daemon log. */
+  logs: string[];
+  /** The cells of a login, to let it spend more. */
+  spendMore: (login: 'office' | 'home', atIso: string, dollars: number) => void;
   /** The owner's open limit notices, and the ones closed. */
   open: { ref: string; id: string }[];
   closed: string[];
@@ -107,6 +119,8 @@ interface Rig {
   recentFails: boolean;
   alternativeFails: boolean;
   /** A new service over the same machine: what a restart does. */
+  /** How long one stop takes, on the rows' clock. */
+  stopMs: number;
   restart: () => void;
   /** The raise lands but its answer comes late (Asks wrote the item), and a repeat is refused as another wording. */
   conflictOnRepeat: boolean;
@@ -119,7 +133,7 @@ const BOTH = {
   ],
 } satisfies BudgetConfig;
 
-const rig = (options: { officeSpend?: number } = {}): Rig => {
+const rig = (options: { officeSpend?: number; restored?: Readonly<Record<string, Pause>> } = {}): Rig => {
   const clock = new Clock();
   const gates = new Map<string, Gate>();
   const gate = (name: string): Gate => {
@@ -149,7 +163,10 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
     notifyFails: 0,
     notifyCalls: 0,
     mostStopsAtOnce: 0,
+    stopMs: 0,
     restart: () => undefined,
+    logs: [],
+    spendMore: () => undefined,
     open: [],
     closed: [],
     complete: 'yes',
@@ -181,7 +198,7 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
         );
       },
     },
-    { sleep: clock.sleep, waitMs: METER_WAIT_MS },
+    { nowMs: () => clock.now, sleep: clock.sleep, waitMs: METER_WAIT_MS, log: line => world.logs.push(line) },
   );
   const raisedKeys = new Set<string>();
   let stopsNow = 0;
@@ -195,6 +212,7 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
       meter,
       nowMs: () => clock.now,
       sleep: clock.sleep,
+      log: line => world.logs.push(line),
       republish: async () => {
         await gate('republish').pass();
         world.republished += 1;
@@ -220,6 +238,7 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
         try {
           await gate('stop').pass();
           await gate(`stop:${one.id}`).pass();
+          if (world.stopMs > 0) await clock.sleep(world.stopMs);
         } finally {
           stopsNow -= 1;
         }
@@ -275,7 +294,16 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
         },
       },
     });
+  world.spendMore = (login, atIso, dollars) => {
+    const bucket = Math.floor(Date.parse(atIso) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS;
+    ledgers[login].windows[`${String(bucket)}|${login}|claude-opus-5-5`] = {
+      micros: dollars * 1_000_000,
+      calls: 1,
+      unpricedCalls: 0,
+    };
+  };
   world.service = make();
+  world.service.restore(options.restored ?? {});
   world.restart = () => {
     world.service = make();
   };
@@ -458,7 +486,8 @@ describe('what the minute check keeps when waits are late', () => {
     r.live = Array.from({ length: 10 }, (_, at) => session(`s${String(at + 10)}`, 'office'));
     r.gate('stop').hang = true;
     await minute(r);
-    should(r.mostStopsAtOnce).be.belowOrEqual(4);
+    // 4 at first; the ones that did not answer step back, the last worker goes on (one more): never all ten.
+    should(r.mostStopsAtOnce).be.belowOrEqual(5);
     r.gate('stop').release();
     await flush();
     await minute(r);
@@ -562,5 +591,82 @@ describe('what the closing of old notices needs to be sure of', () => {
     await minute(r);
     await advance(r, 1_000);
     should(r.closed).eql(['A8']);
+  });
+});
+
+describe('a read that never answers does not leave the check blind', () => {
+  /** The first call of this port never answers; the rest do. A login that passes its limit after the hang is stopped within 5 minutes. */
+  for (const port of ['config', 'ferrets', 'read', 'liveSessions'] as const) {
+    it(`should stop a login that passes its limit after the first ${port} read never answered, within 5 minutes and with no restart`, async () => {
+      const r = rig({ officeSpend: port === 'liveSessions' ? 70 : 50 });
+      r.gate(port).hangFirst = true;
+      await minute(r);
+      // The login passes its limit after the hang began.
+      r.spendMore('office', '2026-10-30T11:30:00Z', 20);
+      for (let at = 0; at < 5 && !r.stopped.includes('s1'); at += 1) await minute(r);
+      should(r.stopped).containEql('s1');
+      should(r.stopped).containEql('s2');
+      should(r.logs.some(line => line.includes('let go and asked anew'))).be.true();
+      // The late answer of the first call changes nothing: nobody is stopped twice, one notice per login.
+      r.gate(port).release();
+      await flush();
+      await minute(r);
+      should(new Set(r.stopped).size).equal(r.stopped.length);
+      should(r.raised.filter(notice => notice.login === 'office')).have.length(1);
+      should(r.logs.some(line => line.includes('answers again'))).be.true();
+    });
+  }
+});
+
+const restoredOffice: Readonly<Record<string, Pause>> = {
+  office: { period: 'daily', level: 'over_hard', limitUsd: 60, resetsAtMs: START + 12 * 3_600_000, timeZone: 'UTC' },
+};
+
+describe('a restart does not open a login that was stopped', () => {
+  it('should keep the restored pause while the first list of ferrets takes longer than its limit', async () => {
+    const r = rig({ restored: restoredOffice });
+    r.gate('ferrets').hangFirst = true;
+    for (let at = 0; at < 3; at += 1) {
+      await minute(r);
+      should(Object.keys(r.service.holds())).containEql('office');
+    }
+  });
+
+  it('should keep the restored pause for ever while the first list never answers', async () => {
+    const r = rig({ restored: restoredOffice });
+    r.gate('ferrets').hang = true;
+    for (let at = 0; at < 8; at += 1) await minute(r);
+    should(Object.keys(r.service.holds())).containEql('office');
+  });
+});
+
+describe('stops that never end do not take the other stops with them', () => {
+  for (const hung of [0, 1, 3, 4]) {
+    it(`should stop 24 new ferrets in a few minutes when ${String(hung)} stops never end`, async () => {
+      const r = rig();
+      r.stopMs = 3_000;
+      const stuck = Array.from({ length: hung }, (_, at) => session(`H${String(at)}`, 'office'));
+      for (const one of stuck) r.gate(`stop:${one.id}`).hang = true;
+      r.live = [...stuck, ...Array.from({ length: 24 }, (_, at) => session(`n${String(at)}`, 'office'))];
+      const fresh = (): number => r.stopped.filter(id => id.startsWith('n')).length;
+      await minute(r);
+      if (hung === 0) should(fresh()).equal(24);
+      for (let at = 0; at < 5 && fresh() < 24; at += 1) {
+        const step = await minute(r);
+        should(step.tookMs).be.below(MINUTE);
+      }
+      should(fresh()).equal(24);
+    });
+  }
+
+  it('should tell the owner once every ferret has been asked, not "could not be stopped" for the ones it had no time for yet', async () => {
+    const r = rig();
+    r.stopMs = 6_000;
+    r.live = Array.from({ length: 24 }, (_, at) => session(`n${String(at)}`, 'office'));
+    for (let at = 0; at < 4; at += 1) await minute(r);
+    const office = r.raised.filter(notice => notice.login === 'office');
+    should(office).have.length(1);
+    should(office[0]?.stopped).have.length(24);
+    should(office[0]?.failed).have.length(0);
   });
 });

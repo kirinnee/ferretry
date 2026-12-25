@@ -231,7 +231,12 @@ export default implementDaemon(manifest, {
         history: async ferret => await sessions.history(ferret),
         archived: sinceMs => sessions.archived(sinceMs),
       },
-      { sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal), waitMs: METER_WAIT_MS },
+      {
+        nowMs,
+        sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
+        waitMs: METER_WAIT_MS,
+        log: line => kernel.log.warn(line),
+      },
     );
     let published: Readonly<Record<string, Pause>> = {};
     let pauseRecordDamaged = false;
@@ -253,6 +258,7 @@ export default implementDaemon(manifest, {
       meter,
       nowMs,
       sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
+      log: line => kernel.log.warn(line),
       republish: async () => {
         const holds = budget.holds();
         for (const [login, pause] of Object.entries(holds)) {
