@@ -25,6 +25,7 @@ import {
   VerdictAnswerSchema,
   VerdictRequestSchema,
 } from './rounds.ts';
+import { rebuildEndpoints } from './rebuild-endpoints.ts';
 import { LoopRowSchema } from './wire.ts';
 import {
   WatchApproveRequestSchema,
@@ -105,6 +106,9 @@ export const LoopsEndpoints = endpoints({
   roundRun: endpoint('GET /v1/rounds/:task/run', { response: RoundRunRowSchema, names: task }),
   /** What the task's detail view draws: the run, the round, the judge and the watch. */
   roundDetail: endpoint('GET /v1/rounds/:task/detail', { response: RoundDetailSchema, names: task }),
+
+  // ─── the rebuild loop's three answers (rebuild-endpoints.ts) ──────────────────────────────────────────────────
+  ...rebuildEndpoints,
 
   // ─── a task's watch ───────────────────────────────────────────────────────────────────────────────────────────
   watch: endpoint('GET /v1/watches/:task', { response: WatchRowSchema, names: task }),
