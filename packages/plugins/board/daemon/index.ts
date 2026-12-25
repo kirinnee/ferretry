@@ -86,6 +86,7 @@ export default implementDaemon(manifest, {
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
+      reviews: stateOf('reviews') as BoardDefs['reviews'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
@@ -101,6 +102,7 @@ export default implementDaemon(manifest, {
       moving: async ({ card: task, ...rest }) => await ctx.hooks.decide(CardMoving, { task: task, ...rest }),
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
       product: 'ferretry',
+      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
@@ -290,7 +292,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes({ ...workSubsystem(world.work, world.spec), move: world.stage }),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
