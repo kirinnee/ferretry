@@ -125,7 +125,6 @@ export interface PassDeps {
   readonly books: Pick<BookStore, 'read'>;
   readonly board: Pick<RoundBoard, 'facts'>;
   readonly tries: Pick<Tries, 'land'>;
-  readonly settings: (project: string) => RebuildSettings;
 }
 
 /** What only GitHub can still show, in one sentence; empty when there is nothing. */

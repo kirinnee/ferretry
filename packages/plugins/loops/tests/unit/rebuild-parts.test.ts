@@ -233,7 +233,6 @@ describe('the words of a pass', () => {
       books: r.books,
       board: r.fakes.board,
       tries: r.fakes.tries,
-      settings: () => r.fakes.settings,
     });
     return { r, words };
   };
@@ -269,7 +268,6 @@ describe('the words of a pass', () => {
       books: r.books,
       board: { facts },
       tries: r.fakes.tries,
-      settings: () => r.fakes.settings,
     });
 
     const said = (await words(ENTRY, sha(1, 1), { moved: true })) ?? '';

@@ -148,7 +148,7 @@ export function buildRebuild(input: {
     elsewhere: {
       owns: run => RebuildEngine.owns(run),
       stop: async (run, reason) => await engine.stop(run, reason),
-      passWords: passWords({ runs: parts.runs, books, board: parts.board, tries, settings }),
+      passWords: passWords({ runs: parts.runs, books, board: parts.board, tries }),
     },
     start: new RebuildStart({ ...shared, kick }),
     answers: {
