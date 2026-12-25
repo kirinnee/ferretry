@@ -363,12 +363,13 @@ export class WorkService {
     return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });
   }
 
-  /** What an answer "no loop" says beside itself when rounds of the task still run, or may (the Board just started): nothing else ends them. */
+  /** What an answer "no loop" says beside itself when rounds of the task still run, or may: nothing else ends them. Loops says its runs
+   * every 15 s, so for a task at work "none that I know of" is never "none": a run started a moment ago would go on with nobody told. */
   private stillOnRounds(task: Task, decision: LoopDecision | undefined): Pick<WorkMoveResponse, 'rounds'> {
     const rounds = this.ports.rounds;
     if (decision?.loop !== 'no' || rounds === undefined) return {};
     if (rounds.has(task.id)) return { rounds: 'running' };
-    return rounds.settling() && task.work.stage === 'work' ? { rounds: 'not-known' } : {};
+    return rounds.live() && task.work.stage === 'work' ? { rounds: 'not-known' } : {};
   }
 
   /** The history line of a loop answer: who said it, and what is known (a ferret's report of the owner's words says so). */
