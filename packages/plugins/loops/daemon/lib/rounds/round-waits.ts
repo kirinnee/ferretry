@@ -136,7 +136,7 @@ export const ROUND_WAITS = {
   'start-refused': {
     where: 'runner',
     told: 'lead',
-    words: /could not start/iu,
+    words: /could not start|waits:/iu,
     wakes: 'the same request id is accepted',
     withinLooks: 1,
     end: { afterMs: 45 * MIN, becomes: 'missed' },
@@ -170,15 +170,16 @@ export const ROUND_WAITS = {
     end: 'open-told',
     proof: 'runner',
   },
+  // Silent for the first five minutes (the records are still loading after a start), then the run's own line says it (step-failing.ts); after 45 minutes the owner gets one item.
+  // Nobody is TOLD by a message (there is nobody to tell yet): the run's own line and, after 45 minutes, the owner's item say it (step-failing.ts, stuck-run-items.ts).
   'lead-unknown': {
     where: 'runner',
     told: 'nobody',
     words: /./u,
-    wakes: 'the roster is complete',
+    wakes: 'the roster is complete: the line and the item go',
     withinLooks: 1,
-    end: 'open-told',
+    end: { afterMs: 45 * MIN, becomes: 'on' },
     proof: 'runner',
-    owed: 'B8',
   },
   'money-says-no': {
     where: 'runner',
@@ -436,6 +437,16 @@ export const ROUND_WAITS = {
     wakes: 'Asks is back: the item is raised within 1 look',
     withinLooks: 1,
     end: 'open-told',
+    proof: 'runner',
+  },
+  // A step of the run that throws at every look: after five minutes of the same failure the run's reason carries one line, after 45 minutes the owner gets one item (step-failing.ts).
+  'step-failing': {
+    where: 'stop',
+    told: 'owner',
+    words: /Stuck since/iu,
+    wakes: 'a step of the run works: the line and the item go',
+    withinLooks: 1,
+    end: { afterMs: 45 * MIN, becomes: 'on' },
     proof: 'runner',
   },
   'lead-ended': {

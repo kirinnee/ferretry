@@ -41,12 +41,15 @@ export class Fakes {
   started: { requestId: string; runtime: string; prompt: string; lead: string; folder: string }[] = [];
   /** requestId -> ferret id: a replay of a start answers the SAME ferret, as the real one does. */
   private byRequest = new Map<string, string>();
-  standings = new Map<string, RoleStanding>();
+  /** The lead is running unless a test says it ended. */
+  standings = new Map<string, RoleStanding>([['fy-lead', 'live']]);
   stopped: string[] = [];
   startRefusal:
     | string
     | { readonly over: true; readonly sentence: string }
     | { readonly certain: true; readonly sentence: string }
+    /** The shape the real adapter gives for a refusal that has a code (the machine's own "overloaded" one among them). */
+    | { readonly code: string; readonly sentence: string }
     | {
         readonly kind: 'unknown' | 'later' | 'needs-yes';
         readonly scope?: 'run' | 'task-day' | 'project-day' | 'machine-day';

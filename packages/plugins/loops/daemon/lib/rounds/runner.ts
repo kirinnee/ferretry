@@ -52,12 +52,14 @@ import {
   type BreakerTrip,
   BREAKER_MESSAGES,
   OWNER_CHOICES,
+  DEFAULT_ROUND_CAP,
   evaluateBreaker,
   readMakeSpec,
   stepBackLine,
 } from '../../../contract/index.ts';
 import { leadGoneReason } from '../../../contract/round-run.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { busyCauseOf, busyToLead, startedToLead, type StuckRun, StepFailing } from './step-failing.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
@@ -338,6 +340,8 @@ const moneyWaitReason = (money: Exclude<MoneyDecision, { readonly kind: 'allow' 
 export class RoundRunner {
   /** A start whose request id a failed launch burnt, by id: three answers of that kind make the round missed (memory only). */
   readonly #burnt = new Map<string, number>();
+  /** Starts that waited for room and whose lead was told so, by request id: the lead is told once more when each starts (memory only). */
+  readonly #waitedForRoom = new Set<string>();
   /**
    * Observed time another refusal (a login or runner away, a pack limit, a timed-out money check) has stood, per request id: a look counts at
    * most 30 s (a sleeping computer is not time Ferretry watched), and another wait of the seat (the money says no) starts it again.
@@ -346,7 +350,21 @@ export class RoundRunner {
   /** The same arithmetic for a refusal that waiting never clears: its two minutes begin with ITS first look, never with minutes of another refusal. */
   readonly #certainSince = new Map<string, { readonly ms: number; readonly at: number }>();
 
-  constructor(private readonly deps: RunnerDeps) {}
+  /** The line of a run whose step fails every time (B8): its own file. */
+  readonly #failing: StepFailing;
+
+  constructor(private readonly deps: RunnerDeps) {
+    this.#failing = new StepFailing({
+      nowMs: deps.nowMs,
+      setReason: async (run, reason, requestId) => await deps.runs.setReason(run, reason, requestId),
+      warn: deps.warn,
+    });
+  }
+
+  /** The runs that have stood still for 45 minutes, and the tasks that moved again since the last call: what the owner's items are made of. */
+  stuckRuns(): { readonly stuck: readonly StuckRun[]; readonly recovered: readonly string[] } {
+    return { stuck: this.#failing.stuckRuns(), recovered: this.#failing.recovered() };
+  }
 
   /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
@@ -357,9 +375,10 @@ export class RoundRunner {
     }
     for (const run of await this.deps.runs.active()) {
       try {
-        await this.step(run);
+        await this.#failing.looked(run, await this.step(run));
       } catch (error) {
         this.deps.warn('a round step failed', { task: run.task, error: String(error) });
+        await this.#failing.failed(run);
       }
     }
     await this.deliverOutbox();
@@ -494,7 +513,13 @@ export class RoundRunner {
 
   /** Why an entry is no longer worth telling, or `undefined` when it still is. */
   private async stale(entry: PendingEntry): Promise<string | typeof LEAD_NOT_KNOWN | undefined> {
-    if (this.deps.nowMs() - entry.createdAt > OUTBOX_GIVE_UP_MS) return 'it was not delivered within a day';
+    // Whether the lead is known comes BEFORE the clock: right after a start the records are loading, and an entry must not be struck out then.
+    // What is owed to a lead that has ENDED is never struck out by the clock: the lead is told when it runs again (an item says so meanwhile).
+    if (this.deps.nowMs() - entry.createdAt > OUTBOX_GIVE_UP_MS) {
+      if (entry.recipient === entry.lead && (await this.deps.ferrets.leadStanding(entry.lead)) === 'unknown')
+        return LEAD_NOT_KNOWN;
+      if (!(await this.leadHasEnded(entry))) return 'it was not delivered within a day';
+    }
     // A stored decision is told whatever the run does next. A wait or a wake is about a moment: gone with the moment.
     if (!entry.terminal) {
       if (entry.runState !== 'active' || entry.runGeneration !== entry.generation)
@@ -512,6 +537,15 @@ export class RoundRunner {
       return standing === 'gone' ? `${entry.recipient} is gone` : undefined;
     }
     return (await this.deps.ferrets.standing(entry.recipient)) !== 'live' ? `${entry.recipient} is gone` : undefined;
+  }
+
+  /** The lead of this run is there (a record) and not running: it ended, it is not gone. */
+  private async leadHasEnded(entry: PendingEntry): Promise<boolean> {
+    return (
+      entry.recipient === entry.lead &&
+      (await this.deps.ferrets.leadStanding(entry.lead)) === 'live' &&
+      (await this.deps.ferrets.standing(entry.lead)) !== 'live'
+    );
   }
 
   private async deliver(entry: PendingEntry): Promise<void> {
@@ -691,11 +725,18 @@ export class RoundRunner {
         role: intent.role,
         reason: refusal,
       });
-      // A refusal that waiting never clears (no such harness, a model that cannot be served, the folder, the state home) is counted: three
-      // looks and the round is missed, for EVERY role. Any other refusal (a login or runner away for two minutes, a pack limit, a timed-out
+      // A computer that has no room now is not a failed launch: it never counts toward a missed round (it is a wait named by its cause,
+      // and after 45 minutes the owner gets an item).
+      // The computer's own refusal comes as a plain string (a fake) or as { code, sentence } (the real adapter): read the sentence in both forms.
+      const busy = busyCauseOf(refusal);
+      // A busy line on the run is true only while the refusals say so.
+      if (busy === undefined) await this.#failing.notBusy(run);
+      else await this.#failing.busy(run, busy);
+      // A refusal that waiting never clears (no such harness, a model that cannot be served, the folder, the state home) is missed after two
+      // minutes of it, for EVERY role. Any other refusal (a login or runner away for two minutes, a pack limit, a timed-out
       // money check) is told once and tried on every look; a round that has been refused for 45 minutes is missed.
       const certain = typeof started.error !== 'string' && 'certain' in started.error && started.error.certain === true;
-      {
+      if (busy === undefined) {
         // Observed time, never a count of looks: a look is at most 30 s. A harness that is being updated is "not installed" for a moment, so a
         // certain refusal is missed only after two minutes of it, not after three looks (45 s).
         const now = this.deps.nowMs();
@@ -725,16 +766,26 @@ export class RoundRunner {
             intent.role === 'design-reviewer',
           );
       }
+      if (busy !== undefined) this.#waitedForRoom.add(intent.requestId);
       await this.tell(
         step,
         step.round.visit,
-        `refused:${intent.slot}:v${String(intent.visit)}:${refusedKind(started.error)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
+        `refused:${intent.slot}:v${String(intent.visit)}:${busy === undefined ? refusedKind(started.error) : `busy-${busy}`}`,
+        busy === undefined
+          ? `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`
+          : busyToLead(step.round.n, intent.role, busy),
       );
       return waits(burnt ? 'launch-burnt' : certain ? 'start-refused-certain' : 'start-refused');
     }
     this.#refusedSince.delete(intent.requestId);
     this.#certainSince.delete(intent.requestId);
+    if (this.#waitedForRoom.delete(intent.requestId))
+      await this.tell(
+        step,
+        step.round.visit,
+        `started:${intent.slot}:v${String(intent.visit)}`,
+        startedToLead(step.round.n, intent.role),
+      );
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
     const deadline =
       intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
@@ -1389,7 +1440,7 @@ export class RoundRunner {
       const ledger = await this.ledgerOf(run, facts);
       const trip = evaluateBreaker({
         rounds: ledger.rounds.map(each => [...each.needs]),
-        roundCap: 5,
+        roundCap: DEFAULT_ROUND_CAP,
         missedRounds: ledger.missed,
         ...(facts.deadlineMs === undefined ? {} : { deadlineMs: facts.deadlineMs }),
         nowMs: this.deps.nowMs(),

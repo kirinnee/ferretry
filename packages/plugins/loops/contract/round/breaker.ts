@@ -10,14 +10,19 @@
  *  - `deadline-passed`: the card's deadline has passed.
  * Pure: the clock arrives as `nowMs`, so the same input always trips the same way.
  */
+import { ROUND_CAP_DEFAULT, ROUNDS_MISSED_LIMIT } from '@ferretry/plugin-board/contract';
 import { z } from 'zod';
 import { FindingSchema, type Finding } from './finding.ts';
 import { trackRepeats } from './repeats.ts';
 
-export const DEFAULT_ROUND_CAP = 5;
+/**
+ * The owner's decision of 5 November 2026 (agenda item A394, "hard stop at 6 rounds: Yes"): six rounds, then the loop stops and asks.
+ * It was written as 5 by mistake; do not lower it again without asking the owner.
+ */
+export const DEFAULT_ROUND_CAP = ROUND_CAP_DEFAULT;
 export const SAME_NEEDS_ROUNDS = 3;
 export const REPEAT_LIMIT = 2;
-export const MISSED_ROUNDS_LIMIT = 2;
+export const MISSED_ROUNDS_LIMIT = ROUNDS_MISSED_LIMIT;
 
 /** What the owner may answer when the loop stops. The same four every time, so the answer is a button. */
 export const OWNER_CHOICES = ['more-rounds', 'split', 'change-spec', 'drop'] as const;

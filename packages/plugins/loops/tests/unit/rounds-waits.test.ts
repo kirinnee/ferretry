@@ -13,14 +13,14 @@ const toLead = (r: Rig): string[] => r.fakes.sent.filter(each => each.ferret ===
 const rows = Object.entries(ROUND_WAITS) as [string, WaitRow][];
 
 describe('the record', () => {
-  test('nobody is told only for a wait that ends within 90 minutes, or one that is owed (and one is)', () => {
+  test('nobody is told only for a wait that ends within 90 minutes, or one that is owed (none is)', () => {
     for (const [key, row] of rows) {
       if (row.told !== 'nobody' || row.owed !== undefined) continue;
       expect(typeof row.end === 'object' ? row.end.afterMs : Number.POSITIVE_INFINITY, key).toBeLessThanOrEqual(
         ROUND_TIMES.buildMs,
       );
     }
-    expect(rows.filter(([, row]) => row.owed !== undefined).map(([key]) => key)).toEqual(['lead-unknown']);
+    expect(rows.filter(([, row]) => row.owed !== undefined).map(([key]) => key)).toEqual([]);
   });
 
   test('every row says what wakes it, and a row that names a wake within looks has a positive count unless nothing wakes it', () => {
@@ -48,6 +48,49 @@ describe('B1: a start whose request id a failed launch burnt', () => {
     await r.ticks(2);
     expect((await r.round(1))?.missed).toBe(true);
     expect(toLead(r).filter(message => message.includes('could not start'))).toHaveLength(1);
+  });
+});
+
+describe('a computer with no room: a wait, never a missed round', () => {
+  test('the lead is told once and told to do nothing; many refusals miss nothing; the run says why after five minutes; the start goes on when there is room', async () => {
+    const r = await rig();
+    r.fakes.startRefusal = 'The machine is overloaded; try again in a few minutes.';
+    await r.ticks(8);
+    expect((await r.round(1))?.missed).toBeFalsy();
+    const told = toLead(r).filter(message => message.includes('waits: this computer is too busy'));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('you are told');
+    expect(toLead(r).some(message => message.includes('could not start'))).toBe(false);
+    r.fakes.advance(6 * 60_000);
+    await r.ticks(1);
+    expect((await r.run())?.reason ?? '').toMatch(/^Waiting since .*too busy to start another ferret/u);
+    r.fakes.startRefusal = undefined;
+    await r.ticks(2);
+    expect((await r.round(1))?.missed).toBeFalsy();
+    expect((await r.run())?.reason ?? null).toBeNull();
+  });
+
+  test('the real shape of the refusal ({ code, sentence }) is a busy computer too', async () => {
+    const r = await rig();
+    r.fakes.startRefusal = {
+      code: 'runner_unavailable',
+      sentence: 'The machine is overloaded; try again in a few minutes.',
+    };
+    await r.ticks(4);
+    expect((await r.round(1))?.missed).toBeFalsy();
+    expect(toLead(r).filter(message => message.includes('waits: this computer is too busy'))).toHaveLength(1);
+  });
+
+  test('a full disk says so, and a refusal of another kind takes the busy line away', async () => {
+    const r = await rig();
+    r.fakes.startRefusal = 'The disk is nearly full; try again in a few minutes.';
+    await r.ticks(2);
+    r.fakes.advance(6 * 60_000);
+    await r.ticks(1);
+    expect((await r.run())?.reason ?? '').toContain('Free some space');
+    r.fakes.startRefusal = 'the login of this runtime has ended';
+    await r.ticks(1);
+    expect((await r.run())?.reason ?? null).toBeNull();
   });
 });
 

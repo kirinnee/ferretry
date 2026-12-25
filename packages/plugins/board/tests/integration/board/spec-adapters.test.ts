@@ -327,3 +327,10 @@ describe('AsksSpecTopics.standing', () => {
     should((await made(' \n ')).key).equal(`board.approvals:${PROJECT as string}`);
   });
 });
+
+describe('the sentence the owner reads about when rounds stop', () => {
+  it('names the real cap and the real missed-rounds limit (one place: the breaker)', () => {
+    should(ROUNDS_STOPS).containEql(`after ${String(DEFAULT_ROUND_CAP)} rounds`);
+    should(ROUNDS_STOPS).containEql(`after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`);
+  });
+});
