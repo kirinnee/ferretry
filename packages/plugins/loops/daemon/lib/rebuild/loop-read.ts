@@ -12,7 +12,7 @@ import {
   STORED_ROLE,
 } from '../../../contract/index.ts';
 import type { RoleRecord, RoundMeta } from '../round-store.ts';
-import { smallNotes } from './result-notes.ts';
+import { smallNotes } from './small-notes.ts';
 
 /** What other plugins know of one ferret: Ferrets' model, the start line's wait and Usage's figures. Every part may be missing. */
 export interface SeatKnown {

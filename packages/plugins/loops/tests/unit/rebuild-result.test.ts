@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { EMPTY_BOOK, type Book, type RoundRunRow } from '../../contract/index.ts';
-import { smallNotes } from '../../daemon/lib/rebuild/result-notes.ts';
+import { smallNotes } from '../../daemon/lib/rebuild/small-notes.ts';
 import { RebuildResults, type ResultRecordOut } from '../../daemon/lib/rebuild/results.ts';
 import { RepairAll, repairWords } from '../../daemon/lib/rebuild/repair.ts';
 

@@ -5,7 +5,7 @@
  */
 import type { Result } from '@ferretry/std';
 import type { Book, RoundRunRow } from '../../../contract/index.ts';
-import { smallNotes } from './result-notes.ts';
+import { smallNotes } from './small-notes.ts';
 import type { ResultFacts } from './results.ts';
 
 export interface RepairFacts {

@@ -3,7 +3,7 @@
  * raises its one result item. Told BEFORE the run is ended, so a crash cannot lose it; told twice it says the same twice.
  */
 import type { Book, RoundRunRow } from '../../../contract/index.ts';
-import { smallNotes } from './result-notes.ts';
+import { smallNotes } from './small-notes.ts';
 
 /** What the Board's result item is made of (`work.loopResult`). */
 export interface ResultRecordOut {
