@@ -51,7 +51,7 @@ test('an edit that is not the owner’s (false → true) is HELD: the login stay
   const outcome = await w.port.write(LOGINS_CONFIG, 'work', { patch: { allowAutoMove: true } });
 
   expect(outcome.kind).toBe('held');
-  if (outcome.kind === 'held') expect(outcome.sentences[0]).toContain('is allowed for automatic moves');
+  if (outcome.kind === 'held') expect(outcome.sentences[0]).toBe('The Warden may move ferrets to and from the login work by itself.');
   expect(w.marked()).toBeUndefined();
   expect(w.state().state).toBe('held');
   expect(w.state().inEffect).toBe(true);

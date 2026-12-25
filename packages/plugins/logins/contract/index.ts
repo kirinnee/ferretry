@@ -9,7 +9,7 @@ import {
   defineHook,
   definePort,
   defineState,
-  type Loosens,
+  type LooseningPlace,
   neverLoosens,
   type Word,
 } from '@ferretry/kernel/contract';
@@ -57,6 +57,7 @@ import {
 export * from './login-names.ts';
 export * from './login-need.ts';
 export * from './quota-notes.ts';
+export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
 export * from './renewal-wire.ts';
@@ -402,10 +403,10 @@ export const LOGINS_HEALTH = defineState({
 /**
  * What a login file loosens: only the mark "allowed for automatic moves". Its `budget` is no part of it: nothing measures a limit
  * written in a login file (Usage reads config/usage.yaml only), so taking one out or raising it loosens nothing. The login's id
- * is the file name, which the config layer knows; the sentence names it through `id`.
+ * is the file name, which the config layer knows; the sentence names it through `id`, and says "this login" when it is not known.
  */
 export function loginLoosening(
-  id: string,
+  id: string | undefined,
   before: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
   after: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
 ): readonly string[] {
@@ -413,18 +414,23 @@ export function loginLoosening(
   // waits for the owner, a NEW file that carries it included. Turning it off, or deleting the file, only tightens.
   const marked =
     after?.allowAutoMove === true && before?.allowAutoMove !== true
-      ? [`login "${id}" is allowed for automatic moves (the Warden may move ferrets to and from it by itself)`]
+      ? [`The Warden may move ferrets to and from ${id === undefined ? 'this login' : `the login ${id}`} by itself.`]
       : [];
   return marked;
 }
 
 /**
- * The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". It holds the mark "allowed for
- * automatic moves" AND every edit that would send the login's key somewhere it did not go before (`keyRouteSentences`).
+ * The `loosens` of the collection. It holds the mark "allowed for automatic moves" AND every edit that would send the login's key
+ * somewhere it did not go before (`keyRouteSentences`). The kernel tells it the file's own name (`place.name`), so the sentences say
+ * "the login amber" and, with no name, "this login".
  */
-export const loginFileLoosens: Loosens<LoginFile> = (before, after) => [
-  ...loginLoosening('this login', before, after),
-  ...keyRouteSentences('this login', before, after),
+export const loginFileLoosens = (
+  before: LoginFile | undefined,
+  after: LoginFile,
+  place?: LooseningPlace,
+): readonly string[] => [
+  ...loginLoosening(place?.name, before, after),
+  ...keyRouteSentences(place?.name === undefined ? 'this login' : `the login ${place.name}`, before, after),
 ];
 
 /** `config/logins/<id>.yaml`. `configure`-axis: a remote editor needs `fleet.configure`. */

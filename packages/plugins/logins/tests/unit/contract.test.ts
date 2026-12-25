@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  loginFileLoosens,
   HarnessLoginSubmissionSchema,
   HarnessLoginSubmitRequestSchema,
   LOGIN_KINDS,
@@ -103,7 +104,8 @@ describe('logins contract', () => {
     expect(loginLoosening('a', {}, on)).toHaveLength(1);
     expect(loginLoosening('a', off, on)).toHaveLength(1);
     expect(loginLoosening('a', undefined, on)).toHaveLength(1);
-    expect(loginLoosening('a', {}, on)[0]).toContain('login "a" is allowed for automatic moves');
+    expect(loginLoosening('a', {}, on)).toEqual(['The Warden may move ferrets to and from the login a by itself.']);
+    expect(loginLoosening(undefined, {}, on)).toEqual(['The Warden may move ferrets to and from this login by itself.']);
     expect(loginLoosening('a', on, on)).toEqual([]);
     expect(loginLoosening('a', on, off)).toEqual([]);
     expect(loginLoosening('a', on, {})).toEqual([]);
@@ -113,5 +115,21 @@ describe('logins contract', () => {
     expect(
       loginLoosening('a', { budget: { daily: { hard: 5 } } }, { ...on, budget: { daily: { hard: 9 } } }),
     ).toHaveLength(1);
+  });
+
+  test('the collection\'s loosens names the login through the place it is told, and says "this login" without one, in every sentence', () => {
+    const on = { allowAutoMove: true } as never;
+    const moved = (path: string) =>
+      ({ store: 'environment', harness: 'claude-code', env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: path } }) as never;
+    expect(loginFileLoosens(undefined, on, { name: 'amber', names: () => [] })).toEqual([
+      'The Warden may move ferrets to and from the login amber by itself.',
+    ]);
+    expect(loginFileLoosens(undefined, on)).toEqual(['The Warden may move ferrets to and from this login by itself.']);
+    expect(loginFileLoosens(moved('https://a.example.test'), moved('https://b.example.test'), { name: 'amber', names: () => [] })[0]).toBe(
+      'the login amber would send its key to b.example.test (now a.example.test)',
+    );
+    expect(loginFileLoosens(moved('https://a.example.test'), moved('https://b.example.test'))[0]).toBe(
+      'this login would send its key to b.example.test (now a.example.test)',
+    );
   });
 });
