@@ -17,6 +17,8 @@ export interface ScreenRef {
   readonly label: string;
   readonly icon?: string;
   readonly navOrder?: number;
+  /** The plugin whose place stands for this one while it is on (`nav.insteadOf`). */
+  readonly insteadOf?: string;
   /** `none`: drawn without the shell's chrome (`ScreenDecl.chrome`). */
   readonly chrome?: 'none';
 }
@@ -54,6 +56,7 @@ export function viewsOf(surfaces: readonly SurfaceEntry[]): Views {
         label: screen.nav?.label ?? screen.title ?? entry.title,
         ...(screen.nav?.icon === undefined ? {} : { icon: screen.nav.icon }),
         ...(screen.nav === undefined ? {} : { navOrder: screen.nav.order }),
+        ...(screen.nav?.insteadOf === undefined ? {} : { insteadOf: screen.nav.insteadOf }),
         ...(screen.chrome === undefined ? {} : { chrome: screen.chrome }),
       };
       screens.set(`${entry.id}.${screen.id}`, ref);
@@ -79,6 +82,18 @@ export function viewsOf(surfaces: readonly SurfaceEntry[]): Views {
     },
   };
 }
+
+/**
+ * Whether `screen` is a place of `daemon`: that machine has its plugin on (a `/` path is no machine's, so always), and the plugin it
+ * stands in for is off there. The plan lists what ANY paired machine has; the nav and the command bar ask this for the one on screen.
+ */
+export const isPlaceOf = (
+  screen: ScreenRef,
+  daemon: string | undefined,
+  offeredOn: (daemon: string | undefined, plugin: string) => boolean,
+): boolean =>
+  (screen.path.startsWith('/') || offeredOn(daemon, screen.plugin)) &&
+  (screen.insteadOf === undefined || !offeredOn(daemon, screen.insteadOf));
 
 export type NavEntry =
   | { readonly kind: 'screen'; readonly screen: ScreenRef }

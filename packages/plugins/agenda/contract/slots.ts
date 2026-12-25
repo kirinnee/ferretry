@@ -67,21 +67,7 @@ export function isAgendaConversationSlotProps(props: unknown): props is AgendaCo
   return typeof candidate.ferret === 'string' && typeof candidate.ask === 'string';
 }
 
-// ─── the topic page (Work E16) ─────────────────────────────────────────────────────────────────────────────────
-
-/**
- * The topic page's tabs and lines that other plugins fill (`/topic/:topic`). A topic HOLDS tasks, and the tasks and the watches on
- * them are Board's and Loops': the page offers a slot for each and mounts whatever panel an installed plugin contributes, so a
- * machine without Board shows the topic with its Tasks tab saying nothing is there. The slot's `subject` is the topic's ask id.
- */
-/** The Tasks tab: the topic's tasks in the nine Work lanes (Board). */
-export const AGENDA_TOPIC_TASKS_SLOT = 'agenda.topic-tasks' as const;
-/** The Watches tab: the watches running on the topic's tasks, each with its quiet count and last check (Loops). */
-export const AGENDA_TOPIC_WATCHES_SLOT = 'agenda.topic-watches' as const;
-/** The header's health line: On track, At risk or Off track, from the topic's tasks (Board). */
-export const AGENDA_TOPIC_HEALTH_SLOT = 'agenda.topic-health' as const;
-/** The Log tab's checks: the recent checks of the watches on the topic's tasks, newest first (Loops). */
-export const AGENDA_TOPIC_CHECKS_SLOT = 'agenda.topic-checks' as const;
+// ─── on a topic's page and an item's page ──────────────────────────────────────────────────────────────────────
 
 /**
  * A line on a Decisions row of the topic page: the control a plugin adds for the agenda it is about (Board: the spec gate's version and
@@ -97,24 +83,14 @@ export const AGENDA_DECISION_ACTION_SLOT = 'agenda.decision-action' as const;
  */
 export const AGENDA_ITEM_WORK_SLOT = 'agenda.item-work' as const;
 
-/** Every slot Agenda's pages offer, in one list a test can pair against the panels other plugins contribute. */
+/** Every slot Agenda's pages offer but the one Topics names (`ITEM_TOPIC_PAGE_SLOT`, a page of a topic inside an item), in one list a test can pair against the panels other plugins contribute. */
 export const AGENDA_SLOTS = [
   AGENDA_CONVERSATION_SLOT,
   AGENDA_BANNER_SLOT,
-  AGENDA_TOPIC_TASKS_SLOT,
-  AGENDA_TOPIC_WATCHES_SLOT,
-  AGENDA_TOPIC_HEALTH_SLOT,
-  AGENDA_TOPIC_CHECKS_SLOT,
   AGENDA_DECISION_ACTION_SLOT,
   AGENDA_ITEM_WORK_SLOT,
 ] as const;
 export type AgendaSlot = (typeof AGENDA_SLOTS)[number];
-
-/** What the topic page hands the panels in its slots, besides the shell's `subject` (the topic's ask id). */
-export interface AgendaTopicSlotProps {
-  /** The topic's ask id (`A12`): the same text as the slot's `subject`. */
-  readonly topic: string;
-}
 
 /** What a Decisions row hands the panels in {@link AGENDA_DECISION_ACTION_SLOT}, besides the shell's `subject` (the agenda's id). */
 export interface AgendaDecisionSlotProps {

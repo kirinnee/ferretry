@@ -32,7 +32,7 @@ import {
 } from './lib/work/no-review-service.ts';
 import { roundsHere } from './lib/work/no-rounds.ts';
 import { named, plural, type RealChange, shortSha } from './lib/work/real-change.ts';
-import { neverTiny } from './lib/work/never-tiny.ts';
+import { fourAtTheEnd } from './lib/work/never-tiny.ts';
 import { quickDoneOwed } from './lib/work/quick-path.ts';
 import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding } from './lib/work/review-gate.ts';
 
@@ -182,7 +182,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
             needs.warn(`the names of what changed are not in the history of ${formatTaskRef(task)}: ${String(error)}`),
           );
       if (why === 'unseen') {
-        const four = neverTiny(task);
+        const four = fourAtTheEnd(task);
         const ends = endOf(task) === 'built' ? 'Built' : 'Done';
         // The sentence is the owner's to read first, and it is the same for each of the four.
         return await asks.raise(entry, {
@@ -317,7 +317,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
       const choice = answer.answer.choice;
       if (choice !== ACCEPT && choice !== (item.why === 'no-plan' ? REVIEW_IT : LEAVE_OPEN))
         return { refused: 'that is not one of the answers this question offers', kind: 'final' };
-      return await service.answered(item, choice, answer.answerId, committed);
+      return await service.answered(item, choice, answer.answerId, committed, text);
     },
   };
 }
