@@ -268,9 +268,31 @@ describe('Board for <ferret> (S-0449)', () => {
 });
 
 describe('the app nav', () => {
+  /** The nav of the stock layout on a machine that has `off` switched off, as the rail draws it (`useNavTargets`); no other is paired. */
+  const navWithout = (off: readonly string[]): readonly string[] =>
+    planFrame(
+      resolveLayout(DEFAULT_LAYOUT, 'wide'),
+      viewsOf(generated.surfaces.filter(entry => !off.includes(entry.id))),
+    )
+      .nav.entries.filter(
+        entry => entry.kind !== 'screen' || isPlaceOf(entry.screen, 'dm1', (_, plugin) => !off.includes(plugin)),
+      )
+      .map(entry => (entry.kind === 'screen' ? entry.screen.label : entry.item));
+
+  it('has Topics where the Agenda stood on a machine whose Agenda is off, and no place of a part that is off', () => {
+    expect(navWithout(['agenda', 'board', 'loops'])).toEqual([
+      'Ferrets',
+      'Topics',
+      'Waiting on you',
+      'Projects',
+      'Insights',
+      'settings',
+    ]);
+    expect(navWithout(['agenda', 'topics'])).not.toContain('Topics');
+  });
+
   it('has no Conversations place (O8-12) and carries Projects between Board and Insights, as v4’s bar did', () => {
-    const plan = planFrame(resolveLayout(DEFAULT_LAYOUT, 'wide'), views);
-    expect(plan.nav.entries.map(entry => (entry.kind === 'screen' ? entry.screen.label : entry.item))).toEqual([
+    expect(navWithout([])).toEqual([
       'Ferrets',
       'Agenda',
       'Waiting on you',
