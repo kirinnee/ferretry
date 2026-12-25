@@ -777,3 +777,103 @@ describe('B187: a daemon message drawn with a quoted or tree line is still read 
     should(composerRows(promptNotUnderRule)).deepEqual({ first: 2, last: 2 });
   });
 });
+
+/**
+ * Claude Code 2.1.353, a real pane (jaimee's frame of the app's Compact, `/compact` typed, Enter never pressed): the slash
+ * menu is drawn UNDER the composer's closing rule and its highlighted row starts with an indented `❯`.
+ */
+describe('a slash menu under the composer is not the composer', () => {
+  const RULE = '─'.repeat(80);
+  const frame = [
+    '● Noted.',
+    '',
+    '✻ Sautéed for 25s · done 12:53 AM',
+    '',
+    RULE,
+    '❯\u00a0/compact',
+    RULE,
+    '  ❯ /compact                    Free up context by summarizing the',
+    '                                conversation so far',
+    '    /autocompact                Set how full the context gets before',
+    '                                auto-summarizing',
+    '',
+    '',
+  ].join('\n');
+  const cursor = { x: 10, y: 5 };
+
+  it('reads the typed command from the composer row, as typed input', () => {
+    const composer = readComposer(frame, cursor);
+    should(composer?.text).equal('/compact');
+    should(composer?.placeholder).be.false();
+    should(composerRows(frame)).deepEqual({ first: 5, last: 5 });
+  });
+
+  it('proves the payload landed, so Enter can be pressed', () => {
+    const landing = composerLanding(
+      { visible: frame, alive: true, dead: false, promptReady: false, cursorX: 10, cursorY: 5 },
+      '/compact',
+      false,
+    );
+    should(landing).equal('chars');
+  });
+
+  it('still reads an empty composer under no menu, and a menu row with no composer above it as itself', () => {
+    should(readComposer(['x', RULE, '❯ ', RULE, '  ⏵⏵ bypass permissions on'].join('\n'), { x: 2, y: 2 })?.text).equal(
+      '',
+    );
+    should(composerRows('  ❯ one\n  ❯ two\n')).deepEqual({ first: 1, last: 1 });
+  });
+});
+
+/** The rows nella asked for: what every typed message goes through, with and without a menu drawn under the composer. */
+describe('typed messages through the Claude composer (rows beside the slash-menu fix)', () => {
+  const RULE = '─'.repeat(80);
+  const FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)';
+  /** Claude's layout: the answer, a blank row, the composer between two rules, then the footer or a menu. */
+  const frameOf = (composer: readonly string[], below: readonly string[] = [FOOTER]): string =>
+    ['● Noted.', '', '✻ Cooked for 0s · done 12:52 AM', '', RULE, ...composer, RULE, ...below].join('\n');
+  const MENU = (name: string, blurb: string): string[] => [
+    `  ❯ ${name}                    ${blurb}`,
+    '    /autocompact                Set how full the context gets',
+  ];
+  const landing = (visible: string, text: string, row: number, x: number) =>
+    composerLanding({ visible, alive: true, dead: false, promptReady: false, cursorX: x, cursorY: row }, text, false);
+
+  it.each([
+    ['an ordinary message', 'hello there, please look at offers.md', undefined],
+    ['a message that starts with a slash and matches no command', '/tmp is full, please look', undefined],
+    ['a message that starts with the prompt glyph', '❯ is what your prompt looks like', undefined],
+    ['a message that starts with a slash, menu open', '/model', MENU('/model', 'Set the AI model for Claude Code')],
+    [
+      'a message that starts with a slash, menu open under a longer line',
+      '/compact',
+      MENU('/compact', 'Free up context by summarizing the'),
+    ],
+    ['an ordinary message, a menu open under it', 'at-mention @offers', MENU('@offers.md', 'a file')],
+  ] as const)('reads %s as typed input and proves it landed', (_name, text, menu) => {
+    const frame = frameOf([`❯ ${text}`], menu);
+    const composer = readComposer(frame, { x: text.length + 2, y: 5 });
+    should(composer?.text).equal(text);
+    should(composer?.placeholder).be.false();
+    should(composerRows(frame)).deepEqual({ first: 5, last: 5 });
+    should(landing(frame, text, 5, text.length + 2)).equal('chars');
+  });
+
+  it('reads a two-row draft whole when a menu is open under it', () => {
+    const frame = frameOf(['❯ first row', '  second row'], MENU('/model', 'Set the AI model'));
+    should(composerRows(frame)).deepEqual({ first: 5, last: 6 });
+    should(readComposer(frame, { x: 13, y: 6 })?.text).equal('first row\nsecond row');
+  });
+
+  it('keeps an empty composer empty with or without a menu', () => {
+    for (const below of [[FOOTER], MENU('/model', 'Set the AI model')]) {
+      const composer = readComposer(frameOf(['❯ '], below), { x: 2, y: 5 });
+      should(composer?.text).equal('');
+    }
+  });
+
+  it('keeps an indented prompt-shaped row INSIDE the draft a continuation, as before', () => {
+    const frame = frameOf(['❯ [message]', '  ❯ quoted line', '  and the end']);
+    should(composerRows(frame)).deepEqual({ first: 5, last: 7 });
+  });
+});

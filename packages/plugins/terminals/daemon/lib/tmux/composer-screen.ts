@@ -146,11 +146,30 @@ function promptRowOfRuledDraft(lines: readonly string[], at: number): number {
   if (!CLAUDE_QUEUE_CONTINUATION.test(lines[at] as string)) return at;
   for (let index = at - 1; index >= 1; index -= 1) {
     const line = lines[index] as string;
-    if (FLUSH_RULE.test(line)) return at;
+    if (FLUSH_RULE.test(line)) return composerAboveRule(lines, index) ?? at;
     if (FLUSH_PROMPT.test(line)) return FLUSH_RULE.test(lines[index - 1] as string) ? index : at;
     if (line.trim() !== '' && !CLAUDE_QUEUE_CONTINUATION.test(line)) return at;
   }
   return at;
+}
+
+/**
+ * The prompt row of the flush-left composer a rule at `rule` CLOSES, or `undefined` when it closes none.
+ *
+ * Claude draws its slash menu (typing `/compact`) UNDER the composer's closing rule, one row per command with the
+ * highlighted one marked `  ❯ /compact   Free up context…`. That row is prompt-shaped, indented and the bottom-most, so
+ * it was read as the composer: the text read `/compact   Free up context by summarizing the …`, the cursor sat above
+ * it, the landing proof failed, Enter was never pressed and the command stayed typed behind an open menu (Claude Code
+ * 2.1.353, measured on a real pane). The composer is the flush-left prompt row between two flush rules, so an indented
+ * prompt-shaped row BELOW a closing rule is a menu row, never the composer.
+ */
+function composerAboveRule(lines: readonly string[], rule: number): number | undefined {
+  for (let index = rule - 1; index >= 1; index -= 1) {
+    const line = lines[index] as string;
+    if (FLUSH_PROMPT.test(line)) return FLUSH_RULE.test(lines[index - 1] as string) ? index : undefined;
+    if (line.trim() !== '' && !CLAUDE_QUEUE_CONTINUATION.test(line)) return undefined;
+  }
+  return undefined;
 }
 
 /**
