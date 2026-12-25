@@ -9,6 +9,7 @@ import {
   requireValidTask,
 } from '../../daemon/lib/board/index.ts';
 import {
+  type SpecEffects,
   SpecService,
   type SpecApprovalDraft,
   type AutonomyDraft,
@@ -63,6 +64,8 @@ export const workWorld = (
     readonly repository?: string | null;
     /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
     readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
+    /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
+    readonly hisPress?: SpecEffects['hisPress'];
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -153,6 +156,7 @@ export const workWorld = (
   };
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
+    ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
     ...(options.roundsInUse === true
       ? {
           rounds: {

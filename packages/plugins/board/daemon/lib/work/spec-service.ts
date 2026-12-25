@@ -58,6 +58,7 @@ import type { BoardWrite, WriteStamp } from '../board/ports.ts';
 import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
+import { type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
 import { asksMergedGreen } from './github-moves.ts';
 import {
@@ -131,6 +132,11 @@ export interface SpecEffects {
    * What the rounds need to be asked at a write. Absent: no such check, as before.
    */
   rounds?: SpecRounds;
+  /**
+   * The owner's "Build it" that is the yes to this task's plan already (`his-press.ts`), if there is one. Absent, or a read that fails:
+   * he is asked, as ever.
+   */
+  hisPress?(task: Task, ferret: string): Promise<HisPress | undefined>;
 }
 
 /** The two things a write asks about the rounds: are they in use, and where could their CI checks run. */
@@ -233,6 +239,7 @@ export class SpecService {
     caller: BoardCaller,
     requestId?: string,
   ): Promise<WorkSpecResponse> {
+    const press = await this.hisPress(id, caller);
     const done = await this.act(id, caller, requestId, { spec: request }, async (held, context) => {
       const work = this.requireTriaged(held);
       if (work.stage !== 'spec')
@@ -261,6 +268,10 @@ export class SpecService {
         rounds.changes.length === 0 && rounds.after === ''
           ? wrote
           : withEvent(wrote, { type: 'note', text: roundsNote(rounds.changes, rounds.after).slice(0, 2000) }, context);
+      if (press !== undefined && takesHisPress(written, version, decided.reasons)) {
+        const said = withEvent(written, { type: 'note', text: pressNote(press) }, context);
+        return await this.approved(said, { ...decided, reasons: [pressReason(held, press)] }, 'owner', context);
+      }
       return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided, context);
     });
     // A newer version replaces the question about the older one: the owner is asked about the spec that stands.
@@ -676,6 +687,15 @@ export class SpecService {
     const ready = readyForRounds(markdown, { repository });
     if (ready.refusal !== undefined) throw new BoardError('invalid', ready.refusal);
     return { markdown: ready.markdown, changes: ready.changes, after: ready.after ?? '' };
+  }
+
+  /** His press on an item of the ferret that writes this plan, looked for only where one can count. */
+  private async hisPress(id: TaskId, caller: BoardCaller): Promise<HisPress | undefined> {
+    if (this.effects.hisPress === undefined || caller.kind !== 'ferret') return undefined;
+    const task = await this.ports.store.get(id);
+    if (task === undefined || (task.assignee ?? task.owner) !== caller.ferret) return undefined;
+    if (task.work.spec !== undefined || !smallAndSafe(task)) return undefined;
+    return await this.effects.hisPress(task, caller.ferret).catch(() => undefined);
   }
 
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */
