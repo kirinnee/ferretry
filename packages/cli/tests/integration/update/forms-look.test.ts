@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FsForms } from '../../../src/adapters/update/forms-look.ts';
@@ -190,6 +190,25 @@ describe('FsForms.holders — who still has a database open', () => {
       child.kill();
       await child.exited;
     }
+  });
+
+  test('a process table with a process that has no fd folder, a descriptor that is no link, and a holder without a name', async () => {
+    const root = await home();
+    await mkdir(join(root, 'state/conversation'), { recursive: true });
+    await writeFile(join(root, 'state/conversation/index.sqlite'), '');
+    // A made-up process table, so every catch is reached every time (the real /proc only reaches them by luck).
+    const proc = join(root, 'proc');
+    // The walk stops at the first holder and a folder listing has no fixed order, so the two broken processes come FIRST,
+    // alone: both of their catches are reached for sure. Only then the holder is added.
+    await mkdir(join(proc, '101'), { recursive: true });
+    await mkdir(join(proc, '102/fd'), { recursive: true });
+    await writeFile(join(proc, '102/fd/3'), 'a plain file: reading it as a link fails');
+    expect(await new FsForms(PLACE, proc).holders(root)).toBeUndefined();
+    await mkdir(join(proc, '103/fd'), { recursive: true });
+    await symlink(join(await realpath(join(root, 'state')), 'conversation/index.sqlite'), join(proc, '103/fd/3'));
+    expect(await new FsForms(PLACE, proc).holders(root)).toBe(
+      'a program (process 103) still has conversation/index.sqlite open',
+    );
   });
 
   test('a system without /proc (a Mac) claims nothing: only stopNew proves the new daemon is gone', async () => {
