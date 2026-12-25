@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   checkRun,
   commitRef,
+  endRef,
   folderName,
   identityEnv,
   landing,
@@ -24,10 +25,12 @@ describe('names that go into a ref and a folder', () => {
   test.each([0, -1, 1.5, Number.NaN])('generation %p is refused', generation => {
     expect(checkRun({ task: 'F1', generation }).ok).toBe(false);
   });
-  test('a try keeps its plain name first, then numbered ones', () => {
+  test('a try, and the save at the end of a run, keep their plain name first, then numbered ones', () => {
     expect(tryRef(run, 3, 1)).toBe('refs/ferretry/loops/F12/g2/try-3');
     expect(tryRef(run, 3, 2)).toBe('refs/ferretry/loops/F12/g2/try-3-2');
     expect(commitRef(run, 'abc')).toBe('refs/ferretry/loops/F12/g2/commit/abc');
+    expect(endRef(run, 1)).toBe('refs/ferretry/loops/F12/g2/try-end');
+    expect(endRef(run, 3)).toBe('refs/ferretry/loops/F12/g2/try-end-3');
   });
 });
 

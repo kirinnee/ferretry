@@ -260,17 +260,15 @@ export interface SeatWords {
 
 // ── what is told outside ────────────────────────────────────────────────────────────────────────────────────────────────
 
-const LOOP_NOW_ROLES = [
-  'builder',
-  'checks',
-  'reviewer',
-  'dampener',
-  'quick-fix',
-  'judge',
-  'checkpointer',
-  'redesign',
-] as const;
-export type LoopNowRole = (typeof LOOP_NOW_ROLES)[number];
+export type LoopNowRole =
+  | 'builder'
+  | 'checks'
+  | 'reviewer'
+  | 'dampener'
+  | 'quick-fix'
+  | 'judge'
+  | 'checkpointer'
+  | 'redesign';
 
 /** The result the owner reads, with its small notes. */
 export interface LoopResults {

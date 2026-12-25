@@ -257,6 +257,8 @@ export const NOT_RAISERS: Readonly<Record<string, string>> = {
   [`${P}core/asks/daemon/lib/topics/service.ts`]:
     'Asks itself: it takes a raise; the raising part’s tests check the words',
   [`${P}plugins/agenda/daemon/lib/board-wire.ts`]: 'reads `raisedBy` of a row to draw it; raises nothing',
+  [`${P}plugins/loops/daemon/lib/rebuild/engine.ts`]:
+    'its `this.raise(key, what)` only starts the clock of one trouble and asks nothing of the owner; the engine raises no item, notice or push itself',
 };
 
 /** Raisers with no test of their words. EMPTY, and it stays so: a new raiser gets a row of {@link COVERED} with its test instead. */
