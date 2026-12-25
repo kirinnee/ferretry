@@ -54,6 +54,7 @@ test('R-0036 GET /healthz is open to any caller, never stored, and a booted host
         sessionProtocol: 'ferretry-relay/2',
         boot: { phase: 'ready', step: 'jobs', stepElapsedSeconds: 0, elapsedSeconds: 0 },
         eventLoop: { lagMs: 0, maxLagMs: 0, p99Ms: 0, stalls: 0 },
+        refusedStores: 0,
       });
     }
   } finally {
