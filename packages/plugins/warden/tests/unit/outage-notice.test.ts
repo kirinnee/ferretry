@@ -14,6 +14,8 @@ interface Rig {
   now: number;
   outages: readonly Outage[];
   waiting: number;
+  down: boolean;
+  tests: number;
   on: boolean;
   refuse: boolean;
 }
@@ -25,6 +27,8 @@ const rig = (): Rig => {
     now: T0,
     outages: [],
     waiting: 3,
+    down: true,
+    tests: 0,
     on: true,
     refuse: false,
     notice: undefined as never,
@@ -40,6 +44,10 @@ const rig = (): Rig => {
       },
     },
     outages: async () => state.outages,
+    seenDown: () => state.down,
+    test: async () => {
+      state.tests += 1;
+    },
     waiting: async () => state.waiting,
     armed: async () => state.on,
     nowMs: () => state.now,
@@ -80,13 +88,13 @@ describe('one quiet item for an outage that lasts', () => {
     should(raise?.members).eql([`outage:${String(T0)}`]);
     should(raise?.request.subject).containEql('api.anthropic.com').and.containEql('api.openai.com');
     should(raise?.request.subject).containEql('Jul 30, 5:00 PM PDT');
-    should(raise?.request.why).containEql('3 ferrets wait');
+    should(raise?.request.why).containEql('3 ferrets are open on this computer');
     should(raise?.request.howToResolve).containEql('by themselves');
     should(raise?.request.notice).be.true();
     should(raise?.request.ping).be.undefined();
   });
 
-  it('should say "1 ferret waits", and say nothing of ferrets when none is alive', async () => {
+  it('should say "1 ferret is open on this computer", and say nothing of ferrets when none is alive', async () => {
     // Arrange
     const one = rig();
     one.outages = [{ since: T0 }];
@@ -102,8 +110,8 @@ describe('one quiet item for an outage that lasts', () => {
     await none.notice.look();
 
     // Assert
-    should(one.raised[0]?.request.why).containEql('1 ferret waits');
-    should(none.raised[0]?.request.why).not.containEql('wait for it');
+    should(one.raised[0]?.request.why).containEql('1 ferret is open on this computer');
+    should(none.raised[0]?.request.why).not.containEql('open on this computer');
   });
 
   it('should find the same item again after a restart in the middle: the same one member, the same words', async () => {
@@ -188,6 +196,42 @@ describe('one quiet item for an outage that lasts', () => {
     await subject.notice.look();
 
     // Assert
+    should(subject.raised.length).equal(1);
+  });
+
+  it('should NOT raise from a ledger a restart left open until this process has seen the outage itself: unknown raises and closes nothing', async () => {
+    // Arrange
+    const subject = rig();
+    subject.outages = [{ since: T0 }];
+    subject.now = T0 + 40 * MINUTE;
+    subject.down = false;
+
+    // Act
+    await subject.notice.look();
+
+    // Assert
+    should(subject.tests).equal(1);
+    should(subject.raised).be.empty();
+    should(subject.resolved).be.empty();
+  });
+
+  it('should raise after a restart when its own test says the connection is still down', async () => {
+    // Arrange
+    const subject = rig();
+    subject.outages = [{ since: T0 }];
+    subject.now = T0 + 40 * MINUTE;
+    subject.down = false;
+    const test = subject.notice as unknown as { ports: { test: () => Promise<void> } };
+    test.ports.test = async () => {
+      subject.tests += 1;
+      subject.down = true;
+    };
+
+    // Act
+    await subject.notice.look();
+
+    // Assert
+    should(subject.tests).equal(1);
     should(subject.raised.length).equal(1);
   });
 });

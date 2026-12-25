@@ -82,6 +82,10 @@ function register({
   const outageNotice = new OutageNotice({
     notices: machineNotices,
     outages: async () => await store.read(),
+    seenDown: () => connectivity.inOutage(),
+    test: async () => {
+      await connectivity.check();
+    },
     waiting: async () => (await fleetNow()).filter(session => !isTerminalStatus(session.state.status)).length,
     armed: async () => !stopped() && (await currentConfig()).enabled,
     nowMs,

@@ -7,6 +7,7 @@ import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
+import { StateOutageStore } from '../../daemon/adapters/outage-store.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
 /**
@@ -51,7 +52,8 @@ const world = () => {
     }
     return (await daemonNotices(asks)).map(notice => notice.title);
   };
-  return { network, subsystem, pass };
+  const ledger = new StateOutageStore(fake.kernel.state);
+  return { network, subsystem, pass, ledger, nowMs: () => fake.clock.nowMs() };
 };
 
 describe('the outage item, through the real subsystem', () => {
@@ -72,6 +74,45 @@ describe('the outage item, through the real subsystem', () => {
       // it is over: the item closes by itself
       network.online = true;
       should(await pass(3)).not.containEql(TITLE);
+    } finally {
+      disarm();
+    }
+  });
+
+  it('should raise nothing and close the ledger when a restart finds an open outage of 40 minutes ago and the link up', async () => {
+    // Arrange
+    const { network, subsystem, pass, ledger, nowMs } = world();
+    network.online = true;
+    await ledger.update(() => [{ since: nowMs() - 40 * 60_000 }]);
+    const disarm = subsystem().arm();
+    try {
+      // Act
+      const titles = await pass(3);
+
+      // Assert
+      should(titles).not.containEql(TITLE);
+      should((await ledger.read()).every(outage => outage.until !== undefined)).be.true();
+    } finally {
+      disarm();
+    }
+  });
+
+  it('should close an open item at the first looks after a restart when the link came back meanwhile, and keep it when the link is still down', async () => {
+    // Arrange
+    const { network, subsystem, pass } = world();
+    let disarm = subsystem().arm();
+    try {
+      should(await pass(35)).containEql(TITLE);
+      disarm();
+      // Act: a restart with the link still down keeps the one item
+      disarm = subsystem().arm();
+      should((await pass(2)).filter(title => title === TITLE).length).equal(1);
+      disarm();
+      network.online = true;
+      disarm = subsystem().arm();
+
+      // Assert: back up, the item is gone within the first looks
+      should(await pass(2)).not.containEql(TITLE);
     } finally {
       disarm();
     }

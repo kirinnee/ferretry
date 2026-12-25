@@ -12,7 +12,11 @@ export interface OutageNoticePorts {
   readonly notices: MachineAgendaPort;
   /** The outages ledger (`outages.json`): the open one has no `until`, and survives a restart. Throws when it cannot be read. */
   readonly outages: () => Promise<readonly Outage[]>;
-  /** How many ferrets are alive and wait for the connection. Throws when the fleet cannot be read. */
+  /** Whether THIS process has itself seen the connection go down and not come back (`Connectivity.inOutage`): memory only. */
+  readonly seenDown: () => boolean;
+  /** One connection test (the verdict at most 30 s old, else a probe): what a process does that starts with an open ledger. */
+  readonly test: () => Promise<void>;
+  /** How many ferrets are open on this computer (alive, at rest or not). Throws when the fleet cannot be read. */
   readonly waiting: () => Promise<number>;
   /** Whether the Warden is on. Asked in the step right before a raise. */
   readonly armed: () => Promise<boolean>;
@@ -25,7 +29,7 @@ const wordsOf = (since: number, waiting: number): MachineRaise => ({
   why:
     waiting === 0
       ? 'Ferretry holds its automatic starts and nudges while the internet or both providers are down.'
-      : `Ferretry holds its automatic starts and nudges while the internet or both providers are down: ${String(waiting)} ${waiting === 1 ? 'ferret waits' : 'ferrets wait'} for it.`,
+      : `Ferretry holds its automatic starts and nudges while the internet or both providers are down: ${String(waiting)} ${waiting === 1 ? 'ferret is' : 'ferrets are'} open on this computer.`,
   howToResolve: 'Nothing to do: they go on by themselves when it is over. This notice closes by itself.',
   notice: true,
 });
@@ -58,6 +62,10 @@ export class OutageNotice {
     const cut = openOutage(await this.ports.outages());
     if (cut !== undefined) {
       if (nowMs() - cut.since < OUTAGE_NOTICE_AFTER_MS || this.raised === cut.since) return;
+      // A ledger that was left open by an earlier process proves nothing about NOW: this process tests the connection itself, and
+      // speaks only when it has seen the outage with its own test. An unknown answer neither raises nor closes.
+      if (!this.ports.seenDown()) await this.ports.test();
+      if (!this.ports.seenDown()) return;
       if (!(await this.ports.armed())) return;
       const waiting = await this.ports.waiting();
       await notices.raiseOrUpdate(OUTAGE_NOTICE_REF, wordsOf(cut.since, waiting), [`outage:${String(cut.since)}`]);
