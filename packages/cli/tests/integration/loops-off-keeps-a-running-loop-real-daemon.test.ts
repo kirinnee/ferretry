@@ -71,6 +71,13 @@ const loopRows = (): Record<string, unknown[]> => {
   }
 };
 
+/** How many rows of each table speak of the task. */
+const rowsOf = (rows: Record<string, unknown[]>, id: string): [string, number][] =>
+  Object.entries(rows).map(([table, all]) => [
+    table,
+    all.filter(row => JSON.stringify(row).includes(`"${id}"`)).length,
+  ]);
+
 const runState = async (id: string): Promise<unknown> =>
   ((await ran('owner', 'round', 'status', id, '--json')).json as { state?: unknown }).state;
 
@@ -96,9 +103,14 @@ describe('Loops starts off', () => {
     const id = await onALoop();
     expect(await runState(id)).toBe('active');
 
+    const running = rowsOf(loopRows(), id);
+    expect(running.some(([, count]) => count > 0)).toBe(true);
+
     await restartWith('work: on\n');
     const before = loopRows();
-    expect(JSON.stringify(before)).toContain(id);
+    // The switch-off itself loses none of them (the loop may have written one more until it stopped).
+    const kept = new Map(rowsOf(before, id));
+    for (const [table, count] of running) expect(kept.get(table) ?? 0, table).toBeGreaterThanOrEqual(count);
     const off = await daemon.fy('owner', ['round', 'status', id]);
     expect(off.code).not.toBe(0);
     expect(`${off.err}${off.out}`).toContain('Loops is turned off');
