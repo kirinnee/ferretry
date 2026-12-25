@@ -58,6 +58,21 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
     'packages/plugins/codex/daemon/lib/runtimes-kit/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt-5.1-codex-max_migration_prompt',
     "Codex's own [notice] config key, which spells 'migration'; the harness defines it, not Ferretry",
   ],
+  [
+    'packages/plugins/board/daemon/lib/work/tiny-limits.ts#NEVER_TINY#migration',
+    'a word looked for in the paths and lines of the project a ferret works on, where such a folder is stored data; ' +
+      'Ferretry itself moves nothing; lead decision 2026-12-24 (maleigha)',
+  ],
+  [
+    'packages/plugins/board/daemon/lib/work/tiny-limits.ts#NEVER_TINY#migrations',
+    'a word looked for in the paths and lines of the project a ferret works on, where such a folder is stored data; ' +
+      'Ferretry itself moves nothing; lead decision 2026-12-24 (maleigha)',
+  ],
+  [
+    'packages/plugins/board/daemon/lib/work/tiny-limits.ts#NEVER_TINY#migrate',
+    'a word looked for in the paths and lines of the project a ferret works on, where such a folder is stored data; ' +
+      'Ferretry itself moves nothing; lead decision 2026-12-24 (maleigha)',
+  ],
 ]);
 
 /** Real product words, scoped to their owning package (lead decision DECISIONS-1 #15). */

@@ -52,6 +52,7 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     who: LEAD as TurnFerret | undefined,
     task: workTask(work, { id: ID, owner: 'f1', assignee: 'f1', ...over }) as Task | undefined,
     boardOn: true,
+    tiny: false,
     skipped: false,
     tail: [person('show the time first'), edit('src/card.ts')] as readonly TranscriptEvent[],
     pointsAt: false,
@@ -74,6 +75,7 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     tail: async () => now.tail,
     pointsAt: async () => now.pointsAt,
     leads: async () => now.task,
+    tinyEnded: async () => now.tiny,
     get: async () => now.task,
     changedSince: async () => now.changed,
     standing: async () => now.standing,
@@ -121,6 +123,13 @@ describe('whose turn is judged', () => {
     const built = world({ ...PLANNED, stage: 'built' });
     expect(await built.service.turnEnded('f1')).toBe(true);
     expect([none.heard, built.heard]).toEqual([QUIET, QUIET]);
+  });
+
+  test('a turn on a tiny task was judged there', async () => {
+    const tiny = world();
+    tiny.now.tiny = true;
+    expect(await tiny.service.turnEnded('f1')).toBe(true);
+    expect(tiny.heard).toEqual(QUIET);
   });
 
   test('nothing is said with the Board off, or to a ferret that works without it', async () => {

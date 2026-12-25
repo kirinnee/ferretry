@@ -76,9 +76,16 @@ const folderWith = async (options: { readonly git?: boolean; readonly first?: bo
       await commit(BEFORE, 'before the task');
     }
   }
-  const read = async (linked: readonly string[] = []) =>
+  const whole = async (linked: readonly string[] = []) =>
     await new GitChangeRead(spawn as never).read(folder, T, linked, root);
-  return { folder, git, write, commit, read };
+  /** The change without what its lines say, which has a test of its own. */
+  const read = async (linked: readonly string[] = []) => {
+    const change = await whole(linked);
+    if (change.kind !== 'read') return change;
+    const { said: _said, ...rest } = change;
+    return rest;
+  };
+  return { folder, git, write, commit, read, whole };
 };
 
 describe('the real change of a folder since a task began', () => {
@@ -180,6 +187,85 @@ describe('the real change of a folder since a task began', () => {
       files: [{ path: 'a.ts', lines: 1 }],
       others: [other],
     });
+  });
+
+  test('a linked commit of another folder stands for its whole branch since the task began, and for work that comes later', async () => {
+    const world = await folderWith();
+    const tree = join(parent, `${String(made)}-tree`);
+    await world.git(BEFORE, 'worktree', 'add', '-q', '-b', 'mine', tree);
+    const inTree = async (path: string, lines: number): Promise<string> => {
+      await writeFile(join(tree, path), 'x\n'.repeat(lines));
+      await world.git(AFTER, '-C', tree, 'add', '-A');
+      await world.git(AFTER, '-C', tree, 'commit', '-q', '-m', path);
+      return await world.git(AFTER, '-C', tree, 'rev-parse', 'HEAD');
+    };
+    const first = await inTree('one.ts', 100);
+    const last = await inTree('three.ts', 1);
+    // Nothing of it is in this folder, and only the last commit is linked.
+    expect(await world.read()).toMatchObject({ commits: [], files: [] });
+    expect(await world.read([last])).toMatchObject({
+      commits: [first, last],
+      files: [
+        { path: 'one.ts', lines: 100 },
+        { path: 'three.ts', lines: 1 },
+      ],
+      others: [],
+    });
+    const later = await inTree('later.ts', 200);
+    // A branch started from it is somebody's next work, not this one.
+    await world.git(AFTER, 'branch', 'next', 'mine');
+    await world.git(AFTER, '-C', tree, 'checkout', '-q', 'next');
+    await inTree('next.ts', 5);
+    expect(await world.read([last])).toMatchObject({ commits: [first, last, later] });
+    // Merged here: the linked commit alone is left to say, beside what the merge brought.
+    await world.git(AFTER, 'merge', '-q', '--ff-only', 'mine');
+    expect(await world.read([last])).toMatchObject({ files: expect.arrayContaining([{ path: 'three.ts', lines: 1 }]) });
+  });
+
+  test('a pushed branch does not hide what was committed on it afterwards, and is read where the local one is gone', async () => {
+    const world = await folderWith();
+    const bare = join(parent, `${String(made)}-bare`);
+    await world.git(BEFORE, 'clone', '-q', '--bare', world.folder, bare);
+    await world.git(BEFORE, 'remote', 'add', 'origin', bare);
+    const tree = join(parent, `${String(made)}-pushed`);
+    await world.git(BEFORE, 'worktree', 'add', '-q', '-b', 'mine', tree);
+    const inTree = async (path: string, lines: number): Promise<string> => {
+      await writeFile(join(tree, path), 'x\n'.repeat(lines));
+      await world.git(AFTER, '-C', tree, 'add', '-A');
+      await world.git(AFTER, '-C', tree, 'commit', '-q', '-m', path);
+      return await world.git(AFTER, '-C', tree, 'rev-parse', 'HEAD');
+    };
+    const pushed = await inTree('one.ts', 1);
+    await world.git(AFTER, '-C', tree, 'push', '-q', 'origin', 'mine');
+    const later = await inTree('later.ts', 200);
+    expect(await world.read([pushed])).toMatchObject({ commits: [pushed, later] });
+    // The folder of its own and its branch are gone: what was pushed is still known.
+    await world.git(AFTER, 'worktree', 'remove', '--force', tree);
+    await world.git(AFTER, 'branch', '-q', '-D', 'mine');
+    expect(await world.read([pushed])).toMatchObject({ commits: [pushed], files: [{ path: 'one.ts', lines: 1 }] });
+  });
+
+  test('says what the lines of a small change say and the function they stand in, never of a test, a picture or a big one', async () => {
+    const world = await folderWith();
+    await world.write(
+      'app.js',
+      'function login(user) {\n  let a = 1;\n  let b = 2;\n  let c = 3;\n  return true;\n}\n',
+      BEFORE,
+    );
+    await world.commit(BEFORE, 'an app');
+    await world.write(
+      'app.js',
+      'function login(user) {\n  let a = 1;\n  let b = 2;\n  let c = 3;\n  return false;\n}\n',
+    );
+    await world.write('tests/app.test.js', 'password\n');
+    await world.write('look.css', 'token\n');
+    const small = await world.commit(AFTER, 'flip it');
+    expect(await world.whole([small])).toMatchObject({
+      said: ['function login(user) {', '  return true;', '  return false;'],
+    });
+    await world.write('app.js', 'x\n'.repeat(80));
+    await world.commit(AFTER, 'a big one');
+    expect(await world.whole()).toMatchObject({ said: [] });
   });
 
   test('names a file edited since and not committed, never one that was already changed before the task began', async () => {
