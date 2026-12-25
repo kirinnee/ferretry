@@ -135,10 +135,10 @@ function blockersOf(described: {
 /** What a relaunch that threw something other than a refusal answers: the cause is in the move report, not in the answer. */
 const RELAUNCH_FAILED = 'the relaunch failed before it could be completed; the move report and the journal say why';
 
-function relaunchRefusal(error: unknown): never {
+function relaunchRefusal(error: unknown, afterwards = ''): never {
   // A refusal's sentence is written to be shown. Anything else is a fault whose message can carry paths and internals.
-  if (error instanceof ResumeRefused) throw new SessionMoveError('refused', error.message);
-  throw new SessionMoveError('failed', RELAUNCH_FAILED);
+  if (error instanceof ResumeRefused) throw new SessionMoveError('refused', error.message + afterwards);
+  throw new SessionMoveError('failed', RELAUNCH_FAILED + afterwards);
 }
 
 /** Restarts ferret `id` on the runtime it is on. The caller has already proved the request names that runtime. */
@@ -312,31 +312,72 @@ export async function relaunchInPlace(
   // THE JOBS HALF, ONE FOR EVERY PANE-KILLING RELAUNCH (a Restart and a move onto another login both run here): the attachments
   // let go just before the relaunch kills the pane, and the new session's first turn carries the "Your jobs" section.
   const jobsHandOff = await handOffJobs(ctx.jobs, id, report);
+  const handover = handoverMessage(
+    request.note,
+    ctx.preflight.handoff(report, reportPath, config.mode),
+    jobsHandOff.section,
+  );
+  /**
+   * A relaunch that refused AFTER the live pane was let go (a copy that could not be written, a full disk, a login file gone)
+   * left a working ferret stopped. When the old pane is provably gone (no pane registered, none identifiable) and the failed
+   * launch started nothing, the ferret is started ONCE more on the runtime it came from, on the same conversation and with the
+   * same hand-over, and the record says so. When a pane exists or cannot be told, nothing is launched a second time.
+   */
+  const startAgainOnOrigin = async (paneNow: string | undefined): Promise<string> => {
+    if (
+      shape.onto === undefined ||
+      paneBefore === undefined ||
+      paneNow !== undefined ||
+      ctx.restart.record(id)?.handle !== undefined ||
+      from === agent
+    )
+      return '';
+    await rollBack();
+    try {
+      const again = await ctx.restart.relaunch({
+        id,
+        origin: request.origin,
+        ...(request.actor === undefined ? {} : { actor: request.actor }),
+        message: handover,
+        expectHandle: undefined,
+        conversation,
+        committed: async () => {},
+        onto: {
+          runtime: from,
+          ...(config.model === undefined ? {} : { model: config.model }),
+          ...(shape.onto.conversation === undefined ? {} : { conversation: shape.onto.conversation }),
+        },
+      });
+      return again.disposition === 'revived'
+        ? ` The ferret was started again on ${from}, the login it came from, on the same conversation.`
+        : ` It could not be started again on ${from}: it stays stopped.`;
+    } catch {
+      return ` It could not be started again on ${from} either, so it stays stopped.`;
+    }
+  };
   const outcome = await ctx.restart
     .relaunch({
       id,
       origin: request.origin,
       ...(request.actor === undefined ? {} : { actor: request.actor }),
-      message: handoverMessage(
-        request.note,
-        ctx.preflight.handoff(report, reportPath, config.mode),
-        jobsHandOff.section,
-      ),
+      message: handover,
       // The pane the gate judged: if it was replaced (or stopped) between the gate and the kill, nothing is written.
       expectHandle: shape.handle,
       conversation,
-      committed: restamp,
+      // The attachments let go only here, once every refusal that leaves the ferret as it was has passed: a move that is then
+      // refused (the harness's own second no) must not have cost a working ferret its attached jobs.
+      committed: async () => {
+        await restamp();
+        await jobsHandOff.detach();
+      },
       ...(shape.onto === undefined ? {} : { onto: shape.onto }),
     })
     .catch(async (error: unknown) => {
-      const rolledBack = await settleRejectedRelaunch({
-        from,
-        paneBefore,
-        paneNow: await ctx.paneIdentity(id),
-        rollBack,
-      });
-      await settle(false, (error instanceof Error ? error.message : String(error)) + rolledBack);
-      relaunchRefusal(error);
+      const paneNow = await ctx.paneIdentity(id);
+      const rolledBack = await settleRejectedRelaunch({ from, paneBefore, paneNow, rollBack });
+      const again = rolledBack === '' ? await startAgainOnOrigin(paneNow) : '';
+      await settle(false, (error instanceof Error ? error.message : String(error)) + rolledBack + again);
+      relaunchRefusal(error, again);
     });
   if (outcome.disposition !== 'revived') {
     const detail = await settleUnrevivedRelaunch({

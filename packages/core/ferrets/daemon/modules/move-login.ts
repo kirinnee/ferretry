@@ -141,7 +141,7 @@ export async function moveToLogin(
   if (wanted?.id !== undefined && needs.resumeRefusal !== undefined) {
     const refusal = await needs
       .resumeRefusal(id, { runtime: target, conversation: wanted.id })
-      .catch(() => 'Ferretry could not check whether this conversation can be resumed on that login.');
+      .catch(() => 'Ferretry could not check whether this conversation can be resumed');
     if (refusal !== undefined)
       throw new SessionMoveError('unresumable', `${refusal.replace(/[.\s]+$/u, '')}. Nothing was changed.`);
   }
