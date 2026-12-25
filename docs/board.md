@@ -1944,9 +1944,14 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
 - **The owner says: no plan** (`owner-go.ts`). His own "just do it, no plan" in the chat is his yes to begin. The ferret records it with
   his exact words in the reason of the move: `fy task stage <id> work --reason 'the owner said: "just do it, no plan"'`. The Board takes
   it only when the quote says so (no plan, without a plan, just do it) and stands in a message the OWNER wrote to this ferret since the task was made, or
-  in the one it was made from. A ferret's message, a notice of Ferretry's, an answer Asks delivered (its title and questions are the ferret's words),
-  a question of his ("why is there no plan?") and words after a "do not" never count; not found is refused.
-  It replaces the plan, not the look of somebody else: no round can run without a plan (`no-plan`), so built raises the item of
+  in the one it was made from. A ferret's message, a notice of Ferretry's and an answer Asks delivered (its title and questions are the ferret's words)
+  never count. HIS WHOLE SENTENCE is judged, not the piece the ferret quoted: his own rule "nothing starts without a plan" holds the same words. A question,
+  and any not, never, nothing, no, first, before, ask, need, approve, wait, write or plan beside the words, make it no leave. "No plan", "without a
+  plan" and "skip the plan" count only when the sentence says nothing else ("ok, no plan for this one") or says "just do it" too, and "just do it" only
+  when its own part of the sentence says nothing else ("the button is broken, just fix it", never "they just do it"). It is no leave either when another
+  sentence of the message that asks for the plan. In doubt it is refused: that costs a plan he did not need. His sentence stands in the task's history, so he sees
+  what was taken for his leave. GAP: "just fix it" about another thing, written to the same ferret after the task was made, counts for it too.
+  It replaces the plan, not the look of somebody else, and a high-risk task takes the same way: no round can run without a plan (`no-plan`), so built raises the item of
   `no-review-service.ts`, with **Accept without a review** and **Have it reviewed** (his ferret writes the plan after all: the task may go
   back to `spec`). GAP: what he typed straight into the ferret's own terminal is in no ledger, so it is not found.
 - **Whoever opened the turn.** A turn that changed files counts after a message of Ferretry's too: the Board's own line about a new task

@@ -61,6 +61,8 @@ export const workWorld = (
     readonly roundsInUse?: boolean;
     /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
     readonly repository?: string | null;
+    /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
+    readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -161,7 +163,7 @@ export const workWorld = (
       : {}),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, options.startRefused);
+  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove);
   return { store, ports, board, work, prove, rounds, spec, raised, reviews };
 };
 
