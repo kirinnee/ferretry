@@ -20,7 +20,6 @@ import { buildSendHalf, type SendHalfDeps } from '../../../daemon/send-half.ts';
  */
 const ID = parseSessionId('target');
 const T0 = Date.UTC(2026, 11, 25, 18, 0, 0);
-const PERSON = { kind: 'person' } as never;
 /** The earlier message's user record id (a made-up record id, built from parts). */
 const RECORD = ['0b9e4a1c', '7d3f', '4c1e', '9a52', '6f8d2b7e1c40'].join('-');
 const EARLIER = 'please start on the invented report';
@@ -158,7 +157,13 @@ function world(options: {
   const queued = (): readonly QueuedMessage[] => foldQueue(log);
   /** The page's Interrupt & send: a message from the person that stops the turn first. */
   const interruptAndSend = async (message: string): Promise<void> => {
-    await send.submit(ID, { sendId: 'new', message, origin: PERSON, now: true } as never);
+    const request: Parameters<typeof send.submit>[1] = {
+      sendId: 'new',
+      message,
+      origin: { kind: 'person' },
+      now: true,
+    };
+    await send.submit(ID, request);
     await send.deliverer.changed(ID);
     // The queue looks again within seconds: the box is read and, where it is ours, finished.
     await send.deliverer.changed(ID);
@@ -167,11 +172,12 @@ function world(options: {
 }
 
 describe('Interrupt & send, through the real send half', () => {
-  it('keeps a person’s own words in the box: nothing cleared, nothing pressed, nothing typed, the message waits', async () => {
-    const w = world({ before: 'my own half-written note' });
+  it('stops the turn first, and keeps a person’s own words that stand in the box after the stop: nothing cleared, pressed or typed', async () => {
+    const w = world({ after: 'my own half-written note' });
 
     await w.interruptAndSend('stop, do the real one');
 
+    should(w.calls).containEql('stop');
     should(w.box()).equal('my own half-written note');
     should(w.calls).not.containEql('clearComposer');
     should(w.calls).not.containEql('submitComposer');
@@ -179,24 +185,49 @@ describe('Interrupt & send, through the real send half', () => {
     should(w.queued()[0]).containEql({ state: 'queued', waitReason: 'draft' });
   });
 
-  it('keeps our earlier words with a person’s added: nothing cleared, nothing pressed, nothing typed', async () => {
+  it('presses no stop at all when the person’s words were already in the box before it (the queue waits at the draft first)', async () => {
+    const w = world({ before: 'my own half-written note' });
+
+    await w.interruptAndSend('stop, do the real one');
+
+    should(w.calls).not.containEql('stop');
+    should(w.box()).equal('my own half-written note');
+    should(w.calls).not.containEql('clearComposer');
+    should(w.calls).not.containEql('submitComposer');
+    should(w.typed).be.empty();
+    should(w.queued()[0]).containEql({ state: 'queued', waitReason: 'draft' });
+  });
+
+  it('stops the turn, then keeps our earlier words with a person’s added: nothing cleared, pressed or typed', async () => {
     const w = world({ after: `${EARLIER} and one more thing I added` });
 
     await w.interruptAndSend('stop, do the real one');
 
+    should(w.calls).containEql('stop');
     should(w.box()).equal(`${EARLIER} and one more thing I added`);
     should(w.calls).not.containEql('clearComposer');
     should(w.calls).not.containEql('submitComposer');
     should(w.typed).be.empty();
+    should(w.queued()[0]).containEql({ state: 'queued', waitReason: 'draft' });
   });
 
-  it('presses no Enter on an earlier message the interrupt just stopped, even when the proof of it is not in yet', async () => {
+  it('presses no Enter on an earlier message the stop just left in the box, even when the proof of it is not in yet', async () => {
     const w = world({ earlier: 'accepted', after: EARLIER });
 
     await w.interruptAndSend('stop, do the real one');
 
     // Today the queue calls the stopped message ours and presses Enter on it: it goes first and the new one stops it again.
+    should(w.calls).containEql('stop');
     should(w.calls).not.containEql('submitComposer');
     should(w.typed).not.containEql(EARLIER);
+    should(w.queued()[0]?.state).equal('queued');
+  });
+
+  it('keeps today’s Enter for an earlier message that already stood in the box before the stop (its Enter was swallowed)', async () => {
+    const w = world({ earlier: 'accepted', before: EARLIER });
+
+    await w.interruptAndSend('stop, do the real one');
+
+    should(w.calls).containEql('submitComposer');
   });
 });
