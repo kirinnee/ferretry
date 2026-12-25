@@ -266,10 +266,15 @@ export function heldRequestOf(
       action: {
         type: 'choice',
         options: [
-          // A change whose words say it cannot be allowed here is never offered as a yes: the machine refuses it after the passkey.
-          ...(edit.sentences.some(cannotBeAllowed)
-            ? []
-            : [{ id: 'allow', label: 'Allow', detail: 'Put the change into effect.' }]),
+          // Asks takes a choice only with two options and a yes that is one of them, so the option stays when the change cannot be
+          // allowed here; its words say so (an answer here changes nothing, and the card has no Allow button).
+          edit.sentences.some(cannotBeAllowed)
+            ? {
+                id: 'allow',
+                label: 'Allow (not possible here)',
+                detail: 'It holds something that cannot be shown: open the file and add it yourself.',
+              }
+            : { id: 'allow', label: 'Allow', detail: 'Put the change into effect.' },
           { id: 'refuse', label: 'Refuse', detail: 'Drop the change; the earlier version stays.' },
         ],
         recommended: 'refuse',

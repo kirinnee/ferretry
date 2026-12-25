@@ -98,7 +98,7 @@ describe('no Allow where it would only be refused', () => {
     await ordinary.unmount();
   });
 
-  it('the Request the daemon raises offers Refuse only for such a change, and both for an ordinary one', () => {
+  it('the Request the daemon raises keeps both options (Asks needs two and a yes among them) and says plainly that Allow is not possible here', () => {
     const edit = (sentences: readonly string[]) => ({
       id: 'mcp/x.yaml@e1',
       plugin: 'mcp',
@@ -107,8 +107,13 @@ describe('no Allow where it would only be refused', () => {
       removal: false,
       sentences,
     });
-    for (const sentence of CANNOT)
-      expect(heldRequestOf(edit([sentence])).round.action.options.map(option => option.id)).toEqual(['refuse']);
-    expect(heldRequestOf(edit(ORDINARY)).round.action.options.map(option => option.id)).toEqual(['allow', 'refuse']);
+    for (const sentence of CANNOT) {
+      const options = heldRequestOf(edit([sentence])).round.action.options;
+      expect(options.map(option => option.id)).toEqual(['allow', 'refuse']);
+      expect(options[0]?.label).toBe('Allow (not possible here)');
+    }
+    const ordinary = heldRequestOf(edit(ORDINARY)).round.action.options;
+    expect(ordinary.map(option => option.id)).toEqual(['allow', 'refuse']);
+    expect(ordinary[0]?.label).toBe('Allow');
   });
 });
