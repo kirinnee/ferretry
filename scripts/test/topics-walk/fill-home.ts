@@ -276,21 +276,16 @@ const CLEAR = {
   risk: { level: 'low', tags: [] },
   emergency: false,
 };
-const REQUIRED = [
-  'Goal',
-  'Done when',
-  'Approach',
-  'Decisions',
-  'Risks',
-  'Checks',
-  'Out of scope',
-  'Open questions',
-  'Plan',
-];
+const REQUIRED = ['Goal', 'Done when', 'Approach', 'Decisions', 'Not doing', 'Risk', 'Built check'];
+const FORM: Readonly<Record<string, string>> = {
+  'Done when': '- G1: a name not in use comes back unchanged',
+  'Built check': '- run: bun test packages/x (proves G1)',
+  Decisions: '- as it was [rule]',
+};
 const SPEC = (names: readonly string[]): string =>
   [
     '# Spec',
-    ...names.flatMap(n => [`## ${n}`, n === 'Decisions' ? '- as it was [rule]' : 'said', '']),
+    ...names.flatMap(n => [`## ${n}`, FORM[n] ?? 'said', '']),
     '## Fits with the open work',
     '- nothing fits: made up',
     '',
@@ -302,9 +297,7 @@ const writeSpec = async (id: string): Promise<void> => {
     const w = await call(d, 'PUT', `/v1/board/tasks/${id}/spec`, { markdown: SPEC(names) });
     if (w.status === 200) return;
     ids[`${id}.specrefusal`] = w.text.slice(0, 500);
-    const found = [...w.text.matchAll(/"([A-Z][A-Za-z ]+)"|`([A-Z][A-Za-z ]+)`|## ([A-Z][A-Za-z ]+)/gu)].map(
-      m => m[1] ?? m[2] ?? m[3] ?? '',
-    );
+    const found = [...String(w.json?.error ?? '').matchAll(/"([A-Z][A-Za-z ]+)"/gu)].map(m => m[1] ?? '');
     if (found.length === 0) throw new Error(`spec ${id}: ${String(w.status)} ${w.text.slice(0, 500)}`);
     names = [...new Set([...names, ...found])];
   }
