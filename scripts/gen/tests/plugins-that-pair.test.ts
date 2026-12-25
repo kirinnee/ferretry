@@ -51,3 +51,47 @@ test('loops and the warden read a task’s pull requests through Board’s liveP
     for (const text of texts(path) ?? [])
       expect(raw.test(text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gmu, '')), path).toBe(false);
 });
+
+// ─── Agenda and Topics: the page of a topic ─────────────────────────────────────────────────────────────────────
+
+const TOPIC_PAGE_SLOTS = [
+  'TOPIC_DECISIONS_SLOT',
+  'TOPIC_LOG_SLOT',
+  'TOPIC_CHECKS_SLOT',
+  'ITEM_TOPIC_PAGE_SLOT',
+] as const;
+const slotValue = (text: string | undefined, name: string): string | undefined =>
+  named(text, new RegExp(`export const ${name} = '([^']+)'`, 'u'));
+
+test('Agenda and Topics write the four slot names of a topic’s page the same', () => {
+  const [agenda, topics] = texts('agenda/contract/topic-slots.ts', 'topics/contract/slots.ts') ?? [];
+  if (agenda === undefined) return;
+  for (const name of TOPIC_PAGE_SLOTS) {
+    expect(slotValue(agenda, name), name).toBeDefined();
+    expect(slotValue(topics, name), name).toBe(slotValue(agenda, name));
+  }
+});
+
+test('Loops fills the slot under the Log by the name both Agenda and Topics write', () => {
+  const [agenda, loops] = texts('agenda/contract/topic-slots.ts', 'loops/contract/watch-wire.ts') ?? [];
+  if (agenda === undefined) return;
+  expect(slotValue(loops, 'TOPIC_CHECKS_SLOT')).toBe(slotValue(agenda, 'TOPIC_CHECKS_SLOT'));
+});
+
+test('the page hands the Decisions panel, the Log panel and the item’s page the props Agenda reads, field for field', () => {
+  const [agenda, topics] = texts('agenda/contract/topic-slots.ts', 'topics/contract/slots.ts') ?? [];
+  if (agenda === undefined) return;
+  for (const props of ['TopicDecisionsSlotProps', 'TopicLogSlotProps', 'ItemTopicPageSlotProps']) {
+    const given = fieldsOf(topics, props);
+    expect(given.length, props).toBeGreaterThan(0);
+    expect(fieldsOf(agenda, props), props).toEqual(given);
+  }
+});
+
+test('Agenda fills the Decisions and Log tabs by id, and Topics fills the page an item shows', () => {
+  const [panels, manifest] = texts('agenda/manifest/actions/80-panels.actions.ts', 'topics/manifest.ts') ?? [];
+  if (panels === undefined) return;
+  expect(panels).toContain(`panel(TOPIC_DECISIONS_SLOT, { id: 'topic-decisions'`);
+  expect(panels).toContain(`panel(TOPIC_LOG_SLOT, { id: 'topic-log'`);
+  expect(manifest).toContain(`panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page'`);
+});

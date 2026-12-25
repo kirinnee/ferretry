@@ -13,7 +13,7 @@
  * gone, under the list.
  */
 
-import type { AgendaSummaryRead, MoreOpen } from '@ferretry/plugin-topics/contract';
+import type { AgendaSummaryRead, MoreOpen } from '@ferretry/core-asks/contract/v2';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';

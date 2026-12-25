@@ -9,7 +9,6 @@ import { ensureDom, installManualClock, interact, type ManualClock, type Mounted
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { useState } from 'react';
 import { BoardMoved, RANKING_DEBOUNCE_MS } from '../../../../app/hooks/use-decision-ranking.ts';
-import { MAX_OPEN_PAGES } from '../../../../../topics/app/hooks/use-open-agendas.ts';
 import { TopicPage } from '../../../support/app/topic-page-host.tsx';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
 import {
@@ -268,124 +267,6 @@ describe('the board’s ranking is read again when the board moves', () => {
   });
 });
 
-describe('every open agenda is counted, not only the newest fifty', () => {
-  /** Fifty snoozed agendas A52..A3 fill the topic read; the one waiting on the owner, A2, is past it. */
-  const snoozed = () => Array.from({ length: 50 }, (_, n) => summary(52 - n, { waiting: 'snoozed', state: 'open' }));
-
-  it('pages on to the agenda that waits, and says nothing is missing', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({ agendas: snoozed() });
-    world.openPages = { A3: { agendas: [summary(2)] } };
-    world.agendas = { A2: openAgenda(2) };
-    const root = await draw(world, { tab: 'decisions' });
-    expect(order(root)).toEqual(['A2']);
-    expect(root.querySelector('[data-more-open]')).toBeNull();
-    expect(root.querySelector('[data-empty="decisions"]')).toBeNull();
-    expect(root.querySelector('[data-tab="decisions"] [data-count]')?.textContent).toBe('1');
-    expect(world.asked.find(each => each.route === 'GET /v1/agendas')?.init).toMatchObject({
-      query: { topic: 'A1', state: 'open', before: 'A3' },
-    });
-  });
-
-  it('goes on while the answer says there is a next page, and joins what it has read', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({ agendas: snoozed() });
-    world.openPages = {
-      A3: { agendas: [summary(2, { waiting: 'snoozed' })], next: 'A2' },
-      A2: { agendas: [summary(1)] },
-    };
-    world.agendas = { A1: openAgenda(1) };
-    const root = await draw(world, { tab: 'decisions' });
-    expect(order(root)).toEqual(['A1']);
-    expect(root.querySelector('[data-more-open]')).toBeNull();
-  });
-
-  it('says so while it reads the rest, without calling the topic empty', async () => {
-    const world = topicWorld();
-    let open: () => void = () => undefined;
-    world.openGate = new Promise(resolve => {
-      open = resolve;
-    });
-    world.topic = topicRead({ agendas: snoozed() });
-    world.openPages = { A3: { agendas: [summary(2)] } };
-    world.agendas = { A2: openAgenda(2) };
-    const root = await draw(world, { tab: 'decisions' });
-    expect(root.querySelector('[data-more-open="reading"]')?.textContent).toContain('Reading the rest');
-    expect(root.querySelector('[data-empty="decisions"]')).toBeNull();
-    expect(root.querySelector('[data-tab="decisions"]')?.textContent).not.toContain('+');
-    await interact(async () => open());
-    await spin();
-    expect(order(root)).toEqual(['A2']);
-  });
-
-  it('shows what it has read so far while the next page is on its way', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({ agendas: snoozed() });
-    let open: () => void = () => undefined;
-    world.openPages = { A3: { agendas: [summary(2)], next: 'A2' }, A2: { agendas: [] } };
-    world.agendas = { A2: openAgenda(2) };
-    const root = await draw(world, { tab: 'decisions' });
-    expect(order(root)).toEqual(['A2']);
-    world.openGate = new Promise(resolve => {
-      open = resolve;
-    });
-    world.topic = topicRead({ agendas: snoozed(), updatedAt: LATER });
-    await moved(world);
-    // The read of the first pages is on again, yet A2 stays drawn from the earlier one.
-    expect(order(root)).toEqual(['A2']);
-    await interact(async () => open());
-    await spin();
-    expect(order(root)).toEqual(['A2']);
-  });
-
-  it('says there is more only when a page could not be read, and the count carries a plus', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({ agendas: snoozed() });
-    world.openPages = { A3: { status: 500 } };
-    const root = await draw(world, { tab: 'decisions' });
-    expect(root.querySelector('[data-more-open="cut"]')?.textContent).toContain('answer these and the rest will show');
-    expect(root.querySelector('[data-empty="decisions"]')).not.toBeNull();
-  });
-
-  it('stops after the most pages it will read, and says there is more', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({
-      agendas: Array.from({ length: 50 }, (_, n) => summary(1000 - n, { waiting: 'snoozed' })),
-    });
-    world.openPages = Object.fromEntries(
-      Array.from({ length: MAX_OPEN_PAGES + 2 }, (_, n) => [
-        `A${951 - n}`,
-        { agendas: [summary(950 - n, { waiting: 'snoozed' })], next: `A${950 - n}` },
-      ]),
-    );
-    const root = await draw(world, { tab: 'decisions' });
-    await spin(30);
-    expect(root.querySelector('[data-more-open="cut"]')).not.toBeNull();
-    expect(world.asked.filter(each => each.route === 'GET /v1/agendas')).toHaveLength(MAX_OPEN_PAGES);
-  });
-
-  it('never calls a topic with fewer open agendas than a read can hold a cut list', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({ agendas: [summary(2, { waiting: 'snoozed' })] });
-    const root = await draw(world, { tab: 'decisions' });
-    expect(root.querySelector('[data-more-open]')).toBeNull();
-    expect(world.asked.some(each => each.route === 'GET /v1/agendas')).toBe(false);
-  });
-
-  it('starts the cursor past the topic’s own old ask', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({
-      agendas: [summary(1), ...Array.from({ length: 49 }, (_, n) => summary(60 - n, { waiting: 'snoozed' }))],
-    });
-    world.openPages = { A12: { agendas: [summary(11)] } };
-    world.agendas = { A1: openAgenda(1), A11: openAgenda(11) };
-    await draw(world, { tab: 'decisions' });
-    expect(world.asked.find(each => each.route === 'GET /v1/agendas')?.init).toMatchObject({
-      query: { before: 'A12' },
-    });
-  });
-});
-
 describe('the Log belongs to its topic and follows the topic read', () => {
   it('shows Earlier when an agenda closes while the Log is open, before anyone paged', async () => {
     const world = topicWorld();
@@ -443,23 +324,5 @@ describe('the Log belongs to its topic and follows the topic read', () => {
     expect(
       [...root.querySelectorAll('[data-log] [data-agenda]')].map(each => each.getAttribute('data-agenda')),
     ).toEqual(['A12']);
-  });
-
-  it('says Reading for the new topic instead of drawing the old one while it is read', async () => {
-    const world = topicWorld();
-    let setTopic: (id: string) => void = () => undefined;
-    const Moving = () => {
-      const [topic, set] = useState('A1');
-      setTopic = set;
-      return <TopicPage now={NOW} onBack={() => undefined} runtime={world.runtime} topic={topic} />;
-    };
-    mounted = await mountShell(<Moving />);
-    const root = mounted.container as HTMLElement;
-    expect(root.querySelector('h1')).not.toBeNull();
-    world.topic = { status: 404 };
-    await interact(() => setTopic('A9'));
-    expect(root.querySelector('h1')).toBeNull();
-    await spin();
-    expect(root.textContent).toContain('There is no topic A9.');
   });
 });

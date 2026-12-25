@@ -7,14 +7,14 @@ import { ShellContext } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 
 /** One panel placed in a slot: the plugin and id it is declared under, and what it draws (the page's props in). */
-export interface TopicPanel {
+interface TopicPanel {
   readonly plugin: string;
   readonly id: string;
   readonly view: (props: Record<string, unknown>) => ReactNode;
 }
 
 /** The plugins a topic page asks about. */
-export const TOPIC_PLUGINS = ['agenda', 'board', 'loops', 'topics'] as const;
+const TOPIC_PLUGINS = ['agenda', 'board', 'loops', 'topics'] as const;
 
 export interface TopicShellProps {
   /** Plugins this machine SAYS are switched off. */

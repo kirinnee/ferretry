@@ -1,53 +1,158 @@
 /**
- * THE TOPIC PAGE WITH THE AGENDA'S PANELS IN ITS SLOTS. The page is Topics' and draws its Decisions and Log tabs from whatever the Agenda
- * puts in `topics.decisions` and `topics.log`; a suite of what those tabs say draws the real page over a shell that places the real panels
- * there, and may place more (Board's, Loops') or move a plugin's screen to an address. Everything the panels read is scripted in
- * `topic-world.ts`.
+ * THE AGENDA'S OWN STAND-IN FOR THE TOPIC PAGE. The page is Topics': it reads the topic and hands each slot's panel the props the public
+ * contract of the Agenda declares (`contract/topic-slots.ts`). A suite of what the Agenda draws there needs only that: this stand-in reads the
+ * topic from the scripted machine (`topic-world.ts`), re-reads it when Asks says something moved, and gives the Agenda's two REAL panels
+ * (Decisions in `topics.decisions`, Log in `topics.log`) exactly those props, under tabs that name them. Whatever only the real page does
+ * (the head, the tabs' rules, the open items it pages on to, Back) is tested in Topics' own tests, with a stand-in panel there.
  */
 
-import { ITEM_TOPIC_PAGE_SLOT, TOPIC_DECISIONS_SLOT, TOPIC_LOG_SLOT } from '@ferretry/plugin-topics/contract';
-import { type ComponentProps, type ReactNode, useMemo } from 'react';
-import { TopicPage as RealTopicPage } from '../../../../topics/app/features/topic-page.tsx';
-import { TopicShell, type TopicShellProps } from '../../../../topics/tests/support/app/topic-shell.tsx';
-import { createTopicDecisionsPanel, createTopicLogPanel } from '../../../app/views/agenda-topic-panels.tsx';
+import { PanelSlot } from '@ferretry/app';
+import type { MoreOpen, TopicReadView } from '@ferretry/core-asks/contract/v2';
+import {
+  ITEM_TOPIC_PAGE_SLOT,
+  TOPIC_DECISIONS_SLOT,
+  TOPIC_LOG_SLOT,
+  type TopicDecisionsSlotProps,
+  type TopicLogSlotProps,
+} from '../../../contract/index.ts';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
-import type { TopicRuntime } from '../../../../topics/app/lib/topic-runtime.ts';
-import { ItemTopicPage } from '../../../../topics/app/views/item-topic-page.tsx';
+import { createTopicDecisionsPanel, createTopicLogPanel } from '../../../app/views/agenda-topic-panels.tsx';
+import { SlotShell, type SlotShellProps } from './slot-shell.tsx';
 
-export type { TopicPanel } from '../../../../topics/tests/support/app/topic-shell.tsx';
+/** How many open items one read of the topic holds at most: with that many, more may be open behind them. */
+const OPEN_READ = 50;
 
-export type TopicPageHostProps = Omit<
-  ComponentProps<typeof RealTopicPage>,
-  'runtime'
-> /** The scripted machine (`topic-world.ts`): what the Agenda's panels read, and what the page reads (`client`, `daemon`). */ & {
+type Tab = 'now' | 'decisions' | 'log';
+const TABS: readonly Tab[] = ['now', 'decisions', 'log'];
+const WORDS: Readonly<Record<Tab, string>> = { now: 'Now', decisions: 'Decisions', log: 'Log' };
+
+export interface TopicPageHostProps {
+  /** The scripted machine (`topic-world.ts`): what the panels read and what this reads the topic through. */
   readonly runtime: AgendaRuntime;
-} & Pick<TopicShellProps, 'href' | 'off'> & {
-    /** Panels other plugins place, by slot (the Agenda's two are always there). */
-    readonly panels?: TopicShellProps['panels'];
-  };
+  readonly topic: string;
+  /** The tab to open on (default Now). */
+  readonly tab?: string | null;
+  /** Ignored: kept so a row reads as it did (the real page draws "updated N ago"). */
+  readonly now?: number;
+  readonly onBack?: () => void;
+  /** Panels other plugins place, by slot (the Agenda's two are always there). */
+  readonly panels?: SlotShellProps['panels'];
+  readonly href?: SlotShellProps['href'];
+  readonly off?: SlotShellProps['off'];
+}
 
-export function TopicPage({ panels = {}, href, off, ...page }: TopicPageHostProps) {
-  const agenda = page.runtime as unknown as AgendaRuntime;
+type Call = {
+  readonly call: (route: string, init?: unknown) => Promise<unknown>;
+  readonly subscribe?: (event: { readonly name: string }, listener: () => void) => () => void;
+};
+
+function Page({ runtime, topic, tab: wanted }: TopicPageHostProps) {
+  const client = runtime.client as unknown as Call;
+  const [state, setState] = useState<{ read: TopicReadView | null; reads: number }>({ read: null, reads: 0 });
+  const [chosen, setChosen] = useState<string | null>(wanted ?? null);
+  const live = useRef(topic);
+  live.current = topic;
+  const load = useCallback(async () => {
+    const asked = topic;
+    try {
+      const read = (await client.call('GET /v1/topics/:id', { params: { id: asked } })) as TopicReadView;
+      if (live.current === asked) setState(before => ({ read, reads: before.reads + 1 }));
+    } catch {
+      // an unreadable topic draws nothing here: that sentence is the page's
+    }
+  }, [client, topic]);
+  useEffect(() => {
+    setState({ read: null, reads: 0 });
+    void load();
+    return client.subscribe?.({ name: 'asks.v2.changed' }, () => void load());
+  }, [client, load]);
+  useEffect(() => {
+    const again = (): void => void load();
+    globalThis.addEventListener?.('focus', again);
+    return () => globalThis.removeEventListener?.('focus', again);
+  }, [load]);
+
+  const { read, reads } = state;
+  if (read === null) return null;
+  const tab: Tab = TABS.find(each => each === chosen) ?? 'now';
+  const open = read.agendas.filter(each => each.state === 'open');
+  const more: MoreOpen = open.length >= OPEN_READ ? 'cut' : 'none';
+  const decisions: TopicDecisionsSlotProps = {
+    topic,
+    lead: read.lead,
+    agendas: read.agendas,
+    more,
+    stamp: `${read.etag}:${reads}`,
+    onAnswered: () => void load(),
+  };
+  const log: TopicLogSlotProps = { topic, agendas: read.agendas, moreClosed: read.moreClosed };
+  return (
+    <div data-topic={topic}>
+      <div role="tablist">
+        {TABS.map(each => (
+          <button
+            aria-selected={each === tab}
+            data-tab={each}
+            key={each}
+            onClick={() => setChosen(each)}
+            role="tab"
+            type="button"
+          >
+            {WORDS[each]}
+          </button>
+        ))}
+      </div>
+      {tab === 'decisions' ? (
+        <Slot daemon={runtime.connection.daemonId} name={TOPIC_DECISIONS_SLOT} props={{ ...decisions }} topic={topic} />
+      ) : null}
+      {tab === 'log' ? (
+        <Slot daemon={runtime.connection.daemonId} name={TOPIC_LOG_SLOT} props={{ ...log }} topic={topic} />
+      ) : null}
+    </div>
+  );
+}
+
+function Slot({
+  name,
+  props,
+  topic,
+  daemon,
+}: {
+  name: string;
+  props: Record<string, unknown>;
+  topic: string;
+  daemon: string;
+}) {
+  return <PanelSlot daemon={daemon} props={props} slot={name} subject={topic} />;
+}
+
+export function TopicPage({ panels = {}, href, off, ...page }: TopicPageHostProps): ReactNode {
   const placed = useMemo(() => {
-    const Decisions = createTopicDecisionsPanel(agenda);
-    const Log = createTopicLogPanel(agenda);
+    const Decisions = createTopicDecisionsPanel(page.runtime);
+    const Log = createTopicLogPanel(page.runtime);
     return {
       [TOPIC_DECISIONS_SLOT]: [{ plugin: 'agenda', id: 'topic-decisions', view: Decisions as never }],
       [TOPIC_LOG_SLOT]: [{ plugin: 'agenda', id: 'topic-log', view: Log as never }],
     };
-  }, [agenda]);
+  }, [page.runtime]);
   return (
-    <TopicShell href={href} off={off} panels={{ ...placed, ...panels }}>
-      <RealTopicPage {...page} runtime={page.runtime as unknown as TopicRuntime} />
-    </TopicShell>
+    <SlotShell href={href} off={off} panels={{ ...placed, ...panels }}>
+      <Page {...page} />
+    </SlotShell>
   );
 }
 
-/** A shell with Topics' panel for one page of a topic inside an item of the Agenda in its slot, as a machine with Topics on has it. */
+/** What Topics draws for a page of a topic inside an item, as a plain stand-in: the page's words, in the slot. */
+export const StandInItemTopicPage = (props: Record<string, unknown>): ReactNode => (
+  <div data-stand-in-item-topic-page="">{String((props.tab as { body?: string } | undefined)?.body ?? '')}</div>
+);
+
+/** A shell with that stand-in in the slot of a page of a topic inside an item, as a machine with Topics on has it. */
 export const ItemTopicPageShell = ({ children }: { readonly children: ReactNode }) => (
-  <TopicShell
-    panels={{ [ITEM_TOPIC_PAGE_SLOT]: [{ plugin: 'topics', id: 'item-topic-page', view: ItemTopicPage as never }] }}
+  <SlotShell
+    panels={{ [ITEM_TOPIC_PAGE_SLOT]: [{ plugin: 'topics', id: 'item-topic-page', view: StandInItemTopicPage }] }}
   >
     {children}
-  </TopicShell>
+  </SlotShell>
 );

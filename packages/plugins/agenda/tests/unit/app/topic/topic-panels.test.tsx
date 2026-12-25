@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
+import { createTopicDecisionsPanel } from '../../../../app/views/agenda-topic-panels.tsx';
 import { TopicPage } from '../../../support/app/topic-page-host.tsx';
 import { openAgenda, placeOf, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
 
@@ -20,9 +21,6 @@ afterEach(async () => {
 });
 
 const NOW = Date.parse('2026-12-18T12:00:00.000Z');
-
-const tab = (root: HTMLElement, id: string): HTMLElement =>
-  root.querySelector<HTMLElement>(`[data-tab="${id}"]`) as HTMLElement;
 
 const draw = async (world: ReturnType<typeof topicWorld>, props: Partial<Parameters<typeof TopicPage>[0]> = {}) => {
   mounted = await mountShell(
@@ -296,19 +294,37 @@ describe('Decisions in the board’s order (Work E16 fix 1)', () => {
   it('says there may be more open, and never counts a cut list as the whole', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: Array.from({ length: 50 }, (_, n) => summary(n + 2)) });
-    world.openPages = { A2: { status: 500 } };
     const root = await draw(world, { tab: 'decisions' });
     expect(root.querySelector('[data-more-open]')?.textContent).toContain('More agendas are open');
-    expect(tab(root, 'decisions').querySelector('[data-count]')?.textContent).toBe('50+');
   });
 
   it('says it with nothing waiting too (fifty open agendas, all asleep)', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: Array.from({ length: 50 }, (_, n) => summary(n + 2, { waiting: 'snoozed' })) });
-    world.openPages = { A2: { status: 500 } };
     const root = await draw(world, { tab: 'decisions' });
     expect(root.querySelector('[data-empty="decisions"]')).not.toBeNull();
     expect(root.querySelector('[data-more-open]')).not.toBeNull();
+  });
+});
+
+describe('what the Decisions panel says of the open items it was not given', () => {
+  const draw = async (more: 'reading' | 'cut') => {
+    const Panel = createTopicDecisionsPanel(topicWorld().runtime) as unknown as (
+      props: Record<string, unknown>,
+    ) => ReactNode;
+    mounted = await mountShell(<Panel agendas={[]} more={more} onAnswered={() => undefined} stamp="s" topic="A1" />);
+    return mounted.container as HTMLElement;
+  };
+
+  it('says it is reading the rest, and not that nothing waits', async () => {
+    const root = await draw('reading');
+    expect(root.querySelector('[data-more-open="reading"]')?.textContent).toContain('Reading the rest');
+    expect(root.querySelector('[data-empty="decisions"]')).toBeNull();
+  });
+
+  it('says answering these shows the rest, when it could not read them all', async () => {
+    const root = await draw('cut');
+    expect(root.querySelector('[data-more-open="cut"]')?.textContent).toContain('answer these and the rest will show');
   });
 });
 

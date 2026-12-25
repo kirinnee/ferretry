@@ -6,7 +6,8 @@
 
 import type { ClosedCursor } from '@ferretry/core-asks/contract/v2';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { isTopicDecisionsSlotProps, isTopicLogSlotProps, TOPIC_CHECKS_SLOT } from '@ferretry/plugin-topics/contract';
+
+import { isTopicDecisionsSlotProps, isTopicLogSlotProps, TOPIC_CHECKS_SLOT } from '../../contract/index.ts';
 import { TopicDecisions } from '../features/agenda/topic-decisions.tsx';
 import { TopicLog } from '../features/agenda/topic-log.tsx';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
