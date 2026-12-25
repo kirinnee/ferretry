@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { useEffect, useState } from 'react';
+import { lazy, type ReactElement, Suspense, useEffect, useMemo, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import { type FaceFrameProps, setFaceFrame, resetFaceFrame } from '../../../src/face/app/frame-link.tsx';
@@ -52,7 +52,11 @@ function FrameDouble(props: FaceFrameProps) {
   seen.props = props;
   seen.renders += 1;
   // A stage that draws for ever never lets a test end: stop it with a number the old code passes within a second.
-  if (seen.renders > 5_000) throw new Error('the stage drew more than 5000 times: it draws for ever');
+  if (seen.renders > 5_000) {
+    const text = document.body.textContent ?? '';
+    process.stderr.write(`CAP at 5000 draws: the fallback still stands: ${text.includes('Loading Conversation')}; the part is drawn: ${text.includes('Conversation drawn')}\n`);
+    throw new Error('the stage drew more than 5000 times: it draws for ever');
+  }
   useState(() => {
     seen.mounts += 1;
     seen.markAtMount.push(window.localStorage.getItem(STARTING_KEY) !== null);
@@ -111,19 +115,46 @@ function ChatPanel({ ferret }: PanelProps & { readonly ferret?: unknown }) {
   );
 }
 const chatPanel = ChatPanel;
+
+/**
+ * React's LATE work: a part that suspends (`lazy`) beside the look, in the same root. React gives such work its turn only when no newer work
+ * comes, so a stage that draws for ever keeps "Loading Conversation" standing for ever. The test resolves the part after the look stands.
+ */
+let lateOn = false;
+let lateResolve: (() => void) | undefined;
+function LatePanel() {
+  const Part = useMemo(
+    () =>
+      lazy(
+        () =>
+          new Promise<{ default: () => ReactElement }>(resolve => {
+            lateResolve = () => resolve({ default: () => <p>Conversation drawn</p> });
+          }),
+      ),
+    [],
+  );
+  if (!lateOn) return null;
+  return (
+    <Suspense fallback="Loading Conversation">
+      <Part />
+    </Suspense>
+  );
+}
+const latePanel = LatePanel;
 const pressed: string[] = [];
 
 const manifest = manifestOf('facetest', {
   ui: {
     panels: [
       { id: 'feed', slot: 'face.feed', order: 1 },
+      { id: 'late', slot: 'face.feed', order: 2 },
       { id: 'chat', slot: 'face.chat', order: 1 },
     ],
   },
 });
 const withChat = entryOf(
   manifest,
-  provideToShell(implementApp(manifest, { build: () => ({ panels: { feed: feedPanel, chat: chatPanel } }) }), {}),
+  provideToShell(implementApp(manifest, { build: () => ({ panels: { feed: feedPanel, late: latePanel, chat: chatPanel } }) }), {}),
 );
 const feedOnlyManifest = manifestOf('feedonly', { ui: { panels: [{ id: 'feed', slot: 'face.feed', order: 1 }] } });
 const withoutChat = entryOf(
@@ -145,6 +176,8 @@ beforeEach(() => {
   seen.holdReady = false;
   seen.renders = 0;
   loopFeed = false;
+  lateOn = false;
+  lateResolve = undefined;
 });
 afterEach(async () => {
   await view?.unmount();
@@ -197,6 +230,20 @@ describe('with no face chosen', () => {
     process.stderr.write(`LOOP draws in 10 s: ${seen.renders - before}\n`);
     // THE GUARD that stays: a look on and nothing changing is a few draws in 10 s, never hundreds (the old feed said the same rows at every draw: no end).
     expect(seen.renders - before).toBeLessThanOrEqual(3); // measured: 1 on the fixed code (a server run, Dec 25); the old code never ends
+  }, 30_000);
+
+  test('the late work of React still gets its turn beside the look: a part that suspends is drawn within 1 s, with a feed panel that says the same rows at every draw (old code: "Loading Conversation" stands for ever)', async () => {
+    loopFeed = true;
+    lateOn = true;
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    expect(page.textContent).toContain('Loading Conversation');
+    await interact(() => lateResolve?.());
+    await pass(1_000);
+    expect(lateResolve).toBeDefined();
+    expect(page.textContent).toContain('Conversation drawn');
+    expect(page.textContent).not.toContain('Loading Conversation');
   }, 30_000);
 
   test('an open chat that WRITES for 10 s (the feed saying the same rows) does not make the stage draw again and again', async () => {
