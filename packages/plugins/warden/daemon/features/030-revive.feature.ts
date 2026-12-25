@@ -8,6 +8,7 @@ import { reviveEventsOf, wardenFleetSession } from '../fleet.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { WardenReviveService } from '../lib/revive-service.ts';
 import { reviveNoticeWords } from '../lib/revive-notice.ts';
+import { recordOwnStop } from '../lib/stop-acts.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -22,6 +23,7 @@ function register({
   bootRecovery,
   automaticResume,
   pulse,
+  ownStops,
   late,
 }: Pick<
   WardenContext,
@@ -35,6 +37,7 @@ function register({
   | 'bootRecovery'
   | 'automaticResume'
   | 'pulse'
+  | 'ownStops'
 > & { readonly late: Pick<WardenBindings, 'facts' | 'leadTeller' | 'autoMove' | 'outage'> }) {
   // ── auto-revive: today's default-on revive, resuming through Ferrets under today's automatic refusals ─────────────
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
@@ -123,7 +126,17 @@ function register({
       });
     },
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
-    lead: async request => await late.leadTeller.tell(request),
+    lead: async request => {
+      // A ferret that died and was NOT started again is a stop that needs somebody to take it over (once per death, however often it is told).
+      if (request.cause.kind === 'died' && request.cause.outcome.status === 'left')
+        await recordOwnStop(ownStops, {
+          ferret: request.sessionId,
+          kind: 'died',
+          reason: request.cause.dying,
+          onceKey: request.causeKey,
+        });
+      return await late.leadTeller.tell(request);
+    },
   });
 
   return { bindings: { revive } };
