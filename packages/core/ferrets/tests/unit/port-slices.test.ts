@@ -184,6 +184,7 @@ const composedIsTheBaseInterface: Equal<
     | 'restoreScratch'
     | 'purgeScratch'
     | 'reading'
+    | 'endedBetweenTurns'
   >
 > = true;
 

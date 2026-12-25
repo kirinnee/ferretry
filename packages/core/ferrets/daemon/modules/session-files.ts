@@ -20,6 +20,7 @@ import { FileResumeTurnStore } from '../adapters/session/resume/file-resume-turn
 import { StorageResumeRepository } from '../adapters/session/resume/storage-resume-repository.ts';
 import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
+import type { SessionExitRead } from '../lib/ferrets/ended-between-turns.ts';
 import type { FerretSessionPort, OpeningFile, ReviveTurn, ReviveTurnRequest } from '../lib/ferrets/service.ts';
 import { type SessionDocumentSeed, sessionDocument, sessionStateDocument } from '../lib/ferrets/session-document.ts';
 import {
@@ -100,6 +101,9 @@ const ATTACHMENTS_FOLDER = 'attachments';
  *
  * One launch gate and one serial queue for the whole process: a second of either would not see the first one's launches.
  */
+/** How many of a journal's last events are looked at for its latest end: the settle writes it just before the record changes. */
+const RECENT_EVENTS = 200;
+
 export class SessionFiles {
   /** ONE gate, shared by the sends and the exit observer and the interrupted-launch reconciler (the latter
    * through the registry's own record of when a launch began, since FerretsService does not register in it). */
@@ -119,7 +123,7 @@ export class SessionFiles {
   /** The environment of any ferret, read through its own folder. There is no member that returns it to a caller. */
   readonly environment: SessionEnvironmentStore;
   /** The spawn stamp and the private folder, as a launch asks for them. */
-  readonly port: FerretSessionPort;
+  readonly port: FerretSessionPort & SessionExitRead;
   /** Settles once every held ferret has a session document (`backfill`); a stamp and a carry wait for it. */
   private documented: Promise<void> = Promise.resolve();
 
@@ -289,6 +293,7 @@ export class SessionFiles {
         await this.effectLedger(id).settle(key, fingerprint, this.deps.clock.now());
       },
       revive: async (ferret, request) => await this.revive(parseSessionId(ferret), request),
+      exitedFrom: async ferret => await this.exitedFrom(parseSessionId(ferret)),
       turns: async (ferret, options) => {
         const id = parseSessionId(ferret);
         return await this.turnStore(id).list(id, options);
@@ -397,6 +402,24 @@ export class SessionFiles {
   }
 
   /**
+   * The status the ferret was in when it last ended: the `from` of the latest `session.exited` event its journal holds (the settle
+   * of its end writes it before the record says anything else), read from the last events only. `undefined` when it has no
+   * journal, no such event, or the read fails: whoever asks then keeps what it did before.
+   */
+  private async exitedFrom(id: SessionId): Promise<string | undefined> {
+    try {
+      const indexed = this.deps.storage.findSession(id);
+      if (indexed === undefined) return undefined;
+      const page = await this.deps.storage.replay(id, Math.max(0, indexed.lastSequence - RECENT_EVENTS), RECENT_EVENTS);
+      const exited = page.events.findLast(event => event.type === 'session.exited');
+      const from = (exited?.data as { readonly from?: unknown } | undefined)?.from;
+      return typeof from === 'string' ? from : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * A revive's turn (today's `SessionResumeService.relaunch`, the turn half): the markers the previous turn left are
    * cleared, and unless the revive invents no turn (an interactive ferret resumed with no message, today's `bare`) the
    * numbered document is written durably first, then counted, all before the relaunch (today's order). Each attempt
@@ -408,7 +431,10 @@ export class SessionFiles {
     await this.ensureDocument(id).catch(() => false);
     const store = this.turnStore(id);
     const trimmed = request.message?.trim();
-    const bare = request.mode === 'interactive' && !trimmed;
+    // No turn is invented when there is nothing to type: an interactive ferret resumed with no message (today's `bare`), and any
+    // ferret resumed with the explicit `SAY_NOTHING` (a finished turn that comes back silently). An auto ferret resumed with NO
+    // message at all still gets the default prompt.
+    const bare = !trimmed && (request.mode === 'interactive' || request.message !== undefined);
     let turn: ReviveTurn | undefined;
     if (!bare) {
       const settings = defaultSessionResumeSettings;

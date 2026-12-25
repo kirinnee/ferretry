@@ -1,4 +1,5 @@
 import type { SessionStatus } from '../../protocol/session.ts';
+import { SAY_NOTHING } from '../../../../contract/say-nothing.ts';
 import type { AutoResumeCandidate, AutoResumeSubject } from './types.ts';
 
 /**
@@ -71,14 +72,25 @@ export function freshCandidates(
   return [...byId.values()];
 }
 
+/** The status a session reports between two turns: its turn finished and it sits at its prompt (`ferret-boot-exits.ts` names the same word). */
+const BETWEEN_TURNS = 'awaiting_user';
+
 /**
- * What a revived agent is told, or `undefined` for nothing.
+ * Whether a ferret that reported this status when it ended had FINISHED its turn. ONE rule for both roads that bring it back
+ * (this pass and the Warden's revive, through `FerretsApi.endedBetweenTurns`): only the between-turns word says so; every
+ * other status is a doubt and keeps today's text.
+ */
+export const finishedItsTurn = (from: string): boolean => from === BETWEEN_TURNS;
+
+/**
+ * What a revived agent is told: `undefined` for no message (the resume domain's default prompt), {@link SAY_NOTHING} for nothing.
  *
  * The restart rule (restart-notice.ts) with one difference: after a host crash there is no in-flight
  * inventory to read, so a mid-turn session is told plainly that what it was running could not be
- * checked. An idle auto session is sent a one-line "nothing was interrupted" so the resume domain
- * does not type its default "continue the assigned task" prompt over finished work; an idle
- * interactive session just gets its terminal back.
+ * checked. A session whose turn was FINISHED comes back silently: nothing is typed, so no turn is paid for work that was
+ * done. Any other state that is not mid-turn is a doubt and keeps the one-line "nothing was interrupted", so the resume
+ * domain still does not type its default "continue the assigned task" prompt over it; an idle interactive session just gets
+ * its terminal back.
  */
 export function bootNotice(status: string, mode: 'auto' | 'interactive'): string | undefined {
   if (isBusyStatus(status as SessionStatus))
@@ -87,6 +99,7 @@ export function bootNotice(status: string, mode: 'auto' | 'interactive'): string
       'Your conversation was resumed as it was. Before re-running anything, check what state your last ' +
       'commands left behind.'
     );
+  if (mode === 'auto' && finishedItsTurn(status)) return SAY_NOTHING;
   return mode === 'auto'
     ? 'Ferretry resumed you after the machine restarted, and nothing was interrupted. Your conversation was ' +
         'resumed as it was; there is nothing to re-run.'
