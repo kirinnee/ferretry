@@ -582,6 +582,24 @@ describe('chrome is accepted by position, never by what a line starts with', () 
     ' tab to amend · esc to cancel',
   ].join('\n');
 
+  it('shows no prompt to press on while the message box holds text (Claude’s footer): not Yes, not a decline, whatever the record says', () => {
+    const read: CommandPromptRead = {
+      id: ID,
+      provenance: 'transcript',
+      tool: 'Bash',
+      command: 'ls',
+      question: QUESTION,
+    };
+    const plain = shown('ls');
+    should(showsPrompt(plain, read)).equal(true);
+    const footer = 'Send or clear your message to answer · ctrl+s to stash';
+    const held: ClearFrame = { ...plain, visible: `${plain.visible}\n\n  ${footer}\n\n❯ my half written note` };
+    should(showsPrompt(held, read)).equal(false);
+    should(showsPrompt(held, read, true)).equal(false);
+    // The same words typed into the box start with the box's own marker: they are no footer.
+    should(showsPrompt({ ...plain, visible: `${plain.visible}\n❯ ${footer}` }, read)).equal(true);
+  });
+
   it('reads the 2.1.353 layout with the card’s reader (declines on it) and the older reader never reads it as a body: its fences and description are lines of the body', async () => {
     const read: CommandPromptRead = {
       id: ID,

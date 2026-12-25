@@ -358,6 +358,9 @@ function locate(frame: ClearFrame, read: CommandPromptRead) {
   return questionAt < 0 || titleAt < 0 ? undefined : { shown, questionAt, titleAt };
 }
 
+/** Claude's footer under a question while the message box holds unsent text (one of the frame's rows, on its own). */
+const TEXT_IN_BOX_FOOTER = /^\s*Send or clear your message to answer\s*·\s*ctrl\+s to stash\s*$/mu;
+
 /**
  * Whether the frame is the permission prompt the command was read for: its question is on it, and what sits between the
  * dialog's title and that question IS the command (and its description), the whole of it, compared with whitespace
@@ -371,6 +374,9 @@ function locate(frame: ClearFrame, read: CommandPromptRead) {
  * a newly shown two-line prompt `cat` / `git push origin main` once the lines are joined. A Yes is never pressed on that.
  */
 export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve = false): boolean {
+  // Claude's own footer says the message box holds unsent text and the question takes no answer: not a prompt to press anything
+  // on — not Yes, not No, not Escape (that goes into the person's text). Read off THIS frame, so no stored fact is needed.
+  if (TEXT_IN_BOX_FOOTER.test(frame.visible)) return false;
   return byRecordedHarness(harnessOf(read), {
     claude: () => showsClaudePrompt(frame, read, approve),
     codex: () => !approve && showsCodexPrompt(frame, read),
