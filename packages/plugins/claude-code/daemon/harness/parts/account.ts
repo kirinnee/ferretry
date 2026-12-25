@@ -11,7 +11,7 @@ import { historyPart } from './history.ts';
 const UNREADABLE =
   "this conversation belongs to a Claude account, and the account of the login it moves onto could not be read, so Claude Code would stop at its 'belongs to another account' screen; start a new conversation on this login instead";
 const HELPER_RUNNING = (count: number): string =>
-  `this conversation started ${String(count)} helper${count === 1 ? '' : 's'} that may still be running (no finished notice is in it yet), so it was not copied to the other Claude account; wait until ${count === 1 ? 'it has' : 'they have'} finished, or stop ${count === 1 ? 'it' : 'them'}, and move again`;
+  `this conversation started ${String(count)} helper${count === 1 ? '' : 's'} that may still be running (no finished notice is in it yet), so it was not copied to the other Claude account; it can move when ${count === 1 ? 'it has' : 'they have'} finished (or stop ${count === 1 ? 'it' : 'them'}), so move it again then`;
 const HELPER_ODD =
   "this conversation's helper folder holds a link or a file of an odd kind where Claude Code keeps a helper's transcript, so the conversation was not copied to the other Claude account; start a new conversation on this login instead";
 const HELPER_TOO_MANY =
@@ -151,8 +151,9 @@ async function readBounded(
         bytes.set(chunk, offset);
         offset += chunk.length;
       }
-      if (!(await opened.stillNames())) return undefined;
-      return { bytes: bytes.subarray(0, offset) };
+      // A file that got SHORTER while it was read (fewer bytes came than its size said) changed: not copied cut.
+      if (offset < size || !(await opened.stillNames())) return undefined;
+      return { bytes };
     } finally {
       await opened.close();
     }

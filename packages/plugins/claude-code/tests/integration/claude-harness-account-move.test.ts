@@ -188,7 +188,7 @@ describe('the same judgment asked BEFORE a live pane is stopped (resumeRefusal)'
     const sentence = await harness.resumeRefusal?.(spec({ account: B }), SOURCE);
 
     expect(sentence).toMatch(/1 helper that may still be running/u);
-    expect(sentence).toMatch(/wait until it has finished, or stop it, and move again/u);
+    expect(sentence).toMatch(/it can move when it has finished \(or stop it\), so move it again then/u);
     expect(await poolFiles()).toEqual([`${SOURCE}.jsonl`]);
     expect(await readFile(poolFile(SOURCE))).toEqual(before);
     expect(launched.command).toBeUndefined();

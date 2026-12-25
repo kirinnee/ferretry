@@ -429,15 +429,16 @@ describe('a file that changes, vanishes or lies while it is read, and a copy tha
       expect(await tree()).toEqual(before);
     });
 
-  test('a read that ends early (a short file) is cut where it ended, and the copy is the bytes that were read', async () => {
+  test('a helper file that got SHORTER while it was read (fewer bytes came than its size said) is refused as changed, nothing written', async () => {
     await seed([...owned, launchOf('a1'), finishedOf('a1')]);
     await seedHelper('a1');
+    const before = await tree();
     const harness = build(undefined, planted('short'));
 
-    const started = await harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
+    const sentence = await harness.resumeRefusal?.(spec({ account: B }), SOURCE);
 
-    expect(started.ok).toBe(true);
-    expect((await stat(join(helperDir(NEW_ID), 'agent-a1.jsonl'))).size).toBe(0);
+    expect(sentence).toMatch(/changed or could not be read while it was being copied/u);
+    expect(await tree()).toEqual(before);
   });
 
   test('a main copy that cannot be written takes the helpers back: no stray files, no half conversation', async () => {
