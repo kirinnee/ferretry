@@ -561,9 +561,9 @@ export class WardenAutoMoveService {
   }
 
   /** The owner-hold read, total: a read that throws is a reason not to move. */
-  private async holdNow(sessionId: string): Promise<string | undefined> {
+  private async holdNow(sessionId: string, loginEnded = false): Promise<string | undefined> {
     try {
-      return await this.ports.ownerHold(sessionId);
+      return await this.ports.ownerHold(sessionId, { loginEnded });
     } catch (error) {
       return `whether something of the owner's is open on it could not be checked (${failureMessage(error)})`;
     }
@@ -705,7 +705,7 @@ export class WardenAutoMoveService {
     const held = sessionMemory(memory, subject.id).held;
     if (STICKY_REASONS.some(reason => held === autoMoveHoldKey(subject, reason))) return { memory, moved: false };
 
-    const owner = await this.holdNow(subject.id);
+    const owner = await this.holdNow(subject.id, subject.trigger === 'login_ended');
     if (owner !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${owner}.`);
 
@@ -1136,7 +1136,7 @@ export class WardenAutoMoveService {
     });
     const target = ranked.ready.find(candidate => candidate.wrapper === to);
     if (target === undefined) return { kind: 'hold', why: to + ' cannot take it now. ' + triedLine(ranked.tried) };
-    const blocked = await this.holdNow(subject.id);
+    const blocked = await this.holdNow(subject.id, subject.trigger === 'login_ended');
     if (blocked !== undefined) return { kind: 'hold', why: blocked };
     // The move port also compares this source under Ferrets' serial lock: a manual move after this read must fail.
     if ((await this.ports.agentOf(subject.id)) !== subject.agent)
@@ -1255,7 +1255,7 @@ export class WardenAutoMoveService {
           false,
         );
       // The facts and jobs reads awaited: nothing is stopped under a card opened since the hold was read.
-      const late = await this.holdNow(subject.id);
+      const late = await this.holdNow(subject.id, subject.trigger === 'login_ended');
       if (late !== undefined)
         return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
       const result = await this.ports.stopJobs(subject.id);
@@ -1286,7 +1286,7 @@ export class WardenAutoMoveService {
     }
 
     // Everything above awaited (facts, jobs, stopping them): read the hold once more, immediately before the move.
-    const late = await this.holdNow(subject.id);
+    const late = await this.holdNow(subject.id, subject.trigger === 'login_ended');
     if (late !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
     const gate = await this.finalGate(subject, target.wrapper, config, memory, askId).catch(error => ({
