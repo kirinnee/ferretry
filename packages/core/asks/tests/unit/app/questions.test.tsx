@@ -68,6 +68,7 @@ const board = async () => {
     task: string | undefined,
     action: AgendaAction,
     more: Partial<AgendaRaise> = {},
+    context = 'The whole plan, word for word.\n\n- One.\n- Two.\n- Three.\n- Four.\n- Five.',
   ) => {
     n += 1;
     return await must(asks.raiseAgenda, 'agendas')(
@@ -76,7 +77,7 @@ const board = async () => {
           title,
           topic,
           premise: `Why: ${title}.`,
-          context: 'The whole plan, word for word.',
+          context,
           whereWeAre: 'The plan is written.',
           rounds: [{ action, after: 'Work starts.' }],
           links: { tasks: task === undefined ? [] : [task], artifacts: [] },
@@ -147,6 +148,21 @@ describe('what a task asks, with Agenda off', () => {
     expect(result.textContent).toContain('The whole plan, word for word.');
     // Words that only say the reason again are not drawn twice.
     expect(result.textContent?.split('Why: Done: the delivery day.')).toHaveLength(2);
+  });
+
+  it('shows a context of five lines or fewer open beside the answer: what counts is never behind a fold', async () => {
+    const w = await board();
+    await w.ask(
+      'Needs your look: the paint',
+      'F12',
+      PLAN,
+      {},
+      'It is about money.\n\nOne\nTwo\nThree\nCommit abc1234.',
+    );
+    const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.querySelector('details')).toBeNull();
+    expect(root.textContent).toContain('It is about money.');
+    expect(root.textContent).toContain('Commit abc1234.');
   });
 
   it('stands on the page of its task alone, and draws nothing where the task asks nothing', async () => {

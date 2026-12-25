@@ -21,6 +21,10 @@ export interface QuestionCardProps {
 
 const LINE = 'm-0 min-w-0 break-words text-cell leading-base text-muted';
 
+/** The most lines of context that stand open: a short one holds what counts for the answer (it is about money, the commit). */
+const OPEN_LINES = 5;
+const isShort = (text: string): boolean => text.split('\n').filter(line => line.trim() !== '').length <= OPEN_LINES;
+
 export function QuestionCard({ question, answer, onTask = false }: QuestionCardProps) {
   const { agenda, action, id, request, answering } = question.read;
   const [busy, setBusy] = useState<string | null>(null);
@@ -81,7 +85,7 @@ export function QuestionCard({ question, answer, onTask = false }: QuestionCardP
           text={`About ${agenda.links.tasks.map(task => `&${task}`).join(', ')}`}
         />
       )}
-      {rest === '' ? null : isToRead ? (
+      {rest === '' ? null : isToRead || isShort(rest) ? (
         <WorkProse docKey={`question:${id}:rest`} text={rest} />
       ) : (
         <details className="min-w-0">
