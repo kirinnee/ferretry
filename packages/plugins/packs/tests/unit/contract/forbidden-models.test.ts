@@ -234,3 +234,60 @@ describe('which names a routing prompt forbids', () => {
     expect(named.filter(entry => entry.forbidden === true).map(entry => entry.model.id)).toEqual(['nova-6-mini']);
   });
 });
+
+describe('a dashed word that is no family word names only the models that carry ALL its parts', () => {
+  // The parts are looked up in the words of ONE model: they are never spread over several models of a maker.
+  const fleet = [
+    model('nova-6.2-sol', 'Nova 6.2 Sol'),
+    model('nova-6', 'Nova 6'),
+    model('nova-astra-1', 'Nova Astra 1'),
+    model('opal-5-pro', 'Opal 5 Pro'),
+  ];
+  const vocabulary = modelVocabulary(fleet);
+  const run = (prompt: string) => {
+    const named = namedModels(prompt, vocabulary);
+    const bans = promptBans(prompt, vocabulary);
+    return {
+      allowed: named.filter(entry => entry.forbidden !== true).map(entry => entry.model.id),
+      forbidden: named.filter(entry => entry.forbidden === true).map(entry => entry.model.id),
+      unknown: bans.unknown,
+    };
+  };
+
+  test.each([
+    [
+      'a banned name this machine does not have bans nothing else',
+      'Review: nova-6.2-sol. Never nova-9-old.',
+      { allowed: ['nova-6.2-sol'], forbidden: [], unknown: ['nova-9-old'] },
+    ],
+    [
+      'a banned half-name of a model that is here is told too, and the whole family stays',
+      'Review: nova-6.2-sol, then nova-6; never any Astra model or nova-6-tiny.',
+      { allowed: ['nova-6.2-sol', 'nova-6'], forbidden: [], unknown: ['nova-6-tiny'] },
+    ],
+    [
+      'an old name of a maker the prompt otherwise wants takes nothing out',
+      'No opal-3-mini. Planning: opal-5-pro.',
+      { allowed: ['opal-5-pro'], forbidden: [], unknown: ['opal-3-mini'] },
+    ],
+    [
+      'Nova-Astra is nova-astra-1 only, and nova-6 stays',
+      'Never Nova-Astra. Review: nova-6, nova-astra-1.',
+      { allowed: ['nova-6'], forbidden: ['nova-astra-1'], unknown: [] },
+    ],
+  ])('%s', (_what, prompt, expected) => {
+    expect(run(prompt)).toEqual(expected);
+  });
+
+  test('a prompt of ordinary dashed words says nothing about models', () => {
+    expect(run('Review: nova-6. Never a well-known tool, never a half-baked plan.')).toEqual({
+      allowed: ['nova-6'],
+      forbidden: [],
+      unknown: [],
+    });
+  });
+
+  test('the family a dashed word names is shown as written', () => {
+    expect(promptBans('Never Nova-Astra. Review: nova-6.', vocabulary).families).toEqual(['nova-astra']);
+  });
+});

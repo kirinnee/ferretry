@@ -355,6 +355,21 @@ function wordsOf(
   }));
 }
 
+/** The words (letters and digits) of one model's id, label and maker, lower case. */
+const wordsOfModel = (model: PackFleetModel): ReadonlySet<string> =>
+  new Set(
+    `${model.id} ${model.label} ${model.provider} ${model.providerLabel}`
+      .toLocaleLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(word => word !== ''),
+  );
+
+/** Whether ONE model's own words hold every one of `parts` (the parts of a dashed word are never spread over several models). */
+const carriesAll = (model: PackFleetModel, parts: readonly string[]): boolean => {
+  const words = wordsOfModel(model);
+  return parts.every(part => words.has(part));
+};
+
 /** The family words of the fleet: every whole word of a model's id, label or maker (not a filler, not a number). */
 function familyWords(models: readonly PackFleetModel[]): ReadonlyMap<string, readonly PackFleetModel[]> {
   const found = new Map<string, PackFleetModel[]>();
@@ -417,6 +432,7 @@ function readBans(
     const clauseWords = wordsOf(clauseText, clauseStart);
     const insideName = clauseWords.map(entry => here.some(segment => inside(entry.start, segment)));
     for (const negation of clauseText.matchAll(NEGATION)) {
+      const unknownDashed: { readonly word: string; readonly start: number }[] = [];
       const word = negation[0].toLocaleLowerCase();
       const end = clauseStart + (negation.index ?? 0) + negation[0].length;
       const after = text.slice(end, clauseEnd);
@@ -428,15 +444,17 @@ function readBans(
       const hits = afterWords.filter(
         (entry, at) => !insideName[firstWord + at] && !FILLER.has(entry.word) && entry.word.length >= 3,
       );
-      // A word is compared whole and, split at its dashes, part by part ("Nova-Astra" names the Nova and the Astra family).
-      const family = hits.flatMap(entry =>
-        tokens.has(entry.word)
-          ? [entry]
-          : entry.word
-              .split('-')
-              .filter(part => tokens.has(part))
-              .map(part => ({ ...entry, word: part })),
-      );
+      // A word is compared whole. A dashed word that is no family word itself ("Nova-Astra", "nova-9-old") names the models that carry
+      // ALL its parts, the parts looked up in the words of ONE model; one that is no model of this fleet is a ban that was not understood.
+      const family: { readonly word: string; readonly start: number; readonly end: number; readonly parts?: readonly string[] }[] =
+        hits.flatMap(entry => {
+          if (tokens.has(entry.word)) return [entry];
+          const parts = entry.word.split('-').filter(part => part !== '');
+          if (parts.length < 2 || !parts.some(part => tokens.has(part))) return [];
+          if (models.some(model => carriesAll(model, parts))) return [{ ...entry, parts }];
+          unknownDashed.push(entry);
+          return [];
+        });
       for (const [index, current] of afterWords.entries()) {
         const next = afterWords[index + 1];
         if (
@@ -466,18 +484,13 @@ function readBans(
       for (const segment of segments)
         if (segment.kind === 'unknown' && segment.start >= end && segment.end <= reach && segment.start < clauseEnd)
           unknown.add(segment.text);
+      for (const entry of unknownDashed.filter(known => known.start < reach)) unknown.add(entry.word);
       for (const entry of family.filter(known => known.start < reach)) {
         families.add(entry.word);
         for (const segment of mentions) {
           const model = segment.model;
           if (model === undefined) continue;
-          if (
-            `${model.id} ${model.label} ${model.provider} ${model.providerLabel}`
-              .toLocaleLowerCase()
-              .split(/[^\p{L}\p{N}]+/u)
-              .includes(entry.word)
-          )
-            forbid(segment);
+          if (carriesAll(model, entry.parts ?? [entry.word])) forbid(segment);
         }
       }
       // "Never use it / them / this / that": the names of the clause before.
