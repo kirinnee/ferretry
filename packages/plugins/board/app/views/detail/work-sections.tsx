@@ -5,6 +5,7 @@
  * daemon refuses it unless the caller may say yes, so a refusal is shown as the daemon's own sentence and the button stays.
  */
 
+import { usePluginOffered, useViewPlace } from '@ferretry/app';
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { stopsBesideApprove, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
@@ -137,6 +138,7 @@ function SpecSection({
   readonly view: SpecView;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
 }) {
+  const loopsOn = usePluginOffered(useViewPlace()?.daemon, 'loops');
   return (
     <DetailSection count={view.versions.length} id="spec" title="Spec">
       <p className="fy-work-state" data-state={view.state}>
@@ -166,7 +168,7 @@ function SpecSection({
       )}
       {view.canApprove ? (
         <ApproveSpec
-          note={stopsBesideApprove(task.work?.kind, view.reasons)}
+          note={stopsBesideApprove(task.work?.kind, view.reasons, loopsOn)}
           onApprove={onApprove}
           version={view.version}
         />
