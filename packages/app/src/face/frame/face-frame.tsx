@@ -57,7 +57,8 @@ const SHELL_MS = 15_000;
 /**
  * The app looks at itself this often. Every pause over `LATE_MS` is added up, and more than `MOST_LATE_MS` of them within `LATELY_MS` end the
  * face: a drawing that holds the app, rests, and holds it again is ended too. It is the net under every other limit, so it also looks
- * while the face is hidden. A pause of a minute is a computer that slept, once in ten minutes.
+ * while the face is hidden. The time an app was behind another one, or a computer slept, is nobody's pause: the browser says so, or the
+ * page's own clock stood. Where neither is so, a pause of a minute is a computer that slept, once in ten minutes.
  */
 const LOOK_MS = 500;
 const LATE_MS = 250;
@@ -128,6 +129,8 @@ export function FaceFrame(props: FaceFrameProps) {
     let ready = false;
     let beat = Date.now();
     let look = Date.now();
+    let ticked = performance.now();
+    let away = document.visibilityState !== 'visible';
     let late: { readonly at: number; readonly ms: number }[] = [];
     let slept = Number.NEGATIVE_INFINITY;
 
@@ -173,14 +176,41 @@ export function FaceFrame(props: FaceFrameProps) {
       say({ code, codeLine, css, kind: 'start', paint: current.paint, world: current.world });
       if (!current.shown) say({ kind: 'shown', shown: false });
     };
+    /** How long the app stood still since the last look, and that look is now. */
+    const lost = (now: number): { readonly asleep: number; readonly behind: number } => {
+      const tick = performance.now();
+      const asleep = now - look - LOOK_MS;
+      const behind = Math.min(asleep, tick - ticked - LOOK_MS);
+      look = now;
+      ticked = tick;
+      return { asleep, behind };
+    };
+    // A phone stops an app that goes behind another one at once, so no look falls into that time. What stood still BEFORE it went counts.
+    const wentAway = (): void => {
+      const now = Date.now();
+      const { behind } = lost(now);
+      if (!away && behind > LATE_MS) late.push({ at: now, ms: behind });
+      away = true;
+    };
+    const cameBack = (): void => {
+      beat = Date.now();
+      lost(beat);
+      away = document.visibilityState !== 'visible';
+    };
+    const turned = (): void => (document.visibilityState === 'visible' ? cameBack() : wentAway());
+    const comings = [
+      [document, 'visibilitychange', turned],
+      [document, 'freeze', wentAway],
+      [document, 'resume', cameBack],
+      [window, 'pagehide', wentAway],
+      [window, 'pageshow', cameBack],
+    ] as const;
     /** Two watches in one: the frame that says nothing any more, and an app that stands still itself while a face is on the screen. */
     const watch = window.setInterval(() => {
       const now = Date.now();
-      const behind = now - look - LOOK_MS;
-      look = now;
-      if (document.visibilityState !== 'visible') {
+      const { asleep, behind } = lost(now);
+      if (away || document.visibilityState !== 'visible') {
         beat = now;
-        late = [];
         return;
       }
       if (behind > SLEPT_MS && now - slept > SLEEP_AGAIN_MS) {
@@ -195,7 +225,7 @@ export function FaceFrame(props: FaceFrameProps) {
         return;
       }
       // What the app itself slept through was not the frame's silence.
-      if (behind > LATE_MS) beat += behind;
+      if (asleep > LATE_MS) beat = Math.min(now, beat + asleep);
       if (now - beat > (port === null ? SHELL_MS : FACE_LIMITS.silentMs + 1_000)) end('closed');
     }, LOOK_MS);
     // The first `load` after `src` is our shell. A second one is the frame having been sent somewhere else.
@@ -205,11 +235,13 @@ export function FaceFrame(props: FaceFrameProps) {
       if (loads > 1) end('left');
     };
     window.addEventListener('message', meet);
+    for (const [where, what, then] of comings) where.addEventListener(what, then);
     frame.addEventListener('load', loaded);
     frame.src = FACE_SHELL_URL;
     return () => {
       done = true;
       window.clearInterval(watch);
+      for (const [where, what, then] of comings) where.removeEventListener(what, then);
       window.removeEventListener('message', meet);
       frame.removeEventListener('load', loaded);
       port?.close();
