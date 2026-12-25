@@ -111,7 +111,7 @@ export class AsksSpecAsks implements SpecAsks {
                 },
               ],
               recommended: AUTONOMY_ASK,
-              why: 'Rounds have no money limit yet, so your yes to a spec is the brake on them.',
+              why: 'Choose whether each spec needs your yes.',
             },
             after: `Your pick is the topic’s word from then on. On its own, a task a ferret thought of may run rounds without asking you. ${ROUNDS_STOPS}`,
           },
