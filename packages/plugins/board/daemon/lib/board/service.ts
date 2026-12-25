@@ -991,7 +991,7 @@ export class BoardService {
       ) {
         throw new BoardError(
           error.code,
-          `${error.message}; your lead holds it: claim it first: fy task claim ${formatTaskRef(task)}`,
+          `${error.message}; your lead holds it: claim it first: fy task claim ${task.id}`,
           error.allowed,
         );
       }
@@ -1020,11 +1020,11 @@ export class BoardService {
     return await this.claimCommand(caller, task);
   }
 
-  /** `fy task claim &F12` when the caller may claim the task; `undefined` when it may not. */
+  /** `fy task claim F12` when the caller may claim the task; `undefined` when it may not. */
   private async claimCommand(caller: BoardCaller, task: Task): Promise<string | undefined> {
     if (caller.kind !== 'ferret') return undefined;
     const from = claimableFrom(caller, task, await ancestorsOf(caller.ferret, this.ports.parents));
-    return from === undefined ? undefined : `fy task claim ${formatTaskRef(task)}`;
+    return from === undefined ? undefined : `fy task claim ${task.id}`;
   }
 
   /**
