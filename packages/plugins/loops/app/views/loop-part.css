@@ -224,6 +224,6 @@
     content: 'context ';
   }
   .fy-loop-part__bars li {
-    grid-template-columns: minmax(7.5rem, 34%) minmax(0, 1fr) auto;
+    grid-template-columns: 5.5rem minmax(0, 1fr) 4.5rem;
   }
 }

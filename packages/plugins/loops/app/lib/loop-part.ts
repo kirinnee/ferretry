@@ -242,10 +242,10 @@ export const loopPartModel = (read: LoopRead, now: number): LoopPartModel => {
   const reasons = [
     ...(unknown.length === 0
       ? []
-      : [`the use of ${namesOf(unknown)} ${unknown.length === 1 ? 'is' : 'are'} not known`]),
+      : [`the usage of ${namesOf(unknown)} ${unknown.length === 1 ? 'is' : 'are'} not known`]),
     ...(partial.length === 0
       ? []
-      : [`the use of ${namesOf(partial)} ${partial.length === 1 ? 'was' : 'were'} read only in part`]),
+      : [`the usage of ${namesOf(partial)} ${partial.length === 1 ? 'was' : 'were'} read only in part`]),
   ];
   const totals: LoopPartTotals = {
     time: minutesLabel(

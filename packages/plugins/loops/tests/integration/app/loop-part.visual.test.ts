@@ -26,7 +26,7 @@ describe('the Loop part of a task', () => {
           for (const name of ['Time', 'Tokens', 'Money', 'Most context']) expect(totals).toContain(name);
           expect(totals).toContain('at least');
           expect(await page.locator('[data-loop-why]').textContent()).toBe(
-            'The real figures are higher: the use of one reviewer is not known.',
+            'The real figures are higher: the usage of one reviewer is not known.',
           );
           expect(
             await page
@@ -79,6 +79,9 @@ describe('the Loop part of a task', () => {
                 '.fy-loop-part__money',
                 '.fy-loop-part__track',
               ].map(left),
+              tracks: [...document.querySelectorAll('.fy-loop-part__track')].map(track =>
+                Math.round(track.getBoundingClientRect().width),
+              ),
               modelsOnOneLine: [...document.querySelectorAll('li[data-ferret] .fy-loop-part__model')].every(oneLine),
               sameLine: [...document.querySelectorAll('li[data-ferret]')].map(row => {
                 const marks = [
@@ -98,6 +101,8 @@ describe('the Loop part of a task', () => {
             };
           });
           for (const column of facts.columns) expect(new Set(column).size).toBe(1);
+          // The same minutes are the same length everywhere: every bar's track is equally wide.
+          expect(new Set(facts.tracks).size).toBe(1);
           expect(facts.modelsOnOneLine).toBe(true);
           for (const apart of facts.sameLine) expect(apart).toBeLessThan(10);
           expect(facts.outside).toBe(0);
