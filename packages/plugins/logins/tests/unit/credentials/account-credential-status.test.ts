@@ -1104,6 +1104,35 @@ describe('CredentialStatusService', () => {
     ]);
   });
 
+  it('should hand a read the Warden asked for before a move that finds the same window LOWER to the store too (a limit reset by hand)', async () => {
+    const reset = NOW + 3 * 60 * MINUTE;
+    const world = harness({
+      passive: {
+        version: 1,
+        source: 'claude-statusline',
+        at: NOW - MINUTE,
+        fiveHour: { usedPercent: 96, resetAt: reset },
+      },
+      active: {
+        usageBased: true,
+        ok: true,
+        credentialSignal: 'accepted',
+        shortWindow: { usedPercent: 3, resetAt: reset },
+      },
+    });
+    const rebased: unknown[] = [];
+    world.ports.rebasePassiveUsage = async (_subject, record) => {
+      rebased.push(record);
+    };
+
+    const view = await new CredentialStatusService(world.ports).readForMove(subject(CLAUDE));
+
+    should(view.usage.fiveHour.usedPercent).equal(3);
+    should(rebased).eql([
+      { version: 1, source: 'claude-statusline', at: NOW, fiveHour: { usedPercent: 3, resetAt: reset } },
+    ]);
+  });
+
   it('should not touch the passive baseline when the real read is higher', async () => {
     const reset = NOW + 3 * 60 * MINUTE;
     const world = harness({
