@@ -10,7 +10,7 @@ import {
 import { MAX_TITLE, MAX_WHY } from '../../../../contract/v2/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
-/** Ferretry's own ONE item for a ferret that works by itself. Made-up ferret: `tess`, a helper whose job is task F12. */
+/** Ferretry's own ONE item for a ferret that works by itself. Made-up ferret: `tess`, a helper whose job is &F12. */
 const rigs: AsksRig[] = [];
 afterAll(async () => {
   for (const rig of rigs) await rig.dispose();
@@ -21,7 +21,7 @@ const fresh = async () => {
   return rig;
 };
 const OWNER = { by: 'host' } as const;
-const LABEL = { name: 'tess', job: 'task F12' } as const;
+const LABEL = { name: 'tess', job: '&F12' } as const;
 
 describe('the words of the item', () => {
   test('the first question is the words; a later one joins under it; a question already there is not said twice', () => {
@@ -30,24 +30,28 @@ describe('the words of the item', () => {
     expect(passWords('first\n\nsecond', 'first')).toBe('first\n\nsecond');
   });
 
-  test('when the room runs out the oldest words give way, so the newest question is whole', () => {
-    const joined = passWords('x'.repeat(MAX_WHY - 3), 'newest question');
-    expect(joined.length).toBe(MAX_WHY);
-    expect(joined.endsWith('newest question')).toBe(true);
-    expect(passWords(undefined, 'y'.repeat(MAX_WHY + 50)).length).toBeLessThanOrEqual(MAX_WHY);
+  test('when the room runs out NO unanswered question is cut: there are no words, and the caller says the answer is pending', () => {
+    expect(passWords('x'.repeat(MAX_WHY - 3), 'newest question')).toBeUndefined();
+    expect(passWords('x'.repeat(MAX_WHY - 20), 'newest question')?.length).toBeLessThanOrEqual(MAX_WHY);
+    expect((passWords(undefined, 'y'.repeat(MAX_WHY + 50)) ?? '').length).toBeLessThanOrEqual(MAX_WHY);
   });
 
   test('the title names the ferret, and its job when it has one, and is never too long', () => {
     expect(passTitle('tess', undefined)).toBe('tess works by itself and needs you');
-    expect(passTitle('tess', 'task F12')).toBe('tess needs you, for task F12');
+    expect(passTitle('tess', '&F12')).toBe('tess needs you, for &F12');
     expect(passTitle('t'.repeat(1000), undefined).length).toBeLessThanOrEqual(MAX_TITLE);
   });
 
-  test('the key is per ferret, and the request id per ferret and words', () => {
+  test('the key is per ferret, and the request id per ferret, words and the item they go to', () => {
+    const open = { id: 7, state: 'open', version: 1 };
     expect(passKey('tess')).toBe('autonomous:tess');
-    expect(passRequestId('tess', 'a')).toBe(passRequestId('tess', 'a'));
-    expect(passRequestId('tess', 'a')).not.toBe(passRequestId('tess', 'b'));
-    expect(passRequestId('tess', 'a')).not.toBe(passRequestId('bo', 'a'));
+    expect(passRequestId('tess', 'a', open)).toBe(passRequestId('tess', 'a', { ...open }));
+    expect(passRequestId('tess', 'a', open)).not.toBe(passRequestId('tess', 'b', open));
+    expect(passRequestId('tess', 'a', open)).not.toBe(passRequestId('bo', 'a', open));
+    // the same words go to a different item: another state or version, or none
+    expect(passRequestId('tess', 'a', open)).not.toBe(passRequestId('tess', 'a', { ...open, version: 2 }));
+    expect(passRequestId('tess', 'a', open)).not.toBe(passRequestId('tess', 'a', { ...open, state: 'closed' }));
+    expect(passRequestId('tess', 'a', open)).not.toBe(passRequestId('tess', 'a', undefined));
   });
 });
 
@@ -58,7 +62,7 @@ describe('AsksService.passToOwner', () => {
     expect(out.joined).toBe(false);
     const shown = await rig.service().view('agenda').show(out.ref);
     expect(shown).toMatchObject({ state: 'open', type: 'task', raisedBy: 'daemon' });
-    expect(shown?.title).toBe('tess needs you, for task F12');
+    expect(shown?.title).toBe('tess needs you, for &F12');
     expect(shown?.why).toBe('May I delete the old build?');
   });
 
@@ -110,15 +114,76 @@ describe('AsksService.passToOwner', () => {
   });
 });
 
+describe('the same question again', () => {
+  const dismiss = async (rig: AsksRig, ref: string) =>
+    await rig
+      .service()
+      .view('agenda')
+      .close(ref as never, { reason: 'dismissed' }, { requestId: `c-${ref}`, ...OWNER });
+
+  test('after the owner ANSWERED it, the same words open a NEW item (never the old answered one back)', async () => {
+    const rig = await fresh();
+    const first = await rig.service().passToOwner('tess', 'May I deploy?', LABEL);
+    await rig
+      .service()
+      .view('agenda')
+      .answer(first.ref, { effect: 'done', text: 'Yes.' }, { requestId: 'a1', ...OWNER });
+    const again = await rig.service().passToOwner('tess', 'May I deploy?', LABEL);
+    expect(again.ref).not.toBe(first.ref);
+    expect(again.joined).toBe(false);
+    expect((await rig.service().view('agenda').show(again.ref))?.state).toBe('open');
+  });
+
+  test('after the owner DISMISSED it, the same words open a new item too', async () => {
+    const rig = await fresh();
+    const first = await rig.service().passToOwner('tess', 'May I deploy?', LABEL);
+    await dismiss(rig, first.ref);
+    const again = await rig.service().passToOwner('tess', 'May I deploy?', LABEL);
+    expect(again.ref).not.toBe(first.ref);
+    expect((await rig.service().view('agenda').show(again.ref))?.state).toBe('open');
+  });
+
+  test('A, then B, then A again while it is open: ONE item, nothing refused, nothing written twice', async () => {
+    const rig = await fresh();
+    const a = await rig.service().passToOwner('tess', 'Question A?', LABEL);
+    const b = await rig.service().passToOwner('tess', 'Question B?', LABEL);
+    const again = await rig.service().passToOwner('tess', 'Question A?', LABEL);
+    expect([b.ref, again.ref]).toEqual([a.ref, a.ref]);
+    expect((await rig.service().view('agenda').show(a.ref))?.why).toBe('Question A?\n\nQuestion B?');
+  });
+
+  test('a true retry of one call (the same state of the item) is ONE request', async () => {
+    const rig = await fresh();
+    const first = await rig.service().passToOwner('tess', 'Question A?', LABEL);
+    const retry = await rig.service().passToOwner('tess', 'Question A?', LABEL);
+    expect(retry.ref).toBe(first.ref);
+    const rows = await rig
+      .db()
+      .read<{ n: number }>("SELECT count(*) AS n FROM asks WHERE raise_key = 'autonomous:tess'");
+    expect(rows.ok && rows.value[0]?.n).toBe(1);
+  });
+
+  test('when the joined words would not fit, the unanswered question is NEVER cut: the ferret is told to wait for the answer', async () => {
+    const rig = await fresh();
+    const first = await rig.service().passToOwner('tess', 'x'.repeat(MAX_WHY - 10), LABEL);
+    await expect(rig.service().passToOwner('tess', 'one more question that does not fit', LABEL)).rejects.toThrow(
+      /still waiting for the owner on \^A\d+ and there is no room.*wait for the answer/u,
+    );
+    expect((await rig.service().view('agenda').show(first.ref))?.why).toBe('x'.repeat(MAX_WHY - 10));
+  });
+});
+
 describe('only the one item types into a ferret', () => {
   test('the ferret is read from the key autonomous:<ferret> of a Ferretry (daemon) row, and from nothing else', () => {
-    expect(passedFerret('daemon', 'autonomous:tess')).toBe('tess');
-    expect(passedFerret('daemon', 'autonomous:')).toBeNull();
-    expect(passedFerret('daemon', 'loop:tess')).toBeNull();
-    expect(passedFerret('daemon', null)).toBeNull();
+    expect(passedFerret('daemon', 'autonomous:tess', 'asks')).toBe('tess');
+    expect(passedFerret('daemon', 'autonomous:', 'asks')).toBeNull();
+    expect(passedFerret('daemon', 'loop:tess', 'asks')).toBeNull();
+    expect(passedFerret('daemon', null, 'asks')).toBeNull();
+    // the same key raised by another plugin names no ferret to type into
+    expect(passedFerret('daemon', 'autonomous:tess', 'plugin-a')).toBeNull();
     // a ferret or an owner cannot make a program item type into somebody by borrowing the key
-    expect(passedFerret('agent', 'autonomous:tess')).toBeNull();
-    expect(passedFerret('owner', 'autonomous:tess')).toBeNull();
+    expect(passedFerret('agent', 'autonomous:tess', 'asks')).toBeNull();
+    expect(passedFerret('owner', 'autonomous:tess', 'asks')).toBeNull();
   });
 
   test('another program item answered by the owner queues nothing, even one that names a ferret in its about', async () => {

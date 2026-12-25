@@ -67,7 +67,7 @@ export default implementDaemon(manifest, {
     const describeFerret = async (ferret: string): Promise<{ readonly name: string; readonly job?: string }> => {
       const name = await context.subFerrets.addressOf(ferret).catch(() => ferret);
       const task = (await context.focus.focusOf(ferret).catch(() => null))?.id;
-      return { name, ...(task === undefined ? {} : { job: `task ${task}` }) };
+      return { name, ...(task === undefined ? {} : { job: `&${task}` }) };
     };
 
     // The machine's one agenda in asks.sqlite, on a worker thread of its own. A damaged file is told once

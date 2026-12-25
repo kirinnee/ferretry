@@ -23,6 +23,8 @@ export interface AgendaContextSession {
   readonly updatedAt: string;
   /** Whether the session still runs. Unknown reads as live. */
   readonly live?: boolean;
+  /** Who first started it, as the record says (`person`, `agent`, `daemon`); absent when the record does not say. */
+  readonly birth?: string;
 }
 
 /** Ferrets' half (key `ferrets`): which sessions exist and who started whom. */

@@ -4,7 +4,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { askBuzzPath, type BuzzRecord } from '../../../contract/index.ts';
 import type { AccessBuzzApi } from '../../../contract/others.ts';
-import { stopBuzzKey, stopBuzzWords, waitingOnOwner } from '../../../daemon/lib/buzz-policy.ts';
+import { stopBuzzAsks, stopBuzzKey, stopBuzzWords, waitingOnOwner } from '../../../daemon/lib/buzz-policy.ts';
 import { type BuzzLedger, BuzzService } from '../../../daemon/lib/buzz-service.ts';
 import { raiseAsk } from './support.ts';
 
@@ -123,6 +123,33 @@ const row = (id: string, over: Partial<AskRow> = {}): AskRow =>
     at: '2026-11-07T10:00:00.000Z',
     ...over,
   }) as AskRow;
+
+describe('buzz policy: what a ferret that works by itself needs itself does not buzz at its stop', () => {
+  const need = (id: string, over: Partial<AskRow>) => row(id, { raiser: 'vault', ...over });
+  const mine = [
+    need('A1', { type: 'input', title: 'a value' }),
+    need('A2', { type: 'task', raiser: 'accounts', title: 'a phone approval' }),
+    need('A3', { type: 'task', raiser: 'asks', raisedBy: 'daemon', title: 'Ferretry’s own item' }),
+  ];
+  const holds = [
+    row('A4', { raiser: 'harness', raisedBy: 'daemon', title: 'a permission prompt', harnessPrompt: true }),
+    row('A5', { raiser: 'warden', raisedBy: 'daemon', title: 'a spend limit' }),
+    row('A6', { raiser: 'f1', title: 'its own ask' }),
+  ];
+
+  test('a ferret the rule refuses keeps no buzz for its own needs, and keeps every program hold', () => {
+    expect(stopBuzzAsks([...mine, ...holds], true).map(ask => ask.title)).toEqual([
+      'a permission prompt',
+      'a spend limit',
+      'its own ask',
+    ]);
+  });
+
+  test('the owner’s own ferret keeps every buzz it had, and a stop of only its own needs buzzes nothing', () => {
+    expect(stopBuzzAsks([...mine, ...holds], false)).toHaveLength(6);
+    expect(waitingOnOwner(stopBuzzAsks(mine, true))).toEqual([]);
+  });
+});
 
 describe('buzz policy', () => {
   test('the stop waits on tasks, not notices or a task’s own asks, urgent first, then oldest', async () => {

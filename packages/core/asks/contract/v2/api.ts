@@ -46,6 +46,8 @@ export type OwnerReach =
        * message to a stopped ferret starts it again, which costs money). Absent when nothing above runs or can be read.
        */
       readonly lead?: string;
+      /** The id of that same ferret: what `tell` takes (the call name above is for the sentence, `fy send` and nothing else). */
+      readonly leadId?: string;
       /**
        * Whether a LIVE interactive ferret stands above it, at any height: the lead chain reaches a ferret the owner drives that still runs.
        * `false` means no one above can pass the question on, so Ferretry itself must (the standing item of Ferretry's own).

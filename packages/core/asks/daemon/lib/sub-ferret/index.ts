@@ -35,7 +35,9 @@ export interface SubFerretDirectory {
    * One ferret's record as the owner-reach rule reads it: its mode, and whether it still runs (unknown reads as live).
    * `undefined` for a ferret that cannot be read. Optional: absent, nobody can be read, so {@link ownerReachOf} refuses.
    */
-  session?(sessionId: string): Promise<{ readonly mode: string; readonly live?: boolean } | undefined>;
+  session?(
+    sessionId: string,
+  ): Promise<{ readonly mode: string; readonly live?: boolean; readonly birth?: string } | undefined>;
 }
 
 /** One read of a session's lineage: unreadable, or readable with the session that started it (absent for a lead). */
@@ -112,6 +114,32 @@ const worksByItself = (lead: string | undefined): string =>
     : `You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send ${lead} "…"`;
 
 /**
+ * Whether the ferret is the owner's own: mode `interactive`, AND, when a ferret started it (birth `agent`), the ferret that started it is the
+ * owner's own too, up the chain. An interactive helper that an autonomous ferret opened is a second way round the rule, so it is refused like
+ * the one that opened it. A birth that is not recorded reads as a person's (an owner's ferret is never locked out by a missing field); a lead
+ * that cannot be read, a cycle or a chain that is too deep is a doubt, and a doubt refuses.
+ */
+const ownersOwn = async (
+  directory: SubFerretDirectory,
+  ferret: string,
+  first: { readonly mode: string; readonly birth?: string } | undefined,
+): Promise<boolean> => {
+  const seen = new Set<string>([ferret]);
+  let current = ferret;
+  let session = first;
+  for (let depth = 0; depth < REACH_DEPTH; depth += 1) {
+    if (session?.mode !== 'interactive') return false;
+    if (session.birth !== 'agent') return true;
+    const lead = await directory.leadOf(current).catch(() => undefined);
+    if (lead === undefined || seen.has(lead)) return false;
+    seen.add(lead);
+    current = lead;
+    session = await directory.session?.(lead).catch(() => undefined);
+  }
+  return false;
+};
+
+/**
  * MAY THIS FERRET REACH THE OWNER ITSELF ({@link OwnerReach}): ONE rule, asked by every door that is a ferret's own ask. Only a ferret whose
  * mode is `interactive` is allowed; `auto` (a lead or none), a mode that is missing and a ferret that cannot be read are refused, because the
  * owner's own ferret locked out for a moment is a retry and an autonomous one let through is a message the owner never wanted. Pure but for the
@@ -119,11 +147,12 @@ const worksByItself = (lead: string | undefined): string =>
  */
 export const ownerReachOf = async (directory: SubFerretDirectory, ferret: string): Promise<OwnerReach> => {
   const own = await directory.session?.(ferret).catch(() => undefined);
-  if (own?.mode === 'interactive') return { allowed: true };
+  if (await ownersOwn(directory, ferret, own)) return { allowed: true };
   // One walk up the lead chain gives both answers: the NEAREST ferret above that still runs (the one the sentence sends the question to: a
   // stopped lead would be started again by a message, which costs money, so it is passed over) and whether a live INTERACTIVE one is above.
   // A ferret above that cannot be read is not known to run, so it is passed over too.
   let nearest: string | undefined;
+  let nearestId: string | undefined;
   let interactiveAbove = false;
   const seen = new Set<string>([ferret]);
   let current: string | undefined = await directory.leadOf(ferret).catch(() => undefined);
@@ -131,6 +160,7 @@ export const ownerReachOf = async (directory: SubFerretDirectory, ferret: string
     seen.add(current);
     const above = await directory.session?.(current).catch(() => undefined);
     if (above !== undefined && above.live !== false) {
+      if (nearestId === undefined) nearestId = current;
       nearest ??= current;
       if (above.mode === 'interactive') {
         interactiveAbove = true;
@@ -147,6 +177,7 @@ export const ownerReachOf = async (directory: SubFerretDirectory, ferret: string
         ? "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly."
         : worksByItself(lead),
     ...(lead === undefined ? {} : { lead }),
+    ...(nearestId === undefined ? {} : { leadId: nearestId }),
     interactiveAbove,
   };
 };

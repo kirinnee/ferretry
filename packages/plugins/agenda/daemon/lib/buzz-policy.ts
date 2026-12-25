@@ -33,6 +33,24 @@ export const waitingOnOwner = (asks: readonly AskRow[]): readonly AskRow[] =>
     );
 
 /**
+ * What an autonomous ferret needs ITSELF, as opposed to what the PROGRAM holds it for: an input ask or a card of the Vault's or Accounts' (a
+ * value, a code, an approval at the phone), and Ferretry's own item for it (`raisedBy daemon` by Asks). A ferret that works by itself never
+ * reaches the owner on its own, so these never buzz at its stop. A permission prompt, a spend limit, a Warden hold stay out of this list.
+ */
+const ownNeed = (ask: Pick<AskRow, 'type' | 'raisedBy' | 'raiser'>): boolean =>
+  ask.type === 'input' ||
+  ask.raiser === 'vault' ||
+  ask.raiser === 'accounts' ||
+  (ask.raisedBy === 'daemon' && ask.raiser === 'asks');
+
+/**
+ * The asks a stop buzzes for. A ferret the rule refuses to reach the owner ({@link AsksApiV2.ownerReach}) is left out of what it needs itself
+ * ({@link ownNeed}); the owner's own ferret, and every program hold, keep the buzz they always had.
+ */
+export const stopBuzzAsks = (waiting: readonly AskRow[], refused: boolean): readonly AskRow[] =>
+  refused ? waiting.filter(ask => !ownNeed(ask)) : waiting;
+
+/**
  * What the ONE buzz a stop makes says: "<ferret> is stopped · 3 need you". The count is in the title, never clipped away
  * by a long ferret name; the body is the ask the owner most likely wants first (the one blocking now, else the oldest),
  * and a tap opens it. Its event key is the stop's own moment ({@link stopBuzzKey}), so a LATER stop of the same ferret
