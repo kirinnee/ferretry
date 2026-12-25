@@ -19,6 +19,8 @@ import {
   marksHint,
   marksChange,
   recommendedRows,
+  saveLoosens,
+  savePlan,
   unfinishedLine,
 } from '../../../app/features/warden/warden-marks-model.ts';
 import { type LoginMark, loginMarksFrom } from '../../../app/lib/login-marks.ts';
@@ -93,6 +95,70 @@ describe('the line for a save that did not finish', () => {
     );
     expect(unfinishedLine({ ...report, unfinished: false })).toBeUndefined();
     expect(unfinishedLine(undefined)).toBeUndefined();
+  });
+});
+
+describe('the list at the button: one line per changed leaf, so the count is true', () => {
+  const base = wardenConfig({ layers: { jev: false, llm: true } });
+  const withLayers = (layers: { jev: boolean; llm: boolean }): WardenConfig => ({ ...base, layers });
+
+  it('Jev switched on and the AI investigation switched off: both are there', () => {
+    const lines = savePlan(base, withLayers({ jev: true, llm: false }), LOGINS, undefined);
+    expect(lines).toHaveLength(2);
+    expect(lines.some(line => line.startsWith('Jev (TypeSafe AI) may look'))).toBe(true);
+    expect(lines).toContain('The AI investigation is switched off.');
+  });
+
+  it('only tightening still gives a list: investigation off, Jev’s amount lowered', () => {
+    const jevOn = wardenConfig({ layers: { jev: true, llm: true } });
+    const lowered: WardenConfig = {
+      ...jevOn,
+      layers: { jev: true, llm: false },
+      caps: { ...jevOn.caps, jevUsdPerDay: 0.25 },
+    };
+    const lines = savePlan(jevOn, lowered, LOGINS, undefined);
+    expect(lines).toEqual([
+      'The AI investigation is switched off.',
+      `Jev stops at $0.25 a day (was $${jevOn.caps.jevUsdPerDay.toFixed(2)}).`,
+    ]);
+    expect(saveLoosens(jevOn, lowered, undefined)).toBe(false);
+  });
+
+  it('only an amount raised: its own sentence and nothing like "Other settings"', () => {
+    const raised: WardenConfig = { ...base, caps: { ...base.caps, investigationUsdPerDay: base.caps.investigationUsdPerDay + 1 } };
+    const lines = savePlan(base, raised, LOGINS, undefined);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('No new investigation starts after');
+    expect(lines.join(' ')).not.toContain('Other settings');
+    expect(saveLoosens(base, raised, undefined)).toBe(true);
+  });
+
+  it('a form that changes every field once gives as many lines as changes', () => {
+    const flip = (value: unknown): unknown =>
+      typeof value === 'boolean'
+        ? !value
+        : typeof value === 'number'
+          ? value + 1
+          : typeof value === 'string'
+            ? `${value}x`
+            : Array.isArray(value)
+              ? value
+              : value !== null && typeof value === 'object'
+                ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, flip(inner)]))
+                : value;
+    const everything = flip(base) as WardenConfig;
+    const leaves = (value: unknown, prefix = ''): string[] =>
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? Object.entries(value).flatMap(([key, inner]) => leaves(inner, prefix === '' ? key : `${prefix}.${key}`))
+        : [prefix];
+    const changed = leaves(base).filter(path => {
+      const at = (config: unknown) => path.split('.').reduce((node, key) => (node as Record<string, unknown>)[key], config);
+      return JSON.stringify(at(base)) !== JSON.stringify(at(everything));
+    });
+    const lines = savePlan(base, everything, LOGINS, undefined);
+    expect(changed.length).toBeGreaterThan(20);
+    expect(lines.length).toBe(changed.length);
+    expect(lines.join(' ')).not.toContain('Other settings');
   });
 });
 
@@ -257,7 +323,7 @@ describe('the card with switches and the button', () => {
     expect(text(renderer)).toContain('no new one starts after $2.00 in a day');
     expect(text(renderer)).not.toContain('below');
     // It says that the AI acts by itself, with the values as they come.
-    expect(text(renderer)).toContain('nudge, resume or restart a ferret by itself');
+    expect(text(renderer)).toContain('nudge, resume or restart a ferret, or ask you to move it to another login, as set under');
     expect(button(renderer, 'Save Warden settings').props.disabled).toBe(false);
 
     run(() => button(renderer, 'Save Warden settings').props.onClick());
