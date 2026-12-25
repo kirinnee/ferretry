@@ -75,7 +75,14 @@ describe('the starters stand still when the device asks for less motion', () => 
     expect(first).toMatch(/class="garden\s+still"/u);
     // The same drawing after the clock has ticked a few times: a still garden did not move anybody.
     expect(drawn(text, true, 3)).toBe(first);
-    // Not still, it does move (a glide moved them), so the test above proves something.
-    expect(drawn(text, false, 3)).not.toBe(drawn(text, false, 0));
+    // The running is CSS now (no timer, no glide): a runner sits in a `run` group, and the still class is what stops it.
+    // Not still, the drawing has runners and the garden has no `still` class, so the rule above does not reach them; still, it does.
+    const moving = drawn(text, false, 0);
+    expect(moving).toMatch(/class="run"/u);
+    expect(moving).not.toMatch(/class="garden\s+still"/u);
+    expect(first).toMatch(/class="run"/u);
+    expect(/class="garden[^"]*still"/u.test(first)).toBe(true);
+    // And nothing in it is drawn by a timer or a glide any more: ticks change nothing, in either world.
+    expect(drawn(text, false, 3)).toBe(moving);
   });
 });
