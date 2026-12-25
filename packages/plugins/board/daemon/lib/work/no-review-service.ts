@@ -15,6 +15,7 @@ import { formatTaskRef, type Task, type TaskId, type WorkStageRequest } from '..
 import { type BoardCaller, BoardError, BoardUnavailableError } from '../board/index.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import { type RealChange, shortSha } from './real-change.ts';
+import { builtFirstSteps } from './built-first.ts';
 import {
   NO_ROUNDS_REASON,
   nobodyLookedWords,
@@ -28,6 +29,8 @@ const REVIEW_POSSIBLE = 'A review can run now, so this needs no answer any more.
 
 export const ACCEPT = 'accept';
 export const LEAVE_OPEN = 'leave-open';
+/** Only where a plan is all that is missing (`no-plan`): it gets one, and then a review can run. */
+export const REVIEW_IT = 'review';
 
 /** What an answer came to: applied, or a sentence for the owner (`gone`: the task moved on, asking again changes nothing). */
 export type ItemApplied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
@@ -63,7 +66,7 @@ export interface NoReviewCase {
   /** The newest commit (short), `none` or `unread`. */
   readonly at: string;
 }
-const ENTRY = /^no-review:([A-Za-z0-9]+):v([0-9]+):(one-runtime|no-git|empty-part):([0-9a-z]+)(?::[0-9]+)?$/u;
+const ENTRY = /^no-review:([A-Za-z0-9]+):v([0-9]+):(no-plan|one-runtime|no-git|empty-part):([0-9a-z]+)(?::[0-9]+)?$/u;
 export const parseNoReviewEntry = (entry: string): NoReviewCase | undefined => {
   const [, id, version, why, at] = ENTRY.exec(entry) ?? [];
   return id === undefined || at === undefined
@@ -185,7 +188,7 @@ export class NoReviewService {
     if (state === 'answered')
       throw new BoardError(
         'blocked-by',
-        `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why]}), and the owner has answered that already: it stays at work. Raise no item; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}`,
+        `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why]}), and the owner has answered that already: it stays at work. Raise no item; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}${why === 'no-plan' ? `. To have it reviewed it needs a plan first: \`fy task stage ${task.id} spec --reason "…"\`` : ''}`,
       );
     return why;
   }
@@ -262,6 +265,10 @@ export class NoReviewService {
       if (committed && waiting) await this.leftOpen(task, asked, answerId);
       return 'applied';
     }
+    if (choice === REVIEW_IT) {
+      if (committed && waiting) await this.wantsReview(task, answerId);
+      return 'applied';
+    }
     const ref = formatTaskRef(task);
     // A replay of this very answer finds it built: the move is not owed any more, the line to its ferret may be.
     const accepted = committed && task.work.stage === 'built';
@@ -295,6 +302,21 @@ export class NoReviewService {
     }
     await this.ports.tell(task, `The owner accepted ${ref} without a review: it is built.`, `no-review-${answerId}`);
     return 'applied';
+  }
+
+  /** He let it begin without a plan and now wants it looked at: its plan comes after all, then its rounds. */
+  private async wantsReview(task: Task, answerId: string): Promise<void> {
+    await this.ports.note(
+      task.id,
+      'the owner wants it reviewed: it gets a plan first',
+      `board.no-review-wanted.${answerId}`,
+    );
+    const steps = builtFirstSteps('before', task, { roundStart: roundStartLine(task.id) });
+    await this.ports.tell(
+      task,
+      `The owner wants somebody else to look at ${formatTaskRef(task)}. Keep what you wrote, and do this now:\n${steps}`,
+      `no-review-${answerId}`,
+    );
   }
 
   private async leftOpen(task: Task, asked: NoReviewCase, answerId: string): Promise<void> {

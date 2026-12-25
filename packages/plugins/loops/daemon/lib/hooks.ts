@@ -5,17 +5,17 @@
  */
 import type { RoundRunRow } from '../../contract/index.ts';
 import type { RoundStore } from './round-store.ts';
-import { roundRolesSource } from './rounds/round-roles-source.ts';
+import { roundRolesSource, type RuntimeHere } from './rounds/round-roles-source.ts';
 import { workDispatchTaker } from './rounds/work-dispatch-taker.ts';
 
 export function buildHooks(input: {
-  readonly rounds: Pick<RoundStore, 'unendedRoles'>;
+  readonly rounds: Pick<RoundStore, 'unendedRoles' | 'latestRoundMeta'>;
   readonly runs: { get(task: string): Promise<RoundRunRow | undefined> };
   readonly runner: { stopRun(run: RoundRunRow, reason: string): Promise<void> };
   /** The ids of the tasks whose watch is active. */
   readonly activeWatches: () => Promise<readonly string[]>;
-  /** The names of the machine's runtimes; it throws when they cannot be read. */
-  readonly runtimes?: () => Promise<readonly string[]>;
+  /** The machine's runtimes; it throws when they cannot be read. */
+  readonly runtimes?: () => Promise<readonly RuntimeHere[]>;
 }) {
   return {
     'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(input.rounds, input.runtimes) }],

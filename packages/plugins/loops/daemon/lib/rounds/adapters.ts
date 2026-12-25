@@ -9,6 +9,7 @@ import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import type { RuntimeHere } from './round-roles-source.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { createHash } from 'node:crypto';
@@ -187,9 +188,9 @@ export const makersAdapter = (runtimes: () => RuntimesApi | undefined): RoundMak
   },
 });
 
-/** The names of every runtime on this machine; it throws while Runtimes is off or cannot say. */
-export const runtimeNames = async (runtimes: () => RuntimesApi | undefined): Promise<readonly string[]> =>
-  (await present('Runtimes', runtimes()).list()).map(each => each.id);
+/** Every runtime on this machine and whether it can launch now; it throws while Runtimes is off or cannot say. */
+export const runtimesHere = async (runtimes: () => RuntimesApi | undefined): Promise<readonly RuntimeHere[]> =>
+  (await present('Runtimes', runtimes()).list()).map(each => ({ name: each.id, usable: each.launch.available }));
 
 // ── waking a ferret ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
