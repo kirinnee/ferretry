@@ -138,8 +138,8 @@ describe('one session answers in the order it was asked', () => {
     const screen = client.forPackage('notes');
     const reads = [
       behind.call('GET /v1/notes/badge'),
-      behind.conditional('GET /v1/notes/kinds', {}),
-      screen.conditional('GET /v1/notes', {}),
+      behind.conditional?.('GET /v1/notes/kinds', {}),
+      screen.conditional?.('GET /v1/notes', {}),
     ];
     await wait(1);
     expect(sent()).toEqual([]); // nothing leaves before the list

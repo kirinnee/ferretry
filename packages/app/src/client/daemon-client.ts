@@ -1136,8 +1136,8 @@ export class DaemonClient {
     const early = introduces && caller === owner && (!listed() || saidNothing(this.#inventory));
     while (!early && !listed() && !this.#stopped && !(atOnce && (this.#turnedAway || this.#away))) {
       await this.#ready;
-      // Two steps: one for the others to be admitted, one for them to be sent. No timer: it is the same turn of the page.
-      if (stepsBack) for (let step = 0; step < 2; step += 1) await Promise.resolve();
+      // One step is enough: the others woke with this one and are one step from being sent. No timer: it is the same turn of the page.
+      if (stepsBack) await Promise.resolve();
     }
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
