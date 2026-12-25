@@ -29,7 +29,10 @@ const pageEvents = (page: number) => [
   usage(page * 10 + 1, { messageId: `m-${String(page)}` }),
 ];
 
-async function scene(withLoop: boolean, others: readonly string[], stopped: readonly string[]) {
+/** `without`: no loop at all; `loop`: the money job asks for its members FIRST (as built); `plain`: the same job without the first (the control: it must fail). */
+type Mode = 'without' | 'loop' | 'plain';
+
+async function scene(mode: Mode, others: readonly string[], stopped: readonly string[]) {
   let nowOf = () => 0;
   // The reader is built before the world: the world's clock is the reader's clock.
   const slots: (() => void)[] = [];
@@ -83,7 +86,7 @@ async function scene(withLoop: boolean, others: readonly string[], stopped: read
   });
   const w = await moneyWorld({
     sessionSpend: async (ids: readonly string[], asked?: { readonly first?: true }) =>
-      reader.spend(ids, undefined, asked),
+      reader.spend(ids, undefined, mode === 'plain' ? undefined : asked),
   });
   nowOf = () => w.r.fakes.now;
   for (const id of MEMBERS) await w.add(id, 0);
@@ -95,11 +98,11 @@ async function scene(withLoop: boolean, others: readonly string[], stopped: read
     w.r.fakes.advance(1000);
     // A page asks for every running ferret and the stopped ones at the same moment, every second, and says nothing of "first".
     reader.spend([...others, ...stopped]);
-    if (withLoop && second % 15 === 0) await w.money.tick();
+    if (mode !== 'without' && second % 15 === 0) await w.money.tick();
     if (second % 3 === 0) slots.shift()?.();
     for (let hop = 0; hop < 4; hop += 1) await new Promise(resolve => setImmediate(resolve));
     if (second > 120) {
-      if (withLoop)
+      if (mode !== 'without')
         for (const name of MEMBERS) {
           const got = reader.peek([name]).get(name);
           const at = got !== undefined && 'readAtMs' in got ? got.readAtMs : undefined;
@@ -125,8 +128,8 @@ let failed = false;
 for (const row of rows) {
   const others = Array.from({ length: row.others }, (_, n) => `running-${String(n)}`);
   const stopped = Array.from({ length: row.stopped }, (_, n) => `stopped-${String(n)}`);
-  const without = await scene(false, others, stopped);
-  const loop = await scene(true, others, stopped);
+  const without = await scene('without', others, stopped);
+  const loop = await scene('loop', others, stopped);
   console.log(
     `${row.name}: others read about every ${String(without.otherAge / 1000)} s without a loop, ${String(loop.otherAge / 1000)} s with one loop of 4 members; ` +
       `highest age of a member's figure ${String(loop.memberAge / 1000)} s (limit ${String(OLD_MS / 1000)} s); stops ${String(loop.stops)}; ` +
@@ -134,5 +137,16 @@ for (const row of rows) {
   );
   if (loop.memberAge >= OLD_MS || loop.stops > 0 || loop.stopped.length > 0) failed = true;
 }
+// The control: the same loop and the same computer, but the money job does not ask for its members first. It must be stopped, or a
+// member's figure must get older than 75 s: else the rows above prove nothing.
+const control = await scene(
+  'plain',
+  Array.from({ length: 40 }, (_, n) => `running-${String(n)}`),
+  [],
+);
+console.log(
+  `control (no 'first', 40 running): highest age of a member's figure ${String(control.memberAge / 1000)} s; stops ${String(control.stops)}`,
+);
+assert(control.memberAge >= OLD_MS || control.stops > 0, 'the control did not fail: the rows above prove nothing');
 assert(!failed, 'a loop was stopped for an old figure, or a member figure got older than 75 s');
 console.log('OK: the real reader and the real money service together: no stop, no old figure.');

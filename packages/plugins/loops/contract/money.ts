@@ -32,6 +32,7 @@ const MoneyUnknownBecauseSchema = z.enum([
   'agents-unread',
   'record-unread',
   'cannot-end',
+  'earlier-conversation',
 ]);
 export type MoneyUnknownBecause = z.infer<typeof MoneyUnknownBecauseSchema>;
 export const MoneySnapshotSchema = z.strictObject({

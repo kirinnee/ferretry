@@ -245,6 +245,24 @@ describe('a fresh conversation in place after known spend', () => {
     );
   });
 
+  test('a floor that settled (an earlier conversation, read to its end) says so; a whole read and a floor that can still heal never do', async () => {
+    // Settled: the earlier conversation is not counted and never will be.
+    const settled = new World();
+    settled.startFresh();
+    expect(await settled.read()).toMatchObject({ status: 'partial', incompleteBecause: 'earlier-conversation' });
+    // A whole read is not a floor at all.
+    expect(await new World().read()).not.toHaveProperty('incompleteBecause');
+    // An unreadable or a changing launch history can still be put right by a later read: not settled.
+    const unreadable = new World();
+    unreadable.startFresh();
+    unreadable.history = ['unreadable'];
+    expect(await unreadable.read()).not.toHaveProperty('incompleteBecause');
+    const changing = new World();
+    changing.startFresh();
+    changing.history = Array.from({ length: 60 }, (_, n) => n + 1);
+    expect(await changing.read()).not.toHaveProperty('incompleteBecause');
+  });
+
   test('a history that keeps changing under the read is PARTIAL with that reason', async () => {
     const w = new World();
     w.startFresh();

@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { MONEY_SETTLED_ITEM } from '../../contract/money-words.ts';
 import { ROUND_TIMES } from '../../contract/round-run.ts';
 import { moneyItems } from '../../daemon/lib/items/money-items.ts';
 import { moneyRecovery } from '../../daemon/lib/rounds/money-recovery.ts';
@@ -36,6 +37,7 @@ const limit = (w: World, patch: object): void => {
 
 const RECORD =
   'Stopped. We could not end Invented (`builder`): its record cannot be read. It may still run and spend. Take it out of this run to go on.';
+const SETTLED = 'Stopped: Invented went on in a new conversation, so we cannot say exactly what it spent.';
 const AGENTS =
   'Stopped: Invented started agents of its own, and we cannot see what they spent. Take it out of this run, then press Go on.';
 const AGENTS_UNREAD =
@@ -177,11 +179,56 @@ const kinds: readonly [string, string, (w: World) => Promise<void>][] = [
     },
   ],
   [
+    'a ferret that went on in a new conversation (a floor that is final)',
+    SETTLED,
+    async w => {
+      await w.add('builder', 0.5);
+      w.spends.set('builder', {
+        status: 'partial',
+        readAtMs: w.r.fakes.now,
+        incompleteBecause: 'earlier-conversation',
+        note: 'Figures are a floor: an earlier conversation of this ferret is not counted (its transcript was replaced).',
+        turns: 1,
+        calls: 1,
+        inputTokens: 1,
+        cachedInputTokens: 0,
+        outputTokens: 1,
+        cost: { usdMicros: 500_000, unpricedCalls: 0 },
+      } as never);
+      await w.money.tick();
+      await elapse(w, 5 * 60_000 + 30_000, async () => await w.money.tick());
+      await w.money.tick();
+    },
+  ],
+  [
     'the settings of the limits cannot be read for five minutes',
     'Stopped: the settings for the loop limits could not be read for five minutes (loops.yaml). Repair the file, then press Go on.',
     async w => {
       await w.add('builder', 0.5);
       w.settings.file = 'loops.yaml';
+      await w.money.tick();
+      await elapse(w, 5 * 60_000 + 30_000, async () => await w.money.tick());
+      await w.money.tick();
+    },
+  ],
+  [
+    'a floor that is final AND agents of its own: the agents are said, the floor never hides them',
+    AGENTS,
+    async w => {
+      await w.add('builder', 0.5);
+      w.spends.set('builder', {
+        status: 'partial',
+        readAtMs: w.r.fakes.now,
+        incompleteBecause: 'earlier-conversation',
+        note: 'Figures are a floor: an earlier conversation of this ferret is not counted (its transcript was replaced).',
+        turns: 1,
+        calls: 1,
+        inputTokens: 1,
+        cachedInputTokens: 0,
+        outputTokens: 1,
+        cost: { usdMicros: 500_000, unpricedCalls: 0 },
+      } as never);
+      w.inner.set('builder', { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
       await w.money.tick();
       await elapse(w, 5 * 60_000 + 30_000, async () => await w.money.tick());
       await w.money.tick();
@@ -219,8 +266,12 @@ describe('the item, the card and the message to the lead say one sentence', () =
       const row = (await asks.find({ state: ['open'] })).rows[0];
       const item = row === undefined ? undefined : await asks.show(row.id);
       expect(item?.context?.split('\n')[0], 'the item').toBe(sentence);
-      if ([RECORD, AGENTS, AGENTS_UNREAD].includes(sentence) || sentence.includes('settings for the loop limits'))
+      if (
+        [RECORD, AGENTS, AGENTS_UNREAD, SETTLED].includes(sentence) ||
+        sentence.includes('settings for the loop limits')
+      )
         expect(item?.context, 'Usage has nothing to show for it').not.toContain('Usage');
+      if (sentence === SETTLED) expect(item?.context).toContain(MONEY_SETTLED_ITEM);
 
       await w.r.ticks(1);
       const told = w.r.fakes.sent.filter(each => each.ferret === 'fy-lead').map(each => each.message);

@@ -1,6 +1,6 @@
 /** One durable question for a money scope. Day holds never disappear automatically at midnight. */
 import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { moneyDayRecovery } from '../../../contract/money-words.ts';
+import { MONEY_SETTLED_ITEM, moneyDayRecovery } from '../../../contract/money-words.ts';
 import type { MoneyStop } from '../rounds/money-store.ts';
 import { SPEC_MONEY_RECOVERY } from '../rounds/money-words.ts';
 
@@ -68,19 +68,21 @@ export function moneyItems(input: {
                   stop.because === 'inner-agents' ||
                   stop.because === 'agents-unread'
                 ? [] // The sentence above names the ferret and the way on; Usage has nothing to show for it.
-                : unknown
-                  ? [
-                      'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
-                      'If it cannot be read at all, take that ferret out of the run there: then the task can go on at once.',
-                    ]
-                  : day
+                : stop.because === 'earlier-conversation'
+                  ? [MONEY_SETTLED_ITEM] // Nothing in Usage or its price list helps a floor that is final: the card has the way on.
+                  : unknown
                     ? [
-                        moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
-                        'It stays stopped until you choose.',
+                        'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
+                        'If it cannot be read at all, take that ferret out of the run there: then the task can go on at once.',
                       ]
-                    : [
-                        'Allow more money from the app on a paired device, or approve a new spec with a higher amount.',
-                      ]),
+                    : day
+                      ? [
+                          moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
+                          'It stays stopped until you choose.',
+                        ]
+                      : [
+                          'Allow more money from the app on a paired device, or approve a new spec with a higher amount.',
+                        ]),
             'Or choose New spec or Drop it on the task. More rounds keeps the money already used today.',
           ].join('\n');
           await asks.raise(

@@ -3,7 +3,12 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { MoneyRecovery, MoneyRecoveryRun } from '../../../contract/money-recovery.ts';
 import { ferretWho } from '../../../contract/ferret-words.ts';
-import { moneyDayRecovery, moneyLeadEndedSentence, moneyStopSentence } from '../../../contract/money-words.ts';
+import {
+  MONEY_SETTLED_WAIT,
+  moneyDayRecovery,
+  moneyLeadEndedSentence,
+  moneyStopSentence,
+} from '../../../contract/money-words.ts';
 import type { MoneyService } from './money-service.ts';
 import type { MoneyStore, MoneyStop } from './money-store.ts';
 import type { RunStore } from './run-store.ts';
@@ -175,7 +180,12 @@ export function moneyRecovery(input: {
             } else if (!money.allowAvailable) {
               sentence = money.sentence;
               if (money.stopping === true) recovery = 'stopping';
-              else if (money.refusal?.kind === 'unknown') {
+              else if (money.refusal?.kind === 'unknown' && money.refusal.because === 'earlier-conversation') {
+                // A settled floor: nothing to read again. The stopped member's last costs close by themselves, and then Go on appears.
+                recovery = 'settled';
+                // The stop's own words first (whose figure, why), then when Go on comes.
+                sentence = `${stop.sentence} ${MONEY_SETTLED_WAIT}`;
+              } else if (money.refusal?.kind === 'unknown') {
                 recovery = 'unknown';
                 // One place for the words of a stop: the item, the message to the lead and this card say the SAME stored sentence, and only
                 // the way on is added here. A ferret that left without a figure is never read again: "Read again" would be a lie.

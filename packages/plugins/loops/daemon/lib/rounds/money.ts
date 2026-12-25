@@ -17,6 +17,8 @@ import {
   moneyNextWords,
   moneyPriceListSentence,
   moneyPriceListStopSentence,
+  moneySettledHoldSentence,
+  moneySettledStopSentence,
   moneySettingsStopSentence,
   moneySettingsWaitSentence,
   reservesFit,
@@ -159,7 +161,14 @@ const moneyOnDay = (session: MoneySession, day: NonNullable<MoneyInput['day']>):
 const UNTIL_KNOWN = 'No new ferret may start until spend is known.';
 const DAY_UNREAD = 'Usage’s day and spend could not be read.';
 /** What a person can settle, in the order it is said. */
-const TO_SETTLE = ['price', 'price-list', 'inner-agents', 'agents-unread', 'record-unread'] as const;
+const TO_SETTLE = [
+  'price',
+  'price-list',
+  'inner-agents',
+  'agents-unread',
+  'record-unread',
+  'earlier-conversation',
+] as const;
 
 /** Of these: what never gets a figure while that ferret is in the run, so taking it out is what helps. */
 const NAMED_FERRET: readonly MoneyUnknownBecause[] = ['inner-agents', 'agents-unread', 'record-unread'];
@@ -178,7 +187,7 @@ interface Unread {
  * One order for all: a ferret that left holds the longest; then what a person can settle, by its name; then any other reason; and last what
  * only needs time. So a price that is missing never hides behind "not read yet".
  */
-const unreadOf = (flagged: readonly MoneySession[]): Unread => {
+const unreadOf = (flagged: readonly MoneySession[], task: string): Unread => {
   const whos = (of: readonly MoneySession[]): readonly string[] => [
     ...new Set(of.map(session => ferretWho(session.name, session.id))),
   ];
@@ -199,7 +208,13 @@ const unreadOf = (flagged: readonly MoneySession[]): Unread => {
     old: false,
   });
   for (const because of TO_SETTLE) {
-    const those = flagged.filter(session => session.because === because && session.unknown !== undefined);
+    // A settled floor is final only for the run it belongs to; one of another task closes by itself when that run stops, so it passes.
+    const those = flagged.filter(
+      session =>
+        session.because === because &&
+        session.unknown !== undefined &&
+        (because !== 'earlier-conversation' || session.task === task),
+    );
     const first = those[0];
     if (first === undefined) continue;
     const who = whos(those);
@@ -223,6 +238,15 @@ const unreadOf = (flagged: readonly MoneySession[]): Unread => {
         stops: moneyAgentsUnreadStopSentence(who),
         old: false,
       };
+    if (because === 'earlier-conversation')
+      return {
+        because,
+        ids: those.map(each => each.id),
+        who,
+        waits: moneySettledHoldSentence(who),
+        stops: moneySettledStopSentence(who),
+        old: false,
+      };
     if (because === 'inner-agents')
       return {
         because,
@@ -241,7 +265,10 @@ const unreadOf = (flagged: readonly MoneySession[]): Unread => {
     };
   }
   const needsTime = (session: MoneySession): boolean =>
-    session.notReadYet === true || session.stale === true || session.unknown === undefined;
+    session.notReadYet === true ||
+    session.stale === true ||
+    session.unknown === undefined ||
+    (session.because === 'earlier-conversation' && session.task !== task);
   const other = flagged.find(session => !needsTime(session));
   if (other !== undefined) return plain(undefined, other);
   const who = whos(flagged);
@@ -349,7 +376,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
               stops: `Stopped because spend could not be read for five minutes. ${DAY_UNREAD}`,
               old: false,
             }
-          : unreadOf(graceOver ? own : flagged);
+          : unreadOf(graceOver ? own : flagged, run.task);
     // The stop for figures that are only old needs two looks in a row. A figure over its limit never gets here: it stopped above, old or not.
     const stopNow = graceOver && (!unread.old || (input.staleLooks ?? 0) >= 2);
     const { because } = unread;
@@ -365,6 +392,8 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       if (input.next === undefined || because === 'settings') return '';
       if (because === 'left-unread') return takeOut ? takeOutWords(unread.who) : moneyNextWords(input.next, 'midnight');
       if (NAMED_FERRET.some(each => each === because) && takeOut) return cannotEndNextWords(unread.who.length);
+      // A settled floor: nothing is promised here; the card says when Go on is possible.
+      if (because === 'earlier-conversation') return '';
       // Agents of its own never become known by themselves: to the lead nothing is promised.
       return because === 'inner-agents' && input.next === 'lead' ? '' : moneyNextWords(input.next, 'soon');
     };
@@ -375,7 +404,10 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       ...(because === undefined ? {} : { because }),
       ...(unread.ids === undefined ? {} : { ferrets: unread.ids }),
       // Unread spend passes by itself while it is only waited for; after five minutes it is a stop and final. What left never passes before the day turns.
-      refusal: stopNow || because === 'left-unread' ? { kind: 'unknown' } : { kind: 'unknown', passes: true },
+      refusal:
+        stopNow || because === 'left-unread' || because === 'earlier-conversation'
+          ? { kind: 'unknown' }
+          : { kind: 'unknown', passes: true },
       unknownForMs: input.unknownForMs,
       sentence: stopNow ? unread.stops : [unread.waits, nextWords()].filter(words => words !== '').join(' '),
     };

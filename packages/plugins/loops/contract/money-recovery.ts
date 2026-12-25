@@ -18,7 +18,7 @@ export const MoneyRecoveryRunSchema = z.strictObject({
   usedUsd: z.number().nonnegative().optional(),
   limitUsd: z.number().positive().optional(),
   stoppedAt: z.number().optional(),
-  recovery: z.enum(['spec', 'day', 'count', 'stopping', 'unknown', 'waiting-spec', 'task']).optional(),
+  recovery: z.enum(['spec', 'day', 'count', 'stopping', 'unknown', 'settled', 'waiting-spec', 'task']).optional(),
   money: MoneySnapshotSchema.optional(),
   continuation: MoneyContinuationSchema.optional(),
   hold: z.strictObject({ ask: z.string() }).optional(),

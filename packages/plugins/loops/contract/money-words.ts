@@ -150,6 +150,18 @@ export const moneyLeadEndedSentence = (name: string): string =>
 /** The price list is why a figure is old or missing: say that, so the way on (Usage's price list) is the right one. */
 export const moneyPriceListSentence = (names: readonly string[]): string =>
   `The price list could not be read, so we cannot say what ${nameList(names)} ${names.length > 1 ? 'have' : 'has'} spent.`;
+/**
+ * A SETTLED floor: a ferret went on in a new conversation, so what it spent before is not counted and never will be. It does not pass by
+ * itself and asking again changes nothing: the words say that, and the stop (or the closing of its membership) is the way on.
+ */
+export const moneySettledHoldSentence = (names: readonly string[]): string =>
+  `${nameList(names)} went on in a new conversation, so we cannot say exactly what ${names.length > 1 ? 'they' : 'it'} spent. No new ferret may start.`;
+export const moneySettledStopSentence = (names: readonly string[]): string =>
+  `Stopped: ${nameList(names)} went on in a new conversation, so we cannot say exactly what ${names.length > 1 ? 'they' : 'it'} spent.`;
+/** The item on the agenda for the same stop: nothing in Usage helps, the task has the way on. */
+export const MONEY_SETTLED_ITEM = 'Go on is possible about 5 minutes after the stop, on the task.';
+/** On the task, while the stopped member's last costs are not counted yet: nothing to press, and the button comes by itself. */
+export const MONEY_SETTLED_WAIT = 'Go on is possible in about 5 minutes, when its last costs are counted.';
 export const moneyPriceListStopSentence = (names: readonly string[]): string =>
   `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${names.length > 1 ? 'have' : 'has'} spent.`;
 

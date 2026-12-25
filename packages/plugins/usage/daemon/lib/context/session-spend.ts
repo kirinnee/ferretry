@@ -1,7 +1,7 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { AnalyticsPricingRate, SessionSpend, SessionSpendOptions } from '../../../contract/index.ts';
 import { costOfFolds } from './figures.ts';
-import { type Budget, type FoldReads, HISTORY_NOT_KNOWN } from './fold-reads.ts';
+import { type Budget, type FoldReads, HISTORY_NOT_KNOWN, isSettledFloor } from './fold-reads.ts';
 import type { FerretFold } from './fold-state.ts';
 
 /**
@@ -311,6 +311,14 @@ export class SessionSpendReader {
     const progressed = fold.offset > (this.#entries.get(session)?.offset ?? 0);
     const lostProgress = !whole && read.limited && !progressed;
     if (read.stalled || lostProgress) recheckMs = SPEND_LIMITS.retryMs;
+    // READ TO ITS END, though a floor, but never while the launch history was not known: that read must be made again.
+    const toEnd =
+      whole ||
+      (!read.limited &&
+        !read.stalled &&
+        !lostProgress &&
+        fold.offset >= fold.size &&
+        !HISTORY_NOT_KNOWN.has(fold.launchesWhy ?? ''));
     this.#remember(session, {
       ...(read.generation === undefined ? {} : { generation: read.generation }),
       offset: fold.offset,
@@ -321,6 +329,9 @@ export class SessionSpendReader {
       spend: {
         status: whole ? 'read' : 'partial',
         readAtMs: checkedAt,
+        ...(!whole && toEnd && isSettledFloor(fold.launchesWhy)
+          ? { incompleteBecause: 'earlier-conversation' as const }
+          : {}),
         ...(whole
           ? {}
           : {
@@ -349,7 +360,6 @@ export class SessionSpendReader {
           fold.offset >= fold.size &&
           !HISTORY_NOT_KNOWN.has(fold.launchesWhy ?? '')),
     });
-    // A bite that stopped short continues behind everything else asked for.
     // A member the money look asks for stays FIRST until its reading is finished: behind the others each bite of a long conversation would
     // wait again and the figure would be old (and the loop stopped) before the last bite.
     if (!whole && read.limited && !read.stalled && progressed)
