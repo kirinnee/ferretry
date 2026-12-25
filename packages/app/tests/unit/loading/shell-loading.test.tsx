@@ -97,6 +97,17 @@ const layout = (named: readonly string[]) => {
   return storage;
 };
 
+/** A side panel is mounted when it is first on show: open it through the shared + menu, as a person does. */
+const showPanel = async (page: HTMLElement, label: string): Promise<void> => {
+  await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-new-tab]')?.click());
+  const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+    node => node.textContent?.trim() === label,
+  );
+  if (item === undefined) throw new Error(`no "${label}" in the + menu`);
+  await interact(() => item.click());
+  await settle();
+};
+
 const DESCRIBED = { title: 'Hello', panels: [{ id: 'main', slot: 'ferret.side', order: 30 }] };
 
 async function twoMachines(on: 'a' | 'b' = 'a', named: readonly string[] = ['note', 'hello.main']) {
@@ -154,6 +165,7 @@ describe('a plugin one machine serves', () => {
     );
     await settle();
     const page = app.view.container;
+    await showPanel(page, 'Main');
     expect(page.querySelector('[data-panel="hello.main"] iframe[data-plugin-frame="hello"]')).not.toBeNull();
     const frame = page.querySelector<HTMLIFrameElement>('iframe[data-plugin-frame="hello"]');
     if (frame === null) throw new Error('no frame');
@@ -214,6 +226,7 @@ describe('a plugin one machine serves', () => {
     await interact(() => app.runtime.loading.loaderOf(a.daemonId)?.refresh());
     await interact(async () => app.runtime.loading.loaderOf(a.daemonId)?.noteDescribed('hello', first, DESCRIBED));
     await settle();
+    await showPanel(app.view.container, 'Main');
     const before = app.view.container.querySelector<HTMLIFrameElement>('iframe[data-plugin-frame="hello"]');
     expect(before).not.toBeNull();
     const location = window.location.href;
@@ -274,6 +287,7 @@ describe('where a fetched half may draw', () => {
     await interact(async () => app.runtime.loading.loaderOf(a.daemonId)?.noteDescribed('hello', hash, REACHING));
     await settle();
     const page = app.view.container;
+    await showPanel(page, 'Main');
     expect(page.querySelector('[data-panel="hello.main"]')).not.toBeNull();
     const hub = app.runtime.loading;
     expect(hub.slotOpen('ferret.side')).toBe(true);
