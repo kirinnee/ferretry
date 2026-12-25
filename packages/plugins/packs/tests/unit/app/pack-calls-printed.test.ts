@@ -116,9 +116,8 @@ describe('readPackCall over what `fy new` really prints', () => {
     // The sentence of a start in line names the ferret but never its id: alone it is unread, never a guessed id;
     // with the lines under it (the whole note) it names both.
     const printedLines = textOf(await printedNew({ ferret: queued }, ['do it'])).split('\n');
-    const sentence = printedLines.find(
-      line => line.includes(' starts by itself') || line.includes('It starts by itself'),
-    );
+    // (the headline above it also carries the line's words: the sentence is the one that opens with the name)
+    const sentence = printedLines.find(line => line.startsWith('nadia waits for '));
     expect(readPackCall(tool(`${NEW} | grep itself`, sentence ?? ''), 'fy')?.progress).toEqual({ state: 'unread' });
     expect(readPackCall(tool(NEW, printedLines.join('\n')), 'fy')?.progress).toMatchObject({
       state: 'done',
