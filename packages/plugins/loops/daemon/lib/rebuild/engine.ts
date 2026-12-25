@@ -34,6 +34,7 @@ import {
   reviewSeats,
   thinksNow,
 } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoundRecord, RoundStore } from '../round-store.ts';
 import { reviewPlanOf } from '../rounds/assess.ts';
 import { type Checkpoint, runCheckpoint } from '../rounds/checkpoint.ts';
@@ -484,6 +485,7 @@ export class RebuildEngine {
       await this.unfinished(
         step,
         `the builder did not finish: ${why}. Nothing of it was committed and no review was spent on it; what it wrote stays in its folder`,
+        stop.byOwner === true ? await this.goesOn(step) : undefined,
       );
     if (stop.by === 'unread') {
       if (this.deps.nowMs() - stop.atMs < UNREAD_MS)
@@ -1147,8 +1149,23 @@ export class RebuildEngine {
 
   // ── ends ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Somebody never came back: the round ends without a judgement. It counts against no round limit, and two of them stop the loop. */
-  private async unfinished(step: Step, why: string): Promise<Went> {
+  /**
+   * The owner stopped one builder, and the loop goes on: the lead hears so at that moment, with the way to end the whole loop. `undefined` when
+   * this was the last round the run may have: the stop that follows says so itself.
+   */
+  private async goesOn({ run, round, settings, facts }: Step): Promise<string | undefined> {
+    const { failed, unfinished } = await this.history.played(run);
+    const nowMs = this.deps.nowMs();
+    if (evaluateLimits({ settings, failed, unfinished: unfinished + 1, deadlineMs: facts.deadlineMs, nowMs }) !== null)
+      return undefined;
+    return `Round ${String(round.n + 1)} begins by itself with a new builder. If the owner meant the whole loop, end it: \`${SHOWN_COMMANDS.roundStop(run.task)}\``;
+  }
+
+  /**
+   * Somebody never came back: the round ends without a judgement. It counts against no round limit, and two of them stop the loop. With
+   * `goesOn` the lead is woken for it: a person did something and has to know what comes of it.
+   */
+  private async unfinished(step: Step, why: string, goesOn?: string): Promise<Went> {
     const { run, round } = step;
     return await this.write(step, 'unfinished', { state: 'closed', missed: true, endedAt: this.deps.nowMs() }, [
       {
@@ -1157,7 +1174,12 @@ export class RebuildEngine {
         kind: 'missed',
         terminal: true,
         recipient: run.lead,
-        message: { type: 'text', text: `Round ${String(round.n)} was not finished: ${why}.`, note: true, wake: false },
+        message: {
+          type: 'text',
+          text: `Round ${String(round.n)} was not finished: ${why}.${goesOn === undefined ? '' : ` ${goesOn}.`}`,
+          note: true,
+          wake: goesOn !== undefined,
+        },
       },
     ]);
   }

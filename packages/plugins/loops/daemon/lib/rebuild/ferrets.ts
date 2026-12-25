@@ -55,7 +55,7 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
             : actor.kind === 'plugin'
               ? `the ${actor.id} plugin stopped it`
               : said;
-    return { by: 'other', why: who, atMs };
+    return { by: 'other', why: who, atMs, ...(actor.kind === 'owner' ? { byOwner: true as const } : {}) };
   };
   const look = async (ferret: string): Promise<SeatLook> => {
     // Asked first: a roster that is still loading after a restart does not know the ferret yet, which is no sign that it ended.

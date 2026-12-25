@@ -399,6 +399,8 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
     run: async () => await runs.get('F12'),
     round: async () => await rounds.latestRound('F12'),
     book: async () => await books.read('F12'),
+    /** The lead's messages as they are kept, in order. */
+    outbox: async () => await ledger.outboxOf('F12'),
     /** What the lead was told, in order. */
     told: async () =>
       (await ledger.outboxOf('F12')).map(entry =>

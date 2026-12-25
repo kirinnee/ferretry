@@ -477,7 +477,9 @@ describe('the engine’s ferrets', () => {
         causes: [line('start', { kind: 'owner' }), line('stop', actor)],
       });
 
-      expect(look).toEqual({ standing: 'ended', stop: { by, why, atMs: Date.parse(STAMP) } });
+      // Only the owner's own press is marked: a person has to hear that the loop goes on.
+      const byOwner = actor.kind === 'owner' ? { byOwner: true as const } : {};
+      expect(look).toEqual({ standing: 'ended', stop: { by, why, atMs: Date.parse(STAMP), ...byOwner } });
     });
 
     it('should name another plugin that stopped it, and a crash by itself, whoever stopped it before', async () => {
