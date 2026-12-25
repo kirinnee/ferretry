@@ -11605,7 +11605,13 @@ async function s105(rig: Rig, w: World): Promise<void> {
           const agTxt = flat((await rig.api(m, 'GET', '/v1/agenda/open')).text);
           const listTxt = flat((await rig.api(m, 'GET', '/v1/ferrets')).text);
           const at0 = listTxt.indexOf(id);
-          seenBy = `at 75 s: fy status says [${stTxt}] | agenda lines mentioning a permission/command question: ${String((agTxt.match(/permission|approval|asks? to run|wants to run|waiting for you|needs you/giu) ?? []).length)} | ferret list entry: ${at0 < 0 ? 'not found' : listTxt.slice(at0, at0 + 320)}`;
+          const promptTxt = flat((await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`)).text).slice(0, 500);
+          mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+          writeFileSync(
+            join(rig.out, 'yes-frames', 'D2-prompt-route.txt'),
+            `${promptTxt}\n\nLIST: ${listTxt.slice(Math.max(0, at0), at0 + 900)}\n\nSTATUS: ${stTxt}\n`,
+          );
+          seenBy = `at 75 s: the prompt route says [${promptTxt.slice(0, 200)}] | fy status says [${stTxt}] | agenda lines mentioning a permission/command question: ${String((agTxt.match(/permission|approval|asks? to run|wants to run|waiting for you|needs you/giu) ?? []).length)} | ferret list entry: ${at0 < 0 ? 'not found' : listTxt.slice(at0, at0 + 320)}`;
           await sleep((d2Secs - 75) * 1000);
         } else await sleep(d2Secs * 1000);
         const paneEnd = paneOfId(id);
