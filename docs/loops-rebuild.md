@@ -1,6 +1,8 @@
 # Loops: the rebuild loop
 
-A task can be built by the **rebuild loop** (`engine: rebuild`). Each round builds the whole piece again from the base, many reviews become one, and a program, not a model, says pass or fail. Today's loop ([loops-step-back.md](loops-step-back.md)) patches the last try; this one never does. A run keeps the loop it was started with. `fy round status <task>` prints `loop: rebuild` or `loop: today`.
+A task can be built by the **rebuild loop** (`engine: rebuild`). Each round builds the whole piece again from the base, many reviews become one, and a program, not a model, says pass or fail. Today's loop ([loops-step-back.md](loops-step-back.md)) patches the last try; this one never does. A run keeps the loop it was started with. `fy round status <task>` prints `loop     rebuild` or `loop     today`.
+
+**No loop starts without a plan.** A start without one is refused, and the sentence names the step before it: a tiny task writes the short plan first (`fy task spec --template tiny`: goal, done when, one command), which needs no yes; every other task has its approved plan.
 
 ## What one round does
 
@@ -26,7 +28,7 @@ Only the ferret in that seat of the OPEN round may answer. The first answer coun
 
 ## Settings
 
-The block `build:` in `loops.yaml` (the machine) and in `loop-projects/<id>.yaml` (a project's replaces a key). Keys: `engine` (`today`, `rebuild`; default `today`), `loop` (`per-task`, `always`, `never`), `rounds` (6), `makers` and `areas` (`auto`, or a number), `thinkAfter` (3), `sentBack` (2), `minutes` with `builder` 90, `reviewer` 45, `other` 15, `quickFix` and `checks` (lists of commands). There is no money key: the limits are on the runtimes. Waiting for room or a login uses up no minutes. The contract is `contract/rebuild/settings.ts`; [config-files.md](config-files.md) owns the files.
+The block `build:` in `loops.yaml` (the machine) and in `loop-projects/<id>.yaml` (a project's replaces a key). Keys: `engine` (`today`, `rebuild`; default `today`), `loop` (`per-task`, `always`, `never`), `rounds` (6), `makers` and `areas` (`auto`, or a number), `thinkAfter` (3), `sentBack` (2), `minutes` with `builder` 90, `reviewer` 45, `other` 15, `quickFix` (a list of commands). There is no money key: the limits are on the runtimes. Waiting for room or a login uses up no minutes. The contract is `contract/rebuild/settings.ts`; [config-files.md](config-files.md) owns the files.
 
 ## What a stop says
 

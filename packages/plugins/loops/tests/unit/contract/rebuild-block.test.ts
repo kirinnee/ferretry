@@ -89,14 +89,13 @@ describe('what the block loosens is held, what only tightens applies', () => {
     ['how many makers', { makers: 3 }],
     ['how many areas', { areas: 2 }],
     ['a command that tidies', { quickFix: ['fmt'] }],
-    ['a standing check', { checks: ['test'] }],
   ])('%s is held', (_name, change) => {
     expect(held(project(), project(change)).length).toBeGreaterThan(0);
   });
 
   it('a command list is judged as one value, and a command is never quoted', () => {
-    const sentence = held(project({ checks: ['one'] }), project({ checks: ['one', 'rm -rf x'] }))[0] ?? '';
-    expect(sentence).toBe('build.checks changed');
+    const sentence = held(project({ quickFix: ['one'] }), project({ quickFix: ['one', 'rm -rf x'] }))[0] ?? '';
+    expect(sentence).toBe('build.quickFix changed');
   });
 
   it('the machine file follows the same rule', () => {

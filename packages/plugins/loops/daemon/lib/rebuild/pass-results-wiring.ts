@@ -52,7 +52,7 @@ export function resultsWiring(input: {
   const { parts, books, warn } = input;
   const facts = async (run: RoundRunRow): Promise<ResultFacts> => {
     const task = await parts.board.facts(run.task);
-    const plan = task === undefined ? undefined : planOf(task, input.settings(task.project));
+    const plan = task === undefined ? undefined : planOf(task);
     const read = plan?.ok === true ? plan.value : undefined;
     return {
       title: read?.title ?? task?.title ?? run.task,
@@ -63,7 +63,7 @@ export function resultsWiring(input: {
   /** The plan's checks as they stand now: `undefined` when it cannot be read. */
   const checks = async (run: RoundRunRow) => {
     const task = await parts.board.facts(run.task);
-    const plan = task === undefined ? undefined : planOf(task, input.settings(task.project));
+    const plan = task === undefined ? undefined : planOf(task);
     return plan?.ok === true ? plan.value.checks : undefined;
   };
   /**

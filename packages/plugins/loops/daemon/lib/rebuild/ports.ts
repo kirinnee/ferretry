@@ -143,13 +143,13 @@ export interface LeadFolder {
 
 // ── what each seat is told (`words.ts`) ─────────────────────────────────────────────────────────────────────────────────
 
-/** What is built and judged: the approved plan, or a tiny task's wish as G1 with the project's own checks. */
+/** What is built and judged: the approved plan. */
 export interface LoopPlan {
   readonly title: string;
   readonly goals: readonly { readonly id: string; readonly text: string }[];
   readonly checks: readonly { readonly command: string; readonly proves: readonly string[] }[];
-  /** The plan's own text; absent for a tiny task. */
-  readonly markdown?: string | undefined;
+  /** The plan's own text. */
+  readonly markdown: string;
 }
 
 export interface SeatFacts {

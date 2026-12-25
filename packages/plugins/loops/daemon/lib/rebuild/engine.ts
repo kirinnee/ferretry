@@ -283,7 +283,7 @@ export class RebuildEngine {
     if ((await choice.loopOf(run.task)) === 'no')
       return await this.end(run, 'stopped', 'this task is built without a loop now');
     const settings = this.deps.settings(run.project);
-    const plan = planOf(facts, settings);
+    const plan = planOf(facts);
     if (!plan.ok) return await this.end(run, 'stopped', plan.error.join('; '));
     const mine = round !== undefined && round.generation === run.generation;
     if (mine && round.specDigest !== plan.value.digest)
@@ -322,7 +322,7 @@ export class RebuildEngine {
   private async holds(step: Step): Promise<boolean> {
     const facts = await this.deps.board.facts(step.run.task);
     if (facts === undefined) return false;
-    const plan = planOf(facts, step.settings);
+    const plan = planOf(facts);
     if (!plan.ok || plan.value.digest !== step.plan.digest) return false;
     if ((await this.deps.choice.loopOf(step.run.task)) === 'no') return false;
     return await this.deps.ledger.holds(epochOf(step));

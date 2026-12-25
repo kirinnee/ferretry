@@ -39,7 +39,7 @@ export const REBUILD_RULES: LooseningRules = {
 };
 
 /** The numbers and words a block that says nothing stands for, so a machine file is judged against what held before it. */
-const { engine, loop, rounds, makers, areas, thinkAfter, sentBack, minutes, quickFix, checks } = DEFAULT_REBUILD;
+const { engine, loop, rounds, makers, areas, thinkAfter, sentBack, minutes, quickFix } = DEFAULT_REBUILD;
 const STANDING: Required<RebuildWritten> = {
   engine,
   loop,
@@ -50,7 +50,6 @@ const STANDING: Required<RebuildWritten> = {
   sentBack,
   minutes: { ...minutes },
   quickFix: [...quickFix],
-  checks: [...checks],
 };
 
 /** The document with every key of the block named: the written ones over what holds when nothing is written. */

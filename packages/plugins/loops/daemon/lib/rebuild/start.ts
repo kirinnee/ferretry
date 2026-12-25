@@ -92,7 +92,7 @@ export class RebuildStart {
         'invalid',
         `${task} is to be built without a loop: build it, run its checks and give the result. If it shall have a loop after all: ${SHOWN_COMMANDS.taskLoop(task)} (if the owner had said no, or read or approved its plan: ask the owner first, then add --said "<the owner's exact words>")`,
       );
-    const plan = planOf(facts, settings(project));
+    const plan = planOf(facts);
     const problems = plan.ok ? [] : [...plan.error];
     if (!commands.reaches(lead, request.folder))
       problems.push(`${request.folder} is not ${lead}'s work folder or inside it`);
@@ -152,7 +152,7 @@ export const passWords =
       sha,
     );
     const facts = await deps.board.facts(entry.task);
-    const plan = facts === undefined ? undefined : planOf(facts, deps.settings(facts.project));
+    const plan = facts === undefined ? undefined : planOf(facts);
     // Twelve letters are enough for git, and the 28 saved leave room for what GitHub still has to show.
     const pick = `\`git cherry-pick ${sha.slice(0, 12)}\``;
     const [take, where] = !landed.ok
@@ -169,11 +169,8 @@ export const passWords =
     // Only that somebody read it: whoever takes this commit must know that nothing ran on it.
     const unchecked =
       plan?.ok === true && plan.value.checks.length === 0 ? ' No check was run on it, a reviewer only read it.' : '';
-    const planless = plan?.ok === true && plan.value.markdown === undefined;
     const moved = board.moved
       ? 'The task is built.'
-      : planless
-        ? 'It has no plan, so you move it on.'
-        : `NOT built (${clip(board.reason ?? 'the Board said no', 50)}): move it yourself.`;
+      : `NOT built (${clip(board.reason ?? 'the Board said no', 50)}): move it yourself.`;
     return `The loop passed (round ${String(entry.round)}). Take its ONE commit: ${take}.${unchecked} ${moved} Nothing is pushed: push ONCE, after the last plan.${plan?.ok === true ? afterThePush(plan.value) : ''}${where}`;
   };

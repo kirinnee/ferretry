@@ -19,7 +19,7 @@ import {
   type Task,
 } from '../../../contract/index.ts';
 import { clip } from '../board/signal-done.ts';
-import { lineNeverSmall, pathNeverSmall } from './never-small.ts';
+import { lineNeverSmall, pathNeverSmall, speaksOfMoney } from './never-small.ts';
 import { finished } from './no-rounds.ts';
 import { isStandingTopic } from './topic-word-rule.ts';
 
@@ -63,7 +63,7 @@ const sentencesIn = (text: string): number =>
   text.split(/[.!?…]+(?=\s|$)|\n+/u).filter(part => (part.match(/[\p{L}\p{N}]+/gu) ?? []).length >= 3).length;
 
 /** The rules that ask the owner only because the wish was his. Any other rule that fired is a question he has not seen. */
-const ONLY_HIS_WISH: ReadonlySet<string> = new Set(['owner-idea', 'topic-asks']);
+const ONLY_HIS_WISH: ReadonlySet<string> = new Set(['owner-idea', 'topic-asks', 'tiny-with-loop']);
 
 /** Whether the triage is one a press can stand for: tiny or small, low risk with no tag, nothing open that blocks. */
 export const smallAndSafe = (task: Pick<Task, 'work'>): boolean => {
@@ -108,7 +108,8 @@ const FILES = /[\w@.-]{0,200}(?:\/[\w@.-]+)+|\b[\w-]+\.[a-z][a-z0-9]{0,5}\b/giu;
 /**
  * Whether the plan, or what he pressed, speaks of sign-in, money, stored data or going live, whatever risk its ferret wrote down. The one
  * list of words is `never-small.ts`. A sentence is held against its words for paths too: prose says "price" where a line of code
- * does not, and a word too many costs him one more yes. A plan that is not there to read speaks of all of it.
+ * does not, and a word too many costs him one more yes. MONEY is looked for in the WHOLE plan: a price may stand only under Approach.
+ * A plan that is not there to read speaks of all of it.
  */
 const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'option'>): boolean => {
   const plan = task.work.spec?.markdown;
@@ -120,7 +121,11 @@ const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'opti
   // The files are looked at on their own: a sentence that names a test is no test, and says what it says.
   const speaks = (line: string): boolean =>
     lineNeverSmall(line) || pathNeverSmall(`${line.replace(FILES, ' ')} `) || IN_PROSE.test(line);
-  return said.some(speaks) || [...plan.matchAll(FILES)].some(([file]) => pathNeverSmall(file));
+  return (
+    said.some(speaks) ||
+    plan.split('\n').some(speaksOfMoney) ||
+    [...plan.matchAll(FILES)].some(([file]) => pathNeverSmall(file))
+  );
 };
 
 /** Whether one new decision speaks of something he has to be asked about, or says nothing he could be told. */

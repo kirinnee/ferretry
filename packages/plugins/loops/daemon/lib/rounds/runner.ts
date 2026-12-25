@@ -74,8 +74,9 @@ import {
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
 import { HELPERS_LINE } from './ended-leads.ts';
-import { forLead, helpersWords, passWords, tripWords } from './lead-words.ts';
+import { forLead, helpersWords, type Placement, passWords, tripWords } from './lead-words.ts';
 import { passPull, runPullUrl } from './pull.ts';
+import { readPlacement } from './placement.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent, StartSeat, StepOptions } from './ledger.ts';
@@ -552,7 +553,9 @@ export class RoundRunner {
       // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
       const small = async () => smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
       const told = await this.deps.elsewhere?.passWords(entry, message.sha, move);
-      text = told ?? this.passText(entry, move, message, await small());
+      // Where the work lives is read from git at the moment of telling, and never stored: a stored row carries no key an older build does not know.
+      const placed = async () => await readPlacement(this.deps, entry.task, message.sha);
+      text = told ?? this.passText(entry, move, message, await small(), await placed());
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
@@ -605,6 +608,7 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
     small: number,
+    placed: Placement | undefined,
   ): string {
     return passWords({
       task: entry.task,
@@ -614,6 +618,7 @@ export class RoundRunner {
       pr: message.pr,
       prLinks: message.prLinks ?? 0,
       notes: message.unverified + small,
+      placed,
     });
   }
 

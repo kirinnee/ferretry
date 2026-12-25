@@ -81,25 +81,28 @@ describe('a round that passes', () => {
     expect((await r.told()).filter(text => text.includes('reviewer runtime'))).toHaveLength(1);
   });
 
-  it('should build a tiny task without a plan: its wish is the goal, the project’s checks are its checks, one review', async () => {
+  it('should build a tiny task by its short plan, with one review', async () => {
     const r = await rebuildRig(fakes => {
-      fakes.task = facts({
-        size: 'tiny',
-        risk: undefined,
-        specMarkdown: undefined,
-        specDigest: undefined,
-        specApproved: false,
-        title: 'Say hello',
-      });
-      fakes.settings = { ...DEFAULT_REBUILD, checks: ['bun test'] };
+      fakes.task = facts({ size: 'tiny', risk: undefined, title: 'Say hello' });
     });
 
     await playOut(r, {});
 
     expect((await r.run())?.state).toBe('passed');
     expect(seatsOf(r)).toEqual(['1 builder', '1 review:1:1']);
-    expect(r.fakes.ran).toEqual(['/loops/F12-g1: bun test']);
+    expect(r.fakes.ran).toEqual(['/loops/F12-g1: bun test packages/x']);
     expect(r.fakes.seated[0]?.told[0]).toContain('Say hello');
+  });
+
+  it('should stop, and say how the plan is written, when the plan is taken away from a running task', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    r.fakes.task = facts({ size: 'tiny', specMarkdown: undefined, specDigest: undefined, specApproved: false });
+
+    await r.tick();
+
+    expect(await r.run()).toMatchObject({ state: 'stopped' });
+    expect((await r.run())?.reason).toContain('fy task spec --template tiny');
   });
 });
 

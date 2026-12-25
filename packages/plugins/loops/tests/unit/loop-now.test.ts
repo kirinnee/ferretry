@@ -147,13 +147,15 @@ describe('where a loop is now, read from its rows', () => {
     expect(await said(r)).toEqual({ kind: 'began' });
   });
 
-  test('past the limit the limit moves with it: never “round 9 of 6”', async () => {
+  test('past the limit no last round is named: never “round 7 of 6”, never “round 7 of 7”', async () => {
     const r = await rig();
     for (let n = 1; n <= DEFAULT_ROUND_CAP + 1; n += 1) {
       await r.rounds.openRound(`open-${n}`, { task: 'F12', n, startedAt: r.fakes.now, generation: 1 });
       if (n <= DEFAULT_ROUND_CAP) await setRound(r, "state = 'closed', missed = 0", n);
     }
-    expect(await said(r)).toMatchObject({ round: DEFAULT_ROUND_CAP + 1, of: DEFAULT_ROUND_CAP + 1 });
+    const now = await said(r);
+    expect(now).toMatchObject({ round: DEFAULT_ROUND_CAP + 1 });
+    expect(now).not.toHaveProperty('of');
   });
 });
 

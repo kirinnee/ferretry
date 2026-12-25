@@ -96,7 +96,7 @@ describe('every seat text', () => {
 
   it('keeps each fixed text under 60 lines', async () => {
     const quiet = createSeatWords({ ownerWords: async () => undefined });
-    const plain = { ...facts, plan: { ...facts.plan, markdown: undefined, goals: [{ id: 'G1', text: 'one goal' }] } };
+    const plain = { ...facts, plan: { ...facts.plan, markdown: '# Plan', goals: [{ id: 'G1', text: 'one goal' }] } };
     const texts = [
       await quiet.builder({ ...plain, review: undefined }),
       await quiet.sentBack({ ...plain, red: [], leftovers: [], last: false, review: undefined }),

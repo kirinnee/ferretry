@@ -28,7 +28,44 @@ export const forLead = (task: string, text: string): string => {
   return `${clip(whole, LEAD_MESSAGE_MAX - tail.length)}${tail}`;
 };
 
-/** "Rounds passed": which commit, whether the task is built, where the pull request is, the merge rule, how many notes wait. */
+/** What git said of a passed commit, read at the pass: never guessed. `undefined` is "not known" and says nothing. */
+export interface Placement {
+  /** The task's own branch (the task's link), when it has one. */
+  readonly branch?: string | undefined;
+  /** Whether a remote branch this repository has seen holds the commit (a push from another clone is not known: false says "not pushed from here"). */
+  readonly pushed?: boolean | undefined;
+  /** Whether the main branch holds the commit. */
+  readonly mainHas?: boolean | undefined;
+}
+
+/** The longest branch name told whole; a longer one is left out, never cut (a cut name is a name that does not exist). */
+const BRANCH_NAME_MAX = 60;
+
+/**
+ * Where the passed work lives, in words: its branch, whether it is pushed, and (above all) when the main branch does not have it yet. A
+ * lead that is told nothing guesses (the real wish: "on the local main branch, nothing pushed", while the work lay pushed on its
+ * branch). Only what is known is said; nothing known is the empty text. `named: false` leaves the branch's name out (no room for it).
+ */
+export const placementWords = (placement: Placement | undefined, named = true): string => {
+  if (placement === undefined) return '';
+  const branch =
+    named && placement.branch !== undefined && placement.branch.length <= BRANCH_NAME_MAX
+      ? placement.branch
+      : undefined;
+  const parts: string[] = [];
+  if (branch !== undefined) {
+    const pushed =
+      placement.pushed === true ? ' (pushed)' : placement.pushed === false ? ' (not pushed from here)' : '';
+    parts.push(`On branch ${branch}${pushed}.`);
+  } else if (placement.pushed !== undefined) {
+    parts.push(placement.pushed ? 'The commit is pushed.' : 'The commit is not pushed from here.');
+  }
+  if (placement.mainHas === false) parts.push('Main does not have it yet.');
+  else if (placement.mainHas === true) parts.push('Main has it.');
+  return parts.join(' ');
+};
+
+/** "Rounds passed": which commit, whether the task is built, where the work and the pull request are, the merge rule, how many notes wait. */
 export const passWords = (input: {
   readonly task: string;
   readonly sha: string;
@@ -37,12 +74,20 @@ export const passWords = (input: {
   readonly pr: string | null;
   readonly prLinks: number;
   readonly notes: number;
+  /** Where the work lives, read from git at the pass; absent says nothing. */
+  readonly placed?: Placement | undefined;
 }): string => {
-  const built = input.moved
-    ? 'The task is built.'
-    : `NOT built (${clip(input.reason ?? 'the Board said no', 50)}): move it yourself.`;
   const rule = "Merge only this commit, with your topic's grant or the owner's yes; else tell the owner.";
-  const head = `Rounds passed for ${input.task} on ${input.sha.slice(0, 8)}. ${built}`;
+  // The Board's refusal is told in its own words first; when the message is tight it is cut shorter, then left out (the lead looks at
+  // the Board for it): the pushed and main words and the pull request address are worth more than the reason.
+  const headWith = (reasonMax: number): string => {
+    const built = input.moved
+      ? 'The task is built.'
+      : reasonMax === 0
+        ? 'NOT built: move it yourself.'
+        : `NOT built (${clip(input.reason ?? 'the Board said no', reasonMax)}): move it yourself.`;
+    return `Rounds passed for ${input.task} on ${input.sha.slice(0, 8)}. ${built}`;
+  };
   const notes =
     input.notes === 0
       ? ''
@@ -54,11 +99,30 @@ export const passWords = (input: {
       : input.prLinks === 0
         ? ' No pull request is linked.'
         : ' Its pull request is unclear: find it.';
-  // A pull request address is NEVER cut: the notes sentence goes first when the message is too tall, and an address that still does
-  // not fit is replaced by the pointer to the full reading.
-  for (const text of [`${head}${where(input.pr)} ${rule}${notes}`, `${head}${where(input.pr)} ${rule}`])
+  const at = (named: boolean): string => {
+    const words = placementWords(input.placed, named);
+    return words === '' ? '' : ` ${words}`;
+  };
+  const pointer = `Its pull request: ${SHOWN_COMMANDS.roundShow(input.task)}.`;
+  // A pull request address is NEVER cut. When the message is too tall, in this order: the notes sentence goes, then the branch's name,
+  // then the Board's reason is cut and left out (the pushed and main words stay: they are what the lead must not guess); an address
+  // that still does not fit is replaced by the pointer to the full reading. The last form always fits.
+  const forms: readonly (readonly [named: boolean, withNotes: boolean, reasonMax: number])[] = [
+    [true, true, 50],
+    [true, false, 50],
+    [false, false, 50],
+    [false, false, 15],
+    [false, false, 0],
+  ];
+  for (const [named, withNotes, reasonMax] of forms) {
+    const text = `${headWith(reasonMax)}${at(named)}${where(input.pr)} ${rule}${withNotes ? notes : ''}`;
     if (text.length <= room) return text;
-  return `${head} Its pull request: ${SHOWN_COMMANDS.roundShow(input.task)}. ${rule}`;
+  }
+  for (const reasonMax of [50, 15, 0]) {
+    const placed = `${headWith(reasonMax)}${at(false)} ${pointer} ${rule}`;
+    if (placed.length <= room) return placed;
+  }
+  return `${headWith(50)} ${pointer} ${rule}`;
 };
 
 /** The helpers that stop with a run: as many names as fit, always how to go on with one. Every name and folder is in the task's note. */

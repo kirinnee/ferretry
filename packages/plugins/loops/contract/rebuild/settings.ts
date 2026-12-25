@@ -38,8 +38,6 @@ export const RebuildWrittenSchema = z.strictObject({
     .optional(),
   /** Tools that only tidy (a formatter, an import sorter). The PROGRAM runs them; a plan may name its own. */
   quickFix: z.array(Command).max(REBUILD_LIMITS.commands).optional(),
-  /** The project's standing checks: what a task with no plan is checked with. */
-  checks: z.array(Command).max(REBUILD_LIMITS.commands).optional(),
 });
 export type RebuildWritten = z.infer<typeof RebuildWrittenSchema>;
 
@@ -53,7 +51,6 @@ export interface RebuildSettings {
   readonly sentBack: number;
   readonly minutes: { readonly builder: number; readonly reviewer: number; readonly other: number };
   readonly quickFix: readonly string[];
-  readonly checks: readonly string[];
 }
 
 export const DEFAULT_REBUILD: RebuildSettings = {
@@ -66,7 +63,6 @@ export const DEFAULT_REBUILD: RebuildSettings = {
   sentBack: 2,
   minutes: { builder: 90, reviewer: 45, other: 15 },
   quickFix: [],
-  checks: [],
 };
 
 /** The project's value, else the machine's, else the default: key by key, the minutes one by one. */
@@ -88,6 +84,5 @@ export const resolveRebuild = (
     sentBack: pick('sentBack'),
     minutes: { builder: minutes('builder'), reviewer: minutes('reviewer'), other: minutes('other') },
     quickFix: pick('quickFix'),
-    checks: pick('checks'),
   };
 };

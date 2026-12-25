@@ -121,6 +121,19 @@ describe('the words', () => {
     });
     should(JSON.stringify(resultWords(record))).not.match(/review|nobody|looked/iu);
   });
+  it('should say, when the owner asked for a loop and none could run, why, and not only that it finished without one', () => {
+    const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false };
+    should(resultWords({ ...base, askedLoopNone: 'one-runtime' }).premise).equal(
+      'You asked for a loop. None could run: this computer has only one runtime.',
+    );
+    should(resultWords({ ...base, askedLoopNone: 'no-git' }).premise).equal(
+      'You asked for a loop. None could run: the folder has no git.',
+    );
+    // A round that passed it says that, whatever was once asked.
+    should(resultWords({ ...base, reviewed: true, askedLoopNone: 'no-git' }).premise).equal(
+      'One other ferret reviewed it.',
+    );
+  });
   it('should show the beginning of a very long last line', () => {
     const words = 'word '.repeat(2_000);
     const { context } = resultWords({ task: job(), by: 'Nova', words, reviewed: false, ...PLAIN });
@@ -290,6 +303,22 @@ describe('the one result item', () => {
     world.now += 31_000 + 2_000;
     await service.tidy();
     should(world.raised).eql([]);
+  });
+  it('should tell the owner thirty minutes after the finish for a ferret that never has a quiet half minute', async () => {
+    const { world, service } = rig();
+    service.moved(ID);
+    // Turns of two minutes, one right after the other: never thirty quiet seconds, never idle for long.
+    for (let minute = 0; minute < 28; minute += 2) {
+      await service.turnEnded('nova');
+      world.working = true;
+      world.now += 2 * 60_000;
+      await service.tidy();
+    }
+    should(world.raised).eql([]);
+    await service.turnEnded('nova');
+    world.now += 2 * 60_000 + 1_000;
+    await service.tidy();
+    should(world.raised).have.length(1);
   });
   it('should start the quiet again when a new turn ends', async () => {
     const { world, service } = rig();

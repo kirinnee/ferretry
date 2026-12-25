@@ -70,12 +70,18 @@ describe('putting a task on the rebuild loop', () => {
     expect(row.state).toBe('active');
   });
 
-  it('should take a tiny task without a plan', async () => {
+  it.each([
+    ['tiny', 'fy task spec --template tiny, fill it in, fy task spec F12 --file <path> (three parts, no yes is asked for)'],
+    ['medium', 'fy task spec --template make, fill it in, fy task spec F12 --file <path>. Then'],
+  ] as const)('should start no %s task without a plan, and name the one step before it', async (size, step) => {
     const { start } = await starting(fakes => {
-      fakes.task = facts({ size: 'tiny', specMarkdown: undefined, specDigest: undefined, specApproved: false });
+      fakes.task = facts({ size, specMarkdown: undefined, specDigest: undefined, specApproved: false });
     });
 
-    expect((await start.start(LEAD, 'a', 'F12', REQUEST)).state).toBe('active');
+    const refused = await start.start(LEAD, 'a', 'F12', REQUEST).catch((error: unknown) => error);
+
+    expect(refused).toMatchObject({ status: 422 });
+    expect(String((refused as Error).message)).toContain(step);
   });
 
   it('should be asked for only where the project’s file says so', async () => {
@@ -316,35 +322,15 @@ describe('the words of a pass', () => {
     expect(said).not.toContain('--ff-only');
   });
 
-  it('should say that nothing was run when there was no check to run', async () => {
+  it('should say that nothing was run when only GitHub runs a check', async () => {
+    const onGitHub = SPEC.replace('- run: bun test packages/x (proves G1)', '- check: unit (proves G1)');
     const without = await passed(fakes => {
-      fakes.task = facts({ size: 'tiny', specMarkdown: undefined, specDigest: undefined, specApproved: false });
+      fakes.task = facts({ specMarkdown: onGitHub });
     });
-    expect(await without.words(ENTRY, sha(1, 1), { moved: false })).toContain('No check was run');
+    expect(await without.words(ENTRY, sha(1, 1), { moved: true })).toContain('No check was run');
 
-    without.r.fakes.settings = { ...DEFAULT_REBUILD, checks: ['bun test'] };
-    expect(await without.words(ENTRY, sha(1, 1), { moved: false })).not.toContain('No check was run');
-  });
-
-  it('should not say "built" of a tiny task without a plan: the lead moves it', async () => {
-    const { words } = await passed(fakes => {
-      fakes.task = facts({
-        size: 'tiny',
-        specMarkdown: undefined,
-        specDigest: undefined,
-        specApproved: false,
-        title: 'Say hello',
-      });
-    });
-
-    const said = await words(ENTRY, sha(1, 1), {
-      moved: false,
-      reason: 'the approved spec changed after the rounds passed',
-    });
-
-    expect(said).toContain('you move it on');
-    expect(said).not.toContain('built');
-    expect(said).not.toContain('spec changed');
+    const { words } = await passed();
+    expect(await words(ENTRY, sha(1, 1), { moved: true })).not.toContain('No check was run');
   });
 
   it('should say nothing about a pass of today’s loop', async () => {
@@ -699,7 +685,7 @@ describe('what the Board shows', () => {
 
 describe('the plan', () => {
   it('should keep the checks GitHub runs apart, and name the goals only they show', () => {
-    const plan = planOf(facts(), DEFAULT_REBUILD);
+    const plan = planOf(facts());
     if (!plan.ok) throw new Error('no plan');
 
     expect(plan.value.checks.map(each => each.command)).toEqual(['bun test packages/x']);

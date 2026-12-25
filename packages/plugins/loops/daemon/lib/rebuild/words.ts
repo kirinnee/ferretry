@@ -106,9 +106,7 @@ const goalsBlock = (facts: SeatFacts): string =>
     ),
   );
 const planBlock = (facts: SeatFacts): string =>
-  facts.plan.markdown === undefined
-    ? ''
-    : section('THE PLAN:', quote(facts.plan.markdown, 20_000, wholeOf(facts.task)));
+  section('THE PLAN:', quote(facts.plan.markdown, 20_000, wholeOf(facts.task)));
 
 const opening = (facts: SeatFacts, role: string): string =>
   `You are the ${role} of round ${String(facts.round)} (at most ${String(facts.of)} failed rounds are allowed) of task ${facts.task}. Ferretry runs this build loop and your lead started you; you finish with \`fy signal done "<what you did>"\`. Your folder holds the project at commit ${facts.base}. ${LEGEND}`;

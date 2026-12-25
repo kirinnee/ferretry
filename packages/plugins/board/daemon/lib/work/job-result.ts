@@ -7,6 +7,7 @@
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { DONE_PREFIX } from '../board/signal-done.ts';
+import type { NoRoundsWhy } from './review-gate.ts';
 import { isHisAsk } from './triage-first.ts';
 
 /** What the owner reads of a finished job. */
@@ -25,7 +26,17 @@ export interface ResultRecord {
   readonly byLoop: boolean;
   /** The result of a repair of a pass's small notes, and whether its commit was added; absent: a pass or another result. */
   readonly repair?: 'landed' | 'not-landed';
+  /** Set when the OWNER said loop and none could run here: why (the reason the gate gives); the item then says so instead of only "Finished without a loop.". */
+  readonly askedLoopNone?: NoRoundsWhy;
 }
+
+/** Why no loop could run, as the owner reads it after "None could run:". */
+const NO_LOOP_WHY: Readonly<Record<NoRoundsWhy, string>> = {
+  'one-runtime': 'this computer has only one runtime',
+  'no-git': 'the folder has no git',
+  'no-plan': 'there was no plan with your yes to review it against',
+  'empty-part': 'its own part of the plan is empty',
+};
 
 /** The owner's own ask that was triaged. A helper's task, and one a ferret began for itself, end with their lead. */
 export const isHisJob = (task: Task): boolean =>
@@ -51,7 +62,10 @@ const premiseOf = (record: ResultRecord): string => {
   if (record.repair === 'not-landed')
     return 'The loop passed it. The repair of the small notes added nothing. No other ferret reviewed it.';
   if (record.byLoop) return 'The loop passed it: other ferrets reviewed it.';
-  return record.reviewed ? 'One other ferret reviewed it.' : 'Finished without a loop.';
+  if (record.reviewed) return 'One other ferret reviewed it.';
+  return record.askedLoopNone === undefined
+    ? 'Finished without a loop.'
+    : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`;
 };
 
 /** What the owner reads under the title. */

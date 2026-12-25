@@ -36,6 +36,8 @@ import { leadEndedItems } from '../items/lead-ended-items.ts';
 import { stuckRunItems } from '../items/stuck-run-items.ts';
 import { endedLeads, leadNow } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
+import { placementWords } from './lead-words.ts';
+import { readPlacement } from './placement.ts';
 import { LoopNow } from './loop-now.ts';
 import { RunFamily } from './run-family.ts';
 import { RunStore } from './run-store.ts';
@@ -65,6 +67,8 @@ export interface RoundsWiring {
   readonly loopRead: LoopReadService;
   /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
   readonly loopNow: LoopNow;
+  /** Where a PASSED run's work lives, in words (`fy round show`): its branch, whether it is pushed, whether main has it. Undefined when the run did not pass or nothing is known. */
+  readonly placed: (task: string, sha: string) => Promise<string | undefined>;
 }
 
 /** A plugin that may be off, or come later: asked at each use. */
@@ -126,12 +130,15 @@ export function buildRounds(input: {
   // The rebuild loop over the same rows: the runs it owns are never stepped by the runner below.
   const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets, family } });
   const asks = () => uses.asks.current();
+  // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
+  const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
   const endedItems = leadEndedItems({
     asks,
+    titleOf,
     leadNow: async lead => await leadNow(needs.ferrets, lead),
     warn,
   });
-  const stuckItems = stuckRunItems({ asks, warn });
+  const stuckItems = stuckRunItems({ asks, warn, titleOf });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -225,6 +232,11 @@ export function buildRounds(input: {
     uses,
     waitsFor: rebuild.waitsFor,
   });
+  const placed = async (task: string, sha: string): Promise<string | undefined> => {
+    if ((await runs.get(task))?.state !== 'passed') return undefined;
+    const words = placementWords(await readPlacement({ runs, board, git }, task, sha, false));
+    return words === '' ? undefined : words;
+  };
   return {
     service,
     runner,
@@ -233,6 +245,7 @@ export function buildRounds(input: {
     rebuild,
     loopRead,
     loopNow,
+    placed,
     judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
   };
 }

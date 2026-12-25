@@ -1,9 +1,24 @@
 import { describe, expect, it } from 'bun:test';
-import { EMPTY_BOOK, type Book, type RebuildSettings, type RoundRunRow } from '../../contract/index.ts';
+import { type Book, DEFAULT_REBUILD, EMPTY_BOOK, type RoundRunRow } from '../../contract/index.ts';
 import { resultsWiring } from '../../daemon/lib/rebuild/pass-results-wiring.ts';
 import type { ResultRecordOut } from '../../daemon/lib/rebuild/results.ts';
 
 const SHA = 'c'.repeat(40);
+/** The short plan a tiny task writes for itself. */
+const PLAN = `# Tiny make spec
+
+## Goal
+
+Add the switch.
+
+## Done when
+
+- G1: the switch is there
+
+## Built check
+
+- run: bun test (proves G1)
+`;
 const run = {
   task: 'F1',
   project: 'unfiled',
@@ -48,7 +63,9 @@ const rig = (work: unknown, isBookLocked = false) => {
           title: 'Add the switch',
           project: 'unfiled',
           size: 'tiny',
-          specMarkdown: undefined,
+          specMarkdown: PLAN,
+          specDigest: 'd1',
+          specApproved: true,
         }),
       },
     } as never,
@@ -63,7 +80,7 @@ const rig = (work: unknown, isBookLocked = false) => {
     ferrets: {} as never,
     commands: {} as never,
     nowMs: () => 9_000,
-    settings: () => ({ checks: ['bun test'] }) as unknown as RebuildSettings,
+    settings: () => DEFAULT_REBUILD,
     warn: what => void warned.push(what),
   });
   return { wiring, jobs, kicked, warned };

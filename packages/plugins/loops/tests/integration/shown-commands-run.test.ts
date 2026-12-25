@@ -242,9 +242,9 @@ const words = (line: string): string[] =>
   [...line.matchAll(/"([^"]*)"|(\S+)/gu)].map(found => found[1] ?? (found[2] as string));
 
 /** The shown line for `key` and the task, its placeholders filled with real values; nothing may stay in angle brackets. */
-const filled = (key: ShownCommand, task: string, digest?: string): string => {
-  const line = SHOWN_COMMANDS[key](task)
-    .replaceAll('<path>', leadFolder)
+const filled = (key: ShownCommand, task: string, digest?: string, at?: string): string => {
+  const line = SHOWN_COMMANDS[key](task as never)
+    .replaceAll('<path>', at ?? leadFolder)
     .replaceAll('<builder-runtime>', RUNTIME)
     .replaceAll('<reviewer-runtime>', RUNTIME2)
     .replaceAll('<command>', 'true')
@@ -265,10 +265,10 @@ const filled = (key: ShownCommand, task: string, digest?: string): string => {
 async function type(
   key: ShownCommand,
   task: string,
-  options: { digest?: string; refusal?: RegExp; also?: string } = {},
+  options: { digest?: string; refusal?: RegExp; also?: string; path?: string } = {},
 ) {
   RAN.add(key);
-  const line = `${filled(key, task, options.digest)}${options.also ?? ''}`;
+  const line = `${filled(key, task, options.digest, options.path)}${options.also ?? ''}`;
   const answer = await fy(words(line).slice(1), ACTOR_OF[SHOWN_FOR[key]]);
   const said = `${line} (as ${SHOWN_FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
   if (options.refusal !== undefined && answer.code !== 0) {
@@ -470,6 +470,19 @@ describe('every command Loops shows runs against a real daemon', () => {
     const halted = await fy(['loop', 'halt', '--all']);
     expect(halted.code, `fy loop halt --all: ${halted.err}${halted.out}`).toBe(0);
     await type('loopHalt', ids.round);
+  }, 90_000);
+
+  test('task spec: the holder prints both templates and writes the short plan of a tiny task, which no loop starts without', async () => {
+    const tiny = await type('taskTemplate', 'tiny');
+    expect(tiny.out).toContain('## Built check');
+    expect((await type('taskTemplate', 'make')).out).toContain('## Done when');
+    const triaged = await fy(
+      ['task', 'triage', ids.watch, '--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'yes', '--loop-why', 'asked for'],
+      'lead',
+    );
+    expect(triaged.code, `${triaged.err}${triaged.out}`).toBe(0);
+    const plan = await file('tiny-plan.md', SPEC);
+    await type('taskSpec', ids.watch, { path: plan });
   }, 90_000);
 
   test('task supersede: the holder (the lead) is refused, then the task’s owner ferret writes the new spec', async () => {
