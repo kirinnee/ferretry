@@ -68,7 +68,7 @@ describe('a round whose build is gone from its row', () => {
       await r.tick();
 
       expect(await r.told()).toContain('Round 1 was not finished: the build is not there any more.');
-      expect((await r.round())?.state).toBe('closed');
+      expect((await r.rounds.round('F12', 1))?.state).toBe('closed');
     },
   );
 });
@@ -82,8 +82,12 @@ describe('a step that keeps failing', () => {
     await r.tick();
     r.fakes.advance(11 * MINUTE);
     const get = r.runs.get.bind(r.runs);
+    let reads = 0;
+    // The look reads the run once; the step then fails and reads it again to end it: every read after the first fails.
     r.runs.get = async (task: string) => {
-      throw new Error(`db down for ${task}`);
+      reads += 1;
+      if (reads > 1) throw new Error(`db down for ${task}`);
+      return await get(task);
     };
 
     await r.tick();
