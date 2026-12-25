@@ -19,6 +19,8 @@ interface FakeEl {
   offsetWidth: number;
   readonly children: FakeEl[];
   parentNode: FakeEl | null;
+  setAttribute: (name: string, value: string) => void;
+  getAttribute: (name: string) => string | null;
   [key: string]: unknown;
 }
 
