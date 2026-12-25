@@ -39,7 +39,7 @@ function register({
   const ladder = new StopLadderService({
     // The same fleet the sweep reads: a ferret parked on a usage limit reads `rate_limited` (Ferrets' own summary has no such state),
     // so a limited parent is passed over, and a limited ferret is SEEN stopped and its limit ending is its going on again.
-    fleet: async () => withRateLimited(await fleetNow(), await limitedFerrets(ferrets, await late.waitingForReset())),
+    fleet: async () => withRateLimited(await fleetNow(), await limitedFerrets(ferrets, await late.waitingForReset(), true)),
     ask: async (parent, message, sendId) => {
       // The same holds as the lead teller: a surface a person holds is theirs, and an unreadable hold is a hold.
       if (host.accounts?.()?.ownerHold?.(parent) !== false)
