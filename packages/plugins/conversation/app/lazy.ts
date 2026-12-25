@@ -49,6 +49,9 @@ export function lazyComponent<Props>(load: () => Promise<AppComponent<Props>>): 
         },
       );
       loading = started;
+      const said = { at: Math.round(performance.now()), end: 0, name: String(load).slice(0, 90), status: 'pending' };
+      ((globalThis as unknown as { fyLoads?: unknown[] }).fyLoads ??= []).push(said);
+      started.then(() => { said.status = 'in'; said.end = Math.round(performance.now()); }, () => { said.status = 'failed'; said.end = Math.round(performance.now()); });
     }
     // Every draw calls `use()` on the one load: it suspends while the load is pending, returns the component once it
     // arrived, and throws a failed load for the shell's error boundary.
