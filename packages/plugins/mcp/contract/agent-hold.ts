@@ -22,6 +22,9 @@ const HOST_SHOWN = 253;
 const NAMES_SHOWN = 600;
 const TOO_LONG = ' (too long to show here, so you cannot allow it here: open the file and add it yourself)';
 
+/** One argument as the card shows it: one with a blank, a quote or nothing in it is quoted, so it never reads like two. */
+const argShown = (arg: string): string => (/[\s"'\\]|^$/u.test(arg) ? JSON.stringify(arg) : arg);
+
 /** A command line as a sentence shows it: whole, or cut AND saying it cannot be allowed. */
 const commandShown = (raw: string, limit: number): string => {
   // A curved quote inside the command becomes a plain one, so a curved quote on the card is always ours, never the command's.
@@ -59,22 +62,26 @@ const readNames = (line: string): readonly string[] => [
 
 /**
  * A name the command reads keeps its Allow (adara: taking it away would hit every ordinary hook and stop nobody, since a
- * settings file or a login may set the same name and is not held for an agent yet), and the card says what it stands for: the
- * value this server sets, whole, and that another place may set it and change it later without asking.
+ * settings file or a login may set the same name and is not held for an agent yet); the card says that it is set somewhere
+ * else too and can change later without asking. What THIS server sets is on the card whole (see `envShown`).
  */
 const readEnv = (after: McpItem): string => {
   const names = readNames([after.command ?? '', ...(after.args ?? [])].join(' '));
-  if (names.length === 0) return '';
-  const own = names.filter(name => after.env?.[name] !== undefined);
-  const shown = own.map(name => `${name}=${String(after.env?.[name]).replace(/[“”]/gu, '"')}`).join(' ');
-  const tooLong = shown.length > NAMES_SHOWN;
-  return [
-    own.length === 0
-      ? ''
-      : `, reading ${tooLong ? `${shown.slice(0, NAMES_SHOWN - 1)}…${TOO_LONG}` : `“${shown}” from its own environment`}`,
-    `, it uses ${names.join(', ')}, which is set somewhere else and can change later without asking`,
-  ].join('');
+  return names.length === 0 ? '' : `, it uses ${names.join(', ')}, which is set somewhere else and can change later without asking`;
 };
+
+/**
+ * Every variable this server sets stands on the card as NAME=value, WHOLE (adara, dominik): a value is the program that runs
+ * (`NODE_OPTIONS`, `PATH`, `npm_config_registry`), so "values in the file" never stands beside an Allow. The kernel does the
+ * rest: the name of a secret stands and keeps its Allow, a key is hidden and has none, over the limit has none.
+ */
+const envShown = (env: Readonly<Record<string, unknown>>): string =>
+  commandShown(
+    Object.entries(env)
+      .map(([name, value]) => `${name}=${argShown(String(value))}`)
+      .join(' '),
+    COMMAND_SHOWN,
+  );
 
 /** The words for one held MCP server edit; empty only when nothing changed. */
 export function mcpItemAgentHeld(before: McpItem | undefined, after: McpItem | undefined): readonly HeldWords[] {
@@ -84,13 +91,14 @@ export function mcpItemAgentHeld(before: McpItem | undefined, after: McpItem | u
   const lead = before === undefined ? 'a new' : 'a changed';
   const what =
     after.command !== undefined
-      ? `will start ${commandShown([after.command, ...(after.args ?? [])].join(' '), COMMAND_SHOWN)}`
-      : `will connect to ${addressHost(after.url ?? '')} (the full address is in the file)`;
+      ? `will start ${commandShown([after.command, ...(after.args ?? []).map(argShown)].join(' '), COMMAND_SHOWN)}`
+      : `will connect to ${commandShown(after.url ?? '', COMMAND_SHOWN)}`;
   const set = Object.keys(after.env ?? {});
   const removed = Object.keys(before?.env ?? {}).filter(name => after.env?.[name] === undefined);
   const env = [
-    set.length === 0 ? '' : ` with ${listed(set)} set in its environment (values in the file)`,
+    set.length === 0 ? '' : ` with ${envShown(after.env ?? {})} set in its environment`,
     readEnv(after),
+    after.oauth === undefined ? '' : `, signing in with the OAuth client ${commandShown(JSON.stringify(after.oauth), COMMAND_SHOWN)}`,
     removed.length === 0 ? '' : `, no longer setting ${listed(removed)}`,
   ].join('');
   const where = after.everywhere === true ? ' in every ferret on this machine' : ' in ferrets that use it';
