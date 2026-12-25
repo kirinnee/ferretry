@@ -730,6 +730,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     instantOf: seconds => instantFromEpochMs(seconds * 1_000),
     now: () => kernel.clock.now(),
     wrap: async (ferret, command) => await processes.limits.command(ferret, command),
+    guardPane: processes.guardPane,
     // `identify` and `signalDescendant` (c58-37): the pane's root start, and the one proved-descendant signal.
     processes: paneProcessHost(kernel.spawn),
     // A stop waits on this clock for the session and every process under it to be gone before it says so.

@@ -1,0 +1,324 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  PanePlacementGuard,
+  type PaneStart,
+  SECOND_LOOK_MS,
+  StrayPanes,
+  strayPaneFinding,
+  strayPaneSentence,
+  sliceInCommand,
+  agentScopeInCommand,
+  agentScopeName,
+  attachToScopeCommand,
+} from '../../../../daemon/lib/cgroups/index.ts';
+
+/**
+ * A pane tmux took out of its ferret's group (tmux built with systemd support gives each pane a scope of its own, and the
+ * later of the two movers wins; about 1 pane in 25 on a busy computer ended up outside its ferret's limits).
+ */
+
+const APP = '/user.slice/user-1000.slice/user@1000.service/app.slice';
+const SLICE = 'ferretry-ferret-abc.slice';
+const SCOPE = agentScopeName('abc', 'n0');
+const OURS = `${APP}/${SLICE}/${SCOPE}`;
+const TMUX = `${APP}/tmux-spawn-1111.scope`;
+const BUS = 'unix:path=/run/user/1000/bus';
+const PANE = 5000;
+
+interface Proc {
+  ppid: number;
+  start: string;
+}
+
+interface Mode {
+  /** The user manager says no. */
+  refuse?: string;
+  /** The user manager says yes and does nothing. */
+  ignore?: boolean;
+  /** No bus address. */
+  noBus?: boolean;
+  /** Runs when the manager is asked, before it answers. */
+  onCall?: (argv: readonly string[]) => void;
+  /** Runs at the second look's wait: what tmux did meanwhile. */
+  atSecondLook?: () => void;
+}
+
+function world(mode: Mode = {}) {
+  const cgroupOf = new Map<number, string>([[PANE, OURS]]);
+  const procs = new Map<number, Proc>([[PANE, { ppid: 4000, start: '900' }]]);
+  const ran: (readonly string[])[] = [];
+  const waited: number[] = [];
+  const settle = (argv: readonly string[]): void => {
+    const move = argv[6] === 'StartTransientUnit';
+    const scope = argv[8] ?? '';
+    const at = move ? 13 : 10;
+    const count = Number(argv[at]);
+    for (const text of argv.slice(at + 1, at + 1 + count)) cgroupOf.set(Number(text), `${APP}/${SLICE}/${scope}`);
+  };
+  const guard = new PanePlacementGuard({
+    placement: {
+      placement: async pid => {
+        const path = cgroupOf.get(pid);
+        if (path === undefined) throw new Error(`no such process ${String(pid)}`);
+        return `0::${path}\n`;
+      },
+    },
+    processes: {
+      members: async cgroup => [...cgroupOf.entries()].filter(([, path]) => path === cgroup).map(([pid]) => pid),
+      identity: async pid => (cgroupOf.has(pid) ? procs.get(pid) : undefined),
+    },
+    commands: {
+      execute: async argv => {
+        ran.push(argv);
+        mode.onCall?.(argv);
+        if (mode.refuse !== undefined) return { code: 1, stdout: '', stderr: mode.refuse };
+        if (mode.ignore !== true) settle(argv);
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    },
+    busAddress: () => (mode.noBus === true ? undefined : BUS),
+    nonce: () => 'fresh1',
+    pause: async ms => {
+      waited.push(ms);
+      if (ms === SECOND_LOOK_MS) mode.atSecondLook?.();
+    },
+  });
+  const start: PaneStart = {
+    ferret: 'abc',
+    pid: PANE,
+    scope: SCOPE,
+    slice: SLICE,
+    scopeFor: nonce => agentScopeName('abc', nonce),
+  };
+  return { cgroupOf, procs, ran, waited, guard, start };
+}
+
+describe('a pane in its ferret scope', () => {
+  it('is looked at twice and left alone', async () => {
+    // Arrange
+    const w = world();
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ours' });
+    should(w.ran).deepEqual([]);
+    should(w.waited[0]).equal(SECOND_LOOK_MS);
+  });
+});
+
+describe('a pane tmux moved out of its scope', () => {
+  it('is put back into a new scope of the same slice, with the processes under it, and the new scope is said', async () => {
+    // Arrange: tmux's own scope arrives AFTER the first look; a child and a grandchild already run under the pane
+    const w = world({
+      atSecondLook: () => {
+        for (const pid of [PANE, 5001, 5002]) w.cgroupOf.set(pid, TMUX);
+      },
+    });
+    w.cgroupOf.set(5001, OURS);
+    w.cgroupOf.set(5002, OURS);
+    w.procs.set(5001, { ppid: PANE, start: '901' });
+    w.procs.set(5002, { ppid: 5001, start: '902' });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'moved', scope: agentScopeName('abc', 'fresh1') });
+    should(w.ran).have.length(1);
+    should(w.ran[0]).containDeep([
+      'StartTransientUnit',
+      'PIDs',
+      'au',
+      '3',
+      '5000',
+      '5001',
+      '5002',
+      'Slice',
+      's',
+      SLICE,
+    ]);
+    should(w.ran[0]?.[8]).equal(agentScopeName('abc', 'fresh1'));
+    should(w.cgroupOf.get(PANE)).equal(`${APP}/${SLICE}/${agentScopeName('abc', 'fresh1')}`);
+  });
+
+  it('moves only what descends from the pane: another process of the same old group stays where it is', async () => {
+    // Arrange
+    const w = world({ atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+    w.cgroupOf.set(7000, TMUX);
+    w.procs.set(7000, { ppid: 1, start: '5' });
+
+    // Act
+    await w.guard.check(w.start);
+
+    // Assert
+    should(w.cgroupOf.get(7000)).equal(TMUX);
+    should(w.ran[0]).not.containEql('7000');
+  });
+
+  it('is said stray when the manager accepted the move and the pane is still not in its scope', async () => {
+    // Arrange
+    const w = world({ ignore: true, atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome.kind).equal('stray');
+    should(w.ran).have.length(1);
+  });
+
+  it('is said stray, with the manager words, when the manager refuses', async () => {
+    // Arrange
+    const w = world({ refuse: 'Access denied', atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'stray', reason: 'Access denied' });
+  });
+
+  it('is said stray, never moved, where the daemon has no user manager bus', async () => {
+    // Arrange
+    const w = world({ noBus: true, atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome.kind).equal('stray');
+    should(w.ran).deepEqual([]);
+  });
+
+  it('is not said when the pane ended meanwhile', async () => {
+    // Arrange: the pane program ended between the first look and the second
+    const w = world({ atSecondLook: () => w.cgroupOf.delete(PANE) });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ended' });
+    should(w.ran).deepEqual([]);
+  });
+
+  it('is not said when the pane ended between the look and the move', async () => {
+    // Arrange: the call goes out and the pane is gone when the manager is asked to move it
+    const w = world({
+      refuse: 'No such process',
+      atSecondLook: () => w.cgroupOf.set(PANE, TMUX),
+      onCall: () => w.cgroupOf.delete(PANE),
+    });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ended' });
+  });
+
+  it('never moves a number that was reused: a process with another start time is dropped', async () => {
+    // Arrange: 5001 stood under the pane when listed and is another process by the time the call goes out
+    const w = world({ atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+    w.cgroupOf.set(5001, TMUX);
+    w.procs.set(5001, { ppid: PANE, start: '901' });
+    let reads = 0;
+    const real = w.procs.get.bind(w.procs);
+    w.procs.get = pid => {
+      if (pid !== 5001) return real(pid);
+      reads += 1;
+      if (reads > 1) return { ppid: 1, start: '99999' };
+      return real(pid);
+    };
+
+    // Act
+    await w.guard.check(w.start);
+
+    // Assert
+    should(w.ran[0]).not.containEql('5001');
+  });
+
+  it('looks once more for a child that started between the list and the move, and attaches it to the same scope', async () => {
+    // Arrange: a child appears in the old group as the move happens
+    const w = world({
+      atSecondLook: () => w.cgroupOf.set(PANE, TMUX),
+      onCall: argv => {
+        if (!argv.includes('StartTransientUnit')) return;
+        w.cgroupOf.set(6001, TMUX);
+        w.procs.set(6001, { ppid: PANE, start: '950' });
+      },
+    });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome.kind).equal('moved');
+    should(w.ran).have.length(2);
+    should(w.ran[1]).deepEqual(
+      attachToScopeCommand({ scope: agentScopeName('abc', 'fresh1'), pids: [6001], busAddress: BUS }),
+    );
+  });
+
+  it('is not known, never ok, when the place cannot be read', async () => {
+    // Arrange: a process that is there and whose cgroup cannot be read
+    const w = world();
+    const broken = new PanePlacementGuard({
+      placement: { placement: async () => Promise.reject(new Error('permission denied')) },
+      processes: { members: async () => [], identity: async () => ({ ppid: 1, start: '1' }) },
+      commands: { execute: async () => ({ code: 0, stdout: '', stderr: '' }) },
+      busAddress: () => BUS,
+      nonce: () => 'fresh1',
+      pause: async () => undefined,
+    });
+
+    // Act
+    const outcome = await broken.check(w.start);
+
+    // Assert
+    should(outcome.kind).equal('not-known');
+  });
+});
+
+describe('what a wrapped launch tells the look', () => {
+  it('the unit and the slice come from the same argv, and an unwrapped command has none', () => {
+    // Arrange
+    const wrapped = ['systemd-run', '--user', '--scope', `--unit=${SCOPE}`, `--slice=${SLICE}`, '--', 'claude'];
+
+    // Act and Assert
+    should(agentScopeInCommand(wrapped)).equal(SCOPE);
+    should(sliceInCommand(wrapped)).equal(SLICE);
+    should(sliceInCommand(['claude'])).equal(undefined);
+  });
+
+  it('the attach call names the scope, an empty sub-group and every pid', () => {
+    should(attachToScopeCommand({ scope: 'x.scope', pids: [7, 8], busAddress: BUS })).containDeep([
+      'AttachProcessesToUnit',
+      'ssau',
+      'x.scope',
+      '',
+      '2',
+      '7',
+      '8',
+    ]);
+  });
+});
+
+describe('the stray panes', () => {
+  it('are kept until the next start of the same ferret is in its scope, and the doctor names the ferret', () => {
+    // Arrange
+    const strays = new StrayPanes();
+    strays.note('abc', 'Access denied');
+
+    // Act and Assert
+    const finding = strayPaneFinding(strays.list(), () => 'maleigha');
+    should(finding?.state).equal('warn');
+    should(finding?.detail).containEql('maleigha');
+    should(strayPaneSentence('maleigha', 'Access denied')).containEql('maleigha');
+    strays.clear('abc');
+    should(strayPaneFinding(strays.list(), () => 'maleigha')).equal(undefined);
+  });
+});

@@ -22,6 +22,7 @@ import {
   PaneSessionMemory,
   ProcCgroupPlacements,
   RunnerCgroupPaneLedger,
+  ProcPaneProcesses,
   SpawnCgroupCommands,
   SysfsDiskScheduler,
   unmeasuredHostFacts,
@@ -42,8 +43,15 @@ import {
   EnforcementRuntime,
   FerretLocks,
   FleetMemoryWatcher,
+  agentScopeInCommand,
+  agentScopeName,
   type LaunchKind,
   LIMITS_TICK_MS,
+  PanePlacementGuard,
+  sliceInCommand,
+  StrayPanes,
+  strayPaneFinding,
+  strayPaneSentence,
   LimitsService,
   SliceReaper,
   MANAGER_ENVIRONMENT_NAMES,
@@ -152,6 +160,11 @@ export interface Processes {
   readonly look: PaneLook;
   /** What the limits watcher kept at its last look (`TerminalsApi.ferretMemory`). */
   readonly memory: () => Promise<FerretMemoryView>;
+  /**
+   * After a pane starts: looks at where it runs and puts it back in its ferret's scope when tmux moved it out (docs/ferret-limits.md).
+   * Resolves to the scope the pane now runs in when it was moved, else `undefined`. Never throws.
+   */
+  readonly guardPane: (ferret: string, pid: number, command: readonly string[]) => Promise<string | undefined>;
   /** The doctor's `tmux-scope` row. */
   readonly scopeDoctor: () => Promise<TmuxScopeFinding | undefined>;
 }
@@ -379,9 +392,61 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     },
   });
 
-  /** The doctor's `tmux-scope` row: the latest look at the terminal server, asked of nothing (a doctor report starts no move). */
-  const scopeDoctor = async (): Promise<TmuxScopeFinding | undefined> =>
-    tmuxScopeFinding((await serverPlacement)?.latest());
+  // ─── a pane tmux took out of its ferret's group ───────────────────────────────────────────────────────────────────
+  const strays = new StrayPanes();
+  const paneGuard = measured.then(host =>
+    host.platform === 'linux' && host.unifiedHierarchy
+      ? new PanePlacementGuard({
+          placement: new ProcCgroupPlacements(),
+          processes: new ProcPaneProcesses(),
+          commands,
+          busAddress: () => busAddressOf(hostNamedEnvironment(MANAGER_ENVIRONMENT_NAMES)),
+          nonce,
+          pause: async ms => await new Promise<void>(resolve => void after(ms, resolve)),
+        })
+      : undefined,
+  );
+  const callsign = async (ferret: string): Promise<string> =>
+    (await deps.ferrets.get(ferret as FerretId))?.name ?? ferret;
+  const guardPane = async (ferret: string, pid: number, command: readonly string[]): Promise<string | undefined> => {
+    // A pane that was not wrapped (limits off, not Linux) has no scope to keep: nothing to look at.
+    const scope = agentScopeInCommand(command);
+    const slice = sliceInCommand(command);
+    if (scope === undefined || slice === undefined) return undefined;
+    try {
+      const guard = await paneGuard;
+      if (guard === undefined) return undefined;
+      const outcome = await guard.check({ ferret, pid, scope, slice, scopeFor: each => agentScopeName(ferret, each) });
+      if (outcome.kind === 'stray') {
+        strays.note(ferret, outcome.reason);
+        log.warn(strayPaneSentence(await callsign(ferret), outcome.reason), { ferret });
+      } else if (outcome.kind === 'not-known') {
+        log.warn(`could not tell where the pane of ferret ${await callsign(ferret)} runs: ${outcome.reason}`, {
+          ferret,
+        });
+      } else if (outcome.kind === 'moved') {
+        strays.clear(ferret);
+        log.info(
+          `the pane of ferret ${await callsign(ferret)} was moved out of its group by tmux; put back in ${outcome.scope}`,
+          { ferret },
+        );
+        return outcome.scope;
+      } else strays.clear(ferret);
+    } catch {
+      // Whatever escaped must not touch a start that already succeeded.
+    }
+    return undefined;
+  };
+
+  /** The doctor's `tmux-scope` row: the latest look at the terminal server and the panes tmux took out of their groups; asked of nothing. */
+  const scopeDoctor = async (): Promise<TmuxScopeFinding | undefined> => {
+    const server = tmuxScopeFinding((await serverPlacement)?.latest());
+    const named = new Map<string, string>();
+    for (const each of strays.list()) named.set(each.ferret, await callsign(each.ferret));
+    const stray = strayPaneFinding(strays.list(), ferret => named.get(ferret) ?? ferret);
+    if (stray === undefined) return server;
+    return server?.state === 'warn' ? { ...stray, detail: `${server.detail}; ${stray.detail}` } : stray;
+  };
   const builtAt = nowMs();
   const memory = async (): Promise<FerretMemoryView> => {
     const { host, watcher } = await built;
@@ -395,6 +460,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     });
   };
   return {
+    guardPane,
     scopeDoctor,
     memory,
     routes: {

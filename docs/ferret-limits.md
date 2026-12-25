@@ -116,7 +116,7 @@ into `<product>-tmux-<nonce>.scope` in its own slice, then waits until the move 
 is therefore `PartOf=` that scope, which lives as long as the server, and a daemon stop or restart stops none of them. The
 daemon names the manager's bus itself (`busctl --address=…`, from its own `DBUS_SESSION_BUS_ADDRESS` or
 `XDG_RUNTIME_DIR`), because a child of the daemon is given neither variable, and Terminals' manifest declares `busctl` for
-exactly this one call (`StartTransientUnit` with `PIDs=`). The limits tick still looks every 30 s as a backstop, and a
+exactly these calls (`StartTransientUnit` with `PIDs=`, and `AttachProcessesToUnit`). The limits tick still looks every 30 s as a backstop, and a
 server it cannot move is said in the daemon log and in the doctor (`tmux-scope`) with the reason, because then a daemon stop
 WOULD stop its panes. A failed move is believed for 60 s (two ticks): a wedged user manager costs one wait a minute, not the
 10 s `busctl` timeout on every pane, job and ferret open, and the pane still starts meanwhile. The guard is in place from the
@@ -124,6 +124,21 @@ first instant of boot (a command that starts the server before the host's facts 
 no bus (a container: neither variable), nothing is started or moved and the doctor row says so instead of warning. Declared gaps: the server now outlives its last pane (an idle empty server is the price of never
 having a pane born before the move), and a server reborn by a path that does not go through the terminal port is in the
 daemon's unit until the next tick.
+
+**A pane tmux took out of its ferret's group is put back, or said.** tmux built with systemd support gives each pane a
+`tmux-spawn-*.scope` of its own, and our wrapper (`systemd-run --scope --slice=<the ferret's slice>`) puts the same pane in the
+ferret's scope: the later of the two wins. About 1 pane in 100 on a busy computer ended in tmux's scope, outside the ferret's
+memory cap, CPU share and own kill, and nothing said so. The wrapper cannot know whether the tmux in use does this, so the START
+looks: right after the pane starts and again 1.5 s later, in the pane's own cgroup file. A pane not in its scope is moved with the
+user manager's own call (`StartTransientUnit` with `PIDs=`, into a NEW scope of the same slice, so the same limits hold), together
+with the processes under it that are still in the old group, each with its start time read before the call so a reused number is
+never moved. A child that started in between is looked for once more and attached (`AttachProcessesToUnit`): one more move at
+most. The pane is looked at again after the call: an accepted call proves nothing, only the cgroup file does. A stop then reads the
+NEW scope. A pane that is still not in its scope is said in the daemon log and as a warning on the `tmux-scope` doctor row, naming
+the ferret; a pane that ended meanwhile is not said; a place that cannot be read is "not known", never "ok". Nothing is killed
+or restarted. Where limits are off, or the system is not Linux with cgroup v2, no pane is wrapped and nothing is looked at.
+Declared gaps: only a ferret's own pane is looked at (an agent's terminal and a job are not yet), and the look takes place after
+the start returns, so for about a second and a half a stray pane is outside its group.
 
 ### macOS (no cgroups)
 
