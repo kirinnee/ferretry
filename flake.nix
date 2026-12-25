@@ -71,7 +71,11 @@
             lib = pkgs.lib;
             src = self;
           };
-          packages = devPackages // releasePackages;
+          # The tmux that ships beside the daemon (nix/fyd-tmux.nix); a package of its own, built static.
+          fydTmux = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            fyd-tmux = import ./nix/fyd-tmux.nix { inherit pkgs; };
+          };
+          packages = devPackages // releasePackages // fydTmux;
           env = import ./nix/env.nix {
             inherit pkgs;
             packages = devPackages;

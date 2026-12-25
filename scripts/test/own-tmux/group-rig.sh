@@ -16,6 +16,11 @@ set -euo pipefail
 # With `--tmux <our program> --expect clean` every start must be in its own group, and the program must carry no
 # libsystemd (`systemd_support=no`). The verdict line starts with `RIG `.
 #
+# WHAT TO ASK FOR. One control and one clean run must use the SAME settings, and the settings must be hard enough that the
+# control shows the fault: measured on a busy Ubuntu 24.04 server, `--starts 400 --parallel 50 --burn 16` gave 4 strays in
+# 400 with the packaged tmux 3.4, while `--starts 100 --parallel 10 --burn 8` gave none (the rig then says TEST INVALID).
+# A clean run at 100 starts would be clean by luck about 1 time in 3.
+#
 # Needs Linux with a systemd user manager (`systemd-run --user`). It touches only units and a folder named
 # `grouprig-*`, on a tmux socket of its own, and removes them on exit. `--burn N` adds N busy shells that end by
 # themselves after two minutes (`timeout`), to load the machine the way a busy test server is.
