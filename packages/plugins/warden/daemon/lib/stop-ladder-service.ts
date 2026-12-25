@@ -100,6 +100,8 @@ export class StopQuestionKept extends Error {}
 
 export class StopLadderService {
   private chain: Promise<unknown> = Promise.resolve();
+  /** At how many looks in a row the ferrets of a live point were read running: one look is a blink, two are going on again. */
+  private readonly runningLooks = new Map<string, number>();
 
   constructor(private readonly ports: StopLadderPorts) {}
 
@@ -250,10 +252,19 @@ export class StopLadderService {
     const nowMs = this.ports.nowMs();
     const fleet = await this.fleetMap();
     // An unreadable fleet changes nothing but the hard end, which needs no fleet.
+    const live = Object.values(memory.points).filter(isLive);
+    for (const key of [...this.runningLooks.keys()])
+      if (!live.some(point => point.stop.key === key)) this.runningLooks.delete(key);
+    if (fleet !== undefined)
+      for (const point of live)
+        if (ferretsNow(point, fleet) === 'running')
+          this.runningLooks.set(point.stop.key, (this.runningLooks.get(point.stop.key) ?? 0) + 1);
+        else this.runningLooks.delete(point.stop.key);
     const plan = planLadder(memory, {
       nowMs,
       lineOf: point => (fleet === undefined ? undefined : parentLine(point, fleet)),
       ferretsNow: point => (fleet === undefined ? 'mixed' : ferretsNow(point, fleet)),
+      runningSteady: point => (this.runningLooks.get(point.stop.key) ?? 0) >= 2,
     });
     if (plan.memory !== memory) memory = await this.put(plan.memory, nowMs);
     else memory = plan.memory;

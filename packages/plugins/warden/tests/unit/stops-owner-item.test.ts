@@ -5,7 +5,9 @@ import { findAll } from '../../daemon/ask-reads.ts';
 import type { ListedNoticesStore } from '../../daemon/lib/machine-notices.ts';
 import { StopLadderService } from '../../daemon/lib/stop-ladder-service.ts';
 import { parseStopsMemory } from '../../daemon/lib/stop-points.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { wardenAsks } from '../support/asks.ts';
+import { session } from './sweep-harness.ts';
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-12-24T20:00:00.000Z');
@@ -20,14 +22,14 @@ const listed = (): ListedNoticesStore => {
   };
 };
 
-const stopOf = (key: string): StopInput =>
+const stopOf = (key: string, ferret = 'worker'): StopInput =>
   StopSchema.parse({
     key,
     kind: 'stopped',
     by: 'warden',
     at: new Date(T0).toISOString(),
-    ferrets: [{ id: 'worker', name: 'worker' }],
-    sentence: `worker was stuck (${key}).`,
+    ferrets: [{ id: ferret, name: ferret }],
+    sentence: `${ferret} was stuck (${key}).`,
     canDo: ['start it again'],
   });
 
@@ -36,9 +38,9 @@ function rig() {
   const { asks, store } = wardenAsks();
   const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
   const notices = agenda.machineNotices(listed());
-  const state = { memory: undefined as unknown, now: T0 };
+  const state = { memory: undefined as unknown, now: T0, fleet: [] as readonly WardenSessionView[] };
   const service = new StopLadderService({
-    fleet: async () => [],
+    fleet: async () => state.fleet,
     ask: async () => undefined,
     mask: async text => text,
     ownerList: async stops => {
@@ -104,5 +106,41 @@ describe("the owner's one item over the real agenda", () => {
     expect(open[0]?.title).toContain('A stop needs you');
     expect(JSON.stringify(open[0])).toContain('(two)');
     expect(JSON.stringify(open[0])).not.toContain('(one)');
+  });
+
+  const ferretAt = (id: string, status: 'running' | 'stopped'): WardenSessionView => session({ id, status, mode: 'auto' });
+  const lines = async (r: ReturnType<typeof rig>) =>
+    JSON.stringify((await r.items()).filter(row => row.state === 'open'));
+
+  test('a computer restart, one ferret without a lead, then fy resume: the line and the item go', async () => {
+    const r = rig();
+    r.state.fleet = [ferretAt('bob', 'stopped')];
+    await r.service.report(stopOf('one', 'bob'));
+    r.state.now = T0 + MIN;
+    await r.service.tick();
+    expect(await r.agenda.raiseKeyOpen(ITEM)).toBe(true);
+    r.state.fleet = [ferretAt('bob', 'running')];
+    await r.service.tick();
+    expect(await r.agenda.raiseKeyOpen(ITEM)).toBe(true);
+    await r.service.tick();
+    expect(await r.agenda.raiseKeyOpen(ITEM)).toBe(false);
+    expect(parseStopsMemory(r.state.memory).points['one']).toMatchObject({ state: 'settled', settled: 'it runs again' });
+  });
+  test('two such ferrets, one resumed: only that line goes, the item stays with the other', async () => {
+    const r = rig();
+    r.state.fleet = [ferretAt('bob', 'stopped'), ferretAt('amy', 'stopped')];
+    await r.service.report(stopOf('one', 'bob'));
+    await r.service.report(stopOf('two', 'amy'));
+    r.state.now = T0 + MIN;
+    await r.service.tick();
+    expect(await lines(r)).toContain('2 stops need you');
+    r.state.fleet = [ferretAt('bob', 'running'), ferretAt('amy', 'stopped')];
+    await r.service.tick();
+    await r.service.tick();
+    expect(await r.agenda.raiseKeyOpen(ITEM)).toBe(true);
+    const now = await lines(r);
+    expect(now).toContain('A stop needs you');
+    expect(now).toContain('(two)');
+    expect(now).not.toContain('(one)');
   });
 });

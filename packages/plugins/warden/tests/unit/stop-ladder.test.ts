@@ -451,6 +451,59 @@ describe('the ladder', () => {
   });
 });
 
+describe('a stop whose ferret goes on again', () => {
+  const key = 'warden:stuck:worker';
+  const running = fleetOf({ id: 'worker', parent: 'lead' }, { id: 'lead', parent: 'boss', teammate: 'Lead' });
+  const atOwner = () => planLadder(open(), lookOf(LINE, T0 + 31 * MIN)).memory;
+  test('closes at the owner too, when it was SEEN stopped and runs again', () => {
+    const waiting = atOwner();
+    expect(waiting.points[key]).toMatchObject({ state: 'needs-owner', sawStopped: true });
+    const after = planLadder(waiting, lookOf(running, T0 + 32 * MIN));
+    expect(after.memory.points[key]).toMatchObject({ state: 'settled', settled: 'it runs again' });
+    expect(after.questions).toEqual([]);
+  });
+  test('closes at a lead: nobody is asked further', () => {
+    const plan = planLadder(open(), lookOf(LINE, T0 + MIN));
+    const asked = markAsked(plan.memory, plan.questions[0]!, T0 + MIN);
+    const after = planLadder(asked, lookOf(running, T0 + 2 * MIN));
+    expect(after.memory.points[key]).toMatchObject({ state: 'settled', settled: 'it runs again' });
+    expect(after.questions).toEqual([]);
+  });
+  test('a ferret that only blinks (one look) closes nothing', () => {
+    const blink = { ...lookOf(running, T0 + 32 * MIN), runningSteady: () => false };
+    expect(planLadder(atOwner(), blink).memory.points[key]?.state).toBe('needs-owner');
+    const plan = planLadder(open(), lookOf(LINE, T0 + MIN));
+    const asked = markAsked(plan.memory, plan.questions[0]!, T0 + MIN);
+    expect(
+      planLadder(asked, { ...lookOf(running, T0 + 2 * MIN), runningSteady: () => false }).memory.points[key]?.state,
+    ).toBe('open');
+  });
+  test('one never seen stopped (the act may be under way) and one the owner answered stay as they are', () => {
+    const unseen = planLadder(open(), lookOf(running, T0 + 10_000));
+    expect(unseen.memory.points[key]?.state).toBe('open');
+    const answered = ackStops(
+      atOwner(),
+      { numbers: [1], outcome: 'handled', words: 'kept it stopped' },
+      { kind: 'owner' },
+      T0 + 32 * MIN,
+    ).memory;
+    expect(planLadder(answered, lookOf(running, T0 + 33 * MIN)).memory.points[key]).toMatchObject({
+      state: 'acked',
+      words: 'kept it stopped',
+    });
+  });
+  test('a ferret that stands still on a usage limit is seen stopped, and its limit ending is its going on', () => {
+    const limited = fleetOf({ id: 'worker', parent: 'lead', status: 'rate_limited' }, { id: 'lead', teammate: 'Lead' });
+    expect(ferretsNow(planLadder(open(), lookOf(limited, T0 + MIN)).memory.points[key]!, limited)).toBe('stopped');
+    const seen = planLadder(open(), lookOf(limited, T0 + 20_000)).memory;
+    expect(seen.points[key]?.sawStopped).toBe(true);
+    expect(planLadder(seen, lookOf(running, T0 + 40_000)).memory.points[key]).toMatchObject({
+      state: 'settled',
+      settled: 'it runs again',
+    });
+  });
+});
+
 describe('the answer', () => {
   const asked = (): StopsMemory =>
     markAsked(open(), { parent: { id: 'lead', name: 'Lead', state: 'ready' }, numbers: [1] }, T0 + MIN);
@@ -1022,6 +1075,34 @@ describe('the service', () => {
     await ordinary.service.tick();
     expect(ordinary.asked.map(each => each.parent)).toEqual(['lead', 'lead']);
     expect(ordinary.asked[0]?.sendId).toBe(ordinary.asked[1]?.sendId);
+  });
+  test('the owner item loses the line of a stop whose ferret runs again for two looks, and keeps it through a blink', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    await r.service.tick();
+    r.clock.now = T0 + 31 * MIN;
+    await r.service.tick();
+    expect(r.listed.at(-1)).toHaveLength(1);
+    const going = fleetOf({ id: 'worker', parent: 'lead' }, { id: 'lead', parent: 'boss', teammate: 'Lead' });
+    const down = r.fleet;
+    r.fleet = going;
+    r.clock.now = T0 + 32 * MIN;
+    await r.service.tick();
+    r.fleet = down;
+    r.clock.now = T0 + 33 * MIN;
+    await r.service.tick();
+    expect(r.listed.at(-1)).toHaveLength(1);
+    r.fleet = going;
+    for (const minute of [34, 35]) {
+      r.clock.now = T0 + minute * MIN;
+      await r.service.tick();
+    }
+    expect(r.listed.at(-1)).toEqual([]);
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']).toMatchObject({
+      state: 'settled',
+      settled: 'it runs again',
+    });
   });
   test('Mark as done on the owner item answers its stops as the owner: they are not asked again and do not come back', async () => {
     const r = rig(fleetOf({ id: 'worker', status: 'stopped' }));
