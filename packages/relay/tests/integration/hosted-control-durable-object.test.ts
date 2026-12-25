@@ -257,6 +257,38 @@ describe('hosted relay control Durable Object', () => {
     });
   });
 
+  it('should lift the stored defaults of the sixteen-connection relay, and keep all of them once one field was chosen', async () => {
+    const before = SUPERSEDED_HOSTED_RELAY_LIMITS.at(-1);
+    should(before).match({ maxConcurrentConnectionsPerDaemon: 16, maxBytesPerDayPerDaemon: 20 * 1024 * 1024 * 1024 });
+    if (before === undefined) throw new Error('no superseded default set');
+    const reserved = async (limits: typeof before) => {
+      const harness = makeObject();
+      await configure(harness, { ...enabledConfiguration(), limits });
+      const answers: { ok: boolean; code?: number }[] = [];
+      for (let index = 0; index <= DEFAULT_HOSTED_RELAY_LIMITS.maxConcurrentConnectionsPerDaemon; index += 1) {
+        harness.runtime.clock += 1;
+        const reservationId = `reservation_${String(index).padStart(4, '0')}`;
+        const answer = await harness.object.fetch(request('/internal/reserve', 'POST', { daemonId, reservationId }));
+        answers.push((await answer.json()) as { ok: boolean; code?: number });
+      }
+      const shown = (await (await harness.object.fetch(request('/operator/metrics'))).json()) as {
+        configuration: { limits: typeof before };
+      };
+      return { admitted: answers.filter(answer => answer.ok).length, last: answers.at(-1), shown: shown.configuration };
+    };
+
+    // Stored exactly as the former defaults: read as today's, and the operator's own read says so.
+    const lifted = await reserved(before);
+    should(lifted).match({ admitted: 24, last: { ok: false, code: RELAY_CLOSE_CODES.hostedCapacity } });
+    should(lifted.shown.limits).deepEqual(DEFAULT_HOSTED_RELAY_LIMITS);
+
+    // One chosen field is a choice about the whole document: sixteen stays sixteen.
+    const chosen = { ...before, maxBytesPerDayGlobal: before.maxBytesPerDayGlobal + 1 };
+    const kept = await reserved(chosen);
+    should(kept).match({ admitted: 16, last: { ok: false, code: RELAY_CLOSE_CODES.hostedCapacity } });
+    should(kept.shown.limits).deepEqual(chosen);
+  });
+
   it('should reject malformed internal calls and unknown routes', async () => {
     const harness = makeObject();
     await configure(harness);
@@ -932,7 +964,9 @@ describe('hosted relay reservations heal themselves', () => {
    */
   async function lockedOut(rows = 16) {
     const harness = makeObject();
-    await configure(harness);
+    // That day's ceiling, as an operator's own document: 16 beside the other defaults would read as today's default.
+    const incident = { maxConcurrentConnectionsPerDaemon: 16, maxTrackedDaemons: 9_999 };
+    await configure(harness, enabledConfiguration(incident));
     for (let index = 0; index < 16; index += 1) {
       harness.runtime.clock += 1;
       should(await reserve(harness, reservationId(index))).deepEqual({ ok: true });
