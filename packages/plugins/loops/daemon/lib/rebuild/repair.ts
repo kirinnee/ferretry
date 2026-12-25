@@ -73,6 +73,8 @@ export interface RepairDeps {
 
 /** The same error for this long, and a repair stops trying and says so. */
 export const REPAIR_TROUBLE_MS = 10 * 60_000;
+/** The item of a repair that did not finish has no button: these words say what can be done. */
+const OPEN_STILL = ' The small notes are still open: ask the ferret of the task for them when you want them done.';
 
 const nothing = (why: string): Pressed => ({ kind: 'nothing', why });
 const keyOf = (task: string, row: Pick<Repair, 'generation' | 'at'>): string =>
@@ -433,9 +435,9 @@ export class RepairAll {
         case 'unchanged':
           return 'One ferret went through the small notes and changed nothing.';
         case 'timed-out':
-          return `The repair ferret ran longer than ${String(this.deps.minutes(run))} minutes and was stopped. Nothing was put on ${branch}.${kept}`;
+          return `The repair ferret ran longer than ${String(this.deps.minutes(run))} minutes and was stopped. Nothing was put on ${branch}.${OPEN_STILL}${kept}`;
         default:
-          return `The repair could not be finished: ${reason}. Nothing was put on ${branch}${left > 0 ? '' : ' and no ferret is left working on it'}.${isLeadAsked ? ' The ferret of the task was asked to repair them.' : ''}${kept}`;
+          return `The repair could not be finished: ${reason}. Nothing was put on ${branch}${left > 0 ? '' : ' and no ferret is left working on it'}.${isLeadAsked ? ' The ferret of the task was asked to repair them.' : OPEN_STILL}${kept}`;
       }
     })();
     if (row.state === 'landed')

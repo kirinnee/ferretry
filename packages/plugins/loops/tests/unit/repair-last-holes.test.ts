@@ -208,6 +208,7 @@ describe('a repair ferret that was stopped half way', () => {
     expect(seen.landed).toEqual([]);
     expect(seen.handed).toHaveLength(1);
     expect(seen.handed[0]?.words).toContain(`The repair could not be finished: ${why}.`);
+    expect(seen.handed[0]?.words).toContain('The small notes are still open: ask the ferret of the task');
     expect(seen.handed[0]).toMatchObject({ repair: 'not-landed' });
   });
 
