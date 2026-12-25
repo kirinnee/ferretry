@@ -10,6 +10,7 @@ import {
   saysGo,
   startedOnHisWord,
 } from '../../../daemon/lib/work/owner-go.ts';
+import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { APPROVED_SPEC, workTask, workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -118,13 +119,16 @@ describe('what counts as his "no plan"', () => {
     expect(leaveIn(quote, message)).toBeUndefined();
   });
 
-  test('only a make task before work with no yes needs it', () => {
+  test('only a make or an act task before work with no yes needs it', () => {
     const triaged = { triage: triage() };
     expect(claimedGo(workTask({ stage: 'triage', ...triaged }), 'work', REASON)).toBe('just do it, no plan');
     expect(claimedGo(workTask({ stage: 'triage', ...triaged }), 'spec', REASON)).toBeUndefined();
     expect(claimedGo(workTask({ stage: 'triage', ...triaged }), 'work', 'it is "small"')).toBeUndefined();
     expect(claimedGo(workTask({ stage: 'spec', ...triaged, spec: APPROVED_SPEC }), 'work', REASON)).toBeUndefined();
-    expect(claimedGo(workTask({ kind: 'act', stage: 'triage', ...triaged }), 'work', REASON)).toBeUndefined();
+    expect(claimedGo(workTask({ kind: 'act', stage: 'triage', ...triaged }), 'work', REASON)).toBe(
+      'just do it, no plan',
+    );
+    expect(claimedGo(workTask({ kind: 'find-out', stage: 'triage', ...triaged }), 'work', REASON)).toBeUndefined();
     expect(claimedGo(workTask({ stage: 'built', ...triaged }), 'work', REASON)).toBeUndefined();
   });
 });
@@ -137,6 +141,13 @@ describe('the move on his word', () => {
     expect(begun.value.work.stage).toBe('work');
     expect(begun.value.work.spec).toBeUndefined();
     expect(begun.value.work.triage?.quick).toBeUndefined();
+  });
+
+  test('an act begins on his word too, and is done without a milestone', () => {
+    const act = workTask({ kind: 'act', stage: 'triage', triage: triage({ kind: 'act' }) });
+    const begun = startedOnHisWord(act, REASON, NOW, [], NO_HOLDS);
+    if (!begun.ok) throw new Error(begun.error.message);
+    expect(stagedWork({ ...act, work: begun.value.work }, { stage: 'done' }, NOW).ok).toBe(true);
   });
 
   test('a plan he had not answered yet stays on the task, still without a yes', () => {
