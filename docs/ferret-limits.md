@@ -439,20 +439,25 @@ that is not digits only refuses everything. Signals are the usual names and numb
 **Plain `kill` (Claude's own shell).** The same hook appends one more function, `function kill`, that stays in the shell (job words such as `%1`
 live only there) and asks a small `sh` program of ours, `kill-look` (in a folder of its own, `state/agent-homes/kill-look`, never the `PATH`
 one), which of the NUMBERS of the line it must leave alone; then it runs the shell's own `builtin kill` on the rest, words and order
-unchanged. The program only reads and prints. It protects: systemd (found by what the process is, never by its number), every `tmux: server`,
+unchanged (when something is left out, what stays always gets the signal named, TERM when none was written, and a `--`, so a later `-9`
+can never become the signal). The program only reads and prints. It protects: systemd (found by what the process is, never by its number), every `tmux: server`,
 this home's daemon (number and start time) with what it started in its own cgroup (the voice host), **every process in another ferret's
 group** (its shells, servers, tests, harness and Codex: the one group rule `pkill` uses, one text in `group-rule.ts`), the operand `-1`,
 and a process group that holds any of these. A ferret's own group and background jobs, a person's own shell and a process in no ferret's
 group are free. A process whose group cannot be read is refused only when its environment names another ferret (`FY_SESSION_ID`,
 compared and never printed). Only the signal place is read for a skip: a first word `-X`, or `-s X` / `-n X`, then one optional `--`;
-signal 0 and `-l` / `-L` there never ask, and neither does a line of job words. One look per line however many numbers (120 numbers,
+signal 0 and `-l` / `-L` there never ask, and neither does a line of job words. Every other word that holds a digit and is no job word goes
+to the program, which reads it as bash does (blanks round it, a plus or zeros in front, e.g. `"   1181"` from `$(ps -o ppid= -p …)`) and
+answers with the word as written. One look per line however many numbers (120 numbers,
 100 protected, all 100 stay), limited to 3 seconds where `timeout` exists. A mixed line runs for what is free and says, in one line,
 whose the others are and the way (`fy stop <id>` for your own child, else your lead or the agenda), and the exit code is 1:
 
 > kill: left 1 alone: 4242 (ferret my0x-abc). A ferret that is your own child: fy stop <its id>; any other: ask your lead or the agenda.
 
-In doubt (the program is missing, fails or is slower) the real kill runs and one line says the look could not be made. Linux only
-(it reads `/proc`); without a slice of its own (limits off) the other ferrets' rule is off and systemd, tmux and the daemon still hold.
+In doubt (the program is missing, fails, is slower, or its answer was read in part) the real kill runs and one line says the look could not
+be made. Linux only (it reads `/proc`); a ferret without a slice of its own (the Warden, limits off) is told from other ferrets by the
+`FY_SESSION_ID` of its shell, so the rule about other ferrets holds for it too. A process group is read with the real `pgrep -g` where
+there is one that knows it, else by a pass over `/proc`.
 **Not covered, said so:** a child that calls `kill` itself, `/bin/kill`, `env kill`, `xargs kill`, `sh -c` and scripts, and Codex.
 
 **What it does not stop** (it stops accidents, not intent): `/usr/bin/pkill` by its path, `sudo`, a plain `kill` of any other shell (Claude's own is covered above),

@@ -44,6 +44,7 @@ DPID=%DPID%
 DSTART=%DSTART%
 NL='
 '
+TAB=$(printf '\t')
 
 ${GROUP_RULE}
 # systemd writes a dash in a unit name as \x2d
@@ -70,6 +71,9 @@ fy_id() { # $1 pid: prints the FY_SESSION_ID of its environment; the environment
 own_slice || OWN=
 unesc "$OWNSTEP"
 OWNID=$UNESC
+# A ferret with no group of its own (the Warden, which the limits do not cover; one a terminal multiplexer took out of its group) still
+# has an id: its shell's environment names it, and that one value is compared, never printed.
+[ -n "$OWNID" ] || OWNID=@{FY_SESSION_ID-}
 
 # $1 pid -> WHATKIND and WHAT (what it is, for the sentence); 1 when nothing protects it
 protected() {
@@ -82,10 +86,12 @@ protected() {
     "tmux: server") WHAT="a tmux server"; return 0 ;;
   esac
   if daemon_family "$1"; then WHAT="this computer's Ferretry daemon"; return 0; fi
-  [ -n "$OWN" ] || return 1
   who_is "$1"
   case $WHO in
-    other) unesc "$OTHERSTEP"; WHAT="ferret $UNESC"; return 0 ;;
+    other)
+      unesc "$OTHERSTEP"
+      [ "$UNESC" != "$OWNID" ] || return 1
+      WHAT="ferret $UNESC"; return 0 ;;
     gone)
       _id=$(fy_id "$1")
       if [ -n "$_id" ] && [ "$_id" != "$OWNID" ]; then WHAT="ferret $_id"; return 0; fi ;;
@@ -105,7 +111,16 @@ refused() { # $1 the word as written, $2 what it is
 GRP=" "
 GRPW=
 for a in "$@"; do
-  case $a in -*) neg=1; d=@{a#-} ;; *) neg=; d=$a ;; esac
+  # bash's kill takes a number with blanks round it or a plus in front ("   1181" from $(ps -o ppid= ...)): read it as bash does,
+  # and answer with the word as it was written
+  t=$a
+  while :; do
+    case $t in ' '*|"$TAB"*|"$NL"*|+*) t=@{t#?} ;; *) break ;; esac
+  done
+  while :; do
+    case $t in *' '|*"$TAB"|*"$NL") t=@{t%?} ;; *) break ;; esac
+  done
+  case $t in -*) neg=1; d=@{t#-} ;; *) neg=; d=$t ;; esac
   case $d in ''|*[!0-9]*) continue ;; esac
   strip0 "$d"
   n=$N
@@ -122,17 +137,29 @@ done
 # A process GROUP is refused when it holds anything protected: one pass over the processes for every group of the line.
 if [ "$GRP" != " " ]; then
   HITS=
-  set +f
-  for _d in /proc/[0-9]*; do
-    _q=@{_d#/proc/}
-    stat_of "$_q" || continue
-    case "$GRP" in *" $ST_PGRP "*) ;; *) continue ;; esac
-    case "$HITS" in *"$NL$ST_PGRP:"*) continue ;; esac
-    _g=$ST_PGRP
-    protected "$_q" || continue
-    HITS="$HITS$NL$_g:$WHAT"
-  done
-  set -f
+  # a pgrep that does not know -g (it answers 2) is not used
+  if command -v pgrep >/dev/null 2>&1 && { pgrep -g "$" >/dev/null 2>&1; [ $? -le 1 ]; }; then
+    # the real pgrep reads the members of one group at once (a pass over every process in sh takes 340 ms at load 16)
+    for _g in $GRP; do
+      for _q in $(pgrep -g "$_g" 2>/dev/null); do
+        case "$HITS" in *"$NL$_g:"*) break ;; esac
+        protected "$_q" || continue
+        HITS="$HITS$NL$_g:$WHAT"
+      done
+    done
+  else
+    set +f
+    for _d in /proc/[0-9]*; do
+      _q=@{_d#/proc/}
+      stat_of "$_q" || continue
+      case "$GRP" in *" $ST_PGRP "*) ;; *) continue ;; esac
+      case "$HITS" in *"$NL$ST_PGRP:"*) continue ;; esac
+      _g=$ST_PGRP
+      protected "$_q" || continue
+      HITS="$HITS$NL$_g:$WHAT"
+    done
+    set -f
+  fi
   while IFS= read -r _w; do
     [ -n "$_w" ] || continue
     _n=@{_w%% *}

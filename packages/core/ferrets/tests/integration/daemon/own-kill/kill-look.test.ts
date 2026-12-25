@@ -1,6 +1,16 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { endMarkedProcesses, markedEnvironment, newMark } from '../../../support/end-marked-processes.ts';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killLookScript } from '../../../../daemon/lib/own-kill/look.ts';
@@ -102,11 +112,11 @@ interface Run {
   readonly refused: string[];
   readonly sentence: string;
 }
-function run(args: readonly (number | string)[], self: string | null = ownPath): Run {
+function run(args: readonly (number | string)[], self: string | null = ownPath, path = '/usr/bin:/bin'): Run {
   rmSync(join(root, 'cg', 'self'), { recursive: true, force: true });
   if (self !== null) place('self', self);
-  const result = Bun.spawnSync(['sh', look, ...args.map(String)], {
-    env: { PATH: '/usr/bin:/bin', FY_SESSION_ID: OWN_ID, ZZ_CANARY: CANARY },
+  const result = Bun.spawnSync([path === '/usr/bin:/bin' ? 'sh' : '/bin/sh', look, ...args.map(String)], {
+    env: { PATH: path, FY_SESSION_ID: OWN_ID, ZZ_CANARY: CANARY },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -258,10 +268,40 @@ test('a process whose group cannot be read is refused only when its environment 
   expect(answer.out + answer.err).not.toContain(CANARY);
 });
 
-test('without a group of its own (limits off) there is no “another ferret’s”: systemd and tmux still hold', () => {
+test('without a group of its own (the Warden, a stray) the rule about other ferrets still holds, by the id of its shell', () => {
   const theirs = sleeper(otherPath);
+  const mine = sleeper(ownPath);
   const stand = made([systemdCopy, '-c', 'sleep 60 & wait']);
-  expect(run([theirs, stand], null).refused).toEqual([String(stand)]);
+  // this program's own id (FY_SESSION_ID) is the one that is NOT another ferret's; the id is compared and never printed
+  const answer = run([theirs, mine, stand], null);
+  expect(answer.refused).toEqual([String(theirs), String(stand)]);
+  expect(answer.sentence).toContain(`ferret ${OTHER_ID}`);
+  expect(answer.out + answer.err).not.toContain(CANARY);
+  everyoneAlive();
+});
+
+test('a number with blanks round it or a plus in front is the number bash reads, and is answered as it was written', () => {
+  const theirs = sleeper(otherPath);
+  const words = [`   ${String(theirs)}`, `+${String(theirs)}`, `${String(theirs)} `, `\t0${String(theirs)}`];
+  expect(run(words).refused).toEqual(words);
+  const mine = sleeper(ownPath);
+  expect(run([`  ${String(mine)}`, `+${String(mine)}`]).refused).toEqual([]);
+  everyoneAlive();
+});
+
+test('a group number is read without pgrep as well (a machine that has none, or one that does not know -g)', () => {
+  const holdsSystemd = leader([systemdCopy, '-c', 'sleep 60 & wait']);
+  const ownGroup = leader(['sleep', '60'], ownPath);
+  const tools = join(root, 'tools');
+  mkdirSync(tools, { recursive: true });
+  for (const tool of ['tr']) {
+    const found = Bun.which(tool);
+    if (found !== null && !existsSync(join(tools, tool))) symlinkSync(found, join(tools, tool));
+  }
+  const answer = run([`-${String(holdsSystemd)}`, `-${String(ownGroup)}`], ownPath, tools);
+  expect(answer.refused).toEqual([`-${String(holdsSystemd)}`]);
+  expect(answer.sentence).toContain('its group holds systemd');
+  everyoneAlive();
 });
 
 test('120 numbers, 100 of them protected: all 100 stay, the 20 own are not named, one sentence names ten and counts the rest', () => {

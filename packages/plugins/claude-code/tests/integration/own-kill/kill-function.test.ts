@@ -49,6 +49,18 @@ const sleeper = (): number => {
   return child.pid;
 };
 
+/**
+ * A made-up child that stands alone in its own process group (its number is its group's) and writes "T" to `mark` when it is sent
+ * TERM; a KILL ends it with no mark.
+ */
+const trapper = (mark: string): number => {
+  const child = Bun.spawn(['setsid', 'sh', '-c', `trap 'echo T > "${mark}"; exit 0' TERM; while :; do sleep 1; done`], {
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  kids.push(child);
+  return child.pid;
+};
+
 /** A look the test controls: it logs its arguments and refuses the numbers listed in `$PROTECTED` (words as written). */
 const FAKE_LOOK = `#!/bin/sh
 printf '%s\\n' "$*" >> "$LOOK_LOG"
@@ -85,11 +97,19 @@ interface Typed {
   readonly exit: number;
   readonly looks: string[];
 }
+/**
+ * Put before EVERY typed line: the shell ends with 97 unless `kill` is a function of the hook AND names its look. Without that the
+ * REAL `kill` would run (`kill -CONT -1 0` goes to every process of whoever runs this suite), so a hook that wrote nothing can never
+ * turn a test row into a real signal.
+ */
+const LOADED = `typeset -f kill >/dev/null 2>&1 || { echo 'kill is not the hook function' >&2; exit 97; }
+[ -n "\${_fy_own_look-}" ] || { echo 'the look is not named' >&2; exit 97; }`;
+
 /** Types `line` in a fresh `shell` that has read the hook's file; `PROTECTED` is the fake look's list. */
 function type(shell: string, flags: string, line: string, protectedWords: readonly (number | string)[] = []): Typed {
   writeFileSync(log, '');
   const result = Bun.spawnSync(
-    [Bun.which(shell) ?? shell, '-c', `${flags}\n. ${JSON.stringify(envFile)}\n${line}\necho "rc=$?"`],
+    [Bun.which(shell) ?? shell, '-c', `${flags}\n. ${JSON.stringify(envFile)}\n${LOADED}\n${line}\necho "rc=$?"`],
     {
       env: { PATH: '/usr/bin:/bin', LOOK_LOG: log, PROTECTED: protectedWords.join(' ') },
       stdout: 'pipe',
@@ -242,6 +262,43 @@ for (const shell of shells)
         expect(typed.looks).toEqual([`0${String(a)} ${String(b)}`]);
         expect(dies(b)).toBe(true);
         expect(alive(a)).toBe(true);
+      });
+
+      test('a number with blanks round it or a plus in front is a number for bash, so it goes to the look as written', () => {
+        const a = sleeper();
+        const b = sleeper();
+        const typed = t(`kill "   ${String(a)}" "+${String(b)}" "${String(a)} "`, []);
+        expect(typed.looks).toEqual([`   ${String(a)} +${String(b)} ${String(a)} `]);
+      });
+
+      test('a word with a digit that is no job word is always asked about (the look says what it is)', () => {
+        // both words are on the fake look's list, so nothing is ever sent: a word that is no number must not reach a real kill here
+        const typed = t('kill SIGTERM1 abc2', ['SIGTERM1', 'abc2']);
+        expect(typed.looks).toEqual(['SIGTERM1 abc2']);
+        expect(typed.rc).toBe(1);
+      });
+
+      test('the first word left out and no signal named: what stays still gets TERM, never a later -N as the signal', () => {
+        const stand = sleeper();
+        const mark = join(root, `mark-${String(Math.random()).slice(2)}`);
+        const grp = trapper(mark);
+        const typed = t(`kill ${String(stand)} -${String(grp)}`, [stand]);
+        expect(typed.rc).toBe(1);
+        expect(alive(stand)).toBe(true);
+        expect(dies(grp)).toBe(true);
+        expect(readFileSync(mark, 'utf8').trim()).toBe('T');
+      });
+
+      test('an answer read in part (R lines, no sentence) says it could not look and runs the real kill', () => {
+        writeLook(`#!/bin/sh\nprintf 'R %s\\n' "$1"\nexit 0\n`);
+        try {
+          const a = sleeper();
+          const typed = t(`kill ${String(a)}`, [a]);
+          expect(typed.err).toContain('could not look at what is protected');
+          expect(dies(a)).toBe(true);
+        } finally {
+          writeLook(FAKE_LOOK);
+        }
       });
 
       test('120 numbers, 100 of them protected: ONE look, all 100 stay, the 20 go', () => {
