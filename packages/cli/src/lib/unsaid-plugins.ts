@@ -1,7 +1,7 @@
 /**
  * A PLUGIN THAT IS OFF IS NOT TALKED ABOUT. A verb or an option of another plugin may speak of a plugin (`withPlugin`: Board's
  * `task triage --loop` speaks of Loops). While that one is off on the machine this `fy` talks to, no help lists the verb, the option or the
- * plugin's own verbs, and an option given all the same is left out. When nobody answers, everything is listed as built.
+ * plugin's own verbs, and no help lists the verbs of any plugin that is off, and an option given all the same is left out. When nobody answers, everything is listed as built.
  */
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
 import { flagNames } from './argv.ts';
@@ -12,9 +12,11 @@ import type { CliWorld } from './world.ts';
 const NONE: ReadonlySet<string> = new Set();
 
 const spokenOf = (entry: VerbEntry): readonly string[] =>
-  [entry.withPlugin, ...(entry.options ?? []).map(option => option.withPlugin)].filter(id => id !== undefined);
+  [entry.owner, entry.withPlugin, ...(entry.options ?? []).map(option => option.withPlugin)].filter(
+    id => id !== undefined,
+  );
 
-/** Of the plugins these verbs speak of, the ones that are off. An inventory that cannot be read names none. */
+/** Of the plugins these verbs belong to or speak of, the ones that are off. An inventory that cannot be read names none. */
 export async function offAmong(
   entries: readonly VerbEntry[],
   inventory: () => Promise<Pick<InventoryCache, 'current'>>,

@@ -107,6 +107,22 @@ describe('a plugin that is off is not talked about', () => {
     should(on.seen).eql([{ size: 'small', loop: 'yes', off: false }]);
   });
 
+  it('should list no verb of a plugin that is off, whatever else speaks of it', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const runWith = async (workOn: boolean, words: readonly string[]) => {
+      const { world, io } = fakeWorld({
+        registry: registryOf(work(seen), loops()),
+        inventory: inventoryOf({ id: 'work', on: workOn, contract: 'w' }, { id: 'loops', contract: 'l' }),
+      });
+      const code = await runFy(words, world);
+      return { code, out: io.stdout() };
+    };
+    should((await runWith(false, ['--help'])).out).not.match(/\bjob\b/u);
+    should((await runWith(true, ['--help'])).out).match(/\bjob\b/u);
+    // Loops' own verbs stay while Loops is on, whatever Work does.
+    should((await runWith(false, ['--help'])).out).match(/\bround\b/u);
+  });
+
   it('should list everything, and start nothing, when no daemon answers or its plugins cannot be read', async () => {
     const down = { probe: { state: 'down', baseUrl: 'http://127.0.0.1:7431', why: 'refused' } } as const;
     should((await run(false, ['job', 'size', '--help'], down)).out).containEql('--loop');

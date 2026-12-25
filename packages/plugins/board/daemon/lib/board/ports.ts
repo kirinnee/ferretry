@@ -410,6 +410,8 @@ export interface BoardOptIn {
   isOn(projectId: BoardProjectId): Promise<boolean>;
   /** The board's name, as a refusal says it. */
   nameOf(projectId: BoardProjectId): Promise<string>;
+  /** Whether the Agenda runs: a refusal names no agenda and no way to ask through it while it does not. Absent: it runs. */
+  agendaOn?(): boolean;
   /** The answered ask `id` on `ferret`'s own ledger; `undefined` when there is none. */
   answered(ferret: string, id: string): Promise<AnsweredAsk | undefined>;
 }

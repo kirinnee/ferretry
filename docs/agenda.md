@@ -286,7 +286,7 @@ An item tied to a task can offer the owner one extra answer, **Done · closes &F
 AND closes the task, through the same shared Done the board uses (the Closed lane, the task's history, and the
 plain message to its ferret — nothing here is a second path).
 
-- **Opt in**: `fy agenda add --task F12 --offer-close` (the flag `offerClose` on the item). It is **on by default**
+- **Opt in**: the daemon offers it; `fy agenda add --offer-close` is not shown yet and is refused. It is **on by default**
   for a to-do (`--kind todo`) or a review on a task that is in the board's to-test lane when the item is raised —
   the lane `release.published` enters ("Released"), the one notion the board's lane facts already use. A
   notice never offers it, and an add that names no task (and the session has no focus task) is refused the flag.
@@ -302,8 +302,7 @@ plain message to its ferret — nothing here is a second path).
   the wire yields one task; the list is ready for the day it carries more.)
 - **Owner only**: the tap is the owner's in the app, and the board's own gate already refuses a ferret moving a
   task into the Closed lane (`ownerGate`, standing `owner-human`).
-- **The button is offered** for an item with a linked task of that machine that asked for it. The CLI sends
-  `offerClose` only to a daemon that reports `agenda.offer-close.1` on `GET /v1/health`; to an older one it raises the item without and says so.
+- **The button is offered** for an item with a linked task of that machine that the daemon raised it for.
 
 ## Task asks
 
