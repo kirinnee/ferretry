@@ -23,6 +23,7 @@ import {
   BoardQuerySchema,
   type SweepFile,
   type AnswersFile,
+  type HeldLinesFile,
 } from '../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
@@ -87,6 +88,8 @@ import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
+import { isLineEntry } from './adapters/line-asks.ts';
+import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
@@ -106,6 +109,7 @@ export interface BoardDefs {
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
+  readonly heldLines: StateFileDef<string, HeldLinesFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -121,6 +125,8 @@ export interface BoardWiringNeeds {
   /** Publishes `board.card-moved` once a lane change landed. */
   readonly moved: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moved']>;
   readonly product: string;
+  /** Whether a plugin that runs rounds (Loops) is on. */
+  readonly rounds: () => boolean;
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
@@ -137,6 +143,8 @@ export interface BoardWorld {
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
+  /** What the owner decided while a task's ferret was stopped. */
+  readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
@@ -347,6 +355,20 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
   };
+  const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
+    await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
+  };
+  const leadLines = leadLinesWiring({
+    kernel,
+    file: defs.heldLines,
+    asks,
+    ferrets,
+    store,
+    machineId,
+    serial,
+    diagnostics,
+    note,
+  });
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
     ports: workPorts,
@@ -355,9 +377,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     projectName: async project => (await projectBoards.project(project))?.name ?? project,
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
-    note: async (task, text, requestId) => {
-      await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
-    },
+    rounds: needs.rounds,
+    note,
+    tell: leadLines.tell,
+    lines: leadLines.lines,
   });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(
@@ -614,6 +637,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
     const specAnswer = await specs.apply(entry, answer, committed);
     if (specAnswer !== undefined) return specAnswer;
+    if (isLineEntry(entry)) return 'applied';
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };
@@ -696,6 +720,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     store,
     work,
     spec: specs.service,
+    leadLines,
     outcomes,
     find,
     counts,
