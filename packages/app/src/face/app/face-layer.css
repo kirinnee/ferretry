@@ -211,10 +211,14 @@
 
 .fy-face__notice-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .fy-face__notice button {
+  /* Never narrower than its own words (the row wraps instead), never under 44 px high, one line each. */
+  flex: 0 0 auto;
+  white-space: nowrap;
   min-width: 44px;
   min-height: 44px;
   padding: 0 var(--pad-control-x, 16px);

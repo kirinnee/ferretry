@@ -1092,6 +1092,16 @@ describe('the corner button', () => {
       expect(css).toMatch(/\.fy-face__corner-button\s*\{[^}]*white-space:\s*nowrap/);
     });
 
+    test('the buttons of our Normal look line never shrink below their words: the row wraps, one line each, 44 px at least', () => {
+      const css = readFileSync(new URL('../../../src/face/app/face-layer.css', import.meta.url), 'utf8');
+      const block = (selector: string): string => new RegExp(selector + String.raw`\s*\{([^}]*)\}`).exec(css)?.[1] ?? '';
+      expect(block(String.raw`\.fy-face__notice-actions`)).toMatch(/flex-wrap:\s*wrap/);
+      const button = block(String.raw`\.fy-face__notice button`);
+      expect(button).toMatch(/flex:\s*0 0 auto/);
+      expect(button).toMatch(/white-space:\s*nowrap/);
+      expect(button).toMatch(/min-height:\s*44px/);
+    });
+
     test('Asks not known yet and the hook says "no": still "? need you"', async () => {
       lookStore.choose(FACE);
       await open();
