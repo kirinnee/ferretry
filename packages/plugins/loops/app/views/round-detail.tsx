@@ -13,7 +13,16 @@ import {
 } from '../../contract/index.ts';
 import { ageLabel, runText, watchFacts } from '../lib/detail-view.ts';
 
-function Findings({ title, lines }: { readonly title: string; readonly lines: readonly Finding[] }) {
+function Findings({
+  title,
+  lines,
+  blocking = false,
+}: {
+  readonly title: string;
+  readonly lines: readonly Finding[];
+  /** The lines are needs or to be verified: their reason is not the small one even when an earlier need now comes back called low. */
+  readonly blocking?: boolean;
+}) {
   if (lines.length === 0) return null;
   return (
     <>
@@ -35,7 +44,7 @@ function Findings({ title, lines }: { readonly title: string; readonly lines: re
                 {[
                   line.lens,
                   line.file === undefined ? null : `${line.file}${line.line === undefined ? '' : `:${line.line}`}`,
-                  classifyWithReason(line).reason,
+                  classifyWithReason(line, blocking).reason,
                 ]
                   .filter(part => part !== null)
                   .join(' · ')}
@@ -130,8 +139,8 @@ export function RoundDetailSections({
               ))}
             </ul>
           )}
-          <Findings title="Needs" lines={detail.needs} />
-          <Findings title="To verify" lines={detail.verify} />
+          <Findings title="Needs" lines={detail.needs} blocking />
+          <Findings title="To verify" lines={detail.verify} blocking />
           <Findings title="Notes" lines={detail.notes.filter(note => !isSmallNote(note))} />
           <Findings title="Small notes, not fixed" lines={detail.notes.filter(isSmallNote)} />
           {judge === null ? null : (

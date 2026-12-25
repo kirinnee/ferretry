@@ -38,6 +38,12 @@ export interface DampenerInput {
    * ranks nothing, and "program" does not name RAM.
    */
   readonly rankedParams?: readonly string[];
+  /**
+   * Findings that were needs in an EARLIER round although they are not in `priorNeeds` (the open-needs pass leaves the closed ones
+   * out of the rounds it reads, so a closed need would otherwise be forgotten). Used only for the weight question: an issue named here
+   * is judged as before when it comes back called low. The severity lock and the breaker do not read it.
+   */
+  readonly blockedBefore?: readonly Finding[];
 }
 
 export type DropReason = 'duplicate' | 'locked-ruling';
@@ -238,7 +244,7 @@ const citesRankedParam = (f: Finding, ranked: readonly string[] | undefined): bo
 export const dampen = (input: DampenerInput): DampenedRound => {
   // An issue that was a need in an earlier round is judged as before whatever weight it comes back with: a severity is not lowered
   // silently (a ruling does that), so "low" is taken as written only for an issue that never blocked.
-  const wasNeed = new Set(input.priorNeeds.flat().map(p => p.issue));
+  const wasNeed = new Set([...input.priorNeeds.flat(), ...(input.blockedBefore ?? [])].map(p => p.issue));
   const classOf: ClassOf = f => classifyWithReason(f, wasNeed.has(f.issue)).class;
   // 0. A performance need that cites no ranked parameter is a note on its own; it never reaches the grouping.
   const demoted: Demoted[] = [];

@@ -256,9 +256,12 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       const others =
         json || round !== undefined || answer.round === null
           ? []
-          : await Promise.all(
-              answer.rounds.filter(n => n !== answer.round?.n).map(n => readRound(api, task, String(n))),
-            );
+          : // One round that cannot be read must not stop the one asked for: its notes are left out, the rest is shown.
+            (
+              await Promise.allSettled(
+                answer.rounds.filter(n => n !== answer.round?.n).map(n => readRound(api, task, String(n))),
+              )
+            ).flatMap(each => (each.status === 'fulfilled' ? [each.value] : []));
       io.out(
         json
           ? JSON.stringify(answer)
