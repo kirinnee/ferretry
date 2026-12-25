@@ -22,7 +22,7 @@ describe('a GitHub remote as written', () => {
     ]) {
       should(githubRepositoryOfRemote(url)).equal('kirinnee/ferretry');
     }
-    should(githubRepositoryOfRemote('https://github.com/kirinnee/my.repo.git')).equal('kirinnee/my.repo');
+    should(githubRepositoryOfRemote('https://github.com/kirinnee/my.repo.git')).equal('sam-oss/my.repo');
   });
 
   it('should name nothing for another host, a local path or a malformed URL', () => {
@@ -44,10 +44,10 @@ describe('parseGitRemote and githubRepositoryOf', () => {
       ssh: true,
       repo: 'kirinnee/ferretry',
     });
-    should(parseGitRemote('git@Work-GitHub:AtomiCloud/nix-registry')).deepEqual({
+    should(parseGitRemote('git@Work-GitHub:AcmeHarbor/nix-registry')).deepEqual({
       host: 'work-github',
       ssh: true,
-      repo: 'AtomiCloud/nix-registry',
+      repo: 'AcmeHarbor/nix-registry',
     });
     should(parseGitRemote('ssh://me@gh-alias:2222/o/r.git')).deepEqual({ host: 'gh-alias', ssh: true, repo: 'o/r' });
     should(parseGitRemote('https://gitlab.com/a/b.git')).deepEqual({ host: 'gitlab.com', ssh: false, repo: 'a/b' });

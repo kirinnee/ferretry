@@ -58,8 +58,8 @@ describe('WardenTotalsSurface', () => {
     ]);
     const asked: string[] = [];
     const machines = [
-      { connection: ec2, name: 'Liftoff EC2' },
-      { connection: mbp, name: 'Liftoff MBP' },
+      { connection: ec2, name: 'Office EC2' },
+      { connection: mbp, name: 'Office MBP' },
     ];
     const view = await mount(
       <WardenTotalsSurface

@@ -1472,10 +1472,10 @@ describe('WardenAutoMoveService: the owner’s targets are a hard list', () => {
   const withWork = (personalUsed: number) =>
     facts({
       // The work login is listed FIRST: nothing but the owner's list keeps the ferret off it.
-      runtimes: [runtime('claude-a'), runtime('claude-liftoff'), runtime('personal-a')],
+      runtimes: [runtime('claude-a'), runtime('claude-office'), runtime('personal-a')],
       credentials: [
         credential('claude-a-login'),
-        credential('claude-liftoff-login', left(1)),
+        credential('claude-office-login', left(1)),
         credential('personal-a-login', left(personalUsed)),
       ],
       tools: [tool('claude', true)],
@@ -1491,12 +1491,12 @@ describe('WardenAutoMoveService: the owner’s targets are a hard list', () => {
     await listed.sweep(NOW, config({ targets: ['personal-a'] }));
 
     // Assert: with no list the work login wins, which is exactly what the list forbids
-    should(unlisted.recorded.proposed.map(proposal => proposal.to)).deepEqual(['claude-liftoff-wrapper']);
+    should(unlisted.recorded.proposed.map(proposal => proposal.to)).deepEqual(['claude-office-wrapper']);
     should(listed.recorded.proposed.map(proposal => proposal.to)).deepEqual(['personal-a-wrapper']);
   });
 
   it('should NOT propose the other login when the listed one has no headroom: it stays, and the owner is told once', async () => {
-    // Arrange: personal-a is 95% used, under the 20% floor; claude-liftoff is nearly empty.
+    // Arrange: personal-a is 95% used, under the 20% floor; claude-office is nearly empty.
     const { recorded, sweep } = subject({ facts: async () => withWork(95) });
     const listed = config({ targets: ['personal-a'] });
 
@@ -1508,7 +1508,7 @@ describe('WardenAutoMoveService: the owner’s targets are a hard list', () => {
     should(recorded.moves).deepEqual([]);
     should(first.actions[0]?.outcome).equal('held');
     should(first.actions[0]?.detail).containEql('personal-a (only 5% is left');
-    should(first.actions[0]?.detail).not.containEql('claude-liftoff');
+    should(first.actions[0]?.detail).not.containEql('claude-office');
     should(second.actions).deepEqual([]);
     should(recorded.notices).have.length(1);
   });

@@ -31,8 +31,8 @@ const ports: AskWardenPorts = {
 };
 
 const MACHINES = [
-  { connection: daemonConnection({ daemonId: 'daemon-ec2' }), name: 'Liftoff EC2' },
-  { connection: daemonConnection({ daemonId: 'daemon-mbp' }), name: 'Liftoff MBP' },
+  { connection: daemonConnection({ daemonId: 'daemon-ec2' }), name: 'Office EC2' },
+  { connection: daemonConnection({ daemonId: 'daemon-mbp' }), name: 'Office MBP' },
   { connection: daemonConnection({ daemonId: 'daemon-nas' }), name: 'Home NAS' },
 ];
 
