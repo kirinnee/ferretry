@@ -73,8 +73,9 @@ import {
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
-import { forLead, passWords, tripWords } from './lead-words.ts';
+import { forLead, type Placement, passWords, tripWords } from './lead-words.ts';
 import { passPull, runPullUrl } from './pull.ts';
+import { readPlacement } from './placement.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent, StartSeat, StepOptions } from './ledger.ts';
@@ -540,7 +541,9 @@ export class RoundRunner {
       }
       // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
       const small = smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
-      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small);
+      // Where the work lives is read from git at the moment of telling, and never stored: a stored row carries no key an older build does not know.
+      const placed = await readPlacement(this.deps, entry.task, message.sha);
+      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small, placed);
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
@@ -593,6 +596,7 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
     small: number,
+    placed: Placement | undefined,
   ): string {
     return passWords({
       task: entry.task,
@@ -602,6 +606,7 @@ export class RoundRunner {
       pr: message.pr,
       prLinks: message.prLinks ?? 0,
       notes: message.unverified + small,
+      placed,
     });
   }
 
