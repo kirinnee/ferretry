@@ -42,6 +42,9 @@ const CONFIG_SECRET_COMMAND = 'fy secret set NAME';
 // biome-ignore lint/suspicious/noTemplateCurlyInString: the reference grammar, written out for a person to type
 const CONFIG_SECRET_REFERENCE = '${secret:NAME}';
 
+/** What a held change's own words say when the machine will not put it into effect: such a change has NO Confirm here (kernel `cannot-allow.ts` says the same; a unit row holds the two equal). */
+export const CANNOT_ALLOW_WORDS = 'you cannot allow it here';
+
 export const CONFLICT_SENTENCE =
   'This file changed on the machine since you opened it, so nothing was saved. Reload to edit the newer version.';
 
@@ -325,16 +328,18 @@ export function ConfigFileEditor({
                     Saved — waiting for your confirmation: {save.pending.changes.join('; ')}
                   </span>
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="primary"
-                      className="min-h-[44px]"
-                      data-config-confirm={path}
-                      disabled={confirm.status === 'busy'}
-                      onClick={() => confirmSaved(save.pending)}
-                    >
-                      {confirm.status === 'busy' ? 'Confirming…' : 'Confirm'}
-                    </Button>
+                    {save.pending.changes.some(change => change.includes(CANNOT_ALLOW_WORDS)) ? null : (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        className="min-h-[44px]"
+                        data-config-confirm={path}
+                        disabled={confirm.status === 'busy'}
+                        onClick={() => confirmSaved(save.pending)}
+                      >
+                        {confirm.status === 'busy' ? 'Confirming…' : 'Confirm'}
+                      </Button>
+                    )}
                     {confirm.status === 'failed' ? (
                       <span
                         role="alert"
