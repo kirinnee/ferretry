@@ -14,7 +14,7 @@
 /* the one most important line: which round and who works */
 .fy-loop-part__headline {
   margin: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
@@ -119,6 +119,7 @@
 }
 .fy-loop-part__min {
   grid-area: min;
+  white-space: nowrap;
 }
 .fy-loop-part__tok {
   grid-area: tok;
@@ -209,10 +210,6 @@
   .fy-loop-part__row > *,
   .fy-loop-part__detail > * {
     padding: 0;
-  }
-  .fy-loop-part__min,
-  .fy-loop-part__money {
-    white-space: nowrap;
   }
   .fy-loop-part__detail {
     display: flex;

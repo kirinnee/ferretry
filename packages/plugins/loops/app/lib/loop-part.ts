@@ -88,8 +88,7 @@ const minutesLabel = (minutes: number, anyUse: boolean): string =>
 
 export const minutesText = (seat: LoopSeatRead, now: number): string => {
   if (waits(seat)) return 'waiting';
-  const text = minutesLabel(minutesWhole(seat, now), usedMs(seat, now) > 0);
-  return seat.to === null ? `${text} so far` : text;
+  return minutesLabel(minutesWhole(seat, now), usedMs(seat, now) > 0);
 };
 
 type LoopPartStatus = 'works' | 'waits' | 'done';
@@ -101,6 +100,8 @@ interface LoopPartRow {
   readonly status: LoopPartStatus;
   /** `Reviewer 2 · area 1`: reviewers are numbered inside their round, so two of one area read apart. */
   readonly role: string;
+  /** `Reviewer 2`: the short name beside its bar, where the area has no room. */
+  readonly name: string;
   readonly ferret: string;
   readonly model: string;
   readonly minutes: string;
@@ -208,6 +209,7 @@ export const loopPartModel = (read: LoopRead, now: number): LoopPartModel => {
           key: `${String(round.n)}:${seat.ferret}:${String(index)}`,
           status: statusOf(seat),
           role: seat.area === null ? who : `${who} · ${seat.area}`,
+          name: who,
           ferret: seat.ferret,
           model: seat.model ?? NOT_KNOWN,
           minutes: minutesText(seat, now),
@@ -272,7 +274,7 @@ export const loopPartModel = (read: LoopRead, now: number): LoopPartModel => {
             ),
           ),
     context: fullest === null ? NOT_KNOWN : atLeast(whole(knownContext), contextText(fullest)),
-    why: reasons.length === 0 ? null : `At least, because ${reasons.join(' and ')}.`,
+    why: reasons.length === 0 ? null : `The real figures are higher: ${reasons.join(' and ')}.`,
   };
   return { headline: headlineOf(read, newestFirst[0]), totals, groups, notes: read.notes };
 };

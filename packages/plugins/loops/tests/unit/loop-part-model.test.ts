@@ -42,7 +42,7 @@ describe('the words of the Loop part', () => {
 
   it('counts minutes of a seat that still runs up to now, and waiting is said, not counted', () => {
     expect(minutesText(seat({ from: 0, to: 90 * MIN }), 0)).toBe('90 min');
-    expect(minutesText(seat({ from: 0, to: null }), 5 * MIN)).toBe('5 min so far');
+    expect(minutesText(seat({ from: 0, to: null }), 5 * MIN)).toBe('5 min');
     expect(minutesText(seat({ from: 0, to: 20_000 }), 0)).toBe('under 1 min');
     expect(minutesText(seat({ from: 0, to: null, waiting: 'a free place' }), 5 * MIN)).toBe('waiting');
   });
@@ -64,7 +64,7 @@ describe('the model of the Loop part', () => {
       tokens: 'at least 12.3k in · 1.5k out',
       money: 'at least $1.25',
       context: '70k of 200k (35%)',
-      why: 'At least, because the use of one reviewer is not known.',
+      why: 'The real figures are higher: the use of one reviewer is not known.',
     });
   });
 
@@ -124,7 +124,7 @@ describe('the model of the Loop part', () => {
     expect(model.groups[0]?.rows[0]).toMatchObject({ tokens: 'at least 12.3k in · 1.5k out', money: 'at least $1.25' });
     expect(model.totals).toMatchObject({
       money: 'at least $1.25',
-      why: 'At least, because the use of one builder was read only in part.',
+      why: 'The real figures are higher: the use of one builder was read only in part.',
     });
   });
 

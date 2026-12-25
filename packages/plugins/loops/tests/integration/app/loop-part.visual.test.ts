@@ -23,10 +23,10 @@ describe('the Loop part of a task', () => {
             'Round 3 of 6: a reviewer works, 1 waits for a free place',
           );
           const totals = (await page.locator('[data-loop-totals]').textContent()) ?? '';
-          for (const name of ['Time', 'Tokens', 'Money', 'Fullest context']) expect(totals).toContain(name);
+          for (const name of ['Time', 'Tokens', 'Money', 'Most context']) expect(totals).toContain(name);
           expect(totals).toContain('at least');
           expect(await page.locator('[data-loop-why]').textContent()).toBe(
-            'At least, because the use of one reviewer is not known.',
+            'The real figures are higher: the use of one reviewer is not known.',
           );
           expect(
             await page
@@ -79,7 +79,7 @@ describe('the Loop part of a task', () => {
                 '.fy-loop-part__money',
                 '.fy-loop-part__track',
               ].map(left),
-              modelsOnOneLine: [...document.querySelectorAll('.fy-loop-part__row .fy-loop-part__model')].every(oneLine),
+              modelsOnOneLine: [...document.querySelectorAll('li[data-ferret] .fy-loop-part__model')].every(oneLine),
               sameLine: [...document.querySelectorAll('li[data-ferret]')].map(row => {
                 const marks = [
                   middle(row.querySelector('.fy-loop-part__st')),

@@ -23,7 +23,7 @@ const HEAD = [
   ['Minutes', 'min r'],
   ['Tokens', 'tok r'],
   ['Money', 'money r'],
-  ['Fullest context', 'ctx r'],
+  ['Most context', 'ctx r'],
 ] as const;
 
 export function LoopPart({ read, now }: { readonly read: LoopRead; readonly now: number }): ReactNode {
@@ -51,7 +51,7 @@ export function LoopPart({ read, now }: { readonly read: LoopRead; readonly now:
           <dd>{totals.money}</dd>
         </div>
         <div>
-          <dt>Fullest context</dt>
+          <dt>Most context</dt>
           <dd>{totals.context}</dd>
         </div>
       </dl>
@@ -118,7 +118,7 @@ export function LoopPart({ read, now }: { readonly read: LoopRead; readonly now:
           <ul aria-label={`${group.title} on one time line`} className="fy-loop-part__bars">
             {group.rows.map(row => (
               <li key={row.key}>
-                <span className="fy-loop-part__bar-name">{row.role}</span>
+                <span className="fy-loop-part__bar-name">{row.name}</span>
                 <span className="fy-loop-part__track">
                   <i
                     data-waiting={row.waiting === null ? undefined : ''}
