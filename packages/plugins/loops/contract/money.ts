@@ -40,6 +40,8 @@ export const MoneySnapshotSchema = z.strictObject({
       limitUsd: z.number().positive().optional(),
       /** The door's own word that this refusal passes by itself (a start may wait in the line): absent = final. */
       passes: z.literal(true).optional(),
+      /** How many ferrets LEFT with a partial figure inside this limit: their reserve stays all day, so the words say "could not be read". */
+      closed: z.number().int().positive().optional(),
     })
     .optional(),
 });

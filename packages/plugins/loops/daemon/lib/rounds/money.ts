@@ -255,7 +255,9 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
   // ONE reserve no longer fits. Waiting would stand the loop still for good with nobody asked, so it is the ordinary stored stop, for this run
   // only (other runs under the same day limit go on; their own stop comes when it is their turn). While a member lives, or only the reserves
   // of other runs fill the limit, the start waits as before.
-  const working = sessions.some(session => sameRun(session, run) && holdsReserve(session));
+  // Only a member that can still CHANGE its figure is worked for: one that left with a partial figure never will (it keeps its reserve all day),
+  // so a run whose own ferrets were all taken out or ended does not wait 45 minutes for nobody.
+  const working = sessions.some(session => sameRun(session, run) && holdsReserve(session) && !closedPartial(session));
   // The seat that is asked for needs one reserve, and so does every member of THIS run that still holds one (an idle reviewer's terminal, a
   // member closed with a partial figure): what is used never falls, so when those fill the limit the loop is as stuck as with no room at
   // all. The reserves of OTHER runs stay out of it: they are let go of, and the start passes.

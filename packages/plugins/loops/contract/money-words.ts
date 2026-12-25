@@ -85,10 +85,6 @@ export function moneyClosedKeptSentence(scope: Scope, usedUsd: number, limitUsd:
   return `${usedLine(scope, usedUsd, limitUsd)} The rest is set aside, because the last costs of ${String(closed)} ferret${closed === 1 ? '' : 's'} could not be read.`;
 }
 
-/** The stored sentence is the closed-ferrets one: a card or page that rebuilds words from the numbers must keep it (the numbers do not carry the reason). */
-export const isClosedKeptSentence = (sentence: string): boolean =>
-  sentence.includes('The rest is set aside, because the last costs of');
-
 /** The words of a stop that holds a measured amount: the reached limit, or (used below it) the near one or the one that is set aside. */
 export function moneyStopSentence(
   scope: Scope,
@@ -97,8 +93,12 @@ export function moneyStopSentence(
   setBy?: string,
   /** The door's own word that ONE reserve still fits: then only money set aside for ferrets that started fills the limit. */
   passes?: boolean,
+  /** How many ferrets LEFT with a partial figure inside this limit: their reserve cannot go before the day turns (one builder of the words for item, page and card). */
+  closed?: number,
 ): string {
   if (usedUsd >= limitUsd) return moneyLimitSentence(scope, usedUsd, limitUsd, setBy);
+  if (closed !== undefined && closed > 0 && passes !== true && limitUsd - usedUsd >= reserveFor(limitUsd))
+    return moneyClosedKeptSentence(scope, usedUsd, limitUsd, closed);
   if (passes === true) return moneyKeptSentence(scope, usedUsd, limitUsd, { next: 'card' });
   // Not passing: either not even one reserve fits ("too little"), or one fits and this task's own ferrets fill the rest.
   return limitUsd - usedUsd >= reserveFor(limitUsd)

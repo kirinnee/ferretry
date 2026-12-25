@@ -346,3 +346,26 @@ test('R19 no answer: a retry keeps the same start identity and never allows twic
     (sent(START)[1]?.init as { headers?: object })?.headers,
   );
 });
+
+test('A: a day stop held by ferrets that LEFT says so on the card itself, never "when they are done, press Go on here"', async () => {
+  const { client } = fakeClient({
+    [READ]: () =>
+      snapshot([
+        row({
+          recovery: 'day',
+          sentence:
+            'This task used $3.60 of $5.00 today. The rest is set aside, because the last costs of 2 ferrets could not be read.',
+          usedUsd: 3.6,
+          limitUsd: 5,
+          money: {
+            ...row().money,
+            refusal: { kind: 'later', scope: 'task-day', laterAtMs: 1_000, usedUsd: 3.6, limitUsd: 5, closed: 2 },
+          },
+        }),
+      ]),
+  });
+  const root = await draw(client);
+  expect(root.textContent).toContain('The rest is set aside, because the last costs of 2 ferrets could not be read.');
+  expect(root.textContent).not.toContain('When they are done');
+  expect(root.textContent).not.toContain('already started');
+});

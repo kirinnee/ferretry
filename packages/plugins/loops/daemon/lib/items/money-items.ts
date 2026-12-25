@@ -24,6 +24,23 @@ export function moneyItems(input: {
             (await asks.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 })).rows.length > 0
           )
             continue;
+          if (stop.damaged === true) {
+            // Its time, amount and folders are unknown and none is made up: only the way out is said.
+            const task = stop.runs[0]?.task;
+            await asks.raise(
+              {
+                kind: 'reply',
+                title: clipAtWord(`${task ?? 'A task'} stopped`, NOTICE_TITLE_LENGTH),
+                why: 'This stop could not be read.',
+                context: 'This stop could not be read. Your work is kept. Choose Go on, New spec or Drop it.',
+                urgency: 2,
+                ...(task === undefined ? {} : { about: { kind: 'task' as const, ref: task } }),
+                raisedBy: 'daemon',
+              },
+              { requestId: `money-item:${stop.key}`, raiseKey: key },
+            );
+            continue;
+          }
           const day = stop.scope.endsWith('-day');
           const unknown = stop.scope === 'unknown';
           const count = new Set(stop.runs.map(run => run.task)).size;

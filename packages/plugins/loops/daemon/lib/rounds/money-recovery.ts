@@ -3,7 +3,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { MoneyRecovery, MoneyRecoveryRun } from '../../../contract/money-recovery.ts';
 import { ferretWho } from '../../../contract/ferret-words.ts';
-import { isClosedKeptSentence, moneyDayRecovery, moneyStopSentence } from '../../../contract/money-words.ts';
+import { moneyDayRecovery, moneyStopSentence } from '../../../contract/money-words.ts';
 import type { MoneyService } from './money-service.ts';
 import type { MoneyStore, MoneyStop } from './money-store.ts';
 import type { RunStore } from './run-store.ts';
@@ -37,6 +37,8 @@ export function moneyRecovery(input: {
       try {
         const stop = await input.store.stopSnapshot(key);
         if (stop === undefined) return false;
+        // A stop that could not be read is open while a run still carries its key (a run that cannot be named leaves it open).
+        if (stop.damaged === true && stop.carriersUnread === true) return true;
         for (const run of stop.runs) if (!(await settled(run))) return true;
         return false;
       } catch {
@@ -131,20 +133,16 @@ export function moneyRecovery(input: {
                 recovery = money.refusal.scope === undefined ? 'count' : 'day';
                 const used = money.refusal.usedUsd;
                 const limit = money.refusal.limitUsd;
-                if (
-                  used !== undefined &&
-                  limit !== undefined &&
-                  money.refusal.scope !== undefined &&
-                  !isClosedKeptSentence(money.sentence)
-                )
+                if (used !== undefined && limit !== undefined && money.refusal.scope !== undefined)
                   sentence = moneyStopSentence(
                     money.refusal.scope,
                     used,
                     limit,
                     money.refusal.setBy,
                     money.refusal.passes,
+                    money.refusal.closed,
                   );
-                sentence += ` ${moneyDayRecovery(money.refusal.laterAtMs ?? stop.resetsAtMs, stop.timeZone)}`;
+                sentence += ` ${moneyDayRecovery(money.refusal.laterAtMs ?? stop.resetsAtMs, stop.timeZone === '' ? undefined : stop.timeZone)}`;
               } else if (money.refusal?.setBy === 'spec') {
                 recovery = 'spec';
                 const used = money.refusal.usedUsd ?? stop.usedUsd;
@@ -155,6 +153,7 @@ export function moneyRecovery(input: {
                     money.refusal.limitUsd ?? money.amountUsd,
                     'spec',
                     money.refusal.passes,
+                    money.refusal.closed,
                   );
               }
             }
