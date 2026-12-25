@@ -246,3 +246,27 @@ describe('a builder anything else stopped', () => {
     expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
   });
 });
+
+describe('a builder the owner brings back while a newer one works', () => {
+  it('should be stopped, the lead told once why, and the newer builder left alone', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const old = stopBuilder(r, { by: 'other', why: 'the owner stopped it' });
+    for (let look = 0; look < 6 && (await r.round())?.n === 1; look += 1) {
+      await r.tick();
+      r.fakes.advance(15_000);
+    }
+    const newer = r.fakes.live('builder')[0];
+    expect((await r.round())?.n).toBe(2);
+    expect(newer?.ferret).not.toBe(old.ferret);
+
+    old.state = 'live';
+    await r.tick();
+    await r.tick();
+
+    expect(old.state).toBe('ended');
+    expect(r.fakes.stopped).toContain(old.ferret);
+    expect(newer?.state).toBe('live');
+    expect((await r.told()).filter(text => text.includes('was started again while a newer one works'))).toHaveLength(1);
+  });
+});

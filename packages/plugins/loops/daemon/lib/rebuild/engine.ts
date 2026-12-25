@@ -333,6 +333,7 @@ export class RebuildEngine {
       book: await books.read(run.task),
       of: (await this.history.before(run)) + settings.rounds,
     };
+    await this.noSecondBuilder(step);
     switch (round.state) {
       case 'building':
         return await this.building(step);
@@ -344,6 +345,34 @@ export class RebuildEngine {
         return await this.designing(step);
       case 'closed':
         return await this.afterUnfinished(step);
+    }
+  }
+
+  /**
+   * A builder of a round that is over, which the owner brought back while a newer round works in the same folder, is stopped, and the lead is told
+   * once why and where its files are: two builders never write in one folder. Asked at each look, the seats seen ended included.
+   */
+  private async noSecondBuilder(step: Step): Promise<void> {
+    const { run, round } = step;
+    if (round.state === 'closed') return;
+    for (const seat of await this.deps.seats.buildersOfClosedRounds(run.task, run.generation)) {
+      if ((await this.deps.ferrets.look(seat.ferret)).standing !== 'live') continue;
+      const left = await this.deps.ferrets
+        .stopAll(seat.ferret, 'a newer builder works in the same folder')
+        .catch(() => 1);
+      if (left > 0) {
+        this.deps.warn('a builder of an earlier round cannot be stopped', {
+          task: run.task,
+          round: seat.round,
+          ferret: seat.ferret,
+        });
+        continue;
+      }
+      await this.tell(
+        step,
+        `second-builder:${String(seat.round)}:${seat.ferret}`,
+        `The builder of round ${String(seat.round)} was started again while a newer one works in the same folder, so it was stopped; what it wrote is kept in its folder.`,
+      );
     }
   }
 

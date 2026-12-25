@@ -25,6 +25,8 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
   /** Who ended a ferret that did not say it was done: the newest cause line, read as facts only. */
   const stopOf = async (ferret: string, cause: FerretEndCause, atMs: number): Promise<SeatStop> => {
     const said = endedWhy(cause) ?? `it ended before it said it was done (${cause.kind})`;
+    // A dead program, a crash or the like is its own end whatever stopped it before: only `stopped` is read from the lines.
+    if (cause.kind !== 'stopped') return { by: 'other', why: said, atMs };
     const read = await ferrets.causes?.(ferret as FerretId).catch(() => undefined);
     if (read?.kind !== 'read') return { by: 'unread', why: said, atMs };
     // The loop's own acts say nothing about why the builder ended: its stop of a living builder before a wake, and the wake itself (a revive
@@ -37,9 +39,7 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
     // `stopped` with no stop on record last is a ferret on its way back (Restart CLI, a move to another login: Ferrets writes the revive
     // before it lets the old terminal go); a dead program (`terminal_gone` and the like) is another stop.
     if (newest?.act !== 'stop')
-      return cause.kind === 'stopped'
-        ? { by: 'unread', why: 'it is being brought back or its end is not recorded yet', atMs }
-        : { by: 'other', why: said, atMs };
+      return { by: 'unread', why: 'it is being brought back or its end is not recorded yet', atMs };
     const { actor } = newest;
     if (actor.kind === 'plugin' && actor.id === 'usage')
       return { by: 'limit', why: 'its login ran out of what it may spend', atMs };
