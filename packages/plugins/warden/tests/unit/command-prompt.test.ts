@@ -2851,3 +2851,21 @@ describe('a LATE No types nothing while the dangerous question may still stand',
     should(second.tried).eql([]);
   });
 });
+
+describe('a question left unpressed says why, once per change (journal only)', () => {
+  const whys = async (over: Partial<Parameters<typeof stand>[0]>, looks = 1): Promise<string[]> => {
+    const said: string[] = [];
+    const run = stand(over, { left: (_id: string, why: string) => void said.push(why) });
+    for (let look = 0; look < looks; look += 1) await run.prompts.handle([watched()]);
+    return said;
+  };
+
+  it('names a record of another tool, and a pane that cannot be read', async () => {
+    should(await whys({ tool: 'Read' })).eql(['record-of-another-tool']);
+    should(await whys({ frameUnreadable: true })).eql(['pane-unreadable']);
+  });
+
+  it('says a reason once however many looks repeat it', async () => {
+    should(await whys({ tool: 'Read' }, 3)).eql(['record-of-another-tool']);
+  });
+});

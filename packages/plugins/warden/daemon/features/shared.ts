@@ -1,3 +1,4 @@
+import type { DrivenAssist } from '../lib/driven-keys.ts';
 import type { WardenRunView } from '../lib/protocol.ts';
 import { StateBootRecovery } from '../adapters/boot-recovery.ts';
 import { DONE_TICK_MS } from '../lib/done-check.ts';
@@ -128,6 +129,8 @@ export interface WardenBindings {
    * another clearer's attempt memory whose receipts this one also honours, read only (a screen that one keyed is never keyed again).
    */
   newDialogClear: (ref: string, armed?: () => boolean, inheritedRef?: string) => WardenDialogClear;
+  /** What every key in a ferret the owner drives needs: the screen proof, a durable one-key-per-message memory, the Activity line (`080-prompts.feature.ts`). */
+  driven: DrivenAssist;
 }
 
 export function createWardenShared(host: WardenHost) {
