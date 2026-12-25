@@ -203,6 +203,7 @@ function register({
         );
     },
     record: (type, data) => kernel.log.info(type, data),
+    left: (sessionId, why) => kernel.log.info('fleet.warden_command_left', { sessionId, why }),
   });
   // The ferrets on the hooks review screen this look: not this feature's to clear, so their receipts are kept (200 honours them).
   let onHooksReview: readonly string[] = [];

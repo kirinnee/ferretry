@@ -51,6 +51,11 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
 
 ## Declared gaps
 
+- **The very first command of a conversation is never answered by the Warden, in any ferret** (driven or autonomous). Conversation
+  trusts a call as the one a prompt waits on only when an EARLIER model message stands before it in the transcript
+  (`pending-tool-use.ts`, on purpose): a call that is the first model message reads as "from the pane", which the rules
+  refuse. A real-daemon SIT (`driven-ferret-safe-command.sit.test.ts`) shows both modes get ONE Yes with an earlier message, and
+  neither without. A question left for this or any other reason journals `fleet.warden_command_left` with the reason.
 - **Going on at a limit's reset or after a sign-in is NOT built** (both rows are `later`; the Warden types nothing there). The
   owner said yes, and security's read of 24 Dec showed what it needs first: proof that the ferret's NEWEST TURN failed on the
   limit or on the ended login, because a turn that ended normally also ends on the agent's own message (a question to the owner
@@ -58,6 +63,11 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
   reading of them (`transcriptUsageLimit`, `transcriptLoginEnded`) is not exposed to the Warden, so the proof does not exist
   yet. The first try (commits `09f59b384f` and `64724390e5`) is reverted in this branch; `quietSinceCut` proved only that
   nobody wrote since, which is not a cut.
+  **Seen on a real Claude (2.1.353, a made-up login at its 5-hour limit, 25 Dec walk on `d5d4f96650`):** at the reset Claude
+  itself wrote "Usage limit reset · Continuing automatically" and finished its turn alone, with nothing typed by Ferretry. So
+  a go-on at the reset must first look whether Claude already did it (a new turn since the reset); its use is an older
+  Claude, a restarted ferret or Codex. The sign-in half is built first when it comes; the reset half only once a case is
+  shown where Claude does not go on.
 - **No line in the ferret's own chat yet.** Every key is in Activity; the chat line is its own piece, for everything the Warden
   types, driven or not.
 - **No per-ferret switch yet** ("I drive this one alone"); it needs a contract and comes with that piece.
