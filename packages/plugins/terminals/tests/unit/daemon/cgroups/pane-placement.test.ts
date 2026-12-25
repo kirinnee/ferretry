@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  followPane,
   PanePlacementGuard,
   type PaneStart,
   SECOND_LOOK_MS,
@@ -47,6 +48,8 @@ interface Mode {
   atSecondLook?: () => void;
   /** Runs at every wait of the wrapper's 250 ms, with how many there were. */
   atWrapperWait?: (count: number) => void;
+  /** The call itself cannot be made (the program is missing): the port throws with these words. */
+  throwCall?: string;
   /** The manager refuses every attach call, with these words. */
   refuseAttach?: string;
   /** The manager accepts every attach call and does nothing. */
@@ -93,6 +96,7 @@ function world(mode: Mode = {}) {
       execute: async argv => {
         ran.push(argv);
         mode.onCall?.(argv);
+        if (mode.throwCall !== undefined) throw new Error(mode.throwCall);
         const attach = argv.includes('AttachProcessesToUnit');
         if (attach && mode.refuseAttach !== undefined) return { code: 1, stdout: '', stderr: mode.refuseAttach };
         if (attach && mode.ignoreAttach === true) return { code: 0, stdout: '', stderr: '' };
@@ -604,5 +608,169 @@ describe('the doctor and the stopped ferrets', () => {
 
     // Assert
     should(kept).deepEqual([{ ferret: 'a', reason: 'x' }]);
+  });
+});
+
+describe('when something unexpected happens during the look', () => {
+  it('says not known, never ok, when a read throws', async () => {
+    // Arrange
+    const w = world();
+    const broken = new PanePlacementGuard({
+      placement: { placement: async () => `0::${OURS}\n` },
+      processes: {
+        members: async () => [],
+        identity: async () => {
+          throw new Error('boom');
+        },
+      },
+      commands: { execute: async () => ({ code: 0, stdout: '', stderr: '' }) },
+      busAddress: () => BUS,
+      nonce: () => 'fresh1',
+      pause: async () => undefined,
+    });
+
+    // Act
+    const outcome = await broken.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'not-known', reason: 'boom' });
+  });
+
+  it('treats a call that cannot be made as a refusal with its words', async () => {
+    // Arrange
+    const w = world({ throwCall: 'busctl: not found', atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'stray', reason: 'busctl: not found' });
+  });
+
+  it('says nothing when the pane ends after the manager accepted the move', async () => {
+    // Arrange
+    const w = world({
+      ignore: true,
+      atSecondLook: () => w.cgroupOf.set(PANE, TMUX),
+      onCall: () => w.cgroupOf.delete(PANE),
+    });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ended' });
+  });
+});
+
+describe('following a pane after its start', () => {
+  const later = async (): Promise<void> => {
+    await new Promise<void>(resolve => setTimeout(resolve, 5));
+  };
+
+  it('hands the new scope to the record', async () => {
+    // Arrange
+    const seen: string[] = [];
+
+    // Act
+    followPane(
+      async () => 'new.scope',
+      'abc',
+      5000,
+      ['x'],
+      async scope => void seen.push(scope),
+    );
+    await later();
+
+    // Assert
+    should(seen).deepEqual(['new.scope']);
+  });
+
+  it('records nothing when the pane was not moved, has no pid, or the guard is not there', async () => {
+    // Arrange
+    const seen: string[] = [];
+    let asked = 0;
+    const record = async (scope: string): Promise<void> => void seen.push(scope);
+
+    // Act
+    followPane(async () => undefined, 'abc', 5000, ['x'], record);
+    followPane(
+      async () => {
+        asked += 1;
+        return 'x.scope';
+      },
+      'abc',
+      undefined,
+      ['x'],
+      record,
+    );
+    followPane(undefined, 'abc', 5000, ['x'], record);
+    await later();
+
+    // Assert
+    should(seen).deepEqual([]);
+    should(asked).equal(0);
+  });
+
+  it('never throws, whatever the guard or the record does', async () => {
+    // Arrange and Act
+    followPane(
+      async () => Promise.reject(new Error('guard')),
+      'abc',
+      5000,
+      ['x'],
+      async () => undefined,
+    );
+    followPane(
+      async () => 'new.scope',
+      'abc',
+      5000,
+      ['x'],
+      async () => Promise.reject(new Error('record')),
+    );
+    await later();
+
+    // Assert: nothing escaped
+    should(true).equal(true);
+  });
+});
+
+describe('children that do not follow', () => {
+  it('a refused child is not waited for, and the others share one wait', async () => {
+    // Arrange: two children stay outside although the manager accepted; the pane's own move is fine
+    const w = world({ ignoreAttach: true, atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+    for (const [pid, start] of [
+      [5001, '901'],
+      [5002, '902'],
+    ] as const) {
+      w.cgroupOf.set(pid, TMUX);
+      w.procs.set(pid, { ppid: PANE, start });
+    }
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert: both are said in one line, and the 50 ms waits are one series (about 200), not one per child (about 400)
+    should((outcome as { left?: string }).left).containEql('2 process(es)');
+    should(w.waited.filter(ms => ms === 50).length).be.below(260);
+  });
+});
+
+describe('twelve children that the manager refuses', () => {
+  it('are said in one line and not waited for at all', async () => {
+    // Arrange
+    const w = world({ refuseAttach: 'Access denied', atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+    for (let n = 1; n <= 12; n += 1) {
+      w.cgroupOf.set(5000 + n, TMUX);
+      w.procs.set(5000 + n, { ppid: PANE, start: String(900 + n) });
+    }
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert: the answer comes at once, with the scope, and no 50 ms wait was spent on a refused child
+    should(outcome.kind).equal('moved');
+    should((outcome as { left?: string }).left).containEql('12 process(es)');
+    should(w.waited.filter(ms => ms === 50).length).equal(0);
   });
 });

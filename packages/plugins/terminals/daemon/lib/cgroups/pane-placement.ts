@@ -215,25 +215,21 @@ export class PanePlacementGuard {
     const together = await this.#call(
       attachToScopeCommand({ scope, pids: under.map(each => each.pid), busAddress: bus }),
     );
-    const refused: string[] = [];
+    const refused = new Map<number, string>();
     if (together.code !== 0) {
       // One child that ended makes the manager refuse the whole call: once more, child by child.
       for (const each of await this.#stillSame(under)) {
         const one = await this.#call(attachToScopeCommand({ scope, pids: [each.pid], busAddress: bus }));
         if (one.code !== 0 && (await this.#stillSame([each])).length > 0)
-          refused.push(`${String(each.pid)}: ${one.stderr.trim() || `status ${String(one.code)}`}`);
+          refused.set(each.pid, one.stderr.trim() || `status ${String(one.code)}`);
       }
     }
-    for (const each of await this.#stillSame(under)) {
-      if (
-        (await this.#settle(each.pid, scope)) === 'other' &&
-        !refused.some(line => line.startsWith(`${String(each.pid)}:`))
-      )
-        refused.push(`${String(each.pid)}: still outside after the move`);
-    }
-    return refused.length === 0
+    // A refused child is not waited for; the rest share ONE wait, so the pane's new scope is not held back child by child.
+    const accepted = (await this.#stillSame(under)).map(each => each.pid).filter(pid => !refused.has(pid));
+    for (const pid of await this.#settleAll(accepted, scope)) refused.set(pid, 'still outside after the move');
+    return refused.size === 0
       ? undefined
-      : `${String(refused.length)} process(es) under the pane stayed in the old group (${refused.join('; ')})`;
+      : `${String(refused.size)} process(es) under the pane stayed in the old group (${[...refused].map(([pid, words]) => `${String(pid)}: ${words}`).join('; ')})`;
   }
 
   /** The processes of the old group that stand under the pane (its children, theirs...), each with its start. */
@@ -277,19 +273,36 @@ export class PanePlacementGuard {
     return kept;
   }
 
+  /** One look at where a process stands: in the scope, elsewhere, or gone. */
+  async #standsIn(pid: number, scope: string): Promise<'ours' | 'other' | 'gone'> {
+    try {
+      const path = ownCgroupPath(await this.ports.placement.placement(pid));
+      return path?.split('/').includes(scope) === true ? 'ours' : 'other';
+    } catch {
+      return (await this.ports.processes.identity(pid)) === undefined ? 'gone' : 'other';
+    }
+  }
+
   /** The manager runs the move as a job after it answers: look until the cgroup file says it is done. */
   async #settle(pid: number, scope: string): Promise<'ours' | 'other' | 'gone'> {
     for (let look = 0; look < SETTLE_LOOKS; look += 1) {
-      let path: string | undefined;
-      try {
-        path = ownCgroupPath(await this.ports.placement.placement(pid));
-      } catch {
-        if ((await this.ports.processes.identity(pid)) === undefined) return 'gone';
-      }
-      if (path?.split('/').includes(scope) === true) return 'ours';
+      const where = await this.#standsIn(pid, scope);
+      if (where !== 'other') return where;
       await this.ports.pause(SETTLE_MS);
     }
-    return (await this.ports.processes.identity(pid)) === undefined ? 'gone' : 'other';
+    return await this.#standsIn(pid, scope);
+  }
+
+  /** The same for several processes with ONE shared wait: what is still outside when it runs out. */
+  async #settleAll(pids: readonly number[], scope: string): Promise<readonly number[]> {
+    let waiting = pids;
+    for (let look = 0; look < SETTLE_LOOKS && waiting.length > 0; look += 1) {
+      const outside: number[] = [];
+      for (const pid of waiting) if ((await this.#standsIn(pid, scope)) === 'other') outside.push(pid);
+      waiting = outside;
+      if (waiting.length > 0) await this.ports.pause(SETTLE_MS);
+    }
+    return waiting;
   }
 }
 
