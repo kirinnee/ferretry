@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
@@ -329,7 +329,9 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
     });
 
     // Assert
-    should(leadMessage(named)).containEql('`fy login signin login-a`');
+    // A lead is a ferret and may not sign a login in: it is told to ask the owner, and is given no command to run.
+    should(leadMessage(named)).containEql('Ask the owner to sign login-a in again');
+    should(leadMessage(named)).not.containEql('fy login signin');
     should(leadMessage(named)).containEql('resumes it by itself');
     should(leadMessage(unnamed)).containEql('`fy login ls`');
     should(leadMessage(unnamed)).not.containEql('resumes it by itself');
@@ -530,6 +532,9 @@ describe('the key one message is told under', () => {
   });
 });
 
+// First words that are only a group of verbs: `fy ferret` alone is nothing, the second word must be one the CLI declares.
+const NEEDS_SECOND = new Set(['ferret', 'task', 'login', 'job', 'agenda', 'warden', 'daemon', 'signal']);
+
 describe('the commands a lead is offered', () => {
   // Every verb offered is read back from where the CLI declares it: a verb that does not exist there fails here.
   const packages = join(import.meta.dir, '../../../..');
@@ -555,6 +560,76 @@ describe('the commands a lead is offered', () => {
       should(source).containEql(`verb('${verb}`);
     });
   }
+
+  // The same verbs, in the OTHER words the Warden and the usage reader give: the notice Kirin reads, the words to a lead, the prompt of the AI
+  // that investigates, and the remedy of a login that needs signing in. A verb that does not exist in 5.0 told a reader to run nothing.
+  const otherWords = [
+    'plugins/warden/daemon/lib/auto-move-failures.ts',
+    'plugins/warden/daemon/lib/report-overdue.ts',
+    'plugins/warden/daemon/lib/prompt.ts',
+    'plugins/warden/daemon/lib/focus-task.ts',
+    'plugins/usage/daemon/lib/usage/quota.ts',
+  ]
+    .map(path => readFileSync(join(packages, path), 'utf8'))
+    .join('\n');
+
+  it('should name no verb that is gone in the other words it gives', () => {
+    for (const gone of ['fy move', '} move ', 'credential signin', 'stop cascade', '} snapshot', '} events ', 'task move'])
+      should(otherWords).not.containEql(gone);
+  });
+
+  it('should name the verbs that exist, and the CLI declares each of them', () => {
+    for (const named of ['ferret move', 'login signin', '} logs ', '} status ', 'task stage']) should(otherWords).containEql(named);
+    should(otherWords).containEql('stop ${id} -r');
+    for (const verb of ['ferret move <id>', 'stop [ferret]', 'login signin']) should(source).containEql(`verb('${verb}`);
+    // `logs` and `status` are the investigator's first steps; `task stage` is the lane move of a lead that was started again.
+    const others = declared('plugins/conversation/manifest/actions', 'core/ferrets/manifest/actions', 'plugins/board/manifest.ts');
+    for (const verb of ['logs', 'status [id]', 'task stage']) should(others).containEql(`verb('${verb}`);
+  });
+
+  // EVERY command any Warden text names must be a verb the CLI declares (the first one or two words after `fy` / `${cli}`). Read from the
+  // sources, so a new text cannot name a command that does not exist. It cannot see WHETHER THE READER MAY RUN IT (a ferret may not sign a login in).
+  it('should name only verbs that a manifest declares, in every text of the Warden', () => {
+    const declaredVerbs = new Set<string>();
+    const manifestFiles: string[] = [];
+    for (const group of ['core', 'plugins'])
+      for (const pack of readdirSync(join(packages, group))) {
+        // Only a pack's own `manifest.ts` and the files under its `manifest/` folder: never a walk of the whole pack (its node_modules links back into
+        // the workspace, and a recursive read of that is endless).
+        const root = join(packages, group, pack);
+        const folder = join(root, 'manifest');
+        const files = [
+          ...(existsSync(join(root, 'manifest.ts')) ? [join(root, 'manifest.ts')] : []),
+          ...(existsSync(folder)
+            ? readdirSync(folder, { recursive: true, encoding: 'utf8' })
+                .filter(name => name.endsWith('.ts'))
+                .map(name => join(folder, name))
+            : []),
+        ];
+        manifestFiles.push(...files);
+        for (const file of files)
+          for (const [, verbText] of readFileSync(file, 'utf8').matchAll(/verb\('([^']+)'/gu)) {
+            const words = (verbText ?? '').split(' ').filter(word => /^[a-z][a-z-]*$/u.test(word));
+            declaredVerbs.add(words.join(' '));
+            if (words[0] !== undefined) declaredVerbs.add(words[0]);
+          }
+      }
+    // A walk that goes round (a link back into the workspace) or reads a pack whole would show here as a list that is far too long or holds
+    // node_modules: the row goes red on that, rather than running without end.
+    should(manifestFiles.some(file => file.includes('node_modules'))).equal(false);
+    should(manifestFiles.length).be.within(1, 400);
+    const lib = join(packages, 'plugins/warden/daemon/lib');
+    const unknown: string[] = [];
+    for (const name of readdirSync(lib).filter(file => file.endsWith('.ts'))) {
+      const text = readFileSync(join(lib, name), 'utf8');
+      for (const [, first, second] of text.matchAll(/`(?:fy|\$\{cli\}) ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/gu)) {
+        const two = second === undefined ? undefined : `${first} ${second}`;
+        const ok = (two !== undefined && declaredVerbs.has(two)) || (first !== undefined && declaredVerbs.has(first) && !NEEDS_SECOND.has(first));
+        if (!ok) unknown.push(`${name}: fy ${two ?? first}`);
+      }
+    }
+    should(unknown).eql([]);
+  });
 
   it('should only offer flags that the move verb declares', () => {
     should(source).containEql("flag: '-a, --agent <agent>'");
