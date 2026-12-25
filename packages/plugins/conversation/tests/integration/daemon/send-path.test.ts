@@ -578,7 +578,7 @@ describe('BG-051 a direct send that today goes as a turn file writes the file an
 });
 
 describe('BG-053 a send queued by file is ledgered native-file, with the pointer and the path', () => {
-  test('BG-053 a message over 1000 characters to a busy pane is written first, ledgered native-file and queued as its pointer', async () => {
+  test('BG-053 a message over 500 characters to a busy pane is written first, ledgered native-file and queued as its pointer', async () => {
     const { host, ferrets, api, row } = await conversation(f => {
       f.busy = true;
     });
@@ -615,16 +615,16 @@ describe('BG-053 a send queued by file is ledgered native-file, with the pointer
     await host.stop();
   });
 
-  test('BG-053 1000 characters are queued inline and 1001 by file', async () => {
+  test('BG-053 500 characters are queued inline and 501 by file', async () => {
     const { host, ferrets, api, row } = await conversation(f => {
       f.busy = true;
     });
 
-    await api().send(F1, { kind: 'owner' }, { message: long(1_000), sendId: 'send-at' });
-    await api().send(F1, { kind: 'owner' }, { message: long(1_001), sendId: 'send-over' });
+    await api().send(F1, { kind: 'owner' }, { message: long(500), sendId: 'send-at' });
+    await api().send(F1, { kind: 'owner' }, { message: long(501), sendId: 'send-over' });
 
     expect(ferrets.queued.map(entry => entry.text)).toEqual([
-      long(1_000),
+      long(500),
       queuedPayloadInstruction(ferrets.fileOf('send-over')),
     ]);
     expect((await row('send-at'))?.path).toBe('native-inline');
