@@ -6,7 +6,7 @@
 
 import type { LoginBudget, LoginBudgetLevel, LoginBudgetPeriodView } from '@ferretry/plugin-logins/contract';
 import { viewerZoneLabel } from '@ferretry/app';
-import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor, usdWords } from '../../contract/index.ts';
+import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor, budgetSpan, usdWords } from '../../contract/index.ts';
 
 /** A zone as a person reads it: the short label first ("PST, America/Los_Angeles"), the label alone when it is the name. */
 const zoneWords = (zone: string): string => {
@@ -126,6 +126,30 @@ export const budgetScopeNote = (budget: LoginBudget, machineName: string): strin
 };
 
 /**
+ * The hour a day ends, in the READER's zone: "The day ends at 4:00 PM." or, when that is the reader's own midnight, "The day ends at
+ * midnight." The instant is the budget's own next reset when it has one, else the next midnight of the zone the days are counted in
+ * (summer time and half-hour zones come out of the instant itself). `undefined` when a zone is not one the browser knows: the
+ * sentence is then left out and the rest still reads.
+ */
+const dayEndsWords = (endMs: number, readerZone: string): string | undefined => {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: readerZone,
+      hour: 'numeric',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(endMs);
+    const hour = Number(parts.find(part => part.type === 'hour')?.value);
+    const minute = Number(parts.find(part => part.type === 'minute')?.value);
+    if (!Number.isFinite(hour) || !Number.isFinite(minute)) return undefined;
+    if (hour === 0 && minute === 0) return 'The day ends at midnight.';
+    return `The day ends at ${String(hour % 12 === 0 ? 12 : hour % 12)}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}.`;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * Where a budget's days are counted, and where THAT comes from: the zone `usage.yaml` names, or
  * this machine's own — which is what saving from here replaces with `deviceZone` (docs/budgets.md).
  */
@@ -136,18 +160,34 @@ export const budgetZoneWords = (
   zoneNamed?: string,
   /** A time zone already waits for the owner: a save from here would not send this device's, so it is not promised. */
   zoneWaiting = false,
+  /** The page's clock, for the day's end when the budget has no reset of its own yet. */
+  nowMs: number = Date.now(),
 ): string => {
+  // The zone the days are counted in: the file's, else the machine's own (the meter's); with no budget yet, the zone a save from here writes.
+  const countedIn = zoneNamed ?? budget?.timeZone ?? deviceZone;
+  const reset = budget?.daily === undefined ? Number.NaN : Date.parse(budget.daily.resetsAt);
+  let endMs = reset;
+  if (!Number.isFinite(endMs)) {
+    try {
+      endMs = budgetSpan('daily', nowMs, countedIn).endMs;
+    } catch {
+      endMs = Number.NaN;
+    }
+  }
+  // The hour comes FIRST, in the reader's own zone: nobody should have to work it out from "UTC" or "Asia/Singapore".
+  const ends = Number.isFinite(endMs) ? dayEndsWords(endMs, deviceZone) : undefined;
+  const head = ends === undefined ? '' : `${ends} `;
   if (zoneNamed !== undefined)
-    return `Days reset at midnight, weeks on Monday, in ${zoneNamed} (written in usage.yaml).`;
+    return `${head}Days reset at midnight, weeks on Monday, in ${zoneNamed} (written in usage.yaml).`;
   if (zoneWaiting)
     return budget === undefined
-      ? 'Days reset at midnight, weeks on Monday. A time zone is waiting for you.'
-      : `Days reset at midnight, weeks on Monday, in ${budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`}. A time zone is waiting for you.`;
+      ? `${head}Days reset at midnight, weeks on Monday. A time zone is waiting for you.`
+      : `${head}Days reset at midnight, weeks on Monday, in ${budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`}. A time zone is waiting for you.`;
   if (budget === undefined)
-    return `Days reset at midnight, weeks on Monday — counted in your zone (${zoneWords(deviceZone)}) once you save; it is written to usage.yaml.`;
+    return `${head}Days reset at midnight, weeks on Monday — counted in your zone (${zoneWords(deviceZone)}) once you save; it is written to usage.yaml.`;
   // The file names none: the meter's zone is the machine's own, unless it was measured under a zone that has just gone (then it is not named).
   const own = budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`;
-  return `Days reset at midnight, weeks on Monday, in ${own}. Saving here writes yours (${zoneWords(deviceZone)}).`;
+  return `${head}Days reset at midnight, weeks on Monday, in ${own}. Saving here writes yours (${zoneWords(deviceZone)}).`;
 };
 
 /**
