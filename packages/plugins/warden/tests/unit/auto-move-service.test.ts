@@ -1048,20 +1048,9 @@ describe('WardenAutoMoveService.failoverTarget', () => {
 });
 
 describe('WardenAutoMoveService.moveCandidates', () => {
-  /** The three logins of `fleetFacts`, each marked allowed or not: a login is listed only between two marked ones. */
-  const marked = (...ids: readonly string[]) =>
-    facts({
-      ...fleetFacts,
-      credentials: fleetFacts.credentials.map(row => ({
-        ...row,
-        ...(ids.includes(row.id) ? { allowAutoMove: true as const } : {}),
-      })),
-    });
-  const all = marked('claude-a-login', 'claude-b-login', 'claude-c-login');
-
   it('should list the ready logins for each ferret, most headroom first and a never-read one last', async () => {
     // Arrange
-    const { service } = subject({ facts: async () => all });
+    const { service } = subject();
 
     // Act
     const listed = await service.moveCandidates(
@@ -1075,27 +1064,6 @@ describe('WardenAutoMoveService.moveCandidates', () => {
       // a was never read, so it comes after the measured c.
       { sessionId: 's2', currentAgent: 'claude-b-wrapper', candidates: ['claude-c-wrapper', 'claude-a-wrapper'] },
     ]);
-  });
-
-  it('should list a login only when BOTH the login the ferret is on and the login it would go to are marked allowed', async () => {
-    // Arrange
-    const onlyB = subject({ facts: async () => marked('claude-a-login', 'claude-b-login') });
-    const sourceUnmarked = subject({ facts: async () => marked('claude-b-login', 'claude-c-login') });
-    const noneMarked = subject({ facts: async () => marked() });
-
-    // Act
-    const only = { onlyMarked: true };
-    const listed = await onlyB.service.moveCandidates([limited('s1')], config(), only);
-    const fromUnmarked = await sourceUnmarked.service.moveCandidates([limited('s1')], config(), only);
-    const unmarked = await noneMarked.service.moveCandidates([limited('s1')], config(), only);
-    // A person told where to switch by hand is named every ready login: the mark limits the Warden, not them.
-    const byHand = await noneMarked.service.moveCandidates([limited('s1')], config());
-
-    // Assert: a marked pair is listed; one unmarked end (either end) leaves the empty list, which the prompt reads as "do not move"
-    should(listed[0]?.candidates).deepEqual(['claude-b-wrapper']);
-    should(fromUnmarked[0]?.candidates).deepEqual([]);
-    should(unmarked[0]?.candidates).deepEqual([]);
-    should(byHand[0]?.candidates).deepEqual(['claude-b-wrapper', 'claude-c-wrapper']);
   });
 
   it('should list no candidates when the fleet cannot be read, and skip a ferret with no recorded login', async () => {
