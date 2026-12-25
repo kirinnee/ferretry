@@ -71,6 +71,7 @@ export function drivenFerrets(
     keys: new DrivenKeys(
       () => late.driven,
       async sessionId => (await ferrets.get(sessionId as FerretId))?.mode,
+      async sessionId => (await ferrets.get(sessionId as FerretId)) !== undefined,
     ),
   };
 }
@@ -109,7 +110,22 @@ async function drivenEnter(
   if (before !== undefined) return recordedPress(before);
   if ((await keys.gate(check, sessionId, sendId)) !== 'go') return 'refused';
   await keys.claim(sessionId, sendId);
-  const pressed = await press().catch((): StuckInputPress => 'refused');
+  // A throw may have pressed: it stays as the one key (`holding`). Only a plain refusal is proved not pressed.
+  const pressed = await press().catch((): StuckInputPress => 'holding');
+  if (pressed === 'refused') {
+    // Mid-turn (or other words in the box) at that moment: no key was made, so the message may be tried again, three times at most.
+    if ((await keys.refused(sessionId, sendId)) === 'again') return 'refused';
+    keys.noted(
+      {
+        sessionId,
+        outcome: 'held',
+        detail: `Gave up pressing Enter on Ferretry's own message (send ${sendId}) in a ferret you drive: the send path refused it 3 times.`,
+        reason: 'Each time the box held other words or the ferret was mid-turn; nothing was pressed.',
+      },
+      check,
+    );
+    return 'refused';
+  }
   await keys.settle(sessionId, sendId, pressed);
   keys.noted(
     {
@@ -202,7 +218,12 @@ export function conversationStuckInbox(
       // A driven ferret's queue is read as stuck only while its screen reads idle: otherwise this read throws, which the sweep
       // treats as "not read this sweep" (nothing flagged, nothing said, the memory kept), and it looks again at the next.
       if (waiting === undefined || keys === undefined || !(await keys.isDriven(sessionId))) return messages;
-      if ((await keys.gate('stuck-queue', sessionId, waiting.id)) === 'go') return messages;
+      const verdict = await keys.gate('stuck-queue', sessionId, waiting.id);
+      if (verdict === 'go') {
+        await keys.freed(sessionId, waiting.id);
+        return messages;
+      }
+      if (verdict === 'wait') await keys.waited('stuck-queue', sessionId, waiting.id);
       throw new Error('a person has the ferret’s screen, or it cannot be read');
     },
     sends: inboxSends,
@@ -228,6 +249,10 @@ export function conversationStuckInbox(
       return pressed === 'submitted' ? 'clear' : 'stuck';
     },
     deliveryLook: async sessionId => {
+      // The deliverer's look can type again too: in a driven ferret it is behind the same screen proof as the tracker's.
+      if (keys !== undefined && (await keys.isDriven(sessionId))) {
+        if ((await keys.gate('stuck-queue', sessionId, 'look')) !== 'go') return;
+      }
       await conversation.deliveryLook?.(sessionId as FerretId);
     },
     add: async entry => await notice.add(entry),

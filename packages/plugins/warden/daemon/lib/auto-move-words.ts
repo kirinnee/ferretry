@@ -30,9 +30,6 @@ const commandList = (jobs: readonly AgentJob[]): string =>
 
 /** What happens to a ferret that has nowhere to go: it waits, and when it carries on by itself. */
 export function stayPutWords(subject: AutoMoveSubject, config: WardenConfig, nowMs: number): string {
-  // An interactive ferret is a person's own terminal: the Warden never hands it a turn, so it promises none.
-  if (!drivenMayRun('go-on-at-reset', subject.mode) && subject.resetAt !== undefined)
-    return `It stays where it is; you can resume it yourself after ${dayTimeOf(subject.resetAt)}.`;
   if (subject.resetAt === undefined || !config.mayActAlone.resume)
     return 'It stays where it is; resume it yourself when the limit is over.';
   return subject.resetAt > nowMs

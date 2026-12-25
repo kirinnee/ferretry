@@ -11,6 +11,13 @@
  *      a daemon that dies between the token and the key never presses again, and a flapping screen never presses twice;
  *   4. one Activity line per key, with its reason ({@link DrivenKeys.noted}).
  *
+ * A key the send path REFUSED was proved not pressed (the ferret was mid-turn at that moment), so it is not "the one key": its
+ * token is dropped and the message may be tried again, at most {@link MAX_REFUSED} times, then it is given up and said once
+ * ({@link DrivenKeys.refused}). Submitted, holding and a rejection may have been pressed, so they stay for ever.
+ *
+ * A Warden message that waits behind words in a person's box is never pressed over; after {@link WAIT_LINE_MS} of the box never
+ * reading idle it gets ONE calm Activity line, at most ({@link DrivenKeys.waited}).
+ *
  * There is NO line in the ferret's own chat yet: that is its own piece, for everything the Warden types.
  */
 import type { MachineMembersStore } from './machine-notices.ts';
@@ -34,6 +41,8 @@ export interface DrivenAssist {
   note(note: DrivenKeyNote): void;
   /** One journal record. */
   record(type: string, data: Readonly<Record<string, string>>): void;
+  /** The clock (ms), for the one calm line of a long wait. Left out: no such line. */
+  readonly nowMs?: () => number;
 }
 
 /** What the gate says about one key. */
@@ -42,12 +51,23 @@ export type DrivenGate = 'go' | 'wait' | 'unreadable';
 /** How many tokens one ferret keeps: the oldest go first. */
 const KEPT_TOKENS = 20;
 
+/** How many times a message whose key the send path refused is tried again before it is given up. */
+const MAX_REFUSED = 3;
+
+/** How long a message waits behind a box that never reads idle before it is said, once. */
+const WAIT_LINE_MS = 30 * 60_000;
+
 const keyToken = (messageKey: string): string => `key:${messageKey}=`;
+const triesToken = (messageKey: string): string => `tries:${messageKey}=`;
+const boxWaitToken = (episode: string): string => `wait:${episode}=`;
+const boxWaitSaid = (episode: string): string => `waitsaid:${episode}`;
 
 export class DrivenKeys {
   constructor(
     private readonly assist: () => DrivenAssist | undefined,
     private readonly modeOf: (sessionId: string) => Promise<'auto' | 'interactive' | undefined>,
+    /** Whether a ferret is still in the fleet (`false`: gone, its tokens are dropped). Left out, or unreadable: kept. */
+    private readonly alive?: (sessionId: string) => Promise<boolean | undefined>,
   ) {}
 
   /**
@@ -104,6 +124,73 @@ export class DrivenKeys {
     );
   }
 
+  /**
+   * The send path REFUSED the key (proved not pressed): drops the message's token so it may be tried again. After
+   * {@link MAX_REFUSED} refusals it is given up for good (the token is put back as `refused`) and `gave-up` is answered once.
+   */
+  async refused(sessionId: string, messageKey: string): Promise<'again' | 'gave-up'> {
+    const assist = this.assist();
+    if (assist === undefined) return 'gave-up';
+    const held = await this.tokens(assist, sessionId);
+    const earlier = Number(
+      held.find(token => token.startsWith(triesToken(messageKey)))?.slice(triesToken(messageKey).length),
+    );
+    const tries = (Number.isFinite(earlier) ? earlier : 0) + 1;
+    const rest = held.filter(
+      token => !token.startsWith(keyToken(messageKey)) && !token.startsWith(triesToken(messageKey)),
+    );
+    if (tries < MAX_REFUSED) {
+      await this.keep(assist, sessionId, [...rest, `${triesToken(messageKey)}${tries}`]);
+      return 'again';
+    }
+    await this.keep(assist, sessionId, [...rest, `${keyToken(messageKey)}refused`]);
+    assist.record('fleet.warden_driven_gave_up', { sessionId, messageKey });
+    return 'gave-up';
+  }
+
+  /**
+   * A Warden message waits behind a box that does not read idle (a person's half-written text, a terminal open). Nothing is
+   * pressed and nothing said until it has waited {@link WAIT_LINE_MS}; then ONE calm Activity line for that message, ever.
+   */
+  async waited(check: string, sessionId: string, episode: string): Promise<void> {
+    const assist = this.assist();
+    const now = assist?.nowMs?.();
+    if (assist === undefined || now === undefined) return;
+    const held = await this.tokens(assist, sessionId);
+    if (held.includes(boxWaitSaid(episode))) return;
+    const since = held.find(token => token.startsWith(boxWaitToken(episode)));
+    if (since === undefined) {
+      await this.keep(assist, sessionId, [...held, `${boxWaitToken(episode)}${now}`]);
+      return;
+    }
+    if (now - Number(since.slice(boxWaitToken(episode).length)) < WAIT_LINE_MS) return;
+    await this.keep(assist, sessionId, [...held.filter(token => token !== since), boxWaitSaid(episode)]);
+    this.noted(
+      {
+        sessionId,
+        outcome: 'held',
+        detail: `Ferretry's message (${episode}) has waited over 30 minutes in the queue of a ferret you drive. Nothing was pressed.`,
+        reason:
+          'The box has not been free to press in all that time (words in it, or somebody has the screen); the Warden never types over them and tells you once.',
+      },
+      check,
+    );
+  }
+
+  /** The box read idle again: the wait of this message starts over. */
+  async freed(sessionId: string, episode: string): Promise<void> {
+    const assist = this.assist();
+    if (assist === undefined) return;
+    const held = await this.tokens(assist, sessionId);
+    if (held.some(token => token.startsWith(boxWaitToken(episode)))) {
+      await this.keep(
+        assist,
+        sessionId,
+        held.filter(token => !token.startsWith(boxWaitToken(episode))),
+      );
+    }
+  }
+
   /** The Activity line of one key. */
   noted(note: DrivenKeyNote, check: string): void {
     const assist = this.assist();
@@ -116,7 +203,14 @@ export class DrivenKeys {
   }
 
   private async keep(assist: DrivenAssist, sessionId: string, tokens: readonly string[]): Promise<void> {
-    const all = await assist.memory.read();
-    await assist.memory.write({ ...all, [sessionId]: tokens.slice(-KEPT_TOKENS) });
+    const next: Record<string, readonly string[]> = {
+      ...(await assist.memory.read()),
+      [sessionId]: tokens.slice(-KEPT_TOKENS),
+    };
+    // A ferret that is gone keeps nothing: its list goes with it.
+    for (const other of Object.keys(next)) {
+      if (other !== sessionId && (await this.alive?.(other).catch(() => undefined)) === false) delete next[other];
+    }
+    await assist.memory.write(next);
   }
 }

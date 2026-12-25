@@ -92,6 +92,7 @@ function register({
         .catch(error => kernel.log.info('fleet.warden_driven_note_failed', { reason: String(error).slice(0, 200) }));
     },
     record: (type, data) => kernel.log.info(type, data),
+    nowMs,
   };
   const mayNudge = async (): Promise<boolean> => !(await offlineNow());
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);

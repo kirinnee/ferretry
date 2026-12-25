@@ -36,7 +36,19 @@ built yet, so it runs for nobody driven: the table never says yes where the code
    pressed. Text the harness took back after an answer is never a driven ferret's case.
 4. **One Activity line per key, with the reason** (`fleet.warden_driven_key` and a Warden action).
 
-A stuck queue of a driven ferret is re-checked the same way and is never handed to an investigation.
+A stuck queue of a driven ferret is re-checked the same way and is never handed to an investigation. The tracker's look and the
+deliverer's look (`deliveryLook`) are behind the same screen proof.
+
+**A key the send path refused was not pressed** (the ferret was mid-turn, or other words were in the box), so it is not "the one
+key": the token is dropped and the message is tried again, **three times at most**, then given up and said once. A key that
+was pressed, may have been pressed (a throw, "holding") or was rejected stays for ever: never a second Enter.
+
+**Words of the person's own in the box, with a Warden message waiting behind them:** nothing is pressed, no notice nags about a
+stuck queue while they type. After **30 minutes** of the box never reading idle there is **one** calm Activity line for that
+message, at most. It cannot tell a person who is still sitting there from a forgotten half-written line, and says only that
+nothing was pressed.
+
+The tokens of a ferret that is no longer in the fleet are dropped with it.
 
 ## Going on at a limit's reset
 
