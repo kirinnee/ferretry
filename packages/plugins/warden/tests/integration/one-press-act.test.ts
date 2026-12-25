@@ -336,6 +336,16 @@ describe('one save of the settings and the login marks, over the real stack', ()
     expect(answer.json.error).toContain('An AI on your own login may investigate ferrets that look stuck');
   });
 
+  test('the passkey window says so when the same save also names the Jev key, which can spend', async () => {
+    const m = await machine();
+    await m.unlock();
+
+    const answer = await m.save({ ...GIVE_ALPHA, nameJevKey: true });
+
+    expect(answer.status).toBe(403);
+    expect(answer.json.error).toContain('it also names the Jev key, which can spend money');
+  });
+
   test('a device WITHOUT the logins’ right: the mark is held, never in effect, and the settings of the same save still are', async () => {
     const m = await machine({ grants: { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } } });
     await m.prove(STEP_UP_ACTS.loosenConfig);
