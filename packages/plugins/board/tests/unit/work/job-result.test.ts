@@ -4,6 +4,7 @@ import type { Task, TaskId } from '../../../contract/index.ts';
 import {
   closingWords,
   finishOf,
+  plainWords,
   isHisJob,
   type OwnItem,
   parseResultEntry,
@@ -104,6 +105,30 @@ describe('the words', () => {
       context: 'Nova says: Its checks ran: 3 of 3 passed.',
     });
     should(JSON.stringify(resultWords(record))).not.match(/review|nobody|looked/iu);
+  });
+  it('should show the ferret’s words as it wrote them: no raw marks, its lines kept, nothing of a code block', () => {
+    const words = [
+      '## Done',
+      'I changed **the card** in `card.ts`.',
+      '```ts',
+      'const x = 1;',
+      '```',
+      '> Real mail is not checked.',
+    ].join('\n');
+    should(plainWords(words)).eql('Done\nI changed the card in card.ts.\nReal mail is not checked.');
+    should(plainWords('One line.')).eql('One line.');
+  });
+  it('should cut a long message at the end of a sentence and keep what it warns of, never one line cut in a word', () => {
+    const sentence = 'The card shows the time in the corner now. ';
+    const warning = 'Every caller must pass the post, or nothing is sent.';
+    const words = `${sentence.repeat(60)}\n${warning}\nReal mail is not checked.`;
+    const shown = plainWords(words, 400);
+    should(shown.length).be.belowOrEqual(400);
+    should(shown).containEql('The card shows the time in the corner now.');
+    should(shown.split('\n')[0]?.endsWith('.')).be.true();
+    should(shown).containEql(warning);
+    should(shown).containEql('Real mail is not checked.');
+    should(shown).not.match(/\bnow\.\s*The card shows the t$/u);
   });
   it('should say, when the owner asked for a loop and none could run, why, and not only that it finished without one', () => {
     const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false };
@@ -314,6 +339,11 @@ describe('a result whose change is not committed', () => {
     service.moved(ID);
     await service.tidy();
     should(world.facts).eql([]);
+  });
+  it('should ask on the item that names this job, not on a newer open small one of the same file', async () => {
+    const named = own({ id: 'A23', tasks: ['F1'], at: T(4), open: false });
+    const other = own({ id: 'A24', tasks: [], at: T(8), open: true });
+    should((await told([other, named])).world.facts.map(fact => fact.item)).eql(['A23']);
   });
   it('should reach its ferret when he presses Commit it, with what he wrote', async () => {
     const { world, service } = rig();
