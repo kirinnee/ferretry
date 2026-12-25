@@ -17,7 +17,7 @@ import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts
 import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
 import { PanelSlot, useSlotHasUsablePanels, WorkProse } from '../../../shell.ts';
 import { AskSection } from '../ask-section.tsx';
-import { ItemSectionsRead, ItemStepsRead } from './item-read-only.tsx';
+import { FieldsRead, ItemSectionsRead, ItemStepsRead } from './item-read-only.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
 import { useItemTicks } from './use-item-ticks.ts';
@@ -209,8 +209,11 @@ export function ItemParts(props: ItemPartsProps) {
             {limited === true && page.type === 'todo' ? (
               <ItemStepsRead isDone={ticks.isDone} page={page} read={read} />
             ) : limited === true && page.type === 'long-form' ? (
-              <ItemSectionsRead page={page} read={read} />
-            ) : limited === true ? null : page.type === 'todo' ? (
+              <ItemSectionsRead fields={read.action.type === 'form' ? read.action.fields : []} page={page} read={read} />
+            ) : limited === true ? (
+              // Any other page of a form: its questions and what each offers, read whole.
+              <FieldsRead fields={read.action.type === 'form' ? read.action.fields : []} />
+            ) : page.type === 'todo' ? (
               <ItemTodo
                 canTick={canTick}
                 disabled={sendDisabled ?? disabled}
