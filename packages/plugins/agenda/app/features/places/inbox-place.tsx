@@ -8,7 +8,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
 import { useJustAsked } from '../../hooks/use-just-asked.ts';
-import { agendaInPlace, needsALook, replyToAgenda, ROUND_CHANGED } from '../../lib/agenda-reply.ts';
+import { agendaInPlace, opensFirst, replyToAgenda, ROUND_CHANGED } from '../../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import {
@@ -88,7 +88,7 @@ export function InboxPlace({
   /** What a row says instead of an answer it must not give; it then opens the item. */
   const insteadOf = (row: AskRow): ReturnType<typeof opensInstead> => {
     const shown = topics.shown.get(row.id);
-    return opensInstead(row, shown !== undefined, needsALook(row, shown));
+    return opensInstead(row, shown !== undefined, opensFirst(row, shown));
   };
 
   /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */

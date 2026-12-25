@@ -206,6 +206,8 @@ export interface BoardWorld {
   readonly ferretArchived: (payload: unknown) => Promise<number>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
+  /** When the sweep last reminded each open task's ferret (`BoardApi.remindedAt`). */
+  readonly remindedAt: () => Promise<Readonly<Record<string, string>>>;
   /** Every open orphaned task, from one snapshot (`BoardApi.orphanedCards`). */
   readonly orphanedCards: () => Promise<OrphanedTasks>;
   /** The task a ferret works on, when it is on this machine (`BoardApi.focusOf`). Not-found is `undefined`. */
@@ -431,6 +433,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async (task, holder, sentence) =>
       await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false }),
     async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
+    async (id, caller, write) => await specs.service.turnLoop(id, caller, write),
   );
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
@@ -613,6 +616,15 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     standing: async task => await reviewStandingOf(task, reviews),
     // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),
+    ownerAskedLoop: async task => {
+      const decision = await loops.of(task.id);
+      return decision !== undefined && decision !== 'unreadable' && decision.loop === 'yes' && decision.by === 'owner';
+    },
+    // Asked again at the result, from the folder and the runtimes: the gate remembers a reason only while the task is at work.
+    whyNoRounds: async task => {
+      const here = await unreviewed.rounds(task);
+      return here.kind === 'none' ? here.why : undefined;
+    },
   });
   const turnEnded = async (ferret: string): Promise<void> => {
     await builtFirst
@@ -797,6 +809,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,
+    remindedAt: async () => (await sweepMemory.read()).nudged,
     orphanedCards: async () => {
       const { views } = await service.orphanedCards();
       return { cards: views };

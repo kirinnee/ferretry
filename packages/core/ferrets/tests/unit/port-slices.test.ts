@@ -165,7 +165,7 @@ interface FerretsApiAtBase {
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-/** Pins the pre-split interface, excluding the additive trash methods (`trashPaths` is exercised by the safe-trash tests). */
+/** Pins the pre-split interface, excluding the additive trash methods (`trashPaths` is exercised by the safe-trash tests) and the additive read `boundConversation`. */
 const composedIsTheBaseInterface: Equal<
   FerretsApiAtBase,
   Omit<
@@ -186,6 +186,7 @@ const composedIsTheBaseInterface: Equal<
     | 'reading'
     | 'endedBetweenTurns'
     | 'lastResumedAt'
+    | 'boundConversation'
   >
 > = true;
 

@@ -16,8 +16,9 @@ import {
 import { InstantSchema, NonNegativeFiniteSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contract';
-import { DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
+import { DEFAULT_DECISION_ENDPOINT, DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
 import { WARDEN_JEV_KEY_REFERENCE } from './jev-key.ts';
+import { OnePressReportSchema, WardenAutoMoveLoginsSchema } from './one-press.ts';
 import {
   barWords,
   dollars,
@@ -182,6 +183,18 @@ const ConfigShape = {
 /** The effective settings: every key present. */
 export const WardenConfigSchema = z.strictObject(ConfigShape);
 export type WardenConfig = z.infer<typeof WardenConfigSchema>;
+
+/**
+ * What a machine's answer may leave out and the page still opens: the near-limit number, which a machine that predates it does not send. The
+ * page offers no field for it for now, so it says nothing about it; the default stands in the parsed config (never written back).
+ */
+const withNearLimitDefault = (answer: unknown): unknown => {
+  if (typeof answer !== 'object' || answer === null || !('autoMove' in answer)) return answer;
+  const moving = (answer as { autoMove: unknown }).autoMove;
+  if (typeof moving !== 'object' || moving === null || 'nearLimitPercent' in moving) return answer;
+  return { ...answer, autoMove: { ...moving, nearLimitPercent: DEFAULT_WARDEN_AUTO_MOVE.nearLimitPercent } };
+};
+const WardenConfigAnsweredSchema = z.preprocess(withNearLimitDefault, WardenConfigSchema);
 /**
  * `jev` in `warden.yaml`: which secret the Jev guard spends. Unset, the kernel answers `not_configured` and the guard
  * `not_set`, as before: nothing is sent and nothing is spent. It is the kernel's to read (`kernel.secrets`), not a
@@ -228,7 +241,11 @@ export type WardenSettingsPatch = z.infer<typeof WardenSettingsPatchSchema>;
  * A settings save as the route reads it: the patch, and optionally `nameJevKey`, which asks the SAME write to also
  * name the Jev key (`jev.key`), so a first save that must name it is one write of `warden.yaml`, never two.
  */
-export const WardenSettingsSaveSchema = WardenSettingsPatchSchema.extend({ nameJevKey: z.boolean().optional() });
+export const WardenSettingsSaveSchema = WardenSettingsPatchSchema.extend({
+  nameJevKey: z.boolean().optional(),
+  /** The logins this one save marks, or stops marking, "allowed for automatic moves" (one save, one passkey: `one-press.ts`). */
+  autoMoveLogins: WardenAutoMoveLoginsSchema.optional(),
+});
 
 /**
  * ON, AND FREE: the sweep runs every two minutes and its rules flag what they find, but both triage layers are off, so
@@ -324,6 +341,27 @@ export function wardenNotes(written: unknown): readonly string[] {
   return parts.length === 0 ? [] : [parts.join(' ')];
 }
 
+/** Where the Warden's own Jev checks go: the named address, else TypeSafe's own. */
+const jevAddress = (endpoint: string | undefined): string => endpoint ?? DEFAULT_DECISION_ENDPOINT;
+
+/** An address by its host only (an address can hold a key in its path, and the sentence is logged as written). */
+const hostOf = (endpoint: string | undefined): string => {
+  try {
+    return new URL(jevAddress(endpoint)).host;
+  } catch {
+    return 'an address that is not readable';
+  }
+};
+
+/**
+ * A daily amount for a sentence the approval window shows (it hides what is past 159 characters): as written while it is short,
+ * else rounded UP to four places, so the line never says less than the file allows and the end of the sentence stays in view.
+ */
+function windowDollars(value: number): string {
+  const written = dollars(value);
+  return written.length <= 9 ? written : `$${String(Math.ceil(value * 10_000) / 10_000)}`;
+}
+
 /**
  * Which edits of `warden.yaml` LOOSEN what the warden may do or spend (§7.2): a loosening edit is held for the owner.
  * Each entry is a plain sentence naming what widened. Switching things off, lowering a cap or raising a bar never loosens.
@@ -337,10 +375,10 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
     if (!was.mayActAlone[act] && now.mayActAlone[act]) out.push(MAY_ACT_ALONE_WORDS[act]);
   if (!was.layers.jev && now.layers.jev)
     out.push(
-      `Jev (TypeSafe AI) may look at ferrets that look stuck: it gets their last turns and screen, may act where the Warden may, and ${
+      `Jev (TypeSafe AI) gets the end of the screen of ferrets that look stuck, and a short note; it may act where the Warden may, and ${
         now.guard.usdPerMillionInputTokens === 0
           ? 'has no daily limit'
-          : `may spend up to ${dollars(now.caps.jevUsdPerDay)} a day`
+          : `may spend up to ${windowDollars(now.caps.jevUsdPerDay)} a day`
       }`,
     );
   if (!was.layers.llm && now.layers.llm)
@@ -365,6 +403,16 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   if (now.guard.threshold < was.guard.threshold)
     out.push(
       `Jev’s word that a ferret can be left alone, or is stuck, counts from ${percent(now.guard.threshold)} sure (was ${percent(was.guard.threshold)})`,
+    );
+  if (jevAddress(now.guard.endpoint) !== jevAddress(was.guard.endpoint))
+    out.push(
+      hostOf(now.guard.endpoint) === hostOf(was.guard.endpoint)
+        ? `Jev checks may go to another path on ${hostOf(now.guard.endpoint)}`
+        : `Jev checks may go to ${hostOf(now.guard.endpoint)}, which then gets your Jev key and the end of ferrets’ screens`,
+    );
+  if (now.guard.model !== was.guard.model)
+    out.push(
+      `Jev checks may ask the model ${now.guard.model}, which can cost more than Ferretry counts (was ${was.guard.model})`,
     );
   if (!was.autoMove.enabled && now.autoMove.enabled) out.push(AUTO_MOVE_WORDS);
   if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour)
@@ -800,7 +848,7 @@ export type WardenFerretNotice = z.infer<typeof WardenFerretNoticeSchema>;
 export const WardenStatusViewSchema = z.looseObject({
   /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
   mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
-  config: WardenConfigSchema,
+  config: WardenConfigAnsweredSchema,
   /** Recorded outage history, never a probe triggered by reading status. Absent means unknown. */
   network: z.strictObject({ offline: z.boolean(), since: InstantSchema.optional() }).optional(),
   lastSweepAt: InstantSchema.optional(),
@@ -938,7 +986,7 @@ export const WardenLoginViewSchema = z.strictObject({
   available: z.array(z.string().min(1)),
 });
 export const WardenConfigViewSchema = z.strictObject({
-  config: WardenConfigSchema,
+  config: WardenConfigAnsweredSchema,
   accounts: z.array(WardenAccountSchema),
   warnings: z.array(z.string()),
   login: WardenLoginViewSchema.optional(),
@@ -949,5 +997,7 @@ export const WardenConfigViewSchema = z.strictObject({
    * fact about a reference, never the key. Absent from a daemon that predates it: the card then says what it did.
    */
   jevKey: z.enum(['named', 'not_named']).optional(),
+  /** On a save that also moved login marks: every file it meant to write and which are in effect (`one-press.ts`). */
+  onePress: OnePressReportSchema.optional(),
 });
 export type WardenConfigView = z.infer<typeof WardenConfigViewSchema>;
