@@ -119,6 +119,16 @@ describe('the request coach', () => {
     should(world.sent[1]?.message).containEql('fy agenda add');
   });
 
+  it('should still say the word, for an agenda that is on, when the look-up of the plugins fails', async () => {
+    const { world, ports } = stand();
+    const failing = (): boolean => {
+      throw new Error('no plugins');
+    };
+    const look = await new WardenRequestCoach({ ...ports, agendaOn: failing }).look();
+    should(look.coached).eql(['ryu']);
+    should(world.sent[0]?.message).containEql('fy agenda add');
+  });
+
   it('should coach the ferret again when it ends another turn on a question', async () => {
     const { world, coach } = stand();
     await coach.look();
