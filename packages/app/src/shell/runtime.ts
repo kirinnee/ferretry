@@ -278,8 +278,6 @@ export class ShellRuntime {
       (daemon, rows) => {
         const connection = this.#connections.get(daemon);
         const inventory = connection?.kind === 'connected' ? connection.client.inventory : undefined;
-        // Away, the remembered list still stands there: a grants read nobody answered is that same silence.
-        if (rows === undefined && this.openedAway(daemon)) return;
         if (inventory?.kind === 'unreadable' && inventory.versionUnsupported === true) return;
         // A grants read that failed while the plugin list got no answer either (a daemon restarting, a timeout) is the same
         // silence: `ShapeMemory` keeps both lists through it, so it must not forget the grants one answer earlier.

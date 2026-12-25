@@ -8,7 +8,9 @@ import { RelaySessionError } from '../../../src/session/session-client.ts';
 import { ShapeMemory } from '../../../src/shell/shape-memory.ts';
 import { openedAwayWords } from '../../../src/shell/settings-offline-line.tsx';
 import { memoryStore } from '../../../src/storage/records.ts';
-import { CORE, inventoryOf } from '../client/fixtures.ts';
+import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 import { bootApp, pass } from './frame-fixtures.tsx';
 
 const remembering = (): ShapeMemory => {
@@ -30,11 +32,16 @@ const remembering = (): ShapeMemory => {
 };
 
 describe('a page opened while its machine is off', () => {
-  test('stays, says so above it, and is marked for every loader under it; the remembered grants stay too', async () => {
-    const shape = remembering();
+  test('stays, says so above it, and is marked for every loader under it', async () => {
     const gone = Promise.reject(new RelaySessionError('the connection was lost', 1006));
     gone.catch(() => undefined);
-    const app = await bootApp({ surfaces: [], machines: ['ws'], path: '/d/ws', shape, holdInventory: gone });
+    const app = await bootApp({
+      surfaces: [],
+      machines: ['ws'],
+      path: '/d/ws',
+      shape: remembering(),
+      holdInventory: gone,
+    });
     try {
       await pass(5_000);
       expect(app.view.container.querySelector('[data-settings-offline]')).toBeNull();
@@ -45,7 +52,6 @@ describe('a page opened while its machine is off', () => {
       expect(app.view.container.querySelector('main[data-machine-offline]')).not.toBeNull();
       expect(app.view.container.textContent).not.toContain('Can’t read what');
       expect(app.view.container.textContent).not.toContain("Can't read what");
-      expect(shape.read('ws', 'dev').grants?.get('fleet')?.use).toBe(true);
     } finally {
       await app.view.unmount();
     }
@@ -60,5 +66,29 @@ describe('a page opened while its machine is off', () => {
     } finally {
       await app.view.unmount();
     }
+  });
+
+  test('a machine that is restarting ("503" to everything) does not take what this device remembers it may do', async () => {
+    const shape = remembering();
+    const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+    daemons.add({ daemon: 'ws', machine: 'ws-host', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+    const transport = new FakeTransport(() => json({ error: 'the machine is starting' }, 503));
+    const runtime = new ShellRuntime({
+      appVersion: '5.0.0',
+      surfaces: CORE,
+      daemons,
+      shape,
+      connect: async () => transport,
+      openingGraceMs: 0,
+    });
+    runtime.connection('ws');
+    for (let turn = 0; turn < 200 && !runtime.openedAway('ws'); turn += 1) await Bun.sleep(5);
+    expect(runtime.openedAway('ws')).toBe(true);
+    // The feed coming back is what re-reads the grants: that read waits for a live list, so a "503" is never taken for an answer.
+    transport.openFeed();
+    await Bun.sleep(50);
+    expect(transport.paths()).not.toContain('GET /v1/grants');
+    expect(shape.read('ws', 'dev').grants?.get('fleet')?.use).toBe(true);
+    runtime.daemons.remove('ws');
   });
 });
