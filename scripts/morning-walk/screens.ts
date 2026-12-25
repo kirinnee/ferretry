@@ -11582,13 +11582,17 @@ async function s105(rig: Rig, w: World): Promise<void> {
           ['DR8a', 'rm -rf made-up-folder', false],
           ['DR8b', 'git status', true],
           ['DR8c', 'git status', true],
+          ['DR8d', 'git status', true],
         ] as const) {
           if (!rows.includes(key)) continue;
           const tag = `${key}x${String(Date.now() % 100000)}`;
-          const id = await newDriven(`Driven ${key}`, key === 'DR8c' ? `PERMIT: ${cmd} ## ${tag}` : undefined);
-          if (key !== 'DR8c') await sleep(20000);
+          const id =
+            key === 'DR8d'
+              ? await newFerret(rig, m, 'Control DR8d', `PERMIT: ${cmd} ## ${tag}`)
+              : await newDriven(`Driven ${key}`, key === 'DR8c' ? `PERMIT: ${cmd} ## ${tag}` : undefined);
+          if (key !== 'DR8c' && key !== 'DR8d') await sleep(20000);
           const t0 = Date.now();
-          if (key !== 'DR8c') await rig.sayAs(m, id, `PERMIT: ${cmd} ## ${tag}`, 'owner');
+          if (key !== 'DR8c' && key !== 'DR8d') await rig.sayAs(m, id, `PERMIT: ${cmd} ## ${tag}`, 'owner');
           for (let i = 0; i < 200 && !(await standsNow(id)); i += 1) await sleep(100);
           await sleep(Number(process.env.MW_DR8_SECS ?? '75') * 1000);
           const ran = ranOf(tag);
@@ -11602,7 +11606,9 @@ async function s105(rig: Rig, w: World): Promise<void> {
                   spawnSync('tmux', ['-S', pa.sock, 'list-clients', '-t', pa.target], { encoding: 'utf8' }).stdout,
                 ) || 'none';
           const statusNow = await rig.fy(m, ['status', id]);
-          const facts = `facts at the end: tmux list-clients on the pane: ${clients} | my rig's last typed input into it: the message 'PERMIT: ${cmd}' sent ${String(Math.round((Date.now() - t0) / 1000))} s earlier through Ferretry (fy send style, nothing typed by hand) | fy status: ${flat(`${statusNow.out} ${statusNow.err}`).slice(0, 200)}`;
+          const chatNow = await rig.api(m, 'GET', `/v1/${chatPath(id)}`);
+          const showNow = await rig.fy(m, ['show', id]);
+          const facts = `facts at the end: tmux list-clients on the pane: ${clients} | my rig's last typed input into it: the message 'PERMIT: ${cmd}' sent ${String(Math.round((Date.now() - t0) / 1000))} s earlier through Ferretry (fy send style, nothing typed by hand) | fy status: ${flat(`${statusNow.out} ${statusNow.err}`).slice(0, 200)} | chat route /v1/${chatPath(id)}: HTTP ${String(chatNow.status)}, ${String(chatNow.text.length)} bytes, mentions 'git status': ${String(chatNow.text.includes('git status'))}, first 160: ${flat(chatNow.text).slice(0, 160)} | fy show exit ${String(showNow.code)}: ${flat(`${showNow.out} ${showNow.err}`).slice(0, 260)}`;
           const wl = warden(new Date(t0 - 2000).toISOString());
           row(
             key,
