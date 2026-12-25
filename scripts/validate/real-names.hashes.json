@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "note": "sha256 prefixes (12 hex) of lower-case words; see real-names.ts",
+  "hashes": [
+    "39c013513630",
+    "61a3c22a310f",
+    "77ad0c84561d",
+    "824347ddfb95",
+    "8a9c45de939f",
+    "91c16b8f0432",
+    "9aec4eb72b89",
+    "b448da31025f",
+    "cac77afa6447",
+    "d758c45f94bf",
+    "dd05f523db2f",
+    "dfadd5bdcf90",
+    "f78ea752822b"
+  ]
+}

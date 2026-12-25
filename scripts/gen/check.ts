@@ -40,6 +40,7 @@ import { check as privateFiles } from '../validate/private-files.ts';
 import { check as pluginGraph } from '../validate/plugin-graph.ts';
 import { check as portsPending } from '../validate/ports-pending.ts';
 import { check as readScoped } from '../validate/read-scoped.ts';
+import { check as realNames } from '../validate/real-names.ts';
 import { check as registriesFresh } from '../validate/registries-fresh.ts';
 import { check as securityIndex } from '../validate/security-index.ts';
 import { check as screenPaths } from '../validate/screen-paths.ts';
@@ -89,6 +90,7 @@ export const CHECKS: readonly Check[] = [
   vocabulary,
   pins,
   privateFiles,
+  realNames,
 ];
 
 /** Checks that read one package when `--package` is given; the rest are whole-graph and run unscoped. */
