@@ -4,8 +4,8 @@
  * the block, so a file without it reads exactly as before.
  *
  * What loosens: a number going DOWN tightens (fewer rounds, fewer minutes, fewer sends back, thinking earlier). Everything else
- * is held for the owner: more of any number, how many makers and areas (more review costs more, fewer checks less), the loop
- * used, which loop, and every command list (a command runs as the lead, so a list is one value and never quoted).
+ * is held for the owner: more of any number, how many makers and areas (more review costs more, fewer checks less), and every
+ * command list (a command runs as the lead, so a list is one value and never quoted).
  *
  * The two files are judged differently. The machine file is compared with the defaults a missing block means. A project's block
  * REPLACES the machine's values key by key, and the project's own file cannot see the machine's, so a default is no yardstick
@@ -38,11 +38,11 @@ export const REBUILD_RULES: LooseningRules = {
   ],
 };
 
+type Meant = Omit<RebuildWritten, 'engine' | 'loop'>;
+
 /** The numbers and words a block that says nothing stands for, so a machine file is judged against what held before it. */
-const { engine, loop, rounds, makers, areas, thinkAfter, sentBack, minutes, quickFix } = DEFAULT_REBUILD;
-const STANDING: Required<RebuildWritten> = {
-  engine,
-  loop,
+const { rounds, makers, areas, thinkAfter, sentBack, minutes, quickFix } = DEFAULT_REBUILD;
+const STANDING: Required<Meant> = {
   rounds,
   makers,
   areas,
@@ -52,10 +52,17 @@ const STANDING: Required<RebuildWritten> = {
   quickFix: [...quickFix],
 };
 
+/** Without the two keys that mean nothing any more: writing, changing or dropping them loosens nothing. */
+const meant = (block: RebuildWritten | undefined): Meant | undefined => {
+  if (block === undefined) return undefined;
+  const { engine: _engine, loop: _loop, ...rest } = block;
+  return rest;
+};
+
 /** The document with every key of the block named: the written ones over what holds when nothing is written. */
 const withStanding = <Doc extends { readonly build?: RebuildWritten | undefined }>(doc: Doc | undefined): unknown => ({
   ...doc,
-  build: { ...STANDING, ...doc?.build, minutes: { ...STANDING.minutes, ...doc?.build?.minutes } },
+  build: { ...STANDING, ...meant(doc?.build), minutes: { ...STANDING.minutes, ...doc?.build?.minutes } },
 });
 
 /** The block's own loosenings, judged on the two documents as they stand (either may be absent: then the standing values). */
@@ -87,8 +94,8 @@ export const projectBuildLoosens = (
   before: { readonly build?: RebuildWritten | undefined } | undefined,
   after: { readonly build?: RebuildWritten | undefined } | undefined,
 ): readonly string[] => {
-  const was = { build: before?.build };
-  const now = { build: after?.build };
+  const was = { build: meant(before?.build) };
+  const now = { build: meant(after?.build) };
   const added = REBUILD_RULES.lower
     .filter(path => valueAt(was.build, path) === undefined && valueAt(now.build, path) !== undefined)
     .map(path => `${path} was added`);

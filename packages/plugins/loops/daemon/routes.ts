@@ -168,8 +168,7 @@ export function loopRoutes(deps: LoopRouteDeps) {
       rule: async ({ call, params, body }) =>
         await roundRuns.rule(loopCaller(call), requestId(call), params.task, body),
       startRounds: async ({ call, params, body }) => {
-        const start = (await deps.rebuild?.start.wanted(params.task)) === true ? deps.rebuild?.start : undefined;
-        return await (start ?? roundRuns).start(loopCaller(call), requestId(call), params.task, body);
+        return await (deps.rebuild?.start ?? roundRuns).start(loopCaller(call), requestId(call), params.task, body);
       },
       stopRounds: async ({ call, params, body }) => await roundRuns.stop(loopCaller(call), params.task, body),
       roundRun: async ({ params }) => {

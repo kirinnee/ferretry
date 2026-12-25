@@ -37,15 +37,17 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  // A loop starts many ferrets, so the owner turns it on; until then nothing speaks of it.
+  startsOff: true,
   kinds: ['command', 'view'],
 
-  needs: { ferrets: FerretsPort },
-  // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
+  // A loop builds a task and a watch looks at one, so with tasks off there is no loop.
+  needs: { ferrets: FerretsPort, board: BoardPort },
+  // E10: the round runner reads CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
   // commands inside the lead's limits (Placement), and names who MAKES each reviewer runtime (Runtimes), so two reviewers of one maker
   // are refused at the start. Each is optional: a plugin that is off leaves a run waiting, never failing.
   /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe; Decisions (E13): the Warden's decision API and cheap model, asked only when a watch's rules leave a doubt. */
   uses: {
-    board: BoardPort,
     asks: AsksPortV2,
     agenda: AgendaPort,
     pulls: PullsPort,

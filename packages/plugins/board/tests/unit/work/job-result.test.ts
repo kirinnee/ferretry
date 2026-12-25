@@ -140,7 +140,14 @@ describe('the words', () => {
     );
   });
   it('should say first that the change is not committed, in a line that fits', () => {
-    const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false, notCommitted: true, ...PLAIN };
+    const base: ResultRecord = {
+      task: job(),
+      by: 'Nova',
+      words: 'Done.',
+      reviewed: false,
+      notCommitted: true,
+      ...PLAIN,
+    };
     should(resultWords(base).premise).equal('The change lies in the folder, not committed. Finished without a loop.');
     for (const askedLoopNone of ['one-runtime', 'no-git', 'no-plan', 'empty-part'] as const)
       should(resultWords({ ...base, askedLoopNone }).premise.length).be.belowOrEqual(160);

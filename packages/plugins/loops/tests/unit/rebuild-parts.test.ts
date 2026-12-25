@@ -31,18 +31,16 @@ const refusal = async (work: Promise<unknown>): Promise<ApiError> => {
   throw new Error(`expected a refusal, got ${String(error)}`);
 };
 
-const starting = async (setup?: Parameters<typeof rebuildRig>[0], loopOf?: () => Promise<'yes' | 'no' | undefined>) => {
+const starting = async (setup?: Parameters<typeof rebuildRig>[0]) => {
   const r = await rebuildRig(setup);
   r.w.db.exec('DELETE FROM round_runs');
   const kicks: string[] = [];
   const start = new RebuildStart({
     runs: r.runs,
     board: r.fakes.board,
-    choice: loopOf === undefined ? r.fakes.board : { loopOf },
     ferrets: r.fakes.loopFerrets,
     limits: r.fakes.limits,
     commands: { reaches: (_lead, folder) => folder.startsWith('/work/lead') },
-    settings: () => r.fakes.settings,
     nowMs: () => r.fakes.now,
     kick: () => kicks.push('kick'),
   });
@@ -83,15 +81,6 @@ describe('putting a task on the rebuild loop', () => {
     expect(refused).toMatchObject({ status: 422 });
     expect(String((refused as Error).message)).toContain('fy task stage F12 spec --reason "<why>"');
     expect(String((refused as Error).message)).toContain(step);
-  });
-
-  it('should be asked for only where the project’s file says so', async () => {
-    const { r, start } = await starting();
-    expect(await start.wanted('F12')).toBe(false);
-
-    r.fakes.settings = { ...DEFAULT_REBUILD, engine: 'rebuild' };
-
-    expect(await start.wanted('F12')).toBe(true);
   });
 
   it.each<[string, Parameters<typeof rebuildRig>[0], number, string]>([
@@ -143,14 +132,6 @@ describe('putting a task on the rebuild loop', () => {
       404,
       'no task',
     ],
-    [
-      'a task the owner wants built without a loop',
-      f => {
-        f.loop = 'no';
-      },
-      422,
-      'fy task loop F12 yes',
-    ],
     ['a runtime nobody made', f => void f.noRuntime.add('codex-review'), 422, 'there is no runtime codex-review'],
     [
       'the brake',
@@ -197,13 +178,6 @@ describe('putting a task on the rebuild loop', () => {
     expect((await refusal(start.start({ kind: 'owner' }, 'd', 'F12', REQUEST))).message).toContain('--lead');
     r.fakes.board.facts = async () => await Promise.reject(new Error('off'));
     expect((await refusal(start.start(LEAD, 'e', 'F12', REQUEST))).status).toBe(503);
-  });
-
-  it('should say that the Board cannot be read when it cannot say whether a loop is wanted', async () => {
-    const { start, kicks } = await starting(undefined, async () => await Promise.reject(new Error('off')));
-
-    expect((await refusal(start.start(LEAD, 'a', 'F12', REQUEST))).status).toBe(503);
-    expect(kicks).toEqual([]);
   });
 
   it('should answer the run that goes on already, and refuse it to another lead and to a used request id', async () => {
@@ -340,11 +314,32 @@ describe('the words of a pass', () => {
 });
 
 describe('the seam in today’s runner', () => {
+  it('should end a run of the loop that is gone once: stopped, its ferrets too, its lead told, over a restart, and start nothing', async () => {
+    const r = await rig();
+    await r.ticks(2);
+    const builder = r.fakes.started.length;
+    expect(builder).toBeGreaterThan(0);
+    const seam = {
+      gone: 'this kind of loop is gone',
+      owns: () => false,
+      stop: async () => undefined,
+      passWords: async () => undefined,
+    };
+
+    await r.ticks(3, r.build(seam));
+    await r.ticks(3, r.build(seam));
+
+    expect(await r.run()).toMatchObject({ state: 'stopped', reason: 'this kind of loop is gone' });
+    expect(r.fakes.sent.filter(each => each.message.includes('this kind of loop is gone'))).toHaveLength(1);
+    expect(r.fakes.started).toHaveLength(builder);
+  });
+
   it('should neither step nor stop a run of the other loop itself, and ask it for the words of its pass', async () => {
     const stopped: string[] = [];
     const config: RoundRunConfig = { ...REBUILD_CONFIG };
     const r = await rig(config);
     const mine = r.build({
+      gone: 'this kind of loop is gone',
       owns: run => run.config.loop === 'rebuild',
       stop: async (_run, reason) => void stopped.push(reason),
       passWords: async (_entry, commit) => `ours: ${commit}`,

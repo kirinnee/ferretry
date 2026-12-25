@@ -26,7 +26,7 @@ import { History } from './history.ts';
 import { leadFolder } from './lead-folder.ts';
 import { NowSource } from './now.ts';
 import { type RepairTaker, resultsWiring } from './pass-results-wiring.ts';
-import type { LoopChoice, LoopElsewhere, LoopParts } from './ports.ts';
+import type { LoopElsewhere, LoopParts } from './ports.ts';
 import { missingRuntimes } from './runtimes-here.ts';
 import { type SeatOfFerret, SeatStore } from './seat-store.ts';
 import { RebuildStart, passWords } from './start.ts';
@@ -37,6 +37,13 @@ import { createSeatWords } from './words.ts';
 /** How often every run is looked at. An answer, a start and an ended ferret make it look at once. */
 const REBUILD_TICK_SECONDS = 15;
 const REBUILD_JOB = 'loops-rebuild';
+
+/**
+ * Said to the lead of a run that an older program started with the loop that is gone, once, at the first look of this one. The run is ended
+ * as stopped (its ferrets are stopped as at every end) and stays readable; nothing is started in its place.
+ */
+const OLD_LOOP_GONE =
+  'an update took this older kind of loop away. Its ferrets are stopped and its work is still in the folder. Start the loop again if the task still needs one';
 
 /** Who sits where, what a weighing is about, and the one write of an answer (which makes the engine look at once). */
 interface LoopAnswers {
@@ -95,8 +102,6 @@ export function buildRebuild(input: {
   };
   const settings = (project: string): RebuildSettings =>
     readRebuild(kernel.config.file(LOOP_CEILING_CONFIG), kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project));
-  // With or without a loop is the Board's own answer; a Board that cannot say leaves it open.
-  const choice: LoopChoice = parts.board;
   const tries = triesAdapter(host);
   const nowMs = (): number => kernel.clock.nowMs();
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
@@ -110,7 +115,7 @@ export function buildRebuild(input: {
     missingRuntimes(() => uses.runtimes.current()),
   );
   const history = new History(rounds, books);
-  const shared = { ...parts, rounds, books, seats, ferrets, choice, settings, nowMs, warn };
+  const shared = { ...parts, rounds, books, seats, ferrets, settings, nowMs, warn };
   const now = new NowSource({ ...shared, whyWaits: run => engine.whyWaits(run) });
   const commands = checksIn(host);
   const { results, repair, repairs } = resultsWiring({
@@ -146,6 +151,7 @@ export function buildRebuild(input: {
   });
   return {
     elsewhere: {
+      gone: OLD_LOOP_GONE,
       owns: run => RebuildEngine.owns(run),
       stop: async (run, reason) => await engine.stop(run, reason),
       passWords: passWords({ runs: parts.runs, books, board: parts.board, tries }),

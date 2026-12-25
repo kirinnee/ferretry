@@ -608,7 +608,6 @@ describe('a build that passed', () => {
     ['the task is moved', r => (r.fakes.task = facts({ stage: 'built' }))],
     ['the task is gone', r => (r.fakes.task = undefined)],
     ['the lead is gone', r => r.fakes.leads.clear()],
-    ['the owner wants no loop', r => (r.fakes.loop = 'no')],
   ])('should never become a stop when %s, also over a restart', async (_name, happens) => {
     const r = await stuck();
     happens(r);
@@ -664,13 +663,6 @@ describe('an end from outside', () => {
       'the yes is taken back',
       r => {
         r.fakes.task = facts({ specApproved: false });
-      },
-      'stopped',
-    ],
-    [
-      'the owner wants no loop',
-      r => {
-        r.fakes.loop = 'no';
       },
       'stopped',
     ],

@@ -15,7 +15,6 @@ import {
   type Ruling,
   type RuleRequest,
 } from '../../../contract/index.ts';
-import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { type LoopCaller, callerKey } from '../caller.ts';
 import type { RoundStore } from '../round-store.ts';
 import { LoopsStoreError } from '../store.ts';
@@ -81,7 +80,6 @@ export class RunsService {
       );
     if (facts.stage !== 'work')
       throw new ApiError(422, `${task} is in ${facts.stage ?? 'no stage'}: rounds run in the work stage`, 'invalid');
-    await this.requireLoop(task);
     const config = {
       folder: parsed.folder,
       runtimes: parsed.runtimes,
@@ -115,24 +113,6 @@ export class RunsService {
     if (row === undefined) throw new ApiError(500, `${task}'s run was not stored`, 'internal');
     this.deps.kick();
     return row;
-  }
-
-  /**
-   * "If user say no loop then no loop" (the owner, 24 Dec): a task decided to go without a loop is not put on rounds, whoever asks. The
-   * way back is the decision itself, so the task's page and its rounds never say two things. Rounds that run already are left alone:
-   * asking for them again answers as ever.
-   */
-  private async requireLoop(task: string): Promise<void> {
-    if ((await this.deps.runs.get(task))?.state === 'active') return;
-    const loop = await this.deps.board.loopOf(task).catch((error: unknown) => {
-      throw new ApiError(503, `the Board could not be read: ${String(error)}`, 'unavailable');
-    });
-    if (loop !== 'no') return;
-    throw new ApiError(
-      422,
-      `${task} goes without a loop, so no rounds start: build it, run its checks and report. If it shall have a loop after all: ${SHOWN_COMMANDS.taskLoop(task)} (if the owner had said no, or read or approved its plan: ask the owner first, then add --said "<the owner's exact words>")`,
-      'invalid',
-    );
   }
 
   /**

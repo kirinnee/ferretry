@@ -19,8 +19,8 @@ describe('the rebuild loop’s answer routes, over the daemon half as it is wire
   });
 });
 
-describe('which loop a start begins', () => {
-  // A task neither loop takes: each refuses it in its own words, which shows who was asked.
+describe('a start', () => {
+  // A task no loop takes: the refusal's words show who was asked.
   const board = {
     card: async () => ({
       id: 'F12',
@@ -31,17 +31,14 @@ describe('which loop a start begins', () => {
       work: { stage: 'work', kind: 'act' },
     }),
   };
-  test.each([
-    ['today', 'rounds are for make tasks'],
-    ['rebuild', 'a loop builds make tasks'],
-  ])('is what the settings say: %s', async (engine, words) => {
-    const w = await world({ loops: { rounds: ROUNDS }, 'loops.yaml': { build: { engine } } }, { board });
+  test('is always this loop’s, whatever an old settings file still says', async () => {
+    const w = await world({ loops: { rounds: ROUNDS }, 'loops.yaml': { build: { engine: 'today', loop: 'never' } } }, { board });
     const body = { folder: '/work/lead', lead: 'fy-lead', runtimes: { builder: 'one', reviewers: ['two'] } };
 
     const answer = await w.host.request('POST', '/v1/rounds/F12/start', { body });
 
     expect(answer.status).toBe(422);
-    expect(JSON.stringify(answer.json())).toContain(words);
+    expect(JSON.stringify(answer.json())).toContain('a loop builds make tasks');
     await w.host.stop();
   });
 });
