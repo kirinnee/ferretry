@@ -252,7 +252,21 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       if (round !== undefined && !/^[1-9][0-9]{0,5}$/u.test(round)) return usage('--round is a whole number from 1');
       const json = has(invocation, 'json');
       const answer = await readRound(api, task, round);
-      io.out(json ? JSON.stringify(answer) : renderRound(answer));
+      // The small notes of the whole run are listed, so the other rounds' findings are read too (never for --json or a named round).
+      const others =
+        json || round !== undefined || answer.round === null
+          ? []
+          : await Promise.all(
+              answer.rounds.filter(n => n !== answer.round?.n).map(n => readRound(api, task, String(n))),
+            );
+      io.out(
+        json
+          ? JSON.stringify(answer)
+          : renderRound(
+              answer,
+              others.flatMap(other => other.round?.findings ?? []),
+            ),
+      );
       return OK;
     },
     'round finding': async invocation => {

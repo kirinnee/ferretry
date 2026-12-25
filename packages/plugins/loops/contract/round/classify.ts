@@ -36,8 +36,11 @@ const UNTRUSTED_LOW_LENSES: readonly Lens[] = ['security', 'data'];
 
 const hasReachPath = (finding: Finding): boolean => (finding.reachPath ?? '').trim().length > 0;
 
-/** Classifies one finding and says why. Total: every finding gets exactly one class. */
-export const classifyWithReason = (finding: Finding): Classification => {
+/**
+ * Classifies one finding and says why. Total: every finding gets exactly one class. `wasNeed`: the issue was a need in an earlier
+ * round, so "low" is no longer taken as written (a severity is not lowered silently; a ruling does that): it is judged as before.
+ */
+export const classifyWithReason = (finding: Finding, wasNeed = false): Classification => {
   const proof = proofOf(finding);
   const reading = finding.evidence.some(e => e.kind === 'code-reading' && hasDetail(e));
   if (finding.outsideDiff && !hasReachPath(finding)) {
@@ -47,6 +50,7 @@ export const classifyWithReason = (finding: Finding): Classification => {
     };
   }
   if (
+    !wasNeed &&
     finding.severity === 'low' &&
     !UNTRUSTED_LOW_LENSES.includes(finding.lens) &&
     !proof.some(e => e.kind === 'goal')
@@ -67,4 +71,19 @@ export const classify = (finding: Finding): FindingClass => classifyWithReason(f
 export const isSmallNote = (finding: Finding): boolean => {
   const { class: cls, reason } = classifyWithReason(finding);
   return cls === 'note' && reason === SMALL_REASON;
+};
+
+/**
+ * The small notes a whole run leaves unfixed: those of EVERY round, the same issue once (the latest wording), and none whose issue was a
+ * need in any round (that one was, or is being, fixed). Oldest round first.
+ */
+export const smallNotesOf = (
+  rounds: readonly { readonly notes: readonly Finding[]; readonly needs: readonly Finding[] }[],
+): readonly Finding[] => {
+  const blocking = new Set(rounds.flatMap(round => round.needs.map(need => need.issue)));
+  const byIssue = new Map<string, Finding>();
+  for (const note of rounds.flatMap(round => round.notes.filter(isSmallNote))) {
+    if (!blocking.has(note.issue)) byIssue.set(note.issue, note);
+  }
+  return [...byIssue.values()];
 };

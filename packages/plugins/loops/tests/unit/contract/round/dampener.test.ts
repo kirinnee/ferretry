@@ -340,7 +340,7 @@ describe('dampen: performance citation is per finding, before any grouping (r2 b
   const ranked = { ...none, rankedParams: ['RAM'] };
   const perf = (id: string, text: string, proof: string, over: Partial<Parameters<typeof finding>[0]> = {}) =>
     finding({ id, issue: 'I-ram', lens: 'performance', line: 7, text, evidence: [ev('input', proof)], ...over });
-  const cited = perf('low', 'RAM usage rises', 'RSS rises from 90 to 150 MiB', { severity: 'low' });
+  const cited = perf('low', 'RAM usage rises', 'RSS rises from 90 to 150 MiB', { severity: 'medium' });
   const uncited = perf('high', 'larger change', 'expected under 10, got 15', { severity: 'high' });
 
   test('an uncited high duplicate cannot erase the cited low need that shares its place', () => {
@@ -360,7 +360,7 @@ describe('dampen: performance citation is per finding, before any grouping (r2 b
 
   test('a code-reading duplicate that mentions the parameter does not promote an uncited proved finding', () => {
     const reading = perf('read', 'looks heavy', 'unused', {
-      severity: 'low',
+      severity: 'medium',
       evidence: [ev('code-reading', 'RAM may be involved')],
     });
     const r = dampen({ ...ranked, findings: [uncited, reading] });
@@ -486,5 +486,13 @@ describe('dampen: small notes', () => {
     const r = dampen({ ...none, findings: [low, raised] });
     should(r.needs.map(f => f.id)).eql(['r']);
     should(r.needs[0]?.severity).equal('medium');
+  });
+
+  test('an issue that was a need in an earlier round is judged as before when it comes back called low', () => {
+    const before = finding({ id: 'p', issue: 'I-p', severity: 'medium', evidence: [ev('test', 'old')] });
+    const back = finding({ id: 'q', issue: 'I-p', severity: 'low', evidence: [ev('test', 'again')] });
+    const r = dampen({ rulings: [], priorNeeds: [[before]], findings: [back] });
+    should(r.needs.map(f => f.id)).eql(['q']);
+    should(r.notes).eql([]);
   });
 });

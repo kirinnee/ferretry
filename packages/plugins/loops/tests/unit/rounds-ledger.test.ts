@@ -526,6 +526,8 @@ describe('the prompts carry the ledger’s open needs in full, by id', () => {
     expect(text).toContain('If you are not sure between two, take the higher');
     expect(text).toContain('A failing test or a wrong result for an input somebody can meet is at least medium');
     expect(text).toContain('does not block');
+    expect(text).toContain('goes under `--lens data` or `--lens security`, also when that lens is not one of yours');
+    expect(text).toContain('If only small notes are left, your verdict is `--ready`');
   });
 
   test('every reviewer prompt, fresh or woken, carries them with the verdict flags; none when nothing is open', () => {

@@ -53,8 +53,8 @@ import {
   BREAKER_MESSAGES,
   OWNER_CHOICES,
   evaluateBreaker,
-  isSmallNote,
   readMakeSpec,
+  smallNotesOf,
   stepBackLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
@@ -1035,7 +1035,7 @@ export class RoundRunner {
     if (!after.ok) return await this.headUnreadable(step, checkpoint.visit, after.error);
     if (headWaitReason(after.value, head) !== undefined) return;
     const unverified = (judgement.round?.verify ?? []).length;
-    const small = (judgement.round?.notes ?? []).filter(isSmallNote).length;
+    const small = smallNotesOf(ledger.rounds).length;
     const { outcome } = judgement;
     if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified, small);
     if (outcome.outcome === 'stop') return await this.tripped(step, checkpoint.visit, outcome.reason);

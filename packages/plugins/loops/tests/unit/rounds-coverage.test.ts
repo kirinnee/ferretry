@@ -196,7 +196,7 @@ describe('the runner on rows that are not what it wrote', () => {
     ]);
     await r.ticks(3);
     expect((await r.run())?.state).toBe('passed');
-    expect(r.fakes.ferretOf(1, 'verify-fnd-1')).toBeUndefined();
+    expect(() => r.fakes.ferretOf(1, 'verify-fnd-1')).toThrow('no verify-fnd-1 was started');
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
     expect(told?.message).toContain('1 small note(s) were written down and not fixed');
     expect(told?.message).toContain('fy round show F12');

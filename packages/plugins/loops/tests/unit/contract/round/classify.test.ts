@@ -6,6 +6,7 @@ import {
   EvidenceSchema,
   FindingSchema,
   isSmallNote,
+  smallNotesOf,
 } from '../../../../contract/index.ts';
 import { ev, finding } from './support.ts';
 
@@ -97,6 +98,18 @@ describe('classify', () => {
       const f = finding({ id: 'o', severity: 'low', outsideDiff: true });
       should(classify(f)).equal('note');
       should(isSmallNote(f)).be.false();
+    });
+  });
+
+  describe('the small notes of a whole run', () => {
+    const small = (id: string, issue: string) => finding({ id, issue, severity: 'low', evidence: [ev('test', id)] });
+
+    test('a note of round 1 is still listed after a pass in round 2, the same issue once, and none that became a need', () => {
+      const rounds = [
+        { notes: [small('a', 'I-a'), small('b', 'I-b')], needs: [] },
+        { notes: [small('a2', 'I-a')], needs: [finding({ id: 'n', issue: 'I-b' })] },
+      ];
+      should(smallNotesOf(rounds).map(f => f.id)).eql(['a2']);
     });
   });
 
