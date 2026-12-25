@@ -45,11 +45,15 @@ set -eu
 
 # ---- host tools -------------------------------------------------------------------------------------------
 
-# The one-line command that installs a package on this host, or the sentence to use when it is not known.
+# The one-line command that installs a package on this host, or the sentence to use when it is not known. The lines and their
+# order are the table in packages/std/src/package-managers.ts (the system's own manager, then Homebrew, then Nix; a Mac reads
+# only Homebrew and Nix); scripts/release/tests/package-managers.test.ts runs this function against that table.
 package_line() {
   if [ "${os}" = "darwin" ]; then
     if command -v brew >/dev/null 2>&1; then
       echo "brew install $1"
+    elif command -v nix >/dev/null 2>&1; then
+      echo "nix profile install nixpkgs#$1"
     else
       echo "brew install $1   (Homebrew itself is at https://brew.sh)"
     fi
@@ -65,6 +69,10 @@ package_line() {
     echo "sudo zypper install $1"
   elif command -v apk >/dev/null 2>&1; then
     echo "sudo apk add $1"
+  elif command -v brew >/dev/null 2>&1; then
+    echo "brew install $1"
+  elif command -v nix >/dev/null 2>&1; then
+    echo "nix profile install nixpkgs#$1"
   else
     echo "install $1 with your package manager"
   fi
@@ -81,42 +89,17 @@ git_is_usable() {
   return 0
 }
 
-# One line, only when git is missing: it is optional. The command for this system; on a Mac without Homebrew that is Apple's
-# Command Line Tools, which are large, so the sentence says so.
+# One line, only when git is missing: it is optional. It OFFERS the line of the package manager that is there (package_line: brew, apt,
+# dnf, yum, pacman, zypper, apk or nix) and runs nothing. On a Mac with neither Homebrew nor Nix the last way is Apple's Command Line
+# Tools, said as what it is: large, and the stub /usr/bin/git is never run to find out.
 git_hint() {
   git_is_usable && return 0
-  if [ "${os}" = "darwin" ]; then
-    if command -v brew >/dev/null 2>&1; then
-      git_line="brew install git"
-    else
-      git_line="xcode-select --install (Apple's Command Line Tools, several hundred megabytes) or brew install git"
-    fi
-  else
-    git_line="$(package_line git)"
-  fi
-  echo "ℹ️  git is optional: you need it only for projects with branches, worktrees and pull requests. To get it:  ${git_line}"
-}
-
-# True only when this is a Linux that runs on musl (Alpine) and has no glibc loader. Ferretry's programs are built for glibc, so
-# there nothing would start. It looks for the loaders a glibc system installs; failing that, `ldd --version` names musl. A
-# computer that HAS a glibc loader is never refused, and neither is one that cannot tell: in doubt the install goes on.
-is_musl_without_glibc() {
-  [ "${os}" = "linux" ] || return 1
-  for loader_dir in ${FY_INSTALL_LOADER_DIRS:-/lib /lib64 /usr/lib /usr/lib64}; do
-    for loader in "${loader_dir}"/ld-linux-*.so.* "${loader_dir}"/*-linux-gnu/ld-linux-*.so.*; do
-      [ -e "${loader}" ] && return 1
-    done
-  done
-  for loader_dir in ${FY_INSTALL_LOADER_DIRS:-/lib /lib64 /usr/lib /usr/lib64}; do
-    for loader in "${loader_dir}"/ld-musl-*.so.*; do
-      [ -e "${loader}" ] && return 0
-    done
-  done
-  command -v ldd >/dev/null 2>&1 || return 1
-  case "$(ldd --version 2>&1 </dev/null | head -n 1)" in
-  *[Mm]usl*) return 0 ;;
+  git_line="$(package_line git)"
+  case "${git_line}" in
+  "brew install git   ("*) git_line="xcode-select --install (Apple's Command Line Tools, several hundred megabytes), or get Homebrew from https://brew.sh and run: brew install git" ;;
+  "install git with your package manager") git_line="use your package manager to install git" ;;
   esac
-  return 1
+  echo "ℹ️  git is optional: you need it only for projects with branches, worktrees and pull requests. To get it:  ${git_line}"
 }
 
 # ---- asking -----------------------------------------------------------------------------------------------
@@ -683,12 +666,6 @@ main() {
   # Only darwin arm64 ships (no Intel mac) — fail clearly instead of 404ing on a missing archive.
   if [ "${os}" = "darwin" ] && [ "${arch}" = "amd64" ]; then
     echo "❌ Intel macOS is not supported (arm64 only)" >&2
-    exit 1
-  fi
-
-  # Alpine and any other musl Linux: say so BEFORE anything is asked or downloaded, and install nothing.
-  if is_musl_without_glibc; then
-    echo "❌ Ferretry does not run on Alpine (musl Linux) yet. Nothing was installed." >&2
     exit 1
   fi
 
