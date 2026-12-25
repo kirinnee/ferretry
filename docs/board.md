@@ -236,7 +236,7 @@ The refusal is `forbidden` and speaks to the caller, never of "sub-ferrets" at l
 `You are a sub-ferret, so you can't move tasks. You may note on and link a PR or branch to your own task, and drop or reassign tasks in your own subtree. For anything else ask your lead: fy send <lead-callsign> "…"`.
 A sub-ferret's own PR or branch link is always allowed; a commit or doc link, a `move` and a `focus` are judged against the task's **current holder**
 (assignee, else owner): the holder may, anyone else is refused. When the refused task is one the sub-ferret's lead holds, the last sentence is replaced by
-"Your lead holds this task: claim it first: fy task claim &F12", because claiming is what makes the sub-ferret the holder
+"Your lead holds this task: claim it first: fy task claim F12", because claiming is what makes the sub-ferret the holder
 ([Claiming a task](#claiming-a-task-your-lead-holds)). That hint is given only for those operations: every other refusal (`edit`, `block`, `reparent`, …)
 stays "ask your lead", since a claim does not unlock them. A drop or assign outside the caller's subtree reads "…you can't drop a task outside your own subtree…". A sub-ferret that leads a subtree of its own
 is therefore never told it can't manage that subtree ([Authority](#authority)); the agenda says what it allows the same way.
