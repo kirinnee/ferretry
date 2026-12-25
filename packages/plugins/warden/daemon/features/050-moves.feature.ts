@@ -213,6 +213,9 @@ function register({
       return await ferrets.launchFacts(sessionId as FerretId).catch(() => undefined);
     },
     ledger: moveLedger,
+    withdraw: async raiseKey => {
+      await agenda.withdrawMove(raiseKey);
+    },
     propose: async (proposal, because, reading) => {
       try {
         const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
