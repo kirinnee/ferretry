@@ -516,8 +516,9 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
         why: `${because}, and ${why.words}`,
         options: [
           {
-            label: `Sign ${from} in again${why.resumesItself === true ? ': the Warden resumes it by itself once it is signed in' : ''}`,
-            commands: [why.login === undefined ? 'fy login ls' : `fy login signin ${why.login}`],
+            // The message goes to a FERRET, and the sign-in is a person's alone (a ferret that runs it is refused): the lead asks the owner.
+            label: `Ask the owner to sign ${why.login ?? from} in again${why.resumesItself === true ? ': the Warden resumes it by itself once it is signed in' : ''}`,
+            commands: why.login === undefined ? ['fy login ls'] : [],
           },
           MOVE_TO_ANOTHER_FOR(ferret),
           stopIt,
