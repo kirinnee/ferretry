@@ -90,6 +90,9 @@ function installedPackage(): Installed {
   return installed;
 }
 
+/** `true` for a source file inside the Durian package (an importer Vite resolved to its real path). */
+const insideDurian = (importer: string, root: string): boolean => importer.startsWith(root + sep);
+
 /** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). */
 const shim = (name: string): string => fileURLToPath(new URL(`./hypermedia/durian-shims/${name}`, import.meta.url));
 const HELD_ENGINES = shim('held-engines.ts');

@@ -3,7 +3,7 @@
  *
  * The page is served with the exact `Content-Security-Policy` `packages/app/public/_headers` gives the app (Trusted Types
  * included: `require-trusted-types-for 'script'`, three named policies), and holds the REAL `Transcript` over one fake
- * assistant message: each of Durian's 84 fixtures (66 of its format, 18 hostile; the plan said 81 at v0.1.0) in turn. For each, after every stepped
+ * assistant message: each of Durian's 181 fixtures (92 of its format, 21 hostile, 68 of its parts' own) and three of ours in turn. For each, after every stepped
  * part is stepped and the first animation is opened in 3D, it measures:
  *   - 0 `securitypolicyviolation` events and 0 Trusted Types errors (the two are one event family, counted apart);
  *   - 0 uncaught errors and 0 requests to any origin but the scene's own (a `data:` / `blob:` URL is not a request out);
@@ -18,11 +18,13 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
+import { drawnStyles } from '../../../app/vite-durian.ts';
 import { buildWorkerChunk } from '../../support/vite-scene.ts';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 import { scanForHtmlSinks } from './support/sink-scan.ts';
@@ -33,7 +35,7 @@ const durianRoot = dirname(
 );
 
 /**
- * How many tests the 91 fixtures are dealt into, each `it.concurrent` (a fixture goes to part `index % PARTS`). Measured on a
+ * How many tests the fixtures (91 when this was measured, 184 now) are dealt into, each `it.concurrent` (a fixture goes to part `index % PARTS`). Measured on a
  * test server (32 cores, load 30-150, file alone, three runs per row): 4 parts 32.6 / 35.1 s, 8 parts 24.7 / 24.3 s (12 parts
  * 22.2 / 27.5 s: no clearer gain than 8). The work per fixture is CPU (opening a page) plus a fixed 250 / 500 ms look that
  * stays as it was, so more parts let one part's wait be another's work.
@@ -61,11 +63,13 @@ let slowWorkerCode = '';
 /** Every input of the split build, relative to `BUILD_CWD`: what the bundle holds. */
 let bundleInputs: readonly string[] = [];
 const FIXTURES: { readonly name: string; readonly file: string }[] = [];
+/** Messages of ours: a mermaid diagram and an attack through one (Durian's own fixtures until 0.6.2), and a cited list of references. */
+const OUR_MESSAGES = join(packageRoot, 'fixtures/durian-messages');
 
-/** Durian's `build-css.ts`, run the way the app's Vite plugin runs it (the package ships no `dist/`). */
+/** Durian's `build-css.ts`, run the way the app's Vite plugin runs it (the package ships no `dist/`), and the sheets the app keeps of it. */
 const durianCss = async (): Promise<string> => {
   const { buildCss } = (await import(join(durianRoot, 'scripts/build-css.ts'))) as { buildCss: () => string };
-  return buildCss();
+  return drawnStyles(buildCss());
 };
 
 /** The cwd the split build runs in: the metafile it prints names every input relative to it. */
@@ -115,9 +119,17 @@ beforeAll(async () => {
   ]);
   bundleInputs = built.inputs;
   const css = `${fixture.appCss}\n${await durianCss()}\n${SCENE_CSS}`;
-  for (const kind of ['format', 'hostile'])
-    for (const file of (await readdir(join(durianRoot, 'fixtures', kind))).sort())
-      FIXTURES.push({ name: `${kind}/${file}`, file: join(durianRoot, 'fixtures', kind, file) });
+  const parts = (await readdir(join(durianRoot, 'src/parts'), { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && existsSync(join(durianRoot, 'src/parts', entry.name, 'fixtures')))
+    .map(entry => ({ kind: `part-${entry.name}`, folder: join(durianRoot, 'src/parts', entry.name, 'fixtures') }));
+  for (const { kind, folder } of [
+    { kind: 'format', folder: join(durianRoot, 'fixtures/format') },
+    { kind: 'hostile', folder: join(durianRoot, 'fixtures/hostile') },
+    ...parts.sort((a, b) => a.kind.localeCompare(b.kind)),
+    { kind: 'ours', folder: OUR_MESSAGES },
+  ])
+    for (const file of (await readdir(folder)).filter(name => name.endsWith('.dh.md')).sort())
+      FIXTURES.push({ name: `${kind}/${file}`, file: join(folder, file) });
 
   server = Bun.serve({
     hostname: '127.0.0.1',
@@ -322,12 +334,14 @@ const expectClean = async (visit: Visit, label: string): Promise<void> => {
 };
 
 describe('Durian’s fixtures inside a transcript, under the real policy', () => {
-  it('has the 91 fixtures of the pinned version (73 of the format, 18 hostile) (a bump that adds or drops one is a review)', () => {
-    expect(FIXTURES.filter(f => f.name.startsWith('format/')).length).toBe(73);
-    expect(FIXTURES.filter(f => f.name.startsWith('hostile/')).length).toBe(18);
+  it('has the 181 fixtures of the pinned version and three of ours (a bump that adds or drops one is a review)', () => {
+    expect(FIXTURES.filter(f => f.name.startsWith('format/')).length).toBe(92);
+    expect(FIXTURES.filter(f => f.name.startsWith('hostile/')).length).toBe(21);
+    expect(FIXTURES.filter(f => f.name.startsWith('part-')).length).toBe(68);
+    expect(FIXTURES.filter(f => f.name.startsWith('ours/')).length).toBe(3);
   });
 
-  // The 91 fixtures are split into PARTS tests (every PARTS-th fixture each); a fixture has its own context and page. The tests are
+  // The fixtures are split into PARTS tests (every PARTS-th fixture each); a fixture has its own context and page. The tests are
   // `it.concurrent`, so they overlap and the file takes the time of one part, and a failure names its fixtures. No fixture is dropped:
   // every fixture is in exactly one part, each is still drawn in its own real Chromium page and judged by the same `expectClean`.
   for (const part of Array.from({ length: PARTS }, (_, index) => index))
@@ -349,14 +363,14 @@ describe('Durian’s fixtures inside a transcript, under the real policy', () =>
       }
       expect(failures).toEqual([]);
       // Only a hostile fixture may be over a pre-parse limit: no fixture of the format is shown as plain text.
-      expect(plain.filter(name => !name.startsWith('hostile/'))).toEqual([]);
+      expect(plain.filter(name => !/^hostile\/|\/hostile-/u.test(name))).toEqual([]);
     }, 300_000);
 });
 
 describe('a mermaid part is drawn by our sandbox renderer', () => {
   it('appears as an <img src="data:image/svg+xml…"> made in OUR frame, with no author svg or script in the page', async () => {
     const mid = ledger.length;
-    const visit = await open('fixture=format/09-diagram.dh.md');
+    const visit = await open('fixture=ours/mermaid.dh.md');
     try {
       await exercise(visit.page);
       const m = await visit.page.evaluate(() => {
@@ -383,17 +397,11 @@ describe('a mermaid part is drawn by our sandbox renderer', () => {
     }
   }, 60_000);
 
-  it('is not Durian’s in-page mermaid: its part, mermaid and DOMPurify-for-diagrams are not in the bundle', () => {
+  it('is ours: neither mermaid nor a part of Durian’s that would draw one is in the bundle', () => {
     const inputs = bundleInputs.map(path => path.replace(/\\/gu, '/'));
-    // The package's own in-page mermaid part, and the library it loads.
-    expect(
-      inputs.filter(path =>
-        /durian-markdown[^/]*\/(?:node_modules\/durian-markdown\/)?src\/react\/mermaid\.tsx$/u.test(path),
-      ),
-    ).toEqual([]);
     expect(inputs.filter(path => /\/node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?mermaid\//u.test(path))).toEqual([]);
-    // The host-drawn part, and the containers (`:::tabs`) that draw their body through the one renderer, ARE.
-    expect(inputs.some(path => /src\/react\/mermaid-host\.tsx$/u.test(path))).toBe(true);
+    // Our own part, and the containers (`:::tabs`) that draw their body through the one renderer, ARE.
+    expect(inputs.some(path => /app\/hypermedia\/mermaid-slot\.tsx$/u.test(path))).toBe(true);
     expect(inputs.some(path => /src\/react\/containers\.tsx$/u.test(path))).toBe(true);
   });
 
@@ -407,6 +415,45 @@ describe('a mermaid part is drawn by our sandbox renderer', () => {
     expect({ scanned: scan.scanned, inMetafile: own.length }).toEqual({ scanned: own.length, inMetafile: own.length });
     expect(scan.hits).toEqual([]);
   });
+});
+
+describe('a cited list of references, under the real policy', () => {
+  it('is drawn with its marks, opens a card on a tap, and a link in it leaves by the app’s own rule', async () => {
+    const visit = await open('fixture=ours/references.dh.md');
+    try {
+      const drawn = await visit.page.evaluate(() => ({
+        marks: [...document.querySelectorAll('.dh-doc .cite-mark')].map(mark => mark.textContent),
+        entries: document.querySelectorAll('.dh-doc .refs-item').length,
+        diff: document.querySelector('.dh-doc .code-block pre')?.textContent,
+      }));
+      expect(drawn.marks).toHaveLength(2);
+      expect(drawn.entries).toBe(2);
+      expect(drawn.diff).toBe('- old line\n+ new line');
+      await visit.page.locator('.dh-doc .cite-mark').first().tap();
+      expect(await until(visit.page, "document.querySelector('.cite-card') !== null", 5_000)).toBe(true);
+      const card = await visit.page.evaluate(() => {
+        const box = (document.querySelector('.cite-card') as HTMLElement).getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, high: window.innerHeight };
+      });
+      expect(card.left).toBeGreaterThanOrEqual(0);
+      expect(card.right).toBeLessThanOrEqual(390);
+      expect(card.top).toBeGreaterThanOrEqual(0);
+      expect(card.bottom).toBeLessThanOrEqual(card.high);
+      const before = visit.page.url();
+      const link = await visit.page.evaluate(() => {
+        const anchor = document.querySelector<HTMLAnchorElement>('.dh-doc .refs-item a[href^="https:"]');
+        // Kept from opening a tab in this test: what is read is what the listener made of the anchor.
+        document.addEventListener('click', event => event.preventDefault(), { once: true });
+        anchor?.click();
+        return { target: anchor?.target, rel: anchor?.rel };
+      });
+      expect(link).toEqual({ target: '_blank', rel: 'noopener noreferrer' });
+      expect(visit.page.url()).toBe(before);
+      await expectClean(visit, 'references');
+    } finally {
+      await visit.close();
+    }
+  }, 60_000);
 });
 
 describe('a message is read in the Durian worker, under the real policy', () => {

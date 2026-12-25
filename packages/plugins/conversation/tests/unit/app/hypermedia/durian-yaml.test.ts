@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { parse, setYamlParser, VERSION } from 'durian-markdown';
+import { readReferenceList } from '../../../../contract/cited-references.ts';
 import { configureDurian } from '../../../../app/hypermedia/durian.ts';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 
@@ -36,11 +37,25 @@ const EVERY_PART = [
   fence('references', '- id: smith2020', '  title: A paper'),
 ].join('\n\n');
 
-let calls = 0;
 beforeAll(() => {
   configureDurian();
 });
 afterAll(() => setYamlParser(null));
+
+/** Every YAML text Durian asks for while the app reads `text`. (`readMessage` sets its own parser first, so the spy goes in at the parse.) */
+function yamlReadFor(text: string): readonly string[] {
+  const read: string[] = [];
+  const spied = ((held: string, options?: Parameters<typeof parse>[1]) => {
+    setYamlParser(asked => {
+      read.push(asked.trim());
+      return readReferenceList(asked);
+    });
+    return parse(held, options);
+  }) as typeof parse;
+  expect(readMessage(text, 'yaml-', false, spied)).not.toBeNull();
+  configureDurian();
+  return [...new Set(read)];
+}
 
 describe('configureDurian', () => {
   it('is the pinned release (no later API under us)', () => {
@@ -48,24 +63,11 @@ describe('configureDurian', () => {
   });
 
   it('no part of a message reaches a YAML parser', () => {
-    setYamlParser(text => {
-      calls += 1;
-      throw new Error(`YAML was read: ${text}`);
-    });
-    readMessage(EVERY_PART, 'every-');
-    expect(calls).toBe(0);
-    configureDurian();
+    expect(yamlReadFor(EVERY_PART)).toEqual([]);
   });
 
-  it('reads a list of references that the text cites, and nothing else of the message', () => {
-    const read: string[] = [];
-    setYamlParser(text => {
-      read.push(text);
-      return [];
-    });
-    readMessage(`${EVERY_PART}\n\nAs shown [@smith2020].`, 'cited-');
-    expect([...new Set(read.map(text => text.trim()))]).toEqual(['- id: smith2020\n  title: A paper']);
-    configureDurian();
+  it('but a list of references that the text cites, and only that text of it', () => {
+    expect(yamlReadFor(`${EVERY_PART}\n\nAs shown [@smith2020].`)).toEqual(['- id: smith2020\n  title: A paper']);
   });
 
   it('refuses when something else does reach it: a forced front matter is a problem, never data', () => {

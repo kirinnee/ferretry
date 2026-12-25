@@ -1,7 +1,11 @@
 /** A `references` fence is a list only when the same text cites one of its ids: `contract/cited-references.ts`, and the reading of it. */
 import { describe, expect, it } from 'bun:test';
+import { interact, mount } from '@ferretry/app/testing';
+import type { ReactNode } from 'react';
 import { citedReferencesFence, readReferenceList } from '../../../../contract/cited-references.ts';
+import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { mustRead } from './must-read.ts';
+import { inShell } from './surface-fixture.tsx';
 
 const FENCE = '`'.repeat(3);
 const list = (...body: readonly string[]): string => [`${FENCE}references`, ...body, FENCE].join('\n');
@@ -79,10 +83,22 @@ describe('a message that cites its list', () => {
     expect(mustRead(text, 'p-').doc.problems).toEqual([]);
   });
 
-  it('links only an address the message’s own link rule allows', () => {
-    const link = drawn(text.replace('https://example.com/a', 'javascript:alert(1)'));
-    expect(JSON.stringify(link)).not.toContain('"link":"javascript:');
-    expect(JSON.stringify(link)).not.toContain('"href":"javascript:');
+  it('links only an address the message’s own link rule allows, in the list and in the card', async () => {
+    for (const [url, linked] of [
+      ['https://example.com/a', true],
+      ['javascript:alert(1)', false],
+    ] as const) {
+      const mounted = await mount(
+        inShell(<HypermediaProse text={text.replace('https://example.com/a', url)} />) as ReactNode as never,
+      );
+      await interact(() => Promise.resolve());
+      await interact(() => mounted.container.querySelector<HTMLElement>('.cite-mark')?.click());
+      expect(document.querySelector('.cite-card')?.textContent).toContain('A paper: one');
+      const hrefs = [...document.querySelectorAll('.refs a, .cite-card a')].map(a => a.getAttribute('href') ?? '');
+      expect(hrefs.includes(url)).toBe(linked);
+      expect(hrefs.filter(href => !/^(?:https:|#)/u.test(href))).toEqual([]);
+      await mounted.unmount();
+    }
   });
 
   it('is code and words when the list is not cited, or cannot be read', () => {

@@ -215,10 +215,11 @@ function scanFences(text: string): FenceScan {
 }
 
 /**
- * What Durian says about marks the app draws as the words they are (`app/hypermedia/with-references.ts`): a formula, a spark line, a
- * `[[type:name]]`, and a citation of a text with no list. "$5 and $10" is not a problem of a chat message.
+ * What Durian says about what the app reads itself: marks drawn as the words they are (`app/hypermedia/with-references.ts`: a formula, a
+ * spark line, a `[[type:name]]`, and a citation of a text with no list; "$5 and $10" is not a problem of a chat message), and the steps
+ * of a mermaid diagram, which this file explains in its own words.
  */
-const UNDRAWN_MARK = /^(?:math|spark): |^\[\[/u;
+const UNDRAWN_MARK = /^(?:math|spark): |^\[\[|\bmermaid takes no @step lines/u;
 const CITATION = /^references: /u;
 
 /**

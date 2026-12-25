@@ -153,11 +153,16 @@ describe('a mermaid part is drawn by our renderer', () => {
 
 describe('only the strict entry of Durian reaches the app', () => {
   /**
-   * `durian-markdown/react` (the full entry) draws mermaid in the page with DOMPurify and an HTML-string sink, which the
-   * page's Trusted Types policy refuses. The app imports the core, the strict entry and the stylesheet, and nothing else:
+   * `durian-markdown/react` (the full entry) brings every part Durian has, with the libraries each loads. The app imports the core, the
+   * strict entry, the stylesheet and the one list of parts the builds cut down to ours (`partList` in `vite-durian.ts`), and nothing else:
    * a new import of any other entry is this test failing, and a review.
    */
-  const ALLOWED = new Set(['durian-markdown', 'durian-markdown/react/strict', 'durian-markdown/styles.css']);
+  const ALLOWED = new Set([
+    'durian-markdown',
+    'durian-markdown/react/parts',
+    'durian-markdown/react/strict',
+    'durian-markdown/styles.css',
+  ]);
   const SPECIFIER = /(?:from|import\()\s*['"](durian-markdown[^'"]*)['"]/gu;
   const roots = ['app', 'tests'].map(folder => resolve(import.meta.dir, '../../../..', folder));
   const sourcesOf = (folder: string): string[] =>

@@ -94,7 +94,7 @@ describe('the Durian declarations match the installed v0.12.0 (runtime)', () => 
     const source = readFileSync(join(root, 'src/safety.ts'), 'utf8');
     const block = /export interface Limits[^{]*\{([\s\S]*?)\n\}/.exec(source)?.[1] ?? '';
     const real = [...block.matchAll(/^\s+(\w+):\s*number;/gm)].map(m => m[1] ?? '');
-    expect(real.length).toBe(32);
+    expect(real.length).toBe(31);
     const parts = Object.keys(LIMITS).filter(name => /^(?:glossary|references)[A-Z]/u.test(name));
     expect(Object.keys(CAPS).sort()).toEqual([...real, ...parts].sort());
   });
