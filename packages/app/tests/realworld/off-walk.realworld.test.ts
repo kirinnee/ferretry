@@ -39,10 +39,16 @@ beforeAll(async () => {
   await pageSettled(page);
   await page.getByRole('button', { name: 'Connect' }).click();
   const offer = page.locator('[data-first-passkey-offer]');
-  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 45_000 }).catch(() => undefined);
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 15_000 }).catch(() => undefined);
   say(`paired page: ${page.url().replace(/#.*/, '')} ${await words()}`);
   await shot('paired');
   if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  const skip = page.getByText('Skip for now').first();
+  if (await skip.isVisible().catch(() => false)) {
+    await skip.click();
+    await page.waitForTimeout(2_000);
+    say(`after skip: ${await words()}`);
+  }
   await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
     timeout: 240_000,
     polling: 500,
@@ -75,7 +81,16 @@ const openAndWatch = async (name: string): Promise<{ at: number; task: boolean; 
 
 test('the Board page while the computer is off', async () => {
   await page.goto(board());
-  await page.getByText(TASK).first().waitFor({ timeout: 90_000 });
+  await page
+    .getByText(TASK)
+    .first()
+    .waitFor({ timeout: 30_000 })
+    .catch(async error => {
+      await shot('no-task');
+      say(`no task: ${page.url()} ${await words()}`);
+      say(`find: ${(await world.adminCall('GET', '/v1/board/find?lane=doing')).text.slice(0, 300)} counts: ${(await world.adminCall('GET', '/v1/board/counts')).text.slice(0, 300)}`);
+      throw error;
+    });
   await page.waitForTimeout(4_000);
   await shot('up');
   say(`up: ${await words()}`);
