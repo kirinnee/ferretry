@@ -474,6 +474,12 @@ export class RebuildEngine {
         return { kind: 'runs', ferret: before } as const;
       }
       this.deps.warn('a builder could not be woken, a fresh one goes on', { task: run.task, why: woken.error });
+      // Ferrets leaves a ferret alive when its words cannot be typed: a fresh builder starts only when nobody is left in the folder.
+      if ((await this.deps.ferrets.stopAll(before, 'it could not be woken')) > 0)
+        return {
+          kind: 'fails',
+          why: `the builder could not be woken and could not be stopped: ${woken.error}`,
+        } as const;
     }
     return await this.keeper.launch(place, row);
   }
