@@ -329,9 +329,11 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
       readonly fleet?: ReturnType<typeof session>[];
       /** The guard's price per million input tokens (100 unless a row needs an ask of an exact size). */
       readonly price?: number;
+      /** What the provider side answers to the stuck question and the sweep's check (a completion without a count unless a row says). */
+      readonly reply?: Reply;
     } = {},
   ) => {
-    const rig = wired(withoutUsage);
+    const rig = wired(options.reply ?? withoutUsage);
     const claimed: { readonly lane: string; readonly chars: number }[] = [];
     let stop: SpendStop | undefined;
     /** The one stop, as each lane reaches it; what each lane claims is written down. */
@@ -654,6 +656,21 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
 
     // Assert
     expect(sentByDecisions).toHaveLength(sent);
+  });
+
+  it('should book nothing for a call that was never sent: with no key set the day stays at 0, for the stuck question and for the sweep', async () => {
+    // Arrange: a stop with room, and a kernel that answers that no key is set (nothing leaves the machine)
+    const notSet = { kind: 'refused', refused: 'not_configured' } as unknown as Reply;
+    const r = rigOneStop(100, decisionReply, { fleet: [triageable('s1')], reply: notSet });
+
+    // Act
+    const stuck = await r.asker.ask(look);
+    if (stuck.judgement !== undefined) await r.asker.note(stuck.judgement);
+    await r.runSweep();
+    await r.stop.idle();
+
+    // Assert
+    expect(r.subject.state().triageDay?.jevUsd ?? 0).toBe(0);
   });
 
   it('should ask nothing when the stored day cannot be read: a day that cannot be read is closed', async () => {
