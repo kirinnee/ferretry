@@ -194,6 +194,7 @@ export default implementCli(manifest, {
             loop: text(invocation, 'loop'),
             loopWhy: text(invocation, 'loopWhy'),
             loopSaid: text(invocation, 'loopSaid'),
+            title: text(invocation, 'title'),
           });
         }),
         'task loop': verb(async invocation => {

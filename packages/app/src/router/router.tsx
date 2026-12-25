@@ -2,6 +2,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 
 import { APP_STORAGE } from '../storage/names.ts';
 import type { Route } from './routes.ts';
+import { StepGateContext, useHeldSteps } from './step-gate.ts';
 
 export interface NavigateOptions {
   /** Replace the current history entry instead of adding one — for a redirect the reader did not ask for. */
@@ -68,6 +69,8 @@ const entryState = (state: unknown): EntryState | null => {
     : null;
 };
 
+const entryIndex = (state: unknown): number | undefined => entryState(state)?.fyIndex;
+
 /** The pathname a destination names, ignoring its query and fragment — what a page is, not where in it. */
 export const destinationPath = (to: string): string => new URL(to, 'http://router.invalid').pathname;
 
@@ -114,6 +117,8 @@ const defaultEntryKey = (): string => crypto.randomUUID();
  * pushing a second copy of a page the reader already has behind them, and what a remembered scroll
  * position is filed under. An entry somebody else pushed (a hash a page wrote itself) is adopted the
  * first time it is shown, keeping whatever state it already carried.
+ *
+ * A Back or Forward away from unsaved text is held first (`./step-gate.ts`): nothing here hears of it until it is let through.
  */
 export function RouterProvider({
   children,
@@ -130,6 +135,9 @@ export function RouterProvider({
     trail.current = restored;
     return adopt(browser, restored, trailStorage, newEntryKey, 0);
   });
+  const entryRef = useRef(entry);
+  entryRef.current = entry;
+  const steps = useHeldSteps(browser, () => entryRef.current.fyIndex, entryIndex);
 
   useEffect(() => {
     const readLocation = (): void => {
@@ -161,26 +169,27 @@ export function RouterProvider({
     [browser, newEntryKey, onAddress, trailStorage],
   );
 
-  const entryRef = useRef(entry);
-  entryRef.current = entry;
-
   const navigate = useCallback(
     (to: string, options: NavigateOptions = {}): void => {
+      steps.forget();
       const next = write(to, options.replace === true, entryRef.current);
       entryRef.current = next;
       setEntry(next);
       setRoute(parseRoute(browser.location.pathname));
     },
-    [browser, parseRoute, write],
+    [browser, parseRoute, steps, write],
   );
 
   const back = useCallback(
     (to: string): void => {
       const previous = trail.current?.[entryRef.current.fyIndex - 1];
-      if (previous !== undefined && previous !== null && previous.path === destinationPath(to)) browser.history.back();
-      else navigate(to);
+      if (previous !== undefined && previous !== null && previous.path === destinationPath(to)) {
+        // A link of the page asked before it came here (`useAskBeforeLeaving`), so this step is not asked about again.
+        steps.letThrough();
+        browser.history.back();
+      } else navigate(to);
     },
-    [browser, navigate],
+    [browser, navigate, steps],
   );
 
   const value = useMemo<RouterController>(
@@ -193,7 +202,11 @@ export function RouterProvider({
     }),
     [back, entry.fyEntry, entry.fyIndex, navigate, route],
   );
-  return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
+  return (
+    <RouterContext.Provider value={value}>
+      <StepGateContext.Provider value={steps.seat}>{children}</StepGateContext.Provider>
+    </RouterContext.Provider>
+  );
 }
 
 /** Everything in `history.state` that is not this router's: a page's own fields survive a replace. */

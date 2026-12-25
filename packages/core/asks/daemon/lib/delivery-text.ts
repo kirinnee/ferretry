@@ -1,6 +1,6 @@
 import { formWords } from '../../contract/snapshot/agenda-form.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
-import { type AnswerInput, isOwner } from '../../contract/v2/index.ts';
+import { type AnswerInput, COMMIT_ORDER, COMMIT_PRESS, isOwner } from '../../contract/v2/index.ts';
 
 /**
  * What a ferret is told when its ask is acted on: one short message, typed into its terminal once (the send id is the
@@ -27,6 +27,7 @@ export function deliveryText(
   const who = isOwner(by) ? 'The owner' : `Your lead ${by}`;
   const body = [
     answer.choice,
+    answer.effect === 'choose' && answer.choice === COMMIT_PRESS ? COMMIT_ORDER : undefined,
     answer.text,
     // a to-do is told by its steps (done / still open), so neither the form words nor the `steps` pick are said twice
     ...(fields !== undefined && answer.values !== undefined && steps === undefined

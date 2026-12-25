@@ -34,7 +34,7 @@ const job: Task = workTask(
   },
 );
 const PASS = { at: 5_000, words: 'It passed.', checks: ['unit tests'], notes: ['one unused import'] };
-const choose = (choice: string) => ({ answerId: 'a1', answer: { effect: 'choose', choice } }) as never;
+const choose = (choice: string, by = 'host') => ({ answerId: 'a1', by, answer: { effect: 'choose', choice } }) as never;
 
 const rig = (repair?: ResultRepairTaker['repair']) => {
   const seen = {
@@ -104,6 +104,17 @@ describe('the result item of a loop, as the board wires it', () => {
     should(seen.noted.at(-1)?.text).containEql('nobody repairs small notes on this machine');
   });
 
+  it('should take a press from the owner alone: a lead may not start a repair or put the result away for them', async () => {
+    const pressed: string[] = [];
+    const { wiring } = rig(async task => {
+      pressed.push(task);
+      return { kind: 'started', ferret: 'fay' };
+    });
+    for (const choice of ['repair-all', 'got-it'])
+      should(await wiring.apply('result:F1:5000', choose(choice, 'nova'), false)).match({ kind: 'final' });
+    should(await wiring.apply('result:F1:5000', choose('something-else'), false)).match({ kind: 'final' });
+    should(pressed).eql([]);
+  });
   it('should refuse the press before it is recorded while nobody repairs, so the item stays and no press is lost', async () => {
     const { seen, wiring } = rig();
     should(await wiring.apply('result:F1:5000', choose('repair-all'), false)).match({

@@ -61,6 +61,12 @@ export interface BoardApi {
    * caller works cannot make it skip or repeat another (paging with `cardsPage` can). Not limited to a page.
    */
   orphanedCards(): Promise<OrphanedTasks>;
+  /**
+   * When the board's sweep last reminded each open task's ferret (task id to instant): the sweep's own mark, which a reminder that
+   * woke the ferret leaves untouched on the card. A task the sweep never reminded, or that closed, is not in it. A daemon-side read
+   * for the Warden's stuck-work list, no route.
+   */
+  remindedAt(): Promise<Readonly<Record<string, string>>>;
   /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
   cardWaits(): Promise<readonly CardWait[]>;
   /**

@@ -107,6 +107,9 @@ export const openWorkText = (list: OpenWorkWire, task: string, binary: string): 
         ]),
   ].join('\n');
 
+/** What the ferret does now, on a line of its own, when the daemon says it. */
+const nextLine = ({ next }: WorkSpecResponse): string => (next === undefined ? '' : `\n${next}`);
+
 /** Where approval stands, in one line a person or a ferret can act on. */
 const approvalLine = (response: WorkSpecResponse): string => {
   const why = response.approval.reasons.map(reason => reason.text).join('; ');
@@ -146,7 +149,7 @@ export class SpecController {
     const his =
       state === 'approved' && approver === 'owner' ? `: ${reasons.map(reason => reason.text).join('; ')}` : '';
     this.deps.output.success(
-      `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}${his}`,
+      `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}${his}${nextLine(response)}`,
     );
   }
 
@@ -166,7 +169,7 @@ export class SpecController {
       return await this.deps.gateway.approve(ref.id, version === undefined ? {} : { version });
     });
     if (flags.json === true) return this.deps.output.success(asJson(response));
-    this.deps.output.success(`${formatTaskRef(response.card)} spec: ${approvalLine(response)}`);
+    this.deps.output.success(`${formatTaskRef(response.card)} spec: ${approvalLine(response)}${nextLine(response)}`);
   }
 
   async supersede(idText: string, flags: SpecFlags): Promise<void> {

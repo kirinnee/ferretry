@@ -104,7 +104,7 @@ describe('the header facts', () => {
   const NOW = Date.parse('2026-12-19T12:00:00.000Z');
 
   it('names the login an account id carries', () => {
-    expect(accountHandle('github-adelphi')).toBe('@adelphi');
+    expect(accountHandle('github-harbor')).toBe('@harbor');
     expect(accountHandle('github-a-b')).toBe('@a-b');
     expect(accountHandle('plain')).toBe('@plain');
     expect(accountHandle('trailing-')).toBe('@trailing-');

@@ -113,7 +113,7 @@ export interface LoginDelivery {
   /** The values typed that were not plain, for the echo look only. */
   readonly secrets: readonly string[];
   readonly submitted: boolean;
-  /** The daemon's key for a terminal target (`sudo@kirin-box`). */
+  /** The daemon's key for a terminal target (`sudo@studio-box`). */
   readonly matchKey?: string;
   /** Every name the typed-into surface had (its key and its id): the looks after the submit are pinned to it. */
   readonly surfaces: readonly string[];

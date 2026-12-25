@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { HEAD_A } from '../support/rounds-facts.ts';
 import { endedLeads } from '../../daemon/lib/rounds/ended-leads.ts';
-import type { LastStart } from '../../daemon/lib/rounds/run-family.ts';
+import { type LastStart, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
 import { CONFIG, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 type Rig = Awaited<ReturnType<typeof rig>>;
@@ -178,6 +178,30 @@ describe('an end stands whatever a stop does', () => {
     expect(await late(r.ticks(1))).toBe('done');
     expect(lines(r)).toHaveLength(1);
     expect(asked).toBe(1);
+  });
+
+  test('one ended run cannot be read: the others are still looked at, and it is said', async () => {
+    const { fakes } = await rig();
+    fakes.standings.set('oak', 'live');
+    const family = new RunFamily({
+      ended: {
+        since: async () =>
+          ['F1', 'F2'].map(task => ({ task, generation: 1, endedAt: fakes.now, lead: `fy-lead-${task}` })),
+        roles: async run => {
+          if (run.task === 'F1') throw new Error('its rows are away');
+          return [{ ferret: 'oak', lead: 'fy-lead-F2' }];
+        },
+      },
+      active: async () => [],
+      family: fakes.family,
+      nowMs: () => fakes.now,
+      after: () => () => {},
+      info: () => {},
+      warn: (what, detail) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`),
+    });
+    await family.look();
+    expect(fakes.stopped).toEqual(['oak']);
+    expect(fakes.warnings.filter(each => each.includes('an ended loop could not be looked at'))).toHaveLength(1);
   });
 
   test('the family cannot be read: the end is written all the same, and the next look stops it', async () => {

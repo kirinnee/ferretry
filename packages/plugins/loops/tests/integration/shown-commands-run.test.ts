@@ -502,19 +502,24 @@ describe('every command Loops shows runs against a real daemon', () => {
   }, 90_000);
 
   test('task spec: a tiny task at work gets its short plan after all, by the very steps a loop without a plan names', async () => {
-    // A holder that begins without a triage: the Board writes "tiny" for it and puts it at work, with no plan.
-    const claimed = await fy(['task', 'claim', ids.watch], 'lead');
-    expect(claimed.code, `${claimed.err}${claimed.out}`).toBe(0);
-    const stage = async () => stageOf((await fy(['task', 'show', ids.watch, '--json'])).out);
+    // The owner's own small ask (its source names the owner): a tiny, clear triage puts it straight to work, with no plan.
+    const ask = ['--title', 'Tidy the oak list', '--ask', 'Please tidy the oak list by name.', '--ask-source', 'the owner, in chat'];
+    const made = await fy(['task', 'new', '--kind', 'feature', ...ask, '--assignee', LEAD_NAME, '--json']);
+    expect(made.code, `${made.err}${made.out}`).toBe(0);
+    const id = /"id"\s*:\s*"(F\d+)"/u.exec(made.out)?.[1] ?? '';
+    const tiny = ['--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'no', '--loop-why', 'minutes of work'];
+    const triaged = await fy(['task', 'triage', id, ...tiny], 'lead');
+    expect(triaged.code, `${triaged.err}${triaged.out}`).toBe(0);
+    const stage = async () => stageOf((await fy(['task', 'show', id, '--json'])).out);
     expect(await stage()).toBe('work');
-    const yes = await fy(['task', 'loop', ids.watch, 'yes', '--why', 'a wrong order is hard to see'], 'lead');
+    const yes = await fy(['task', 'loop', id, 'yes', '--why', 'a wrong order is hard to see'], 'lead');
     expect(yes.code, `${yes.err}${yes.out}`).toBe(0);
 
-    await type('taskToSpec', ids.watch);
+    await type('taskToSpec', id);
     expect(await stage()).toBe('spec');
-    expect((await type('taskTemplate', ids.watch)).out).toContain('## Approach');
-    expect((await type('taskTinyTemplate', ids.watch)).out).toContain('## Built check');
-    await type('taskSpec', ids.watch, { path: await file('tiny-plan.md', TINY_PLAN) });
+    expect((await type('taskTemplate', id)).out).toContain('## Approach');
+    expect((await type('taskTinyTemplate', id)).out).toContain('## Built check');
+    await type('taskSpec', id, { path: await file('tiny-plan.md', TINY_PLAN) });
 
     // Tiny, clear and "loop: yes": the Board takes the short plan by itself, and the loop can start.
     expect(await stage()).toBe('work');

@@ -115,10 +115,10 @@ describe('ProjectSuggestions', () => {
   });
 
   test('after a scan the result is held and carries when it ended; a stopped scan says why', async () => {
-    const { service, state } = over({ result: { ...found(`${HOME}/ws/nitroso`), stoppedBy: 'time' } });
+    const { service, state } = over({ result: { ...found(`${HOME}/ws/lantern`), stoppedBy: 'time' } });
     await service.runScan();
     const answer = await service.answer();
-    expect(paths(answer)).toEqual([`${HOME}/ws/nitroso`]);
+    expect(paths(answer)).toEqual([`${HOME}/ws/lantern`]);
     expect(answer).toMatchObject({ scannedAt: '2026-12-14T09:00:00.000Z', stoppedBy: 'time', scanning: false });
     expect(state.kicks).toBe(0);
   });
@@ -142,16 +142,16 @@ describe('ProjectSuggestions', () => {
 
   test('a folder a ferret ran in marks the suggestion that holds it, and is offered itself when no scan reached it', async () => {
     const { service } = over({
-      result: found(`${HOME}/ws/nitroso`),
+      result: found(`${HOME}/ws/lantern`),
       repositories: { [`${HOME}/deep/er/than/the/scan/repo`]: `${HOME}/deep/er/than/the/scan/repo/.git` },
     });
     await service.runScan();
-    await service.markSeen(`${HOME}/ws/nitroso/zinc`);
+    await service.markSeen(`${HOME}/ws/lantern/zinc`);
     await service.markSeen(`${HOME}/deep/er/than/the/scan/repo`);
     const answer = await service.answer();
     expect(answer.suggestions.map(s => [s.path, s.ferretsRan])).toEqual([
       [`${HOME}/deep/er/than/the/scan/repo`, true],
-      [`${HOME}/ws/nitroso`, true],
+      [`${HOME}/ws/lantern`, true],
     ]);
     expect(answer.suggestions[0]).toMatchObject({ kind: 'repo', repoCount: 1 });
   });

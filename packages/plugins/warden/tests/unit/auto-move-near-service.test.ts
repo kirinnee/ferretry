@@ -1,0 +1,490 @@
+import { describe, expect, it } from 'bun:test';
+import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
+import { EMPTY_AUTO_MOVE_MEMORY, type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
+import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
+import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { credential, facts, runtime, tool } from '../support/pack.ts';
+
+const NOW = Date.parse('2026-11-01T12:00:00.000Z');
+
+/** `nearLimitPercent` is the Settings piece's field: until its schema is here, the rule reads it off the object it is handed. */
+const config = (nearLimitPercent?: number): WardenConfig => ({
+  ...DEFAULT_WARDEN_CONFIG,
+  autoMove: {
+    ...DEFAULT_WARDEN_CONFIG.autoMove,
+    enabled: true,
+    when: ['rate_limited'],
+    ...(nearLimitPercent === undefined ? {} : { nearLimitPercent }),
+  } as WardenConfig['autoMove'],
+});
+
+const view = (
+  id: string,
+  turnState: 'your-turn' | 'working' = 'your-turn',
+  mode: 'auto' | 'interactive' = 'auto',
+  status = 'running',
+): WardenSessionView =>
+  ({
+    config: { id, mode, agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+    state: { status, turnState },
+    hasLiveMonitor: true,
+  }) as WardenSessionView;
+
+/** How far the provider's stamp for the same window has moved at this read (ms): a row sets it, the rig reads it. */
+const wobble = { ms: 0 };
+
+const used = (percent: number | undefined) => ({
+  usage: {
+    fiveHour:
+      percent === undefined
+        ? {}
+        : {
+            usedPercent: percent,
+            resetsAt: new Date(Date.parse('2026-11-01T15:00:00.000Z') + wobble.ms).toISOString(),
+          },
+    weekly: {},
+  },
+});
+
+interface Parts {
+  readonly source?: number;
+  readonly others?: Record<string, number | undefined>;
+  readonly allowed?: boolean;
+  readonly jobs?: readonly { pid: number; command: string }[];
+  readonly hold?: string;
+  readonly drivenQuiet?: () => Promise<string | undefined>;
+  /** How old the targets' readings are, in seconds (default: read now). */
+  readonly targetAge?: number;
+  /** After the first read of the facts the targets stand at this percent (they fill up between the choice and the gate). */
+  readonly fillTo?: number;
+  /** Only these logins are marked for automatic moves (names as in `others`, and `a` for the source). Absent: all, or none when `allowed` is false. */
+  readonly markedOnly?: readonly string[];
+  /** After the first read of the facts the targets' readings are this old, in seconds (they go stale between the choice and the gate). */
+  readonly ageAfter?: number;
+  /** How many ferrets rest on the source login. */
+  readonly ferrets?: number;
+  /** What Logins' fresh read does to the targets: `fills` stamps them now (at their percent), `nothing` leaves them old, `throws` fails. Absent: no such port. */
+  readonly refresh?: 'fills' | 'nothing' | 'throws' | 'hangs';
+  /** The targets are the terminal's own sign-ins (`store: host`). */
+  readonly hostTargets?: boolean;
+}
+
+function rig(parts: Parts = {}) {
+  const others = parts.others ?? { b: 10, c: 10 };
+  const allowMark = parts.allowed === false ? {} : { allowAutoMove: true as const };
+  const at = new Date(NOW - (parts.targetAge ?? 0) * 1000).toISOString();
+  let fresh = false;
+  const refreshed: (readonly string[])[] = [];
+  const records: string[] = [];
+  const markOf = (name: string) =>
+    parts.markedOnly === undefined
+      ? allowMark
+      : parts.markedOnly.includes(name)
+        ? { allowAutoMove: true as const }
+        : {};
+  const build = (override?: number, aged = false) =>
+    facts({
+      runtimes: [
+        runtime('claude-a'),
+        ...Object.keys(others).map(name =>
+          runtime(
+            `claude-${name}`,
+            parts.hostTargets === true ? { credential: { id: `claude-${name}-login`, store: 'host' } } : {},
+          ),
+        ),
+      ],
+      credentials: [
+        credential('claude-a-login', { ...markOf('a'), ...used('source' in parts ? parts.source : 96) }),
+        ...Object.entries(others).map(([name, percent]) =>
+          credential(`claude-${name}-login`, {
+            ...markOf(name),
+            usage: {
+              ...used(override ?? percent).usage,
+              ...(aged
+                ? { at: new Date(NOW - (parts.ageAfter ?? 0) * 1000).toISOString() }
+                : parts.targetAge === undefined || fresh
+                  ? {}
+                  : { at }),
+            },
+          }),
+        ),
+      ],
+      tools: [tool('claude', true)],
+    });
+  let factsReads = 0;
+  const moves: { sessionId: string; agent: string; note?: string }[] = [];
+  const leads: LeadRequest[] = [];
+  const proposed: string[] = [];
+  const proposedFor = new Set<string>();
+  const raised: {
+    sessionId: string;
+    askId: string;
+    at: string;
+    from: string;
+    trigger: 'rate_limited' | 'budget_exceeded' | 'login_ended' | 'verdict';
+  }[] = [];
+  const notices: string[] = [];
+  const agents = new Map<string, string>(
+    Array.from(
+      { length: Math.max(3, parts.ferrets ?? 3) },
+      (_, index) => [`s${String(index + 1)}`, 'claude-a-wrapper'] as const,
+    ),
+  );
+  let ledger: unknown;
+  const service = new WardenAutoMoveService({
+    lead: async request => {
+      leads.push(request);
+      return 'pending';
+    },
+    facts: async () => {
+      factsReads += 1;
+      return build(
+        parts.fillTo !== undefined && factsReads > 2 ? parts.fillTo : undefined,
+        parts.ageAfter !== undefined && factsReads > 2,
+      );
+    },
+    launchOf: async () => ({ model: 'exact-model' }),
+    ownerHold: async () => parts.hold,
+    ...(parts.drivenQuiet === undefined ? {} : { drivenQuiet: parts.drivenQuiet }),
+    ...(parts.refresh === undefined
+      ? {}
+      : {
+          // The kernel's clock, as a clock that has run out at once: the bound is over as soon as it is asked for.
+          after: (_delayMs: number, action: () => void) => {
+            if (parts.refresh === 'hangs') action();
+            return () => undefined;
+          },
+          refreshNumbers: async (ids: readonly string[]) => {
+            refreshed.push(ids);
+            if (parts.refresh === 'throws') throw new Error('Logins did not answer');
+            if (parts.refresh === 'hangs') await new Promise<void>(() => undefined);
+            if (parts.refresh === 'fills') fresh = true;
+          },
+        }),
+    blockingJobs: async () => parts.jobs ?? [],
+    stopsJobs: () => false,
+    stopJobs: async () => ({ stopped: [], survivors: [] }),
+    move: async (sessionId, request) => {
+      moves.push({ sessionId, agent: request.agent, ...(request.note === undefined ? {} : { note: request.note }) });
+      agents.set(sessionId, request.agent);
+    },
+    propose: async (proposal, because) => {
+      proposed.push(because);
+      proposedFor.add(proposal.sessionId);
+      // The owner's open question, as Asks keeps it: it stands until answered.
+      raised.push({
+        sessionId: proposal.sessionId,
+        askId: `A${String(raised.length + 1)}`,
+        at: new Date(NOW).toISOString(),
+        from: proposal.from,
+        trigger: proposal.trigger,
+      });
+      return 'raised';
+    },
+    resume: async () => undefined,
+    agentOf: async sessionId => agents.get(sessionId),
+    ledger: {
+      read: async () => ledger,
+      write: async memory => {
+        ledger = memory;
+      },
+    },
+    notifyOwner: async notice => {
+      notices.push(notice.title);
+    },
+    emit: async () => undefined,
+    journal: { record: (kind: string) => void records.push(kind) },
+    failed: async () => undefined,
+    approvals: async (sessionId, from, _since, askId) => {
+      const rows = raised.filter(
+        row => row.sessionId === sessionId && row.from === from && (askId === undefined || row.askId === askId),
+      );
+      const [first] = rows;
+      return {
+        open: rows.length,
+        rejected: false,
+        ...(first === undefined
+          ? {}
+          : { approval: { askId: first.askId, at: first.at, from: first.from, trigger: first.trigger } }),
+      };
+    },
+  });
+  const sweep = async (fleetViews: readonly WardenSessionView[], settings = config(), nowMs = NOW) =>
+    await service.run({ fleet: fleetViews, config: settings, nowMs });
+  return {
+    sweep,
+    moves,
+    leads,
+    proposed,
+    proposedFor,
+    refreshed,
+    records,
+    stale: () => {
+      fresh = false;
+    },
+    notices,
+    ledger: () => (ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory,
+  };
+}
+
+describe('moving a ferret before its login is cut off', () => {
+  it('should move an idle ferret at 96 percent to a login with room, and hand it no note', async () => {
+    const r = rig();
+    const result = await r.sweep([view('s1')]);
+    expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+    // Its turn is over: a first message would start one nobody asked for, so a move before the cut sends no note.
+    expect(r.moves[0]?.note).toBeUndefined();
+    expect([...result.moved]).toEqual(['s1']);
+    expect(r.notices).toEqual([]);
+  });
+
+  it('should not move at 94, or with the setting at 100, or on a reading that is not there', async () => {
+    for (const parts of [{ source: 94 }, { source: 99 }, { source: undefined }] as const) {
+      const r = rig(parts);
+      await r.sweep([view('s1')], parts.source === 99 ? config(100) : config());
+      expect(r.moves).toEqual([]);
+      expect(r.leads).toEqual([]);
+    }
+  });
+
+  it('should never move a ferret in the middle of a turn', async () => {
+    const r = rig();
+    const result = await r.sweep([view('s1', 'working')]);
+    expect(r.moves).toEqual([]);
+    expect(result.actions).toEqual([]);
+  });
+
+  it('should say nothing and move nothing while a program of its own runs, or the owner holds it', async () => {
+    for (const parts of [
+      { jobs: [{ pid: 9, command: 'bun run dev' }] },
+      { hold: 'it has an input open for the owner' },
+    ]) {
+      const r = rig(parts);
+      const result = await r.sweep([view('s1')]);
+      expect(r.moves).toEqual([]);
+      expect(result.actions).toEqual([]);
+      expect(r.notices).toEqual([]);
+      expect(r.leads).toEqual([]);
+    }
+  });
+
+  it('should ask the owner, not move, between logins that are not both marked allowed', async () => {
+    const r = rig({ allowed: false });
+    await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    // The rig keeps no open approvals, so the same request is asked again within the sweep: one sentence either way.
+    expect([...new Set(r.proposed)]).toEqual(['claude-a-wrapper is at 96% of its 5-hour limit']);
+  });
+
+  it('should move a ferret the owner drives only when its screen reads quiet', async () => {
+    const none = rig();
+    await none.sweep([view('s1', 'your-turn', 'interactive')]);
+    expect(none.moves).toEqual([]);
+    const typing = rig({ drivenQuiet: async () => 'someone is typing in it' });
+    await typing.sweep([view('s1', 'your-turn', 'interactive')]);
+    expect(typing.moves).toEqual([]);
+    const quiet = rig({ drivenQuiet: async () => undefined });
+    await quiet.sweep([view('s1', 'your-turn', 'interactive')]);
+    expect(quiet.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+  });
+
+  it('should treat a target with no fresh reading, or one itself near its limit, as no room: one line, one lead message, once', async () => {
+    const r = rig({ others: { b: undefined, c: 96 } });
+    const first = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect(first.actions.map(action => action.detail)).toEqual([
+      expect.stringContaining('claude-a-wrapper is at 96% of its 5-hour limit: no other login has room'),
+    ]);
+    expect(r.leads.length).toBe(1);
+    expect(r.proposed).toEqual([]);
+    expect(r.notices).toEqual([]);
+    const second = await r.sweep([view('s1')], config(), NOW + 60_000);
+    expect(second.actions).toEqual([]);
+    expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(1);
+  });
+
+  it('should tell the truth when the logins have room and only the marks are missing: not allowed, not "no room"', async () => {
+    const r = rig({ allowed: false, others: { b: 10, c: 10 }, targetAge: 3600 });
+    const first = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect(r.proposed).toEqual([]);
+    expect(first.actions.map(action => action.detail)).toEqual([
+      expect.stringContaining('claude-a-wrapper is at 96% of its 5-hour limit: automatic moves are not allowed for'),
+    ]);
+    expect(first.actions[0]?.detail).toContain('Allow automatic moves');
+    expect(first.actions[0]?.detail).not.toContain('no other login has room');
+    expect(r.leads.length).toBe(1);
+  });
+
+  it('should still say "no room" when the logins are marked and really none has room', async () => {
+    const r = rig({ others: { b: 97, c: 96 } });
+    const first = await r.sweep([view('s1')]);
+    expect(first.actions.map(action => action.detail)).toEqual([expect.stringContaining('no other login has room')]);
+  });
+
+  for (const [form, parts] of [
+    ['no room', { others: { b: 20, c: 20 }, targetAge: 3600, refresh: 'nothing' as const }],
+    ['not marked', { markedOnly: ['a'], others: { b: 20, c: 20 }, targetAge: 3600, refresh: 'nothing' as const }],
+  ] as const)
+    it(`should tell the lead ONE line and ask Logins once in the hour while the reset time moves by under a second (${form})`, async () => {
+      const r = rig(parts);
+      const wobbles = [0, 800, -700, 300, -900, 400];
+      try {
+        for (const [look, shift] of wobbles.entries()) {
+          wobble.ms = shift;
+          await r.sweep([view('s1')], config(), NOW + look * 60_000);
+        }
+        expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(1);
+        expect(r.refreshed.length).toBeLessThanOrEqual(1);
+        // A really new window is a new line.
+        wobble.ms = 2 * 60 * 60_000;
+        await r.sweep([view('s1')], config(), NOW + 7 * 60_000);
+        expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(2);
+      } finally {
+        wobble.ms = 0;
+      }
+    });
+
+  it('should name the targets that are not marked when the source is marked and they have room', async () => {
+    const r = rig({ markedOnly: ['a'], others: { b: 10, c: 10 }, targetAge: 3600 });
+    const first = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect(first.actions.map(action => action.detail)).toEqual([
+      expect.stringContaining('automatic moves are not allowed for claude-b-wrapper, claude-c-wrapper'),
+    ]);
+  });
+
+  it('should move nothing when the targets’ readings go stale between the choice and the gate', async () => {
+    const r = rig({ others: { b: 10, c: 10 }, ageAfter: 300 });
+    const result = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect([...result.moved]).toEqual([]);
+  });
+
+  it('should give each login one ferret in a sweep: ten ferrets pass 95 together, the rest wait for the next sweep', async () => {
+    const r = rig({ others: { b: 10, c: 10 } });
+    const result = await r.sweep([view('s1'), view('s2'), view('s3')]);
+    expect(r.moves.map(move => move.agent).toSorted()).toEqual(['claude-b-wrapper', 'claude-c-wrapper']);
+    expect([...result.moved].length).toBe(2);
+    // The third finds no room left in THIS sweep, but that is a wait, not "no login has room": nobody is told.
+    expect(r.leads).toEqual([]);
+    expect(result.actions.filter(action => action.outcome === 'held')).toEqual([]);
+  });
+
+  it('should take a target reading 45 seconds old as a move, not a question; 91 seconds old as nothing at all', async () => {
+    const fresh = rig({ targetAge: 45 });
+    await fresh.sweep([view('s1')]);
+    expect(fresh.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+    expect(fresh.proposed).toEqual([]);
+    const old = rig({ targetAge: 91 });
+    await old.sweep([view('s1')]);
+    expect(old.moves).toEqual([]);
+    expect(old.proposed).toEqual([]);
+  });
+
+  it('should move nothing, and say nothing, when the target fills up between the choice and the gate', async () => {
+    const r = rig({ fillTo: 99 });
+    const result = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect(result.actions).toEqual([]);
+    expect(r.leads).toEqual([]);
+    expect(r.notices).toEqual([]);
+  });
+
+  it('should ask the owner ONCE for a login of twelve resting ferrets, and not again for the others', async () => {
+    const r = rig({ allowed: false, ferrets: 12 });
+    const fleet = Array.from({ length: 12 }, (_, index) => view(`s${String(index + 1)}`));
+    await r.sweep(fleet);
+    await r.sweep(fleet, config(), NOW + 60_000);
+    expect(r.moves).toEqual([]);
+    expect([...r.proposedFor]).toEqual(['s1']);
+    expect(r.proposedFor.size).toBe(1);
+  });
+
+  describe('a fresh number for the targets, asked of Logins only just before a move', () => {
+    const HOUR_MS = 60 * 60_000;
+
+    it('should ask once and then move when the targets had no number for an hour and a ferret stands at 96', async () => {
+      const r = rig({ targetAge: 3600, refresh: 'fills' });
+      await r.sweep([view('s1')]);
+      expect(r.refreshed).toEqual([['claude-b-login', 'claude-c-login']]);
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+      // Each ask is written in the journal, with ids only.
+      expect(r.records).toContain('fleet.warden_move_number_read');
+    });
+
+    it('should not ask when a ferret is not near its limit, and not when the targets\u2019 numbers are fresh', async () => {
+      const calm = rig({ source: 94, targetAge: 3600, refresh: 'fills' });
+      await calm.sweep([view('s1')]);
+      const fresh = rig({ refresh: 'fills' });
+      await fresh.sweep([view('s1')]);
+      const working = rig({ targetAge: 3600, refresh: 'fills' });
+      await working.sweep([view('s1', 'working')]);
+      expect([calm.refreshed, fresh.refreshed, working.refreshed]).toEqual([[], [], []]);
+      expect(calm.moves).toEqual([]);
+      expect(fresh.moves).toHaveLength(1);
+    });
+
+    it('should ask at most once a minute for the whole Warden', async () => {
+      const r = rig({ targetAge: 3600, refresh: 'fills' });
+      await r.sweep([view('s1'), view('s2')]);
+      expect(r.refreshed).toHaveLength(1);
+      r.stale();
+      await r.sweep([view('s3')], config(), NOW + 30_000);
+      expect(r.refreshed).toHaveLength(1);
+      expect(r.moves).toHaveLength(2);
+      await r.sweep([view('s3')], config(), NOW + 61_000);
+      expect(r.refreshed).toHaveLength(2);
+      expect(r.moves).toHaveLength(3);
+    });
+
+    it('should ask again only every hour when the numbers say none has room: ten looks are one ask', async () => {
+      const r = rig({ targetAge: 3600, refresh: 'nothing' });
+      for (let look = 0; look < 10; look += 1) await r.sweep([view('s1')], config(), NOW + look * 61_000);
+      expect(r.refreshed).toHaveLength(1);
+      expect(r.moves).toEqual([]);
+      await r.sweep([view('s1')], config(), NOW + HOUR_MS + 61_000);
+      expect(r.refreshed).toHaveLength(2);
+    });
+
+    it('should treat a read that fails like no number: nothing moved, nothing thrown, and no second try at once', async () => {
+      const r = rig({ targetAge: 3600, refresh: 'throws' });
+      await r.sweep([view('s1')]);
+      await r.sweep([view('s1')], config(), NOW + 61_000);
+      expect(r.refreshed).toHaveLength(1);
+      expect(r.moves).toEqual([]);
+    });
+
+    it('should never name the terminal\u2019s own sign-in to the read: no move, ONE line to the lead that says why, and no question to the owner', async () => {
+      const r = rig({ targetAge: 3600, refresh: 'fills', hostTargets: true, ferrets: 3 });
+      await r.sweep([view('s1'), view('s2')]);
+      expect(r.refreshed).toEqual([]);
+      expect(r.moves).toEqual([]);
+      expect(r.proposedFor.size).toBe(0);
+      expect(r.leads).toHaveLength(1);
+      expect(JSON.stringify(r.leads[0])).toContain('terminal');
+    });
+
+    it('should free the move lock after a bound when the read hangs: no number, no move, and the next ferret is not kept waiting', async () => {
+      const r = rig({ targetAge: 3600, refresh: 'hangs' });
+      // The read never answers; the clock's bound runs out, so the sweep ends instead of waiting for ever.
+      await r.sweep([view('s1'), view('s2')]);
+      expect(r.refreshed).toHaveLength(1);
+      expect(r.moves).toEqual([]);
+    });
+
+    it('should not move on a number that is too old when there is no way to ask', async () => {
+      const r = rig({ targetAge: 3600 });
+      await r.sweep([view('s1')]);
+      expect(r.moves).toEqual([]);
+      expect(r.records).not.toContain('fleet.warden_move_number_read');
+    });
+  });
+
+  it('should leave a ferret on a limit to today\u2019s rule, unchanged', async () => {
+    const r = rig({ source: 100 });
+    await r.sweep([view('s1', 'your-turn', 'auto', 'rate_limited')]);
+    expect(r.moves[0]?.note).toContain('hit its usage limit');
+  });
+});

@@ -46,18 +46,18 @@ const TASK_NOTIFICATION_BARE = `<task-notification>
 </task-notification>`;
 
 const ENVIRONMENT_CONTEXT = `<environment_context>
-  <cwd>/home/kirin/Workspace/personal/ferretry</cwd>
+  <cwd>/home/sam/Workspace/personal/ferretry</cwd>
   <shell>zsh</shell>
   <current_date>2026-07-22</current_date>
 </environment_context>`;
 
-const TURN_PROMPT = `Read the file /home/kirin/.ferretry/state/sessions/ms0v8vgc-d445a669/turns/turn-001.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const TURN_PROMPT = `Read the file /home/sam/.ferretry/state/sessions/ms0v8vgc-d445a669/turns/turn-001.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
 
-const TURN_PROMPT_FERRETRY = `Read the file /home/kirin/.ferretry/state/sessions/fy0v8vgc/turns/turn-007.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const TURN_PROMPT_FERRETRY = `Read the file /home/sam/.ferretry/state/sessions/fy0v8vgc/turns/turn-007.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
 
-const TURN_PROMPT_MAC = `Read the file /Users/erng/agents/abc-123/turns/turn-042.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const TURN_PROMPT_MAC = `Read the file /Users/sam/agents/abc-123/turns/turn-042.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
 
-const TURN_PROMPT_WIN = `Read the file C:\\Users\\erng\\state\\abc-123\\turns\\turn-002.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const TURN_PROMPT_WIN = `Read the file C:\\Users\\sam\\state\\abc-123\\turns\\turn-002.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
 
 const LIVENESS = `Liveness check: no output, pane change, or subprocess activity has been observed for several minutes. If you are alive, continue the task now.`;
 const AUTOMODE = `Automode: do not wait for user input. Make the best reasonable decision, continue the task, and write the required done marker when complete.`;
@@ -97,7 +97,7 @@ The session was launched as a teammate on the migration and asked to port the ch
 // section headings that must be skipped.
 const COMPACTION_CODEX_SHAPE = `Another language model started to solve this problem and produced a summary of its work:
 ## Checkpoint
-Worktree: /home/kirin/Workspace/personal/ferretry-wt-pwachat on port/pwachat.`;
+Worktree: /home/sam/Workspace/personal/ferretry-wt-pwachat on port/pwachat.`;
 
 // Every candidate line is a heading, so no summary can be derived.
 const COMPACTION_ALL_HEADINGS = `This session is being continued from a previous conversation.

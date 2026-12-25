@@ -61,14 +61,14 @@ describe('runtimes derived from logins', () => {
     const derived = deriveRuntimes({
       ...none,
       logins: [
-        sampleLogin('atomi', { store: 'ferretry' }),
+        sampleLogin('acorn', { store: 'ferretry' }),
         sampleLogin('personal', { harness: 'codex', harnesses: ['codex'] }),
         sampleLogin('third', { store: 'ferretry' }),
       ],
     });
 
-    expect([...derived.runtimes.keys()].toSorted()).toEqual(['atomi', 'personal', 'third']);
-    expect(derived.runtimes.get('atomi')).toEqual({ login: 'atomi', profile: 'ferretry-claude' });
+    expect([...derived.runtimes.keys()].toSorted()).toEqual(['acorn', 'personal', 'third']);
+    expect(derived.runtimes.get('acorn')).toEqual({ login: 'acorn', profile: 'ferretry-claude' });
     expect(derived.runtimes.get('personal')).toEqual({ login: 'personal', profile: 'ferretry-codex' });
     expect([...derived.profiles.keys()].toSorted()).toEqual(['ferretry-claude', 'ferretry-codex']);
     expect(derived.profiles.get('ferretry-claude')?.contents).toEqual([
@@ -113,23 +113,23 @@ describe('runtimes derived from logins', () => {
   });
 
   it('names a clashing login by its id and a short suffix of THAT id alone, never -2/-3', () => {
-    const own = new Map([['atomi', { login: 'other', profile: 'mine' } as RuntimeFile]]);
-    const derived = deriveRuntimes({ ...none, runtimes: own, logins: [sampleLogin('atomi', { store: 'ferretry' })] });
+    const own = new Map([['acorn', { login: 'other', profile: 'mine' } as RuntimeFile]]);
+    const derived = deriveRuntimes({ ...none, runtimes: own, logins: [sampleLogin('acorn', { store: 'ferretry' })] });
 
-    const name = `atomi-${stableSuffix('atomi')}`;
+    const name = `acorn-${stableSuffix('acorn')}`;
     expect([...derived.runtimes.keys()]).toEqual([name]);
-    expect(derived.runtimes.get(name)).toEqual({ login: 'atomi', profile: 'ferretry-claude' });
-    expect(stableSuffix('atomi')).toMatch(/^[0-9a-z]{5}$/);
-    expect(stableSuffix('atomi')).not.toBe(stableSuffix('atomi-b'));
+    expect(derived.runtimes.get(name)).toEqual({ login: 'acorn', profile: 'ferretry-claude' });
+    expect(stableSuffix('acorn')).toMatch(/^[0-9a-z]{5}$/);
+    expect(stableSuffix('acorn')).not.toBe(stableSuffix('acorn-b'));
   });
 
   it('never lets another login’s plain id be taken by a suffixed name', () => {
-    const own = new Map([['atomi', { login: 'other', profile: 'mine' } as RuntimeFile]]);
-    const taker = `atomi-${stableSuffix('atomi')}`;
+    const own = new Map([['acorn', { login: 'other', profile: 'mine' } as RuntimeFile]]);
+    const taker = `acorn-${stableSuffix('acorn')}`;
     const derived = deriveRuntimes({
       ...none,
       runtimes: own,
-      logins: [sampleLogin('atomi', { store: 'ferretry' }), sampleLogin(taker, { store: 'ferretry' })],
+      logins: [sampleLogin('acorn', { store: 'ferretry' }), sampleLogin(taker, { store: 'ferretry' })],
     });
 
     expect(derived.runtimes.get(taker)).toEqual({ login: taker, profile: 'ferretry-claude' });
@@ -224,8 +224,8 @@ describe('runtimes derived from logins', () => {
   });
 
   it('never replaces what the owner made: a login that already has a runtime gets no second one', () => {
-    const own = new Map([['claude-default', { login: 'atomi', profile: 'mine' } as RuntimeFile]]);
-    const derived = deriveRuntimes({ ...none, runtimes: own, logins: [sampleLogin('atomi', { store: 'ferretry' })] });
+    const own = new Map([['claude-default', { login: 'acorn', profile: 'mine' } as RuntimeFile]]);
+    const derived = deriveRuntimes({ ...none, runtimes: own, logins: [sampleLogin('acorn', { store: 'ferretry' })] });
 
     expect(derived.runtimes.size).toBe(0);
     expect(withDerived(own, derived.runtimes).get('claude-default')?.profile).toBe('mine');
@@ -236,12 +236,12 @@ describe('runtimes derived from logins', () => {
     const derived = deriveRuntimes({
       ...none,
       profiles: new Map([['ferretry-claude', profile]]),
-      logins: [sampleLogin('atomi', { store: 'ferretry' })],
+      logins: [sampleLogin('acorn', { store: 'ferretry' })],
     });
 
     // The explicit one stands; only the other harness's built-in is derived.
     expect([...derived.profiles.keys()]).toEqual(['ferretry-codex']);
-    expect(derived.runtimes.get('atomi')?.profile).toBe('ferretry-claude');
+    expect(derived.runtimes.get('acorn')?.profile).toBe('ferretry-claude');
   });
 
   it('always carries the built-in profiles and model sets, with no login at all', () => {
@@ -253,11 +253,11 @@ describe('runtimes derived from logins', () => {
 
   it('never dangles a runtime the owner saved on a built-in preset: fresh one-login home, save my-claude, read again', () => {
     // Arrange — the saved runtime takes the login, so the derived one for it is gone; its preset must still be there.
-    const mine = new Map([['my-claude', { login: 'atomi', profile: 'ferretry-claude' } as RuntimeFile]]);
+    const mine = new Map([['my-claude', { login: 'acorn', profile: 'ferretry-claude' } as RuntimeFile]]);
 
     // Act
     const assembled = assembleRuntimesModel(
-      files({ logins: [sampleLogin('atomi', { store: 'ferretry' })], runtimes: mine }),
+      files({ logins: [sampleLogin('acorn', { store: 'ferretry' })], runtimes: mine }),
     );
 
     // Assert — valid, and nothing was written for the built-ins
@@ -298,10 +298,10 @@ describe('runtimes derived from logins', () => {
   });
 
   it('shows in the model Runtimes assembles, with no file behind it', () => {
-    const assembled = assembleRuntimesModel(files({ logins: [sampleLogin('atomi', { store: 'ferretry' }), notReady] }));
+    const assembled = assembleRuntimesModel(files({ logins: [sampleLogin('acorn', { store: 'ferretry' }), notReady] }));
 
-    expect(Object.keys(assembled.model.runtimes)).toEqual(['atomi']);
-    expect(assembled.model.runtimes.atomi).toMatchObject({ credential: 'atomi', profile: 'ferretry-claude' });
+    expect(Object.keys(assembled.model.runtimes)).toEqual(['acorn']);
+    expect(assembled.model.runtimes.acorn).toMatchObject({ credential: 'acorn', profile: 'ferretry-claude' });
     expect(assembled.sources).toBe(2);
     expect(assembled.unreadable).toEqual([]);
   });
@@ -333,14 +333,14 @@ describe('the built-in profiles and the starter models', () => {
 
 describe('D4: a derived runtime keeps the model it was pinned to', () => {
   const MOVED = { claude: 'claude-moved-default', codex: TEST_STARTERS.codex };
-  const login = sampleLogin('atomi', { store: 'ferretry' });
-  const KEY = pinKey('atomi', 'claude');
+  const login = sampleLogin('acorn', { store: 'ferretry' });
+  const KEY = pinKey('acorn', 'claude');
 
   it('reports a pair with no pin as first seen, on the starter, and puts it on the shared profile', () => {
     const derived = deriveRuntimes({ ...none, logins: [login] });
 
     expect(derived.firstSeen).toEqual(new Map([[KEY, TEST_STARTERS.claude]]));
-    expect(derived.runtimes.get('atomi')?.profile).toBe('ferretry-claude');
+    expect(derived.runtimes.get('acorn')?.profile).toBe('ferretry-claude');
   });
 
   it('keeps a pinned runtime on its model after the starter moved, on a profile of its own', () => {
@@ -348,7 +348,7 @@ describe('D4: a derived runtime keeps the model it was pinned to', () => {
 
     const derived = deriveRuntimes({ ...none, starters: MOVED, pins, logins: [login] });
 
-    const profile = derived.runtimes.get('atomi')?.profile as string;
+    const profile = derived.runtimes.get('acorn')?.profile as string;
     expect(profile).not.toBe('ferretry-claude');
     expect(derived.modelSets.get(profile)).toEqual({ models: [TEST_STARTERS.claude], default: TEST_STARTERS.claude });
     expect(derived.profiles.get(profile)?.contents).toContain(`modelSets/${profile}`);
@@ -371,29 +371,29 @@ describe('D4: a derived runtime keeps the model it was pinned to', () => {
   });
 
   it('keys the pin on the LOGIN id and harness, not on the runtime name an owner runtime may have forced into a suffix', () => {
-    const name = derivedRuntimeName('atomi', candidate => candidate === 'atomi') as string;
+    const name = derivedRuntimeName('acorn', candidate => candidate === 'acorn') as string;
     const owner = { login: 'other', profile: 'ferretry-claude' } as never;
 
-    const first = deriveRuntimes({ ...none, runtimes: new Map([['atomi', owner]]), logins: [login] });
+    const first = deriveRuntimes({ ...none, runtimes: new Map([['acorn', owner]]), logins: [login] });
     const later = deriveRuntimes({
       ...none,
-      runtimes: new Map([['atomi', owner]]),
+      runtimes: new Map([['acorn', owner]]),
       starters: MOVED,
       pins: new Map([[KEY, TEST_STARTERS.claude]]),
       logins: [login],
     });
 
-    expect(name).not.toBe('atomi');
+    expect(name).not.toBe('acorn');
     expect(first.firstSeen).toEqual(new Map([[KEY, TEST_STARTERS.claude]]));
     expect(later.firstSeen.size).toBe(0);
     expect(later.modelSets.get(later.runtimes.get(name)?.profile as string)?.default).toBe(TEST_STARTERS.claude);
   });
 
   it('reads a pin key back to its login, and no other string', () => {
-    expect(loginOfPinKey(KEY)).toBe('atomi');
+    expect(loginOfPinKey(KEY)).toBe('acorn');
     expect(loginOfPinKey(pinKey('a:b', 'codex'))).toBe('a:b');
-    expect(loginOfPinKey('atomi')).toBeUndefined();
-    expect(loginOfPinKey('gemini:atomi')).toBeUndefined();
+    expect(loginOfPinKey('acorn')).toBeUndefined();
+    expect(loginOfPinKey('gemini:acorn')).toBeUndefined();
   });
 
   describe('a login on a provider: the pin holds the model THAT login launches with', () => {

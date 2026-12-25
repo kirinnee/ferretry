@@ -11,8 +11,8 @@ import {
 
 describe('repoAddressOf', () => {
   test.each([
-    ['https://github.com/AtomiCloud/Zinc', 'atomicloud/zinc'],
-    ['https://github.com/AtomiCloud/zinc.git', 'atomicloud/zinc'],
+    ['https://github.com/AcmeHarbor/Zinc', 'acmeharbor/zinc'],
+    ['https://github.com/AcmeHarbor/zinc.git', 'acmeharbor/zinc'],
     ['https://github.com/o/n/', 'o/n'],
   ])('reads owner/name from %s', (remote, address) => expect(repoAddressOf(remote)).toBe(address));
 
