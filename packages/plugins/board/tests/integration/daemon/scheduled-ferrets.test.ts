@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { TaskId } from '../../../contract/index.ts';
 import { ScheduledFerrets } from '../../../daemon/adapters/scheduled-ferrets.ts';
 
 const calls = {
@@ -14,7 +15,7 @@ const api = (over: Record<string, unknown> = {}) =>
     ...over,
   } as never);
 const LEAD = 'lead-1';
-const JOB = { folder: '/work/p', title: 'Do it', prompt: 'brief', lead: LEAD, key: 'work:F1:0' };
+const JOB = { folder: '/work/p', title: 'Do it', prompt: 'brief', task: 'F1' as TaskId, lead: LEAD, key: 'work:F1:0' };
 
 test('a helper is started by the board under its lead, for its lead, under the task’s start key', async () => {
   const result = await api().startHelper(JOB);
@@ -26,7 +27,7 @@ test('a helper is started by the board under its lead, for its lead, under the t
       role: 'helper',
       by: 'board',
       prompt: 'brief',
-      options: { title: 'Do it', mode: 'auto' },
+      options: { title: 'Do it', mode: 'auto', card: 'F1' },
     },
     { kind: 'agent', ferret: LEAD },
     { requestId: 'work:F1:0' },

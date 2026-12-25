@@ -30,6 +30,7 @@ import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
+import { StartingTasks } from './lib/work/borders.ts';
 import { boardPlaces } from './places.ts';
 import { withPlaces, workRoutes, workSubsystem } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
@@ -98,6 +99,7 @@ export default implementDaemon(manifest, {
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
     let kickPlanner = (): void => undefined;
+    const starting = new StartingTasks();
     const places = boardPlaces(() => ctx.uses.places.current());
     const world = assemble({
       kernel,
@@ -355,7 +357,10 @@ export default implementDaemon(manifest, {
       },
       provides: { board: api },
       hooks: {
-        'start.decide': async input => await world.startDecide(input),
+        'start.decide': async input => {
+          starting.note(input);
+          return await world.startDecide(input);
+        },
         'agenda.context:board': boardAgendaContext({ focusOf: async ferret => await world.focus.focusOf(ferret) }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
         'topic.activity:board': world.topicHooks.activity,
@@ -372,6 +377,7 @@ export default implementDaemon(manifest, {
         'launch.parts': () =>
           boardLaunchParts(kernel, stateOf('planning-skill'), {
             focusOf: async ferret => await world.focus.focusOf(ferret),
+            startingOn: ferret => starting.of(ferret),
             get: async id => await world.store.get(id),
             places,
           }),

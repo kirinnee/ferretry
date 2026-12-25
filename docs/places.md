@@ -30,7 +30,8 @@ shape has nothing to say, and the log names it. So a place is **no lock**: a rul
   `## Also in this plan`. The owner reads them there, the yes covers them, and a reviewer reads them. A line with `decision: true` ends in
   `(new)`: it counts as a new decision, so the plan goes to the owner. The lines are fixed from then on; another answer is heard at the next
   version. A plan with no room for them is stored without them.
-- **A start.** A ferret that works on a task gets `border(task, 'work')` as an instruction of its own beside its start text, at each launch.
+- **A start.** A ferret that works on a task gets `border(task, 'work')` as an instruction of its own beside its start text, at each launch and
+  from the first one on: a start names its task to Ferrets (`options.card`), so the launch knows it before the task is the ferret's own.
 - **A verb.** `fy task triage`, `spec`, `stage … built` and `… done` print the sentences after their own answer; they are never stored. After
   the owner's yes they end the one line the task's ferret is sent.
 
