@@ -315,7 +315,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
       const choice = answer.answer.choice;
       if (choice !== ACCEPT && choice !== (item.why === 'no-plan' ? REVIEW_IT : LEAVE_OPEN))
         return { refused: 'that is not one of the answers this question offers', kind: 'final' };
-      return await service.answered(item, choice, answer.answerId, committed);
+      return await service.answered(item, choice, answer.answerId, committed, text);
     },
   };
 }
