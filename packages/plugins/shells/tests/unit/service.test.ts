@@ -251,6 +251,37 @@ describe('launch parts (Q18: a ferret enters a shell only when its runtime names
     expect(h.nix.builds).toBe(1);
   });
 
+  describe('the runtime file’s own `shell` field', () => {
+    test('a runtime enters the shell its file names, whatever the runtime is called', async () => {
+      const h = withWeb({ runtimeShells: { 'night-owl': 'web' } });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      expect(await h.service.launchParts('night-owl')).toEqual([
+        { kind: 'shell', name: 'web', env: { PATH: '/nix/store/x/bin:/usr/bin', GIT_SSL: 'x' } },
+      ]);
+      // a runtime whose file names none still gets nothing, and the shell called by another runtime's name is not theirs
+      expect(await h.service.launchParts('other')).toEqual([]);
+    });
+
+    test('the field wins over a shell called by the runtime’s own name', async () => {
+      const h = withWeb({ runtimeShells: { web: 'api' } });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      await h.service.add({ name: 'api', item: ShellItemSchema.parse(webItem) });
+      expect((await h.service.launchParts('web')).map(part => (part.kind === 'shell' ? part.name : part.kind))).toEqual([
+        'api',
+      ]);
+    });
+
+    test('a shell the file names that does not exist (removed, or never added) is said in words, never silently without it', async () => {
+      const h = withWeb({ runtimeShells: { web: 'gone' } });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      const parts = await h.service.launchParts('web');
+      expect(parts).toHaveLength(1);
+      expect(parts[0]).toMatchObject({ kind: 'instruction' });
+      expect(JSON.stringify(parts[0])).toContain('The shell \"gone\" was meant for this ferret but no shell of that name exists now');
+      expect(h.nix.builds).toBe(0);
+    });
+  });
+
   describe('a shell that brings a program of the ferret’s own client’s name', () => {
     // `find` is `kernel.paths.which`: the folders asked first, then the daemon's own PATH.
     const finder = (shellHas: boolean, theDaemons = '/daemon/bin/fy') => ({
