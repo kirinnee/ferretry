@@ -95,6 +95,7 @@ import {
   reviewerPrompt,
 } from './prompts.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
+import type { RunFamily } from './run-family.ts';
 import type { RunStore } from './run-store.ts';
 
 export interface RunnerDeps {
@@ -108,6 +109,8 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
+  /** Stops what an ended run leaves behind: its roles and everybody started below them (`run-family.ts`). */
+  readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
 }
@@ -313,7 +316,7 @@ export const readReviewerGate = async (
 export class RoundRunner {
   constructor(private readonly deps: RunnerDeps) {}
 
-  /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
+  /** One pass over every active run, then the outbox, beside a look at the ferrets of the runs that ended. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
     for (const run of await this.deps.runs.active()) {
       try {
@@ -322,7 +325,10 @@ export class RoundRunner {
         this.deps.warn('a round step failed', { task: run.task, error: String(error) });
       }
     }
+    // Beside each other: a helper that is slow to stop never makes the lead wait for the news.
+    const stops = this.deps.family.look();
     await this.deliverOutbox();
+    await stops;
   }
 
   // ── one step of one run ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -1214,6 +1220,7 @@ export class RoundRunner {
             ...passPull(step.facts.prs, step.run.config, head),
           },
         },
+        ...(await this.helpersLine(step.run, { round: step.round.n, visit })),
       ],
     );
   }
@@ -1226,8 +1233,31 @@ export class RoundRunner {
       step.run,
       step.round.state === 'closed' ? undefined : epoch,
       { state: 'tripped', reason: tripOutcome(trip).text, at: this.deps.nowMs() },
-      [tripLine({ round: step.round.n, visit, recipient: step.run.lead }, trip)],
+      [
+        tripLine({ round: step.round.n, visit, recipient: step.run.lead }, trip),
+        ...(await this.helpersLine(step.run, { round: step.round.n, visit })),
+      ],
     );
+  }
+
+  /** Told ONCE, in the same write as the run's end: which helpers stop with it and where their work is. Nobody to stop: no line. */
+  private async helpersLine(
+    run: RoundRunRow,
+    at: Pick<OutboxEntry, 'round' | 'visit'>,
+  ): Promise<readonly OutboxEntry[]> {
+    const helpers = await this.deps.family.helpersOf(run);
+    if (helpers.length === 0) return [];
+    const named = helpers.map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`));
+    const text = `The loop is over, so the ferrets its workers started stop too: ${named.join(', ')}. Their work stays in their folders. To go on with one, start it with \`${SHOWN_COMMANDS.ferretResume()}\`: one that only gets a message is stopped again.`;
+    return [
+      {
+        ...at,
+        kind: 'helpers',
+        terminal: true,
+        recipient: run.lead,
+        message: { type: 'text', text, note: true, wake: true },
+      },
+    ];
   }
 
   /** A round in which a role never came back. It costs no round against the cap, but two of them trip the breaker. */
@@ -1283,8 +1313,9 @@ export class RoundRunner {
   // ── ending a run ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Ends a run by its own decision (a stop, a deadline, a spec that is gone or changed): every live role of the open round is
-   * asked to stop, then the run's end, the round's close and the two lines that tell it are ONE transaction.
+   * Ends a run by its own decision (a stop, a deadline, a spec that is gone or changed): the run's end, the round's close and the
+   * lines that tell it are ONE transaction. Its ferrets are stopped AFTER that (`RunFamily.look`): one that cannot be stopped now never
+   * holds the end back.
    */
   private async end(
     run: RoundRunRow,
@@ -1293,11 +1324,6 @@ export class RoundRunner {
     trip?: BreakerTrip,
   ): Promise<void> {
     const before = await this.deps.rounds.latestRoundMeta(run.task);
-    const open = before !== undefined && before.generation === run.generation && before.state !== 'closed';
-    if (open)
-      for (const role of await this.deps.rounds.roles(run.task, before.n))
-        if ((await this.deps.ferrets.standing(role.ferret)) === 'live')
-          await this.deps.ferrets.stop(role.ferret, `rounds ended: ${reason}`);
     const at = (before: RoundMeta | undefined): Pick<OutboxEntry, 'round' | 'visit' | 'terminal' | 'recipient'> => ({
       round: before?.n ?? 0,
       visit: before?.visit ?? 0,
@@ -1314,12 +1340,14 @@ export class RoundRunner {
             },
           ]
         : [tripLine(at(before), trip)];
+    lines.push(...(await this.helpersLine(run, at(before))));
     await this.deps.ledger.decide(run, undefined, { state, reason, at: this.deps.nowMs() }, lines);
   }
 
-  /** The lead's own stop (`fy round stop`): every live role is asked to stop and the run ends `stopped`. */
+  /** The lead's own stop (`fy round stop`): the run ends `stopped` and its ferrets are asked to stop now, not at the next tick. */
   async stopRun(run: RoundRunRow, reason: string): Promise<void> {
     await this.end(run, 'stopped', reason);
+    await this.deps.family.look();
   }
 
   /** What `start` may say about whether a config can run (the round-start rules that need no I/O). */
