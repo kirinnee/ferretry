@@ -10433,6 +10433,179 @@ async function s98(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S98T KIRIN ANSWERS IN THE TERMINAL (kyson, PR 4793): the Agenda line and the list mark must go ───────────────────────────────────
+async function s98t(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S98T',
+    'LOOKED AT: a real Claude Code permission question answered IN THE TERMINAL (Enter on option 1): does the Agenda line, the list mark, the Home box and the chat card go?',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const p = w.desk;
+      const ph = w.phone;
+      if ((process.env.MW_REAL_CLAUDE ?? '') === '') {
+        api.broken('needs MW_REAL_CLAUDE (the real program)');
+        return;
+      }
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+      let etag = '';
+      try {
+        etag = (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+      } catch {
+        etag = '';
+      }
+      await rig.api(m, 'PUT', '/v1/config/file', {
+        path: 'harness-claude-code.yaml',
+        text: 'permissionMode: auto\n',
+        etag,
+      });
+      await rig.api(m, 'POST', '/v1/config/confirm', {});
+      mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+      writeFileSync(
+        join(PROJECT, '.claude', 'settings.json'),
+        JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }),
+      );
+      await go(p, m, 'settings/warden/warden', 4500);
+      for (const want of [false, true]) {
+        const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+        if ((await sw.isChecked().catch(() => undefined)) !== want)
+          await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(600);
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3500);
+      }
+      const id = await newFerret(rig, m, 'Stand Sky', 'Wait for my next message.');
+      await sleep(6000);
+      const t0 = Date.now();
+      await rig.sayAs(m, id, 'PERMIT: echo S98 >> permit-s98.txt ## Write one line to the demo file', 'owner');
+      const secs = (t: number): number => Math.round((Date.now() - t) / 1000);
+      const fileLines = (): string => {
+        try {
+          return String(
+            readFileSync(join(PROJECT, 'permit-s98.txt'), 'utf8')
+              .split('\n')
+              .filter(l => l !== '').length,
+          );
+        } catch {
+          return 'no file';
+        }
+      };
+      // 1) wait for the ONE agenda line on the phone (390), every 5 s, at most 150 s
+      let lineAt = -1;
+      let agText = '';
+      for (let i = 0; i < 30 && lineAt < 0; i += 1) {
+        await go(ph, m, 'agenda', 2500);
+        agText = flat(await bodyText(ph));
+        if (/waiting for permission/iu.test(agText)) lineAt = secs(t0);
+        else await sleep(2500);
+      }
+      row(
+        'line',
+        lineAt < 0
+          ? `NOT SEEN: no 'waiting for permission' line on the Agenda in 150 s; page: ${agText.slice(0, 260)}`
+          : `the Agenda line 'waiting for permission' showed at second ${String(lineAt)}: ${agText.slice(Math.max(0, agText.search(/waiting for permission/iu) - 60), agText.search(/waiting for permission/iu) + 120)}`,
+      );
+      // 2) answer in the terminal: Enter into the ferret's pane (option 1 Yes is selected)
+      let target: { sock: string; pane: string } | undefined;
+      for (const sock of spawnSync(
+        'find',
+        [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+        { encoding: 'utf8' },
+      )
+        .stdout.split('\n')
+        .filter(l => l !== '')) {
+        for (const line of spawnSync(
+          'tmux',
+          ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+          { encoding: 'utf8' },
+        ).stdout.split('\n')) {
+          const [pane, pid] = line.split(' ');
+          if (pane === undefined || pid === undefined) continue;
+          try {
+            if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+              target = { sock, pane };
+          } catch {
+            /* not ours */
+          }
+        }
+      }
+      if (target === undefined) {
+        api.broken('the ferret pane was not found: nothing could be answered in the terminal');
+        return;
+      }
+      const paneBefore = spawnSync('tmux', ['-S', target.sock, 'capture-pane', '-p', '-t', target.pane], {
+        encoding: 'utf8',
+      }).stdout;
+      row('pane-before', flat(paneBefore).slice(-260));
+      const t1 = Date.now();
+      spawnSync('tmux', ['-S', target.sock, 'send-keys', '-t', target.pane, 'Enter'], { encoding: 'utf8' });
+      row('enter', `Enter sent into the ferret's pane at second ${String(secs(t0))} of the run`);
+      const look = async (tag: string, shots: boolean): Promise<void> => {
+        const prompt = await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`);
+        const st = await rig.fy(m, ['status', id]);
+        row(
+          `${tag}-prompt`,
+          `permissionRequest present: ${String(/"permissionRequest":\{/u.test(prompt.text))}; file permit-s98.txt lines: ${fileLines()}`,
+        );
+        row(`${tag}-status`, `fy status: ${flat(st.out + st.err).slice(0, 240)}`);
+        await go(ph, m, 'agenda', 3000);
+        const ag = flat(await bodyText(ph));
+        row(
+          `${tag}-agenda390`,
+          `Agenda at 390: line 'waiting for permission' still there: ${String(/waiting for permission/iu.test(ag))}; 'All done' shown: ${String(/all done/iu.test(ag))}; text: ${ag.slice(0, 200)}`,
+        );
+        await go(p, m, '', 3000);
+        const list = flat(await bodyText(p));
+        const at = list.indexOf('Stand Sky');
+        row(
+          `${tag}-list1280`,
+          `list at 1280: mark 'NEEDS YOU' still there: ${String(/needs you/iu.test(list))}; around the ferret: ${at >= 0 ? list.slice(Math.max(0, at - 40), at + 160) : list.slice(0, 200)}`,
+        );
+        row(
+          `${tag}-home1280`,
+          `Home at 1280 'Needs you' box: ${String(/needs you/iu.test(list))}; asking line there: ${String(/waiting for permission|wants to run/iu.test(list))}`,
+        );
+        await go(ph, m, chatPath(id), 4000);
+        const chat = flat(await bodyText(ph));
+        const hasAllow =
+          (await ph.page
+            .getByRole('button', { name: /^allow once$/i })
+            .count()
+            .catch(() => 0)) > 0;
+        const hasDeny =
+          (await ph.page
+            .getByRole('button', { name: /^deny$/i })
+            .count()
+            .catch(() => 0)) > 0;
+        row(
+          `${tag}-chat390`,
+          `chat card 'wants to run' still shown: ${String(/wants to run/iu.test(chat))}; Allow once ${String(hasAllow)}, Deny ${String(hasDeny)}`,
+        );
+        if (shots) {
+          api.picture(await rig.shot(ph, `S98T-chat-${tag}-w390`));
+          await go(ph, m, 'agenda', 3000);
+          api.picture(await rig.shot(ph, `S98T-agenda-${tag}-w390`));
+          api.picture(await rig.shot(p, `S98T-list-${tag}-w1280`));
+        }
+      };
+      for (const [at, tag, shots] of [
+        [3, 'p3', false],
+        [10, 'p10', true],
+        [30, 'p30', false],
+        [60, 'p60', false],
+      ] as const) {
+        while (Date.now() - t1 < at * 1000) await sleep(300);
+        await look(tag, shots);
+      }
+    },
+  );
+}
+
 // ── S99 THE PICTURE VIEWER LOADS ONLY WHEN A PICTURE IS ON SCREEN (PR 4771, geoffery; ROW-4771.md) ───────────────────────────────────
 async function s99(rig: Rig, w: World): Promise<void> {
   await rig.step(
@@ -12393,6 +12566,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S96')) await s96(rig, w);
     if (only?.includes('S97')) await s97(rig, w);
     if (only?.includes('S98')) await s98(rig, w);
+    if (only?.includes('S98T')) await s98t(rig, w);
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
@@ -12466,6 +12640,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S96')) await s96(rig, w);
     if (only?.includes('S97')) await s97(rig, w);
     if (only?.includes('S98')) await s98(rig, w);
+    if (only?.includes('S98T')) await s98t(rig, w);
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
