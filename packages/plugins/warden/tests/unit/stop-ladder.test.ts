@@ -223,6 +223,8 @@ describe('the line of parents', () => {
     expect(ferretsNow(point, fleetOf({ id: 'lead' }))).toBe('mixed');
     expect(ferretsNow(open({ ferrets: [] }).points['warden:stuck:worker']!, LINE)).toBe('mixed');
     expect(ferretsNow(point, fleetOf({ id: 'worker', status: 'login_ended' }))).toBe('stopped');
+    // still starting: neither running nor stopped
+    expect(ferretsNow(point, fleetOf({ id: 'worker', status: 'starting' }))).toBe('mixed');
   });
 });
 
@@ -477,6 +479,22 @@ describe('a stop whose ferret goes on again', () => {
     expect(
       planLadder(asked, { ...lookOf(running, T0 + 2 * MIN), runningSteady: () => false }).memory.points[key]?.state,
     ).toBe('open');
+  });
+  test('one never seen stopped waits a whole step before it closes at the owner: a polite stop takes seconds to land', () => {
+    const alone = fleetOf({ id: 'worker' });
+    const waiting = planLadder(open(), lookOf(alone, T0 + 10_000)).memory;
+    expect(waiting.points[key]).toMatchObject({ state: 'needs-owner' });
+    expect(waiting.points[key]?.sawStopped).toBeUndefined();
+    const stillRunning = planLadder(waiting, lookOf(alone, T0 + 20_000)).memory;
+    expect(stillRunning.points[key]?.state).toBe('needs-owner');
+    // then the stop lands: it is seen stopped and stays at the owner
+    const landed = planLadder(stillRunning, lookOf(fleetOf({ id: 'worker', status: 'stopped' }), T0 + 30_000)).memory;
+    expect(landed.points[key]).toMatchObject({ state: 'needs-owner', sawStopped: true });
+    // never seen: a whole step later no act can still be under way
+    expect(planLadder(stillRunning, lookOf(alone, T0 + 11 * MIN)).memory.points[key]).toMatchObject({
+      state: 'settled',
+      settled: 'it runs again',
+    });
   });
   test('one never seen stopped (the act may be under way) and one the owner answered stay as they are', () => {
     const unseen = planLadder(open(), lookOf(running, T0 + 10_000));

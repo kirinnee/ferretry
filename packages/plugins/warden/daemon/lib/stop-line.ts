@@ -93,6 +93,8 @@ export function ferretsNow(
   const states = point.stop.ferrets.map(each => {
     const view = fleet.get(each.id);
     if (view === undefined) return 'unknown' as const;
+    // A ferret that is still starting is neither: a resume that is slow to start and then fails has not "gone on".
+    if (view.state.status === 'starting') return 'unknown' as const;
     // A ferret that stands still on a usage limit is not running either: it is SEEN so, and the limit's end is its going on again.
     return isTerminalStatus(view.state.status) ||
       view.state.status === 'login_ended' ||
