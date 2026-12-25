@@ -12700,7 +12700,12 @@ async function s109(rig: Rig, w: World): Promise<void> {
         for (const held of pending)
           await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
       };
-      const names = mode === 'only' || mode === 'cap' ? ['la'] : mode === 'same' ? ['la', 'lb'] : ['la', 'lb', 'lc'];
+      const names =
+        mode === 'only' || mode === 'cap' || mode === 'hour'
+          ? ['la']
+          : mode === 'same'
+            ? ['la', 'lb']
+            : ['la', 'lb', 'lc'];
       const models: Record<string, string> = {
         la: 'claude-haiku-5-5',
         lb: 'claude-haiku-5-5',
@@ -12743,12 +12748,88 @@ async function s109(rig: Rig, w: World): Promise<void> {
       const accounts = names.map(n => `  - agent: claude-${n}\n    model: ${models[n]}\n`).join('');
       const wst = await putFile(
         'warden.yaml',
-        `enabled: true\nlayers: { jev: false, llm: true }\ncaps: { investigationUsdPerDay: ${mode === 'cap' ? (process.env.MW_CAP_USD ?? '0.0002') : '5'}, maxInvestigationsPerHour: 20 }\nmaxAssignedWardens: 1\nfailover: { policy: round_robin }\naccounts:\n${accounts}`,
+        `enabled: true\nlayers: { jev: false, llm: true }\ncaps: { investigationUsdPerDay: ${mode === 'cap' ? (process.env.MW_CAP_USD ?? '0.0002') : mode === 'hour' ? '100' : '5'}, maxInvestigationsPerHour: ${mode === 'hour' ? '6' : '20'} }\nmaxAssignedWardens: ${mode === 'hour' ? '8' : '1'}\n${mode === 'hour' ? 'intervalMinutes: 1\nminSpawnGapMinutes: 0\nassignedCooldownMinutes: 0\n' : ''}failover: { policy: round_robin }\naccounts:\n${accounts}`,
       );
       await confirmHeld();
       api.seen(
         `warden.yaml written: ${String(wst)}; in effect: ${flat((await rig.api(m, 'GET', '/v1/warden/config')).text).slice(0, 260)}`,
       );
+      if (mode === 'hour') {
+        // the hourly limit: eight flagged ferrets are asked about; six investigators may start, the seventh and eighth are held, also after a restart
+        const ids: string[] = [];
+        for (let i = 1; i <= 8; i += 1) {
+          const r8 = await rig.fy(m, [
+            'new',
+            '--runtime',
+            'claude-la',
+            '--cwd',
+            PROJECT,
+            '--name',
+            `Flagged ${String(i)}`,
+            'SAY: working on it',
+          ]);
+          const got = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r8.out + r8.err)?.[1];
+          if (got === undefined) api.broken(`fy new ${String(i)} failed: ${flat(r8.out + r8.err).slice(0, 160)}`);
+          else ids.push(got);
+        }
+        api.seen(`flagged ferrets started: ${String(ids.length)}`);
+        await sleep(30_000);
+        for (const [i, one] of ids.entries()) {
+          const ask = await rig.api(m, 'POST', '/v1/warden/investigate', {
+            ferret: one,
+            note: `walk hour ask ${String(i + 1)}`,
+          });
+          api.seen(`ask ${String(i + 1)}: HTTP ${String(ask.status)} ${flat(ask.text).slice(0, 170)}`);
+        }
+        const stateCount = (): { all: number; last: string } => {
+          try {
+            const sj = JSON.parse(readFileSync(join(m.home, 'state', 'warden', 'state.json'), 'utf8')) as {
+              investigations?: { startedAt?: string }[];
+            };
+            const arr = sj.investigations ?? [];
+            return { all: arr.length, last: arr.map(x => (x.startedAt ?? '').slice(11, 19)).join(' ') };
+          } catch {
+            return { all: -1, last: '(state.json unreadable)' };
+          }
+        };
+        const heldLines = (): string[] => {
+          const out: string[] = [];
+          try {
+            for (const lf of readdirSync(join(m.home, 'logs')))
+              for (const l of readFileSync(join(m.home, 'logs', lf), 'utf8').split('\n'))
+                if (/hourly investigation limit/iu.test(l)) out.push(flat(l.slice(0, 300)));
+          } catch {
+            /* no logs yet */
+          }
+          return out;
+        };
+        const poll = async (label: string, rounds: number, gapMs: number): Promise<void> => {
+          for (let r = 0; r < rounds; r += 1) {
+            const sc = stateCount();
+            const stt = await rig.api(m, 'GET', '/v1/warden/status');
+            const sentence = /hourly investigation limit[^"]{0,120}/iu.exec(stt.text)?.[0];
+            api.seen(
+              `${label} ${String(r)}: started investigations in state.json ${String(sc.all)} (${sc.last}); live wardens in status: ${String((stt.text.match(/"wardenSession"/gu) ?? []).length)}; held sentence in status: ${sentence ?? 'none'}; held log lines: ${String(heldLines().length)}`,
+            );
+            await sleep(gapMs);
+          }
+        };
+        await poll('before restart', 14, 60_000);
+        const held1 = heldLines();
+        api.seen(`held line before the restart: ${held1[held1.length - 1] ?? 'none'}`);
+        await rig.restartMachine(m);
+        await rig.waitFor(
+          'the daemon answers again after the restart',
+          async () => (await rig.api(m, 'GET', '/v1/warden/status')).status === 200,
+          120_000,
+          2000,
+        );
+        api.seen('daemon restarted by the walk (own child)');
+        await poll('after restart', 8, 60_000);
+        const held2 = heldLines();
+        api.seen(`held line after the restart: ${held2[held2.length - 1] ?? 'none'}`);
+        return;
+      }
       // the flagged ferret works on login A
       const r = await rig.fy(m, [
         'new',
