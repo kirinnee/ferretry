@@ -42,6 +42,11 @@
   gap: var(--gap-md);
   min-width: 0;
 }
+/* A page of a topic (Topics' panel) stands in the item's own column: the slot's two boxes are no boxes. */
+.fy-item__panel > .fy-slot[data-slot='agenda.item-topic-page'],
+.fy-item__panel > .fy-slot[data-slot='agenda.item-topic-page'] > .fy-panel {
+  display: contents;
+}
 .fy-item__card {
   display: flex;
   flex-direction: column;

@@ -116,7 +116,7 @@ draws nothing while Agenda is on (Agenda then shows the ask) and nothing while t
 "Waiting on you" screen lists every ferret's asks.
 
 What a plugin asks about a task (Board: the yes to a plan, "no review can run here", the result of a job) is an agenda object, which no ferret's
-board holds. The core draws those too while Agenda is off (read whole from `GET /v1/questions`, the owner's alone), in three
+board holds. The core draws those too while Agenda is off (read whole from `GET /v1/questions`, the owner's: a ferret gets only the title and the task of what was asked about its own tasks), in three
 places: "Waiting on you", the chat of each ferret that leads its topic, holds the task or works on it, and the task's own page. They are
 answered by the same route as in the Agenda, so switching it on again moves and repeats nothing. **Gap:** an item with several fields to fill in
 is shown but filled in only with the Agenda on.
