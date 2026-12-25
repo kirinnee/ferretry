@@ -20,6 +20,7 @@ import {
 import type { Brake } from './lib/brake.ts';
 import { loopCaller } from './lib/caller.ts';
 import type { RoundsService } from './lib/rounds-service.ts';
+import type { LoopReadService } from './lib/rebuild/loop-read-service.ts';
 import type { RoundDetailService } from './lib/rounds/detail-service.ts';
 import type { RunsService } from './lib/rounds/runs-service.ts';
 import type { LoopsService } from './lib/service.ts';
@@ -38,6 +39,7 @@ export interface LoopRouteDeps {
   readonly rounds: RoundsService;
   readonly roundRuns: RunsService;
   readonly detail: RoundDetailService;
+  readonly loopRead: LoopReadService;
   readonly watches: WatchService;
 }
 
@@ -149,6 +151,7 @@ export function loopRoutes(deps: LoopRouteDeps) {
       stopRounds: async ({ call, params, body }) => await roundRuns.stop(loopCaller(call), params.task, body),
       roundRun: async ({ params }) => await roundRuns.show(params.task),
       roundDetail: async ({ params }) => await deps.detail.show(params.task),
+      roundLoop: async ({ params }) => await deps.loopRead.show(params.task),
 
       watch: async ({ params }) => await watches.show(cardOf(params.task)),
       startWatch: async ({ call, params, body }) =>

@@ -23,6 +23,7 @@
     "@ferretry/plugin-pulls": "workspace:*",
     "@ferretry/plugin-runtimes": "workspace:*",
     "@ferretry/plugin-terminals": "workspace:*",
+    "@ferretry/plugin-usage": "workspace:*",
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
     "react": "^19.0.0"
