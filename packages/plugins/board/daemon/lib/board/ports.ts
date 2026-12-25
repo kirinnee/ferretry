@@ -320,6 +320,13 @@ export interface TaskActivityFacts {
   readonly lastTouchedAt: string | null;
   readonly touchedBy: string | null;
   readonly activity: TaskActivity;
+  /** The line of the card that says where its loop is, in words with no ids. Absent: nothing was told. */
+  readonly loopNow?: string;
+}
+
+/** What the Board holds of where each task's loop is (`LoopNowBoard`): the words of the card's line, as the activity deriver reads them. */
+export interface LoopNowReader {
+  line(task: string): string | undefined;
 }
 
 /**
@@ -329,6 +336,8 @@ export interface ActivityInputs {
   readonly cards: readonly Task[];
   readonly index: BoardIndex;
   readonly asks: ReadonlyMap<TaskId, TaskAsks>;
+  /** Which tasks have a round run now: a run holds its task, so it is never orphaned or stale while it runs. Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 /** Liveness, from session state (`LivenessActivityDeriver`). */
