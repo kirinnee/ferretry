@@ -12,6 +12,7 @@ import {
   workSpecOf,
 } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
+import { needsRounds } from '../../../daemon/lib/work/needs-rounds.ts';
 import { specEntry } from '../../../daemon/lib/work/spec-service.ts';
 import { boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
@@ -1438,5 +1439,33 @@ describe('a task not started from a topic is put on its project’s one standing
     should(
       stored(none, F1).history.some(event => event.type === 'note' && /no topic could be made/u.test(event.text)),
     ).be.true();
+  });
+});
+
+describe('from tiny to a plan and on', () => {
+  it('should take the plan, the yes and then need its rounds, as if it had never been tiny', async () => {
+    const record = triage({ size: 'tiny' });
+    const world = workWorld([
+      boardTask({
+        askedBy: 'person',
+        assignee: 'lead',
+        work: { kind: 'make', stage: 'work', triage: { ...record, quick: true }, topic: TOPIC },
+      }),
+    ]);
+
+    world.reviews.mode = 'on';
+
+    await world.work.move(F1, { stage: 'spec', reason: 'it needs a plan after all' }, LEAD);
+    should(needsRounds(stored(world, F1))).be.true();
+    const early = await refusal(world.work.move(F1, { stage: 'work' }, LEAD));
+    should(early.message).containEql('no approved spec');
+    await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+    await world.spec.approve(F1, { version: 1 }, OWNER);
+    if (stored(world, F1).work.stage === 'spec') await world.work.move(F1, { stage: 'work' }, LEAD);
+
+    should(stored(world, F1).work.stage).equal('work');
+    should(stored(world, F1).work.spec?.approved).be.ok();
+    const unseen = await refusal(world.work.move(F1, { stage: 'built' }, LEAD));
+    should(unseen.message).containEql('fy round start');
   });
 });
