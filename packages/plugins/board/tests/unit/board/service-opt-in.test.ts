@@ -23,6 +23,8 @@ const OWNER_WANTS_A_TASK = 'put the login redesign on the board as a task so I c
 /** Each board's switch and the ferrets' answered items, as the opt-in rule reads them; counts what it read. */
 class FakeOptIn implements BoardOptIn {
   readonly switchReads: BoardProjectId[] = [];
+  /** Whether the Agenda runs; unset = it does, as a port that does not say. */
+  agendaOn?: () => boolean;
 
   constructor(
     private readonly on: ReadonlySet<BoardProjectId> = new Set(),
@@ -103,6 +105,26 @@ describe('the board is opt-in', () => {
     should(error.code).equal('forbidden');
     should(error.message).startWith('The ferretry board is off, so this work needs no task');
     should(error.message).containEql('fy agenda add -k yesno "Track this on the board?"');
+    should(ports.store.cards.size).equal(0);
+  });
+
+  it('should refuse where the board is off and the Agenda is off with words that name no agenda, even for an approval that would not count', async () => {
+    // Arrange
+    const optIn = new FakeOptIn(new Set(), { lead: [yes('A12', 'other')] });
+    optIn.agendaOn = () => false;
+    const { ports, service } = serviceWith([], { optIn });
+
+    // Act
+    const plain = await refusal(service.create(create(), lead));
+    const named = await refusal(service.create(create({ approval: 'A12' }), lead));
+
+    // Assert
+    for (const error of [plain, named]) {
+      should(error.code).equal('forbidden');
+      should(error.message).equal(
+        'The ferretry board is off, so this work needs no task: do it, and tell the owner in the chat. Tasks are made here once the owner turns this board on.',
+      );
+    }
     should(ports.store.cards.size).equal(0);
   });
 

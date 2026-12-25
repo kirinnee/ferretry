@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import { definePlugin, implementCli, verb } from '@ferretry/kernel/manifest';
 import should from 'should';
 import { runFy } from '../../src/lib/run.ts';
+import { offAmong } from '../../src/lib/unsaid-plugins.ts';
 import { entry, fakeWorld, type FakeWorldOptions, inventoryOf, registryOf } from './fakes.ts';
 
 /** A plugin that speaks of another one (`loops`): one whole verb, one option, and one option whose sentence alone does. */
@@ -105,6 +106,52 @@ describe('a plugin that is off is not talked about', () => {
     const on = await run(true, ['job', 'size', 'J1', '--size', 'small', '--loop', 'yes']);
     should(on.err).equal('');
     should(on.seen).eql([{ size: 'small', loop: 'yes', off: false }]);
+  });
+
+  it('should ask nothing of the daemon for a typed command that speaks of no plugin, and ask the owners only for help', async () => {
+    let reads = 0;
+    const inventory = async () => ({
+      current: async () => {
+        reads += 1;
+        return { plugins: [{ id: 'work', on: false }] } as never;
+      },
+    });
+    const typed = [{ owner: 'work', verb: 'job size' }] as never;
+    should([...(await offAmong(typed, inventory))]).eql([]);
+    should(reads).equal(0);
+    should([...(await offAmong(typed, inventory, true))]).eql(['work']);
+    should(reads).equal(1);
+  });
+
+  it('should list no verb of a plugin that is off, whatever else speaks of it', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const runWith = async (workOn: boolean, words: readonly string[]) => {
+      const { world, io } = fakeWorld({
+        registry: registryOf(work(seen), loops()),
+        inventory: inventoryOf({ id: 'work', on: workOn, contract: 'w' }, { id: 'loops', contract: 'l' }),
+      });
+      const code = await runFy(words, world);
+      return { code, out: io.stdout() };
+    };
+    should((await runWith(false, ['--help'])).out).not.match(/\bjob\b/u);
+    should((await runWith(true, ['--help'])).out).match(/\bjob\b/u);
+    // The group that is gone says that it is off, with help and without, instead of "unknown verb" or a list to choose from.
+    const group = async (words: readonly string[]) => {
+      const { world, io } = fakeWorld({
+        registry: registryOf(work([]), loops()),
+        inventory: inventoryOf({ id: 'work', on: false, contract: 'w' }, { id: 'loops', contract: 'l' }),
+        environment: { FY_SESSION_ID: 'lead', FY_SESSION_TOKEN: 'fys_made-up' },
+      });
+      return { code: await runFy(words, world), err: io.stderr() };
+    };
+    for (const words of [['job', '--help'], ['job']]) {
+      const said = await group(words);
+      should(said.code).not.equal(0);
+      should(said.err).containEql('Work is turned off.');
+      should(said.err).not.containEql('unknown verb');
+    }
+    // Loops' own verbs stay while Loops is on, whatever Work does.
+    should((await runWith(false, ['--help'])).out).match(/\bround\b/u);
   });
 
   it('should list everything, and start nothing, when no daemon answers or its plugins cannot be read', async () => {

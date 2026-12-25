@@ -328,6 +328,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const optIn = new AsksOptIn(asks).with({
     isOn: async project => await switches.isOn(project),
     nameOf: async project => (await projectBoards.project(project))?.name ?? project,
+    agendaOn: () => kernel.plugins.inventory().some(plugin => plugin.id === 'agenda' && plugin.on),
   });
   // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
   let stackKeeper: StackKeeper | undefined;

@@ -191,12 +191,12 @@ export class NoReviewService {
       // An older case of the same task is not asked beside this one.
       await this.closeUnder(ofTask(id), 'There is a newer question about this task.', entry);
     } catch (error) {
-      throw this.notNow(task, "no review can run for it, and the owner's item about it could not be raised", error);
+      throw this.notNow(task, 'no review can run for it, and the owner could not be asked about it', error);
     }
     if (state === 'answered')
       throw new BoardError(
         'blocked-by',
-        `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why]}), and the owner has answered that already: it stays at work. Raise no item; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}${why === 'no-plan' ? `. To have it reviewed it needs a plan first: \`fy task stage ${task.id} spec --reason "…"\`` : ''}`,
+        `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why]}), and the owner has answered that already: it stays at work. Ask nothing about it yourself; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}${why === 'no-plan' ? `. To have it reviewed it needs a plan first: \`fy task stage ${task.id} spec --reason "…"\`` : ''}`,
       );
     return why;
   }
@@ -343,7 +343,7 @@ export class NoReviewService {
     );
     await this.ports.tell(
       task,
-      `The owner leaves ${formatTaskRef(task)} open: it stays at work. Raise no item about it. Later ${asksAgainWords(asked.at)}; once a review can run here, start its rounds.`,
+      `The owner leaves ${formatTaskRef(task)} open: it stays at work. Ask nothing about it yourself. Later ${asksAgainWords(asked.at)}; once a review can run here, start its rounds.`,
       `no-review-${answerId}`,
       false,
     );

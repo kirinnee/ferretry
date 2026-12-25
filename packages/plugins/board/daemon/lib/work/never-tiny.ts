@@ -40,7 +40,7 @@ export const neverTinyRefusal = (
   const loop = asked ? ' --loop yes --loop-why "<one line>"' : '';
   const named = title === undefined ? '' : ' --title "<your title>"';
   const noLoop = asked ? '"no loop" is `--loop no --loop-said "<those words>"`, ' : '';
-  return `${about(task, found)}, which always gets a plan first${asked ? ' and a second look' : ''}: run \`fy task triage ${task.id} --kind ${record.kind} --size ${size} --risk ${risk}${loop}${named}\` and write the plan (raise no item yourself: the Board asks the owner${record.kind === 'act' ? '' : ' when the plan needs a yes'}). Only the owner's own words change that: ${noLoop}"just do it" is, after this triage, \`fy task stage ${task.id} work --reason 'the owner said: "<those words>"'\`.`;
+  return `${about(task, found)}, which always gets a plan first${asked ? ' and a second look' : ''}: run \`fy task triage ${task.id} --kind ${record.kind} --size ${size} --risk ${risk}${loop}${named}\` and write the plan (ask nothing yourself: the Board asks the owner${record.kind === 'act' ? '' : ' when the plan needs a yes'}). Only the owner's own words change that: ${noLoop}"just do it" is, after this triage, \`fy task stage ${task.id} work --reason 'the owner said: "<those words>"'\`.`;
 };
 
 /** Why a ferret's own "no loop" does not count for such a task. */

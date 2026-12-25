@@ -292,7 +292,7 @@ describe('no review can run here: what the owner is asked', () => {
     should(parseNoReviewEntry(`${FIRST}:2`)).deepEqual(CASE);
     // Asked so often without an answer, it says that it could not be asked, never that the owner has it.
     for (let time = 2; time <= 20; time += 1) world.items.set(`${FIRST}:${String(time)}`, 'again');
-    should((await refusalOf(service.beforeRefusal(id))).message).containEql('could not be raised');
+    should((await refusalOf(service.beforeRefusal(id))).message).containEql('could not be asked about it');
     should(service.owned(id)).be.undefined();
   });
 

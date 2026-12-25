@@ -4,7 +4,7 @@
  * piece that differs blocks everything, whatever a plugin itself needs. Otherwise the call is blocked WITHOUT being
  * sent and fails `plugin_paused`. Pure: the inventory is passed in.
  */
-import { CORE_IDS, KERNEL_REFUSALS, PROTOCOL, type PluginInventory, WORK_PLUGINS } from '@ferretry/kernel/contract';
+import { CORE_IDS, KERNEL_REFUSALS, PROTOCOL, type PluginInventory } from '@ferretry/kernel/contract';
 import { EXIT, ShellError } from './errors.ts';
 
 type EntryReason = 'missing' | 'off' | 'different';
@@ -76,15 +76,9 @@ export function pausedSentence(
         ? `This daemon does not have ${title}. ${TELL_SOMEONE}`
         : `This daemon does not have ${title}: update the daemon, then try again (\`${binary} daemon restart\`).`;
     case 'off':
-      // Board and Agenda come on together with the one `work` switch. `plugin on` is the one command for every state of
-      // the file: it writes `work: on` when needed and restarts the daemon, because the daemon picks its plugins at boot.
-      if (inPane)
-        return WORK_PLUGINS.includes(id)
-          ? `${title} is off until Work is turned on (Board and Agenda come on together). ${TELL_SOMEONE}`
-          : `${title} is turned off. ${TELL_SOMEONE}`;
-      return WORK_PLUGINS.includes(id)
-        ? `${title} is off until you turn Work on: \`${binary} plugin on ${id}\` (Board and Agenda come on together; it restarts the daemon).`
-        : `${title} is turned off: turn it on with \`${binary} plugin on ${id}\`.`;
+      // `plugin on` is the one command for every state of the file; what else comes on with it is said by `plugin on` itself.
+      if (inPane) return `${title} is turned off. ${TELL_SOMEONE}`;
+      return `${title} is turned off: turn it on with \`${binary} plugin on ${id}\`.`;
     case 'different':
       return inPane
         ? `${title} differs between ${binary} and the daemon. ${TELL_SOMEONE}`

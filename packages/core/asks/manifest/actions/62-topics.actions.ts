@@ -57,6 +57,7 @@ export default manifestFragment({
       options: [],
     }),
     verb('topic agenda new', {
+      withPlugin: 'agenda',
       summary: 'create an agenda on a topic: one ask or update, with its first round and action',
       args: [],
       options: [
@@ -66,12 +67,14 @@ export default manifestFragment({
       ],
     }),
     verb('topic agenda show <id>', {
+      withPlugin: 'agenda',
       summary:
         'print an agenda: its thread of rounds, links and current action (--changes: what its last rewrite changed)',
       args: [ID],
       options: [AS_FILE, CHANGES],
     }),
     verb('topic agenda put <id>', {
+      withPlugin: 'agenda',
       summary:
         'replace the whole agenda (rewrite the last round, or add one after a reply); refused if it changed since',
       args: [ID],
@@ -81,6 +84,7 @@ export default manifestFragment({
       ],
     }),
     verb('topic agenda ls', {
+      withPlugin: 'agenda',
       summary: 'list the agendas on a topic, newest first',
       args: [],
       options: [
@@ -90,6 +94,7 @@ export default manifestFragment({
       ],
     }),
     verb('topic agenda answer <id>', {
+      withPlugin: 'agenda',
       summary: 'reply to the current round (owner): the reply must fit the round’s action',
       args: [ID],
       options: [
