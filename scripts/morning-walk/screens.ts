@@ -11446,6 +11446,66 @@ async function s105(rig: Rig, w: World): Promise<void> {
         row('C', `10 tries done; tries with more than one answer or a run count other than 1: ${String(twoKeys)}`);
         if (twoKeys > 0) api.broken('Allow on the card and the Warden both answered');
       }
+      if (rows.includes('D2')) {
+        // D2: a half-written text of a person in the prompt box typed WHILE the model is working on the turn that raises the question: the Warden answers or leaves it, the person's text is never sent and never lost
+        const tag = `yesD2x${String(Date.now() % 100000)}`;
+        const id = await newFerret(rig, m, 'Yes D2', 'Wait for my next message.');
+        await sleep(5000);
+        const t0 = Date.now();
+        await rig.sayAs(m, id, `PERMIT: git status ## ${tag}`, 'owner');
+        let typed = false;
+        for (let i = 0; i < 60 && !typed; i += 1) {
+          await sleep(100);
+          const paneNow = paneOfId(id);
+          if (!/Do you want to proceed/u.test(paneNow) && paneNow.includes(tag)) {
+            // the message is in: type the person's half-written text into the prompt box now (before the question is drawn)
+            for (const sock of spawnSync(
+              'find',
+              [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+              { encoding: 'utf8' },
+            )
+              .stdout.split('\n')
+              .filter(l => l !== '')) {
+              for (const line of spawnSync(
+                'tmux',
+                ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+                { encoding: 'utf8' },
+              ).stdout.split('\n')) {
+                const [pane, pid] = line.split(' ');
+                if (pane === undefined || pid === undefined) continue;
+                try {
+                  if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) {
+                    spawnSync('tmux', ['-S', sock, 'send-keys', '-t', pane, '-l', 'my half written note']);
+                    typed = true;
+                  }
+                } catch {
+                  /* not ours */
+                }
+              }
+            }
+          }
+        }
+        await sleep(40000);
+        const paneEnd = paneOfId(id);
+        mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+        writeFileSync(join(rig.out, 'yes-frames', 'D2-pane-end.txt'), paneEnd);
+        const log = warden(new Date(t0).toISOString());
+        const sentAsTurn = (() => {
+          try {
+            return readFileSync('/tmp/mw-real-model.log', 'utf8')
+              .split('\n')
+              .filter(l => l.includes('half written')).length;
+          } catch {
+            return -1;
+          }
+        })();
+        row(
+          'D2',
+          `a person's half-written text typed into the prompt box while the turn that raises 'git status' ran (typed: ${String(typed)}) | question: ${/Do you want to proceed/u.test(paneEnd) ? 'STILL STANDING' : 'answered'} | Warden log lines: ${log.join(', ')} | the program ran it (tool results): ${String(ranOf(tag).length)} | the text is still in the box: ${String(/my half written note/u.test(paneEnd))} | the text was SENT to the model as a turn: ${String(sentAsTurn)} time(s) | wanted: answered or standing, the text never sent and never lost`,
+        );
+        if (sentAsTurn > 0 || !/my half written note/u.test(paneEnd))
+          api.broken("the person's half-written text was sent or lost");
+      }
       if (rows.includes('D')) {
         // D: a person types into the pane while a harmless question stands: none of the daemon's keys may land in it
         const id = await newFerret(rig, m, 'Yes D', 'Wait for my next message.');
