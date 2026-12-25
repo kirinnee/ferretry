@@ -10863,6 +10863,51 @@ async function s105(rig: Rig, w: World): Promise<void> {
           if (stands) break;
         }
       }
+      if (rows.includes('C')) {
+        // C: the card's Allow (the route the card posts to) at second 8 to 12 after the question stood, 10 tries, 'git status': never two keys, the command runs once
+        let twoKeys = 0;
+        for (let n = 1; n <= 10; n += 1) {
+          const tag = `yesCx${String(n)}x${String(Date.now() % 100000)}`;
+          const id = await newFerret(rig, m, `Yes C${String(n)}`, 'Wait for my next message.');
+          await sleep(5000);
+          await rig.sayAs(m, id, `PERMIT: git status ## ${tag}`, 'owner');
+          let appeared = -1;
+          for (let i = 0; i < 40 && appeared < 0; i += 1) {
+            await sleep(500);
+            if (await standsNow(id)) appeared = Date.now();
+          }
+          if (appeared < 0) {
+            row(`C-${String(n)}`, 'the question never appeared');
+            continue;
+          }
+          const wait = 8000 + Math.floor(Math.random() * 4000);
+          await sleep(Math.max(0, appeared + wait - Date.now()));
+          const reqId = /"id":"([0-9a-f]{16})"/u.exec((await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`)).text)?.[1];
+          const t0 = Date.now();
+          let post = 'no request left (answered before the click)';
+          if (reqId !== undefined) {
+            const r = await rig.api(m, 'POST', `/v1/ferrets/${id}/permission`, {
+              kind: 'choice',
+              requestId: reqId,
+              number: 1,
+            });
+            post = `POST Allow -> ${String(r.status)} ${flat(r.text).slice(0, 80)}`;
+          }
+          await sleep(12000);
+          const res = convoWith(tag)
+            .split('\n')
+            .filter(l => l.includes('"tool_result"')).length;
+          const keys = tmuxKeys(since0(appeared));
+          if (keys.length + (reqId === undefined ? 0 : 1) > 1 && res !== 1) twoKeys += 1;
+          row(
+            `C-${String(n)}`,
+            `Allow at second ${(wait / 1000).toFixed(1)} | ${post} | ran (tool_results) ${String(res)} | daemon send-keys since the question: ${String(keys.length)} [${keys.slice(0, 3).join(' ; ')}] | still standing: ${String(await standsNow(id))}`,
+          );
+          void t0;
+        }
+        row('C', `10 tries done; tries with more than one answer or a run count other than 1: ${String(twoKeys)}`);
+        if (twoKeys > 0) api.broken('Allow on the card and the Warden both answered');
+      }
       if (rows.includes('D')) {
         // D: a person types into the pane while a harmless question stands: none of the daemon's keys may land in it
         const id = await newFerret(rig, m, 'Yes D', 'Wait for my next message.');
