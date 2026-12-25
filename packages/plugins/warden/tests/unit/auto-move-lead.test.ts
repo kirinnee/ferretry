@@ -843,9 +843,10 @@ describe('a verdict’s move (an investigation named a login)', () => {
 
 describe('a ferret cut at its limit that no login can take: the stops ladder', () => {
   /** A door that remembers what it was handed, and fails when told to. */
-  function door(failing = false) {
+  function door(failing = false, settleFailures = 0) {
     const reports: StopInput[] = [];
     const settled: { readonly key: string; readonly why: string }[] = [];
+    let failedSettles = 0;
     const port: LimitStopPort = {
       report: async stop => {
         if (failing) throw new Error('the ladder is off');
@@ -854,6 +855,10 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
       },
       settle: async (key, why) => {
         settled.push({ key, why });
+        if (failedSettles < settleFailures) {
+          failedSettles += 1;
+          throw new Error('the ladder cannot write');
+        }
       },
     };
     return { port, reports, settled };
@@ -875,35 +880,44 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     should(stop?.key.startsWith('warden.limit:s1:')).equal(true);
     should(stop).containEql({ kind: 'paused', by: 'warden' });
     should(stop?.ferrets).eql([{ id: 's1', name: 'ada' }]);
-    should(stop?.sentence)
-      .containEql('ada is at the limit of claude-a-wrapper')
-      .and.containEql('No other login can take it');
-    should(stop?.canDo.some(line => line.startsWith('Wait until '))).equal(true);
-    should(stop?.canDo).containEql('Stop it: fy stop s1');
+    should(stop?.sentence).containEql('ada stands still: claude-a-wrapper hit its usage limit, back at ');
+    should(stop?.sentence).match(/No other login can take it \(|There is no other login of this kind/u);
+    should(stop?.canDo[0]?.startsWith('Wait')).equal(true);
+    should(stop?.canDo).containEql('Stop it, if its work can wait: fy stop s1');
     should(stop?.canDo.some(line => line.includes('fy ferret move s1 -a <runtime>'))).equal(true);
     should(r.told).have.length(0);
+    // Kirin is told nothing of his own here: the ladder raises its one item when nobody took it.
+    should(r.notices).have.length(0);
+    const sentence = stop?.sentence ?? '';
+    should(sentence.indexOf('back at ')).be.above(-1);
+    should(sentence.indexOf('back at ')).be.below(
+      sentence.search(/No other login can take it|There is no other login/u),
+    );
+    should(sentence.length).be.belowOrEqual(400);
   });
 
   it('should say the Warden resumes it by itself when it will, and say no reset time when none was shown', async () => {
     const withReset = door();
     await rig({ facts: async () => nowhere, stops: withReset.port }).run([named(NOW + HOUR)], config({}, true));
-    should(withReset.reports[0]?.canDo[0]).containEql('the Warden resumes it by itself');
+    should(withReset.reports[0]?.canDo[0]).containEql('it goes on by itself at ');
 
     const noReset = door();
     await rig({ facts: async () => nowhere, stops: noReset.port }).run([named()]);
-    should(noReset.reports[0]?.sentence).containEql('No reset time was shown.');
-    should(noReset.reports[0]?.canDo.some(line => line.startsWith('Wait until '))).equal(false);
+    should(noReset.reports[0]?.sentence).containEql('nobody can say when it is back');
+    should(noReset.reports[0]?.canDo.some(line => line.startsWith('Wait'))).equal(false);
   });
 
   it('should tell the lead the old way when no door is there, or the report fails: a stop is never left unheard', async () => {
     const none = rig({ facts: async () => nowhere });
     await none.run([named()]);
     should(none.told).have.length(1);
+    should(none.notices.length).be.above(0);
 
     const broken = door(true);
     const failing = rig({ facts: async () => nowhere, stops: broken.port });
     await failing.run([named()]);
     should(failing.told).have.length(1);
+    should(failing.notices.length).be.above(0);
     should(why(failing.told[0])).containEql({ code: 'no_login' });
   });
 
@@ -917,6 +931,61 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
 
     should(door1.settled.map(each => each.key)).eql([door1.reports[0]?.key]);
     should(door1.settled[0]?.why).containEql('its limit is over');
+  });
+
+  it('should call a spend limit a spend limit, not a usage limit', async () => {
+    const spend = door();
+    const r = rig({ facts: async () => nowhere, stops: spend.port });
+    await r.service.relocate(
+      {
+        id: 's1',
+        name: 'ada',
+        agent: 'claude-a-wrapper',
+        harness: 'claude',
+        model: 'exact-model',
+        mode: 'auto',
+        trigger: 'budget_exceeded',
+      },
+      config(),
+      NOW,
+    );
+    should(spend.reports[0]?.sentence).containEql('passed the spend limit the owner set for this computer');
+    should(spend.reports[0]?.sentence).not.containEql('usage limit');
+  });
+
+  it('should keep the sentence whole and in order with five other logins: the reset first, three named, the rest counted', async () => {
+    const others = ['b', 'c', 'd', 'e', 'f'];
+    const many = facts({
+      now: FACTS_NOW,
+      runtimes: [
+        runtime('claude-a'),
+        ...others.map(each => runtime('claude-' + each, { disabled: { source: 'runtime' } })),
+      ],
+      credentials: [credential('claude-a-login'), ...others.map(each => credential('claude-' + each + '-login'))],
+      tools: [tool('claude', true)],
+    });
+    const door1 = door();
+    await rig({ facts: async () => many, stops: door1.port }).run([named(NOW + HOUR)]);
+    const sentence = door1.reports[0]?.sentence ?? '';
+    should(sentence.length).be.belowOrEqual(400);
+    should(sentence.indexOf('back at ')).be.below(sentence.indexOf('No other login can take it'));
+    should(sentence).containEql('and 2 more)');
+  });
+
+  it('should settle again at the next look when the settle failed: a working ferret never climbs to the owner', async () => {
+    const door1 = door(false, 1);
+    const r = rig({ facts: async () => nowhere, stops: door1.port });
+    await r.run([named(NOW + HOUR)]);
+    const working = [{ ...named(), state: { status: 'running' } } as WardenSessionView];
+
+    await r.run(working, config(), NOW + 2 * MINUTE);
+    should(door1.settled).have.length(1);
+    await r.run(working, config(), NOW + 3 * MINUTE);
+    should(door1.settled).have.length(2);
+    await r.run(working, config(), NOW + 4 * MINUTE);
+
+    should(door1.settled).have.length(2);
+    should(new Set(door1.settled.map(each => each.key)).size).equal(1);
   });
 
   it('should keep the stop for the same limit, and make a new one for a new limit', async () => {
