@@ -20,7 +20,9 @@ import {
   FakeReports,
   FakeStandalone,
   FakeUpdateView,
+  FakeWayBack,
   PROFILE_DAEMON,
+  copyOf,
   STORE,
   USER_HOME,
 } from './fixtures.ts';
@@ -56,6 +58,8 @@ function harness(
     latest?: FakeLatest;
     progress?: IProgress;
     managers?: IPackageManagerPort;
+    refusedBefore?: number;
+    wayBack?: (lifecycle: FakeLifecycle) => FakeWayBack;
   } = {},
 ) {
   const daemonPath = DEFAULT_PATHS[kind] ?? '/usr/bin/fyd';
@@ -64,6 +68,8 @@ function harness(
   const packages = new FakePackages(host, daemonPath);
   const standalone = new FakeStandalone(host, daemonPath);
   const lifecycle = new FakeLifecycle(host, daemonPath);
+  host.refusedStores = options.refusedBefore;
+  const wayBack = options.wayBack?.(lifecycle);
   const out = new CapturedOutput();
   const prompt = new ScriptedPrompt(options.answers);
   const reports = new FakeReports();
@@ -109,6 +115,7 @@ function harness(
     healthTimeoutMs: 5_000,
     pollMs: 500,
     ...(options.progress === undefined ? {} : { progress: options.progress }),
+    ...(wayBack === undefined ? {} : { wayBack }),
   });
   const run = (flags: DaemonUpdateOptions = { yes: true, report: '/r.json' }) => updater.update(flags);
   const report = () => {
@@ -135,6 +142,7 @@ function harness(
     run,
     report,
     recoveryHomes,
+    wayBack,
   };
 }
 
@@ -854,7 +862,7 @@ describe('DaemonUpdater — nix profile', () => {
     const h = harness('nix-profile', { running: false });
     await h.run();
     should(h.host.trail).deepEqual(['nix-upgrade:ferretry']);
-    should(h.report().message).equal('fyd updated to 1.3.0; it was not running — start it with fy daemon start');
+    should(h.report().message).equal('fyd updated to 1.3.0; it was not running — start it with fy daemon restart');
   });
 
   it('rolls back a stopped daemon’s wrong upgrade without starting it', async () => {
@@ -1196,7 +1204,7 @@ describe('DaemonUpdater — an install newer than the release offered', () => {
     const h = harness('nix-profile', { running: false });
     h.packages.upgradeTo = '1.3.1';
     await h.run();
-    should(h.report().message).equal('fyd updated to 1.3.1; it was not running — start it with fy daemon start');
+    should(h.report().message).equal('fyd updated to 1.3.1; it was not running — start it with fy daemon restart');
   });
 
   it('rolls back a newer build that does not serve the version it installed', async () => {
@@ -1831,4 +1839,128 @@ describe('DaemonUpdater — recorded daemon state survives interruption', () => 
       should(h.out.text).containEql('did not answer --version');
     });
   }
+});
+
+describe('DaemonUpdater — the way back for data', () => {
+  const withCopy = (answer?: FakeWayBack['answer']) => (lifecycle: FakeLifecycle) => {
+    const wayBack = new FakeWayBack(lifecycle);
+    wayBack.made = copyOf('20261224T153000Z-1.2.3-100', '1.2.3', '1.3.0');
+    wayBack.answer = answer;
+    return wayBack;
+  };
+
+  it('a new build that serves but refuses stores the old one read is rolled back, and the OLD daemon is asked to put the copy back', async () => {
+    const h = harness('nix-profile', { refusedBefore: 0, wayBack: withCopy({ outcome: 'done', restored: 12, setAside: 3, aside: 'undone-20261224T154000Z' }) });
+    // the new build serves 1.3.0 refusing two stores; once the old one is back it refuses none again
+    Object.defineProperty(h.host, 'refusedStores', {
+      get: () => (h.lifecycle.restarts.length === 1 ? 2 : 0),
+    });
+    await h.run();
+    should(h.report().outcome).equal('rolled-back');
+    should(h.report().message).match(/refuses 2 stores of your data \(0 before the update\)/u);
+    should(h.report().message).match(/rolled back to 1\.2\.3, which is serving, and your data from before the update is back \(12 files; what the new version wrote since is kept in \/tmp\/fy-home\/backups\/undone-20261224T154000Z, which may hold whole chats, can be read only by you and is never removed by ferretry: delete it when you no longer need it\)/u);
+    should(h.wayBack?.requests).have.length(1);
+    should(h.wayBack?.requests[0]).containEql({ copy: '20261224T153000Z-1.2.3-100' });
+    should(h.wayBack?.requests[0]?.for).containEql({ version: '1.2.3', buildTime: 100 });
+    // the request was left BEFORE the second restart (the old daemon's start): the trail shows the order
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'restart', 'nix-rollback', 'restart']);
+  });
+
+  it('says the data could not be put back, and where the copy is, when the old build never read the request', async () => {
+    const h = harness('nix-profile', { refusedBefore: 0, wayBack: withCopy(undefined) });
+    h.host.serveOnce = [undefined];
+    h.packages.upgradeTo = '1.3.0';
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).match(/rolled back to 1\.2\.3, which is serving, but your data could not be put back\./u);
+    should(h.report().message).match(/the copy of your data from before the update is in \/tmp\/fy-home\/backups\/20261224T153000Z-1\.2\.3-100/u);
+    should(h.report().message).match(/Install 1\.3\.0 again with `fy update --to 1\.3\.0`\./u);
+  });
+
+  it('the old build refused to put it back (a newer private file): its sentence and the one way out are said', async () => {
+    const h = harness('nix-profile', { refusedBefore: 0, wayBack: withCopy({ outcome: 'stopped', restored: 0, setAside: 0, sentence: 'A newer Ferretry wrote state/access/devices.json in a form this one cannot read.' }) });
+    h.host.serveOnce = [undefined];
+    // the old daemon does not start after the refusal
+    const restart = h.lifecycle.restart.bind(h.lifecycle);
+    h.lifecycle.restart = async options => {
+      const started = await restart(options);
+      if (h.lifecycle.restarts.length >= 2) h.host.running = undefined;
+      return started;
+    };
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).match(/rolled back, but 1\.2\.3 is not serving — see fy daemon logs\. A newer Ferretry wrote state\/access\/devices\.json/u);
+    should(h.report().message).match(/Install 1\.3\.0 again/u);
+    // the old daemon did not serve: the request is NOT taken away, it is the thing the next start works from
+    should(h.wayBack?.withdrawals).equal(0);
+  });
+
+  it('a stop that a start again cures says that and no second way out', async () => {
+    const h = harness('nix-profile', { refusedBefore: 0, wayBack: withCopy({ outcome: 'stopped', restored: 0, setAside: 0, retry: true, sentence: 'worker (process 4242) has state/board/board.sqlite open, so Ferretry cannot put your data back safely and did not start. End that program, then start Ferretry again: your data is put back then. Nothing was changed.' }) });
+    h.host.serveOnce = [undefined];
+    const restart = h.lifecycle.restart.bind(h.lifecycle);
+    h.lifecycle.restart = async options => {
+      const started = await restart(options);
+      if (h.lifecycle.restarts.length >= 2) h.host.running = undefined;
+      return started;
+    };
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).match(/End that program, then start Ferretry again/u);
+    should(h.report().message).not.match(/Install 1\.3\.0 again/u);
+    should(h.wayBack?.withdrawals).equal(0);
+  });
+
+  it('a build that serves with no more stores refused than before is an update, and the person is told where the copy lies', async () => {
+    const h = harness('nix-profile', { refusedBefore: 1, wayBack: withCopy() });
+    h.host.refusedStores = 1;
+    h.packages.upgradeTo = '1.3.0';
+    await h.run();
+    should(h.report().outcome).equal('succeeded');
+    should(h.report().message).match(/fyd updated 1\.2\.3 → 1\.3\.0 in .*; a copy of your data from before it lies in \/tmp\/fy-home\/backups\/20261224T153000Z-1\.2\.3-100 \(only you can read it; delete that folder to remove it\)/u);
+    should(h.wayBack?.requests).have.length(0);
+  });
+
+  it('counts the room BEFORE it swaps anything, with the daemon\'s own sentence', async () => {
+    const h = harness('nix-profile', { wayBack: lifecycle => { const w = new FakeWayBack(lifecycle); w.free = 50_000_000; return w; } });
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).match(/Ferretry saves a copy of your data before a new version starts, and there is not enough room for it: \d+ MB needed, 50 MB free\. Free \d+ MB or more, then start again\. Nothing was changed\./u);
+    should(h.host.trail).deepEqual([]);
+  });
+
+  it('gives a start that is copying the home more than the health deadline, while the copy grows', async () => {
+    const h = harness('nix-profile', { wayBack: lifecycle => { const w = new FakeWayBack(lifecycle); w.progress = Array.from({ length: 30 }, (_, n) => 1000 * (n + 1)); return w; } });
+    h.packages.upgradeTo = '1.3.0';
+    // the new daemon is silent (no listener while it copies) for 20 polls of 0.5 s = 10 s, twice the 5 s deadline, then serves
+    let polls = 0;
+    const seen = h.lifecycle.probe.bind(h.lifecycle);
+    h.lifecycle.probe = async (launched, at) => {
+      if (h.lifecycle.restarts.length >= 1 && h.host.running === undefined) {
+        polls += 1;
+        if (polls > 20) h.host.running = '1.3.0';
+      }
+      return await seen(launched, at);
+    };
+    h.host.restartFailures = 0;
+    const bring = h.host.bringUp.bind(h.host);
+    h.host.bringUp = () => {
+      bring();
+      if (h.lifecycle.restarts.length >= 1) h.host.running = undefined;
+    };
+    await h.run();
+    should(h.report().outcome).equal('succeeded');
+  });
+
+  it('gives up after one health deadline when the copy stopped growing', async () => {
+    const h = harness('nix-profile', { wayBack: lifecycle => { const w = new FakeWayBack(lifecycle); w.progress = [4096]; return w; } });
+    h.packages.upgradeTo = '1.3.0';
+    const bring = h.host.bringUp.bind(h.host);
+    h.host.bringUp = () => {
+      bring();
+      if (h.lifecycle.restarts.length >= 1) h.host.running = undefined;
+    };
+    await h.run();
+    should(h.report().message).match(/did not report 1\.3\.0 within 5s/u);
+  });
 });

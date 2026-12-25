@@ -246,10 +246,12 @@ async function copyStep(input: BeforeStartInput): Promise<BeforeStart> {
     await disk.mkdirp(backups, 0o700);
     await disk.mkdirp(partial, 0o700);
     for (const dir of made.dirs) await disk.mkdirp(`${partial}/${dir}`, 0o700);
-    for (const file of made.files) {
+    // Each file is synced on its own, and a sync is what takes the time (about 6 ms a file on a network disk): several at once.
+    // The order of the promise is unchanged: all of them are written and synced, THEN the folders, THEN the list, THEN judged.
+    await inParallel(made.files, COPY_WIDTH, async file => {
       await disk.mkdirp(`${partial}/${file.path.slice(0, Math.max(0, file.path.lastIndexOf('/')))}`, 0o700);
       await disk.copyFile(`${home}/${file.path}`, `${partial}/${file.path}`, 0o600);
-    }
+    });
     const list: CopyList = {
       format: 1,
       ...(from === undefined ? {} : { from }),
@@ -290,6 +292,29 @@ async function copyStep(input: BeforeStartInput): Promise<BeforeStart> {
     from,
     fromServed: record?.servedAt !== undefined,
   };
+}
+
+/** How many files are written and synced side by side. */
+const COPY_WIDTH = 16;
+
+/** Runs `work` over `items`, `width` at a time; the first failure stops new ones from starting and is thrown once the running ones end. */
+async function inParallel<T>(items: readonly T[], width: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  let failure: { readonly error: unknown } | undefined;
+  const runner = async (): Promise<void> => {
+    while (failure === undefined) {
+      const item = items[next];
+      next += 1;
+      if (item === undefined) return;
+      try {
+        await work(item);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, runner));
+  if (failure !== undefined) throw failure.error;
 }
 
 /**
