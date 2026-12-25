@@ -169,6 +169,36 @@ describe('whether a ferret at rest still has work of its own open (openWorkIn)',
     ).toBe('open');
   });
 
+  test('is open when a task notice names no end status, or one that is not an end: the command may still be running', () => {
+    const notice = (status: string): TranscriptEvent =>
+      asked(`<task-notification><task-id>bx1</task-id>${status}<summary>needs input</summary></task-notification>`);
+    for (const status of ['', '<status>running</status>', '<status>waiting_for_input</status>'])
+      expect(openWorkIn([asked(), ...started('b1', 'bx1'), notice(status), answer()], WHOLE)).toBe('open');
+    for (const status of ['completed', 'failed', 'killed'])
+      expect(
+        openWorkIn([asked(), ...started('b1', 'bx1'), notice(`<status>${status}</status>`), answer()], WHOLE),
+      ).toBe('none');
+  });
+
+  test('is open when the transcript holds a /clear: background work goes on across it, in the file before', () => {
+    const cleared = asked('<command-name>/clear</command-name><command-message>clear</command-message>');
+    expect(openWorkIn([cleared, answer()], WHOLE)).toBe('open');
+    expect(openWorkIn([asked(), answer(), cleared, answer()], WHOLE)).toBe('open');
+  });
+
+  test('ignores work begun before the last start (it died with its process) and counts what came after', () => {
+    const stamped = (events: TranscriptEvent[], at: string): TranscriptEvent[] =>
+      events.map(event => ({ ...event, timestamp: at }) as TranscriptEvent);
+    const before = stamped(started('b1', 'bx1'), '2026-12-20T01:00:00Z');
+    const after = stamped(started('b2', 'bx2'), '2026-12-20T03:00:00Z');
+    const since = Date.parse('2026-12-20T02:00:00Z');
+    expect(openWorkIn([asked(), ...before, answer()], WHOLE, since)).toBe('none');
+    expect(openWorkIn([asked(), ...before, ...after, answer()], WHOLE, since)).toBe('open');
+    expect(openWorkIn([asked(), ...before, answer()], WHOLE)).toBe('open');
+    // a call with no time is never ignored
+    expect(openWorkIn([asked(), ...started('b3', 'bx3'), answer()], WHOLE, since)).toBe('open');
+  });
+
   test('is open after a skill: it can run in the background and report later', () => {
     expect(openWorkIn([asked(), call('s', 'Skill', { skill: 'x' }), back('s', 'loaded'), answer()], WHOLE)).toBe(
       'open',

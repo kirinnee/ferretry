@@ -185,6 +185,7 @@ const composedIsTheBaseInterface: Equal<
     | 'purgeScratch'
     | 'reading'
     | 'endedBetweenTurns'
+    | 'lastResumedAt'
   >
 > = true;
 
