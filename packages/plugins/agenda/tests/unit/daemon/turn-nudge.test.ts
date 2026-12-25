@@ -1195,10 +1195,7 @@ describe('the Board’s send-back turn about the owner’s task', () => {
       { sendId: 's-back', acceptedAt: AT, message: REAL, agenda: false, owner: false, turn: 3 },
     ];
     expect(
-      afterBack(
-        said('user', 'Read the file /x/turns/turn-003.md now, then carefully follow every instruction inside it.'),
-        sends,
-      )?.opener,
+      afterBack(said('user', turnFileInstruction('/home/x/state/sessions/s1/turns/turn-003.md')), sends)?.opener,
     ).toBe(OWNER);
     expect(
       afterBack(said('user', queuedMessageInstruction('/home/x/state/sessions/s1/channel/queued-s-back.md')), sends)
@@ -1218,7 +1215,7 @@ describe('the Board’s send-back turn about the owner’s task', () => {
         turn: 3,
       },
     ];
-    const pointer = 'Read the file /x/turns/turn-003.md now, then carefully follow every instruction inside it.';
+    const pointer = turnFileInstruction('/home/x/state/sessions/s1/turns/turn-003.md');
     expect(afterBack(said('user', pointer), sends)?.opener).toBe(pointer);
   });
 
