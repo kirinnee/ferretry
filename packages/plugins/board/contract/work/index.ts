@@ -8,6 +8,7 @@ export * from './inquiry.ts';
 export * from './kinds.ts';
 export * from './open-work.ts';
 export * from './phases.ts';
+export * from './plan-added.ts';
 export * from './repos.ts';
 export * from './round-spec.ts';
 export * from './round-spec-shape.ts';

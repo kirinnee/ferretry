@@ -124,6 +124,8 @@ export interface BoardDefs {
 export interface BoardWiringNeeds {
   readonly kernel: KernelPorts;
   readonly asks: AsksApiV2;
+  /** What other plugins add to a task (core Asks); absent in a world with no plugins. */
+  readonly places?: import('@ferretry/core-asks/contract').PlacesApi;
   readonly ferrets: FerretsApi;
   readonly projects: () => import('@ferretry/plugin-projects/contract').ProjectsApi | undefined;
   /** Conversation, when it is on (optional `uses`, D2 #12): Board's messages, alerts and transcript reads go through it. */
@@ -422,6 +424,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ports: workPorts,
     host: service,
     ...{ asks, projectName, note },
+    ...(needs.places === undefined ? {} : { places: needs.places }),
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
     ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),

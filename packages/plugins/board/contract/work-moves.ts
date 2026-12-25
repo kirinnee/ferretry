@@ -105,8 +105,14 @@ export const WorkMoveResponseSchema = CardResponseSchema.extend({
   openWork: OpenWorkWireSchema.optional(),
   /** What the ferret that wrote does now, as one sentence with its command: said only when the answer alone would leave it to guess. */
   next: z.string().min(1).optional(),
+  /** What other plugins add after the write landed (`places`, core Asks): whole sentences, in their order; absent when none does. Never stored. */
+  says: z.array(z.string().min(1)).optional(),
 });
 export type WorkMoveResponse = z.infer<typeof WorkMoveResponseSchema>;
+
+/** What other plugins add to a verb's answer, each on a line of its own under it; nothing when none adds a word. */
+export const saysLines = ({ says }: Pick<WorkMoveResponse, 'says'>): string =>
+  (says ?? []).map(line => `\n${line}`).join('');
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
