@@ -2877,7 +2877,7 @@ describe('a hint is said through the verified send under ONE key per question', 
 
 describe('a question handed back after our key is later seen gone: the log says so, once', () => {
   const lateRows = (run: ReturnType<typeof stand>) =>
-    run.acts.filter(each => /seen (?:gone )?late/u.test(String(each.detail ?? '')));
+    run.acts.filter(each => /went away later/u.test(String(each.detail ?? '')));
 
   it('a late No: one row "Declined … seen late", no hint, and the No count is not reset', async () => {
     const run = stand({ stuck: true, command: 'rm -rf x' });
