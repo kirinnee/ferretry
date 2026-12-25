@@ -146,4 +146,3 @@ export const needsLedger = (input: {
     rounds: last === undefined ? [] : [...judged.slice(0, -1), { ...last, needs: open }],
   };
 };
-

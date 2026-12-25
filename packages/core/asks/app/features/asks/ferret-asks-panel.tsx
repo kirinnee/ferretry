@@ -79,10 +79,10 @@ function Waiting({
   return (
     <section
       aria-label="Waiting on you"
-      className="flex max-h-[40vh] min-w-0 flex-col gap-3 overflow-y-auto p-4"
+      className="flex max-h-[50vh] min-w-0 flex-col gap-3 overflow-y-auto p-4"
       data-ferret-asks={ferret}
     >
-      <QuestionList asksToo={read.status === 'confirm'} view={questions} />
+      <QuestionList asksToo={read.status === 'confirm'} pinned view={questions} />
       {noAsks ? null : <AsksList asks={shown} empty="" view={view} />}
     </section>
   );

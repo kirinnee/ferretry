@@ -92,11 +92,7 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
   // The small notes of the EARLIER rounds stay on the page: a second round does not make them disappear.
   const shown = new Set([...(current?.notes ?? []), ...(current?.needs ?? [])].map(finding => finding.issue));
   const earlierSmall = smallNotesOf(ledger.rounds.slice(0, -1)).filter(note => !shown.has(note.issue));
-  const notes: readonly Finding[] = [
-    ...earlierSmall,
-    ...(current?.notes ?? []),
-    ...(current?.verify ?? []),
-  ];
+  const notes: readonly Finding[] = [...earlierSmall, ...(current?.notes ?? []), ...(current?.verify ?? [])];
   const recorded = message?.type === 'pass' ? message.sha : round?.headSha;
   const headStatus =
     run === undefined
@@ -105,7 +101,7 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
         ? recorded == null
           ? null
           : `on ${recorded.slice(0, 7)}`
-      : `${run.state === 'active' ? 'Checkpoint' : 'Recorded history'}${recorded == null ? '' : ` on ${recorded.slice(0, 7)}`}; ${input.head === null ? 'the head of the work folder cannot be read' : `the work folder is now at ${input.head.slice(0, 7)}`}`;
+        : `${run.state === 'active' ? 'Checkpoint' : 'Recorded history'}${recorded == null ? '' : ` on ${recorded.slice(0, 7)}`}; ${input.head === null ? 'the head of the work folder cannot be read' : `the work folder is now at ${input.head.slice(0, 7)}`}`;
   return RoundDetailSchema.parse({
     task: input.task,
     run: run === undefined ? null : { state: run.state, reason: run.reason },

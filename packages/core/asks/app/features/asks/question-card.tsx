@@ -17,15 +17,34 @@ export interface QuestionCardProps {
   readonly answer: (question: OpenQuestion, reply: QuestionReply) => Promise<void>;
   /** The view is the task's own page: the card does not name the task again. */
   readonly onTask?: boolean;
+  /**
+   * The view scrolls inside a small height (the chat, above the composer): the answers stay at its lower edge and only the text scrolls, with
+   * what a yes costs beside them, so nobody says yes to a line that is out of sight.
+   */
+  readonly pinned?: boolean;
 }
 
+const FOOT = 'sticky bottom-0 z-10 flex min-w-0 flex-col gap-2 border-t border-border bg-surface py-2';
 const LINE = 'm-0 min-w-0 break-words text-cell leading-base text-muted';
 
 /** The most lines of context that stand open: a short one holds what counts for the answer (it is about money, the commit). */
 const OPEN_LINES = 5;
 const isShort = (text: string): boolean => text.split('\n').filter(line => line.trim() !== '').length <= OPEN_LINES;
 
-export function QuestionCard({ question, answer, onTask = false }: QuestionCardProps) {
+/** How a plan's words name what its yes costs (Board, `plan-item.ts`). Words without it lose nothing: the line then stays in the text. */
+const COST = '**Before you say yes:**';
+/** The words where the work is, parted into the text and the sentence of what a yes costs. A list that belongs to the sentence stays in the text. */
+const partedOf = (now: string): { readonly text: string; readonly cost: string } => {
+  const at = now.lastIndexOf(COST);
+  if (at === -1) return { text: now, cost: '' };
+  const tail = now.slice(at);
+  const [cost = ''] = tail.split('\n\n');
+  return cost === tail
+    ? { text: now.slice(0, at).trim(), cost }
+    : { text: now, cost: cost.replace(/:$/u, ': read above.') };
+};
+
+export function QuestionCard({ question, answer, onTask = false, pinned = false }: QuestionCardProps) {
   const { agenda, action, id, request, answering } = question.read;
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -34,7 +53,8 @@ export function QuestionCard({ question, answer, onTask = false }: QuestionCardP
   const headingId = useId();
   const since = sinceLabel(question.at, new Date());
   const { whereWeAre } = agenda;
-  const now = whereWeAre.trim() === agenda.premise.trim() ? '' : whereWeAre.trim();
+  const where = whereWeAre.trim() === agenda.premise.trim() ? '' : whereWeAre.trim();
+  const { text: now, cost } = pinned ? partedOf(where) : { text: where, cost: '' };
   const rest = agenda.context.trim();
   const isToRead = action.type === 'got-it';
 
@@ -59,6 +79,19 @@ export function QuestionCard({ question, answer, onTask = false }: QuestionCardP
       ...(match?.yes === choice ? { match: typed } : {}),
     });
   };
+
+  const wordsBox = (
+    <Textarea
+      aria-label={`Words that go with your answer to ${agenda.title}`}
+      className="w-full"
+      disabled={busy !== null}
+      maxLength={2048}
+      onChange={event => setWords(event.target.value)}
+      placeholder="Words to go with your answer (you may leave this empty)"
+      rows={pinned ? 1 : 2}
+      value={words}
+    />
+  );
 
   return (
     <article
@@ -95,71 +128,78 @@ export function QuestionCard({ question, answer, onTask = false }: QuestionCardP
           <WorkProse docKey={`question:${id}:rest`} text={rest} />
         </details>
       )}
-      {answering === true ? (
-        <p className={LINE}>Your answer is being put in place.</p>
-      ) : action.type === 'choice' ? (
-        <>
-          {match === undefined ? null : (
-            <label htmlFor={`${headingId}-word`} className="flex min-w-0 flex-col gap-1 text-cell text-fg-soft">
-              Type “{match.text}” to say yes
-              <input
-                className="kt-input"
-                id={`${headingId}-word`}
-                disabled={busy !== null}
-                onChange={event => setTyped(event.target.value)}
-                value={typed}
-              />
-            </label>
-          )}
-          <ul aria-label="Your options" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-            {action.options.map(option => (
-              <li className="min-w-0" key={option.id}>
-                <Button
-                  busy={busy === option.id}
-                  className="min-h-[44px] w-full justify-start text-left"
-                  disabled={busy !== null || (match?.yes === option.id && typed.trim() !== match.text)}
-                  onClick={() => pick(option.id)}
-                  type="button"
-                  variant={option.id === action.recommended ? 'primary' : 'outline'}
-                >
-                  {option.label}
-                </Button>
-                {option.detail === undefined ? null : <p className={`${LINE} mt-1`}>{option.detail}</p>}
-              </li>
-            ))}
-          </ul>
-          <Textarea
-            aria-label={`Words that go with your answer to ${agenda.title}`}
-            className="w-full"
+      {pinned && action.type === 'choice'
+        ? action.options.map(option =>
+            option.detail === undefined ? null : (
+              <p className={LINE} key={option.id}>
+                {option.label}: {option.detail}
+              </p>
+            ),
+          )
+        : null}
+      <div className={pinned ? FOOT : 'contents'} data-question-foot={pinned ? '' : undefined}>
+        {cost === '' ? null : <WorkProse docKey={`question:${id}:cost`} text={cost} />}
+        {answering === true ? (
+          <p className={LINE}>Your answer is being put in place.</p>
+        ) : action.type === 'choice' ? (
+          <>
+            {match === undefined ? null : (
+              <label htmlFor={`${headingId}-word`} className="flex min-w-0 flex-col gap-1 text-cell text-fg-soft">
+                Type “{match.text}” to say yes
+                <input
+                  className="kt-input"
+                  id={`${headingId}-word`}
+                  disabled={busy !== null}
+                  onChange={event => setTyped(event.target.value)}
+                  value={typed}
+                />
+              </label>
+            )}
+            {pinned ? wordsBox : null}
+            <ul
+              aria-label="Your options"
+              className={`m-0 flex min-w-0 list-none gap-2 p-0 ${pinned ? 'flex-wrap' : 'flex-col'}`}
+            >
+              {action.options.map(option => (
+                <li className="min-w-0" key={option.id}>
+                  <Button
+                    busy={busy === option.id}
+                    className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
+                    disabled={busy !== null || (match?.yes === option.id && typed.trim() !== match.text)}
+                    onClick={() => pick(option.id)}
+                    type="button"
+                    variant={option.id === action.recommended ? 'primary' : 'outline'}
+                  >
+                    {option.label}
+                  </Button>
+                  {pinned || option.detail === undefined ? null : <p className={`${LINE} mt-1`}>{option.detail}</p>}
+                </li>
+              ))}
+            </ul>
+            {pinned ? null : wordsBox}
+          </>
+        ) : action.type === 'form' ? (
+          <p className={LINE}>
+            This one has several fields. Turn the Agenda on to fill it in, or tell its ferret in the chat.
+          </p>
+        ) : (
+          <Button
+            busy={busy === 'got-it'}
+            className="min-h-[44px] w-full"
             disabled={busy !== null}
-            maxLength={2048}
-            onChange={event => setWords(event.target.value)}
-            placeholder="Words to go with your answer (you may leave this empty)"
-            rows={2}
-            value={words}
-          />
-        </>
-      ) : action.type === 'form' ? (
-        <p className={LINE}>
-          This one has several fields. Turn the Agenda on to fill it in, or tell its ferret in the chat.
-        </p>
-      ) : (
-        <Button
-          busy={busy === 'got-it'}
-          className="min-h-[44px] w-full"
-          disabled={busy !== null}
-          onClick={() => send('got-it', action.type === 'later' ? { type: 'later' } : { type: 'got-it' })}
-          type="button"
-          variant="primary"
-        >
-          {action.type === 'later' ? 'Later' : 'Got it'}
-        </Button>
-      )}
-      {failure === null ? null : (
-        <p className="m-0 min-w-0 break-words text-cell leading-base text-err" role="alert">
-          {failure}
-        </p>
-      )}
+            onClick={() => send('got-it', action.type === 'later' ? { type: 'later' } : { type: 'got-it' })}
+            type="button"
+            variant="primary"
+          >
+            {action.type === 'later' ? 'Later' : 'Got it'}
+          </Button>
+        )}
+        {failure === null ? null : (
+          <p className="m-0 min-w-0 break-words text-cell leading-base text-err" role="alert">
+            {failure}
+          </p>
+        )}
+      </div>
     </article>
   );
 }

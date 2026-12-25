@@ -60,8 +60,7 @@ export const classifyWithReason = (finding: Finding, wasNeed = false): Classific
   if (proof.length > 0) {
     return { class: 'need', reason: `shows a concrete failure (${proof.map(e => e.kind).join(', ')})` };
   }
-  if (reading)
-    return { class: 'verify', reason: 'code reading only: no test and no input shows it' };
+  if (reading) return { class: 'verify', reason: 'code reading only: no test and no input shows it' };
   return { class: 'note', reason: 'no evidence' };
 };
 

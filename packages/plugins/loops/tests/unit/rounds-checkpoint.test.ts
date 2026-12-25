@@ -72,6 +72,8 @@ describe('a commit that cannot be checked out', () => {
       mayRun: async () => true,
       openIssues: [],
     });
-    expect(made?.commands).toMatchObject([{ status: 'fail', exitCode: null, tail: expect.stringContaining('the disk is full') }]);
+    expect(made?.commands).toMatchObject([
+      { status: 'fail', exitCode: null, tail: expect.stringContaining('the disk is full') },
+    ]);
   });
 });

@@ -306,6 +306,22 @@ describe('the words of a pass', () => {
     expect(await words(ENTRY, sha(1, 1), { moved: true })).not.toContain('No check was run');
   });
 
+  it('should name no GitHub check when every check ran here, and no goal when a run here shows each one as well', async () => {
+    const allHere = SPEC.replace('- check: lint (proves G2)', '- run: bun lint (proves G2)');
+    const here = await passed(fakes => {
+      fakes.task = facts({ specMarkdown: allHere });
+    });
+    expect(await here.words(ENTRY, sha(1, 1), { moved: true })).not.toContain('on GitHub');
+
+    const both = SPEC.replace('- check: lint (proves G2)', '- run: bun lint (proves G2)\n- check: lint (proves G2)');
+    const twice = await passed(fakes => {
+      fakes.task = facts({ specMarkdown: both });
+    });
+    const said = (await twice.words(ENTRY, sha(1, 1), { moved: true })) ?? '';
+    expect(said).toContain('Must be green on GitHub after the push: lint.');
+    expect(said).not.toContain('Only they can show');
+  });
+
   it('should say nothing about a pass of the loop before this one', async () => {
     const { words } = await passed();
 
@@ -464,6 +480,23 @@ describe('the engine’s ferrets', () => {
       expect(look).toEqual({ standing: 'ended', stop: { by, why, atMs: Date.parse(STAMP) } });
     });
 
+    it('should name another plugin that stopped it, and say what ended it when the daemon did', async () => {
+      const ended = async (actor: Record<string, unknown>) =>
+        await reading(stopped({ kind: 'agent_crashed', exitCode: 1 }), {
+          kind: 'read',
+          causes: [line('start', { kind: 'owner' }), line('stop', actor)],
+        });
+
+      expect(await ended({ kind: 'plugin', id: 'board' })).toEqual({
+        standing: 'ended',
+        stop: { by: 'other', why: 'the board plugin stopped it', atMs: Date.parse(STAMP) },
+      });
+      expect(await ended({ kind: 'daemon' })).toEqual({
+        standing: 'ended',
+        stop: { by: 'other', why: 'the agent exited with code 1', atMs: Date.parse(STAMP) },
+      });
+    });
+
     it('should be on its way back when it stopped and the newest line is no stop, as with Restart CLI', async () => {
       const look = await reading(stopped({ kind: 'stopped' }), {
         kind: 'read',
@@ -480,6 +513,33 @@ describe('the engine’s ferrets', () => {
       });
 
       expect(look).toMatchObject({ stop: { by: 'other', why: 'it gave up and said so: read what it said last' } });
+    });
+
+    it('should read a dead program as another end whatever stopped it before', async () => {
+      const look = await reading(stopped({ kind: 'terminal_gone' }), {
+        kind: 'read',
+        causes: [
+          line('start', { kind: 'owner' }),
+          line('stop', { kind: 'plugin', id: 'usage' }),
+          line('revive', { kind: 'plugin', id: 'loops' }),
+        ],
+      });
+
+      expect(look).toMatchObject({ stop: { by: 'other' } });
+    });
+
+    it('should look past the loop’s own wake and its own stop after it', async () => {
+      const look = await reading(stopped({ kind: 'stopped' }), {
+        kind: 'read',
+        causes: [
+          line('start', { kind: 'owner' }),
+          line('stop', { kind: 'plugin', id: 'usage' }),
+          line('revive', { kind: 'ferret', id: 'x' }),
+          line('stop', { kind: 'plugin', id: 'loops' }),
+        ],
+      });
+
+      expect(look).toMatchObject({ stop: { by: 'limit' } });
     });
 
     it('should know when it was last started or brought back', async () => {

@@ -268,7 +268,7 @@ describe('round show answers in byte-bounded pages, and a cursor reaches every f
     const ids = await seed(r, 6, 3, 'z');
     for (const budget of [1, 120_000, 400_000]) {
       const service = new RoundsService({
-            store: new RoundStore(new LoopsStore(r.w.db), r.w.db, budget),
+        store: new RoundStore(new LoopsStore(r.w.db), r.w.db, budget),
         authority: undefined as never,
       });
       const read = await readAll(service);

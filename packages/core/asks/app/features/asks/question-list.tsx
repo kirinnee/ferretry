@@ -7,6 +7,8 @@ import type { QuestionsRead, QuestionsView } from './use-questions.ts';
 export interface QuestionListProps {
   readonly view: QuestionsView;
   readonly onTask?: boolean;
+  /** The view scrolls inside a small height: each card keeps its answers in sight. */
+  readonly pinned?: boolean;
   /**
    * Another list on the same page asks for the passkey, or may yet (`true`): this one then asks for none. Once that list was read (`false`)
    * this one reads again, and asks itself only when it is refused still.
@@ -14,7 +16,7 @@ export interface QuestionListProps {
   readonly asksToo?: boolean;
 }
 
-export function QuestionList({ view, onTask, asksToo }: QuestionListProps) {
+export function QuestionList({ view, onTask, pinned = false, asksToo }: QuestionListProps) {
   const { read, refresh } = view;
   // The refusal this list answered by reading again: a later one is its own to ask about.
   const [retried, setRetried] = useState<QuestionsRead | null>(null);
@@ -45,6 +47,7 @@ export function QuestionList({ view, onTask, asksToo }: QuestionListProps) {
         <QuestionCard
           answer={view.answer}
           key={question.read.id}
+          pinned={pinned}
           question={question}
           {...(onTask === undefined ? {} : { onTask })}
         />

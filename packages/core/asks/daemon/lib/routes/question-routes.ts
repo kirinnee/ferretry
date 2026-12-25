@@ -12,6 +12,7 @@ import {
   type OpenQuestions,
   type Page,
 } from '../../../contract/v2/index.ts';
+import { isHeldChangeRow } from '../topics/held-change.ts';
 import { actorId } from './ask-routes.ts';
 
 export interface QuestionReads {
@@ -37,10 +38,13 @@ export function questionRoutes(reads: QuestionReads) {
    * A sign-in, a code or a login that ended is an ask of its own AND a small agenda that only says so. Where the ask itself is drawn (it waits on the
    * owner on a ferret's board), the agenda would stand beside it as a second question whose "Got it" settles nothing, so it is left out. A NOTICE is
    * drawn nowhere while Agenda is off: its agenda is then the only place that says it, and stays, with what the
-   * notice says to do. So does one whose ask is gone or cannot be looked up.
+   * notice says to do. So does one whose ask is gone or cannot be looked up. A HELD CHANGE has a box of its own (the kernel's), and an answer
+   * anywhere else is refused: it is left out too.
    */
   const oneOffOf = async (row: AskRow): Promise<'drawn' | { readonly howTo?: string } | undefined> => {
-    const key = oneOffProducerKey((await reads.show(row.id))?.raiseKey);
+    const raiseKey = (await reads.show(row.id))?.raiseKey;
+    if (isHeldChangeRow({ raiser: row.raiser, raise_key: raiseKey ?? null })) return 'drawn';
+    const key = oneOffProducerKey(raiseKey);
     if (key === undefined) return undefined;
     const [real] = (await reads.find({ key, limit: 1 }, row.raiser)).rows;
     if (real === undefined) return {};

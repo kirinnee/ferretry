@@ -50,4 +50,3 @@ export const BREAKER_MESSAGES: Readonly<Record<BreakerReason, string>> = {
   'budget-used': 'The budget is used up.',
   'deadline-passed': 'The deadline has passed.',
 };
-

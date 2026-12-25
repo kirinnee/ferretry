@@ -141,4 +141,3 @@ export async function runCheckpoint(input: {
     openIssues: [...input.openIssues],
   });
 }
-

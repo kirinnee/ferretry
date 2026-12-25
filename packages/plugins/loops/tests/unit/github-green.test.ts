@@ -48,8 +48,20 @@ describe("GitHub's checks on the commit of a merge", () => {
   it.each([
     ['the plan alone', read({ lint: 'pass' }), FREE, ['lint'], true],
     ['the branch alone', read({ unit: 'pass' }), needs('unit'), [], true],
-    ['nobody, and GitHub reports nothing: seconds after a push, or a repository that runs no checks', read({}), FREE, [], false],
-    ['nobody, and all that is listed so far is green: a later job may still come', read({ build: 'pass' }), FREE, [], false],
+    [
+      'nobody, and GitHub reports nothing: seconds after a push, or a repository that runs no checks',
+      read({}),
+      FREE,
+      [],
+      false,
+    ],
+    [
+      'nobody, and all that is listed so far is green: a later job may still come',
+      read({ build: 'pass' }),
+      FREE,
+      [],
+      false,
+    ],
   ] as [string, ChecksRead, RequiredChecks, string[], boolean][])(
     'are waited for only where somebody names them: %s',
     async (_who, checks, required, named, green) => {

@@ -25,18 +25,21 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
   /** Who ended a ferret that did not say it was done: the newest cause line, read as facts only. */
   const stopOf = async (ferret: string, cause: FerretEndCause, atMs: number): Promise<SeatStop> => {
     const said = endedWhy(cause) ?? `it ended before it said it was done (${cause.kind})`;
+    // A dead program, a crash or the like is its own end whatever stopped it before: only `stopped` is read from the lines.
+    if (cause.kind !== 'stopped') return { by: 'other', why: said, atMs };
     const read = await ferrets.causes?.(ferret as FerretId).catch(() => undefined);
     if (read?.kind !== 'read') return { by: 'unread', why: said, atMs };
-    // The loop's own stops (it stops a living builder before it wakes it again) say nothing about why the builder ended.
+    // The loop's own acts say nothing about why the builder ended: its stop of a living builder before a wake, and the wake itself (a revive
+    // asked for by the builder's own id, or by this plugin).
     const own = (line: (typeof read.causes)[number]): boolean =>
-      line.act === 'stop' && line.actor.kind === 'plugin' && (line.actor.id === 'loops' || line.actor.id === 'loop');
+      (line.act === 'stop' || line.act === 'revive') &&
+      ((line.actor.kind === 'plugin' && (line.actor.id === 'loops' || line.actor.id === 'loop')) ||
+        (line.act === 'revive' && line.actor.kind === 'ferret' && line.actor.id === ferret));
     const newest = read.causes.filter(line => !own(line)).at(-1);
     // `stopped` with no stop on record last is a ferret on its way back (Restart CLI, a move to another login: Ferrets writes the revive
     // before it lets the old terminal go); a dead program (`terminal_gone` and the like) is another stop.
     if (newest?.act !== 'stop')
-      return cause.kind === 'stopped'
-        ? { by: 'unread', why: 'it is being brought back or its end is not recorded yet', atMs }
-        : { by: 'other', why: said, atMs };
+      return { by: 'unread', why: 'it is being brought back or its end is not recorded yet', atMs };
     const { actor } = newest;
     if (actor.kind === 'plugin' && actor.id === 'usage')
       return { by: 'limit', why: 'its login ran out of what it may spend', atMs };
@@ -102,6 +105,16 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
       if (started.ok) return ok({ ferret: started.value });
       const { error } = started;
       if (error.code === 'failed' && error.over === true) return err({ why: error.reason, kind: 'over' });
+      // The FIRST answer of a launch that failed carries no `over` (only a later ask of the same id hears it); the reservation says it at once:
+      // recorded stopped, start_failed, no terminal held. A loop never names a machine (Ferrets refuses a plugin that does), so it is this one.
+      if (error.code === 'failed') {
+        try {
+          if ((await ferrets.reservationOf(request.requestId))?.state === 'failed')
+            return err({ why: error.reason, kind: 'over' });
+        } catch {
+          // A reservation that cannot be read leaves the answer as it was: a failure, tried again at the next look.
+        }
+      }
       // A runtime that was taken away is refused in the same way as one that is used up, and only the second comes back.
       const waits = WAITS.includes(error.code) && (await missing([request.runtime])).length === 0;
       return err({ why: error.reason, kind: waits ? 'waits' : 'error' });
