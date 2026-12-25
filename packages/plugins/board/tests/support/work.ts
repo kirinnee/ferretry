@@ -9,6 +9,7 @@ import {
   requireValidTask,
 } from '../../daemon/lib/board/index.ts';
 import {
+  type SpecEffects,
   SpecService,
   type SpecApprovalDraft,
   type AutonomyDraft,
@@ -20,6 +21,9 @@ import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
 import { WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
+import type { MemoryLoopDecisions } from './loop-decisions.ts';
+import { MemoryReviewMarks } from './review-marks.ts';
+import { RoundRuns } from '../../daemon/lib/work/round-runs.ts';
 
 /** A stored `work` block: a make task at `work`, no extras. */
 export const workBlock = (overrides: Partial<WorkBlock> = {}): WorkBlock => ({
@@ -56,6 +60,22 @@ export const workWorld = (
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
+    /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. Absent: off. */
+    readonly roundsInUse?: boolean;
+    /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
+    readonly repository?: string | null;
+    /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
+    readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
+    /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
+    readonly hisPress?: SpecEffects['hisPress'];
+    /** Loop or no loop (`loops.json`) in memory; absent: no such question is asked (every older test). */
+    readonly loops?: MemoryLoopDecisions;
+    /** The owner is answering the open plan item just now, so it cannot be taken back. */
+    readonly answeringNow?: true;
+    /** Asking about the same version of a plan again fails with this message. */
+    readonly askedAnewFails?: string;
+    /** Loops is switched off, so no rounds can run; absent: it is live. */
+    readonly loopsOff?: true;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -66,6 +86,9 @@ export const workWorld = (
     ...(options.moving === undefined ? {} : { moving: options.moving }),
     ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
+  const reviews = new MemoryReviewMarks();
+  const roundRuns = new RoundRuns(() => options.loopsOff !== true);
+  const loopNotes: string[] = [];
   const workPorts = {
     store,
     clock: ports.clock,
@@ -76,6 +99,16 @@ export const workWorld = (
     ...(options.archived === undefined ? {} : { archived: options.archived }),
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
+    reviews,
+    rounds: roundRuns,
+    ...(options.loops === undefined
+      ? {}
+      : {
+          loops: options.loops,
+          loopNote: async (_task: TaskId, text: string) => {
+            loopNotes.push(text);
+          },
+        }),
   };
   const prove = new ProveService(workPorts, board);
   const rounds = new RoundOutcomeService(workPorts, board);
@@ -95,10 +128,17 @@ export const workWorld = (
   let lost = false;
   /** Every topic whose word was ever raised, in any state: closing or answering the agenda never takes it out. */
   const everRaised = new Set<string>();
+  /** The plan items that were taken back, for a new one of the same version to take their place. */
+  const takenBack = new Set<SpecApprovalDraft>();
   const asks: SpecAsks = {
     // Asks answers a raise of the same key with the same ask: a repeat is no second question.
     approval: async draft => {
-      if (!raised.approvals.some(each => each.task.id === draft.task.id && each.version === draft.version))
+      if (options.askedAnewFails !== undefined && draft.after !== undefined) throw new Error(options.askedAnewFails);
+      if (
+        !raised.approvals.some(
+          each => each.task.id === draft.task.id && each.version === draft.version && each.after === draft.after,
+        )
+      )
         raised.approvals.push(draft);
     },
     autonomy: async draft => {
@@ -110,10 +150,21 @@ export const workWorld = (
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
-      const draft = raised.approvals.find(each => each.task.id === found?.[1] && String(each.version) === found?.[2]);
+      const draft = raised.approvals.findLast(
+        each => each.task.id === found?.[1] && String(each.version) === found?.[2],
+      );
+      if (draft !== undefined && takenBack.has(draft)) return undefined;
       return draft === undefined || raised.withdrawn.includes(entry)
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
+    },
+    takeBack: async entry => {
+      if (options.answeringNow === true) return 'busy';
+      const id = await asks.open(entry);
+      const draft = id === undefined ? undefined : raised.approvals[Number(id.slice(1)) - 1];
+      if (id === undefined || draft === undefined) return undefined;
+      takenBack.add(draft);
+      return { id };
     },
     withdraw: async (entry, reason, note) => {
       if (options.firstWithdrawalLost === true && !lost) {
@@ -142,16 +193,23 @@ export const workWorld = (
       return { ferret: 'board', id: `A${String(900 + standingMade.indexOf(project))}` };
     },
   };
-  const spec = new SpecService(
-    workPorts,
-    board,
-    topics,
-    asks,
-    options.pause === undefined ? {} : { pause: options.pause },
-  );
+  const spec = new SpecService(workPorts, board, topics, asks, {
+    ...(options.pause === undefined ? {} : { pause: options.pause }),
+    ...(options.roundsInUse === true
+      ? {
+          rounds: {
+            inUse: () => true,
+            repositoryOf: async () => options.repository ?? (options.repository === null ? null : 'pebble/garden'),
+          },
+        }
+      : {}),
+    ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
+  });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, options.startRefused);
-  return { store, ports, board, work, prove, rounds, spec, raised };
+  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove, (id, caller, write) =>
+    spec.turnLoop(id, caller, write),
+  );
+  return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns, loopNotes };
 };
 
 /** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */
@@ -184,5 +242,6 @@ export const roundWork = (world: { readonly rounds: RoundOutcomeService }) => {
       await settle(async () => await world.rounds.passed(task, pass)),
     roundTripped: async (task: TaskId, trip: Parameters<RoundOutcomeService['tripped']>[1]) =>
       await settle(async () => await world.rounds.tripped(task, trip)),
+    roundsRunning: async (tasks: readonly TaskId[]) => await world.rounds.running(tasks),
   };
 };

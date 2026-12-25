@@ -58,6 +58,18 @@ export class FakeTmuxServer implements TmuxCommandPort {
    * `Ask Codex to do anything`, whose words a short message can be made of.
    */
   placeholder = '';
+  /**
+   * Claude's slash menu: the composer is drawn between two rules and these rows are drawn UNDER the closing rule, the
+   * lit one as `  ❯ /name  blurb`. Set `attributes = false` with it (the ink capture assumes the composer is the last row).
+   */
+  menuBelow: readonly string[] | undefined;
+  /**
+   * Claude's box too tall for its pane: when the composer holds more than this many rows (each line of it is a row), the
+   * box draws only the last of them between two 80-column rules and folds the rest into `─── ↑ N more ───`, with no prompt row.
+   */
+  foldRows: number | undefined;
+  /** A paste that is drawn as the characters it carries, as Claude does for one too short to be folded into a chip. */
+  pasteAsCharacters = false;
   /** Whether `capture-pane -e` carries SGR; false is a harness that drew without a colour terminal. */
   attributes = true;
   /** A person who typed a draft and pressed Home: the cursor sits at the composer's first column over text. */
@@ -217,6 +229,10 @@ export class FakeTmuxServer implements TmuxCommandPort {
   private pastePayload(payload: string): TmuxCommandResult {
     // Both harnesses collapse a bracketed paste and render NONE of its characters.
     this.pasteCount += 1;
+    if (this.pasteAsCharacters) {
+      this.composer = payload;
+      return result('');
+    }
     this.composer =
       this.countlessOneLinePaste && !payload.includes('\n')
         ? `[Pasted text #${this.pasteCount}]`
@@ -235,7 +251,22 @@ export class FakeTmuxServer implements TmuxCommandPort {
     if (this.working) rendered.push('✻ Lollygagging… (34s · ⚒ 2.1k tokens)');
     if (this.nowMs < this.startupWaitUntilMs) return [...rendered, 'Waiting for startup · esc cancel'];
     if (this.modal !== undefined && this.modalReplacesComposer) return rendered;
-    return [...rendered, `> ${this.composer === '' ? this.placeholder : this.composer}`];
+    const composerRow = `> ${this.composer === '' ? this.placeholder : this.composer}`;
+    const composerLines = this.composer.split('\n');
+    if (this.foldRows !== undefined && composerLines.length > this.foldRows) {
+      const hidden = composerLines.length - this.foldRows;
+      const rule = (label = ''): string => `───${label === '' ? '' : ` ${label} `}`.padEnd(80, '─');
+      return [
+        ...rendered,
+        rule(`↑ ${hidden} more`),
+        ...composerLines.slice(hidden).map(row => `  ${row}`),
+        rule(),
+        '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+      ];
+    }
+    if (this.menuBelow !== undefined)
+      return [...rendered, '─'.repeat(40), composerRow, '─'.repeat(40), ...this.menuBelow];
+    return [...rendered, composerRow];
   }
 
   private frame(): string {
@@ -266,7 +297,8 @@ export class FakeTmuxServer implements TmuxCommandPort {
   private metadata(): string {
     // The cursor sits after whatever the composer holds, which is exactly what keeps a pane with
     // text still in it from reading as an idle prompt.
-    const row = this.lines().join('\n').split('\n').length - 1;
+    const below = this.menuBelow === undefined ? 0 : this.menuBelow.length + 1;
+    const row = this.lines().join('\n').split('\n').length - 1 - below;
     return `${this.dead ? 1 : 0}|${this.exitCode}|${this.cursorHome ? 2 : 2 + (this.composer.split('\n').at(-1) ?? '').length}|${row}|24|80\n`;
   }
 }

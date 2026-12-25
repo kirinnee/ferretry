@@ -127,7 +127,7 @@ const worldOf = (
   }) as unknown as AgendaCall;
 
 describe('the round each answer button stands for', () => {
-  it('reads each agenda on the owner’s turn that a tap can answer, once, and keeps its etag, type and default', async () => {
+  it('reads each agenda on the owner’s turn that a tap can answer or open, once, and keeps its etag, type and default', async () => {
     const index = new TopicIndex();
     const log: string[] = [];
     await index.refresh(
@@ -146,6 +146,8 @@ describe('the round each answer button stands for', () => {
           A2: { etag: 'A2.v4', action: { type: 'choice', recommended: 'first' } },
           // A6 has no default now: no button. A7 cannot be read: no button.
           A6: { etag: 'A6.v1', action: { type: 'choice' } },
+          // A3 is an item's form: its row says Open.
+          A3: { etag: 'A3.v2', action: { type: 'form' }, page: { type: 'form' } },
         },
         log,
       ),
@@ -156,10 +158,12 @@ describe('the round each answer button stands for', () => {
     expect([...shown.entries()]).toEqual([
       ['A1', { type: 'got-it', etag: 'A1.v1' }],
       ['A2', { type: 'choice', etag: 'A2.v4', recommended: 'first' }],
+      ['A3', { type: 'page', etag: 'A3.v2' }],
     ]);
     expect(log.filter(line => line.startsWith('GET /v1/agendas/:id')).sort()).toEqual([
       'GET /v1/agendas/:id A1',
       'GET /v1/agendas/:id A2',
+      'GET /v1/agendas/:id A3',
       'GET /v1/agendas/:id A6',
       'GET /v1/agendas/:id A7',
     ]);

@@ -36,6 +36,7 @@ import { useMemo, useState } from 'react';
 import { ConfigChanged } from '../../contract/index.ts';
 import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
+import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
 
 /** What the card did last. */
@@ -118,6 +119,8 @@ export function HeldChangeCard({
     });
   };
   const busy = doing.status === 'busy';
+  // The daemon's own words say it cannot be allowed here: no Allow (it would ask the passkey and be refused), Refuse alone.
+  const noAllow = cannotBeAllowedHere(pending.changes);
   // Decided: nothing waits any more, so nothing is left to press.
   if (doing.status === 'done')
     return (
@@ -182,18 +185,21 @@ export function HeldChangeCard({
         </Button>
       ) : null}
       <span className="flex min-w-0 flex-wrap items-center gap-2">
+        {noAllow ? null : (
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-[44px]"
+            data-held-change-allow=""
+            disabled={busy || !mayDecide}
+            onClick={() => decide('allow')}
+          >
+            {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow'}
+          </Button>
+        )}
         <Button
           type="button"
-          variant="primary"
-          className="min-h-[44px]"
-          data-held-change-allow=""
-          disabled={busy || !mayDecide}
-          onClick={() => decide('allow')}
-        >
-          {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow'}
-        </Button>
-        <Button
-          type="button"
+          {...(noAllow ? { variant: 'primary' as const } : {})}
           className="min-h-[44px]"
           data-held-change-refuse=""
           disabled={busy || !mayDecide}
