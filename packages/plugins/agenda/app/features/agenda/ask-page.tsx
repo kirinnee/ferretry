@@ -101,6 +101,7 @@ import { ChangeWords } from './change-words.tsx';
 import { type AskChoice, AskNeed, LimitedOptions } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
+import { FieldsRead } from './item/item-read-only.tsx';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { EarlierWords } from './left-words.tsx';
@@ -1144,6 +1145,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 )}
                 {limited && open ? (
                   <>
+                    {itemPage === undefined && readyRound?.action.type === 'form' ? (
+                      <FieldsRead fields={readyRound.action.fields} />
+                    ) : null}
+                    {olderForm.state === 'ready' ? <FieldsRead fields={olderForm.fields} /> : null}
                     <LimitedOptions
                       choices={choices}
                       why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
