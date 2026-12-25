@@ -295,6 +295,15 @@ type StatusLoad =
   | { readonly status: 'ready'; readonly view: ConfigStatusView }
   | { readonly status: 'failed'; readonly sentence: string };
 
+/**
+ * The file an address asks for (`?file=logins/work.yaml`): another screen's link to ONE file, such as Settings › Runtimes' card of login
+ * files. A file with a held request lands where that request's Allow stands; any other file opens its editor.
+ */
+const requestedFile = (): string | null => {
+  const asked = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('file');
+  return asked === null || asked === '' ? null : asked;
+};
+
 /** Settings › Files for one daemon: the status read, kept fresh, and the editor sheet over it. */
 export function ConfigFilesSurface({
   client,
@@ -309,6 +318,23 @@ export function ConfigFilesSurface({
   // passkey again after a Cancel; a read the page makes by itself never does.
   const pressed = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
+  // The file the address names opens once, when the status says the machine has it: an address cannot open a path nobody has.
+  const asked = useRef<string | null>(requestedFile());
+  const [looking, setLooking] = useState<string | null>(null);
+  useEffect(() => {
+    if (load.status !== 'ready' || asked.current === null) return;
+    const wanted = asked.current;
+    asked.current = null;
+    if (load.view.pending.some(held => held.path === wanted)) setLooking(wanted);
+    else if (load.view.files.some(file => file.path === wanted)) setEditing(wanted);
+  }, [load]);
+  // The held request the address names: scrolled into view with its Allow button focused, so one press answers it.
+  useEffect(() => {
+    if (looking === null) return;
+    const allow = document.querySelector<HTMLElement>(`[data-config-confirm="${CSS.escape(looking)}"]`);
+    allow?.scrollIntoView?.({ block: 'center' });
+    allow?.focus();
+  }, [looking]);
   const [confirming, setConfirming] = useState<Readonly<Record<string, ConfirmState>>>({});
   const [discarding, setDiscarding] = useState<Readonly<Record<string, ConfirmState>>>({});
 
