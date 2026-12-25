@@ -13,4 +13,5 @@ export * from './pem.ts';
 export * from './hidden-value.ts';
 export * from './key-beside-word.ts';
 export * from './key-beside-word-write.ts';
+export * from './prune-refused.ts';
 export * from './version-word.ts';

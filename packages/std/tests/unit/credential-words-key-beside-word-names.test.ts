@@ -9,6 +9,8 @@ import {
   findKeysBesideWords,
   keyBesideWordRanges,
   mapEntryRanges,
+  pruneRefused,
+  refusedAt,
   namesCredential,
   refusedTextLine,
 } from '../../src/credential-words/index.ts';
@@ -153,5 +155,53 @@ describe('the text of a person own rules at an import', () => {
       line: 3,
       name: 'ACME_SERVICE_TOKEN',
     });
+  });
+});
+
+describe('what an import leaves out of settings and servers: only the refused value, in its own place', () => {
+  const allow = [
+    'Bash(ls)',
+    `Bash(curl -H "Authorization: Bearer ${KEY}" https://api.example.test/*)`,
+    `Bash(API_TOKEN=${KEY} npm run deploy:*)`,
+    'Bash(git status)',
+  ];
+  const deny = ['Bash(rm -rf:*)', 'Read(.env)'];
+
+  test('a refused entry of a list goes alone; the deny list beside it stays whole', () => {
+    const { kept, left } = pruneRefused({ permissions: { allow, deny }, theme: 'dark' });
+    expect(kept).toEqual({ permissions: { allow: ['Bash(ls)', 'Bash(git status)'], deny }, theme: 'dark' });
+    expect(left.map(item => item.place)).toEqual(['permissions.allow, entry 2', 'permissions.allow, entry 3']);
+    expect(left.map(item => item.name)).toEqual(['Authorization', 'API_TOKEN']);
+    expect(JSON.stringify(left)).not.toContain(KEY);
+  });
+
+  test('a refused top-level setting goes alone, with a note naming its place', () => {
+    const { kept, left } = pruneRefused({ model: 'opus', apiKeyHelper: 'x', nested: { OPENAI_KEY: KEY, keep: 'me' } });
+    expect(kept).toEqual({ model: 'opus', apiKeyHelper: 'x', nested: { keep: 'me' } });
+    expect(left.map(item => item.place)).toEqual(['nested.OPENAI_KEY']);
+  });
+
+  test('a list refused only as a whole (a flag and its value in two entries) goes whole, once', () => {
+    const { kept, left } = pruneRefused({ args: ['-u', `acme:${KEY}`], other: 1 });
+    expect(left.map(item => item.place)).toEqual(['args']);
+    expect(kept).toEqual({ other: 1 });
+  });
+
+  test('a document with nothing refused comes back as it is', () => {
+    const settings = { permissions: { allow: ['Bash(ls)'], deny }, model: 'opus' };
+    const { kept, left } = pruneRefused(settings);
+    expect(kept).toEqual(settings);
+    expect(left).toEqual([]);
+  });
+
+  test('the name of a variable in capitals is no key', () => {
+    expect(refusedAt('api_key', 'DEEPSEEK_API_KEY_2')).toBeUndefined();
+    expect(refusedAt('api_key', KEY)).toBeDefined();
+  });
+});
+
+describe('the whole text is judged as the write judges it', () => {
+  test.each(['password:\n  KEYHERE', 'Authorization:\n Bearer KEYHERE'])('%j is refused here too', text => {
+    expect(refusedTextLine(text.replace('KEYHERE', KEY))).toBeDefined();
   });
 });

@@ -1302,6 +1302,42 @@ describe('instructions with one line a write rule refuses', () => {
     should(JSON.stringify(plan)).not.containEql(KEY);
   });
 
+  it('should leave out only the refused allow entry and the refused server, with a note each, and bring the rest', () => {
+    // Arrange — Claude Code writes such an entry itself when a person presses "always allow"; one server holds a key in an address.
+    const settings = JSON.stringify({
+      model: 'claude-opus-5',
+      permissions: {
+        allow: ['Bash(ls)', `Bash(curl -H "Authorization: Bearer ${KEY}" https://api.example.test/*)`],
+        deny: ['Bash(rm -rf:*)'],
+      },
+    });
+    const servers = JSON.stringify({
+      mcpServers: {
+        good: { command: 'uvx', args: ['notes'] },
+        bad: { command: 'srv', args: ['--url', `https://x.example.test/?api_key=${KEY}`] },
+      },
+    });
+    const plan = planImport(
+      [
+        claude({ settings: text('/h/.claude/settings.json', settings), mcp: text('/h/.claude.json', servers) }),
+        codex(),
+      ],
+      { kits: IMPORT_KITS, digest, starters: TEST_STARTERS },
+    );
+
+    // Assert — the file is written without that entry and with the deny list whole; one server stays; each loss is said once.
+    const file = plan.files.find(item => item.path === 'components/settings/claude-settings.json');
+    should(file).deepEqual({
+      kind: 'write',
+      path: 'components/settings/claude-settings.json',
+      content: `${JSON.stringify({ model: 'claude-opus-5', permissions: { allow: ['Bash(ls)'], deny: ['Bash(rm -rf:*)'] } }, null, 2)}\n`,
+    });
+    should(plan.components.filter(item => item.kind === 'mcp').map(item => item.name)).deepEqual(['good']);
+    should(plan.notes.filter(item => item.text.includes('permissions.allow, entry 2'))).have.length(1);
+    should(plan.notes.filter(item => item.text.includes('MCP server “bad”'))).have.length(1);
+    should(JSON.stringify(plan)).not.containEql(KEY);
+  });
+
   it('should import a text whose lines are only ordinary words, hotkeys and cache keys', () => {
     const fine = rules('# Rules', 'cache-key: node-modules-v2', 'hotkey: Ctrl+Shift+K', 'token: Sha256Digest');
     const plan = planImport([claude({ instructions: text('/h/.claude/CLAUDE.md', fine) }), codex()], {

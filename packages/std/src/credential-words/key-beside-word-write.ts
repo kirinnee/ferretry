@@ -58,9 +58,10 @@ export function findKeysBesideWords(document: unknown, min: number = KEY_MIN_LEN
   return [...found.values()];
 }
 
-/** A text one of whose lines a write would be refused for: the line (1-based) and the NAME beside it. */
+/** A text one of whose lines a write would be refused for: the line (1-based, when one can be named) and the NAME beside it. */
 export interface RefusedTextLine {
-  readonly line: number;
+  /** The first line that can be named; absent when only the text as a whole is refused. */
+  readonly line?: number;
   readonly name?: string;
 }
 
@@ -83,5 +84,12 @@ export function refusedTextLine(text: string): RefusedTextLine | undefined {
     )
       return { line: index + 1 };
   }
+  // The write judges the text as a WHOLE too (`password:` with the key on the next line): the same three rules and the raw
+  // text scan, so a text refused there is never passed here.
+  const whole = { text };
+  const wholeLine = rawTextSecretLine(text);
+  if (wholeLine !== undefined) return { line: wholeLine };
+  if (findFlagSecrets(whole).length > 0 || findRawSecrets(whole).length > 0 || findKeysBesideWords(whole).length > 0)
+    return {};
   return undefined;
 }

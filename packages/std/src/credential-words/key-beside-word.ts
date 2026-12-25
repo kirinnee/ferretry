@@ -60,6 +60,9 @@ const HUMP_WORDS = /^(?:[a-z]+(?:[A-Z][a-z]+)+|[A-Z][a-z]+(?:[A-Z][a-z]+)+)$/u;
 // letters are not asked for, so a key of such chunks (`Hq8Nw4Yc6`) is never read as words.
 const NUMBERED_WORDS = /^(?:[a-z]{3,}|[A-Z][a-z]{2,})(?:\d{1,4}[A-Z][a-z]{2,})+$/u;
 
+/** The NAME of a variable (capitals, digits, at least one underscore): a pointer by name, no key (`DEEPSEEK_API_KEY_2`). */
+const VARIABLE_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u;
+
 /** A value that ends like a file, or starts like a key FILE's name (`id_ed25519`): a place a key is kept in, no key. */
 const FILE_NAME = /(?:\.(?:pem|key|pub|json|crt|cer|p12|pfx|ppk|asc|gpg)$|^id_)/iu;
 
@@ -76,7 +79,8 @@ export function isKeyValue(value: string, min: number = KEY_MIN_LENGTH, strict =
     DIGITS_ONLY.test(value) ||
     HUMP_WORDS.test(value) ||
     NUMBERED_WORDS.test(value) ||
-    FILE_NAME.test(value)
+    FILE_NAME.test(value) ||
+    VARIABLE_NAME.test(value)
   )
     return false;
   if (PLACEHOLDER_START.test(value) && !/\d/u.test(value)) return false;
