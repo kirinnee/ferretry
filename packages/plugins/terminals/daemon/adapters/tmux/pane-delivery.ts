@@ -35,6 +35,7 @@ import {
   paneShowsQuestionForm,
   readComposer,
   retryDelays,
+  slashMenuOtherCommand,
   startupSettleStep,
   type StartupDialogAction,
   type StartupDialogOptions,
@@ -441,6 +442,14 @@ export class TmuxPaneDelivery {
             1,
           );
       }
+      // Enter RUNS THE LIT ROW of an open slash menu, not the words typed: a half-typed `/cl` would run `/clear`.
+      // Nothing is pressed; the command stays typed and unsent, and the send is unconfirmed.
+      const otherCommand = slashMenuOtherCommand(before.visible, text);
+      if (otherCommand !== undefined)
+        throw new ComposerUnconfirmedError(
+          `the turn was typed into tmux session ${session}, and a menu is open whose lit row is ${otherCommand}, not the command written; Enter was not pressed`,
+          1,
+        );
       // The row moved under the refused Enter, so what is on screen now is proven anew: the turn is seen in the composer,
       // or no key is pressed. It may be a screen no reading knows.
       if (refused && composerLanding(before, text, evidence === 'placeholder') !== evidence) {
