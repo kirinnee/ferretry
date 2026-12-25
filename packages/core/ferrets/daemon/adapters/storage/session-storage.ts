@@ -904,12 +904,6 @@ export class DaemonStorage {
   }
 
   /**
-   * The journal's next line without the session index: the sequence after the last readable event, chosen and written
-   * in the session's serial lane, the SAME lane {@link append} takes. This storage is the one owner of a journal's
-   * sequence, so two writers (a service ferret's history and a session's) can never both be given the next number.
-   * A journal that cannot be read to its end throws out of the read: nothing is written after a short read.
-   */
-  /**
    * The last records of a session's journal FILE, oldest first, read from the file itself and not through the session index:
    * `appendHistory` (the settle of an end, a resume's own line) writes lines the index does not count, so an index-relative
    * window can miss them. A torn last line is not a record. At most `maxBytes` of the end are read.
@@ -927,6 +921,12 @@ export class DaemonStorage {
     }));
   }
 
+  /**
+   * The journal's next line without the session index: the sequence after the last readable event, chosen and written
+   * in the session's serial lane, the SAME lane {@link append} takes. This storage is the one owner of a journal's
+   * sequence, so two writers (a service ferret's history and a session's) can never both be given the next number.
+   * A journal that cannot be read to its end throws out of the read: nothing is written after a short read.
+   */
   async appendHistory(id: SessionId, type: string, data: unknown): Promise<SessionEvent> {
     this.assertOpen();
     return await this.serial.run(id, () => {
