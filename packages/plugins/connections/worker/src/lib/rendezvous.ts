@@ -171,6 +171,8 @@ export type RendezvousEvent =
   | { readonly kind: 'claim-verdict'; readonly socketId: string; readonly verdict: ClaimVerdict; readonly at: number }
   | { readonly kind: 'frame'; readonly socketId: string; readonly frame: SessionFrame; readonly at: number }
   | { readonly kind: 'socket-closed'; readonly socketId: string; readonly at: number }
+  /** The credit windows in this state are older than the traffic, and nothing knows by how much. */
+  | { readonly kind: 'windows-lost'; readonly at: number }
   /**
    * The sweep. `lastSeen` is what the runtime observed per socket, and a socket missing from it
    * has no evidence of life — which is read as dead, not as fine.
@@ -197,8 +199,8 @@ export interface RendezvousStep {
   /**
    * Set when the only thing this step changed is one session's credit window, because a frame or a
    * credit grant moved across it. Every relayed frame is such a step, so it is the one that decides
-   * what forwarding costs: the adapter persists it without waiting for the write to be confirmed (see
-   * `applyStep` in `worker.ts`). Absent on every step that admits, ends or reshapes anything.
+   * what forwarding costs: the adapter keeps it in memory while frames flow (see `holdWindows` in
+   * `worker.ts`). Absent on every step that admits, ends or reshapes anything.
    */
   readonly windowOnly?: true;
 }
@@ -738,6 +740,24 @@ function onSocketClosed(
 }
 
 /**
+ * End every session, because their credit windows are gone.
+ *
+ * A window that is too old can let a sender past its allowance, or refuse a frame it was allowed. Nobody
+ * can say which, so no session goes on: both ends are told, and the client opens a new one.
+ */
+function onWindowsLost(state: RendezvousState, at: number): RendezvousStep {
+  const code = SESSION_CLOSE_CODES.flowViolation;
+  const reason = 'the rendezvous lost its credit windows';
+  return {
+    state: state.sessions.reduce((next, session) => endedByRendezvous(next, session.sessionId, at), state),
+    effects: state.sessions.flatMap(session => [
+      ...endSession(session, code, reason),
+      ...tellDaemon(state, session, code, reason),
+    ]),
+  };
+}
+
+/**
  * The sweep.
  *
  * A socket with no recorded activity since it arrived, older than the grace window, is gone as far
@@ -895,6 +915,8 @@ export function reduceRendezvous(state: RendezvousState, event: RendezvousEvent)
       return onFrame(state, event);
     case 'socket-closed':
       return onSocketClosed(state, event);
+    case 'windows-lost':
+      return onWindowsLost(state, event.at);
     case 'alarm':
       return onAlarm(state, event);
   }

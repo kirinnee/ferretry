@@ -787,8 +787,22 @@ describe('rendezvous: forwarding', () => {
     should(behind.state.sessions).deepEqual([]);
   });
 
+  guarantee(['R108'], 'should end every session when its credit windows are lost, and keep the daemon', () => {
+    const opened = withClient();
+    const lost = reduceRendezvous(opened.state, { kind: 'windows-lost', at: 3_000 });
+    should(lost.state.sessions).deepEqual([]);
+    should(lost.state.daemon).deepEqual(opened.state.daemon);
+    should(closures(lost.effects).map(closure => closure.code)).deepEqual([SESSION_CLOSE_CODES.flowViolation]);
+    should(messagesTo(lost.effects, 'daemon')[0]).match({ t: 'closed', code: SESSION_CLOSE_CODES.flowViolation });
+    should(lost.windowOnly).be.undefined();
+    should(reduceRendezvous(lost.state, { kind: 'windows-lost', at: 3_100 })).deepEqual({
+      state: lost.state,
+      effects: [],
+    });
+  });
+
   it('should mark a forwarded frame as a step that moved nothing but a credit window', () => {
-    // The adapter persists exactly these steps without waiting for the write to be confirmed, so the
+    // The adapter keeps exactly these steps in memory instead of writing each one, so the
     // mark must be on every forward and on nothing that admits, ends or reshapes anything.
     const opened = withClient();
     const forward = reduceRendezvous(opened.state, {
