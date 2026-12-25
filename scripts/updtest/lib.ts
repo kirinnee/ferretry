@@ -21,7 +21,7 @@ export const U = process.env.UT_ROOT ?? '/home/kirin/updtest';
 /** Where the worktrees of the releases live (a run may keep its own folders under UT_ROOT but share the trees). */
 export const TREE_DIR = process.env.UT_TREES ?? U;
 export const HOME = process.env.UT_HOME ?? join(U, 'home');
-export const USER_HOME = join(U, 'userhome');
+export const USER_HOME = process.env.UT_USERHOME ?? join(U, 'userhome');
 export const BIN = join(U, 'bin');
 export const PROJ = join(U, 'project');
 export const PROJ2 = join(U, 'project2');
@@ -88,7 +88,7 @@ export function envFor(): Record<string, string> {
     FY_MODEL_CATALOG: 'off',
     FY_LOCAL_MODELS: 'off',
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
-    FY_UPDATE_CHECK: 'off',
+    FY_UPDATE_CHECK: "off", ...(process.env.UT_EXTRA_CA === undefined ? {} : { NODE_EXTRA_CA_CERTS: process.env.UT_EXTRA_CA }),
     ...(process.env.UT_PREVIEW === '1' ? { FY_PREVIEW_INSTANCE: '1' } : {}),
   };
 }
