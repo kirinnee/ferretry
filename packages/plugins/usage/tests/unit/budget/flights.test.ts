@@ -1,0 +1,120 @@
+/** The reads of the minute check (flights.ts): one that never answers is let go and asked anew, a few times, and it is said in the log. */
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  BUSY,
+  DEAD_AFTER_MS,
+  LATE,
+  MOST_DEAD,
+  ReadFlights,
+  RETRY_DEAD_MS,
+} from '../../../daemon/lib/budget/flights.ts';
+
+const flush = async (): Promise<void> => {
+  for (let turn = 0; turn < 60; turn += 1) await Promise.resolve();
+};
+
+class Clock {
+  now = 1_000_000;
+  #sleepers: { due: number; wake: () => void }[] = [];
+  nowMs = (): number => this.now;
+  sleep = async (ms: number, signal?: AbortSignal): Promise<void> =>
+    await new Promise<void>(resolve => {
+      const sleeper = { due: this.now + ms, wake: resolve };
+      this.#sleepers.push(sleeper);
+      signal?.addEventListener(
+        'abort',
+        () => {
+          this.#sleepers = this.#sleepers.filter(entry => entry !== sleeper);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+  async elapse(ms: number): Promise<void> {
+    this.now += ms;
+    const due = this.#sleepers.filter(entry => entry.due <= this.now);
+    this.#sleepers = this.#sleepers.filter(entry => entry.due > this.now);
+    for (const entry of due) entry.wake();
+    await flush();
+  }
+}
+
+const rig = () => {
+  const clock = new Clock();
+  const logs: string[] = [];
+  const flights = new ReadFlights(clock, line => logs.push(line));
+  /** Reads that never answer: the calls that began, and a way to answer them all. */
+  const parked: ((value: string) => void)[] = [];
+  const never = async (): Promise<string> => await new Promise<string>(resolve => parked.push(resolve));
+  /** One try at the key, driven through the rig's clock until it answers or its limit passed. */
+  const ask = async (make: () => Promise<string>, key = 'k') => {
+    let out: string | typeof LATE | typeof BUSY | undefined;
+    const running = flights.read(key, make, 5_000).then(answer => {
+      out = answer;
+    });
+    await flush();
+    for (let at = 0; out === undefined && at < 6; at += 1) await clock.elapse(1_000);
+    await running;
+    return out;
+  };
+  return { clock, logs, flights, parked, never, ask };
+};
+
+describe('ReadFlights', () => {
+  it('should answer what the read answers inside its limit', async () => {
+    const world = rig();
+    should(await world.ask(async () => 'fine')).equal('fine');
+  });
+
+  it('should throw what a read throws', async () => {
+    const world = rig();
+    let seen: unknown;
+    await world.flights
+      .read('k', async () => await Promise.reject(new Error('down')), 5_000)
+      .catch((error: unknown) => {
+        seen = error;
+      });
+    should((seen as Error).message).equal('down');
+  });
+
+  it('should answer LATE past the limit, and BUSY while that read is out and not dead', async () => {
+    const world = rig();
+    should(await world.ask(world.never)).equal(LATE);
+    should(await world.ask(async () => 'other')).equal(BUSY);
+    should(world.parked).have.length(1);
+  });
+
+  it('should let a read go after 3 minutes, ask anew, say so, and say when it answers again', async () => {
+    const world = rig();
+    await world.ask(world.never);
+    await world.clock.elapse(DEAD_AFTER_MS);
+    should(await world.ask(async () => 'back')).equal('back');
+    should(world.logs).have.length(2);
+    should(world.logs[0]).match(/"k" has had no answer for 3 min; it is let go and asked anew/u);
+    should(world.logs[1]).match(/"k" answers again/u);
+    // The dead one answers at last: nothing changes, and the key keeps answering.
+    for (const answer of world.parked) answer('late');
+    await flush();
+    should(await world.ask(async () => 'again')).equal('again');
+    should(world.logs).have.length(2);
+  });
+
+  it('should ask a dead read anew at most three times, then once in ten minutes, and never twice in one minute', async () => {
+    const world = rig();
+    const calls: number[] = [];
+    const startedAt = world.clock.now;
+    for (let minute = 0; minute < 30; minute += 1) {
+      const began = world.clock.now;
+      await world.ask(async () => {
+        calls.push((world.clock.now - startedAt) / 60_000);
+        return await world.never();
+      });
+      await world.clock.elapse(60_000 - (world.clock.now - began));
+    }
+    // Asked at 0, 3 and 6 minutes (each let go after 3), then the ten-minute rule: 16 and 26.
+    should(calls.map(Math.round)).eql([0, 3, 6, 16, 26]);
+    should(MOST_DEAD).equal(3);
+    should(RETRY_DEAD_MS).equal(10 * 60_000);
+  });
+});
