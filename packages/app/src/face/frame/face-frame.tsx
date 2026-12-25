@@ -130,6 +130,14 @@ export function FaceFrame(props: FaceFrameProps) {
     let look = Date.now();
     let late: { readonly at: number; readonly ms: number }[] = [];
     let slept = Number.NEGATIVE_INFINITY;
+    // A phone stops the clock of an app that goes behind another one, so no look falls into that time. It is not the face's.
+    let away = document.visibilityState !== 'visible';
+    const wentOrCame = (): void => {
+      away = document.visibilityState !== 'visible';
+      look = Date.now();
+      beat = look;
+      late = [];
+    };
 
     const end = (why: FaceEnd, problem?: FaceProblem): void => {
       if (done) return;
@@ -178,7 +186,7 @@ export function FaceFrame(props: FaceFrameProps) {
       const now = Date.now();
       const behind = now - look - LOOK_MS;
       look = now;
-      if (document.visibilityState !== 'visible') {
+      if (away || document.visibilityState !== 'visible') {
         beat = now;
         late = [];
         return;
@@ -205,11 +213,13 @@ export function FaceFrame(props: FaceFrameProps) {
       if (loads > 1) end('left');
     };
     window.addEventListener('message', meet);
+    document.addEventListener('visibilitychange', wentOrCame);
     frame.addEventListener('load', loaded);
     frame.src = FACE_SHELL_URL;
     return () => {
       done = true;
       window.clearInterval(watch);
+      document.removeEventListener('visibilitychange', wentOrCame);
       window.removeEventListener('message', meet);
       frame.removeEventListener('load', loaded);
       port?.close();
