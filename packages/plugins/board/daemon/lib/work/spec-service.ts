@@ -45,6 +45,7 @@ import {
   triageDepth,
   ciChecksOf,
   readyForRounds,
+  shapeMakeSpec,
   validateSpec,
   whoApproves,
   workLaneOfTask,
@@ -661,7 +662,8 @@ export class SpecService {
       return { markdown, changes: [], after: '' };
     if (asksMergedGreen(markdown)) return { markdown, changes: [], after: '' };
     // Where CI could run is asked of the project only when the plan names a CI check: nothing else needs the answer.
-    const repository = ciChecksOf(markdown).length > 0 ? await rounds.repositoryOf(held.projectId) : undefined;
+    const repository =
+      ciChecksOf(shapeMakeSpec(markdown).markdown).length > 0 ? await rounds.repositoryOf(held.projectId) : undefined;
     const ready = readyForRounds(markdown, { repository });
     if (ready.refusal !== undefined) throw new BoardError('invalid', ready.refusal);
     return { markdown: ready.markdown, changes: ready.changes, after: ready.after ?? '' };

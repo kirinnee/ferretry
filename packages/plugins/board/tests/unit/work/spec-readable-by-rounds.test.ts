@@ -162,6 +162,19 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
     should(refused.message).not.containEql('Copy these two sections');
   });
 
+  it('should ask for the repository of a check: line written without its bullet too', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)], { roundsInUse: true, repository: null });
+    const refused = await refusal(
+      world.spec.write(
+        F1,
+        { markdown: spec(record, { 'Done when': '- G1: a', 'Built check': 'check: lint (proves G1)' }) },
+        LEAD,
+      ),
+    );
+    should(refused.message).containEql('no GitHub repository');
+  });
+
   it('should ask for the repository of a numbered check: line too', async () => {
     const record = triage();
     const world = workWorld([atSpec(record)], { roundsInUse: true, repository: null });
