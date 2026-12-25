@@ -450,13 +450,24 @@ export const PluginApprovalSubjectSchema = z.custom<`${string}@${string}`>(
   'a plugin approval is <plugin id>@<64 hex digits of its hash>',
 );
 
+/**
+ * A board task id inside a step-up subject: `F21`, `B3`, `I7`, `C12` (the Board's `TASK_ID_PATTERN`; Gate may not import Board, so the shape
+ * is written here). A bug, an infra task or a chore takes money like a feature does.
+ */
+const TASK = '[BFIC][1-9][0-9]{0,8}';
+
 /** Today's `STEP_UP_SUBJECTS`: one kind of stage per every-caller act. */
 export const STEP_UP_SUBJECTS = {
-  'approve-loop-money': z.string().regex(/^F[1-9][0-9]*:v[1-9][0-9]*:usd[1-9][0-9]*$/u),
-  'extend-loop-money': z.string().regex(/^F[1-9][0-9]*:g[1-9][0-9]*:v[1-9][0-9]*:usd[1-9][0-9]*$/u),
+  'approve-loop-money': z.string().regex(new RegExp(`^${TASK}:v[1-9][0-9]*:usd[1-9][0-9]*$`, 'u')),
+  'extend-loop-money': z.string().regex(new RegExp(`^${TASK}:g[1-9][0-9]*:v[1-9][0-9]*:usd[1-9][0-9]*$`, 'u')),
   'detach-loop-ferret': z
     .string()
-    .regex(/^(?:F[1-9][0-9]*:g[1-9][0-9]*:v[1-9][0-9]*:usd[1-9][0-9]*:ferret:[A-Za-z0-9_-]+|damaged:[0-9a-f]{64})$/u),
+    .regex(
+      new RegExp(
+        `^(?:${TASK}:g[1-9][0-9]*:v[1-9][0-9]*:usd[1-9][0-9]*:ferret:[A-Za-z0-9_-]+|damaged:[0-9a-f]{64})$`,
+        'u',
+      ),
+    ),
   'reveal-value': OwnerValueSubjectSchema,
   'export-accounts': OwnerExportSubjectSchema,
   'add-2fa-key': TwoFactorStageIdSchema,
