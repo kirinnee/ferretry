@@ -367,7 +367,12 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
       allowed: false,
       sentence: expect.stringContaining('has not let F12’s topic run on its own'),
     });
+    // A grant taken BEFORE the switch does not carry through it: the dispatch and the last look both refuse while topics are off.
+    expect((await consent.dispatch(target(), granted.source)).allowed).toBe(false);
+    expect((await consent.verify(target(), granted.source)).allowed).toBe(false);
     made.topicsLive(true);
+    expect((await consent.dispatch(target(), granted.source)).allowed).toBe(true);
+    expect((await consent.verify(target(), granted.source)).allowed).toBe(true);
     expect(await consent.decide(target())).toMatchObject({ allowed: true, source: { kind: 'topic-grant' } });
 
     // A helper never merges, grant or not.
