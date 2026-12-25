@@ -31,7 +31,9 @@ import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
+import { KernelLoopDecisions } from './adapters/store/loop-decisions.ts';
 import { KernelReviewMarks } from './adapters/store/review-marks.ts';
+import type { LoopsFile } from '../contract/loops-file.ts';
 import type { ReviewsFile } from '../contract/reviews-file.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -109,6 +111,7 @@ export interface BoardDefs {
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
   readonly reviews: StateFileDef<string, ReviewsFile>;
+  readonly loops: StateFileDef<string, LoopsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -345,6 +348,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     githubWatching: () => kernel.config.file(defs.config)?.github.watch ?? true,
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
+  // Loop or no loop, decided at triage (`state/board/loops.json`): a task decided no loop is held back by nothing.
+  const loops = new KernelLoopDecisions(kernel.state, defs.loops, () => needs.roundRoles().length > 0, diagnostics);
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
   const reviews = new KernelReviewMarks(
     kernel.state,
@@ -353,6 +358,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async id => await store.get(id),
     diagnostics,
     async id => await unreviewed.owned(id),
+    loops,
   );
   const workPorts = {
     store,
@@ -365,6 +371,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
+    loops,
+    loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {

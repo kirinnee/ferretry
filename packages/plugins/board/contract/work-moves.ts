@@ -7,6 +7,7 @@
  * claim discovery ended, only record how it ended.
  */
 import { z } from 'zod';
+import { LoopAnswerSchema } from './loops-file.ts';
 import { CardResponseSchema } from './wire.ts';
 import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
 import { MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
@@ -17,7 +18,11 @@ import { CardStageSchema } from './work/phases.ts';
 import { TRIAGE_ROUTES, TriageRecordSchema } from './work/triage.ts';
 
 /** `fy task triage`: the record, whole. The six clarity answers are fixed questions, so a record is never half-given. */
-export const WorkTriageRequestSchema = z.strictObject({ triage: TriageRecordSchema });
+export const WorkTriageRequestSchema = z.strictObject({
+  triage: TriageRecordSchema,
+  /** Loop or no loop (`loops-file.ts`): a make task is triaged with it while Loops is live; the daemon says what is missing. */
+  loop: LoopAnswerSchema.optional(),
+});
 export type WorkTriageRequest = z.infer<typeof WorkTriageRequestSchema>;
 export type WorkTriageRequestInput = z.input<typeof WorkTriageRequestSchema>;
 

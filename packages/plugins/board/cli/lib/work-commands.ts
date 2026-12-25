@@ -63,6 +63,11 @@ export interface TriageFlags {
   readonly emergency?: boolean | undefined;
   readonly perf: readonly string[];
   readonly perfMode?: string | undefined;
+  /** Loop or no loop: `yes` (rounds build it) or `no` (the ferret builds it, runs its checks and reports), with the one line why. */
+  readonly loop?: string | undefined;
+  readonly loopWhy?: string | undefined;
+  /** The owner's own words, when he said it: his word wins from then on. */
+  readonly loopSaid?: string | undefined;
 }
 
 export interface StageFlags {
@@ -94,6 +99,12 @@ const triageRequestFromFlags = (flags: TriageFlags): WorkTriageRequestInput => {
   if (flags.size === undefined) refuse('say how big it is: --size tiny | small | medium | large');
   if (flags.risk === undefined) refuse('say how risky it is: --risk low | medium | high');
   const answers = Object.fromEntries(QUESTIONS.map(question => [question, !flags.no.includes(question)]));
+  if (flags.loop !== undefined && flags.loop !== 'yes' && flags.loop !== 'no')
+    refuse(`--loop takes yes or no, not "${flags.loop}"`);
+  if (flags.loop !== undefined && (flags.loopWhy ?? '').trim() === '')
+    refuse('say why: --loop-why "<one line>" (does a mistake here hurt?)');
+  if (flags.loop === undefined && (flags.loopWhy !== undefined || flags.loopSaid !== undefined))
+    refuse('--loop-why and --loop-said go with --loop yes|no');
   const perf =
     flags.perf.length === 0 ? {} : { performance: { params: [...flags.perf], mode: flags.perfMode ?? 'absolute' } };
   return {
@@ -110,6 +121,15 @@ const triageRequestFromFlags = (flags: TriageFlags): WorkTriageRequestInput => {
       emergency: flags.emergency === true,
       ...perf,
     },
+    ...(flags.loop === undefined
+      ? {}
+      : {
+          loop: {
+            answer: flags.loop,
+            why: flags.loopWhy ?? '',
+            ...(flags.loopSaid === undefined ? {} : { said: flags.loopSaid }),
+          },
+        }),
   } as WorkTriageRequestInput;
 };
 

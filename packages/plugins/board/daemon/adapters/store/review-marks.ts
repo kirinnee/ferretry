@@ -3,6 +3,7 @@ import type { Task, TaskId } from '../../../contract/index.ts';
 import type { ReviewMark, ReviewsFile } from '../../../contract/reviews-file.ts';
 import type { ReviewMarks } from '../../lib/work/review-marks.ts';
 import type { ReviewStanding, WhyNoRounds } from '../../lib/work/review-gate.ts';
+import type { LoopDecisions } from '../../lib/work/loop-decisions.ts';
 
 const EMPTY: ReviewsFile = { format: 1, tasks: {} };
 
@@ -22,10 +23,15 @@ export class KernelReviewMarks implements ReviewMarks {
     private readonly diagnostics: { readonly warn: (message: string) => void },
     /** Why no review can run for a task here (one runtime, no git, an empty part): absent or `undefined` = rounds are possible. */
     private readonly whyNoRounds?: WhyNoRounds,
+    /** The decisions "loop or no loop" (`loops.json`): a task decided `no` is held back by nothing. Absent: every make task asks for a review. */
+    private readonly decisions?: Pick<LoopDecisions, 'of'>,
   ) {}
 
   async standing(task: TaskId, stands?: number): Promise<ReviewStanding> {
     if (!this.loopsOn()) return { kind: 'off' };
+    // An unreadable or absent decision is no "no loop": a review is asked for as before.
+    const decided = await this.decisions?.of(task);
+    if (decided !== undefined && decided !== 'unreadable' && decided.loop === 'no') return { kind: 'no-loop' };
     const read = await this.state.read(this.file);
     if (!read.ok) {
       this.diagnostics.warn(

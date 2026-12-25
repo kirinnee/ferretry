@@ -59,6 +59,7 @@ import {
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
 } from './contract/index.ts';
+import { LOOPS } from './contract/loops-file.ts';
 import { REVIEWS } from './contract/reviews-file.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`. The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
@@ -697,6 +698,15 @@ export default definePlugin({
             help: 'a performance parameter, most important first (repeatable) (default: [])',
           },
           { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
+          {
+            flag: '--loop <yes|no>',
+            help: 'a make task: does a mistake here hurt? yes = rounds build and review it; no = you build it, run its checks and report',
+          },
+          { flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
+          {
+            flag: '--loop-said <text>',
+            help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
+          },
         ],
       }),
       verb('task stage', {
@@ -1059,7 +1069,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, REVIEWS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],

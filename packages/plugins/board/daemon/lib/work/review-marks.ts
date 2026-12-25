@@ -22,6 +22,6 @@ export interface ReviewMarks {
  */
 export const reviewStandingOf = async (task: Task, reviews: Pick<ReviewMarks, 'standing'>): Promise<ReviewStanding> => {
   const standing = await reviews.standing(task.id, task.work.spec?.version);
-  if (standing.kind === 'off' || !asksMergedGreen(task.work.spec?.markdown)) return standing;
+  if (standing.kind === 'off' || standing.kind === 'no-loop' || !asksMergedGreen(task.work.spec?.markdown)) return standing;
   return { kind: 'merge-built', merged: mergedAll(task) };
 };

@@ -58,6 +58,7 @@ import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
+import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange } from './loop-decisions.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import {
   NEEDS_UNBLOCKED,
@@ -104,6 +105,10 @@ export type WorkPorts = Pick<
   readonly actorOf: (caller: BoardCaller) => Promise<Task['createdBy']>;
   /** Which tasks a round passed: read by a ferret's move to built, written by the rounds' pass. */
   readonly reviews: ReviewMarks;
+  /** Loop or no loop (`loops.json`): asked at the triage of a make task while Loops is live. Absent: no such question (tests, Loops off). */
+  readonly loops?: LoopDecisions;
+  /** Says a line in a task's history (a loop decision turned round): by the board, as a note. */
+  readonly loopNote?: (task: TaskId, text: string, requestId: string) => Promise<void>;
 };
 
 /** What each choice on a stop the rounds made is called in the task's history. */
@@ -179,6 +184,9 @@ export class WorkService {
       return triageChildOf(task, (await this.judgedTriage(task, request)).route);
     });
     if ('twin' in planned) return planned.twin;
+    // Loop or no loop is decided BEFORE the task is written, so a task that reaches work is never seen without it.
+    const loop = await this.loopOf(id, request, caller);
+    if (loop?.ok === true && loop.changed) await this.ports.loops?.decide(id, loop.decision);
     let queued = false;
     // A triage that may send his ask to work reads the STORED clash waits, as every move into work does: it takes the dependency section.
     const promotable = record.size === 'tiny' && record.risk.level === 'low';
@@ -266,11 +274,35 @@ export class WorkService {
     const done = await admitted(this.ports, this.host, promotable, write);
     if (promotable && queued && !replayed) await this.host.settleAfterWrite();
     if (replayed || done === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
+    if (loop?.ok === true && loop.changed)
+      await this.ports.loopNote?.(
+        id,
+        `Loop: ${loop.decision.loop} (${loop.decision.by === 'owner' ? 'the owner' : 'the ferret'}): ${loop.decision.why}`,
+        `loop-${id}-${loop.decision.at}`,
+      );
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
     // Whatever the size, the tasks a helper holds under his ask were waiting for this triage: they start now.
     if (isHisAsk(done.task)) await this.startHeldUnder(done.task);
     return done.response;
+  }
+
+  /**
+   * What the triage's loop answer comes to: the decision to write, a refusal, or `undefined` when nothing is asked (no port, a task that is not
+   * a make task, Loops off). A make task is triaged WITH the answer unless it already has one; the owner's word stands against a ferret's.
+   */
+  private async loopOf(id: TaskId, request: WorkTriageRequest, caller: BoardCaller) {
+    const loops = this.ports.loops;
+    if (loops === undefined || request.triage.kind !== 'make') return undefined;
+    const prior = await loops.of(id);
+    const held = prior === 'unreadable' ? undefined : prior;
+    if (request.loop === undefined) {
+      if (held === undefined && loops.asked()) throw new BoardError('invalid', LOOP_ASKED_WORDS);
+      return undefined;
+    }
+    const change = loopChange(held, request.loop, caller.kind === 'owner' ? 'owner' : 'ferret', this.ports.clock.now());
+    if (!change.ok) throw new BoardError('forbidden', change.words);
+    return change;
   }
 
   /**
