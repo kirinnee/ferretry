@@ -1,0 +1,243 @@
+import type { Statement } from '@ferretry/kernel/worker-db';
+import {
+  type AgendaCreate,
+  type AgendaAction,
+  type AskId,
+  AskForbiddenError,
+  AskNotFoundError,
+  AskRefusedError,
+  type AskRef,
+  type RequestMeta,
+  TopicReplaceSchema,
+  etagOf,
+  raiserProblem,
+  expiryOf,
+  ferretExpiry,
+  requestProblem,
+  type StoredRequest,
+} from '../../../contract/v2/index.ts';
+import { unwrap } from '../store/ports.ts';
+import { type AskDb, idText } from '../store/rows.ts';
+import { clipText } from '../../../contract/v2/text.ts';
+import { insertMessage } from '../store/statements.ts';
+import { existingPatch, projectionOfTopic } from './existing.ts';
+import {
+  type ObjectDb,
+  type ObjectWrite,
+  insertObject,
+  planObject,
+  rewriteObject,
+  sizeProblem,
+  wakeTopic,
+  wordingOfObject,
+} from './statements.ts';
+import { MAX_MESSAGE, reused, noDocument, mark, numberOf, type Who, type CreateOptions } from './service-parts.ts';
+import type { TopicsContext } from './context.ts';
+
+/** The topic an agenda is written on: one of the two objects, or an old item (which is a topic under its own id). */
+export async function topicRowOf(ctx: TopicsContext, ref: string): Promise<AskDb> {
+  const row = await ctx.deps.store.ask(numberOf(ref));
+  if (row === undefined || row.kind === 'agenda') throw new AskRefusedError(`${ref} is not a topic`, 'invalid');
+  return row;
+}
+
+/** Refuses a write that would weigh more than one may once stored (nothing is committed that a read could not carry back). */
+export function fitsOrRefuse(ctx: TopicsContext, write: ObjectWrite): void {
+  const problem = sizeProblem(write, ctx.deps.clock.now());
+  if (problem !== undefined) throw new AskRefusedError(problem, 'too_large');
+}
+
+/** The stored Request of a create: who may set the place, and that its expiry, default and match fit the round (the pure rules are the contract's). */
+export function requestOfStored(
+  ctx: TopicsContext,
+  fields: NonNullable<AgendaCreate['request']>,
+  who: Who,
+  caller: string,
+  waiting: string,
+  action: AgendaAction,
+): StoredRequest {
+  const refused = raiserProblem(fields.place, who, caller);
+  if (refused !== undefined) throw new AskForbiddenError(refused);
+  const written = expiryOf(fields, who.raisedBy === 'agent' ? 'ferret' : 'part');
+  if ('problem' in written) throw new AskRefusedError(written.problem, 'invalid');
+  const problem = requestProblem({ ...fields, expiresAt: written.expiresAt }, action, ctx.deps.clock.now());
+  if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+  // A ferret's own raise waits no longer than a day: a stale row of its own cannot hold a key for months.
+  const expiresAt =
+    who.raisedBy === 'agent' ? ferretExpiry(written.expiresAt, ctx.deps.clock.now()) : written.expiresAt;
+  return { ...fields, expiresAt, waiting: [waiting] };
+}
+
+export async function objectOf(ctx: TopicsContext, id: number): Promise<ObjectDb> {
+  const found = await ctx.deps.store.one<ObjectDb>(planObject(id));
+  if (found === undefined) throw noDocument(id);
+  return found;
+}
+
+/** Runs a create once per `(by, requestId)`; a retry gets the first result. */
+export async function createdOf(
+  ctx: TopicsContext,
+  by: string,
+  requestId: string,
+  digest: string,
+  write: ObjectWrite,
+  who: Who,
+  options: CreateOptions = {},
+): Promise<{ readonly id: AskId; readonly etag: string }> {
+  const run = async (): Promise<{ id: AskId; etag: string }> =>
+    (await ctx.receipts.once(by, requestId, digest, async () => {
+      const made = await insertObjectOf(ctx, { caller: by, requestId, digest }, write, who, options);
+      if (made === undefined)
+        throw new AskRefusedError(
+          `${who.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
+          'full',
+        );
+      return made;
+    })) as { id: AskId; etag: string };
+  // A ferret's creates go one at a time, so two at once cannot both pass the near check before either is written.
+  const near = options.near;
+  if (near === undefined || options.queued === true) return await run();
+  const byFerret = async () => await ctx.creates.run(`ferret:${by}`, run);
+  return near.scope === undefined ? await byFerret() : await ctx.creates.run(`topic:${near.scope}`, byFerret);
+}
+
+/** The one INSERT of an object; `undefined` when a statement's guard refused it (the ferret's cap, or a key somebody took first). */
+async function insertObjectOf(
+  ctx: TopicsContext,
+  request: { readonly caller: string; readonly requestId: string; readonly digest: string },
+  write: ObjectWrite,
+  who: Who,
+  options: CreateOptions,
+): Promise<{ id: AskId; etag: string } | undefined> {
+  const { store, clock } = ctx.deps;
+  const seen = await store.seen(request.caller, request.requestId);
+  if (seen !== undefined) {
+    if (seen.digest !== request.digest) throw reused(request.requestId);
+    return JSON.parse(seen.result) as { id: AskId; etag: string };
+  }
+  // After the replay: a lost response finds its own item, never refuses it.
+  if (options.near !== undefined && options.near.reason === undefined) {
+    const sentence = await options.near.sentence();
+    if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
+  }
+  const id = await store.nextId();
+  const result = { id: idText(id), etag: etagOf(idText(id), 1) };
+  const at = clock.now();
+  const statements: Statement[] = [
+    ...insertObject({
+      id,
+      write,
+      raiser: request.caller,
+      ...who,
+      at,
+      ...(options.raiseKey === undefined ? {} : { raiseKey: options.raiseKey }),
+    }),
+    // The reason it is a new one is its first message, written with it.
+    ...(options.near?.reason === undefined
+      ? []
+      : [
+          insertMessage(
+            id,
+            request.caller,
+            clipText(`Why this is a new item: ${options.near.reason}`, MAX_MESSAGE),
+            at,
+          ),
+        ]),
+    // The topic comes back in the same transaction (an archived one is open again), and a topic gone since is a refusal.
+    ...(options.wake === undefined ? [] : [wakeTopic(options.wake, at)]),
+  ];
+  const done = await store.commit({
+    request: { ...request, result: JSON.stringify(result) },
+    statements,
+    changes: [mark(id), ...(options.wake === undefined ? [] : [mark(options.wake)])],
+  });
+  if (!done.ok && done.error.kind === 'stale') {
+    if (options.wake !== undefined && done.error.statement === statements.length - 1)
+      throw new AskRefusedError(`${idText(options.wake)} is no longer an open topic: read it again`, 'stale');
+    // Statement 0 is the insert (a ferret already holding 20 open asks); the raise key's own is a request somebody made first.
+    return undefined;
+  }
+  const answer = unwrap(done);
+  if (!answer.replayed) ctx.deps.publish.changed({ ask: result.id });
+  return JSON.parse(answer.result) as { id: AskId; etag: string };
+}
+
+/**
+ * A whole write of an existing object, once per request id, alone on its ask (the same queue its replies and `apply` wait in). A
+ * document that says what the object already says is a no-op (no version, whatever its etag); otherwise the etag must be the current one.
+ */
+export async function replacedOf(
+  ctx: TopicsContext,
+  by: string,
+  requestId: string,
+  digest: string,
+  ref: AskRef,
+  kind: 'topic' | 'agenda',
+  etag: string,
+  decide: (row: AskDb) => Promise<{
+    readonly write: ObjectWrite;
+    readonly reopen: boolean;
+    readonly wake?: number | undefined;
+    /** The page (without his ticks) differs from the stored one while the words may not: not a no-op. */
+    readonly pageChanged?: boolean;
+  }>,
+): Promise<{ readonly etag: string; readonly changed: boolean }> {
+  return (await ctx.receipts.once(by, requestId, digest, async () => {
+    return await ctx.deps.asks.exclusive(ref, async () => {
+      const { store, clock } = ctx.deps;
+      const seen = await store.seen(by, requestId);
+      if (seen !== undefined) {
+        if (seen.digest !== digest) throw reused(requestId);
+        return JSON.parse(seen.result) as { etag: string; changed: boolean };
+      }
+      const row = await store.ask(numberOf(ref));
+      if (row === undefined || row.kind !== kind) throw new AskNotFoundError(ref);
+      const { write, reopen, wake, pageChanged } = await decide(row);
+      const current = etagOf(idText(row.id), row.version);
+      if (wordingOfObject(write) === row.wording && !reopen && pageChanged !== true)
+        return { etag: current, changed: false };
+      if (etag !== current)
+        throw new AskRefusedError(
+          `${ref} changed since you read it: read it again, then write the whole of it`,
+          'stale',
+        );
+      fitsOrRefuse(ctx, write);
+      const next = etagOf(idText(row.id), row.version + 1);
+      const result = { etag: next, changed: true };
+      const at = clock.now();
+      const statements = [
+        ...rewriteObject({ id: row.id, version: row.version, write, reopen, at }),
+        ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
+      ];
+      const done = await store.commit({
+        request: { caller: by, requestId, digest, result: JSON.stringify(result) },
+        statements,
+        changes: [mark(row.id), ...(wake === undefined ? [] : [mark(wake)])],
+      });
+      if (!done.ok && done.error.kind === 'stale')
+        throw new AskRefusedError(
+          `${ref} changed while you wrote it: read it again, then write the whole of it`,
+          'stale',
+        );
+      const answer = unwrap(done);
+      if (!answer.replayed) ctx.deps.publish.changed({ ask: idText(row.id) });
+      return JSON.parse(answer.result) as { etag: string; changed: boolean };
+    });
+  })) as { etag: string; changed: boolean };
+}
+
+/** A topic written whole onto an OLD item: its own patch (the item's one document), so its etag, its no-op and its refusals are the item's. */
+export async function replacedExistingOf(
+  ctx: TopicsContext,
+  caller: string,
+  by: string,
+  ref: AskRef,
+  parsed: ReturnType<typeof TopicReplaceSchema.parse>,
+  meta: RequestMeta,
+): Promise<{ readonly etag: string; readonly changed: boolean }> {
+  const current = await ctx.deps.asks.document(by, ref);
+  if (current === undefined) throw new AskNotFoundError(ref);
+  const made = existingPatch(current.document, parsed.topic, parsed.etag);
+  if ('problem' in made) throw new AskRefusedError(made.problem, 'invalid');
+  return await ctx.deps.asks.patch(caller, ref, made.document, meta, projectionOfTopic(parsed.topic));
+}
