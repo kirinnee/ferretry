@@ -570,6 +570,7 @@ async function bootLocked(
           home,
           version: options.version,
           buildTime: options.buildTime ?? BUILD_TIME,
+          binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
           manifests: copyManifests,
           workers: [
             // The kernel's own receipts database is a worker program too, declared by no plugin.
