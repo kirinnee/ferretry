@@ -438,7 +438,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     );
     should(await runFy(['plugin', 'on', 'agenda'], w)).equal(1);
     should(io.stdout()).equal(
-      'Wrote plugins.yaml, but it is not in effect yet: this change needs your confirmation: “turns work on (Agenda starts)”.\n  See what waits: fy config confirm\n  or take it out of plugins.yaml and save again\n  Once you confirm it, Board, Agenda and Topics start on the next daemon restart: `fy daemon restart`\n',
+      'Wrote plugins.yaml, but it is not in effect yet: this change needs your confirmation: “turns work on (Agenda starts)”.\n  See what waits: fy config confirm\n  or take it out of plugins.yaml and save again\n  Once you confirm it, Agenda starts on the next daemon restart: `fy daemon restart`\n',
     );
     should(restarts).deepEqual([]);
   });
@@ -549,8 +549,8 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(await runFy(['plugin', 'on', 'topics'], on.world)).equal(0);
     should(putBody(on.transport).text).match(/^work: on$/mu);
     should(putBody(on.transport).text)
-      .match(/^board: off$/mu)
-      .and.match(/^agenda: off$/mu);
+      .match(/^ {2}board: off$/mu)
+      .and.match(/^ {2}agenda: off$/mu);
     should(on.io.stdout()).containEql('Turned Topics on.\n').and.not.containEql('together');
     const off = world({ 'GET /v1/config/file': [FILE('work: on\n')], 'PUT /v1/config/file': [APPLIED] }, [], {
       offAfter: ['topics'],

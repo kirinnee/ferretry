@@ -209,7 +209,7 @@ test('a line somebody else left waiting never rides on the passkey of the press:
   // The proof was not spent on a press that had to wait: the Confirm of what is shown takes it.
   const confirmed = await m.post('/v1/config/confirm', { path: 'plugins.yaml', etag: pressed.json.etag });
   expect(confirmed.json).toEqual({ path: 'plugins.yaml', confirmed: true });
-  expect(m.inEffect()).toEqual({ work: 'on', plugins: { voice: 'on' } });
+  expect(m.inEffect()).toEqual({ work: 'on', plugins: { agenda: 'off', topics: 'off', voice: 'on' } });
 });
 
 test('no new wall: at the computer, and on a machine that asks no passkey, the press is in effect at once', async () => {
