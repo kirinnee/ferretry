@@ -2861,6 +2861,55 @@ describe('keeping the exact model when moving logins', () => {
     should([...result.moved]).deepEqual(['s1']);
   });
 
+  describe('a ferret the owner drives, on a limit whose automatic continue the person cancelled', () => {
+    const driven = (): WardenSessionView => {
+      const view = limited('s1', 'rate_limited', 'claude-a-wrapper', NOW + 60 * 60_000);
+      return { ...view, config: { ...view.config, mode: 'interactive' } } as WardenSessionView;
+    };
+    const runDriven = (it_: ReturnType<typeof subject>) =>
+      it_.service.run({ fleet: [driven()], config: config(), nowMs: NOW });
+
+    it('should not be moved by the Warden, and nothing is typed, once a login has room', async () => {
+      // Arrange
+      const it_ = subject({
+        facts: async () => modelFacts('exact-model', 'exact-model'),
+        movedSince: () => 'cancelled',
+      });
+
+      // Act
+      const result = await runDriven(it_);
+
+      // Assert
+      should(it_.recorded.moves).be.empty();
+      should(it_.recorded.proposed).be.empty();
+      should(it_.recorded.said).be.empty();
+      should([...result.moved]).deepEqual([]);
+    });
+
+    it('should be moved as today when it was not cancelled', async () => {
+      // Arrange
+      const it_ = subject({ facts: async () => modelFacts('exact-model', 'exact-model'), movedSince: () => 'waiting' });
+
+      // Act
+      const result = await runDriven(it_);
+
+      // Assert
+      should(it_.recorded.moves).have.length(1);
+      should([...result.moved]).deepEqual(['s1']);
+    });
+
+    it('should be moved as today when the end of the transcript cannot be read (unreadable is not a cancel)', async () => {
+      // Arrange
+      const it_ = subject({ facts: async () => modelFacts('exact-model', 'exact-model'), movedSince: () => 'unread' });
+
+      // Act
+      await runDriven(it_);
+
+      // Assert
+      should(it_.recorded.moves).have.length(1);
+    });
+  });
+
   it('should hand Ferrets the live model and effort to keep, selector included', async () => {
     const it_ = subject({
       facts: async () => modelFacts('opus[1m]', 'opus[1m]'),

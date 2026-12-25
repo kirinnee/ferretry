@@ -921,6 +921,20 @@ export class WardenAutoMoveService {
     const held = sessionMemory(memory, subject.id).held;
     if (STICKY_REASONS.some(reason => held === autoMoveHoldKey(subject, reason))) return { memory, moved: false };
 
+    // A ferret the owner drives, on a limit whose automatic continue the PERSON cancelled, is not moved by the Warden either: the move types its
+    // note and starts a turn, against the Esc. The same read as the go-on's, before any login is chosen; a limit anew writes a new waiting note and
+    // is free again. A move the person asks for by hand, or a Yes to a question (`approve`), does not come through here. An unreadable end is not a
+    // cancel: today's move rule decides.
+    if (
+      subject.mode === 'interactive' &&
+      subject.trigger === 'rate_limited' &&
+      subject.near === undefined &&
+      subject.resetAt !== undefined
+    ) {
+      const seen = await this.ports.movedSince?.(subject.id, subject.resetAt).catch(() => undefined);
+      if (seen === 'cancelled') return { memory, moved: false };
+    }
+
     // Near its limit nothing is cut yet: anything but a quiet moment says nothing and the next sweep looks again.
     if (subject.near !== undefined && (await nearHold(this.ports, subject, memory, config, nowMs)) !== undefined)
       return { memory, moved: false };
