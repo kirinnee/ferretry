@@ -39,7 +39,6 @@ import {
   approvalInputOf,
   boundMoved,
   formatTaskRef,
-  specIntent,
   specPhaseFacts,
   supersede as planSupersede,
   triageDepth,
@@ -62,6 +61,7 @@ import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
+import { loopLine } from './loop-decisions.ts';
 import { asksMergedGreen } from './github-moves.ts';
 import {
   approvalAnswer,
@@ -89,12 +89,16 @@ export interface SpecTopics {
 }
 
 export interface SpecApprovalDraft {
-  readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind'> };
+  readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind' | 'triage'> };
   /** The topic the agenda is raised on: the task's own top task's. */
   readonly topic: AskRef;
   readonly version: number;
-  readonly intent: string;
+  /** The stored text of exactly that version: what the owner is shown is what the yes is for. */
+  readonly markdown: string;
+  /** The codes of the reasons this plan comes to the owner for. */
   readonly reasons: readonly string[];
+  /** The one line "Loop: no. <why>" when the task was decided loop or no loop (`loops.json`), read fresh; absent when none was. The plan item shows it under the goals. */
+  readonly loop?: string;
 }
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
@@ -850,14 +854,17 @@ export class SpecService {
       return;
     }
     try {
-      if (decided.approver === 'owner')
+      if (decided.approver === 'owner') {
+        const loop = await this.loopLineOf(task.id);
         await this.asks.approval({
           task,
           topic: decided.topic,
           version: spec.version,
-          intent: specIntent(spec.markdown ?? ''),
-          reasons: decided.reasons.map(reason => reason.text),
+          markdown: spec.markdown ?? '',
+          reasons: decided.reasons.map(reason => reason.code),
+          ...(loop === undefined ? {} : { loop }),
         });
+      }
     } catch (error) {
       await this.noteFailure(
         task.id,
@@ -865,6 +872,12 @@ export class SpecService {
         `the owner’s question about spec version ${String(spec.version)} could not be raised: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  /** The line of the loop decision for the plan item, or `undefined` (none made, or the file cannot be read: the item says nothing by guess). */
+  private async loopLineOf(id: TaskId): Promise<string | undefined> {
+    const decision = await this.ports.loops?.of(id).catch(() => undefined);
+    return decision === undefined || decision === 'unreadable' ? undefined : loopLine(decision);
   }
 
   /**

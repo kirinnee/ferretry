@@ -860,6 +860,16 @@ describe('an agenda answered on its row', () => {
     expect(root.querySelector('[data-ask="A3"] [data-row-answer]')).toBeNull();
   });
 
+  it('says Review on a plan of the Board: the tap opens the item and sends no answer', async () => {
+    const plan = row(2, { type: 'agenda', title: 'Approve the plan: Seed list', raiser: 'board', raisedBy: 'daemon' });
+    const { root, world, opened } = await draw({ open: [plan], topics: [TOPIC] }, 'inbox', serve);
+    expect(root.querySelector('[data-ask="A2"] [data-row-answer]')?.textContent).toBe('Review');
+    await click(root, '[data-ask="A2"] [data-row-answer]');
+    expect(opened.asks).toEqual(['ferret-1/A2']);
+    expect(calledOn(world, 'POST /v1/agendas/:id/answer')).toHaveLength(0);
+    expect(root.querySelector('[data-ask="A2"]')).not.toBeNull();
+  });
+
   it('holds the button’s slot on every agenda on the owner’s turn, drawn or not, so the row never grows when the read lands', async () => {
     const { root } = await draw(
       { open: [...AGENDAS, row(4, { type: 'agenda', title: 'On no topic' })], topics: [TOPIC] },

@@ -44,8 +44,8 @@ import {
   isOwnerOrLead,
   NOTICE_LINE_LENGTH,
   type NoticeInput,
-  type AgendaCreate,
-  AgendaCreateSchema,
+  type AgendaRaise,
+  AgendaRaiseSchema,
   type OneOffInput,
   OneOffSchema,
   type OneOffRef,
@@ -1427,8 +1427,8 @@ export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
   new Proxy(view, {
     get: (target, name) => {
       if (name === 'raiseAgenda')
-        return async (input: AgendaCreate, meta: RaiseMeta): Promise<AskId> => {
-          const { agenda } = AgendaCreateSchema.parse(input);
+        return async (input: AgendaRaise, meta: RaiseMeta): Promise<AskId> => {
+          const { agenda } = AgendaRaiseSchema.parse(input);
           const action = agenda.rounds[0]?.action;
           const task = agenda.links.tasks[0];
           checkItemWords(agendaTexts(agenda));
