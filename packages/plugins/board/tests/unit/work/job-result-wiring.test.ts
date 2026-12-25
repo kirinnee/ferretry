@@ -136,7 +136,7 @@ describe('the result item of a loop, as the board wires it', () => {
   it('should not hold the answer behind it back: a press that breaks and the next answer go through in one drain', async () => {
     const { seen, wiring } = rig(async () => await Promise.reject(new Error('the book is locked')));
     const row = (sequence: number, answer: object) => ({ answerId: `an_${String(sequence)}`, ask: `A${String(sequence)}`, by: 'host', sequence, answer, at: at(5) });
-    const rows = [row(1, { effect: 'choose', choice: 'repair-all' }), row(2, { effect: 'send', text: 'Thank you' })];
+    const rows = [row(1, { effect: 'choose', choice: 'repair-all' }), row(2, { effect: 'clarify', text: 'Thank you' })];
     let state: AnswersFile = { format: 1, cursor: null, retrying: null };
     const feed = new AnswerFeed(
       { answers: async () => ({ rows, next: null }) } as never,
