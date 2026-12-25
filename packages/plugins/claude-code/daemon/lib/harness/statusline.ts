@@ -49,8 +49,10 @@ export function usageStatusLine(input: UsageStatusLineInput): Readonly<Record<st
   const skipped = own === '' ? 'exit 0' : `printf '%s' "$P" | sh -c ${quote(own)}\nexit $?`;
   const command = [
     `S=${quote(input.stamp)}`,
-    // The whole input is read first: the call at the start of a session carries no number, and must not spend the stamp.
-    'P=$(cat)',
+    // The whole input is read first, EXACTLY (a marker keeps its last newline from being cut off): the call at the start of a
+    // session carries no number, and must not spend the stamp.
+    'P=$(cat; printf x)',
+    'P=${P%x}',
     'case "$P" in *rate_limits*)',
     'N=$(date +%s)',
     'L=$(cat "$S" 2>/dev/null)',
