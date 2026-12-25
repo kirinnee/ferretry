@@ -3,8 +3,10 @@ import { milliseconds } from '@ferretry/std';
 import { livenessTargets } from '../fleet.ts';
 import { LoopReadGuard } from '../adapters/loop-read-guard.ts';
 import { WardenLoopDetector } from '../lib/loop-detector-service.ts';
-import { WARDEN_LIVENESS_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
+
+/** This detector looks every 30 s, whatever other watchers do: a read is 200 events per Claude ferret, taken under the Warden's shared lock. */
+const LOOP_LOOK_SECONDS = 30;
 
 export default {
   id: 'loop-detector',
@@ -69,7 +71,7 @@ export default {
           looking = false;
         }
       };
-      const stopTick = kernel.clock.every(milliseconds(WARDEN_LIVENESS_TICK_SECONDS * 1000), () => void check());
+      const stopTick = kernel.clock.every(milliseconds(LOOP_LOOK_SECONDS * 1000), () => void check());
       return { stopTick };
     },
   }),
