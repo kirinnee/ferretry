@@ -6,6 +6,7 @@ import {
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
 import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
+import { LoopNowBoard } from './lib/work/loop-now.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -83,6 +84,7 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
 import { sitrepLines } from './lib/board/sitrep-lines.ts';
+import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
@@ -135,6 +137,10 @@ export interface BoardWiringNeeds {
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
+  /** Where each task's loop is, as Loops told it: the words of the line "now" on a card. */
+  readonly loopNow: LoopNowBoard;
+  /** Writes a task's row again so a card is read afresh. */
+  readonly relane: (task: string) => Promise<void>;
   /** The board's topics: a topic's tree and to-do list, a split's move and the ranked decisions (Work wiring E7b). */
   readonly topics: TopicsService;
   readonly topicHooks: BoardTopics;
@@ -254,6 +260,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const switches = new BoardSwitchService(new BoardSwitchFiles(files), clock, archived);
 
   const projectBoards = new ProjectBoardService(registry, ferretProjects);
+  // Which tasks have a round run now, as Loops last said: a task at work with one stands under Doing (`round-runs.ts`).
+  const rounds = new RoundRuns(() => needs.roundRoles().length > 0);
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,
@@ -261,6 +269,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     machineId,
     now: clock.now,
     attached: topicAttached(asks),
+    rounds,
   });
   const adoption = new ProjectAdoption({
     ferrets: facts,
@@ -310,8 +319,19 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
   let stackKeeper: StackKeeper | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
-  const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
+  // Where each task's loop is (told by Loops, held in memory, asked again at a boot): the words of the line "now" on its card.
+  const loopNow = new LoopNowBoard();
+  const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow });
   const names = new FerretsNames(ferrets);
+  // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
+  const reviews = new KernelReviewMarks(
+    kernel.state,
+    defs.reviews,
+    () => needs.roundRoles().length > 0,
+    async id => await store.get(id),
+    diagnostics,
+    async id => await unreviewed.owned(id),
+  );
   const service = new BoardService({
     store,
     projects: projectBoards,
@@ -321,6 +341,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     activity,
     liveness,
     asks: askLinks,
+    reviews,
+    rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
         // The job is started first: a publication that fails must not leave a written task unindexed.
@@ -347,15 +369,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     githubWatching: () => kernel.config.file(defs.config)?.github.watch ?? true,
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
-  // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
-  const reviews = new KernelReviewMarks(
-    kernel.state,
-    defs.reviews,
-    () => needs.roundRoles().length > 0,
-    async id => await store.get(id),
-    diagnostics,
-    async id => await unreviewed.owned(id),
-  );
   const workPorts = {
     store,
     clock,
@@ -367,6 +380,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
+    rounds,
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
@@ -681,7 +695,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
+  /** Writes a task's row again, unchanged, so the card is read afresh: the line of its loop changed. */
+  const relane = async (task: string): Promise<void> => await service.relane(task as TaskId);
   return {
+    loopNow,
+    relane,
     topics: assembleTopics({
       asks,
       db: cardsDb,
