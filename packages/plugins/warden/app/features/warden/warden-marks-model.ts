@@ -4,11 +4,11 @@
  * beside the settings patch).
  */
 
-import { dollars } from '../../../contract/held-words.ts';
+import { dollars, MAY_ACT_ALONE_WORDS } from '../../../contract/held-words.ts';
 import { type OnePressReport, onePressSentence, type WardenAutoMoveLogins } from '../../../contract/one-press.ts';
 import { wardenLoosens } from '../../../contract/wire.ts';
 import type { LoginMark } from '../../lib/login-marks.ts';
-import type { WardenConfig, WardenConfigPatch } from '../../wire.ts';
+import type { WardenConfig } from '../../wire.ts';
 import type { JevKeyStatus } from './warden-settings-model.ts';
 
 /** The marks one Save changes: logins now on that the person switched off, and logins now off that they switched on. */
@@ -72,16 +72,18 @@ export interface RecommendedRow {
 const onOff = (on: boolean): string => (on ? 'on' : 'off');
 const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** What the AI investigation may do by itself, with the values as the page has them. */
+/** What the AI investigation may do by itself, with the values as the page has them (a failover is only ASKED of the owner). */
 function investigationActs(config: WardenConfig): string {
   const acts = [
     config.mayActAlone.nudge ? 'nudge' : '',
     config.mayActAlone.resume ? 'resume' : '',
     config.mayActAlone.restart ? 'restart' : '',
   ].filter(act => act !== '');
-  return acts.length === 0
-    ? 'It only tells you what it found.'
-    : `It may then ${acts.length === 1 ? acts[0] : `${acts.slice(0, -1).join(', ')} or ${acts[acts.length - 1]}`} a ferret by itself, as set under “May act alone”.`;
+  const list = acts.length === 1 ? (acts[0] ?? '') : `${acts.slice(0, -1).join(', ')} or ${acts[acts.length - 1] ?? ''}`;
+  const move = config.mayActAlone.failover ? 'ask you to move it to another login' : '';
+  if (acts.length === 0 && move === '') return 'It only tells you what it found.';
+  const what = acts.length === 0 ? `It may then ${move}` : `It may then ${list} a ferret${move === '' ? '' : `, or ${move}`}`;
+  return `${what}, as set under “May act alone”.`;
 }
 
 /**
@@ -153,29 +155,78 @@ export function jevNeedsKeyLine(jevKey: JevKeyStatus, jevOn = false): string | u
   }
 }
 
+type Leaves = Readonly<Record<string, unknown>>;
+
+/** Every leaf of a configuration by its dotted path; an array is ONE leaf. */
+function leavesOf(value: unknown, prefix = '', into: Record<string, unknown> = {}): Leaves {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    for (const [key, inner] of Object.entries(value)) leavesOf(inner, prefix === '' ? key : `${prefix}.${key}`, into);
+  } else into[prefix] = value;
+  return into;
+}
+
+/** A copy of `config` with ONE leaf (by dotted path) taken from `from`. */
+function withLeaf(config: WardenConfig, path: string, from: Leaves): WardenConfig {
+  const copy = structuredClone(config) as Record<string, unknown>;
+  const keys = path.split('.');
+  let at = copy;
+  for (const key of keys.slice(0, -1)) at = (at[key] ??= {}) as Record<string, unknown>;
+  at[keys[keys.length - 1] ?? path] = from[path];
+  return copy as unknown as WardenConfig;
+}
+
+const EFFORT_RANK: Readonly<Record<string, number>> = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4 };
+const wordsOf = (path: string): string =>
+  path
+    .split('.')
+    .map(part => part.replace(/([A-Z])/g, ' $1').toLowerCase())
+    .join(' › ');
+const show = (value: unknown): string =>
+  typeof value === 'boolean' ? (value ? 'on' : 'off') : typeof value === 'string' ? value : JSON.stringify(value);
+
+/** The line of ONE changed leaf that does not loosen anything by itself (`wardenLoosens()` said nothing for it). */
+function leafLine(path: string, was: unknown, now: unknown): string {
+  if (path === 'enabled' && now === false) return 'The Warden is switched off.';
+  if (path === 'layers.llm' && now === false) return 'The AI investigation is switched off.';
+  if (path === 'layers.jev' && now === false) return 'Jev is switched off.';
+  if (path === 'caps.jevUsdPerDay') return `Jev stops at ${dollars(Number(now))} a day (was ${dollars(Number(was))}).`;
+  if (path === 'caps.investigationUsdPerDay')
+    return `No new investigation starts after ${dollars(Number(now))} in a day (was ${dollars(Number(was))}).`;
+  if (path === 'investigation.effort')
+    return `The investigation thinks ${(EFFORT_RANK[String(now)] ?? 0) < (EFFORT_RANK[String(was)] ?? 0) ? 'less' : 'harder'}: ${show(now)} instead of ${show(was)}.`;
+  const act = path.startsWith('mayActAlone.') ? (path.slice('mayActAlone.'.length) as keyof typeof MAY_ACT_ALONE_WORDS) : undefined;
+  if (act !== undefined && now === false && act in MAY_ACT_ALONE_WORDS) return `Switched off: ${MAY_ACT_ALONE_WORDS[act]}.`;
+  return `${cap(wordsOf(path))}: ${show(now)} (was ${show(was)}).`;
+}
+
 /**
- * What the Save changes, one line each: the sentences of `wardenLoosens()` (the ones the daemon holds for the owner), then the
- * rest of what the button or the person changed, then the logins. Empty when nothing changes.
+ * What the Save changes, ONE LINE PER CHANGED LEAF, so the count is true: a leaf whose change alone gives a sentence in
+ * `wardenLoosens()` has that sentence, every other leaf its own; then the logins. Empty when nothing changes.
  */
 export function savePlan(
   saved: WardenConfig,
   draft: WardenConfig,
-  patch: WardenConfigPatch,
   marks: readonly LoginMark[],
   change: WardenAutoMoveLogins | undefined,
 ): readonly string[] {
-  const lines: string[] = [...wardenLoosens(saved as never, draft as never)];
-  if (draft.investigation.effort !== saved.investigation.effort)
-    lines.push(
-      `The investigation thinks ${draft.investigation.effort === 'low' ? 'less' : 'differently'}: ${draft.investigation.effort} instead of ${saved.investigation.effort}.`,
-    );
+  const was = leavesOf(saved);
+  const now = leavesOf(draft);
+  const lines = new Set<string>();
+  for (const path of Object.keys(now)) {
+    if (JSON.stringify(was[path]) === JSON.stringify(now[path])) continue;
+    const loosens = wardenLoosens(saved as never, withLeaf(saved, path, now) as never);
+    if (loosens.length > 0) for (const sentence of loosens) lines.add(sentence);
+    else lines.add(leafLine(path, was[path], now[path]));
+  }
   if (change !== undefined) {
     if (change.allow.length > 0)
-      lines.push(`Ferrets may move by themselves between logins: ${markNames(marks, change.allow)} switched on.`);
+      lines.add(`Ferrets may move by themselves between logins: ${markNames(marks, change.allow)} switched on.`);
     if (change.stop.length > 0)
-      lines.push(`Ferrets no longer move by themselves for: ${markNames(marks, change.stop)}.`);
+      lines.add(`Ferrets no longer move by themselves for: ${markNames(marks, change.stop)}.`);
   }
-  const keys = Object.keys(patch).filter(key => key !== 'layers' && key !== 'investigation');
-  if (keys.length > 0 && lines.length > 0) lines.push('Other settings on this page are saved too.');
-  return lines;
+  return [...lines];
 }
+
+/** Whether this Save loosens something (a setting the daemon holds for the owner, or a login given the mark): the passkey is asked. */
+export const saveLoosens = (saved: WardenConfig, draft: WardenConfig, change: WardenAutoMoveLogins | undefined): boolean =>
+  (change?.allow.length ?? 0) > 0 || wardenLoosens(saved as never, draft as never).length > 0;
