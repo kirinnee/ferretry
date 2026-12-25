@@ -114,6 +114,7 @@ describe('the seats', () => {
     expect(text.redesign).toContain('fy round redesign F9 --keep');
     expect(text.redesign).toContain('--new <page file>');
     expect(text.checkpointer).toContain('--answer go-on|cannot-be-reached|not-worth-it');
+    expect(text.checkpointer).toContain('never the design');
   });
 
   it('name the command that shows the whole when a plan or the goals were cut', async () => {

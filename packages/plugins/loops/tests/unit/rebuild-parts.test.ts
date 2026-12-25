@@ -150,11 +150,26 @@ describe('the words of a pass', () => {
 
     const said = await words(ENTRY, sha(1, 1), { moved: true });
 
-    expect(said).toContain(sha(1, 1));
+    expect(said).toContain(sha(1, 1).slice(0, 12));
     expect(said).toContain('loop/F12');
     expect(said).toContain('push ONCE');
     expect(said).toContain('Must be green on GitHub after the push: lint. Only they can show G2');
     expect(said).toContain('The task is built');
+  });
+
+  it('should fit the plain case with three checks on GitHub whole into what is sent', async () => {
+    const { r } = await passed();
+    const three = SPEC.replace('- check: lint (proves G2)', ['- run: tidy (proves G2)', ...['publish', 'lint', 'build-linux'].map(name => `- check: ${name} (proves G2)`)].join('\n'));
+    const facts = async (task: string) => {
+      const read = await r.fakes.board.facts(task);
+      return read === undefined ? undefined : { ...read, specMarkdown: three };
+    };
+    const words = passWords({ runs: r.runs, books: r.books, board: { facts }, tries: r.fakes.tries, settings: () => r.fakes.settings });
+
+    const said = (await words(ENTRY, sha(1, 1), { moved: true })) ?? '';
+
+    expect(said).toContain('publish, lint, build-linux.');
+    expect(forLead('F12', said)).toBe(`F12: ${said}`);
   });
 
   it('should say what the lead must do in the part of it that is sent, whatever else there is to say', async () => {
@@ -162,12 +177,12 @@ describe('the words of a pass', () => {
     const typed = async (moved: Parameters<typeof words>[2]) => forLead('F12', (await words(ENTRY, sha(1, 1), moved)) ?? '');
 
     const said = await typed({ moved: true });
-    for (const needed of ['git merge --ff-only loop/F12', `git cherry-pick ${sha(1, 1)}`, 'The task is built', 'push ONCE', 'on GitHub after the push: lint'])
+    for (const needed of ['git merge --ff-only loop/F12', `git cherry-pick ${sha(1, 1).slice(0, 12)}`, 'The task is built', 'push ONCE', 'on GitHub after the push: lint'])
       expect(said).toContain(needed);
 
     r.fakes.landError = 'a long error of git '.repeat(20);
     const kept = await typed({ moved: false, reason: 'a wait is open' });
-    for (const needed of [`git cherry-pick ${sha(1, 1)}`, 'NOT built (a wait is open): move it yourself', 'push ONCE']) expect(kept).toContain(needed);
+    for (const needed of [`git cherry-pick ${sha(1, 1).slice(0, 12)}`, 'NOT built (a wait is open): move it yourself', 'push ONCE']) expect(kept).toContain(needed);
   });
 
   it('should name where the commit is kept when it could not be put on its branch', async () => {

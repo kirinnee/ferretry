@@ -124,15 +124,17 @@ const small = (book: Book = NOTED) => {
     tellLead: async () => undefined,
     endedTasks: async () => ['F1'],
     nowMs: () => world.now,
+    kick: () => undefined,
     warn: () => undefined,
   };
   return { seen, world, held: () => held, repair: new RepairAll(deps) };
 };
 
-/** Pressed, and its ferret has ended. */
+/** Pressed, the job started its ferret, and that has ended. */
 const pressed = async () => {
   const it = small();
   await it.repair.press('F1', 2_000);
+  await it.repair.settle();
   return it;
 };
 
@@ -273,7 +275,9 @@ describe('a press while the loop still waits for its branch', () => {
 
   it('10 starts the repair once the build was judged good', async () => {
     const it = active();
-    expect(await it.repair.press('F1', 2_000)).toEqual({ kind: 'started', ferret: 'f-fix' });
+    expect((await it.repair.press('F1', 2_000)).kind).toBe('waits');
+    await it.repair.settle();
+    expect(it.seen.started).toBe(1);
   });
 
   it('is still refused for a build that the program did not judge good', async () => {
@@ -285,6 +289,7 @@ describe('a press while the loop still waits for its branch', () => {
   it('puts its commit on the branch only after the loop’s own pass has', async () => {
     const it = active();
     await it.repair.press('F1', 2_000);
+    await it.repair.settle();
     await it.repair.settle();
     expect(it.seen.landed).toEqual([]);
     expect(it.seen.handed).toEqual([]);
@@ -301,7 +306,7 @@ const started = (r: RebuildRig, over: { readonly duringChecks?: () => Promise<vo
   const seen = { handed: [] as ResultRecordOut[], landed: [] as string[], stopped: [] as string[], started: 0 };
   const jobs: { run: () => Promise<void> }[] = [];
   const { repair } = resultsWiring({
-    kernel: { jobs: { add: (job: { run: () => Promise<void> }) => void jobs.push(job) } } as never,
+    kernel: { jobs: { add: (job: { run: () => Promise<void> }) => void jobs.push(job), kick: () => undefined } } as never,
     board: () =>
       over.board === false
         ? undefined
@@ -373,7 +378,9 @@ describe('a repair on the real rows', () => {
     expect(run?.state).toBe('active');
     const at = passedAt(await r.book(), run?.generation ?? 0) ?? 0;
     const first = started(r);
-    expect((await first.repair.repair('F12', at)).kind).toBe('started');
+    expect((await first.repair.repair('F12', at)).kind).toBe('waits');
+    await first.look();
+    expect(first.seen.started).toBe(1);
     // A restart: a fresh wiring finds the repair although its run has not ended.
     const fresh = started(r);
     await fresh.look();

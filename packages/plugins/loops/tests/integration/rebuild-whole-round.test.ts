@@ -303,7 +303,7 @@ describe('a whole loop with its real parts', () => {
     expect(existsSync(join(w.wt, 'loops', 'F12-g1'))).toBe(false);
     const told = w.sent.join('\n');
     expect(told).toContain('1 file in your folder is not committed');
-    expect(told).toContain(commit);
+    expect(told).toContain(`git cherry-pick ${commit.slice(0, 12)}`);
     expect(told).toContain('loop/F12');
     // Cut at 300 letters (a taller message is never sent), so what the lead must do stands first.
     expect(told).toContain('git merge --ff-only loop/F12');

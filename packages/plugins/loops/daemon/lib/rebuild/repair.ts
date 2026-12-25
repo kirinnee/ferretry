@@ -18,7 +18,6 @@ import {
   type RoundRunRow,
 } from '../../../contract/index.ts';
 import type { RoundCommands } from '../rounds/ports.ts';
-import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { runCheckpoint } from '../rounds/checkpoint.ts';
 import type { BookStore } from './book-store.ts';
 import type { LoopFerrets, SeatStart, Tries, TryRun } from './ports.ts';
@@ -50,8 +49,7 @@ export type Pressed =
   | { readonly kind: 'started'; readonly ferret: string }
   /** Taken: nothing may start now (`why`), and it starts by itself. */
   | { readonly kind: 'waits'; readonly why: string }
-  | { readonly kind: 'nothing'; readonly why: string }
-  | { readonly kind: 'refused'; readonly why: string };
+  | { readonly kind: 'nothing'; readonly why: string };
 
 export interface RepairDeps {
   readonly run: (task: string) => Promise<RoundRunRow | undefined>;
@@ -65,6 +63,8 @@ export interface RepairDeps {
   readonly ferrets: Pick<LoopFerrets, 'start' | 'look' | 'stopAll' | 'leadStanding'>;
   /** The same clean-copy runner the engine's checks use. */
   readonly commands: RoundCommands;
+  /** Makes the job look now: it opens the folder and starts the ferret. */
+  readonly kick: () => void;
   /** Why nothing new may start now (the owner stopped all loops, a broken settings file); `undefined`: it may. As the engine asks. */
   readonly shut: (run: RoundRunRow) => Promise<string | undefined>;
   /** Hands a result to the Board; it THROWS while the Board cannot take it or has none, and the next look tells it again. */
@@ -92,12 +92,6 @@ const tryRunOf = (run: RoundRunRow, row: Pick<Repair, 'generation' | 'at'>): Try
 });
 const commandsOf = (checks: readonly BuiltCheck[]): readonly string[] =>
   checks.flatMap(check => (check.kind === 'run' ? [check.command] : []));
-
-/** What one try to start the repair ferret came to. `again`: it is tried again by itself. */
-type Begun =
-  | { readonly kind: 'started'; readonly ferret: string }
-  | { readonly kind: 'waits'; readonly why: string }
-  | { readonly kind: 'trouble'; readonly why: string; readonly again: boolean };
 
 export class RepairAll {
   /** The tasks that may have a repair under way: pressed here, or found once after a start. A task with none is let go. */
@@ -136,20 +130,11 @@ export class RepairAll {
     this.watch.add(task);
     if (row.state === 'working' && row.ferret !== null) return { kind: 'started', ferret: row.ferret };
     if (row.state !== 'starting') return nothing('this result was repaired already');
-    // From here on the row stands and the next look goes on with it, so whatever breaks is an answer and no throw: else two would repair.
-    const pressed = await this.begin(run, row, book).catch(
-      (error: unknown): Begun => ({ kind: 'trouble', why: String(error), again: true }),
-    );
-    return pressed.kind === 'waits'
-      ? pressed
-      : pressed.kind === 'trouble'
-        ? {
-            kind: 'refused',
-            why: pressed.again
-              ? `${pressed.why}. It is tried again for ${String(REPAIR_TROUBLE_MS / 60_000)} minutes.`
-              : pressed.why,
-          }
-        : { kind: 'started', ferret: pressed.ferret };
+    // The folder and the ferret are the job's work, never the press's: the owner's next answers wait behind this one. The row stands, so
+    // nothing from here on may throw either: the Board would hand the same notes to a second ferret.
+    this.deps.kick();
+    const shut = await this.deps.shut(run).catch(() => undefined);
+    return { kind: 'waits', why: shut ?? 'its ferret starts in a moment' };
   }
 
   /**
@@ -214,8 +199,7 @@ export class RepairAll {
     try {
       switch (row.state) {
         case 'starting':
-          await this.begin(run, row, book);
-          return;
+          return await this.begin(run, row, book);
         case 'working':
           return await this.working(run, row);
         default:
@@ -230,19 +214,19 @@ export class RepairAll {
   // ── starting ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** A start that breaks is a trouble like any other: the row stands, so it is tried again, and after {@link REPAIR_TROUBLE_MS} it is given up. */
-  private async begin(run: RoundRunRow, row: Repair, book: Book): Promise<Begun> {
+  private async begin(run: RoundRunRow, row: Repair, book: Book): Promise<void> {
     try {
-      return await this.start(run, row, book);
+      await this.start(run, row, book);
     } catch (error) {
-      return await this.trouble(run, row, 'its start broke off', String(error));
+      await this.trouble(run, row, 'its start broke off', String(error));
     }
   }
 
-  private async start(run: RoundRunRow, row: Repair, book: Book): Promise<Begun> {
+  private async start(run: RoundRunRow, row: Repair, book: Book): Promise<void> {
     const { tries, ferrets } = this.deps;
     // No new ferret while the owner has stopped all loops: it waits without a clock and goes by itself when they run again.
     const shut = await this.deps.shut(run);
-    if (shut !== undefined) return { kind: 'waits', why: shut };
+    if (shut !== undefined) return;
     const folder = await tries.open(tryRunOf(run, row), row.sha);
     if (!folder.ok) return await this.trouble(run, row, 'its folder could not be made', folder.error);
     const facts = await this.deps.facts(run, row.sha);
@@ -257,18 +241,13 @@ export class RepairAll {
     const started = await ferrets.start(request);
     if (!started.ok) {
       // No room or no login just now: it goes by itself and no clock runs. Its own ferret failed: only a new request could help.
-      if (started.error.kind === 'waits') return { kind: 'waits', why: 'there is no room or no login for one more ferret now' };
-      if (started.error.kind === 'over') {
-        await this.settled(run, row, 'stuck', `its ferret failed at its start (${started.error.why})`).catch((error: unknown) =>
-          this.deps.warn('the end of a repair could not be told yet', { task: run.task, error: String(error) }),
-        );
-        return { kind: 'trouble', why: started.error.why, again: false };
-      }
+      if (started.error.kind === 'waits') return;
+      if (started.error.kind === 'over')
+        return await this.settled(run, row, 'stuck', `its ferret failed at its start (${started.error.why})`);
       return await this.trouble(run, row, 'its ferret could not be started', started.error.why);
     }
     this.troubles.delete(keyOf(run.task, row));
     await this.deps.books.changeRepair(run.task, row, { ferret: started.value.ferret, state: 'working' });
-    return { kind: 'started', ferret: started.value.ferret };
   }
 
   // ── working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -382,12 +361,7 @@ export class RepairAll {
   }
 
   /** A step that never works is not for ever: after the same error for {@link REPAIR_TROUBLE_MS} the repair stops and says so. */
-  private async trouble(
-    run: RoundRunRow,
-    row: Repair,
-    what: string,
-    why: string,
-  ): Promise<{ readonly kind: 'trouble'; readonly why: string; readonly again: boolean }> {
+  private async trouble(run: RoundRunRow, row: Repair, what: string, why: string): Promise<void> {
     const key = keyOf(run.task, row);
     const clocks = this.troubles.get(key) ?? new Map<string, number>();
     const since = clocks.get(what);
@@ -398,7 +372,6 @@ export class RepairAll {
       clocks.set(what, this.deps.nowMs());
       this.deps.warn(`a repair of small notes: ${what}`, { task: run.task, error: why });
     } else if (this.deps.nowMs() - since >= REPAIR_TROUBLE_MS) await this.settled(run, row, 'stuck', text);
-    return { kind: 'trouble', why: text, again: true };
   }
 
   /** Ends a repair whose ferret may still run: it is stopped first, and one that will not stop has the same ten minutes as any trouble. */
@@ -461,7 +434,7 @@ export class RepairAll {
       await this.deps.tellLead(
         run,
         `repair:${String(row.at)}`,
-        `The owner pressed "Repair them all", but no ferret could be started for it, so you repair the small notes: \`${SHOWN_COMMANDS.roundShow(run.task)}\` lists them. Why: ${reason}`,
+        `Repair the small notes yourself: the owner pressed "Repair them all", but no ferret could be started for it. They are in the notes of ${run.task}. Why: ${reason}`,
       );
     // Its own time (never the pass's: the Board keeps one item for a time, and a repair's must be a new one), the same on every telling.
     await board.loopResult(run.task, handedIn(row.at + 1, { words, checks }, [], row.state === 'landed' ? 'landed' : 'not-landed'));
