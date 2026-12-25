@@ -9,6 +9,7 @@ import {
   settle,
   observeStay,
 } from './auto-move-memory.ts';
+import { reportLimitStop, settleLimitStops } from './auto-move-limit-stop.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
 import type {
   Wave,
@@ -24,6 +25,7 @@ import {
   type AutoMoveMemory,
   type AutoMoveSessionMemory,
   type AutoMoveSubject,
+  type MoveTargetTried,
   autoMoveHoldKey,
   chooseFailoverTarget,
   EMPTY_AUTO_MOVE_MEMORY,
@@ -134,6 +136,7 @@ export class WardenAutoMoveService {
       const endedIds = new Set(ended.map(subject => subject.id));
       const subjects = [...ended, ...limited.filter(subject => !endedIds.has(subject.id))];
       let memory = pruneAutoMoveMemory(settle(read, subjects, opened.unread, loginOf, nowMs), live, nowMs);
+      memory = await settleLimitStops(this.ports.stops, read, memory);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
       if (!sameMemory(memory, stored)) await this.ports.ledger.write(memory);
       const actions: WardenAction[] = [];
@@ -754,7 +757,7 @@ export class WardenAutoMoveService {
           why: { code: 'no_login', tried: triedLine(ranked.tried) },
           ...resetFacts(subject, config, nowMs),
         };
-        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config);
+        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, ranked.tried);
       }
       target = first;
       reading = noFreshReading(first, facts);
@@ -1414,6 +1417,7 @@ export class WardenAutoMoveService {
     title: string,
     detail: string,
     cause: LeadCause,
+    tried: readonly MoveTargetTried[] = [],
   ): Promise<AutoMoveMemory> {
     let next = memory;
     // The episode is saved when first found exhausted (its key is fixed by that write; its reset time is learned by
@@ -1425,18 +1429,43 @@ export class WardenAutoMoveService {
     }
     const episode = episodeKeyOf(next, subject);
     if (episode === undefined) return next;
+    // A ferret CUT at its limit that no login can take is one open stop of the ladder (lead, the next above, the ferret the owner
+    // drives, then one item), reported FIRST: when the ladder has it, the owner is told nothing of their own here — the ladder
+    // raises its one item when nobody took it. Without the ladder, or when its report fails, everything is told the old way.
+    // What the Warden does at the reset is read where it is decided (`limitFacts`: automatic, resuming allowed, nobody holds it).
+    const stop =
+      cause.kind === 'cannot_move' && cause.why.code === 'no_login' && subject.trigger !== 'login_ended'
+        ? await reportLimitStop(
+            this.ports.stops,
+            {
+              ferret: { id: subject.id, ...(subject.name === undefined ? {} : { name: subject.name }) },
+              login: subject.agent,
+              reason: subject.trigger === 'budget_exceeded' ? 'spend' : 'usage',
+              tried,
+              episode,
+              nowMs,
+              ...(await this.limitFacts(subject, config, cause).then(({ resetAtMs, resumesItself }) => ({
+                ...(resetAtMs !== undefined && resetAtMs > nowMs ? { resetAt: resetAtMs } : {}),
+                ...(resumesItself === true ? { resumesItself } : {}),
+              }))),
+            },
+            this.ports.mask,
+          )
+        : undefined;
     // Listed on the one machine notice: as one whose move failed when a move really did, else as one that waits for a login.
     // A ferret on an ended login is listed only when a move failed (its end is ONE Logins item).
     const failedMove = failedTargets(next, subject).length > 0;
-    if (subject.trigger !== 'login_ended')
-      await this.tell(
-        subject,
-        title,
-        detail,
-        `exhausted|${episode}`,
-        failedMove ? { kind: 'failed', episode } : { ...(await this.limitFacts(subject, config, cause)), episode },
-      );
-    else if (failedMove) await this.listFailed(subject.id, detail);
+    if (subject.trigger !== 'login_ended') {
+      if (stop !== 'reported' || failedMove)
+        await this.tell(
+          subject,
+          title,
+          detail,
+          `exhausted|${episode}`,
+          failedMove ? { kind: 'failed', episode } : { ...(await this.limitFacts(subject, config, cause)), episode },
+        );
+    } else if (failedMove) await this.listFailed(subject.id, detail);
+    if (stop === 'reported') return next;
     if (this.ports.lead === undefined) return next;
     await this.ports
       .lead({ sessionId: subject.id, causeKey: `exhausted|${episode}`, cause, ownerFallback: false, leadOnly: true })
@@ -1452,6 +1481,7 @@ export class WardenAutoMoveService {
     detail: string,
     cause: LeadCause,
     config: WardenConfig,
+    tried: readonly MoveTargetTried[] = [],
   ): Promise<Considered> {
     const held = this.hold(subject, memory, nowMs, 'no_target', detail);
     const next = await this.reportExhausted(
@@ -1462,6 +1492,7 @@ export class WardenAutoMoveService {
       `${subject.id} could not be moved`,
       detail,
       cause,
+      tried,
     );
     return { ...held, memory: next };
   }
