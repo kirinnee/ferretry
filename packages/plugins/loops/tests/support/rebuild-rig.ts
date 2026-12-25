@@ -12,7 +12,7 @@ import {
 import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
 import { RebuildEngine } from '../../daemon/lib/rebuild/engine.ts';
 import { History } from '../../daemon/lib/rebuild/history.ts';
-import { NowSource } from '../../daemon/lib/rebuild/now.ts';
+import { type NowDeps, NowSource } from '../../daemon/lib/rebuild/now.ts';
 import type { LoopFerrets, SeatRefusal, Tries } from '../../daemon/lib/rebuild/ports.ts';
 import { SeatStore } from '../../daemon/lib/rebuild/seat-store.ts';
 import { createSeatWords } from '../../daemon/lib/rebuild/words.ts';
@@ -66,6 +66,8 @@ export class LoopFakes extends Fakes {
   /** `loop/<task>` has gone on past the passed commit. */
   landedElsewhere: string | undefined;
   closeError: string | undefined;
+  /** How often a folder was asked to be saved and removed. */
+  closes = 0;
   /** The ref the newest try of a run is saved under. */
   kept: string | undefined;
   changesNothing = false;
@@ -180,6 +182,7 @@ export class LoopFakes extends Fakes {
     },
     stands: async run => this.folders.has(`/loops/${run.task}-g${String(run.generation)}`),
     close: async run => {
+      this.closes += 1;
       if (this.closeError !== undefined) return err(this.closeError);
       this.folders.delete(`/loops/${run.task}-g${String(run.generation)}`);
       this.closedFolders.push(`${run.task}-g${String(run.generation)}`);
@@ -220,7 +223,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
   const nowMs = () => fakes.now;
   const warn = (what: string, detail: object) => void fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
   const settings = () => fakes.settings;
-  const whyWaits = (task: string): string | undefined => engine.whyWaits(task);
+  const whyWaits: NowDeps['whyWaits'] = run => engine.whyWaits(run);
   const now = new NowSource({ runs, rounds, seats, books, ferrets: fakes.loopFerrets, settings, whyWaits, nowMs, warn });
   const build = () =>
     new RebuildEngine({
@@ -282,6 +285,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
     ledger,
     seats,
     now,
+    whyWaits,
     history: new History(rounds, books),
     start,
     tick,

@@ -484,6 +484,21 @@ describe('what the Board shows', () => {
     expect(now).not.toHaveProperty('waitsFor');
   });
 
+  it('should not show the next loop of a task what the one before it waited for', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.refusal = { kind: 'waits', why: 'the login has nothing left' };
+    });
+    await r.tick();
+    const before = await r.run();
+    await r.stop('enough');
+    await r.start('start-2');
+    const run = await r.run();
+    if (before === undefined || run === undefined) throw new Error('no run');
+
+    expect(r.whyWaits(before)).toBeUndefined();
+    expect(r.whyWaits(run)).toBeUndefined();
+  });
+
   it.each([
     ['stopped', { kind: 'ended', how: 'stopped', words: 'The loop was stopped: enough' }],
     ['completed', { kind: 'ended', how: 'stopped', words: 'The task was moved on by hand, outside the loop.' }],

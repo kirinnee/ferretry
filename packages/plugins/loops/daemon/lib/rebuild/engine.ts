@@ -93,6 +93,8 @@ const MAX_STEPS = 60;
 const TROUBLE_MS = 10 * 60_000;
 /** A run that ended this long ago has given its folder back. */
 const FOLDER_LOOK_MS = 24 * 60 * 60_000;
+/** A folder that could not be saved for a whole day is tried this seldom: each try reads the whole project. */
+const STAYS_LOOK_MS = 60 * 60_000;
 /** A seat other than the builder's gets one more ferret when the first never answers. */
 const SEAT_ATTEMPTS = 2;
 
@@ -158,15 +160,15 @@ export class RebuildEngine {
   private sweeping: Promise<void> | undefined;
   /** The finished runs whose folder is gone; after a restart each is asked for once more, which changes nothing. */
   private readonly emptied = new Set<string>();
-  /** The finished runs whose folder could not be saved: said once, tried at every look. */
-  private readonly stays = new Set<string>();
+  /** The finished runs whose folder could not be saved: since when, and when it was tried last. Said once. */
+  private readonly stays = new Map<string, { readonly since: number; readonly tried: number }>();
   private lookedBack = false;
   /**
-   * What goes wrong for a task, and since when: a clock for each thing, so two that take turns never start each other's again. A step
-   * without any ends them all. Only clocks: after a restart they begin again.
+   * What goes wrong for a run, and since when: a clock for each thing, so two that take turns never start each other's again. A step
+   * without any ends them all, and the next run of the task has its own. Only clocks: after a restart they begin again.
    */
   private readonly troubles = new Map<string, Map<string, number>>();
-  /** The tasks whose last step met a trouble. */
+  /** The runs whose last step met a trouble. */
   private readonly troubled = new Set<string>();
   /** Why a start is put off, as last heard; whoever shows where a loop is asks for it. */
   private readonly putOff = new Map<string, string>();
@@ -208,6 +210,7 @@ export class RebuildEngine {
       // The entry below is made before this goes on.
       await Promise.resolve();
       let over = false;
+      let key: string | undefined;
       try {
         for (let index = 0; index < MAX_STEPS; index += 1) {
           const run = await this.deps.runs.get(task);
@@ -217,13 +220,14 @@ export class RebuildEngine {
           }
           const under = this.driving.get(task);
           if (under !== undefined) [under.again, under.generation] = [false, run.generation];
-          this.troubled.delete(task);
+          key = keyOf(run);
+          this.troubled.delete(key);
           const went = await this.step(run);
-          if (!this.troubled.has(task)) this.troubles.delete(task);
+          if (!this.troubled.has(key)) this.troubles.delete(key);
           if (went === 'waits' && this.driving.get(task)?.again !== true) break;
         }
       } catch (error) {
-        await this.failed(task, String(error));
+        await this.failed(task, key, String(error));
       } finally {
         this.driving.delete(task);
         // Only now nothing of ours can still be at work in the folder.
@@ -234,14 +238,16 @@ export class RebuildEngine {
   }
 
   /** A step that throws (a damaged book, a store that does not answer) is tried again, and never for ever. */
-  private async failed(task: string, error: string): Promise<void> {
+  private async failed(task: string, key: string | undefined, error: string): Promise<void> {
     const what = 'a step of the loop';
     this.deps.warn('a loop step failed', { task, error });
-    this.raise(task, what);
-    if (!this.overdue(task, what)) return;
+    // Not even the run could be read: there is nothing to put a clock to, and nothing that could be ended.
+    if (key === undefined) return;
+    this.raise(key, what);
+    if (!this.overdue(key, what)) return;
     try {
       const run = await this.deps.runs.get(task);
-      if (run?.state !== 'active') return;
+      if (run?.state !== 'active' || keyOf(run) !== key) return;
       // A book that cannot be read says nothing of a pass.
       const passed = await this.passedOf(run, await this.deps.rounds.latestRound(task)).catch(() => undefined);
       if (passed === undefined) await this.end(run, 'stopped', `${what} fails again and again: ${error}`);
@@ -671,7 +677,7 @@ export class RebuildEngine {
     ];
     if (failing.length > 0) {
       const what = 'the end of the passed loop';
-      if (!this.overdue(run.task, what))
+      if (!this.overdue(keyOf(run), what))
         return await this.troubleOf({ run, round }, what, failing.join('; '), 'the loop passes without it');
       // The words of the pass name where the commit is kept when its branch does not hold it (`start.ts`).
       warn('a passed loop ends without its branch or its result item', { task: run.task, error: failing.join('; ') });
@@ -837,45 +843,45 @@ export class RebuildEngine {
     );
   }
 
-  /** What a task's open seat waits for; nothing after a restart, until the next look. */
-  whyWaits(task: string): string | undefined {
-    return this.putOff.get(task);
+  /** What the open seat of a run waits for; nothing after a restart, until the next look. */
+  whyWaits(run: Pick<RoundRunRow, 'task' | 'generation'>): string | undefined {
+    return this.putOff.get(keyOf(run));
   }
 
   private async waitsFor(step: Step, role: string, why: string): Promise<Went> {
-    const { task } = step.run;
-    const isNew = this.putOff.get(task) !== why;
-    this.putOff.set(task, why);
-    if (isNew) this.deps.changed(task);
+    const key = keyOf(step.run);
+    const isNew = this.putOff.get(key) !== why;
+    this.putOff.set(key, why);
+    if (isNew) this.deps.changed(step.run.task);
     await this.tell(step, `waits:${role}`, `Round ${String(step.round.n)}: the ${role} waits: ${why}. It goes on by itself, and the wait costs it no time.`);
     return 'waits';
   }
 
   /** The clock of this one thing begins now, unless it runs already. */
-  private raise(task: string, what: string): void {
-    this.troubled.add(task);
-    this.putOff.delete(task);
-    const clocks = this.troubles.get(task) ?? new Map<string, number>();
+  private raise(key: string, what: string): void {
+    this.troubled.add(key);
+    this.putOff.delete(key);
+    const clocks = this.troubles.get(key) ?? new Map<string, number>();
     if (!clocks.has(what)) clocks.set(what, this.deps.nowMs());
-    this.troubles.set(task, clocks);
+    this.troubles.set(key, clocks);
   }
 
   /** The same thing has gone wrong for as long as it may. */
-  private overdue(task: string, what: string): boolean {
-    const since = this.troubles.get(task)?.get(what);
+  private overdue(key: string, what: string): boolean {
+    const since = this.troubles.get(key)?.get(what);
     return since !== undefined && this.deps.nowMs() - since >= TROUBLE_MS;
   }
 
   /** Something is wrong that waiting may not cure: told once, tried again at every look, and after {@link TROUBLE_MS} the loop stops. */
   private async trouble(step: Step, what: string, why: string): Promise<Went> {
-    return this.overdue(step.run.task, what)
+    return this.overdue(keyOf(step.run), what)
       ? await this.end(step.run, 'stopped', `${what}: ${why}`)
       : await this.troubleOf(step, what, why, 'the loop stops');
   }
 
   /** `then`: what the caller does when the time is over. */
   private async troubleOf(at: Pick<Step, 'run' | 'round'>, what: string, why: string, then: string): Promise<Went> {
-    this.raise(at.run.task, what);
+    this.raise(keyOf(at.run), what);
     await this.tell(
       at,
       `trouble:${what}`,
@@ -887,7 +893,7 @@ export class RebuildEngine {
   /** Said only after a wait was said: the lead hears that it goes on. */
   private async runsAgain(step: Step, role: string): Promise<void> {
     const { run, round } = step;
-    if (this.putOff.delete(run.task)) this.deps.changed(run.task);
+    if (this.putOff.delete(keyOf(run))) this.deps.changed(run.task);
     if (await this.deps.seats.told(run, round, `waits:${role}`))
       await this.tell(step, `runs:${role}`, `Round ${String(round.n)}: the ${role} runs now.`);
   }
@@ -976,7 +982,8 @@ export class RebuildEngine {
     const epoch = step === undefined ? undefined : epochOf(step);
     await this.deps.ledger.decide(run, epoch, { ...outcome, at: this.deps.nowMs() }, [entry]);
     await this.clear();
-    this.troubles.delete(run.task);
+    this.troubles.delete(keyOf(run));
+    this.putOff.delete(keyOf(run));
     this.deps.changed(run.task);
     return 'on';
   }
@@ -1045,15 +1052,17 @@ export class RebuildEngine {
   /** The folder of a finished run is saved and removed, and the lead hears where a build that did not pass is kept. `false`: ask again. */
   private async givesBack(run: RoundRunRow, isEarlier: boolean): Promise<boolean> {
     const { tries, seats, ferrets, nowMs, warn } = this.deps;
+    const key = keyOf(run);
+    const stuck = this.stays.get(key);
+    if (stuck !== undefined && nowMs() - stuck.since > FOLDER_LOOK_MS && nowMs() - stuck.tried < STAYS_LOOK_MS) return false;
     // One that could not be stopped, or that somebody woke again after the end, still works in it.
     for (const ferret of await seats.ferretsOf(run.task, run.generation)) if ((await ferrets.living(ferret)) > 0) return false;
     const closed = await tries.close(tryRunOf(run));
-    const key = keyOf(run);
     const isNews = isEarlier || (run.state !== 'passed' && (this.later.has(key) || nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS));
     const whose = isEarlier ? 'From an earlier loop of this task: ' : '';
     if (!closed.ok) {
-      if (!this.stays.has(key)) warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
-      this.stays.add(key);
+      if (stuck === undefined) warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
+      this.stays.set(key, { since: stuck?.since ?? nowMs(), tried: nowMs() });
       if (isNews)
         await seats.tellAfter(run, 'stays', `${whose}What was built last could not be saved (${closed.error}), so the loop’s folder stays where it is.`, nowMs());
     } else if (isNews && closed.value.kept !== undefined)

@@ -434,6 +434,36 @@ describe('an error that waiting does not cure', () => {
     expect((await r.run())?.state).toBe('stopped');
   });
 
+  it('should give the next loop of the task its own ten minutes, also when a step of the stopped one was still under way', async () => {
+    let busy: (() => Promise<void>) | undefined;
+    const r = await rebuildRig(fakes => {
+      const plain = fakes.tries.open;
+      fakes.tries = {
+        ...fakes.tries,
+        open: async (run, base) => {
+          await busy?.();
+          return await plain(run, base);
+        },
+      };
+      fakes.folderError = 'the disk is full';
+    });
+    // The lead stops the loop while its step waits for the folder, which then says no.
+    busy = async () => {
+      busy = undefined;
+      await r.stop('enough');
+    };
+    await r.tick();
+    expect((await r.run())?.state).toBe('stopped');
+
+    r.fakes.advance(20 * MINUTE);
+    await r.start('start-2');
+    await r.tick();
+    expect((await r.run())?.state).toBe('active');
+
+    await minutes(r, 12);
+    expect((await r.run())?.state).toBe('stopped');
+  });
+
   it('should begin to count anew when it went well in between', async () => {
     const r = await rebuildRig();
     r.fakes.folderError = 'busy';
@@ -814,6 +844,32 @@ describe('what an ended loop leaves', () => {
 
     expect(r.fakes.closedFolders).toEqual(['F12-g1']);
     expect((await r.told()).filter(text => text.includes(KEPT))).toHaveLength(1);
+  });
+
+  it('should try a folder that can never be saved at every look for a day, and once an hour from then on', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.closeError = 'the disk is full';
+    });
+    await r.tick();
+    await r.stop('enough');
+    const looks = async (count: number): Promise<number> => {
+      const before = r.fakes.closes;
+      for (let look = 0; look < count; look += 1) {
+        r.fakes.advance(MINUTE);
+        await r.tick();
+      }
+      return r.fakes.closes - before;
+    };
+    expect(await looks(5)).toBe(5);
+
+    r.fakes.advance(25 * 60 * MINUTE);
+    await r.tick();
+    expect(await looks(59)).toBe(0);
+    expect(await looks(1)).toBe(1);
+
+    r.fakes.closeError = undefined;
+    await looks(60);
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
   });
 
   it('should say that the folder stays when its files cannot be saved, and take it away when they can', async () => {

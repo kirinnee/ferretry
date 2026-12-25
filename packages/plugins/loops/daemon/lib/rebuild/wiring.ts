@@ -114,7 +114,7 @@ export function buildRebuild(input: {
   const ferrets = loopFerrets(input.needs.ferrets, parts.ferrets, missingRuntimes(() => uses.runtimes.current()));
   const history = new History(rounds, books);
   const shared = { ...parts, rounds, books, seats, ferrets, choice, settings, nowMs, warn };
-  const now = new NowSource({ ...shared, whyWaits: task => engine.whyWaits(task) });
+  const now = new NowSource({ ...shared, whyWaits: run => engine.whyWaits(run) });
   const commands = checksIn(host);
   const { results, repair } = resultsWiring({
     kernel,
