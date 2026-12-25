@@ -99,6 +99,8 @@ export class BlindWatch {
   #unfinishedMs = 0;
   #blind = false;
   #episode: { readonly key: string; raised: boolean } | undefined;
+  /** The moment that names a blind time without any good look before it: fixed until a look finishes, so its item keeps ONE key. */
+  #blindSince: number | undefined;
   readonly #pending = new Map<string, PendingStop>();
   readonly #raised = new Set<string>();
   readonly #lastWarn = new Map<string, number>();
@@ -126,6 +128,7 @@ export class BlindWatch {
   finished(): void {
     this.#unfinishedMs = 0;
     this.#blind = false;
+    this.#blindSince = undefined;
   }
 
   /**
@@ -230,7 +233,8 @@ export class BlindWatch {
       // is another episode with another key (so it is another item and another stop). After a restart the moment is read from the
       // stopped member again (money-service.ts), so the same episode stays one item.
       // The moment is the last good look: the same before and after a restart (it is stored), and new for the next blindness.
-      this.#episode = { key: blindKey(first ?? 'machine', goodLookAt ?? this.#deps.nowMs()), raised: false };
+      this.#blindSince ??= this.#deps.nowMs();
+      this.#episode = { key: blindKey(first ?? 'machine', goodLookAt ?? this.#blindSince), raised: false };
     }
     const key = this.#episode.key;
     const task = first?.split(':')[0];

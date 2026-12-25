@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
+import { moneyLeadEndedSentence } from '../../../contract/money-words.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
 import { fakeClient, flush, press, refused, typeInto } from './ask-cards-rig.ts';
 
@@ -344,6 +345,54 @@ test('R19 no answer: a retry keeps the same start identity and never allows twic
   expect(sent(START)).toHaveLength(2);
   expect((sent(START)[0]?.init as { headers?: object })?.headers).toEqual(
     (sent(START)[1]?.init as { headers?: object })?.headers,
+  );
+});
+
+// MUST 4 (A2a-A2c): a lead that has ENDED is named where the card promises the rounds start again.
+const ended = { id: 'invented-lead', name: 'Maple Lead', ended: true };
+
+test('A2a: before the press, a lead that has ended is named in the Go on words, never "the lead starts the rounds again"', async () => {
+  const { client } = fakeClient({ [READ]: () => snapshot([row({ lead: ended })]) });
+  const root = await draw(client);
+  expect(root.textContent).toContain(moneyLeadEndedSentence('Maple Lead'));
+  expect(root.textContent).not.toContain('the lead starts the rounds again.');
+});
+
+test('A2b: after the press, the receipt says the lead has ended and who to write to', async () => {
+  const { client } = fakeClient({
+    [READ]: () => snapshot([row({ lead: ended })]),
+    [ALLOW]: () => ({}),
+    [HOLD]: () => ({}),
+  });
+  const root = await draw(client);
+  await press(root, '[data-money-go="F12"]');
+  expect(root.textContent).toContain(`Sent. ${moneyLeadEndedSentence('Maple Lead')}`);
+  expect(root.textContent).not.toContain('Sent. The lead starts the rounds again.');
+});
+
+test('A2c: on the page read again, an ended lead is named and the card never says that nothing is waiting', async () => {
+  const sentence = moneyLeadEndedSentence('Maple Lead');
+  const { client } = fakeClient({
+    [READ]: () =>
+      snapshot([
+        row({ state: 'allowed', recovery: 'task', sentence, lead: ended, continuation: undefined, hold: undefined }),
+      ]),
+  });
+  const root = await draw(client);
+  expect(root.textContent).toContain(sentence);
+  expect(root.textContent?.split(sentence).length, 'the sentence stands once (u3)').toBe(2);
+  expect(root.textContent).not.toContain('Nothing is waiting');
+  expect(
+    root.querySelector('[data-money-go="F12"]'),
+    'no Go on: the money is allowed, the lead is what is missing',
+  ).toBeNull();
+});
+
+test('A2c: the held card with an ended lead carries its own line (data-money-lead-ended)', async () => {
+  const { client } = fakeClient({ [READ]: () => snapshot([row({ lead: ended })]) });
+  const root = await draw(client);
+  expect(root.querySelector('[data-money-lead-ended="invented-lead"]')?.textContent).toBe(
+    moneyLeadEndedSentence('Maple Lead'),
   );
 });
 

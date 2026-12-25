@@ -570,7 +570,10 @@ describe('a design launch that cannot happen', () => {
     await r.ticks(6);
     expect((await r.round(3))?.missed).toBeFalsy();
     r.fakes.startRefusal = { certain: true, sentence: 'the runtime cannot launch' };
-    await r.ticks(6);
+    for (let looks = 0; looks < 12; looks++) {
+      r.fakes.advance(15_000);
+      await r.ticks(1);
+    }
     expect((await r.round(3))?.missed).toBe(true);
     expect((await r.round(3))?.state).toBe('closed');
     expect(r.fakes.notes.some(note => note.includes('could not be started'))).toBe(true);

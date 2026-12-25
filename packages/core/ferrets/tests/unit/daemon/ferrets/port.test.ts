@@ -168,6 +168,7 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'systemCallsign',
       'turnUsage',
       'turns',
+      'unreadableRecords',
       'workBranch',
       'workFolder',
     ].sort(),
@@ -291,6 +292,18 @@ test('rosterComplete never waits: false until the records have loaded whole, tru
   loaded = false;
   ports.ready = async () => Promise.reject(new Error('the records could not be listed'));
   expect(await port.rosterComplete?.()).toBe(false);
+});
+
+test('unreadableRecords names the ids the load left out, and says nothing while the records still load', async () => {
+  const f = additivesFixture();
+  const ports = f.ports as { unreadableRecords?: () => ReadonlySet<string> | undefined };
+  const port = ferretsPort(f.service, 'loops');
+  // Unbound, or the load not settled: nobody knows.
+  expect(await port.unreadableRecords?.()).toBeUndefined();
+  ports.unreadableRecords = () => new Set(['wren']);
+  expect([...((await port.unreadableRecords?.()) ?? [])]).toEqual(['wren']);
+  ports.unreadableRecords = () => undefined;
+  expect(await port.unreadableRecords?.()).toBeUndefined();
 });
 
 test('through the port, causes and bootId answer what the cause ledger holds, and nothing without one', async () => {

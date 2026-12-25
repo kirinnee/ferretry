@@ -130,6 +130,8 @@ export interface RoundFerrets {
       | { readonly certain: true; readonly sentence: string }
       /** The request id was used by a launch that FAILED: it answers the same for ever, so the runner counts it and misses the round. */
       | { readonly over: true; readonly sentence: string }
+      /** Any other refusal of Ferrets, with its code: it may clear by waiting, and the lead is told once for each code. */
+      | { readonly code: string; readonly sentence: string }
     >
   >;
   standing(ferret: string): Promise<RoleStanding>;
