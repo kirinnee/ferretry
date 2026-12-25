@@ -1,3 +1,5 @@
+import { RELAY_CLOSE_CODES } from './wire/index.ts';
+
 /**
  * Thrown for every refusal this side makes or is told about, carrying the close code.
  *
@@ -67,6 +69,14 @@ export function isFenceRefusal(failure: RelaySessionError): boolean {
 export const RELAY_PLACES_TAKEN = 'session limit reached';
 /** The app's own words when it does not dial, because the relay said so a moment ago. */
 export const NO_PLACE = 'the relay has no place left for this page';
+/**
+ * Whether the relay itself refused, for one of its counts (places, or dials a minute). It answered, so this says nothing about
+ * the machine. A walk that tried other carriers after it ends with THEIR code, and names the relay's in its sentence.
+ */
+export const isRelayRefusal = (failure: unknown): boolean =>
+  failure instanceof Error &&
+  ((failure instanceof RelaySessionError && failure.code === RELAY_CLOSE_CODES.rendezvousBusy) ||
+    failure.message.includes(`(${RELAY_CLOSE_CODES.rendezvousBusy})`));
 /** Whether a failure's sentence is that every place is taken: the machine runs, and only a page that closes helps. */
 export const saysPlacesTaken = (failure: unknown): boolean =>
   failure instanceof Error && (failure.message.includes(NO_PLACE) || failure.message.includes(RELAY_PLACES_TAKEN));

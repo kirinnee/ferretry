@@ -1,7 +1,7 @@
 import { CORE_IDS, PROTOCOL } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
-import { saysPlacesTaken } from '../session/session-error.ts';
+import { isRelayRefusal, saysPlacesTaken } from '../session/session-error.ts';
 import { isVersionUnsupported } from './transport.ts';
 
 /**
@@ -51,7 +51,9 @@ export type Inventory =
       readonly cause?: string;
       readonly refusal?: InventoryRefusal;
       readonly versionUnsupported?: true;
-      /** The relay had no place left for this page: the machine runs. */
+      /** The relay refused this page for one of its counts, so the read says nothing about the machine. */
+      readonly relayRefused?: true;
+      /** Beside it: the count is that of the places, and only a page that closes helps. */
       readonly placesTaken?: true;
       /** The daemon has no plugin list at all: `404 unknown_route` on `GET /v1/plugins` (a Ferretry 4 daemon). */
       readonly listAbsent?: true;
@@ -84,9 +86,10 @@ export function unreadableBecause(error: unknown): Inventory {
   // Read from the whole sentence: it names every carrier in turn, and the cap below can cut the relay's word off.
   const known = isVersionUnsupported(error)
     ? { versionUnsupported: true as const }
-    : saysPlacesTaken(error)
-      ? { placesTaken: true as const }
-      : {};
+    : {
+        ...(isRelayRefusal(error) || saysPlacesTaken(error) ? { relayRefused: true as const } : {}),
+        ...(saysPlacesTaken(error) ? { placesTaken: true as const } : {}),
+      };
   const message = error instanceof Error ? error.message.trim().replace(/\s+/gu, ' ') : '';
   if (message !== '') return { kind: 'unreadable', cause: message.slice(0, CAUSE_MAX), ...known };
   // A failure with no sentence of its own (a bare browser event, a rejected string, an empty message) is still

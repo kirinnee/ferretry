@@ -48,7 +48,9 @@ export interface StopFacts {
   readonly reason?: string;
   /** Which core piece or why the read failed, for the reference line (names and ids only). */
   readonly detail?: string;
-  /** For `unreadable`: the relay had no place left for this page. */
+  /** For `unreadable`: the relay refused this page for one of its counts. */
+  readonly relayRefused?: true;
+  /** Beside it: it had no place left for this page. */
   readonly placesTaken?: true;
   /** The status the machine answered, for `turned-away`. */
   readonly status?: number;
@@ -170,6 +172,14 @@ export function describeStop(facts: StopFacts): MachineStop {
           primary: { action: 'reload', label: 'Reload' },
           reference: `Reference: ${facts.detail ?? 'the relay has no place left'}.`,
         };
+      if (facts.relayRefused === true)
+        return {
+          kind: 'unreadable',
+          headline: `Can't read what ${name} offers right now`,
+          why: 'Too many connections were opened within a minute. The app keeps trying on its own, and this passes within a minute.',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail ?? 'the relay refused this page'}.`,
+        };
       return {
         kind: 'unreadable',
         headline: `Can't read what ${name} offers right now`,
@@ -275,6 +285,7 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
           kind: 'unreadable',
           machine,
           ...withDetail,
+          ...(inventory.relayRefused === true ? { relayRefused: true as const } : {}),
           ...(inventory.placesTaken === true ? { placesTaken: true as const } : {}),
         }
       : {
