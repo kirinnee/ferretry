@@ -57,6 +57,7 @@ import { type Holds, holdsOf } from './holds.ts';
 import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
+import { claimedGo, startedOnHisWord } from './owner-go.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import {
   NEEDS_UNBLOCKED,
@@ -138,8 +139,8 @@ export class WorkService {
     private readonly workStarted?: (task: Task, caller: BoardCaller) => Promise<void>,
     /** Told when a task a helper holds under his ask could not start after the triage (it waits on another task): to its holder, with why. */
     private readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>,
-    /** Asked before a move is written, once the caller may make it: what has to be true when the review gate refuses it. A throw refuses the move. */
-    private readonly beforeMove?: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>,
+    /** Asked before a move is written, once the caller may make it, so what the review gate says is true. A throw refuses it; `true`: the owner said to begin without a plan. */
+    private readonly beforeMove?: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<boolean>,
   ) {}
 
   /**
@@ -343,7 +344,7 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
-    await this.beforeMove?.(id, request, caller);
+    const onHisWord = (await this.beforeMove?.(id, request, caller)) === true;
     let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
@@ -362,15 +363,11 @@ export class WorkService {
             caller.kind === 'ferret' && request.stage === 'built'
               ? await reviewStandingOf(held, this.ports.reviews)
               : undefined;
-          const decided = stagedWork(
-            held,
-            request,
-            now,
-            waiting,
-            await this.holdsOn(held),
-            caller.kind === 'owner',
-            review,
-          );
+          const holds = await this.holdsOn(held);
+          const decided =
+            onHisWord && claimedGo(held, request.stage, request.reason) !== undefined
+              ? startedOnHisWord(held, request.reason, now, waiting, holds)
+              : stagedWork(held, request, now, waiting, holds, caller.kind === 'owner', review);
           if (!decided.ok) throw refusal(decided.error);
           const { work, from, to, reason } = decided.value;
           const lane = workLaneOfTask({ work, assignee: held.assignee });

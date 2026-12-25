@@ -2,6 +2,7 @@
  * WHETHER A REVIEW CAN RUN for a task, and if not, why. Three facts, each read where it lives and NEVER guessed: what cannot be read
  * is `unknown`, which is neither "a review can run" (an item the owner has stays) nor "none can" (he is not asked).
  *
+ * - `no-plan`: the owner let it begin without a plan (`owner-go.ts`): it stands at work with no approved spec, and a round reviews against one.
  * - `no-git`: the holder's folder has no git, and a round reviews a commit.
  * - `one-runtime`: whoever runs the rounds says this machine has no second runtime to review on (its own rule, so it is asked).
  * - `empty-part`: the plan was split, every task it was split into is finished, and no commit or pull request of the task itself is known.
@@ -25,7 +26,7 @@ export interface NoRoundsPorts {
   readonly oneRuntime: () => Promise<boolean | undefined>;
 }
 
-const finished = (task: Task): boolean => {
+export const finished = (task: Task): boolean => {
   const category = taskCategory(task);
   return category === 'shipped' || category === 'verify' || category === 'closed';
 };
@@ -49,6 +50,8 @@ export const roundsHere = (ports: NoRoundsPorts) => {
   return async (task: Task): Promise<RoundsHere> => {
     const change = await ports.change(task);
     if (change.kind === 'later') return { kind: 'unknown', why: change.why, later: true };
+    if (task.work.stage === 'work' && task.work.spec?.approved === undefined)
+      return { kind: 'none', why: 'no-plan', change };
     if (change.kind === 'unread' && change.lacks === 'git') return { kind: 'none', why: 'no-git', change };
     let oneRuntime: boolean | undefined;
     try {

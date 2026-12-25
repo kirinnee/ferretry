@@ -7,7 +7,7 @@ import {
   NOTICE_TITLE_LENGTH,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
-import { type ItemState, LEAVE_OPEN, type OpenItem } from '../lib/work/no-review-service.ts';
+import { type ItemState, LEAVE_OPEN, type OpenItem, REVIEW_IT } from '../lib/work/no-review-service.ts';
 import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 /** One press of the item, and what it does in a few words. */
@@ -82,7 +82,12 @@ export class UnreviewedAsks {
     if (row.state === 'open') return 'open';
     const full = await this.asks.show(row.id);
     const answer = full?.answer as { readonly effect?: unknown; readonly choice?: unknown } | undefined;
-    const settled = full?.closeReason === 'dismissed' || answer?.effect === 'dismiss' || answer?.choice === LEAVE_OPEN;
+    // "Have it reviewed" settles the case too: its ferret has the next step, and the same work is not asked about twice.
+    const settled =
+      full?.closeReason === 'dismissed' ||
+      answer?.effect === 'dismiss' ||
+      answer?.choice === LEAVE_OPEN ||
+      answer?.choice === REVIEW_IT;
     return settled ? 'answered' : 'again';
   }
 
