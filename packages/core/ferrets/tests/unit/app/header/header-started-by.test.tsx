@@ -95,6 +95,41 @@ describe('the header of a ferret somebody started', () => {
   });
 });
 
+describe('an Auto ferret nobody’s ferret started says it works alone', () => {
+  it('shows "Works alone: asks through Ferretry" for an Auto ferret with no parent, and not for an interactive or unmarked one', async () => {
+    const auto = ferretSummary('a-1', { mode: 'auto' });
+    const person = ferretSummary('p-1', { mode: 'interactive' });
+    const unmarked = ferretSummary('u-1');
+    const all = [auto, person, unmarked];
+
+    const autoRoot = await drawName(clientOf(all), 'a-1');
+    expect(autoRoot.querySelector('[data-ferret-works-alone]')?.textContent).toBe('Works alone: asks through Ferretry');
+    await mounted?.unmount();
+    const personRoot = await drawName(clientOf(all), 'p-1');
+    expect(personRoot.querySelector('[data-ferret-works-alone]')).toBeNull();
+    await mounted?.unmount();
+    const unmarkedRoot = await drawName(clientOf(all), 'u-1');
+    expect(unmarkedRoot.querySelector('[data-ferret-works-alone]')).toBeNull();
+  });
+
+  it('keeps "Auto ferret, started by <parent>" for a helper and adds no second line', async () => {
+    const parent = ferretSummary('lead-1', { title: 'Lead task' });
+    const helper = ferretSummary('child-1', { parent: 'lead-1' as never, mode: 'auto' });
+    const root = await drawName(clientOf([parent, helper]), 'child-1');
+    expect(root.querySelector('[data-ferret-started-by]')).not.toBeNull();
+    expect(root.querySelector('[data-ferret-works-alone]')).toBeNull();
+  });
+
+  it('is a short form on a phone, with the whole words as its tooltip', async () => {
+    const { WorksAlone, WORKS_ALONE_WORDS } = await import('../../../../app/features/header/started-by.tsx');
+    mounted = await mount(<WorksAlone compact={true} />);
+    const line = mounted.container.querySelector('[data-ferret-works-alone]');
+    expect(line?.hasAttribute('data-compact')).toBe(true);
+    expect(line?.textContent).toBe('Works alone');
+    expect(line?.getAttribute('title')).toBe(WORKS_ALONE_WORDS);
+  });
+});
+
 describe('the line on a phone', () => {
   it('is a short form that can shrink: an arrow and the parent’s title, with the words as its label', async () => {
     const { StartedBy } = await import('../../../../app/features/header/started-by.tsx');

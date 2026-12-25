@@ -163,6 +163,7 @@ describe('NewFerretPage', () => {
   it('renders the typed fallback where no panel is contributed and keeps Start disabled until runtime, folder and prompt are present', () => {
     const h = page();
     const { view } = h;
+    chooseMode(view, 'auto');
 
     expect(view.root.findByProps({ id: 'new-ferret-heading' }).children.join('')).toBe('New ferret');
     expect(input(view, 'fy-new-ferret-runtime').props.placeholder).toBe('e.g. claude-default');
@@ -308,15 +309,16 @@ describe('NewFerretPage', () => {
         .findAll(node => node.type === 'p' && node.props.className?.includes('text-muted'))
         .map(node => node.children.join(''))
         .join('|');
-    expect(hint()).toContain('Works through your request on its own');
-    expect(modePicker(harness.view).props.value).toBe('auto');
-
-    chooseMode(harness.view, 'interactive');
-    expect(modePicker(harness.view).props.value).toBe('interactive');
+    // The form starts Interactive: a ferret a person makes from it is theirs. Auto is one tap away.
     expect(hint()).toContain('A live chat you type into');
-    expect(hint()).not.toContain('Works through your request');
+    expect(modePicker(harness.view).props.value).toBe('interactive');
+
+    chooseMode(harness.view, 'auto');
+    expect(modePicker(harness.view).props.value).toBe('auto');
+    expect(hint()).toContain('Works through your request on its own');
+    expect(hint()).not.toContain('A live chat you type into');
     await runAsync(async () => button(harness.view, 'Start ferret').props.onClick());
-    expect(post(harness)?.body).toMatchObject({ mode: 'interactive' });
+    expect(post(harness)?.body).toMatchObject({ mode: 'auto' });
   });
 
   it('names no model in the Model box when no runtime has been chosen', () => {
@@ -329,6 +331,7 @@ describe('NewFerretPage', () => {
     const { view } = h;
     const reason = (): string => view.root.findByProps({ id: 'fy-new-ferret-create-blocker' }).children.join('');
 
+    chooseMode(view, 'auto');
     expect(reason()).toBe('Choose a runtime first.');
     expect(button(view, 'Start ferret').props['data-variant']).toBeUndefined();
     expect(button(view, 'Start ferret').props['aria-describedby']).toBe('fy-new-ferret-create-blocker');
@@ -345,18 +348,20 @@ describe('NewFerretPage', () => {
     expect(button(view, 'Start ferret').props['aria-describedby']).toBeUndefined();
   });
 
-  it('allows an interactive ferret without a first message, and marks the prompt optional only then', () => {
+  it('starts Interactive: a ferret without a first message is allowed and the prompt is marked optional; Auto asks for the task', () => {
     const h = page();
     setRuntime(h, 'codex-auto-loge');
     change(h.view, 'fy-new-ferret-folder', '/work/ferretry');
-    expect(button(h.view, 'Start ferret').props.disabled).toBeTrue();
-    expect(text(h.view)).not.toContain('optional');
-
-    chooseMode(h.view, 'interactive');
 
     expect(input(h.view, 'fy-new-ferret-prompt').props.placeholder).toBe('First message');
     expect(text(h.view)).toContain('optional');
     expect(button(h.view, 'Start ferret').props.disabled).toBeFalse();
+
+    chooseMode(h.view, 'auto');
+
+    expect(input(h.view, 'fy-new-ferret-prompt').props.placeholder).toBe('Describe the task…');
+    expect(text(h.view)).not.toContain('optional');
+    expect(button(h.view, 'Start ferret').props.disabled).toBeTrue();
   });
 
   it('starts through the route key with trimmed text and navigates to the ferret’s chat on this daemon', async () => {
@@ -375,7 +380,7 @@ describe('NewFerretPage', () => {
         route: 'POST /v1/ferrets',
         params: undefined,
         query: undefined,
-        body: { runtime: 'claude-auto-loge', folder: '/work/ferretry', mode: 'auto', prompt: 'Port the page' },
+        body: { runtime: 'claude-auto-loge', folder: '/work/ferretry', mode: 'interactive', prompt: 'Port the page' },
         headers: { 'x-fy-request-id': expect.any(String) },
       },
     ]);

@@ -11,7 +11,7 @@ import { FerretLifecycle, FerretStatus } from '../features/header/status-panel.t
 import '../features/header/ferret-actions.css';
 import type { LiveFerretsClient } from '../lib/client.ts';
 import { useFerret } from '../lib/ferret-read.ts';
-import { StartedBy } from '../features/header/started-by.tsx';
+import { StartedBy, WorksAlone } from '../features/header/started-by.tsx';
 import { ferretChatHref } from '../features/new-ferret/hrefs.ts';
 import { ferretLabel } from '../lib/ferret-title.ts';
 import { daemonOfClient } from '@ferretry/app';
@@ -27,14 +27,18 @@ export const createNamePanel =
     const compact = useLayoutMode() === 'drawer';
     if (read.kind !== 'ready') return null;
     const daemon = daemonOfClient(client);
+    const auto = read.ferret.mode === 'auto';
     const startedBy =
       parentId !== undefined && daemon !== undefined && parent.kind === 'ready' ? (
         <StartedBy
-          auto={read.ferret.mode === 'auto'}
+          auto={auto}
           compact={compact}
           href={ferretChatHref(daemon, parentId)}
           name={ferretLabel(parent.ferret)}
         />
+      ) : // An Auto ferret with no ferret above it says what it is on its own: it cannot reach the person except through Ferretry.
+      auto && parentId === undefined ? (
+        <WorksAlone compact={compact} />
       ) : undefined;
     return <FerretName compact={compact} ferret={read.ferret} startedBy={startedBy} />;
   };

@@ -48,9 +48,12 @@ const sorted = (value: unknown): unknown =>
         )
       : value;
 
-async function launch(seed: number): Promise<{ run: string; home: string; record: string }> {
+async function launch(
+  seed: number,
+  forcedMode?: 'auto' | 'interactive',
+): Promise<{ run: string; home: string; record: string }> {
   const pick = chooser(seed);
-  const root = join(fixture, `s${seed}`);
+  const root = join(fixture, `s${seed}${forcedMode ?? ''}`);
   const home = join(root, 'fy-home/state/claude-code/agent-homes/f1');
   await mkdir(home, { recursive: true });
   for (const folder of [
@@ -143,7 +146,8 @@ async function launch(seed: number): Promise<{ run: string; home: string; record
     harness: 'claude-code',
     folder: '/work',
     home,
-    mode: pick('auto', 'interactive'),
+    // The stream still takes its choice, so every other choice of the shape is the same whichever mode is forced.
+    mode: ((chosen: 'auto' | 'interactive') => forcedMode ?? chosen)(pick('auto', 'interactive')),
     instructions: pick([], [{ plugin: 'x', id: 'i', text: 'Be brief.', when: {} }]),
     parts,
     ...pick<{ model?: string }>({}, { model: 'opus' }, { model: 'claude-opus-4-8[1m]' }),
@@ -183,5 +187,17 @@ describe('a Claude launch', () => {
     expect(new Set(seen.map(one => one.run)).size).toBeGreaterThan(60);
     expect(new Set(seen.map(one => one.home)).size).toBeGreaterThan(60);
     expect(seen).toEqual(golden);
+  });
+});
+
+describe('a Claude launch and the ferret’s mode', () => {
+  test(`takes the same argv, environment, home files and record whether the ferret is auto or interactive, over ${SHAPES} shapes`, async () => {
+    // owner, Dec 25: a ferret a person starts is Interactive, a program's is Auto. The launch must not read which: the
+    // permission mode and the fixed layer come from the machine's setting, so nothing a person starts runs with other permissions.
+    for (let seed = 0; seed < SHAPES; seed += 1) {
+      const auto = await launch(seed, 'auto');
+      const interactive = await launch(seed, 'interactive');
+      expect(interactive, `shape ${seed}`).toEqual(auto);
+    }
   });
 });
