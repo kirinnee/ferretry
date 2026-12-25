@@ -531,11 +531,12 @@ describe('a loop hands its result in', () => {
     const { world, service } = rig(job('built', [staged('built', 3), staged('work', 5), staged('built', 7)]));
     world.raised.push({ entry: passEntry(ID, 1), record: {} as ResultRecord });
     service.moved(ID);
-    await service.turnEnded('nova');
+    await ended(world, service);
     should(world.raised.map(each => each.entry)).eql([passEntry(ID, 1), resultEntry(ID, { begunAt: T(5), at: T(7) })]);
   });
   it('should refuse in words a task that is gone or is not the owner’s own ask, and raise nothing', async () => {
-    const gone = rig(undefined);
+    const gone = rig();
+    gone.world.task = undefined;
     should(await gone.service.handIn(ID, PASS)).match({ raised: false, why: 'there is no task F1' });
     const other = rig({ ...job(), askedBy: 'ferret' } as never);
     should(await other.service.handIn(ID, PASS)).match({ raised: false });

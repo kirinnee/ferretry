@@ -39,7 +39,7 @@ const REBUILD_TICK_SECONDS = 15;
 const REBUILD_JOB = 'loops-rebuild';
 
 /** Who sits where, what a weighing is about, and the one write of an answer (which makes the engine look at once). */
-export interface LoopAnswers {
+interface LoopAnswers {
   seatOf(task: string, ferret: string): Promise<SeatOfFerret | undefined>;
   weighContext(
     task: string,

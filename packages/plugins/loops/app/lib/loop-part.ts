@@ -91,10 +91,10 @@ export const minutesText = (seat: LoopSeatRead, now: number): string => {
   return seat.to === null ? `${text} so far` : text;
 };
 
-export type LoopPartStatus = 'works' | 'waits' | 'done';
+type LoopPartStatus = 'works' | 'waits' | 'done';
 const statusOf = (seat: LoopSeatRead): LoopPartStatus => (seat.to !== null ? 'done' : waits(seat) ? 'waits' : 'works');
 
-export interface LoopPartRow {
+interface LoopPartRow {
   readonly key: string;
   /** `works` (its ferret runs), `waits` (in the start line) or `done`: the first thing a row says. */
   readonly status: LoopPartStatus;
@@ -113,7 +113,7 @@ export interface LoopPartRow {
   readonly width: number;
 }
 
-export interface LoopPartGroup {
+interface LoopPartGroup {
   readonly n: number;
   readonly title: string;
   readonly state: string;
@@ -123,7 +123,7 @@ export interface LoopPartGroup {
   readonly decided: readonly string[];
 }
 
-export interface LoopPartTotals {
+interface LoopPartTotals {
   readonly time: string;
   readonly tokens: string;
   readonly money: string;

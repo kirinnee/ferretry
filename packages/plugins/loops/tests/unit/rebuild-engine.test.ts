@@ -950,13 +950,15 @@ describe('a daemon that dies', () => {
   });
 
   it('should give the folder back when the daemon that died at the end was off for days', async () => {
-    const r = await rebuildRig(fakes => {
-      fakes.stubborn.add('fy-rebuild:F12:g1:1:review:1:1:1');
-    });
-    await playOut(r, {});
+    const r = await rebuildRig();
+    await r.tick();
+    r.fakes.stubborn.add(r.fakes.live('builder')[0]?.ferret ?? '');
+    await r.stop('enough');
+    await r.tick();
+    expect(r.fakes.live()).toHaveLength(1);
     expect(r.fakes.closedFolders).toEqual([]);
     // It ended by itself meanwhile: nobody looks at the ferrets of a run that ended days ago.
-    for (const seat of r.fakes.live()) seat.state = "ended";
+    for (const seat of r.fakes.live()) seat.state = 'ended';
     r.fakes.advance(3 * 24 * 60 * MINUTE);
 
     r.restart();

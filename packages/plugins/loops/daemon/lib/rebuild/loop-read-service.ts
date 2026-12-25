@@ -8,7 +8,7 @@ import type { RoleRecord, RoundMeta } from '../round-store.ts';
 import { projectLoopRead, type SeatKnown } from './loop-read.ts';
 
 /** What Usage says of one session (`SessionSpend`), as far as this read needs it. */
-export type SpendOf =
+type SpendOf =
   | {
       readonly status: 'read' | 'partial';
       readonly inputTokens: number;

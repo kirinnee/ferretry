@@ -8,7 +8,7 @@ import { err } from '@ferretry/std';
 import { type HostDeps, commandsAdapter } from '../rounds/adapters.ts';
 import type { RoundCommands } from '../rounds/ports.ts';
 
-export const CHECKS_FOLDER = '.fy-checks';
+const CHECKS_FOLDER = '.fy-checks';
 /** The name `commandsAdapter` gives each clean copy (rounds/adapters.ts). */
 const COPY_PREFIX = '.fy-round-check-';
 

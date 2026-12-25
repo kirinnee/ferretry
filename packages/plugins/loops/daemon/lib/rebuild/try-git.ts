@@ -23,7 +23,7 @@ const SAFE = [
 const GIT_MS = 120_000;
 const GIT_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-export interface GitAnswer {
+interface GitAnswer {
   readonly code: number | null;
   readonly out: string;
   readonly err: string;

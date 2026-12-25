@@ -25,7 +25,7 @@ import { LoopsStore } from '../../daemon/lib/store.ts';
 import { Fakes } from './rounds-rig.ts';
 import { world } from './world.ts';
 
-export class Cut extends Error {}
+class Cut extends Error {}
 
 /** One made-up ferret: who it was started as, and what a test let it do. */
 export interface Seated {
@@ -58,7 +58,6 @@ export class LoopFakes extends Fakes {
   line: string | undefined;
   wakeRefused: string | undefined;
   uncommitted = 0;
-  loop: 'yes' | 'no' | undefined;
   /** Ferrets that do not stop when they are asked to. */
   stubborn = new Set<string>();
   /** Runtime names nothing on this computer has. */
@@ -265,7 +264,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
       books,
       seats,
       board: fakes.board,
-      choice: { loopOf: async () => fakes.loop },
+      choice: { loopOf: async task => await fakes.board.loopOf(task) },
       ferrets: fakes.loopFerrets,
       git: fakes.git,
       family,

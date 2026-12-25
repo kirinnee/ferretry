@@ -22,7 +22,7 @@ const ITEM_BYTES = 6_000;
 const LIST_BYTES = 60_000;
 
 /** Where the whole of a task's plan, goals and the owner's own words can be read, said where a text was cut. */
-export const wholeOf = (task: string): string => `fy task show ${task} --yaml`;
+const wholeOf = (task: string): string => `fy task show ${task} --yaml`;
 
 /** The first `max` bytes of `text`, cut at a whole character, with what was left out counted and, when given, where the rest is. */
 const clip = (text: string, max: number, rest?: string): string => {

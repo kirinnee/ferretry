@@ -227,7 +227,7 @@ export interface SeatWords {
 
 // ── what is told outside ────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const LOOP_NOW_ROLES = [
+const LOOP_NOW_ROLES = [
   'builder',
   'checks',
   'reviewer',

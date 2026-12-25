@@ -121,7 +121,7 @@ export interface PassDeps {
 }
 
 /** What only GitHub can still show, in one sentence; empty when there is nothing. */
-export const afterThePush = (plan: Pick<ReadPlan, 'goals' | 'checks' | 'onGitHub'>): string => {
+const afterThePush = (plan: Pick<ReadPlan, 'goals' | 'checks' | 'onGitHub'>): string => {
   if (plan.onGitHub.length === 0) return '';
   const only = shownOnlyOnGitHub(plan);
   const goals = only.length === 0 ? '' : ` Only they can show ${only.join(', ')}, so nothing here has shown it yet.`;
