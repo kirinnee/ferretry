@@ -1,4 +1,5 @@
 /* This plugin's app-half stylesheets. Nothing in the app half imports them: the shell loads every plugin's list through the
    generated `packages/app/src/generated/plugin-styles.css`. */
 @import './features/topic-page.css';
+@import './features/topics-page.css';
 @import './features/topic-data.css';

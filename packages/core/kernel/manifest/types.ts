@@ -139,7 +139,13 @@ export interface ScreenDecl<Id extends string = string> {
   readonly daemonless?: true;
   /** What the screen is called where the shell names the page (the phone's title bar, the command bar) when it is not a nav place: the plugin's title when left off. */
   readonly title?: string;
-  readonly nav?: { readonly label: string; readonly icon?: string; readonly order: number };
+  readonly nav?: {
+    readonly label: string;
+    readonly icon?: string;
+    readonly order: number;
+    /** A plugin whose own place already holds this one: the entry shows only on a machine where that plugin is off. */
+    readonly insteadOf?: string;
+  };
   /** `none`: the screen is drawn WITHOUT the shell's chrome (no drawer, bottom nav, side column, title bar or command bar); first-run setup. */
   readonly chrome?: 'none';
 }

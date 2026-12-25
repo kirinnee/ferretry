@@ -54,8 +54,12 @@ export default definePlugin({
   },
 
   ui: {
-    // One topic's page (Work E16): its document, its pages, and the tabs other plugins fill.
-    screens: [screen('topic', { path: 'topic/:topic' })],
+    screens: [
+      // The topics of a machine. The Agenda has a Topics tab of its own, so this is a place in the nav only where the Agenda is off.
+      screen('topics', { path: 'topics', nav: { label: 'Topics', icon: 'layers', order: 10, insteadOf: 'agenda' } }),
+      // One topic's page (Work E16): its document, its pages, and the tabs other plugins fill.
+      screen('topic', { path: 'topic/:topic' }),
+    ],
     // A page of a topic inside an item of the Agenda (its `from-topic` tab).
     panels: [panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 })],
   },
