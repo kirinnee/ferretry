@@ -39,7 +39,8 @@ export class HandOverSender implements HandOver {
     if (!id.success) return { fate: 'exhausted' };
     try {
       const record = await api.sendRecord(id.data, sendIdOf(key));
-      if (record === undefined) return { fate: 'none' };
+      // A send taken back before its key was typed shows as `accepted` + `withdrawn`: nothing was sent, so it is `none` (paced, then given up), never a wait without end.
+      if (record === undefined || record.withdrawn === true) return { fate: 'none' };
       if (record.fate === 'delivered') return { fate: 'delivered' };
       if (!FAILED.has(record.fate)) return { fate: 'pending' };
       const attempt = record.attempt ?? 1;
@@ -58,7 +59,7 @@ export class HandOverSender implements HandOver {
     if (api === undefined) return { fate: 'unknown' };
     if (!id.success) return { fate: 'exhausted' };
     try {
-      const sent = await api.send(id.data, { kind: 'owner', feature: 'Board' }, { message, sendId: sendIdOf(key) });
+      const sent = await api.send(id.data, { kind: 'board' }, { message, sendId: sendIdOf(key) });
       if (!sent.ok && sent.error.code === 'not_found') return { fate: 'exhausted' };
     } catch (error) {
       this.diagnostics.warn(`a hand-over for ${ferret} was not sent: ${wordsOf(error)}`);

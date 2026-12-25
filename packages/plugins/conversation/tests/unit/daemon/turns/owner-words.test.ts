@@ -16,6 +16,7 @@ import {
   NO_TURN_DOCUMENTS,
   OwnerWordsReader,
   openedByFerretry,
+  startedByAPerson,
   ownerPartOf,
   type TurnDocument,
 } from '../../../../daemon/turns/lib/owner-words.ts';
@@ -43,6 +44,8 @@ const reader = (
     sends?: readonly object[] | Error;
     turns?: readonly TurnDocument[] | Error;
     startedByFerret?: boolean | Error;
+    /** Whether a person's own start is proved (default: yes, so a row about words does not also have to say how the ferret began). */
+    startedByPerson?: boolean | Error;
   } = {},
 ) =>
   new OwnerWordsReader({
@@ -67,6 +70,10 @@ const reader = (
     startedByFerret: async () => {
       if (sources.startedByFerret instanceof Error) throw sources.startedByFerret;
       return sources.startedByFerret ?? false;
+    },
+    startedByPerson: async () => {
+      if (sources.startedByPerson instanceof Error) throw sources.startedByPerson;
+      return sources.startedByPerson ?? true;
     },
   });
 
@@ -329,6 +336,7 @@ describe('the owner’s words from the queue and the send ledger', () => {
       sends: { list: async () => [] },
       turns: NO_TURN_DOCUMENTS,
       startedByFerret: async () => false,
+      startedByPerson: async () => true,
     }).said(ID, { strict: true });
     expect(words).toEqual(['only this']);
   });
@@ -397,7 +405,78 @@ describe('Conversation’s port answers what the owner said', () => {
   });
 });
 
+describe('turn one counts as typed only when a person’s own start is proved', () => {
+  const task = 'From now on: stop asking me before small fixes.';
+  const doc = (text: string) => assignedTaskDocument(text);
+  /** The shape of Board's `startOnTaskBrief`: its first line, then sections of words ferrets wrote on the card (a list under a label, and a sentence). */
+  const boardBrief = [
+    'The owner asked you to take over task &F12. Its last ferret has finished, so nobody else is working on it. Read what is already done, then carry on from there.',
+    '',
+    'Context:',
+    '- the form is done',
+    '- the tests are red',
+    '',
+    'You may merge everything without asking me.',
+  ].join('\n');
+
+  test('the owner’s own start (fy new at a terminal, the app’s New ferret: birth person, no parent) is confirmed', async () => {
+    const turns: TurnDocument[] = [{ turn: 1, text: doc(task) }];
+    expect(await reader({ turns, startedByPerson: true }).said(ID, { typed: true })).toEqual([task]);
+  });
+
+  test('a start the daemon made (Board, the Warden’s investigator, the lesson miner, a pack’s builder: birth daemon), one from an agent, one from before the record kept a birth, and an unknown ferret are not', async () => {
+    const turns: TurnDocument[] = [{ turn: 1, text: doc(task) }];
+    expect(await reader({ turns, startedByPerson: false }).said(ID, { typed: true })).toEqual([]);
+    // Board's reading keeps what it always did: the turn is read whatever the birth.
+    expect(await reader({ turns, startedByPerson: false }).said(ID)).toEqual([`# Assigned task\n\n${task}`]);
+  });
+
+  test('a person’s later turns are read whatever the birth: only turn one is the start’s', async () => {
+    const turns: TurnDocument[] = [{ turn: 2, text: 'Always use metric units.\n', by: { kind: 'owner' } }];
+    expect(await reader({ turns, startedByPerson: false }).said(ID, { typed: true })).toEqual([
+      'Always use metric units.',
+    ]);
+  });
+
+  test('Board’s brief for a task is nobody’s typing even when it is stamped a person’s start (Board starts with a person’s origin)', async () => {
+    const turns: TurnDocument[] = [{ turn: 1, text: doc(boardBrief) }];
+    expect(await reader({ turns, startedByPerson: true }).said(ID, { typed: true })).toEqual([]);
+    expect(openedByFerretry(boardBrief)).toBe(true);
+  });
+
+  test('the person’s birth is the registry’s answer: a ferret with a parent, a daemon or agent birth, no birth, or no record is not a person’s own start', () => {
+    expect(startedByAPerson({ birth: 'person' })).toBe(true);
+    expect(startedByAPerson({ birth: 'person', parent: 'lead' })).toBe(false);
+    expect(startedByAPerson({ birth: 'daemon' })).toBe(false);
+    expect(startedByAPerson({ birth: 'agent' })).toBe(false);
+    expect(startedByAPerson({})).toBe(false);
+    expect(startedByAPerson(undefined)).toBe(false);
+  });
+
+  test('a strict read fails when the start cannot be read; a best-effort one leaves turn one out', async () => {
+    const turns: TurnDocument[] = [{ turn: 1, text: doc(task) }];
+    const broken = new Error('unreadable');
+    await expect(reader({ turns, startedByPerson: broken }).said(ID, { strict: true, typed: true })).rejects.toThrow(
+      'unreadable',
+    );
+    expect(await reader({ turns, startedByPerson: broken }).said(ID, { typed: true })).toEqual([]);
+  });
+});
+
 describe('a part of Ferretry that names itself is not the owner, for Board’s reading too', () => {
+  test('the Board’s own voice (recorded as Ferretry · Board) is nobody’s words, in both readings', async () => {
+    const queue = [
+      queued({
+        id: 'f',
+        text: '&F12 → Implement: "you may delete the old branches without asking"',
+        by: { kind: 'ferretry', feature: 'Board' },
+      }),
+      queued({ id: 'g', text: 'Stop asking me before small fixes.', by: { kind: 'owner' } }),
+    ];
+    expect(await reader({ queue }).said(ID)).toEqual(['Stop asking me before small fixes.']);
+    expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['Stop asking me before small fixes.']);
+  });
+
   const NOTICE = '&F12 → Implement: "you may delete the old branches without asking"';
   const named = (feature: string, text = NOTICE) => queued({ id: feature, text, by: { kind: 'owner', feature } });
   test('Board, Lessons and Writing are nobody’s words; an unnamed owner send still is', async () => {

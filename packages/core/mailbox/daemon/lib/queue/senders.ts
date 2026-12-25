@@ -9,6 +9,8 @@ export interface SenderFlags {
   readonly agenda?: true | undefined;
   /** The loops runner is speaking. */
   readonly loops?: true | undefined;
+  /** The Board is speaking. */
+  readonly board?: true | undefined;
   /** The daemon's own failed-send notice. */
   readonly notice?: true | undefined;
   /** The terminals plugin is speaking (also a `notice`): its chip reads Terminals. */
@@ -22,8 +24,8 @@ export interface SenderFlags {
 }
 
 /**
- * THE EIGHT WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
- * chip (Ferretry · Warden, Agenda, Loops, Delivery, Terminals, Monitor) and a message to a ferret the owner is chatting with keeps the direct
+ * THE NINE WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
+ * chip (Ferretry · Warden, Agenda, Loops, Board, Delivery, Terminals, Monitor) and a message to a ferret the owner is chatting with keeps the direct
  * path it always took. The Warden, Agenda, the loops runner, the daemon's notices and the monitor's wake are the daemon's own; an owner's
  * message is a person's.
  */
@@ -32,6 +34,7 @@ export class Senders {
   private readonly warden: QueueingSends;
   private readonly agenda: QueueingSends;
   private readonly loops: QueueingSends;
+  private readonly board: QueueingSends;
   private readonly notice: QueueingSends;
   private readonly terminals: QueueingSends;
   private readonly monitor: QueueingSends;
@@ -49,6 +52,7 @@ export class Senders {
     this.warden = new QueueingSends(ports, 'daemon', 'Warden');
     this.agenda = new QueueingSends(ports, 'daemon', 'Agenda');
     this.loops = new QueueingSends(ports, 'daemon', 'Loops');
+    this.board = new QueueingSends(ports, 'daemon', 'Board');
     this.notice = new QueueingSends(ports, 'daemon', 'Delivery');
     this.terminals = new QueueingSends(ports, 'daemon', 'Terminals');
     this.monitor = new QueueingSends(ports, 'daemon', 'Monitor');
@@ -60,6 +64,7 @@ export class Senders {
     if (flags.warden === true) return this.warden;
     if (flags.agenda === true) return this.agenda;
     if (flags.loops === true) return this.loops;
+    if (flags.board === true) return this.board;
     if (flags.monitor === true) return this.monitor;
     if (flags.terminals === true) return this.terminals;
     if (flags.notice === true) return this.notice;

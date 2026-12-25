@@ -44,6 +44,7 @@ describe('the producers that put a message in the queue', () => {
     ['the Warden', { warden: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Warden' }],
     ['Agenda', { agenda: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Agenda' }],
     ['the loops runner', { loops: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Loops' }],
+    ['the Board', { board: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Board' }],
     ['the session monitor', { monitor: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Monitor' }],
     [
       'the terminals plugin',

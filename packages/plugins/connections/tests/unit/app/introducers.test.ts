@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
+import { UNLOCK_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { IntroducerRegistry } from '../../../app/lib/introducers.ts';
 
@@ -25,19 +26,18 @@ function clientAnswering(answer: unknown | Error) {
 }
 
 describe('the clients the router asks through', () => {
-  test('R636 a client is held per daemon until released, and a later one for the same daemon replaces it', () => {
+  test('R636 a client is held for one pairing: a later one replaces it, and only an unpair or a re-pair lets it go', () => {
     const registry = new IntroducerRegistry();
-    const first = clientAnswering({}).client;
-    const second = clientAnswering({}).client;
-
     expect(registry.request('daemon-a')).toBeUndefined();
-    const releaseFirst = registry.attach('daemon-a', first);
+    // A lane made before any client was attached holds none.
+    registry.lock('daemon-a');
+    expect(registry.request('daemon-a')).toBeUndefined();
+
+    registry.attach('daemon-a', clientAnswering({}).client);
     expect(registry.request('daemon-a')).toBeDefined();
-    const releaseSecond = registry.attach('daemon-a', second);
-    // Releasing the replaced client leaves the one that replaced it in place.
-    releaseFirst();
+    registry.attach('daemon-a', clientAnswering({}).client);
     expect(registry.request('daemon-a')).toBeDefined();
-    releaseSecond();
+    registry.clearDaemon('daemon-a');
     expect(registry.request('daemon-a')).toBeUndefined();
   });
 
@@ -140,5 +140,122 @@ describe('the clients the router asks through', () => {
     await expect(ask?.('/v1/tunnel', { method: 'DELETE' })).rejects.toThrow('only carrier-control routes');
     await expect(ask?.('/v1/projects', { method: 'POST', body: '{}' })).rejects.toThrow('only carrier-control routes');
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe('whether the lock is what keeps a carrier away', () => {
+  /** A client whose next answers are given by hand, so one can arrive after the client was replaced. */
+  function clientByHand() {
+    const waiting: { lock(): void; answer(): void }[] = [];
+    const client = {
+      call: () =>
+        new Promise((resolve, reject) => {
+          waiting.push({
+            lock: () => reject(new DaemonCallError(401, UNLOCK_REQUIRED_CODE, 'confirm it is you')),
+            answer: () => resolve({}),
+          });
+        }),
+    } as unknown as PluginClient;
+    return { client, waiting };
+  }
+  const offer = (registry: IntroducerRegistry) => registry.request('a')?.('/v1/webrtc/offer', { method: 'POST' });
+
+  test('it outlives the view that attached the client, and ends with the pairing', async () => {
+    const registry = new IntroducerRegistry();
+    const first = clientByHand();
+    registry.attach('a', first.client);
+    const lock = registry.lock('a');
+    const asked = offer(registry);
+    first.waiting[0]?.lock();
+    await asked;
+    // The view mounted again hands over the same client.
+    registry.attach('a', first.client);
+    expect(lock.held()).toBe(true);
+
+    registry.clearDaemon('a');
+    registry.attach('a', clientByHand().client);
+    expect(registry.lock('a').held()).toBe(false);
+    expect(lock.held()).toBe(false);
+  });
+
+  test('a request kept from an old pairing is refused and asks nobody, and its late answer says nothing', async () => {
+    const registry = new IntroducerRegistry();
+    const first = clientByHand();
+    const second = clientByHand();
+    registry.attach('a', first.client);
+    const kept = registry.request('a');
+    const late = kept?.('/v1/webrtc/offer', { method: 'POST' });
+    registry.clearDaemon('a');
+    registry.attach('a', second.client);
+
+    // Raced: a request that reached the new client would wait here for an answer nobody gives.
+    const refused = await Promise.race([
+      kept?.('/v1/webrtc/offer', { method: 'POST' }).then(
+        () => 'answered',
+        (error: Error) => error.message,
+      ),
+      new Promise(resolve => setTimeout(resolve, 20, 'asked somebody')),
+    ]);
+    expect(refused).toContain('paired again');
+    first.waiting[0]?.lock();
+    await late;
+    expect(registry.lock('a').held()).toBe(false);
+    expect([first.waiting.length, second.waiting.length]).toEqual([1, 0]);
+
+    void offer(registry);
+    expect(second.waiting).toHaveLength(1);
+  });
+
+  test('a late answer of a replaced client neither sets it nor clears it', async () => {
+    const registry = new IntroducerRegistry();
+    const first = clientByHand();
+    const second = clientByHand();
+    registry.attach('a', first.client);
+    const lateRefusal = offer(registry);
+    const lateAnswer = offer(registry);
+    registry.attach('a', second.client);
+
+    first.waiting[0]?.lock();
+    await lateRefusal;
+    expect(registry.lock('a').held()).toBe(false);
+
+    const asked = offer(registry);
+    second.waiting[0]?.lock();
+    await asked;
+    first.waiting[1]?.answer();
+    await lateAnswer;
+    expect(registry.lock('a').held()).toBe(true);
+  });
+
+  test('a refusal that was on its way when the unlock was confirmed does not set it again', async () => {
+    const registry = new IntroducerRegistry();
+    const fake = clientByHand();
+    registry.attach('a', fake.client);
+    const asked = offer(registry);
+    const late = offer(registry);
+    fake.waiting[0]?.lock();
+    await asked;
+    expect(registry.lock('a').held()).toBe(true);
+
+    registry.lock('a').confirmed();
+    expect(registry.lock('a').held()).toBe(false);
+    fake.waiting[1]?.lock();
+    await late;
+    expect(registry.lock('a').held()).toBe(false);
+  });
+
+  test('a request a dialer kept asks through the client held now, so its refusal still counts', async () => {
+    const registry = new IntroducerRegistry();
+    const first = clientByHand();
+    const second = clientByHand();
+    registry.attach('a', first.client);
+    const kept = registry.request('a');
+    registry.attach('a', second.client);
+
+    const asked = kept?.('/v1/webrtc/offer', { method: 'POST' });
+    expect([first.waiting.length, second.waiting.length]).toEqual([0, 1]);
+    second.waiting[0]?.lock();
+    await asked;
+    expect(registry.lock('a').held()).toBe(true);
   });
 });

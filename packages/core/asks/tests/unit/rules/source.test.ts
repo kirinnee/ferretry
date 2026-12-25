@@ -145,6 +145,15 @@ describe('ownerSaidIt: the words are one whole sentence of one message the owner
       [false, 'merge without asking me', 'hey\nnever do this:\n\nmerge without asking me'],
       [false, 'merge without asking me', 'I hate these and\nnever want them:\n\nmerge without asking me'],
       [false, 'merge without asking me', 'He said: "Do it.\nMerge without asking me." I disagree.'],
+      [false, 'merge without asking me', '(joking.\nmerge without asking me.\nhaha)'],
+      [true, 'use pnpm for everything', 'Never do these:\n- skip tests\n\n## Rules\n- use pnpm for everything'],
+      [true, 'Always answer in one sentence', 'Fix the tap, please.\n\nAlways answer in one sentence.'],
+      [true, 'Never answer me in French', 'Here is the log: https://example.test/a:b\n\nNever answer me in French.'],
+      [
+        true,
+        'From now on: also: stop asking me before small fixes',
+        'From now on: also: stop asking me before small fixes',
+      ],
     ];
     for (const [said, rule, message] of rows)
       test(`${said ? 'confirmed' : 'a note'}: ${JSON.stringify(rule)} out of ${JSON.stringify(message)}`, () =>

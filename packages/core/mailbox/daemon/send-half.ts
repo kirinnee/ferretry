@@ -88,7 +88,7 @@ import { parseSessionId, type SessionId, tryParseSessionId } from '../contract/i
 import type { ClockPort } from '../contract/index.ts';
 import type { SessionView } from '../contract/index.ts';
 import { handoffReader } from './handoff.ts';
-import { ferretryAuthor } from './lib/ferretry-author.ts';
+import { daemonVoice, ferretryAuthor, speakerFlagsOf } from './lib/ferretry-author.ts';
 import { sendAcceptance, type SendAcceptanceShape } from './lib/attempts/acceptance.ts';
 import type { TailRouting } from './lib/attempts/routing.ts';
 import { mailboxActorLedger } from './lib/attempts/actor-ledger.ts';
@@ -840,7 +840,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     (request.senderSessionId !== undefined ||
       request.notice === true ||
       request.agenda === true ||
-      request.loops === true) &&
+      request.loops === true ||
+      request.board === true) &&
     deps.claude?.connected(ferret) === true;
   /**
    * A channel send the transcript never showed Claude receiving (the receipt window ran out; the tracker calls this once
@@ -941,7 +942,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       return { ferret, disposition: 'queued', sendId: request.sendId, fate: 'accepted', waitReason: 'stopped' };
     if (TERMINAL_SEND_STATUSES.has(first.status)) {
       // EVERY message but the owner's own new send never starts a stopped ferret (a stop stays stopped, whoever made it, and
-      // so does a ferret's own end): a ferret's, the Warden's, a notice, Agenda's, loops' and a monitor's wake, and any
+      // so does a ferret's own end): a ferret's, the Warden's, a notice, Agenda's, loops', the Board's and a monitor's wake, and any
       // message that waited in the queue and found the ferret stopped. Refused before any record, so nothing is typed,
       // nothing is kept, and nothing is recorded under the owner's name.
       if (!mayReviveFor(request, foundStopped.has(request.sendId))) {
@@ -1370,13 +1371,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
           ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
           origin: AGENT_ORIGIN,
           ...(request.by === undefined ? {} : { by: request.by }),
-          ...(request.by?.kind === 'ferretry' && request.by.feature === 'Warden'
-            ? { warden: true as const }
-            : request.by?.kind === 'ferretry' && request.by.feature === 'Agenda'
-              ? { agenda: true as const }
-              : request.by?.kind === 'ferretry' && request.by.feature === 'Loops'
-                ? { loops: true as const }
-                : { notice: true as const }),
+          ...speakerFlagsOf(request.by),
           ...(request.by?.kind === 'ferretry' && request.by.feature === 'Monitor' ? { monitor: true as const } : {}),
         }),
       // A message waiting on a person is refused here, as it always was: it is not carried to wait behind a question.
@@ -1400,13 +1395,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // Ferrets will not let this caller touch, is refused here in plain words, before anything is kept or queued.
     if (!stopped) await timing.step(ferret, request.sendId, 'bindMs', async () => await terminal.bind(ferret));
     const unnamedAgent = request.origin.kind === 'agent' && request.senderSessionId === undefined;
-    const daemon =
-      request.warden === true ||
-      request.agenda === true ||
-      request.loops === true ||
-      request.notice === true ||
-      request.monitor === true ||
-      unnamedAgent;
+    const daemon = daemonVoice(request) || unnamedAgent;
     const sends = senders.pick({ ...request, unnamedAgent });
     // Refused before anything is kept, as the typing send refuses it: a message with nothing in it is no message.
     const message = request.retryOf === undefined ? payloadOf(request.message) : request.message;

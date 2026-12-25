@@ -99,6 +99,7 @@ export function sendApi({
               : {}),
             ...(caller.kind === 'agenda' ? { agenda: true as const } : {}),
             ...(caller.kind === 'loops' ? { loops: true as const } : {}),
+            ...(caller.kind === 'board' ? { board: true as const } : {}),
             // Terminals' one notice rides the daemon-notice path (the failed-send notice's), recorded as the daemon's and chipped Terminals.
             ...(caller.kind === 'terminals' ? { notice: true as const, terminals: true as const } : {}),
           }),

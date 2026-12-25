@@ -291,7 +291,9 @@ next report of the new one moves it forward again.
 name, is not followed, because nothing proves it was this ferret's. That also refuses a conversation that WAS its own when a crash cut
 the line short (no `from`, or no line at all), or when the ferret passed through it while the daemon did not follow (the line then
 names only the two ends); the record stays on the newer one; an ARCHIVED ferret's record is not asked whether it names the
-conversation, so a person's `/resume` onto the conversation of an archived fork is followed; a Claude that writes no lineage line (seen on 2.1.353 with no login and a stand-in model) has its `/clear` refused after ten seconds; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
+conversation, so a person's `/resume` onto the conversation of an archived fork is followed; **on a custom endpoint (GLM, MiniMax, DeepSeek) `/clear` is probably not followed: the app stays on the old conversation** and
+shows nothing that is said after it. Claude 2.1.353 writes the lineage line with an Anthropic login (seen), and wrote none on a custom endpoint with
+no login and a stand-in model (seen), where the `/clear` is refused after ten seconds; a real GLM, MiniMax or DeepSeek was not tried, so for them this is not proved; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
 its new file names the old one), and its messages keep being read from the conversation Ferretry holds. After a daemon restart
 the "done" memory is gone: the next report re-checks the home and the leases once (the follow journal line may then be missing for a switch a crash cut short).
 

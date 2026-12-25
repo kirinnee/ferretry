@@ -115,6 +115,9 @@ const wordsOf = (text: string): string[] =>
     .map(trimEdges)
     .filter(word => word !== '');
 
+/** How many colon labels may stand in a row before a sentence ("From now on: also: …"). */
+const MAX_LABELS_IN_A_ROW = 4;
+
 /** A label is a dozen words at most: a longer run of text is no plain label and is not read to find out. */
 const MAX_LABEL_CHARS = 200;
 
@@ -146,11 +149,14 @@ const wordBefore = (text: string, to: number, floor = 0): string =>
   text.slice(Math.max(text.lastIndexOf(' ', to - 1), text.lastIndexOf('\t', to - 1), floor - 1) + 1, to);
 
 /** The sentences of ONE run of text. */
-function sentencesOf(text: string, open: { quoted: boolean } = { quoted: false }): Sentence[] {
+function sentencesOf(
+  text: string,
+  open: { quoted: boolean; bracketed: number } = { quoted: false, bracketed: 0 },
+): Sentence[] {
   const found: Sentence[] = [];
   let start = 0;
   let quoted = open.quoted;
-  let bracketed = 0;
+  let bracketed = open.bracketed;
   const push = (part: string, asks: boolean): void => {
     if (wordsOf(part).length > 0) {
       const doubtful = asks || quoted || bracketed > 0 || OPENS_QUOTE.test(part.trimStart()) || TRAILS_OFF.test(part);
@@ -173,6 +179,7 @@ function sentencesOf(text: string, open: { quoted: boolean } = { quoted: false }
   }
   push(text.slice(start), false);
   open.quoted = quoted;
+  open.bracketed = bracketed;
   return found;
 }
 
@@ -199,8 +206,8 @@ const carryPlain = (carry: Carry): boolean => carry.length <= MAX_LABEL_CHARS &&
 /** The sentences of a whole message that may count, in order. See the header for what is left out. */
 function countingSentences(message: string): Sentence[] {
   const out: Sentence[] = [];
-  /** An open quote mark is carried from line to line. */
-  const quote = { quoted: false };
+  /** An open quote mark or bracket is carried from line to line. */
+  const quote = { quoted: false, bracketed: 0 };
   let carry: Carry | undefined;
   /** Whether the last heading is a plain label. */
   let headingPlain = true;
@@ -297,7 +304,8 @@ function countingSentences(message: string): Sentence[] {
 function readingsOf(sentence: string): string[][] {
   const parts = sentence.split(/[:：]/u);
   const readings: string[][] = [];
-  for (let at = 0; at < parts.length; at++) {
+  // A label is a few words and at most four labels stand in a row: a run of colons is no list of labels and is not read to the end.
+  for (let at = 0; at < parts.length && at <= MAX_LABELS_IN_A_ROW; at++) {
     if (at > 0 && !plainLabel(parts.slice(0, at).flatMap(part => wordsOf(part)))) break;
     readings.push(wordsOf(parts.slice(at).join(':')));
   }

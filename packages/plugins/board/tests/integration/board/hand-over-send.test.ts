@@ -8,6 +8,7 @@ const ACCEPTED = '2026-12-20T10:00:00.000Z';
 
 interface Entry {
   fate: string;
+  withdrawn?: true;
   attempt?: number;
   fateAt?: string;
   attemptAt?: string;
@@ -59,8 +60,7 @@ describe('the hand-over message of a unit’s next step: a thin port over the Ma
     expect(calls.sends[0]?.id).toBe(FERRET);
     expect(calls.sends[0]?.request.sendId).toBe(sendIdOf(KEY));
     expect(calls.sends[0]?.request.message).toBe('take F5');
-    // The Board names itself: its words are the Board's, never the owner's.
-    expect(calls.sends[0]?.caller).toEqual({ kind: 'owner', feature: 'Board' });
+    expect(calls.sends[0]?.caller).toEqual({ kind: 'board' });
   });
 
   test('reads the fate Ferrets recorded: delivered ends it, accepted and queued are pending, none is none', async () => {
@@ -127,11 +127,26 @@ describe('the hand-over message of a unit’s next step: a thin port over the Ma
       expect(await call(sender(conversation().api).sender)).toEqual({ fate: 'exhausted' });
   });
 
+  test("a send taken back before its key was typed (accepted + withdrawn) is 'none': paced and given up on, never a wait without end", async () => {
+    const { api } = conversation({ record: { fate: 'accepted', withdrawn: true, acceptedAt: ACCEPTED } });
+
+    expect(await sender(api).sender.record(FERRET, KEY)).toEqual({ fate: 'none' });
+  });
+
   test('a send that threw is read back from the ledger, which says what really happened (the same key is one message)', async () => {
     const { api } = conversation({ throws: 'send' });
     const { sender: broken, said } = sender(api);
     expect(await broken.send(FERRET, 'x', KEY)).toEqual({ fate: 'none' });
     expect(said[0]).toContain('was not sent');
+  });
+
+  test("a hand-over to a stopped helper is refused (the Board never starts one): it leaves no record, which is 'none' — paced and given up on by the reconciler, never a wait without end", async () => {
+    const { api, calls } = conversation({ refuse: 'send_refused' });
+    const { sender: refused, said } = sender(api);
+
+    expect(await refused.send(FERRET, 'take F5', KEY)).toEqual({ fate: 'none' });
+    expect(calls.sends[0]?.caller).toEqual({ kind: 'board' });
+    expect(said).toEqual([]);
   });
 
   test('a retry asks the Mailbox to retry the SAME send, and answers what the ledger says afterwards; a throw reads back too', async () => {

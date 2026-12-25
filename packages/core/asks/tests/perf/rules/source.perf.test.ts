@@ -31,6 +31,11 @@ describe('a pasted log or a very long word never holds the daemon', () => {
     expect(seconds(() => ownerSaidIt(RULE, [marks]))).toBeLessThan(1);
   });
 
+  test('a run of 24,500 colon labels and 4,000 "a: a:" labels is read in well under a second', () => {
+    expect(seconds(() => ownerSaidIt(RULE, [`${'a:'.repeat(24_500)} Never merge without asking me.`]))).toBeLessThan(1);
+    expect(seconds(() => ownerSaidIt(RULE, [`${'a: '.repeat(4_000)}never merge without asking me`]))).toBeLessThan(1);
+  });
+
   test('500 ordinary messages together are read in well under a second', () => {
     const messages = Array.from(
       { length: 500 },

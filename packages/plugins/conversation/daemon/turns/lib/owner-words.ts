@@ -57,8 +57,13 @@ const NOTICES: readonly RegExp[] = [
 
 const firstLine = (text: string): string => text.trimStart().split('\n', 1)[0] ?? '';
 
-/** What Asks and the rules panel start the messages they type for the owner with (the messages stored before they named themselves). */
+/**
+ * What Asks and the rules panel start the messages they type for the owner with (the messages stored before they named themselves), and the
+ * brief Board hands a ferret it starts on a task (`startOnTaskBrief` in Board's start-on-task.ts, which pins these words in its own test): a
+ * summary, progress and context that FERRETS wrote on the card, so none of it is the owner's typing.
+ */
 const OPENINGS: readonly RegExp[] = [
+  /^The owner asked you to take over task &/u,
   ...NOTICES,
   /^The owner (?:answered|dismissed|removed|changed) /u,
   /^\[answer to [\^!]/u,
@@ -134,6 +139,15 @@ const sentByOwner = (
     ? ownerPart(record.by, record.message, typed)
     : null;
 
+/**
+ * Whether the FIRST message of this ferret is the owner's own: the ferret's birth is `person` (who first started it: a person at a terminal
+ * or in the app) and no ferret is its parent. A ferret the daemon started (Board on a task, the Warden's investigator, the lesson miner, a pack's
+ * builder) or another ferret started, one with no birth recorded (made before the record kept it) and one the registry does not know are not: what
+ * they were first told is words other parts of Ferretry or ferrets wrote. The typed reading leaves its turn one out then.
+ */
+export const startedByAPerson = (ferret: { readonly parent?: unknown; readonly birth?: string } | undefined): boolean =>
+  ferret !== undefined && ferret.parent === undefined && ferret.birth === 'person';
+
 export interface OwnerWordsSources {
   readonly queue: { list(id: SessionId): Promise<readonly QueuedMessage[]> };
   /** Every send to the ferret, with who sent it and the turn it started. */
@@ -145,6 +159,8 @@ export interface OwnerWordsSources {
   readonly turns: TurnDocuments;
   /** Whether a ferret started this one: a lineage that cannot be read cannot prove the owner wrote the first turn. */
   readonly startedByFerret: (id: SessionId) => Promise<boolean>;
+  /** Whether the first message was a person's own ({@link startedByAPerson}); asked only by the typed reading. A lookup that cannot be read is no. */
+  readonly startedByPerson: (id: SessionId) => Promise<boolean>;
 }
 
 /**
@@ -195,9 +211,11 @@ export class OwnerWordsReader {
     }
     try {
       const fromFerret = await this.startedByFerret(id, strict);
+      // The typed reading counts turn one only when a person's own start is proved; Board's reading keeps what it always did.
+      const firstIsNobodys = fromFerret || (typed && !(await this.startedByPerson(id, strict)));
       const documents = [...(await this.sources.turns.list(id, { strict }))].sort((a, b) => a.turn - b.turn);
       for (const document of documents) {
-        if (accounted.has(document.turn) || (document.turn === 1 && fromFerret)) continue;
+        if (accounted.has(document.turn) || (document.turn === 1 && firstIsNobodys)) continue;
         const part = ownerPart(document.by, (typed ? documentWords(document.text) : document.text).trimEnd(), typed);
         if (part !== null) words.push(part);
       }
@@ -206,6 +224,15 @@ export class OwnerWordsReader {
       // no turns on disk
     }
     return [...new Set(words)];
+  }
+
+  private async startedByPerson(id: SessionId, strict: boolean): Promise<boolean> {
+    try {
+      return await this.sources.startedByPerson(id);
+    } catch (error) {
+      if (strict) throw error;
+      return false;
+    }
   }
 
   private async startedByFerret(id: SessionId, strict: boolean): Promise<boolean> {

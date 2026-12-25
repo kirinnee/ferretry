@@ -85,11 +85,13 @@ describe('SendPathQueueTransport', () => {
 
     should(peer.requests[0]).containEql({ senderSessionId: PEER, origin: { kind: 'agent', ferret: PEER } });
     should(peer.requests[0]).not.have.property('notice');
+    // The Board speaks as itself: the `board` flag, never a notice (a notice is the daemon's own word with no part to name).
     should(daemon.requests[0]).containEql({
       origin: AGENT_ORIGIN,
-      notice: true,
+      board: true,
       by: { kind: 'ferretry', feature: 'Board' },
     });
+    should(daemon.requests[0]).not.have.property('notice');
     should(daemon.requests[0]).not.have.property('senderSessionId');
   });
 
@@ -314,7 +316,8 @@ describe('typedRequestOf', () => {
     const board = typedRequestOf(one(message({ sender: 'daemon', by: { kind: 'ferretry', feature: 'Board' } })));
 
     should(wake).containEql({ notice: true, monitor: true });
-    should(board).containEql({ notice: true });
+    should(board).containEql({ board: true });
+    should(board).not.have.property('notice');
     should(board).not.have.property('monitor');
   });
 
