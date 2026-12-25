@@ -12,7 +12,8 @@ import { bootRealDaemon } from './support/real-daemon.ts';
  * `task triage`, `task spec`, the flags `--parent`, `--approval` and `--private`, and `fy signal done`. A command may stop at
  * its own first refusal (a round needs a builder that can start, a watch waits for the owner's yes); what is proved is that
  * the words parse and reach the right check, never a usage error. The Loops commands (`round`, `watch`), on and off, are in
- * `board-steps-loops-real-daemon.test.ts` (two files, so each stays far under the 30 s a test file may take).
+ * `board-steps-loops-real-daemon.test.ts` and `board-steps-loops-off-real-daemon.test.ts` (one daemon in each of the three files, so
+ * each stays far under the 30 s a test file may take).
  */
 
 setDefaultTimeout(180_000);
