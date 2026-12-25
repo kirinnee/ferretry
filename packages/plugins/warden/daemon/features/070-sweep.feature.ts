@@ -4,7 +4,9 @@ import { boardReader } from '../board.ts';
 import { StateMachineMembers, StateOutageStore, StateWardenJevCheckLog } from '../adapters/index.ts';
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
 import { onceFiled } from '../lib/filed-reports.ts';
+import { tellDriven } from '../lib/driven-sightings.ts';
 import { fleetAccountHealth } from '../lib/fleet-account-health.ts';
+import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { conversationStuckInbox, conversationStuckInput, drivenFerrets } from '../stuck-ports.ts';
 import { keptJobsSection } from '../lib/focus-task.ts';
 import { INBOX_STUCK_REF, StuckInboxList } from '../lib/inbox-stuck-list.ts';
@@ -125,6 +127,30 @@ function register({
     // The zone a device really reported (memory only): a message that names a time says it there. None: UTC, named.
     reportedZone: () => host.usage()?.reportedTimeZone?.(),
     feed: { board: async ferret => await agenda.feed(ferret) },
+    // The ferrets the owner drives: seen and told, nothing pressed, started or stopped (`lib/driven-sightings.ts`).
+    driven: {
+      tell: async sightings => {
+        const mask = async (text: string): Promise<string> =>
+          await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text));
+        await tellDriven(
+          {
+            standing: async (sessionId, sourceRef) => await agenda.noticeStanding(sessionId, sourceRef),
+            raise: async (sessionId, notice) =>
+              (await agenda.notice(sessionId, {
+                sourceRef: notice.sourceRef,
+                subject: await mask(notice.subject),
+                why: await mask(notice.why),
+                context: await mask(notice.context),
+                howToResolve: notice.howToResolve,
+              })) !== 'rejected',
+            open: async () => (await agenda.openOldNotices()).map(({ id, key }) => ({ id, key })),
+            close: async ids => await agenda.closeOldNotices(ids),
+            nameOf: async sessionId => (await ferrets.get(sessionId as FerretId).catch(() => undefined))?.name,
+          },
+          sightings,
+        );
+      },
+    },
     fleet: {
       fleet: async () => {
         const fleet = await fleetNow();
