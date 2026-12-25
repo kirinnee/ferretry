@@ -12649,6 +12649,143 @@ async function s108(rig: Rig, w: World): Promise<void> {
   );
 }
 
+async function s109(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S109',
+    'WARDEN FULL LOOK, another model each time (investigator ferret on a login that is not the one of the flagged ferret, two looks on two models) (MODEL: made up)',
+    async api => {
+      const { m } = w;
+      const mode = process.env.MW_L_MODE ?? 'three';
+      api.seen(
+        `${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up; MW_L_MODE=${mode} (three: a:m1 b:m1 c:m2 | only: a alone | same: a:m1 b:m1)`,
+      );
+      const fileEtag = async (path: string): Promise<string> => {
+        const cur = await rig.api(m, 'GET', `/v1/config/file?path=${path}`);
+        try {
+          return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+        } catch {
+          return '';
+        }
+      };
+      const putFile = async (path: string, text: string): Promise<number> =>
+        (await rig.api(m, 'PUT', '/v1/config/file', { path, text, etag: await fileEtag(path) })).status;
+      const confirmHeld = async (): Promise<void> => {
+        const status = await rig.api(m, 'GET', '/v1/config/status');
+        const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
+        for (const held of pending)
+          await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+      };
+      const names = mode === 'only' ? ['la'] : mode === 'same' ? ['la', 'lb'] : ['la', 'lb', 'lc'];
+      const models: Record<string, string> = {
+        la: 'claude-haiku-5-5',
+        lb: 'claude-haiku-5-5',
+        lc: 'claude-sonnet-5-5',
+      };
+      for (const n of names) {
+        await rig.api(m, 'POST', '/v1/secrets', { name: `WALK_L_${n.toUpperCase()}`, value: `made-up-oauth-${n}` });
+        await putFile(
+          `logins/walk-${n}.yaml`,
+          `harness: claude-code\nstore: environment\nenv:\n  CLAUDE_CODE_OAUTH_TOKEN: \${secret:WALK_L_${n.toUpperCase()}}\n`,
+        );
+      }
+      await confirmHeld();
+      for (const n of names) {
+        await rig.fy(m, ['profile', 'build', `walk-plain-claude-${n}`, '--layer', 'instructions/walk-main', '--yes']);
+        const add = await rig.fy(m, [
+          'runtime',
+          'add',
+          `claude-${n}`,
+          '--login',
+          `walk-${n}`,
+          '--profile',
+          `walk-plain-claude-${n}`,
+          '--yes',
+        ]);
+        api.seen(`runtime claude-${n} (${models[n]}): add exit ${add.code}`);
+        await confirmHeld();
+      }
+      await rig.waitFor(
+        'the made-up runtimes are listed',
+        async () => {
+          const r = await rig.fy(m, ['runtimes']);
+          return r.code === 0 && names.every(n => r.out.includes(`claude-${n}`));
+        },
+        60_000,
+        1000,
+      );
+      const accounts = names.map(n => `  - agent: claude-${n}\n    model: ${models[n]}\n`).join('');
+      const wst = await putFile(
+        'warden.yaml',
+        `enabled: true\nlayers: { jev: false, llm: true }\ncaps: { investigationUsdPerDay: 5, maxInvestigationsPerHour: 20 }\nmaxAssignedWardens: 1\nfailover: { policy: round_robin }\naccounts:\n${accounts}`,
+      );
+      await confirmHeld();
+      api.seen(
+        `warden.yaml written: ${String(wst)}; in effect: ${flat((await rig.api(m, 'GET', '/v1/warden/config')).text).slice(0, 260)}`,
+      );
+      // the flagged ferret works on login A
+      const r = await rig.fy(m, [
+        'new',
+        '--runtime',
+        'claude-la',
+        '--cwd',
+        PROJECT,
+        '--name',
+        'Flagged on A',
+        'SAY: working on it',
+      ]);
+      const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+      if (id === undefined) {
+        api.broken(`fy new failed: ${flat(r.out + r.err).slice(0, 200)}`);
+        return;
+      }
+      await sleep(30_000);
+      const looks = mode === 'only' ? 1 : 2;
+      for (let k = 1; k <= looks; k += 1) {
+        const inv = await rig.api(m, 'POST', '/v1/warden/investigate', {
+          sessionId: id,
+          note: `walk look ${String(k)}`,
+        });
+        api.seen(`look ${String(k)} asked: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 220)}`);
+        await sleep(100_000);
+      }
+      // what the looks recorded: the provenance sidecars and the journal lines of the Warden
+      const found = spawnSync('find', [m.home, '-iname', '*provenance*'], { encoding: 'utf8' })
+        .stdout.split('\n')
+        .filter(l => l !== '');
+      api.seen(`provenance files: ${String(found.length)}`);
+      for (const file of found.slice(0, 6)) {
+        let text = '';
+        try {
+          text = readFileSync(file, 'utf8');
+        } catch {
+          text = '(unreadable)';
+        }
+        api.seen(`  provenance ${file.split('/').slice(-2).join('/')}: ${flat(text).slice(0, 700)}`);
+      }
+      const wl: string[] = [];
+      try {
+        for (const lf of readdirSync(join(m.home, 'logs'))) {
+          for (const l of readFileSync(join(m.home, 'logs', lf), 'utf8').split('\n')) {
+            if (!l.includes('"scope":"warden"') || l.includes('trace_') || l.includes('slow to read')) continue;
+            if (/rotation|investigat|spawn|nobody|look|skipped/iu.test(l)) wl.push(flat(l.slice(0, 420)));
+          }
+        }
+      } catch {
+        wl.push('(no logs folder)');
+      }
+      api.seen(`warden log lines (rotation / investigation): ${String(wl.length)}`);
+      for (const l of wl.slice(0, 14)) api.seen(`  ${l}`);
+      const ag = await rig.api(m, 'GET', '/v1/warden/agenda');
+      api.seen(`warden agenda: HTTP ${String(ag.status)} ${flat(ag.text).slice(0, 500)}`);
+      const st = await rig.api(m, 'GET', '/v1/warden/status');
+      const sentence = /nobody else could look[^"]{0,120}/iu.exec(st.text + ag.text)?.[0];
+      api.seen(
+        `'nobody else could look at it' seen: ${String(sentence !== undefined)}${sentence === undefined ? '' : ` (${sentence})`}`,
+      );
+    },
+  );
+}
+
 async function s104(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S104',
@@ -14086,6 +14223,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S106')) await s106(rig, w);
     if (only?.includes('S107')) await s107(rig, w);
     if (only?.includes('S108')) await s108(rig, w);
+    if (only?.includes('S109')) await s109(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
@@ -14165,6 +14303,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S106')) await s106(rig, w);
     if (only?.includes('S107')) await s107(rig, w);
     if (only?.includes('S108')) await s108(rig, w);
+    if (only?.includes('S109')) await s109(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
