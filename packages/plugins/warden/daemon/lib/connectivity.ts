@@ -26,6 +26,7 @@ import {
   type Online,
   type Reach,
   SILENT_CONFIRM_MS,
+  SILENT_LAPSE_MS,
   silenceOf,
   TEST_FRESH_MS,
   VERDICT_BOUND_MS,
@@ -58,6 +59,8 @@ export class Connectivity {
   private fresh: { readonly at: number; readonly state: Online; readonly silent: boolean } | undefined;
   /** When the first of a run of silent tests was taken (memory only): a second one this long after is the outage. */
   private silentSince: number | undefined;
+  /** When the latest silent test was taken: a run of silent tests lapses after {@link SILENT_LAPSE_MS} without one. */
+  private silentLast: number | undefined;
   private running: Promise<Online> | undefined;
   private abortRunning: (() => void) | undefined;
   private generation = 0;
@@ -153,6 +156,7 @@ export class Connectivity {
     this.running = undefined;
     this.fresh = undefined;
     this.silentSince = undefined;
+    this.silentLast = undefined;
     this.down = false;
     this.endedAt = undefined;
     this.cut = undefined;
@@ -197,6 +201,7 @@ export class Connectivity {
         if (settled) return;
         this.generation += 1;
         this.silentSince = undefined;
+        this.silentLast = undefined;
         settle('unknown');
       });
       for (const host of hosts)
@@ -219,9 +224,13 @@ export class Connectivity {
     const state = verdictOf(answers);
     if (state !== 'unknown' || !silenceOf(answers)) {
       this.silentSince = undefined;
+      this.silentLast = undefined;
       return { state, silent: false };
     }
     const now = this.ports.nowMs();
+    // A run of silent tests that went quiet (no silent test for five minutes) is over: this one is the first of a new run.
+    if (this.silentLast !== undefined && now - this.silentLast > SILENT_LAPSE_MS) this.silentSince = undefined;
+    this.silentLast = now;
     this.silentSince ??= now;
     return now - this.silentSince >= SILENT_CONFIRM_MS ? { state: 'offline', silent: false } : { state, silent: true };
   }

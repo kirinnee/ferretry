@@ -3,7 +3,13 @@ import should from 'should';
 import type { Outage } from '../../contract/outages.ts';
 import { Connectivity, type OutageStore } from '../../daemon/lib/connectivity.ts';
 import { gated, OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
-import { type Reach, SILENT_CONFIRM_MS, TEST_FRESH_MS, VERDICT_BOUND_MS } from '../../daemon/lib/outage.ts';
+import {
+  type Reach,
+  SILENT_CONFIRM_MS,
+  SILENT_LAPSE_MS,
+  TEST_FRESH_MS,
+  VERDICT_BOUND_MS,
+} from '../../daemon/lib/outage.ts';
 
 const HOSTS = ['anthropic', 'openai'];
 
@@ -646,6 +652,26 @@ describe('a network that swallows packets (every probe times out)', () => {
     should(await w.connectivity.retest()).equal('online');
     should(w.connectivity.inOutage()).be.false();
     should(w.saved()).eql([{ since: 1_000 + TEST_FRESH_MS + 1, until: 1_000 + 2 * (TEST_FRESH_MS + 1) }]);
+  });
+
+  it('should let a first silent test lapse: another an hour later, with no test between, is a new first and no outage', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    await w.connectivity.check();
+    w.advance(3_600_000);
+    should(await w.connectivity.check()).equal('unknown');
+    should(w.saved()).eql([]);
+    w.advance(TEST_FRESH_MS + 1);
+    should(await w.connectivity.check()).equal('offline');
+  });
+
+  it('should keep the count alive while silent tests keep coming inside the lapse, and stay offline as they go on', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    await w.connectivity.check();
+    for (let round = 0; round < 12; round += 1) {
+      w.advance(SILENT_LAPSE_MS / 6);
+      should(await w.connectivity.check()).equal('offline');
+    }
+    should(w.saved().length).equal(1);
   });
 
   it('should forget the count when the feature is retired', async () => {

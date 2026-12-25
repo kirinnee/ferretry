@@ -19,6 +19,9 @@ export const VERDICT_BOUND_MS = 6_000;
 /** How long a first silent test has to be old before a second one confirms it (two probe deadlines and a margin). */
 export const SILENT_CONFIRM_MS = 20_000;
 
+/** A silent test this old is no first of a run any more: the next silent test is a new first, so two far apart are never an outage. */
+export const SILENT_LAPSE_MS = 300_000;
+
 /**
  * What one probe of one host found: it replied with anything, it failed at the connection (refused, no such name), it got NO
  * ANSWER in time (`silent`: what a network that swallows packets does, and also what one slow provider does), or it proved
