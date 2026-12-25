@@ -36,7 +36,10 @@ export function parseAckArgs(args: readonly string[]): { readonly numbers: numbe
 /** What `fy warden ack` prints: what was taken over, and what was not and why. */
 export function renderAck(answer: WardenAckAnswer): string {
   const lines: string[] = [];
-  if (answer.taken.length > 0) lines.push(`Taken over: ${answer.taken.join(', ')}.`);
+  const up = new Set(answer.passedUp ?? []);
+  const took = answer.taken.filter(id => !up.has(id));
+  if (took.length > 0) lines.push(`Taken over: ${took.join(', ')}.`);
+  if (up.size > 0) lines.push(`Passed up: ${[...up].join(', ')}.`);
   for (const refused of answer.refused) lines.push(`Not taken: ${String(refused.id)}: ${refused.why}.`);
   return `${lines.join('\n')}\n`;
 }
@@ -60,12 +63,7 @@ export default implementCli(manifest, {
             io.err('Say which stop and what happens now: fy warden ack <number> "<what happens now>"\n');
             return 2;
           }
-          const usd = invocation.options['usd'];
           const needsOwner = invocation.options['needs-owner'] === true;
-          if (usd !== undefined && !needsOwner) {
-            io.err('--usd belongs to --needs-owner: it says how much you ask the owner for.\n');
-            return 2;
-          }
           try {
             const answer = WardenAckAnswerSchema.parse(
               await client.call('POST /v1/warden/stops/ack', {
@@ -73,7 +71,6 @@ export default implementCli(manifest, {
                   numbers,
                   outcome: needsOwner ? 'needs-owner' : 'handled',
                   words,
-                  ...(typeof usd === 'string' && usd !== '' ? { amountUsd: Number(usd) } : {}),
                 },
               }),
             );

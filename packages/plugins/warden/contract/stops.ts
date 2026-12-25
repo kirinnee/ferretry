@@ -329,6 +329,8 @@ export type WardenAckBody = z.infer<typeof WardenAckBodySchema>;
 /** What the ack answers: which numbers it took, and which it did not (not asked of this ferret, unknown, already taken). */
 export const WardenAckAnswerSchema = z.strictObject({
   taken: z.array(StopNumberSchema),
+  /** The numbers of `taken` that were only passed UP (`--needs-owner`): nobody took them over yet. */
+  passedUp: z.array(StopNumberSchema).optional(),
   refused: z.array(z.strictObject({ id: StopNumberSchema, why: folded(200) })),
 });
 export type WardenAckAnswer = z.infer<typeof WardenAckAnswerSchema>;
@@ -375,6 +377,8 @@ export interface StopQuestionItem {
   /** Finished work: told once, no answer needed. */
   readonly finished?: boolean;
   readonly ownerOnly?: boolean;
+  /** The one asked before passed it UP and said why: the next one sees it. */
+  readonly passedUp?: { readonly name: string; readonly words: string };
   /** The stop has an `ownerCard` (money): the owner line then asks for `--usd`. */
   readonly aboutMoney?: boolean;
 }
@@ -393,12 +397,22 @@ const WAS: Readonly<Record<StopKind, string>> = { stopped: 'was stopped', paused
  */
 export function stopQuestion(items: readonly StopQuestionItem[], parentName: string): string {
   const open = items.filter(item => item.finished !== true);
-  const lines = [`${parentName}: ${items.length === 1 ? 'a stop' : `${String(items.length)} stops`} to take over.`];
+  const lines = [
+    open.length === 0
+      ? `${parentName}: ${items.length === 1 ? 'a finished ferret was' : `${String(items.length)} finished ferrets were`} stopped. Nothing to do.`
+      : `${parentName}: ${open.length === 1 ? 'a stop needs' : `${String(open.length)} stops need`} your answer.`,
+  ];
   for (const item of items) {
     const more = item.moreFerrets === undefined ? '' : ` and ${String(item.moreFerrets)} more`;
     const subject = item.ferrets.length === 0 ? (item.subject ?? 'Something') : `${item.ferrets.join(', ')}${more}`;
+    // The Warden's own stops say it all in their sentence ("bob was stuck, so the Warden stopped it: ..."): no prefix that says it twice.
+    const head =
+      item.by === 'warden'
+        ? item.sentence
+        : `${subject} ${WAS[item.kind]} by ${pluginName(item.by)}${item.finished === true ? ' (finished work)' : ''}: ${item.sentence}`;
     lines.push(
-      `${String(item.id)}. ${subject} ${WAS[item.kind]} by ${pluginName(item.by)}${item.finished === true ? ' (finished work)' : ''}: ${item.sentence}`,
+      `${String(item.id)}. ${head}`,
+      ...(item.passedUp === undefined ? [] : [`   ${item.passedUp.name} passed it up: ${quoted(item.passedUp.words)}`]),
       ...item.canDo.map(line => `   - ${line}`),
       ...(item.ownerOnly === true
         ? [
@@ -414,11 +428,11 @@ export function stopQuestion(items: readonly StopQuestionItem[], parentName: str
     lines.push(
       `Answer within ${stopMinutes(STOP_STEP_MS)} of this message, or it goes to the next one up (the owner within ${stopMinutes(STOP_REACHES_OWNER_WITHIN_MS)} of the stop):`,
       ackLine(numbers),
-      `If only the owner can handle it: ${needsOwnerLine(
+      `If you cannot decide it: ${needsOwnerLine(
         numbers,
         open.some(item => item.aboutMoney === true),
-      )}`,
-      'An ack starts nothing by itself: say what happens now.',
+      )} (it goes to the next one up, and to the owner when nobody is left)`,
+      'Your answer starts nothing by itself: say what happens now.',
     );
   }
   return lines.join('\n');
@@ -432,10 +446,12 @@ export function needsOwnerWords(why: NeedsOwnerWhy): string {
       : `${why.name} asks for $${why.amountUsd.toFixed(2)} more: ${quoted(why.words)}`;
   if (why.by === 'nobody-acked')
     return why.asked.length === 0
-      ? `nobody took it over within ${stopMinutes(STOP_REACHES_OWNER_WITHIN_MS)}`
-      : `nobody took it over (asked ${why.asked.join(', ')}; ${stopMinutes(STOP_REACHES_OWNER_WITHIN_MS)} at most)`;
+      ? 'nobody took it over in time'
+      : `nobody took it over (asked ${why.asked.join(', ')}: no answer)`;
   if (why.by === 'nobody-can')
-    return `nobody could be asked (${why.passedOver.map(each => `${each.name}: ${each.state.replaceAll('-', ' ')}`).join('; ')})`;
+    return `nobody could be asked (${why.passedOver
+      .map(each => `${each.name}: ${each.state === 'in-this-stop' ? 'stopped too' : each.state.replaceAll('-', ' ')}`)
+      .join('; ')})`;
   return 'it has no parent to ask';
 }
 
