@@ -1,0 +1,376 @@
+/**
+ * LIVE WALK, area 1 (Agenda), at phone size: a person's usual things with the agenda, over a real daemon and a real Chrome.
+ * Test-only and throwaway: made-up words, no model, no login, nothing leaves loopback. Findings are printed as text lines:
+ *   WALK <n> | PASS|FAIL|NOTE | what | detail
+ * and pictures go to FY_WALK_SHOTS (JPEG). Every step is wrapped, so one broken step never hides the next.
+ */
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import type { BrowserContext, Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(900_000);
+const shots = process.env.FY_WALK_SHOTS ?? '/tmp/fy-walk-shots';
+let world: World;
+let page: Page;
+let context: BrowserContext;
+const ids: Record<string, string> = {};
+const consoleErrors: string[] = [];
+let n = 0;
+
+type Call = (method: string, path: string, body: unknown, ferret: string) => Promise<{ status: number; text: string }>;
+const asTalk = (method: string, path: string, body?: unknown) =>
+  (world.adminCall as unknown as Call)(method, path, body, TALK_FERRET);
+
+const say = (kind: 'PASS' | 'FAIL' | 'NOTE', what: string, detail = ''): void => {
+  console.log(`WALK ${String(n)} | ${kind} | ${what}${detail === '' ? '' : ` | ${detail.replace(/\s+/gu, ' ').slice(0, 600)}`}`);
+};
+const sleep = (ms: number) => page.waitForTimeout(ms);
+const shot = async (name: string): Promise<void> => {
+  await page.screenshot({ path: `${shots}/${String(n).padStart(2, '0')}-${name}.jpg`, type: 'jpeg', quality: 70 });
+};
+
+/** What is wrong with the page as a person sees it, without a model: sideways scroll, raw words, an error page. */
+const pageProblems = async (): Promise<string[]> => {
+  const found = await page.evaluate(() => {
+    const out: string[] = [];
+    const root = document.documentElement;
+    if (root.scrollWidth > window.innerWidth + 1) out.push(`sideways scroll: page ${root.scrollWidth} wide in ${window.innerWidth}`);
+    const text = document.body.innerText;
+    if (/\bundefined\b|\[object |\bNaN\b|\bnull\b/u.test(text)) out.push('raw word on the page (undefined / [object / NaN / null)');
+    if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/u.test(text)) out.push('a raw id (uuid) is visible');
+    if (/something went wrong|unexpected error/iu.test(text)) out.push('an error screen');
+    for (const el of Array.from(document.querySelectorAll('button, a, [role=button]'))) {
+      const box = el.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0 && (box.height < 24 || box.width < 24) && (el.textContent ?? '').trim() !== '')
+        out.push(`small tap target ${Math.round(box.width)}x${Math.round(box.height)}: ${(el.textContent ?? '').trim().slice(0, 30)}`);
+    }
+    return out.slice(0, 6);
+  });
+  return found;
+};
+
+const step = async (name: string, body: () => Promise<void>): Promise<void> => {
+  n += 1;
+  try {
+    await body();
+  } catch (error) {
+    say('FAIL', name, error instanceof Error ? error.message.split('\n')[0] : String(error));
+    await shot(`FAIL-${name.replace(/[^a-z0-9]+/giu, '-').slice(0, 30)}`).catch(() => undefined);
+  }
+};
+
+const raise = async (key: string, title: string, extra: Record<string, unknown>): Promise<void> => {
+  const answered = await asTalk('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, {
+    action: 'add',
+    title,
+    subject: title,
+    why: 'Made-up words for a walk of the agenda.',
+    premise: 'The family trip is almost planned.',
+    context: 'Nothing else waits on it.',
+    ...extra,
+  });
+  if (answered.status !== 200) {
+    say('FAIL', `raising ${key}`, `${answered.status}: ${answered.text.slice(0, 300)}`);
+    return;
+  }
+  const items = (JSON.parse(answered.text) as { items: { id: string; subject: string }[] }).items;
+  const fresh = items.find(item => item.subject === title);
+  if (fresh !== undefined) ids[key] = fresh.id;
+  else say('FAIL', `raising ${key}`, 'no item came back');
+};
+
+const board = async (): Promise<{ items: Record<string, unknown>[]; resolved: Record<string, unknown>[] }> => {
+  const got = JSON.parse((await asTalk('GET', `/v1/ferrets/${TALK_FERRET}/agenda`)).text) as {
+    items: Record<string, unknown>[];
+    resolved?: Record<string, unknown>[];
+  };
+  return { items: got.items, resolved: got.resolved ?? [] };
+};
+const isOpen = async (key: string) => (await board()).items.some(item => item.id === ids[key]);
+const resolvedJson = async (key: string): Promise<string> => {
+  const found = (await board()).resolved.filter(item => item.id === ids[key]);
+  return JSON.stringify(found);
+};
+const timesResolved = async (key: string) => (await board()).resolved.filter(item => item.id === ids[key]).length;
+
+beforeAll(async () => {
+  await mkdir(shots, { recursive: true });
+  world = await startWorld({ seed: 11, talk: true, board: false });
+  const hostFile = JSON.parse((await world.adminCall('GET', '/v1/config/file?path=host.yaml')).text) as { etag: string };
+  await world.adminCall('PUT', '/v1/config/file', { path: 'host.yaml', text: 'name: Garden computer\n', etag: hostFile.etag });
+  const opts = (...labels: string[]) => ({ kind: 'multiple-choice', options: labels.map(label => ({ label })) });
+  await raise('choice', 'Which day for the picnic', {
+    howToResolve: 'Which day should the picnic be on?',
+    ask: opts('Saturday', 'Sunday'),
+    recommendation: { decision: 'Saturday', why: 'the forecast is dry.' },
+  });
+  await raise('choice2', 'Who brings the lemonade', {
+    howToResolve: 'Who should bring the lemonade?',
+    ask: opts('Mia', 'Ravi', 'Noor'),
+  });
+  await raise('perm', 'Let the ferret install the photo tool', { ask: { kind: 'permission' }, howToResolve: 'Allow it?' });
+  await raise('perm2', 'Let the ferret delete the old backups', { ask: { kind: 'permission' }, howToResolve: 'Allow it?' });
+  await raise('reply', 'What should the tent be called', {
+    ask: { kind: 'open-question' },
+    howToResolve: 'Give the big tent a name, in your own words.',
+  });
+  await raise('form', 'Plan the picnic basket', {
+    kind: 'form',
+    ask: { kind: 'open-question' },
+    howToResolve: 'Fill in what you want in the basket.',
+    fields: [
+      { id: 'drink', type: 'one', label: 'Which drink?', options: [{ label: 'Lemonade' }, { label: 'Tea' }, { label: 'Water' }] },
+      { id: 'food', type: 'many', label: 'Which food?', options: [{ label: 'Sandwiches' }, { label: 'Fruit' }, { label: 'Cake' }] },
+      { id: 'blanket', type: 'yesno', label: 'Bring a blanket?' },
+      { id: 'note', type: 'text', label: 'Anything else?' },
+    ],
+  });
+  await raise('info', 'The picnic place is booked', { kind: 'info', howToResolve: 'Nothing to decide.' });
+  await raise('later', 'Colour for the garden door', {
+    howToResolve: 'Which colour?',
+    ask: opts('Green', 'Blue'),
+  });
+  await raise('dbl', 'Pick a game for the afternoon', { howToResolve: 'Which game?', ask: opts('Croquet', 'Frisbee') });
+  await raise('off', 'Which hat for the sun', { howToResolve: 'Which hat?', ask: opts('Straw', 'Cap') });
+  const target = await world.pairTarget();
+  ({ context, page } = await world.phone());
+  page.on('console', message => {
+    if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 200));
+  });
+  page.on('pageerror', error => consoleErrors.push(`pageerror: ${error.message.slice(0, 200)}`));
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
+    timeout: 240_000,
+    polling: 500,
+  });
+});
+
+afterAll(async () => {
+  await world?.stop();
+});
+
+const agendaUrl = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda`;
+
+/** Closes first-run cards ("Name this machine", banners) the way a person taps them away. */
+const tidy = async (): Promise<void> => {
+  const later = page.getByRole('button', { name: 'Not now' }).first();
+  if ((await later.count()) > 0) await later.click({ timeout: 3_000 }).catch(() => undefined);
+  for (let round = 0; round < 3; round += 1) {
+    const close = page.locator('button[aria-label^="Dismiss" i], button[aria-label^="Close" i]').first();
+    if ((await close.count()) === 0 || !(await close.isVisible())) return;
+    await close.click().catch(() => undefined);
+    await sleep(250);
+  }
+};
+
+const openAgenda = async (): Promise<void> => {
+  await page.goto(agendaUrl());
+  await page.waitForLoadState('domcontentloaded');
+  await sleep(2_500);
+  await tidy();
+};
+
+/** The open row/card of one item by its words, wherever it is drawn: the list, or the deck's current card. */
+const openItem = async (words: string): Promise<void> => {
+  const row = page.getByText(words, { exact: false }).first();
+  await row.waitFor({ timeout: 15_000 });
+  await row.click();
+  await sleep(1_500);
+};
+
+test('the agenda at 390 wide', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await step('open the agenda and read the list', async () => {
+    await openAgenda();
+    const text = (await page.locator('body').innerText()).slice(0, 1400);
+    say('NOTE', 'what the agenda page says at first look', text);
+    const links = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('a')).slice(0, 14).map(a => `${a.textContent?.trim().slice(0, 30)} -> ${a.getAttribute('href')}`),
+    );
+    say('NOTE', 'links on the agenda page', links.join(' ; '));
+    const buttons = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('button')).slice(0, 24).map(b => (b.textContent ?? b.getAttribute('aria-label') ?? '').trim().slice(0, 28)),
+    );
+    say('NOTE', 'buttons on the agenda page', buttons.join(' ; '));
+    await shot('list');
+    const problems = await pageProblems();
+    say(problems.length === 0 ? 'PASS' : 'FAIL', 'the list reads cleanly at 390', problems.join(' ; '));
+    const open = (await board()).items.length;
+    say(open >= 8 ? 'PASS' : 'FAIL', 'the machine holds the raised items', `${open} open`);
+  });
+
+  await step('read one item: the words, the recommendation, no raw ids', async () => {
+    await openItem('Which day for the picnic');
+    await shot('item-choice');
+    const text = await page.locator('body').innerText();
+    say('NOTE', 'item page words', text.slice(0, 1200));
+    for (const need of ['Which day for the picnic', 'Saturday', 'Sunday'])
+      if (!text.includes(need)) say('FAIL', 'item page misses words', need);
+    const problems = await pageProblems();
+    say(problems.length === 0 ? 'PASS' : 'FAIL', 'the item page reads cleanly at 390', problems.join(' ; '));
+  });
+
+  await step('answer a choice with one tap', async () => {
+    const button = page.locator('[data-answer]').filter({ hasText: 'Sunday' }).first().or(page.getByRole('button', { name: 'Sunday' }).first());
+    await button.click({ timeout: 8_000 });
+    await sleep(2_500);
+    await shot('after-choice');
+    say(await isOpen('choice') ? 'FAIL' : 'PASS', 'a pressed choice leaves the open list', `resolved ${await timesResolved('choice')} time(s): ${(await resolvedJson('choice')).slice(0, 220)}`);
+    say((await timesResolved('choice')) === 1 ? 'PASS' : 'FAIL', 'the answer was applied exactly once');
+    const text = await page.locator('body').innerText();
+    say('NOTE', 'what the owner sees after the tap', text.slice(0, 500));
+  });
+
+  await step('allow one permission, refuse another', async () => {
+    await openAgenda();
+    await openItem('install the photo tool');
+    await shot('item-permission');
+    await page.getByRole('button', { name: /^(allow|approve|yes)/iu }).first().click({ timeout: 8_000 });
+    await sleep(2_000);
+    say((await timesResolved('perm')) === 1 && !(await isOpen('perm')) ? 'PASS' : 'FAIL', 'approve answered once', (await resolvedJson('perm')).slice(0, 240));
+    await openAgenda();
+    await openItem('delete the old backups');
+    await page.getByRole('button', { name: /^(deny|reject|no|refuse)/iu }).first().click({ timeout: 8_000 });
+    await sleep(2_000);
+    say((await timesResolved('perm2')) === 1 && !(await isOpen('perm2')) ? 'PASS' : 'FAIL', 'reject answered once', (await resolvedJson('perm2')).slice(0, 240));
+  });
+
+  await step('answer in words', async () => {
+    await openAgenda();
+    await openItem('What should the tent be called');
+    const box = page.locator('[data-ask-reply] textarea, [data-ask-reply] [contenteditable="true"], [data-ask-reply] [role="textbox"]').first();
+    await box.click();
+    const words = 'The Big Red Tent, with two doors and a flag';
+    await page.keyboard.type(words);
+    await shot('typed-reply');
+    await page.getByRole('button', { name: /^send|^reply|^answer/iu }).first().click({ timeout: 8_000 });
+    await sleep(2_500);
+    const mine = await resolvedJson('reply');
+    say(mine.includes('Big Red Tent') ? 'PASS' : 'FAIL', 'the typed words reached the machine whole', mine.slice(0, 300));
+    say((await timesResolved('reply')) === 1 ? 'PASS' : 'FAIL', 'answered once');
+  });
+
+  await step('fill in a form and send once', async () => {
+    await openAgenda();
+    await openItem('Plan the picnic basket');
+    await shot('form-empty');
+    await page.getByRole('radio', { name: 'Tea' }).first().click({ timeout: 6_000 }).catch(async () => page.getByText('Tea', { exact: true }).first().click());
+    await page.getByRole('checkbox', { name: 'Fruit' }).first().click({ timeout: 6_000 }).catch(async () => page.getByText('Fruit', { exact: true }).first().click());
+    await page.getByRole('checkbox', { name: 'Cake' }).first().click({ timeout: 6_000 }).catch(async () => page.getByText('Cake', { exact: true }).first().click());
+    await page.getByRole('radio', { name: 'Yes' }).first().click({ timeout: 6_000 }).catch(async () => page.getByText('Yes', { exact: true }).first().click());
+    const box = page.locator('[data-ask-reply] textarea, [data-form-field] textarea, [data-ask-reply] [role="textbox"]').first();
+    await box.click().catch(() => undefined);
+    await page.keyboard.type('Napkins please').catch(() => undefined);
+    await shot('form-filled');
+    await page.locator('[data-form-send]').first().click({ timeout: 8_000 });
+    await sleep(2_500);
+    const mine = await resolvedJson('form');
+    say(/Tea/u.test(mine) && /Fruit/u.test(mine) && /Cake/u.test(mine) ? 'PASS' : 'FAIL', 'every field of the form arrived', mine.slice(0, 500));
+    say((await timesResolved('form')) === 1 ? 'PASS' : 'FAIL', 'the form was applied once');
+  });
+
+  await step('"Got it" on a notice', async () => {
+    await openAgenda();
+    await openItem('The picnic place is booked');
+    await shot('item-info');
+    await page.getByRole('button', { name: 'Got it' }).first().click({ timeout: 8_000 });
+    await sleep(2_000);
+    say(!(await isOpen('info')) ? 'PASS' : 'FAIL', 'Got it closes the notice', (await resolvedJson('info')).slice(0, 200));
+  });
+
+  await step('put an item off until later, take it back, change the hour', async () => {
+    await openAgenda();
+    await openItem('Colour for the garden door');
+    const later = page.getByRole('button', { name: /later|snooze|remind/iu }).first();
+    say('NOTE', 'later/snooze control found', String(await later.count()));
+    await later.click({ timeout: 8_000 });
+    await sleep(1_500);
+    await shot('snooze-menu');
+    say('NOTE', 'after pressing Later', (await page.locator('body').innerText()).slice(0, 500));
+    const hour = page.getByRole('button', { name: /1 hour|in an hour|hour/iu }).first();
+    if ((await hour.count()) > 0) await hour.click().catch(() => undefined);
+    await sleep(1_500);
+    const text = JSON.stringify((await board()).items.filter(item => item.id === ids.later));
+    say(/snooz/iu.test(text) ? 'PASS' : 'FAIL', 'the machine holds it as put off', text.slice(0, 260));
+  });
+
+  await step('words typed and not sent survive a reload', async () => {
+    await openAgenda();
+    await openItem('Pick a game for the afternoon');
+    const box = page.locator('[data-ask-reply] textarea, [data-ask-reply] [contenteditable="true"], [data-ask-reply] [role="textbox"]').first();
+    await box.click({ timeout: 8_000 });
+    await page.keyboard.type('Maybe croquet if it is dry');
+    await sleep(800);
+    await page.reload();
+    await sleep(3_000);
+    const text = await page.locator('body').innerText();
+    await shot('after-reload');
+    say(text.includes('Maybe croquet') ? 'PASS' : 'FAIL', 'unsent words are still there after a reload');
+  });
+
+  await step('a double tap answers once', async () => {
+    const button = page.getByRole('button', { name: 'Frisbee' }).first();
+    await button.dblclick({ timeout: 8_000 });
+    await sleep(3_000);
+    say((await timesResolved('dbl')) === 1 ? 'PASS' : 'FAIL', 'two quick taps = one answer', `${await timesResolved('dbl')} resolved`);
+  });
+
+  await step('answer while the computer is off, then it comes back', async () => {
+    await openAgenda();
+    await openItem('Which hat for the sun');
+    world.blackout();
+    await sleep(1_000);
+    await page.getByRole('button', { name: 'Cap' }).first().click({ timeout: 8_000 });
+    await sleep(3_000);
+    await shot('answer-offline');
+    say('NOTE', 'what the owner sees when the answer cannot go', (await page.locator('body').innerText()).slice(0, 600));
+    say(!(await isOpen('off')) ? 'FAIL' : 'PASS', 'the machine has NOT got it yet (it is off)', '');
+    world.endBlackout();
+    await sleep(15_000);
+    await shot('after-back-online');
+    say((await timesResolved('off')) === 1 ? 'PASS' : 'FAIL', 'after it is back the answer arrived exactly once', `${await timesResolved('off')} resolved; ${(await resolvedJson('off')).slice(0, 200)}`);
+  });
+
+  await step('open the agenda while the computer is off', async () => {
+    world.blackout();
+    await page.reload().catch(() => undefined);
+    await sleep(6_000);
+    await shot('open-offline');
+    say('NOTE', 'what the owner sees opening the agenda with the computer off', (await page.locator('body').innerText()).slice(0, 600));
+    const problems = await pageProblems();
+    say(problems.length === 0 ? 'PASS' : 'NOTE', 'offline page', problems.join(' ; '));
+    world.endBlackout();
+    await sleep(10_000);
+  });
+
+  await step('answered items show what was answered', async () => {
+    await openAgenda();
+    const text = await page.locator('body').innerText();
+    await shot('list-after');
+    say('NOTE', 'agenda page after the walk', text.slice(0, 900));
+    say(text.includes('Saturday') || text.includes('Sunday') ? 'PASS' : 'NOTE', 'the answered choice is shown somewhere on the page');
+  });
+
+  await step('the same at 1280', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openAgenda();
+    await shot('list-1280');
+    const problems = await pageProblems();
+    say(problems.length === 0 ? 'PASS' : 'NOTE', 'the page at 1280', problems.join(' ; '));
+  });
+
+  say(consoleErrors.length === 0 ? 'PASS' : 'NOTE', 'console errors during the walk', [...new Set(consoleErrors)].slice(0, 6).join(' ; '));
+  expect(true).toBe(true);
+});
