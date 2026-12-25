@@ -12917,7 +12917,6 @@ async function s110(rig: Rig, w: World): Promise<void> {
           PROJECT,
           '--name',
           'IdleLead',
-          'SAY: lead standing by',
         ]);
         const did = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
         if (r.code !== 0 || did === undefined)
