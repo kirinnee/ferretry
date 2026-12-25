@@ -48,6 +48,8 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
       writes.push({ id, removed: true });
       return WRITTEN;
     },
+    absent: () => false,
+    countedOn: async () => false,
     changed: (id, change) => events.push({ id, change }),
     now: () => tick,
     mintId: () => {
@@ -94,6 +96,17 @@ describe('LoginChangeService', () => {
     should(outcome).deepEqual({ outcome: 'applied' });
     should(writes).deepEqual([{ id: 'work', patch: { label: 'Work' } }]);
     should(events).deepEqual([{ id: 'work', change: 'edited' }]);
+  });
+
+  it('should take back only a login of a name nobody had: a file that is there, or waits for the owner, makes it no new one', async () => {
+    for (const absent of [true, false]) {
+      const { service } = world({ absent: () => absent, etag: async () => 'e' });
+      const add = await service.stage({ kind: 'login.add', id: 'amber', harness: 'claude-code', store: 'ferretry' });
+      await service.apply(add.id, 'route', 'phone');
+      const remove = await service.stage({ kind: 'login.remove', id: 'amber' });
+      should(await service.takesBack(remove.id, 'phone')).equal(absent);
+      should(await service.takesBack(remove.id, 'laptop')).equal(false);
+    }
   });
 
   it('should say which file a change saves and which runtimes are on the login', async () => {
@@ -620,10 +633,10 @@ describe('LoginChangeService: removing a login', () => {
     kind: 'refused',
     reason: 'would_hold',
     issues: [],
-    sentences: ['login "work"\'s daily hard limit in dollars is removed (was 5)'],
+    sentences: ['login "work" is removed, which may leave a budget that counts and stops it'],
   };
-  const BUDGET_FIRST =
-    'This login has a budget, so it was not removed: first drop its budget (you confirm that), then remove the login.';
+  const OWNER_REMOVES =
+    'This login was not removed: a budget may count on it, so only you can remove it. Do it in Ferretry and confirm it there.';
 
   it('should remove a budgeted login in ONE step when the kernel lets the removal in (the owner)', async () => {
     const { service, writes, events } = world({ files: () => BUDGETED });
@@ -636,7 +649,7 @@ describe('LoginChangeService: removing a login', () => {
     should(events).deepEqual([{ id: 'work', change: 'removed' }]);
   });
 
-  it('should refuse a budgeted removal the kernel would hold, naming both steps, with nothing removed or held (the port and the route)', async () => {
+  it('should refuse a removal the kernel would hold, saying who can make it, with nothing removed or held (the port and the route)', async () => {
     const held = world({ files: () => BUDGETED, remove: async () => WOULD_HOLD });
     const port = loginChangesPort(held.service);
 
@@ -648,8 +661,8 @@ describe('LoginChangeService: removing a login', () => {
     }).catch(caught => caught);
 
     should(viaPort.code).equal('login_change_refused');
-    should(viaPort.message).equal(BUDGET_FIRST);
-    should(viaRoute).containDeep({ status: 409, code: 'login_change_refused', message: BUDGET_FIRST });
+    should(viaPort.message).equal(OWNER_REMOVES);
+    should(viaRoute).containDeep({ status: 409, code: 'login_change_refused', message: OWNER_REMOVES });
     should(held.events).deepEqual([]);
     should(held.writes).deepEqual([]);
   });

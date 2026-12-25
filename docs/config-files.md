@@ -98,7 +98,7 @@ that is not there). Three rules, in order:
 2. **Loosening waits for the owner.** An edit that loosens what the machine may spend or what agents may do
    is HELD and the tighter version stays in effect: a Warden layer that spends switched on (Jev, LLM),
    a cap raised, something it may now do alone, its concurrency raised or its cadence shortened; lesson mining turned on or its caps raised; Pack mode switched on, Jev choosing sub-ferret models, a sub-ferret limit or depth raised; an agent control turned on (Ferretry
-   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit in `usage.yaml` raised or removed (a `budget` in a login file is refused when written and warned about when found: nothing measures it), a runtime moved off a login or its file removed, a FIRST `runtimes/<name>.yaml` under the name of the runtime Ferretry makes for another login (the login's id, or its id with Ferretry's suffix: that runtime is in effect without a file, so its first file on another login is a move, not something new), a login put into `withoutRuntime`, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a secret's limits widened — a host or program added, a list cleared to any, or the file deleted ([secrets.md](secrets.md#per-secret-limits)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
+   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit in `usage.yaml` raised or removed (a `budget` in a login file is refused when written and warned about when found: nothing measures it), a login's own file removed (the budgets count by its id, and the file cannot see them), a runtime moved off a login or its file removed, a FIRST `runtimes/<name>.yaml` under the name of the runtime Ferretry makes for another login (the login's id, or its id with Ferretry's suffix: that runtime is in effect without a file, so its first file on another login is a move, not something new), a login put into `withoutRuntime`, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a secret's limits widened — a host or program added, a list cleared to any, or the file deleted ([secrets.md](secrets.md#per-secret-limits)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
    applies at once. A plugin's own write holds every `${secret:NAME}` reference it adds; its one exception is
    `ConfigPort.writeAsCaller`, judged exactly as `write` except that the reference goes into effect when the
    ambient call (read by the kernel, never passed by the plugin, and judged from the standing as it is when the write
@@ -299,7 +299,7 @@ that is not there). Three rules, in order:
 
 A home from a build that took such a first `runtimes/<name>.yaml` without a word is looked through once, at its first start: the
 file stays as it is on disk and waits like a new one. `state/kernel/config-first-look.json` says that this was done; if it cannot be
-read or written, the next start asks again. A file that was changed or removed since keeps the question it has; one that does not
+read or written, the next start asks again. A file that was put right or removed since keeps the question it has; one that does not
 check is looked at again at the next start. Going back to an older build and forward again asks nothing a second time: the older
 build takes a waiting file into effect, and the note is still there.
 
@@ -323,8 +323,8 @@ confirm. Until then the version before it is used.` or `has a mistake in line N.
 good version is used.`; for a login that is not in that list (its first file waits or is broken, or the record of what was in
 effect was lost) a broken file says `No version of it is in effect, so no ferret can start on this login until then.` and a waiting
 one `Until then this file is not used, so no ferret can start on this login.` (the request stays in Settings › Files whether or not a
-page has it open). A held removal reads `Taking away config/logins/<id>.yaml waits for your yes.`; no write holds a removal of a
-login file today, so that sentence is kept for the change that makes it so.
+page has it open). A login file that was taken away waits too (every removal of one does), and the login stays as it is until then:
+`Taking away config/logins/<id>.yaml waits for your yes.`
 
 The watcher reads a fingerprint of the tree (size, modification time and inode per file) when one of the
 tree's directories reports a file event, and every 30 seconds anyway for an event the platform lost — once
@@ -1224,7 +1224,7 @@ mode (docs/harness-dialogs.md). Not reached yet, each a declared GAP:
 write them, but **every add and every change is held** for the owner (each file's rule holds all of them, not only a
 loosening), because instructions are what a ferret is told and a hook is a shell command. The owner's write through `fy`, the app or
 `PUT /v1/config/file` is never held (a paired device confirms it with a passkey: saving or deleting an instructions item in the app
-asks for it before anything is written, because a change that is held is not written at all; so does a change that takes a runtime off its login: moving it to another login, removing it, or removing a login with its runtimes moved or removed, one passkey bound to that staged change); a hand edit or a file copied onto disk is held like any unacknowledged edit until
+asks for it before anything is written, because a change that is held is not written at all; so does a change that takes a runtime off its login: moving it to another login, removing it, or removing a login, with or without runtimes, one passkey bound to that staged change; only a device that takes back the login it added itself within the hour is not asked); a hand edit or a file copied onto disk is held like any unacknowledged edit until
 `fy config confirm`.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
