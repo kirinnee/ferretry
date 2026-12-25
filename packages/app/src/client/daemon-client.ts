@@ -20,7 +20,7 @@ import type { SurfaceEntry } from '../surfaces/registry.ts';
 import { guardedHeldStore, keptRoutes } from './held-routes.ts';
 import { currentLinkClass, LINK_BUDGETS, type LinkClass } from './link-class.ts';
 import { fullJitter } from './link-patience.ts';
-import { untilAborted } from './machine-deadline.ts';
+import { MachineDeadlineError, untilAborted } from './machine-deadline.ts';
 import { DEVICE_NOT_ACCEPTED_SENTENCE } from './sentences.ts';
 import {
   eventOwner,
@@ -301,7 +301,8 @@ async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: number):
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error(`the daemon did not answer within ${Math.round(ms / 1000)} s`));
+      // Named, so that a machine that hangs is an absence like one that is gone (`isCarrierGone`), never a missing key.
+      reject(new MachineDeadlineError(ms, `the daemon did not answer within ${Math.round(ms / 1000)} s`));
     }, ms);
   });
   try {
