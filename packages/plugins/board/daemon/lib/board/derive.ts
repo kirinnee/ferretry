@@ -9,7 +9,7 @@
  * - `origin` and `humanParent` come from the task and its ancestors (`origin.ts`), with the lineage of the
  *   sessions a task was recorded from read through the {@link FerretParents} port.
  */
-import { type Task, type TaskId, type TaskView, type LaneCategory, type Rollup } from '../../../contract/index.ts';
+import type { Task, TaskId, TaskView, LaneCategory, Rollup } from '../../../contract/index.ts';
 import { type BoardIndex, blockedBy, danglingBy, taskCategory, shippedIn } from './graph.ts';
 import { askFerretOf, taskAskedBy, taskOrigin, humanParentOf, type OriginFacts } from './origin.ts';
 import type {
@@ -109,6 +109,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
     askedBy: task.askedBy ?? taskAskedBy(task),
     visibility: taskVisibility(task),
     humanParent: humanParentOf(task, inputs.index, ancestor => taskOrigin(ancestor, origins)),
+    ...(activity.loopNow === undefined ? {} : { loopNow: activity.loopNow }),
     ...workViewFacts(task, {
       index: inputs.index,
       blockedBy: blocked,

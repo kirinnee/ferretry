@@ -320,6 +320,13 @@ export interface TaskActivityFacts {
   readonly lastTouchedAt: string | null;
   readonly touchedBy: string | null;
   readonly activity: TaskActivity;
+  /** The line of the card that says where its loop is, in words with no ids. Absent: nothing was told. */
+  readonly loopNow?: string;
+}
+
+/** What the Board holds of where each task's loop is (`LoopNowBoard`): the words of the card's line, as the activity deriver reads them. */
+export interface LoopNowReader {
+  line(task: string): string | undefined;
 }
 
 /**
