@@ -187,6 +187,19 @@ describe('what an import leaves out of settings and servers: only the refused va
     expect(kept).toEqual({ other: 1 });
   });
 
+  test('a list whose rest is refused only together goes whole, not entry by entry', () => {
+    const { kept, left } = pruneRefused({ args: [`API_TOKEN=${KEY}`, '--api-key', KEY, '--fine'], other: 1 });
+    expect(left.map(item => item.place)).toEqual(['args']);
+    expect(kept).toEqual({ other: 1 });
+  });
+
+  test('a map entry whose NAME is the key is said as "an entry", never by the key', () => {
+    const named = ['sk', 'ant', 'api03', KEY].join('-');
+    const { left } = pruneRefused({ m: { [named]: 'x', keep: 'me' } });
+    expect(left.map(item => item.place)).toEqual(['m.an entry']);
+    expect(JSON.stringify(left)).not.toContain(KEY);
+  });
+
   test('a document with nothing refused comes back as it is', () => {
     const settings = { permissions: { allow: ['Bash(ls)'], deny }, model: 'opus' };
     const { kept, left } = pruneRefused(settings);

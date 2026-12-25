@@ -1338,6 +1338,20 @@ describe('instructions with one line a write rule refuses', () => {
     should(JSON.stringify(plan)).not.containEql(KEY);
   });
 
+  it('should say that a command is no longer blocked when the refused entry sat in the deny list', () => {
+    const settings = JSON.stringify({
+      permissions: { allow: ['Bash(ls)'], deny: ['Bash(rm -rf:*)', `Bash(API_TOKEN=${KEY} ls)`] },
+    });
+    const plan = planImport([claude({ settings: text('/h/.claude/settings.json', settings) }), codex()], {
+      kits: IMPORT_KITS,
+      digest,
+      starters: TEST_STARTERS,
+    });
+    const note = plan.notes.find(item => item.text.includes('permissions.deny, entry 2'));
+    should(note?.text).containEql('no longer blocked');
+    should(JSON.stringify(plan)).not.containEql(KEY);
+  });
+
   it('should import a text whose lines are only ordinary words, hotkeys and cache keys', () => {
     const fine = rules('# Rules', 'cache-key: node-modules-v2', 'hotkey: Ctrl+Shift+K', 'token: Sha256Digest');
     const plan = planImport([claude({ instructions: text('/h/.claude/CLAUDE.md', fine) }), codex()], {

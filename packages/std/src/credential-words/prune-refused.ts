@@ -24,27 +24,33 @@ export function refusedAt(key: string, value: unknown): { readonly name?: string
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+/** A name of a map entry as it may be SAID: never the key itself, when the key is the name (`{"sk-…": "x"}`). */
+const said = (name: string): string => (refusedAt('name', name) === undefined ? name : 'an entry');
+
 /** One value: kept as it is, kept without some of its parts, or gone (`undefined`). */
 function prune(key: string, value: unknown, place: string, left: LeftOut[]): unknown {
   if (Array.isArray(value)) {
     const whole = refusedAt(key, value);
     if (whole === undefined) return value;
     // Only the refused entries go (never the deny list around them); an array refused only as a whole goes whole.
+    const entries: LeftOut[] = [];
     const kept = value.filter((entry: unknown, index) => {
       const refused = refusedAt(key, entry);
-      if (refused !== undefined) left.push({ place: `${place}, entry ${String(index + 1)}`, ...refused });
+      if (refused !== undefined) entries.push({ place: `${place}, entry ${String(index + 1)}`, ...refused });
       return refused === undefined;
     });
-    if (kept.length === value.length) {
+    // Nothing refused alone, or what is kept is still refused together (a flag and its value in two entries): the list goes whole.
+    if (kept.length === value.length || refusedAt(key, kept) !== undefined) {
       left.push({ place, ...whole });
       return undefined;
     }
+    left.push(...entries);
     return kept;
   }
   if (isRecord(value)) {
     if (refusedAt(key, value) === undefined) return value;
     const entries = Object.entries(value).flatMap(([name, item]) => {
-      const pruned = prune(name, item, `${place}.${name}`, left);
+      const pruned = prune(name, item, `${place}.${said(name)}`, left);
       return pruned === undefined ? [] : [[name, pruned] as const];
     });
     return Object.fromEntries(entries);
@@ -66,7 +72,7 @@ export function pruneRefused(settings: Readonly<Record<string, unknown>>): {
   const left: LeftOut[] = [];
   const kept: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(settings)) {
-    const pruned = prune(key, value, key, left);
+    const pruned = prune(key, value, said(key), left);
     if (pruned !== undefined) kept[key] = pruned;
   }
   return { kept, left };
