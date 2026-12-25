@@ -211,3 +211,13 @@ describe('a message to a stopped ferret never starts it by itself', () => {
     expect(warnings.filter(line => line.includes('dropped'))).toHaveLength(2);
   });
 });
+
+describe('the Board’s start refusal reads a ferret it cannot place as one it may not start', () => {
+  test('a ferret nobody has a record of, and a name that is no ferret id, are never started', async () => {
+    const { ferrets } = world('stopped');
+
+    expect(await startRefusal(ferrets, 'nobody')).toContain('stopped on purpose');
+    expect(await startRefusal(ferrets, 'not a ferret id!')).toContain('stopped on purpose');
+    expect(await startRefusal(ferrets, 'f1')).toBeUndefined();
+  });
+});
