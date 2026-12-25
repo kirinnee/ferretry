@@ -2,13 +2,20 @@
  * `POST /v1/plugins/switch`: turn one plugin on or off from a screen, by the SAME rules `fy plugin on|off` follows
  * (`planSwitch` and `switchedPluginsText`, the kernel contract's one reading) and through the SAME door as
  * `PUT /v1/config/file` for `plugins.yaml`: Gate's per-file verdict (`configAccess`), the one config writer, the
- * same loosening hold. There is no second writer and no second opinion about what a switch means.
+ * same loosening rule. There is no second writer and no second opinion about what a switch means.
+ *
+ * TURNING ONE ON LOOSENS. From a paired device it needs a passkey proved for that act, and this route ASKS for it before
+ * anything is written: it answers the same `403` (`loosen-config`) `POST /v1/config/confirm` answers, so the shell shows its
+ * passkey prompt and sends the press again, and the switch is in effect at once. An unlock is not that proof. The press is
+ * held only when something ELSE already waits in the file (a yes to the whole text would be a yes to a line nobody read); it is
+ * then claimed as the person's own save, as `PUT /v1/config/file` claims itself. An edit of the FILE is not this route's: a
+ * hand edit or a ferret's stays held.
  *
  * The daemon picks its plugins at boot, so a written file changes nothing until it restarts: the answer says whether
  * what the daemon runs now differs from what the file now says (`restartNeeded`).
  */
 import { parseBody } from '../../contract/body.ts';
-import { ApiError, jsonResponse } from '../../contract/http.ts';
+import { ApiError, type ApiResponse, jsonResponse } from '../../contract/http.ts';
 import {
   buildPluginGraph,
   type GraphSubject,
@@ -21,6 +28,7 @@ import {
   simpleModePlan,
   switchedPluginsText,
 } from '../../contract/plugin-switch.ts';
+import type { ConfigFilesWriter } from '../../contract/ports.ts';
 import type { RouteHandler } from '../../contract/route.ts';
 import { type ConfigRouteSources, configAccess } from './routes.ts';
 
@@ -142,12 +150,31 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
         } satisfies PluginSwitchAnswer);
       }
       const claim = verdict.claimLoosening;
-      const outcome = await writer.write(target, edit.text, {
-        confirmedLoosening: verdict.mayLoosen === true,
+      // Gate's own request for the passkey, taken where the writer finds that the edit loosens and this call holds no proof.
+      let passkeyAsked: ApiResponse | undefined;
+      const mayLoosen = (): boolean => {
         // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
-        ...(claim === undefined ? {} : { judge: () => claim() }),
-        ...(file === undefined || !file.exists ? {} : { ifMatch: file.etag }),
-      });
+        if (claim?.() === true) return true;
+        const confirm = access.judge(target, 'confirm');
+        if (!confirm.allowed) passkeyAsked = confirm.response;
+        return confirm.allowed;
+      };
+      // Refused rather than held, so the passkey is asked for with the file untouched; over a change that already waits the
+      // writer asks nobody and holds the whole text, so there is nothing to ask a passkey for.
+      const askFirst = claim !== undefined && (file === undefined || file.status.state !== 'held');
+      // The person's own press: claimed before the write, because the file's state moves inside it.
+      const settle = sources.held?.writing({ owner: true }, PLUGINS_FILE);
+      let outcome: Awaited<ReturnType<ConfigFilesWriter['write']>> | undefined;
+      try {
+        outcome = await writer.write(target, edit.text, {
+          confirmedLoosening: verdict.mayLoosen === true,
+          ...(claim === undefined ? {} : { judge: mayLoosen }),
+          ...(askFirst ? { refuseIfHeld: true as const } : {}),
+          ...(file === undefined || !file.exists ? {} : { ifMatch: file.etag }),
+        });
+      } finally {
+        settle?.(outcome?.kind === 'held' ? outcome.etag : undefined);
+      }
       switch (outcome.kind) {
         case 'written':
           return jsonResponse({
@@ -167,6 +194,10 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
         case 'conflict':
           throw new ApiError(409, 'plugins.yaml changed while it was being written; try again', 'config_conflict');
         case 'refused':
+          if (passkeyAsked !== undefined) return passkeyAsked;
+          // Something began to wait in the file since it was read, so nobody was asked: read it again.
+          if (outcome.reason === 'would_hold')
+            throw new ApiError(409, 'plugins.yaml changed while it was being written; try again', 'config_conflict');
           throw new ApiError(
             422,
             `plugins.yaml would not check (${outcome.reason}); nothing was changed`,

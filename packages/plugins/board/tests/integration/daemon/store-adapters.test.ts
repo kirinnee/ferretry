@@ -260,6 +260,26 @@ describe('the review marks file', () => {
     expect(await marks.standing('F1' as never, 2)).toEqual({ kind: 'none', noRounds: 'no-git' });
   });
 
+  test('a mark whose file cannot be written warns and throws: the pass is not kept, and nothing says it was', async () => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    const real = folder.port([REVIEWS]);
+    const unwritable = { ...real, update: async () => ({ ok: false as const, error: new Error('disk full') }) };
+    const marks = new KernelReviewMarks(
+      unwritable as never,
+      REVIEWS as never,
+      () => true,
+      async id => task(id),
+      diagnostics,
+    );
+
+    await expect(marks.mark('F1' as never, { specVersion: 1, sha: SHA, at: AT })).rejects.toThrow(
+      'the board review marks cannot be written',
+    );
+    expect(said.length).toBe(1);
+    expect(folder.files.size).toBe(0);
+  });
+
   test('says off while Loops is off, whatever the file holds', async () => {
     const { marks, folder } = setup({ on: false });
     expect(await marks.standing('F1' as never)).toEqual({ kind: 'off' });

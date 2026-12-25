@@ -132,6 +132,8 @@ export interface BoardWiringNeeds {
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
+  /** Whether rounds are in use (Loops is on): a make spec the rounds cannot read is then refused when it is written. Absent: off. */
+  readonly rounds?: import('./lib/work/spec-service.ts').SpecRounds;
 }
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
@@ -341,7 +343,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ownerWords: new ConversationOwnerWords(needs.conversation),
     threads: new AsksThreads(asks),
     moving: needs.moving,
-    moved: needs.moved,
+    moved: move => builtFirst.moved(move, needs.moved),
     archived,
     stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
     schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
@@ -385,6 +387,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ...{ asks, projectName, note },
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
+    ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),
     effects: { hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret) },
   });
   const work = new WorkService(
@@ -574,6 +577,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
+    // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
+    withoutLoop: async task => await loops.withoutLoop(task.id),
   });
   const turnEnded = async (ferret: string): Promise<void> => {
     await builtFirst
