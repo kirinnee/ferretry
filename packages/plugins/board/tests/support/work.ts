@@ -59,6 +59,10 @@ export const workWorld = (
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
+    /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. Absent: off. */
+    readonly roundsInUse?: boolean;
+    /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
+    readonly repository?: string | null;
     /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
     readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
     /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
@@ -155,6 +159,14 @@ export const workWorld = (
   };
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
+    ...(options.roundsInUse === true
+      ? {
+          rounds: {
+            inUse: () => true,
+            repositoryOf: async () => options.repository ?? (options.repository === null ? null : 'pebble/garden'),
+          },
+        }
+      : {}),
     ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
