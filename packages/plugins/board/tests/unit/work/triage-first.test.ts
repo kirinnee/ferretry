@@ -72,7 +72,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
   it('should name the command to run in one sentence', () => {
     const sentence = triageFirstSentence({ id: 'F1' as TaskId });
 
-    expect(sentence).toContain('fy task triage &F1 --kind');
+    expect(sentence).toContain('fy task triage F1 --kind');
     expect(sentence).toContain('--size');
     expect(sentence).toContain('--risk');
     expect(sentence).toContain('`--no <question>` answer needs `--discovery <inquiry>`');
@@ -253,7 +253,7 @@ describe('the one answer: is this task still in New, why, who does what', () => 
   };
 
   it('should say "triage it" with the command for his ask nobody triaged', () => {
-    expect(answer(ask())).toMatchObject({ kind: 'triage', sentence: expect.stringContaining('fy task triage &F1') });
+    expect(answer(ask())).toMatchObject({ kind: 'triage', sentence: expect.stringContaining('fy task triage F1') });
   });
 
   it('should say the same for a child under it, naming his ask', () => {
@@ -302,7 +302,7 @@ describe('every command a sentence names exists', () => {
     const sentence = triageFirstSentence({ id: 'F1' as TaskId });
     const named = [...sentence.matchAll(/--[a-z-]+/gu)].map(match => match[0]);
 
-    expect(sentence).toContain('`fy task triage &F1 ');
+    expect(sentence).toContain('`fy task triage F1 ');
     expect(verbs.some(each => each.verb === 'task triage')).toBe(true);
     for (const flag of named) expect(flagsOf('task triage')).toContain(flag);
   });
@@ -370,7 +370,7 @@ describe('the tasks a helper holds under his ask start after every triage of it'
     expect(told).toHaveLength(1);
     expect(told[0]).toContain('helper|F2|&F2 stays in New');
     expect(told[0]).toContain('cannot start work while it waits on &F3');
-    expect(told[0]).toContain('Start it with `fy new --task &F2 …`');
+    expect(told[0]).toContain('Start it with `fy new --task F2 …`');
     const all = new Map([stored(world, F1), child].map(each => [each.id, each] as const));
     expect(
       heldInNew(

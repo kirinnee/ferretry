@@ -671,7 +671,7 @@ describe('fy task new', () => {
     should(log).have.length(3);
     should(log[0]).startWith('ok: &F2 created');
     should(log[1]).equal(
-      `diag: &F2 was created but the PR link failed — ${PR_TWO}: GitHub said no\nlink it again: fy task link &F2 --pr <url>`,
+      `diag: &F2 was created but the PR link failed — ${PR_TWO}: GitHub said no\nlink it again: fy task link F2 --pr <url>`,
     );
     should(log[2]).containEql('pull/3: plain string failure');
   });
