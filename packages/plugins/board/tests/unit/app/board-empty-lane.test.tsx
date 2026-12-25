@@ -237,6 +237,37 @@ describe('an empty lane on a phone', () => {
       await page.says('2 tasks in Doing, not here yet');
       expect(page.root.textContent?.includes('Try again')).toBe(refuses);
     });
+
+  it('of a machine that is away, stands under the name this device kept; a project with none keeps the plain words', async () => {
+    const silent = deferred<never>();
+    const away = async () => await silent.promise;
+    const page = await open(
+      { phone: true, search: 'at=built' },
+      {
+        projects: away,
+        version: away,
+        counts: away,
+        find: away,
+        changes: away,
+        peekCounts: async () => ({
+          body: {
+            counts: COUNTS,
+            lanes: { [PROJECT]: { doing: 2 }, [OTHER_PROJECT]: { doing: 1 } },
+            version: 1,
+            quarantined: [],
+          },
+          savedAt: -3_600_000,
+        }),
+        peekProjectNames: async () => [{ id: PROJECT, name: 'atlas' }],
+      },
+    );
+    await page.says('Nothing in Built');
+    await page.says('atlas');
+    expect(page.strips()).toHaveLength(2);
+    expect(page.root.textContent).toContain('A project on Laptop');
+    expect(page.root.textContent).not.toContain('shed');
+    expect(page.root.textContent).toContain('Some project names were not kept on this device.');
+  });
 });
 
 describe('an empty lane on a desktop', () => {

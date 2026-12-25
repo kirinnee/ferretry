@@ -43,6 +43,7 @@ describe('the table', () => {
       'safe-command-question',
       'start-again',
       'dead-monitor-and-waits',
+      'no-sign-of-life',
     ]);
     should(by('never')).eql([
       'idle',
@@ -57,7 +58,6 @@ describe('the table', () => {
       'go-on-after-signin',
       'trust-folder',
       'press-enter-no-choice',
-      'no-sign-of-life',
       'circles-cut-internet',
     ]);
   });

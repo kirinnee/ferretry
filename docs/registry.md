@@ -1265,7 +1265,7 @@ checks.
 member can read the registries they were given, and nothing else on the machine: no capability, no unlock
 of the machine, no place in the device list. One member can have many browsers; each is a **member
 key** that browser made and can never export, plus that browser's own **member passkey**, named
-"‹member› · ‹registry› · ‹publisher›" (for example "Alice · Kirin's skills · kirin-box", at most 64 bytes)
+"‹member› · ‹registry› · ‹publisher›" (for example "Alice · Sam's skills · studio-box", at most 64 bytes)
 so a person can tell their passkeys apart. That name is the publisher's own text and proves nothing. Each
 passkey is filed under its browser's key id, so a synced password manager never replaces one browser's
 passkey with another's.

@@ -16,6 +16,7 @@ import {
   type ItemCreate,
   ItemCreateSchema,
   type ItemDocument,
+  type ItemFact,
   type ItemPage,
   type ItemReplace,
   ItemReplaceSchema,
@@ -102,7 +103,15 @@ import { planAskRow } from '../store/queries.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
 import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
-import { comparedOfItem, comparedOfStored, inItemWords, itemTopicRequestId, optionsOf, toCompared } from './item.ts';
+import {
+  itemWithFact,
+  comparedOfItem,
+  comparedOfStored,
+  inItemWords,
+  itemTopicRequestId,
+  optionsOf,
+  toCompared,
+} from './item.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
 import { clipAtWord } from './clip-at-word.ts';
 import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
@@ -1043,6 +1052,18 @@ export class TopicsService {
     if (kept !== undefined && (storedWords ?? read.agenda.whereWeAre) === words) return { finished: false };
     await this.replaceItem('asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
     return { finished: true };
+  }
+
+  /**
+   * A fact the program knows goes on the item in which `by` told its result ({@link itemWithFact}), through the one door and under the etag just read:
+   * a write in between is refused there, and the caller tries again.
+   */
+  async addFact(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean> {
+    const read = await this.readAgenda(ref, { existing: false });
+    if (read === undefined || read.lead !== meta.by) return false;
+    const item = itemWithFact(read, fact);
+    if (item === undefined) return false;
+    return (await this.replaceItem('asks', ref, { etag: read.etag, item } as never, meta, { ferret: false })).changed;
   }
 
   /**

@@ -207,7 +207,7 @@ export const FilesTab = ({
   // The app's own guard asks before the navigations that go through it (a link to another page). The ones that do not (the
   // ferret list, the browser's Back) cannot lose the text either: drafts live in page memory (and sealed on the device, `file-drafts.ts`), not in this workspace, and the
   // tabs of unsaved drafts are opened again below when this ferret's files are shown again.
-  useReportUnsaved(unsavedPaths.length > 0);
+  useReportUnsaved(unsavedPaths.length > 0, true);
   // A file with text nobody saved always has its tab: coming back to this ferret (after another ferret, Back or a remount)
   // opens the tabs of its drafts again, so the text is one press away and the close question still guards it.
   useEffect(() => {

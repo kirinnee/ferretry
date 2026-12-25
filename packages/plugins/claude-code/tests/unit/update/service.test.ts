@@ -9,7 +9,7 @@ import {
 import type { ClaudeLocation, RunRequest, RunResult, StartupCheck } from '../../../daemon/lib/update/ports.ts';
 import { type HarnessInstalledVersion, VERIFIED_CLAUDE_CODE_VERSION } from '../../../daemon/lib/update/recipes.ts';
 
-const HOME = '/home/kirin';
+const HOME = '/home/sam';
 const PREFIX = `${HOME}/.nvm/versions/node/v22`;
 const CLAUDE = `${PREFIX}/bin/claude`;
 const T0 = Date.parse('2026-10-20T09:00:00.000Z');

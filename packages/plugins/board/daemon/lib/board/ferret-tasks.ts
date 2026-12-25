@@ -306,7 +306,7 @@ export class FerretTasks {
       const notes =
         parent === null
           ? [
-              `The helper's task has no parent, so it is at the top level of the board: \`${this.ports.bin} task reparent ${formatTaskRef({ id })} --parent <id>\` moves it, and \`${this.ports.bin} task focus <id>\` (or \`--task <id>\`) says where your helpers' tasks go next time.`,
+              `The helper's task has no parent, so it is at the top level of the board: \`${this.ports.bin} task reparent ${id} --parent <id>\` moves it, and \`${this.ports.bin} task focus <id>\` (or \`--task <id>\`) says where your helpers' tasks go next time.`,
             ]
           : [];
       return {
@@ -553,18 +553,18 @@ export class FerretTasks {
     const ref = formatTaskRef(task);
     return saidItself
       ? ` Then say done again (\`${bin} signal done\`): until it is triaged the done is not kept.`
-      : ` Then finish ${ref} yourself, with \`${bin} task stage\`: ${this.finishWords(task, bin, ref)}. Do not run \`${bin} signal done\`: it ends you and finishes the task you have in focus.`;
+      : ` Then finish ${ref} yourself, with \`${bin} task stage\`: ${this.finishWords(task, bin)}. Do not run \`${bin} signal done\`: it ends you and finishes the task you have in focus.`;
   }
 
   /** The stage commands that finish `task` once it is triaged: a PR still open must merge first (a stage move does not look at PRs). */
-  private finishWords(task: Task, bin: string, ref: string): string {
+  private finishWords(task: Task, bin: string): string {
     if (livePrs(task).some(pr => pr.state !== 'merged' && pr.state !== 'closed'))
-      return `its PR is still open: wait for the merge (a green merge moves it to built), then \`${bin} task stage ${ref} done\``;
-    if (task.work.kind !== 'make') return `\`${bin} task stage ${ref} done\``;
+      return `its PR is still open: wait for the merge (a green merge moves it to built), then \`${bin} task stage ${task.id} done\``;
+    if (task.work.kind !== 'make') return `\`${bin} task stage ${task.id} done\``;
     // A helper's task under the owner's ask takes the quick path once that ask is triaged: built, then done. The owner's own ask is judged by its triage.
     return task.parent !== null
-      ? `\`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\``
-      : `if you triaged it tiny: \`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\`; otherwise its plan, a yes, and its rounds build it (${roundStartLine(task.id)})`;
+      ? `\`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\``
+      : `if you triaged it tiny: \`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\`; otherwise its plan, a yes, and its rounds build it (${roundStartLine(task.id)})`;
   }
 
   /**

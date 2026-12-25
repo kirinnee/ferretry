@@ -353,7 +353,7 @@ describe('Claude Code 2.1.281 queue on real captures', () => {
  */
 describe('the composer of a titled Claude Code session', () => {
   const POINTER =
-    'Read the file /Users/erng/.ferretry/state/sessions/mvgf1elu-2a90237a/turns/turn-026.md now, then ' +
+    'Read the file /Users/sami/.ferretry/state/sessions/mvgf1elu-2a90237a/turns/turn-026.md now, then ' +
     'carefully follow every instruction inside it. This is your complete task for this turn.';
   const DRAFT =
     "before contiuing, i need to know -- for OCI's warpstream agent -- say they need to talk to OOS " +

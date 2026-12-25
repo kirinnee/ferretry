@@ -21,7 +21,9 @@ export function buildHooks(input: {
   readonly runtimes?: () => Promise<readonly RuntimeHere[]>;
 }) {
   return {
-    'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(input.rounds, input.runtimes) }],
+    'board.round-roles': () => [
+      { id: 'loops', item: roundRolesSource(input.rounds, input.runtimes, input.activeWatches) },
+    ],
     'board.work-dispatch': () => [
       {
         id: 'loops',

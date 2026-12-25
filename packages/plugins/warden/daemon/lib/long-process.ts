@@ -64,6 +64,8 @@ export interface LongState {
   readonly nextLookAt: number;
   /** The lead was told about this command already (once). */
   readonly told?: LongReading;
+  /** The ferret's turn state at the last tick (working, your-turn, ...): a change before the first look re-takes the baseline. */
+  readonly phase?: string;
 }
 
 type LongStep =
@@ -80,6 +82,13 @@ type LongStep =
     };
 
 const MAX_LOOKS = 6;
+/**
+ * A command that is not the youngest at a look (a status line, a hook starts for a moment) or that one look does not see is parked this
+ * long with its looks and its processor sum; it goes on where it was if it comes back. A command really gone is forgotten after it.
+ */
+const PARK_MS = 10 * MINUTE_MS;
+/** How many parked commands one ferret keeps. */
+const MAX_PARKED = 6;
 /** A kept answer is good this long after the last whole look (a ferret at rest has a whole look every 60 s). */
 const KEPT_ANSWER_MS = 2 * MINUTE_MS;
 
@@ -126,10 +135,16 @@ export function screenKeys(screen: string): {
   return { rawKey: keyOf(lines.join('\n')), shapeKey: keyOf(lines.map(lineShape).join('\n')), progress };
 }
 
+/** The screen facts a look read, short enough for one journal line: the same keys the reading compares, never the text. */
+function why(screen: string): { screenKey: string; shapeKey: string; progress: number } {
+  const keys = screenKeys(screen);
+  return { screenKey: keys.rawKey.slice(0, 8), shapeKey: keys.shapeKey.slice(0, 8), progress: keys.progress };
+}
+
 /** Whether the command's name says it is meant to run long: a build, a test run, a server, a watcher. */
 function knownLong(argv: string | undefined): boolean {
   if (argv === undefined) return false;
-  return /\b(?:build|test|tests|bench|compile|tsc|vite|webpack|rollup|esbuild|turbo|nx|make|cmake|ninja|cargo|gradle|mvn|pytest|jest|vitest|playwright|serve|server|dev|watch|install|download|docker|nix)\b/iu.test(
+  return /\b(?:build|test|tests|bench|compile|tsc|vite|webpack|rollup|esbuild|turbo|nx|make|cmake|ninja|cargo|gradle|mvn|pytest|jest|vitest|playwright|serve|server|dev|watch|install|download|docker|nix|gh)\b/iu.test(
     argv,
   );
 }
@@ -192,7 +207,7 @@ function longSentence(input: {
   const how =
     input.reading === 'loop'
       ? 'it keeps printing the same lines again and again (only numbers and clocks change), or it only waits for something elsewhere: look before you stop it'
-      : 'it used no processor time, printed nothing and changed no file in its folder over the last two looks, or it only waits for something elsewhere: look before you stop it';
+      : 'it used no processor time and printed nothing over the last two looks, or it only waits for something elsewhere: look before you stop it';
   return `\`${input.command}\` has run for ${String(minutes(input.nowMs - input.sinceMs))} min and looks broken: ${how}.`;
 }
 
@@ -211,6 +226,8 @@ export function stepLongProcess(input: {
   readonly declared: boolean;
   /** Seen running since (Terminals' own start, when known); else now. */
   readonly seenSinceMs?: number;
+  /** The ferret's turn state now. A command started in the middle of a turn is baselined while the screen is still that turn's. */
+  readonly phase?: string;
 }): LongStep {
   const long = input.declared || knownLong(input.argv);
   const start = input.state?.key === input.key ? input.state : undefined;
@@ -224,10 +241,21 @@ export function stepLongProcess(input: {
     ...(input.facts.filesSignature === undefined ? {} : { filesSignature: input.facts.filesSignature }),
   };
   if (start === undefined) {
-    const next: LongState = { key: input.key, since, looks: [baseline], nextLookAt: firstLookAt(since, long) };
+    const next: LongState = {
+      key: input.key,
+      since,
+      looks: [baseline],
+      nextLookAt: firstLookAt(since, long),
+      ...(input.phase === undefined ? {} : { phase: input.phase }),
+    };
     // A command found already old is looked at when due; its first reading is a baseline.
     return { kind: 'waiting', state: next, hold: true };
   }
+  // A command put in the background ends the turn it began in: the screen then says other words than at the baseline (the turn closing,
+  // the prompt coming back), and a look that compared with it would read "real" for a command that did nothing. Until the first look the
+  // baseline is therefore taken again whenever the ferret's turn state changes; the command's own start (`since`) and look time stay.
+  if (start.looks.length === 1 && input.phase !== undefined && input.phase !== start.phase)
+    return { kind: 'waiting', state: { ...start, looks: [baseline], phase: input.phase }, hold: true };
   if (input.nowMs < start.nextLookAt) {
     const last = start.looks.at(-1);
     return { kind: 'waiting', state: start, hold: last?.reading === 'real' || start.looks.length < 2 };
@@ -243,6 +271,7 @@ export function stepLongProcess(input: {
     looks,
     nextLookAt: input.nowMs + windowAfter(taken, long),
     ...(start.told === undefined ? {} : { told: start.told }),
+    ...(input.phase === undefined ? {} : { phase: input.phase }),
   };
   const before = start.looks.at(-1)?.reading;
   const sure = (reading === 'loop' || reading === 'dead') && before === reading;
@@ -277,6 +306,27 @@ interface LongProcessPorts {
   /** Tell the lead (or say it in one line for a driven ferret). Resolves true when the line was taken; false/throw: tried again at the next look. */
   tell(input: LongProcessTell): Promise<boolean>;
   warn?(what: string, detail: { readonly ferret: string; readonly error: string }): void;
+  /** One journal line for every look that was taken (not for a tick that only waited): what it read, so a walk can see it. */
+  note?(
+    what: string,
+    detail: {
+      readonly ferret: string;
+      readonly key: string;
+      readonly command: string;
+      readonly reading: LongReading | 'sure-loop' | 'sure-dead';
+      readonly holdsOldFlag: boolean;
+      /** Why it read what it read: the command tree's processor activity added up so far (s), the screen's two keys and its progress count. */
+      readonly activitySeconds?: number;
+      readonly screenKey?: string;
+      readonly shapeKey?: string;
+      readonly progress?: number;
+    },
+  ): void;
+  /** One journal line when a command's state starts, goes away or comes back, and why (never its text). */
+  noteState?(
+    what: string,
+    detail: { readonly ferret: string; readonly key: string; readonly why: string; readonly other?: string },
+  ): void;
 }
 
 export class LongProcessService {
@@ -291,6 +341,19 @@ export class LongProcessService {
     { readonly key: string; readonly lastMs: number | undefined; readonly seconds: number }
   >();
 
+  /** Commands that went away for a moment, per ferret and key, with their looks and processor sum: they go on if they come back. */
+  private readonly parked = new Map<
+    string,
+    {
+      readonly ferret: string;
+      readonly state: LongState;
+      readonly activity:
+        | { readonly key: string; readonly lastMs: number | undefined; readonly seconds: number }
+        | undefined;
+      readonly atMs: number;
+    }
+  >();
+
   /** The answer of the last WHOLE look of each ferret, handed back for a look that carries nothing about any command. */
   private readonly kept = new Map<string, { readonly atMs: number; readonly hold: boolean }>();
 
@@ -302,7 +365,7 @@ export class LongProcessService {
    * back the LAST whole look's answer, builds no processor sum and counts as no look. Only a whole look moves the judge.
    */
   async look(
-    target: { readonly id: string; readonly mode?: string },
+    target: { readonly id: string; readonly mode?: string; readonly turnState?: string },
     sample: Pick<LivenessSample, 'subprocessKey' | 'subprocessAlive' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
     nowMs: number,
     declared: boolean,
@@ -310,7 +373,10 @@ export class LongProcessService {
     if (sample.subprocessKey === undefined && sample.treeCpuMs === undefined && sample.subprocessAlive !== false) {
       const kept = this.kept.get(target.id);
       if (kept !== undefined && nowMs - kept.atMs <= KEPT_ANSWER_MS) return kept.hold;
-      this.forget(target.id);
+      // The answer ran out: it holds nothing any more, but the command is NOT forgotten (a busy machine can leave a gap between whole
+      // looks; forgetting there restarted the 15 minutes every time and look 2 never came). A whole look that says no command runs, or
+      // another command's key, ends it.
+      this.kept.delete(target.id);
       return false;
     }
     const hold = await this.lookWhole(target, sample, nowMs, declared);
@@ -319,19 +385,54 @@ export class LongProcessService {
     return hold;
   }
 
+  /** Puts the ferret's current command aside (its looks and processor sum kept) for a while; the ferret then has none. */
+  private park(id: string, nowMs: number, why: string, other?: string): void {
+    const state = this.states.get(id);
+    if (state !== undefined) {
+      this.parked.set(`${id}|${state.key}`, { ferret: id, state, activity: this.activity.get(id), atMs: nowMs });
+      this.ports.noteState?.('warden: long-process command', {
+        ferret: id,
+        key: state.key,
+        why,
+        ...(other === undefined ? {} : { other }),
+      });
+    }
+    this.states.delete(id);
+    this.activity.delete(id);
+    const mine = [...this.parked].filter(([, entry]) => entry.ferret === id);
+    for (const [name, entry] of mine) if (nowMs - entry.atMs > PARK_MS) this.parked.delete(name);
+    const live = mine.filter(([name]) => this.parked.has(name)).toSorted(([, a], [, b]) => a.atMs - b.atMs);
+    for (const [name] of live.slice(0, Math.max(0, live.length - MAX_PARKED))) this.parked.delete(name);
+  }
+
+  /** The key seen now: the command in front goes aside if it is another one, and a parked one with this key goes on where it was. */
+  private comeBack(id: string, key: string, nowMs: number): void {
+    const current = this.states.get(id);
+    if (current !== undefined && current.key !== key) this.park(id, nowMs, 'another command', key);
+    if (this.states.get(id)?.key === key) return;
+    const name = `${id}|${key}`;
+    const parked = this.parked.get(name);
+    this.parked.delete(name);
+    if (parked !== undefined && nowMs - parked.atMs <= PARK_MS) {
+      this.states.set(id, parked.state);
+      if (parked.activity !== undefined) this.activity.set(id, parked.activity);
+      this.ports.noteState?.('warden: long-process command', { ferret: id, key, why: 'came back' });
+    } else this.ports.noteState?.('warden: long-process command', { ferret: id, key, why: 'new command' });
+  }
+
   private async lookWhole(
-    target: { readonly id: string; readonly mode?: string },
+    target: { readonly id: string; readonly mode?: string; readonly turnState?: string },
     sample: Pick<LivenessSample, 'subprocessKey' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
     nowMs: number,
     declared: boolean,
   ): Promise<boolean> {
     const key = sample.subprocessKey;
     if (key === undefined) {
-      this.states.delete(target.id);
-      this.activity.delete(target.id);
+      this.park(target.id, nowMs, 'no command seen');
       return false;
     }
     try {
+      this.comeBack(target.id, key, nowMs);
       const seen = this.activity.get(target.id);
       const base = seen?.key === key ? seen : { key, lastMs: undefined, seconds: 0 };
       const activity =
@@ -353,7 +454,18 @@ export class LongProcessService {
         },
         declared,
         ...(sample.subprocessName === undefined ? {} : { argv: sample.subprocessName }),
+        ...(target.turnState === undefined ? {} : { phase: target.turnState }),
       });
+      if (step.kind !== 'waiting')
+        this.ports.note?.('warden: long-process look', {
+          ferret: target.id,
+          key,
+          command: sample.subprocessName ?? '',
+          reading: step.kind === 'sure' ? (step.reading === 'loop' ? 'sure-loop' : 'sure-dead') : step.reading,
+          holdsOldFlag: step.kind === 'looked' ? step.hold : false,
+          ...(sample.treeCpuMs === undefined ? {} : { activitySeconds: Math.round(activity.seconds * 10) / 10 }),
+          ...(sample.pane === undefined ? {} : why(meaningfulPaneText(sample.pane))),
+        });
       if (step.kind !== 'sure') {
         this.states.set(target.id, step.state);
         return step.hold;
@@ -374,11 +486,5 @@ export class LongProcessService {
       this.ports.warn?.('warden: the long-process look failed', { ferret: target.id, error: String(error) });
       return false;
     }
-  }
-
-  forget(id: string): void {
-    this.states.delete(id);
-    this.activity.delete(id);
-    this.kept.delete(id);
   }
 }

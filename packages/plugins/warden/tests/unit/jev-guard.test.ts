@@ -127,7 +127,9 @@ describe('how the Jev guard reads a choice', () => {
     const byProbability = await decide(
       completion({ triage: { choice: 'leave', probabilities: { leave: 0.7 } } }, { usage: { input_tokens: -1 } }),
     );
-    should(byProbability).match({ verdict: 'leave', confidence: 0.7, inputTokens: 0 });
+    should(byProbability).match({ verdict: 'leave', confidence: 0.7 });
+    // A count that is not a count (-1) is no count: what was sent is charged instead.
+    should(byProbability.inputTokens).be.above(0);
     const neither = await decide(completion({ triage: { choice: 'leave', confidence: 7 } }));
     should(neither).match({ verdict: 'unsure', confidence: 0, failure: { code: 'malformed' } });
   });
@@ -290,5 +292,65 @@ describe('the Jev guard’s own settings', () => {
 
     should(sent[0]).match({ url: 'https://jev.example.test/v1/x', hosts: ['jev.example.test'], timeoutMs: 500 });
     should(sent[0]?.body.model).equal('jev-custom');
+  });
+});
+
+describe('what a call to Jev is charged, so the daily cap can bite', () => {
+  const price = { usdPerMillionInputTokens: 3 };
+  const questions: JevQuestionSet = {
+    snapshot: snapshot(),
+    questions: [{ id: 'q1', question: 'Is it stuck?', yes: 'stuck', no: 'not' }],
+  };
+  const answer = { q1: { choice: 'no', confidence: 0.9 } };
+
+  it('a reply without a token count is charged by the length of what was sent: characters / 3, rounded up', async () => {
+    const { guard, sent } = rig(completion(answer), price);
+
+    const judgement = await guard.judge(questions);
+
+    const tokens = Math.ceil(JSON.stringify(sent[0]?.body).length / 3);
+    should(judgement.failure === undefined).equal(true);
+    should(judgement.inputTokens).equal(tokens);
+    should(judgement.costUsd).be.approximately((tokens / 1_000_000) * 3, 1e-12);
+  });
+
+  it('a reply that names its count is charged by that count', async () => {
+    const { guard } = rig(completion(answer, { usage: { input_tokens: 500_000 } }), price);
+
+    should(await guard.judge(questions)).match({ inputTokens: 500_000, costUsd: 1.5 });
+  });
+
+  it('a reply that cannot be read, a timeout and a 5xx after sending are charged by the same length', async () => {
+    for (const outcome of [completion({}), { kind: 'timeout' }, { kind: 'status', status: 503 }] as const) {
+      const { guard, sent } = rig(outcome, price);
+      const judgement = await guard.judge(questions);
+      should(judgement.failure !== undefined).equal(true);
+      should(judgement.inputTokens).equal(Math.ceil(JSON.stringify(sent[0]?.body).length / 3));
+      should(judgement.costUsd).be.above(0);
+    }
+  });
+
+  it('a call that never left, or that the provider refused before any work, costs nothing', async () => {
+    for (const outcome of [
+      { kind: 'secret_missing' },
+      { kind: 'refused' },
+      { kind: 'unreachable' },
+      { kind: 'status', status: 401 },
+      { kind: 'status', status: 429, retryAfterSeconds: 1 },
+    ] as const) {
+      const { guard } = rig(outcome, price);
+      const judgement = await guard.judge(questions);
+      should(judgement.inputTokens).equal(0);
+      should(judgement.costUsd === undefined).equal(true);
+    }
+  });
+
+  it('the one-choice decision (the connection Test) is charged the same way', async () => {
+    const { guard, sent } = rig({ kind: 'timeout' }, price);
+
+    const decision = await guard.decide(snapshot());
+
+    should(decision.inputTokens).equal(Math.ceil(JSON.stringify(sent[0]?.body).length / 3));
+    should(decision.costUsd).be.above(0);
   });
 });

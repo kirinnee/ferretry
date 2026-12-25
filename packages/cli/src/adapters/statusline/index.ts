@@ -1,9 +1,9 @@
 /** The real ports of `fy statusline`: an atomic write of the login's passive usage file, and the person's own command. */
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { internalRootFolder } from '@ferretry/kernel/contract';
-import type { StatuslinePorts } from '../../lib/commands/statusline.ts';
+import { growingUsage, type StatuslinePorts, type StatuslineUsageRecord } from '../../lib/commands/statusline.ts';
 
 /**
  * `<home>/state/logins/credentials/<id>/usage.json`: where Logins' daemon reads a `store: ferretry` login's passive reading.
@@ -28,6 +28,18 @@ async function runChained(command: string, stdin: string): Promise<number> {
   return await child.exited;
 }
 
+/** The reading already stored, or nothing when there is none or it is not one this program wrote. */
+async function readStored(path: string): Promise<StatuslineUsageRecord | undefined> {
+  try {
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as Partial<StatuslineUsageRecord>;
+    return parsed.version === 1 && parsed.source === 'claude-statusline' && typeof parsed.at === 'number'
+      ? (parsed as StatuslineUsageRecord)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createStatuslinePorts(home: string): StatuslinePorts {
   return {
     now: () => Date.now(),
@@ -37,9 +49,12 @@ export function createStatuslinePorts(home: string): StatuslinePorts {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(credentialId)) return;
       const target = passiveUsagePath(home, credentialId);
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      const stored = await readStored(target);
+      const next = growingUsage(stored, record);
+      if (next === undefined) return;
       const temporary = `${target}.${randomUUID()}.tmp`;
       try {
-        await writeFile(temporary, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+        await writeFile(temporary, `${JSON.stringify(next)}\n`, { mode: 0o600 });
         await chmod(temporary, 0o600);
         await rename(temporary, target);
       } catch (error) {

@@ -29,7 +29,7 @@ const folder = (path: string, repoNames: string[], repoCount = repoNames.length)
 });
 
 const scratch = repo('/home/k/scratch', { ferretsRan: true, lastActivity: '2026-08-06T10:00:00.000Z' });
-const nitroso = folder('/home/k/Workspace/nitroso', ['a', 'b', 'c', 'd']);
+const lantern = folder('/home/k/Workspace/lantern', ['a', 'b', 'c', 'd']);
 
 const view = (
   rows: readonly SuggestedRow[] | null,
@@ -69,12 +69,12 @@ const rowButton = (container: Element, path: string, label: string): Element =>
 
 describe('ProjectSuggestions', () => {
   it('draws one row per suggestion with what is in it, and both buttons', async () => {
-    const mounted = await mount(view([scratch, nitroso]));
+    const mounted = await mount(view([scratch, lantern]));
 
     const rows = [...mounted.container.querySelectorAll('[data-project-suggestion]')];
     expect(rows.map(row => row.getAttribute('data-project-suggestion'))).toEqual([
       '/home/k/scratch',
-      '/home/k/Workspace/nitroso',
+      '/home/k/Workspace/lantern',
     ]);
     expect(must(rows[0], 'the first row').textContent).toContain('Git repo · ferrets ran here, last 2h ago');
     expect(must(rows[1], 'the second row').textContent).toContain('4 repos: a, b, c, d');
@@ -96,7 +96,7 @@ describe('ProjectSuggestions', () => {
   });
 
   it('offers no bulk action, because a make-all is a scan with a delay in front of it', async () => {
-    const mounted = await mount(view([scratch, nitroso]));
+    const mounted = await mount(view([scratch, lantern]));
     const labels = [...mounted.container.querySelectorAll('button')].map(button => button.textContent ?? '');
     expect(labels.some(label => /all/iu.test(label))).toBe(false);
     await mounted.unmount();
@@ -106,13 +106,13 @@ describe('ProjectSuggestions', () => {
     const made: string[] = [];
     const off: string[] = [];
     const mounted = await mount(
-      view([scratch, nitroso], { onConfirm: path => made.push(path), onNotNow: path => off.push(path) }),
+      view([scratch, lantern], { onConfirm: path => made.push(path), onNotNow: path => off.push(path) }),
     );
 
-    await press(rowButton(mounted.container, '/home/k/Workspace/nitroso', 'Make a project'));
+    await press(rowButton(mounted.container, '/home/k/Workspace/lantern', 'Make a project'));
     await press(rowButton(mounted.container, '/home/k/scratch', 'Not now'));
 
-    expect(made).toEqual(['/home/k/Workspace/nitroso']);
+    expect(made).toEqual(['/home/k/Workspace/lantern']);
     expect(off).toEqual(['/home/k/scratch']);
     await mounted.unmount();
   });
@@ -206,11 +206,11 @@ describe('ProjectSuggestions', () => {
 
   it('shows the wait on the row being made and disables every row while any write is open', async () => {
     const mounted = await mount(
-      view([scratch, nitroso], {
-        status: { phase: 'submitting', request: { kind: 'confirmed-discovery', path: '/home/k/Workspace/nitroso' } },
+      view([scratch, lantern], {
+        status: { phase: 'submitting', request: { kind: 'confirmed-discovery', path: '/home/k/Workspace/lantern' } },
       }),
     );
-    expect(rowButton(mounted.container, '/home/k/Workspace/nitroso', 'Making…')).toBeDefined();
+    expect(rowButton(mounted.container, '/home/k/Workspace/lantern', 'Making…')).toBeDefined();
     expect(rowButton(mounted.container, '/home/k/scratch', 'Make a project')).toHaveProperty('disabled', true);
     await mounted.unmount();
   });
