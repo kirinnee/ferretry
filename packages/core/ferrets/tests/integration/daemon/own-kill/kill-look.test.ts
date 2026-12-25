@@ -1,0 +1,283 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { endMarkedProcesses, markedEnvironment, newMark } from '../../../support/end-marked-processes.ts';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { killLookScript } from '../../../../daemon/lib/own-kill/look.ts';
+
+/**
+ * The look a ferret's plain `kill` asks, against MADE-UP processes only: real `sleep` children of this test, a made-up cgroup file
+ * per process (the generator's `cgroupFile` seam: a function argument, no environment switch), a copy of `sh` named `systemd`
+ * and a copy of `sh` named `tmux: server` (the name tmux gives itself). The program only reads: every test also proves that every
+ * made-up process is still alive afterwards. No number here is a real system number, and the list of protected kinds is made up too.
+ */
+const STEM = 'ferretry_fleet';
+const SLICE_PARENT = '/user.slice/user-1000.slice/user@1000.service/ferretry_fleet.slice';
+/** systemd writes a dash in a unit name as backslash x2d. */
+const OWN_STEP = 'my0x\\x2dabc';
+const OWN_ID = 'my0x-abc';
+const OTHER_STEP = 'zz9y\\x2d123';
+const OTHER_ID = 'zz9y-123';
+const ownPath = `${SLICE_PARENT}/${STEM}-${OWN_STEP}.slice/ferretry-agent-${OWN_ID}-abcdef12.scope`;
+const otherPath = `${SLICE_PARENT}/${STEM}-${OTHER_STEP}.slice/ferretry-agent-${OTHER_ID}-abcdef12.scope`;
+const DAEMON_PATH = '/user.slice/user-1000.slice/user@1000.service/ferretry.service';
+/** A value no environment holds: it must never appear in anything the program prints. */
+const CANARY = 'canary-of-this-test-only';
+
+let root: string;
+let look: string;
+let systemdCopy: string;
+let tmuxCopy: string;
+const kids: { kill: () => void; pid: number }[] = [];
+const mark = newMark();
+
+const stateOf = (pid: number): string | undefined => {
+  try {
+    const line = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
+    return line.slice(line.lastIndexOf(')') + 2, line.lastIndexOf(')') + 3);
+  } catch {
+    return undefined;
+  }
+};
+const alive = (pid: number): boolean => stateOf(pid) !== undefined && stateOf(pid) !== 'Z';
+const startOf = (pid: number): string => {
+  const line = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
+  return (
+    line
+      .slice(line.lastIndexOf(')') + 2)
+      .trim()
+      .split(/\s+/u)[19] ?? ''
+  );
+};
+const childrenOf = (pid: number): number[] => {
+  try {
+    return readFileSync(`/proc/${String(pid)}/task/${String(pid)}/children`, 'utf8')
+      .trim()
+      .split(/\s+/u)
+      .filter(Boolean)
+      .map(Number);
+  } catch {
+    return [];
+  }
+};
+
+const place = (pid: number | 'self', path: string): void => {
+  mkdirSync(join(root, 'cg', String(pid)), { recursive: true });
+  writeFileSync(join(root, 'cg', String(pid), 'cgroup'), `0::${path}\n`);
+};
+
+/** One made-up process of `kind`, placed in `path` (none: no cgroup file, so its group cannot be read). */
+function made(argv: readonly string[], options: { path?: string; env?: Record<string, string> } = {}): number {
+  const child = Bun.spawn([...argv], {
+    stdio: ['ignore', 'ignore', 'ignore'],
+    env: markedEnvironment(mark, { PATH: process.env.PATH, ...options.env }),
+  });
+  kids.push(child);
+  if (options.path !== undefined) place(child.pid, options.path);
+  return child.pid;
+}
+const sleeper = (path?: string, env?: Record<string, string>): number =>
+  made(['sleep', '60'], { ...(path === undefined ? {} : { path }), ...(env === undefined ? {} : { env }) });
+/** A process of its own group (its number is the group's): `setsid` makes it the leader. */
+const leader = (argv: readonly string[], path?: string): number =>
+  made(['setsid', ...argv], { ...(path === undefined ? {} : { path }) });
+
+const writeLook = (daemon?: { pid: number; start: string }): void => {
+  writeFileSync(
+    look,
+    killLookScript({
+      stem: STEM,
+      cgroupFile: { before: `${root}/cg/`, after: '/cgroup' },
+      ...(daemon === undefined ? {} : { daemon }),
+    }),
+  );
+  chmodSync(look, 0o755);
+};
+
+interface Run {
+  readonly code: number;
+  readonly out: string;
+  readonly err: string;
+  /** The refused words, in the order they were written. */
+  readonly refused: string[];
+  readonly sentence: string;
+}
+function run(args: readonly (number | string)[], self: string | null = ownPath): Run {
+  rmSync(join(root, 'cg', 'self'), { recursive: true, force: true });
+  if (self !== null) place('self', self);
+  const result = Bun.spawnSync(['sh', look, ...args.map(String)], {
+    env: { PATH: '/usr/bin:/bin', FY_SESSION_ID: OWN_ID, ZZ_CANARY: CANARY },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const out = new TextDecoder().decode(result.stdout);
+  const lines = out.split('\n').filter(Boolean);
+  return {
+    code: result.exitCode,
+    out,
+    err: new TextDecoder().decode(result.stderr),
+    refused: lines.filter(l => l.startsWith('R ')).map(l => l.slice(2)),
+    sentence: lines.find(l => l.startsWith('M '))?.slice(2) ?? '',
+  };
+}
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'fy-kill-look-'));
+  look = join(root, 'kill-look');
+  mkdirSync(join(root, 'cg'), { recursive: true });
+  systemdCopy = join(root, 'systemd');
+  copyFileSync('/bin/sh', systemdCopy);
+  chmodSync(systemdCopy, 0o755);
+  tmuxCopy = join(root, 'tmux: server');
+  copyFileSync('/bin/sh', tmuxCopy);
+  chmodSync(tmuxCopy, 0o755);
+  writeLook();
+});
+
+afterAll(() => {
+  for (const kid of kids) kid.kill();
+  endMarkedProcesses(mark);
+  rmSync(root, { recursive: true, force: true });
+});
+
+const everyoneAlive = (): void => {
+  for (const kid of kids) expect(alive(kid.pid)).toBe(true);
+};
+
+test('what no one protects is not named: this ferret’s own processes, a person’s own, one in no ferret’s group', () => {
+  const own = sleeper(ownPath);
+  const people = sleeper('/user.slice/user-1000.slice/session-3.scope');
+  const answer = run([own, people]);
+  expect(answer).toMatchObject({ code: 0, out: '', refused: [] });
+  everyoneAlive();
+});
+
+test('systemd is found by what it is, not by its number', () => {
+  const stand = made([systemdCopy, '-c', 'sleep 60 & wait'], { path: '/init.scope' });
+  const answer = run([stand]);
+  expect(answer.code).toBe(0);
+  expect(answer.refused).toEqual([String(stand)]);
+  expect(answer.sentence).toContain(`${String(stand)} (systemd)`);
+  everyoneAlive();
+});
+
+test('every tmux server is protected, a copy of sh that carries the name', () => {
+  const tmux = made([tmuxCopy, '-c', 'sleep 60 & wait'], { path: ownPath });
+  const answer = run([tmux]);
+  expect(answer.refused).toEqual([String(tmux)]);
+  expect(answer.sentence).toContain('(a tmux server)');
+  everyoneAlive();
+});
+
+test('this home’s daemon is protected by number AND start time, and what it started in its own cgroup (the voice host)', () => {
+  const daemon = made(['sh', '-c', 'sleep 60 & wait'], { path: DAEMON_PATH });
+  const [voice] = ((): number[] => {
+    for (let tries = 0; tries < 60; tries += 1) {
+      const found = childrenOf(daemon);
+      if (found.length > 0) return found;
+      Bun.sleepSync(50);
+    }
+    throw new Error('the made-up voice host did not appear');
+  })();
+  if (voice === undefined) throw new Error('no voice host');
+  place(voice, DAEMON_PATH);
+  writeLook({ pid: daemon, start: startOf(daemon) });
+  expect(run([daemon, voice]).refused).toEqual([String(daemon), String(voice)]);
+  // the same number with another start time is another process: not the daemon
+  writeLook({ pid: daemon, start: '1' });
+  expect(run([daemon, voice]).refused).toEqual([]);
+  writeLook();
+  everyoneAlive();
+});
+
+test('another ferret’s process is refused, and the sentence names whose it is and the way', () => {
+  const theirs = sleeper(otherPath);
+  const answer = run([theirs]);
+  expect(answer.refused).toEqual([String(theirs)]);
+  expect(answer.sentence).toContain(`${String(theirs)} (ferret ${OTHER_ID})`);
+  expect(answer.sentence).toContain('fy stop <its id>');
+  expect(answer.sentence).toContain('your lead or the agenda');
+  everyoneAlive();
+});
+
+test('a mixed line names only what is protected: own and a person’s go on', () => {
+  const own = sleeper(ownPath);
+  const person = sleeper();
+  const theirs = sleeper(otherPath);
+  const stand = made([systemdCopy, '-c', 'sleep 60 & wait']);
+  expect(run([own, theirs, person, stand]).refused).toEqual([String(theirs), String(stand)]);
+  everyoneAlive();
+});
+
+test('the operand -1 is refused (it means everything); 0 and -0 are this ferret’s own group and stay free', () => {
+  const answer = run(['-1', '0', '-0', '00']);
+  expect(answer.refused).toEqual(['-1']);
+  expect(answer.sentence).toContain('-1 (every process)');
+});
+
+test('a number with zeros in front is the same number, and is answered as it was written', () => {
+  const theirs = sleeper(otherPath);
+  const written = `0000${String(theirs)}`;
+  expect(run([written]).refused).toEqual([written]);
+});
+
+test('a word that is no number is left to the real kill: nothing is asked about it', () => {
+  const theirs = sleeper(otherPath);
+  expect(run(['%1', 'abc', '1x', '--', String(theirs)]).refused).toEqual([String(theirs)]);
+});
+
+test('a group number is refused when it holds a protected process, and only then', () => {
+  // a group of its own whose leader is a made-up systemd: the group holds systemd
+  const holdsSystemd = leader([systemdCopy, '-c', 'sleep 60 & wait']);
+  // a group of another ferret's
+  const theirGroup = leader(['sleep', '60'], otherPath);
+  // this ferret's own group: free
+  const ownGroup = leader(['sleep', '60'], ownPath);
+  // a person's group: free
+  const personsGroup = leader(['sleep', '60']);
+  const answer = run([
+    `-${String(holdsSystemd)}`,
+    `-${String(theirGroup)}`,
+    `-${String(ownGroup)}`,
+    `-${String(personsGroup)}`,
+  ]);
+  expect(answer.refused).toEqual([`-${String(holdsSystemd)}`, `-${String(theirGroup)}`]);
+  expect(answer.sentence).toContain('its group holds systemd');
+  expect(answer.sentence).toContain(`its group holds ferret ${OTHER_ID}`);
+  everyoneAlive();
+});
+
+test('a process whose group cannot be read is refused only when its environment names another ferret', () => {
+  const other = sleeper(undefined, { FY_SESSION_ID: OTHER_ID, ZZ_CANARY: CANARY });
+  const same = sleeper(undefined, { FY_SESSION_ID: OWN_ID });
+  const none = sleeper();
+  const answer = run([other, same, none]);
+  expect(answer.refused).toEqual([String(other)]);
+  expect(answer.sentence).toContain(`${String(other)} (ferret ${OTHER_ID})`);
+  // the value is compared and never shown
+  expect(answer.out + answer.err).not.toContain(CANARY);
+});
+
+test('without a group of its own (limits off) there is no “another ferret’s”: systemd and tmux still hold', () => {
+  const theirs = sleeper(otherPath);
+  const stand = made([systemdCopy, '-c', 'sleep 60 & wait']);
+  expect(run([theirs, stand], null).refused).toEqual([String(stand)]);
+});
+
+test('120 numbers, 100 of them protected: all 100 stay, the 20 own are not named, one sentence names ten and counts the rest', () => {
+  const protectedOnes = Array.from({ length: 100 }, () => sleeper(otherPath));
+  const mine = Array.from({ length: 20 }, () => sleeper(ownPath));
+  const answer = run([...mine.slice(0, 10), ...protectedOnes, ...mine.slice(10)]);
+  expect(answer.refused).toEqual(protectedOnes.map(String));
+  expect(answer.sentence).toContain('left 100 alone');
+  expect(answer.sentence).toContain('and 90 more');
+  expect(answer.sentence.split(`(ferret ${OTHER_ID})`).length - 1).toBe(10);
+  everyoneAlive();
+});
+
+test('it sends nothing, whatever it is given', () => {
+  const procs = [sleeper(otherPath), sleeper(ownPath), made([systemdCopy, '-c', 'sleep 60 & wait'])];
+  run(procs);
+  run(procs.map(p => `-${String(p)}`));
+  everyoneAlive();
+});

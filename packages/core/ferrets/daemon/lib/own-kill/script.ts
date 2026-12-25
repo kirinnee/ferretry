@@ -24,46 +24,33 @@
  * Pure: the text is built from its arguments; the `seams` are function arguments, never environment switches.
  */
 
+import {
+  applyGroupSeams,
+  checkSeamValues,
+  GROUP_RULE,
+  type GroupSeams,
+  REAL_CGROUP_FILE,
+  shellWord,
+} from './group-rule.ts';
+
 /** Where the script looks, and the facts the daemon writes into it. Defaults are the real machine. */
-export interface OwnKillSeams {
-  /** The fleet slice's stem, for example `ferretry_fleet`: a ferret's step is `<stem>-<escaped id>.slice`. */
-  readonly stem: string;
+export interface OwnKillSeams extends GroupSeams {
   /** The scope prefix Terminals gives a ferret's harness and terminals, for example `ferretry-agent`. */
   readonly scopePrefix: string;
-  /** Where one process's cgroup file is: `<before><pid or self><after>`. Real: `/proc/` and `/cgroup`. */
-  readonly cgroupFile?: { readonly before: string; readonly after: string };
   /** The cgroup file system's root. Real: `/sys/fs/cgroup`. */
   readonly cgroupRoot?: string;
-  /** This home's daemon, as it was when the file was written; spared by number AND start time. */
-  readonly daemon?: { readonly pid: number; readonly start: string };
 }
 
-const REAL_CGROUP_FILE = { before: '/proc/', after: '/cgroup' } as const;
 const REAL_CGROUP_ROOT = '/sys/fs/cgroup';
-
-/** One `sh` word: always single-quoted, so a path with a space or a quote stays one word. */
-const shellWord = (value: string): string => `'${value.split("'").join(`'\\''`)}'`;
-
-/** The signal names a `kill` knows are letters and digits only (a `+` for `RTMIN+1`). */
-const SAFE_SEAM = /^[\x20-\x7e]*$/u;
 
 /** The text of both files (they differ only in the name they are called by). */
 export function ownKillScript(seams: OwnKillSeams): string {
   const file = seams.cgroupFile ?? REAL_CGROUP_FILE;
   const root = seams.cgroupRoot ?? REAL_CGROUP_ROOT;
-  for (const value of [seams.stem, seams.scopePrefix, file.before, file.after, root])
-    if (!SAFE_SEAM.test(value) || /[\n\r]/u.test(value))
-      throw new Error('own-kill: a seam holds an unprintable character');
-  const daemonPid = seams.daemon === undefined ? '' : String(Math.trunc(seams.daemon.pid));
-  const daemonStart = seams.daemon === undefined ? '' : seams.daemon.start.replace(/[^0-9]/gu, '');
-  return SCRIPT.replaceAll('@{', '${')
-    .replaceAll('%STEM%', shellWord(seams.stem))
+  checkSeamValues('own-kill', [seams.stem, seams.scopePrefix, file.before, file.after, root]);
+  return applyGroupSeams(SCRIPT, seams)
     .replaceAll('%AGENT%', shellWord(seams.scopePrefix))
-    .replaceAll('%CGBEFORE%', shellWord(file.before))
-    .replaceAll('%CGAFTER%', shellWord(file.after))
-    .replaceAll('%CGROOT%', shellWord(root))
-    .replaceAll('%DPID%', shellWord(daemonPid))
-    .replaceAll('%DSTART%', shellWord(daemonStart));
+    .replaceAll('%CGROOT%', shellWord(root));
 }
 
 // `@{` is `${` (so this file needs no escaping inside a template literal); a `$` followed by anything else is plain.
@@ -85,46 +72,15 @@ say() { printf '%s\n' "$*" >&2; }
 refuse() { say "$name: $1 Nothing was sent."; exit 2; }
 case $name in pkill|killall) ;; *) say "ferretry: this file is called pkill or killall, not $name."; exit 2 ;; esac
 
-# ---- reading /proc the way the kernel writes it: read -r, printf, quoted compares ----
-stat_of() { # $1 pid -> ST_STATE ST_PPID ST_START ; 1 when it is gone or unreadable
-  ST_STATE=
-  ST_PPID=
-  ST_START=
-  { IFS= read -r _l < "/proc/$1/stat"; } 2>/dev/null || return 1
-  _r=@{_l##*) }
-  [ "$_r" != "$_l" ] || return 1
-  set -- $_r
-  [ $# -ge 20 ] || return 1
-  ST_STATE=$1
-  ST_PPID=$2
-  shift 19
-  ST_START=$1
-  return 0
-}
-comm_of() { COMM=; { IFS= read -r COMM < "/proc/$1/comm"; } 2>/dev/null || COMM=; }
+${GROUP_RULE}
 is_shell() { case $COMM in sh|bash|zsh|dash|ash|ksh|mksh|fish|csh|tcsh|nu|pwsh) return 0 ;; esac; return 1; }
-cg_of() { # $1 pid or self -> _cg ; 1 when unreadable
-  _cg=
-  _f="$CGBEFORE$1$CGAFTER"
-  [ -r "$_f" ] || return 1
-  { while IFS= read -r _l; do case $_l in 0::*) _cg=@{_l#0::} ;; esac; done < "$_f"; } 2>/dev/null
-  [ -n "$_cg" ]
-}
 
 # ---- who this ferret is: this script's own slice step, from its own cgroup ----
 nogroup() {
   say "$name: this ferret has no group of its own on this computer (limits are off, or this is not Linux), so nothing was sent. If a process really has to end, name its number to the person and ask."
   exit 1
 }
-cg_of self || nogroup
-case $_cg in */"$STEM"-*) ;; *) nogroup ;; esac
-_rest=@{_cg#*/"$STEM"-}
-_step=@{_rest%%/*}
-case $_step in ?*.slice) ;; *) nogroup ;; esac
-case $_step in *[!A-Za-z0-9_:.\\]*) nogroup ;; esac
-[ "$_step" != "browser.slice" ] || nogroup
-OWN="$STEM-$_step"
-SLICEPATH=@{_cg%%"/$OWN"*}/$OWN
+own_slice || nogroup
 
 # ---- the real pgrep: on the PATH, without this file's own folder ----
 PGREP=
@@ -300,23 +256,7 @@ fi
 spared() { # $1 pid: the harness and what it runs for itself (0 = spare it)
   comm_of "$1"
   [ "$COMM" != "tmux: server" ] || return 0
-  if [ -n "$DPID" ]; then
-    cg_of "$1" && _mine=$_cg || _mine=
-    _x=$1
-    _k=0
-    while [ -n "$_x" ] && [ "$_x" != 0 ] && [ "$_x" != 1 ] && [ $_k -lt 64 ]; do
-      if [ "$_x" = "$DPID" ] && stat_of "$_x" && [ "$ST_START" = "$DSTART" ]; then
-        # the daemon itself, or a child of it that stands in the daemon's own cgroup (a ferret's own program the chain passes
-        # by way of another scope stays endable)
-        [ "$_x" = "$1" ] && return 0
-        cg_of "$_x" && [ "$_cg" = "$_mine" ] && return 0
-        break
-      fi
-      stat_of "$_x" || break
-      _x=$ST_PPID
-      _k=$((_k+1))
-    done
-  fi
+  daemon_family "$1" && return 0
   # the chain from a root down to this pid, top-down in CH; a pid that is below no root is not the harness's
   CH=
   _x=$1
@@ -360,22 +300,6 @@ spared() { # $1 pid: the harness and what it runs for itself (0 = spare it)
   comm_of "$_next"
   if is_shell; then return 1; fi
   return 0
-}
-
-who_is() { # $1 pid -> WHO = own | other | nonf | gone
-  WHO=gone
-  cg_of "$1" || return 0
-  case "/$_cg/" in *"/$OWN/"*) WHO=own; return 0 ;; esac
-  case $_cg in
-    */"$STEM"-*)
-      _t=@{_cg#*/"$STEM"-}
-      _t=@{_t%%/*}
-      case $_t in
-        ?*.slice) if [ "$_t" = "browser.slice" ]; then WHO=nonf; else WHO=other; fi ;;
-        *) WHO=nonf ;;
-      esac ;;
-    *) WHO=nonf ;;
-  esac
 }
 
 KEPT=0; KEPTA=0; OTHER=0; NONF=0; SENT=0; FAILED=0; MISSING=0

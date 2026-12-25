@@ -436,7 +436,26 @@ that is not digits only refuses everything. Signals are the usual names and numb
 
 **With limits off, on a Mac, without Terminals:** there is no slice, so nothing is sent and it says so.
 
-**What it does not stop** (it stops accidents, not intent): `/usr/bin/pkill` by its path, `sudo`, plain `kill`,
+**Plain `kill` (Claude's own shell).** The same hook appends one more function, `function kill`, that stays in the shell (job words such as `%1`
+live only there) and asks a small `sh` program of ours, `kill-look` (in a folder of its own, `state/agent-homes/kill-look`, never the `PATH`
+one), which of the NUMBERS of the line it must leave alone; then it runs the shell's own `builtin kill` on the rest, words and order
+unchanged. The program only reads and prints. It protects: systemd (found by what the process is, never by its number), every `tmux: server`,
+this home's daemon (number and start time) with what it started in its own cgroup (the voice host), **every process in another ferret's
+group** (its shells, servers, tests, harness and Codex: the one group rule `pkill` uses, one text in `group-rule.ts`), the operand `-1`,
+and a process group that holds any of these. A ferret's own group and background jobs, a person's own shell and a process in no ferret's
+group are free. A process whose group cannot be read is refused only when its environment names another ferret (`FY_SESSION_ID`,
+compared and never printed). Only the signal place is read for a skip: a first word `-X`, or `-s X` / `-n X`, then one optional `--`;
+signal 0 and `-l` / `-L` there never ask, and neither does a line of job words. One look per line however many numbers (120 numbers,
+100 protected, all 100 stay), limited to 3 seconds where `timeout` exists. A mixed line runs for what is free and says, in one line,
+whose the others are and the way (`fy stop <id>` for your own child, else your lead or the agenda), and the exit code is 1:
+
+> kill: left 1 alone: 4242 (ferret my0x-abc). A ferret that is your own child: fy stop <its id>; any other: ask your lead or the agenda.
+
+In doubt (the program is missing, fails or is slower) the real kill runs and one line says the look could not be made. Linux only
+(it reads `/proc`); without a slice of its own (limits off) the other ferrets' rule is off and systemd, tmux and the daemon still hold.
+**Not covered, said so:** a child that calls `kill` itself, `/bin/kill`, `env kill`, `xargs kill`, `sh -c` and scripts, and Codex.
+
+**What it does not stop** (it stops accidents, not intent): `/usr/bin/pkill` by its path, `sudo`, a plain `kill` of any other shell (Claude's own is covered above),
 `kill $(pgrep …)`, `systemctl`, `tmux kill-server`, docker. A second command of the same ferret that only _mentions_ a word
 (`bash -c` holds the whole command text, so `pkill -f vite` matches another own `bash -c "…vite…"`) is own and is sent the
 signal. A program in the ferret's own `tmux new -d` may sit outside the slice and is left, called "not a ferret's". Under

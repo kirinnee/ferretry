@@ -31,7 +31,7 @@
  * from the credential and WHEN from its own clock, and refuses a body that says anything more.
  */
 
-import { OWN_KILL_ENV, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import { OWN_KILL_ENV, OWN_KILL_LOOK_ENV, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
 const REPORT_URL = 'http://localhost/v1/ferrets/hook-event';
@@ -207,6 +207,63 @@ const FRONT_FUNCTION = [
   '_fy_own_front',
   `if [ -n "\${ZSH_VERSION-}" ]; then eval 'typeset -ga chpwd_functions; if (( \${+chpwd_functions} )); then chpwd_functions=(_fy_own_back "\${(@)\${(@)chpwd_functions[@]:#_fy_own_back}:#_fy_own_front}" _fy_own_front); else chpwd_functions=(_fy_own_back _fy_own_front); fi'; fi`,
 ];
+/**
+ * A ferret's PLAIN `kill` (docs/ferret-limits.md, "kill"): one function that stays IN the shell, because job words (`%1`) live only
+ * there. It asks a small `sh` program of ours (`kill-look`, in a folder of its own, never the `PATH` one) which of the NUMBERS of the
+ * line carry the system, and runs the shell's own `builtin kill` on the rest, the words and their order unchanged. Written as
+ * `function kill { …; }`, never `kill() {` (an alias of the person's makes the second form a parse error), and made of arrays that
+ * work in zsh and in bash 3.2 and later, also with `set -u` and `set -e`.
+ *
+ * THE SIGNAL PLACE comes first: a first word `-X` (not `--`), or `-s X` / `-n X` (two words), then one optional `--`; what follows are
+ * operands. Only a signal 0 or `-l` / `-L` IN THE SIGNAL PLACE skips the look; an operand 0 is no reason to skip. A line with no
+ * number (job words only) goes straight to the builtin and spawns nothing. ONE call of the program for all the numbers of a line,
+ * limited to 3 seconds where `timeout` exists: when the look fails, is missing or is slower, the real kill runs and ONE line says
+ * the look could not be made. Refused operands are left out of the line; what stays runs, and the program's one sentence says whose
+ * the others are and the way; the exit status is then 1. Nothing refused: the builtin's own words and exit status, nothing printed.
+ */
+const KILL_FUNCTION = [
+  'function kill {',
+  '  [ $# -gt 0 ] || { builtin kill; return $?; }',
+  '  local _fy_o _fy_l _fy_m _fy_r _fy_g _fy_b',
+  '  local -a _fy_all _fy_sig _fy_num _fy_keep _fy_to',
+  '  _fy_all=("$@"); _fy_sig=(); _fy_num=(); _fy_keep=(); _fy_to=()',
+  '  case $1 in',
+  '    -l|-L|-0|-s0|-n0) builtin kill "$@"; return $? ;;',
+  '    -s|-n)',
+  '      case ${2-} in 0|00|"") builtin kill "$@"; return $? ;; esac',
+  '      _fy_sig=("$1" "$2"); shift 2 ;;',
+  '    --) ;;',
+  '    -?*) _fy_sig=("$1"); shift ;;',
+  '  esac',
+  '  if [ "${1-}" = -- ]; then _fy_sig+=("$1"); shift; fi',
+  '  for _fy_o in "$@"; do',
+  `    case \${_fy_o#-} in ''|*[!0-9]*) ;; *) _fy_num+=("$_fy_o") ;; esac`,
+  '  done',
+  '  [ ${#_fy_num[@]} -gt 0 ] || { builtin kill "${_fy_all[@]}"; return $?; }',
+  '  _fy_b="$_fy_own_look/kill-look"',
+  '  command -v timeout >/dev/null 2>&1 && _fy_to=(timeout 3)',
+  '  if _fy_r=$(${_fy_to[@]+"${_fy_to[@]}"} /bin/sh "$_fy_b" "${_fy_num[@]}" 2>/dev/null); then',
+  '    _fy_g="|"; _fy_m=',
+  '    while IFS= read -r _fy_l; do',
+  '      case $_fy_l in',
+  '        "R "*) _fy_g="$_fy_g${_fy_l#R }|" ;;',
+  '        "M "*) _fy_m=${_fy_l#M } ;;',
+  '      esac',
+  '    done <<< "$_fy_r"',
+  '    [ "$_fy_g" != "|" ] || { builtin kill "${_fy_all[@]}"; return $?; }',
+  '    for _fy_o in "$@"; do',
+  '      case $_fy_g in *"|$_fy_o|"*) ;; *) _fy_keep+=("$_fy_o") ;; esac',
+  '    done',
+  '    [ ${#_fy_keep[@]} -eq 0 ] || builtin kill ${_fy_sig[@]+"${_fy_sig[@]}"} "${_fy_keep[@]}" || :',
+  '    printf "%s\\n" "$_fy_m" >&2',
+  '    return 1',
+  '  fi',
+  '  printf "kill: could not look at what is protected; running the real kill\\n" >&2',
+  '  builtin kill "${_fy_all[@]}"',
+  '}',
+];
+/** The end word of the heredoc that carries {@link KILL_FUNCTION} inside the hook text. */
+const KILL_END = 'FY_OWN_KILL_FN';
 /** The end word of the heredoc that carries {@link FRONT_FUNCTION} inside the hook text. */
 const FRONT_END = 'FY_OWN_KILL_END';
 export const claudeOwnKillCommand = (): string =>
@@ -216,9 +273,17 @@ export const claudeOwnKillCommand = (): string =>
     'case $d in *[![:print:]]*) exit 0 ;; esac',
     `e=$(printf '%s' "$d" | sed "s/'/'\\\\\\\\''/g")`,
     `Q="'"`,
+    // The look's folder is optional: a part that could not write the program leaves the variable out, and no `kill` is written.
+    `k="$${OWN_KILL_LOOK_ENV}"; case $k in /*) ;; *) k= ;; esac; case $k in *[![:print:]]*) k= ;; esac; [ -r /proc/self/stat ] || k=`,
+    `l=$(printf '%s' "$k" | sed "s/'/'\\\\\\\\''/g")`,
     `{ printf 'function pkill { %s%s/pkill%s "$@"; }\\n' "$Q" "$e" "$Q"; printf 'function killall { %s%s/killall%s "$@"; }\\n' "$Q" "$e" "$Q"; printf '_fy_own_dir=%s%s%s\\n' "$Q" "$e" "$Q"; cat <<'${FRONT_END}'`,
     ...FRONT_FUNCTION,
     FRONT_END,
+    // The plain `kill`: only where the look's folder was named and `/proc` can be read (there is nothing to look at elsewhere).
+    `[ -z "$k" ] || { printf '_fy_own_look=%s%s%s\\n' "$Q" "$l" "$Q"; cat <<'${KILL_END}'`,
+    ...KILL_FUNCTION,
+    KILL_END,
+    '}',
     '} >> "$CLAUDE_ENV_FILE"',
     ') 2>/dev/null; exit 0',
   ].join('\n');

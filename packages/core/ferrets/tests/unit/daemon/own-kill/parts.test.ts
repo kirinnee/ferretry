@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { OWN_KILL_ENV } from '../../../../contract/index.ts';
-import { OWN_KILL_NAMES, ownKillLaunchParts, type OwnKillPorts } from '../../../../daemon/lib/own-kill/parts.ts';
+import { OWN_KILL_ENV, OWN_KILL_LOOK_ENV } from '../../../../contract/index.ts';
+import {
+  KILL_LOOK_NAME,
+  type KillLookPorts,
+  OWN_KILL_NAMES,
+  ownKillLaunchParts,
+  type OwnKillPorts,
+} from '../../../../daemon/lib/own-kill/parts.ts';
 import { parseDaemonStamp } from '../../../../daemon/lib/own-kill/daemon-stamp.ts';
 import { ownKillScript } from '../../../../daemon/lib/own-kill/script.ts';
 
@@ -158,5 +164,70 @@ describe('the daemon stamp', () => {
     expect(parseDaemonStamp(line('a) (b c'))).toEqual(expected);
     expect(parseDaemonStamp('garbage')).toBeUndefined();
     expect(parseDaemonStamp('4242 (x) S 1 2')).toBeUndefined();
+  });
+});
+
+describe('the look of a ferret’s plain kill, beside the pair', () => {
+  const LOOK = '/home/u/.ferretry/state/agent-homes/kill-look';
+  const lookPorts = (over: Partial<KillLookPorts> = {}) => {
+    const written: { name: string; text: string; mode: number }[] = [];
+    const look: KillLookPorts = {
+      folder: LOOK,
+      isPrivate: async () => true,
+      present: async () => true,
+      publish: async (name, text, mode) => {
+        written.push({ name, text, mode });
+      },
+      ...over,
+    };
+    return { look, written };
+  };
+
+  it('writes the look into a folder of its own (never the PATH one) and names it in a second variable; PATH holds only the pair', async () => {
+    const { look, written } = lookPorts();
+    const parts = await ownKillLaunchParts(ports({ look })).parts({} as never);
+    expect(written.map(f => [f.name, f.mode])).toEqual([[KILL_LOOK_NAME, 0o755]]);
+    expect(written[0]?.text.startsWith('#!/bin/sh')).toBe(true);
+    expect(parts).toEqual([
+      {
+        kind: 'pane-env',
+        plugin: 'ferrets',
+        env: { [OWN_KILL_ENV]: FOLDER, [OWN_KILL_LOOK_ENV]: LOOK },
+        pathPrepend: [FOLDER],
+      },
+    ]);
+  });
+
+  it('without a look folder the part is what it was: one variable, no second', async () => {
+    expect(await ownKillLaunchParts(ports()).parts({} as never)).toEqual([
+      { kind: 'pane-env', plugin: 'ferrets', env: { [OWN_KILL_ENV]: FOLDER }, pathPrepend: [FOLDER] },
+    ]);
+  });
+
+  it('a look that cannot be written leaves its variable out and keeps the pair, saying so once', async () => {
+    const { look } = lookPorts({
+      publish: async () => {
+        throw new Error('disk full');
+      },
+    });
+    const p = ports({ look });
+    const parts = await ownKillLaunchParts(p).parts({} as never);
+    expect(parts).toEqual([
+      { kind: 'pane-env', plugin: 'ferrets', env: { [OWN_KILL_ENV]: FOLDER }, pathPrepend: [FOLDER] },
+    ]);
+    expect(p.published.map(f => f.name)).toEqual([...OWN_KILL_NAMES]);
+    expect(p.warnings.filter(w => w.includes('kill look'))).toHaveLength(1);
+  });
+
+  it('writes again only when its text changed or the file is gone', async () => {
+    let present = true;
+    const { look, written } = lookPorts({ present: async () => present });
+    const source = ownKillLaunchParts(ports({ look }));
+    await source.parts({} as never);
+    await source.parts({} as never);
+    expect(written).toHaveLength(1);
+    present = false;
+    await source.parts({} as never);
+    expect(written).toHaveLength(2);
   });
 });

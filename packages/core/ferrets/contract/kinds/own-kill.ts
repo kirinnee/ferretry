@@ -37,3 +37,9 @@ export function ownKillFunctionVariables(folder: string): Readonly<Record<string
     [FUNCTION_NAMES.killall]: `() { ${quoted('killall')} "$@"; }`,
   };
 }
+
+/**
+ * The variable a launch part sets so a harness hook learns the folder that holds the program a ferret's plain `kill` asks
+ * (`kill-look`). A folder of its own: never the one that goes on `PATH`. Only a WHERE: the program never trusts it.
+ */
+export const OWN_KILL_LOOK_ENV = 'FERRETRY_KILL_LOOK';

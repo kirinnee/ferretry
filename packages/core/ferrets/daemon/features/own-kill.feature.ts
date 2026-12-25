@@ -1,9 +1,11 @@
 import { parseDaemonStamp } from '../lib/own-kill/daemon-stamp.ts';
 import { ownKillDoctor } from '../lib/own-kill/doctor.ts';
-import { OWN_KILL_NAMES, ownKillLaunchParts } from '../lib/own-kill/parts.ts';
+import { KILL_LOOK_NAME, OWN_KILL_NAMES, ownKillLaunchParts } from '../lib/own-kill/parts.ts';
 import type { FerretsFeature } from './types.ts';
 
 const FOLDER = 'own-kill';
+/** The look of a ferret's plain `kill` has a folder of its own: `own-kill` is on the `PATH` of what a ferret opens, this one never is. */
+const LOOK_FOLDER = 'kill-look';
 
 /**
  * Ferretry's own `pkill` and `killall` for every ferret, whether Terminals is on or not (docs/ferret-limits.md): two small
@@ -19,6 +21,27 @@ export default {
     if (!base.ok) return undefined;
     const folder = base.value.replace(/\/\.?$/u, '');
     const at = (name: string) => root.resolve(name);
+    const lookRoot = f.kernel.roots.root('agent-homes', { subfolder: LOOK_FOLDER });
+    const lookBase = lookRoot.resolve('.');
+    const look = lookBase.ok
+      ? {
+          folder: lookBase.value.replace(/\/\.?$/u, ''),
+          isPrivate: async () => {
+            await lookRoot.makeDirectory(lookBase.value, { mode: 0o700 });
+            return (await lookRoot.checkPrivateChain(lookBase.value)).ok;
+          },
+          present: async () => {
+            const found = lookRoot.resolve(KILL_LOOK_NAME);
+            if (!found.ok) return false;
+            return (await lookRoot.lstat(found.value))?.kind === 'file';
+          },
+          publish: async (name: string, text: string, mode: number) => {
+            const found = lookRoot.resolve(name);
+            if (!found.ok) throw new Error('the folder cannot name that file');
+            await lookRoot.publish(found.value, new TextEncoder().encode(text), { mode });
+          },
+        }
+      : undefined;
     const source = ownKillLaunchParts({
       folder,
       isPrivate: async () => {
@@ -55,6 +78,7 @@ export default {
         }
       },
       warn: (message, fields) => f.log.warn(message, fields),
+      ...(look === undefined ? {} : { look }),
     });
     f.late.ownKill = source;
     f.late.ownKillDoctor = ownKillDoctor({
