@@ -11,7 +11,7 @@
  *   Board's own deadline sweep's to write (`failed`), so that trip is answered, never written here.
  */
 import { z } from 'zod';
-import { BoardInstantSchema } from './refs.ts';
+import { BoardInstantSchema, TASK_ID_BODY } from './refs.ts';
 import { CardStageSchema } from './work/phases.ts';
 
 /** A commit as git names it: lower-case hex, SHA-1 or SHA-256. */
@@ -31,7 +31,7 @@ const HoldWordsSchema = z.string().trim().min(1).max(500);
 export const RoundTripKeySchema = z
   .string()
   .max(200)
-  .regex(/^loops\.trip:F[1-9][0-9]*:g[1-9][0-9]*:(?:0|[1-9][0-9]*)$/u);
+  .regex(new RegExp(`^loops\\.trip:${TASK_ID_BODY}:g[1-9][0-9]*:(?:0|[1-9][0-9]*)$`, 'u'));
 
 /** A breaker trip: where it stops the task, in words, and the key of the one Inbox question that asks the owner. */
 export const RoundTripSchema = z.strictObject({

@@ -40,6 +40,7 @@ import { admitted } from './stage-admission.ts';
 import { stagedWork } from './stage-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import type { WorkTask } from './to-scheduler.ts';
+import { unreadFields } from './unread-fields.ts';
 
 const DAEMON: BoardCaller = { kind: 'daemon' };
 
@@ -63,7 +64,7 @@ export class RoundOutcomeService {
   /** The judge passed `id` on `told.sha` under spec version `told.specVersion`: built, or the sentence that says why not. */
   async passed(id: TaskId, told: RoundPass): Promise<RoundMoved> {
     const parsed = RoundPassSchema.safeParse(told);
-    if (!parsed.success) throw invalid(`the pass is not one the board reads: ${parsed.error.message.slice(0, 200)}`);
+    if (!parsed.success) throw invalid(`the board cannot read the pass: ${unreadFields(parsed.error)}`);
     const pass = parsed.data;
     let queued = false;
     // A move to built reads the STORED clash waits: it is admitted by the stage service's own admission (the dependency section, and
@@ -118,7 +119,7 @@ export class RoundOutcomeService {
   /** The breaker tripped `id`: stalled with an owner hold, or (for the deadline) answered and left to the deadline sweep. */
   async tripped(id: TaskId, told: RoundTrip): Promise<RoundMoved> {
     const parsed = RoundTripSchema.safeParse(told);
-    if (!parsed.success) throw invalid(`the trip is not one the board reads: ${parsed.error.message.slice(0, 200)}`);
+    if (!parsed.success) throw invalid(`the board cannot read the trip: ${unreadFields(parsed.error)}`);
     const trip = parsed.data;
     const moved = await this.host.write<{ readonly answer: RoundMoved; readonly written: Task | null }>(
       id,
