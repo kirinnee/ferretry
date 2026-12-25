@@ -903,11 +903,18 @@ export class MoneyService implements RoundMoney {
         this.#blind.actBlind(this.#known, new Error('Loops could not finish a look for five minutes')),
       ).catch(() => undefined);
     const look = mine;
-    try {
-      return await bounded(this.deps.after, LOOK_GIVE_UP_MS, 'the money look', () => look.promise);
-    } catch (error) {
-      look.abandoned = true;
-      throw error;
+    // The job must beat even when this look hangs: wait for the look, but not longer than the fixed time by the host's clock.
+    for (;;) {
+      let cancel = () => {};
+      const late = new Promise<'late'>(resolve => {
+        cancel = this.deps.after(LOOK_GIVE_UP_MS, () => resolve('late'));
+      });
+      const outcome = await Promise.race([look.promise.then(() => 'done' as const), late]).finally(() => cancel());
+      if (outcome === 'done') return;
+      if (this.deps.nowMs() - look.startedAt >= LOOK_GIVE_UP_MS) {
+        look.abandoned = true;
+        throw new Error('the money look did not finish in time');
+      }
     }
   }
 
