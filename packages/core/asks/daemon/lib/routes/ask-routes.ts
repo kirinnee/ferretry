@@ -52,12 +52,8 @@ import { lintAgendaWriting } from '../agenda/writing-lint.ts';
 import type { AsksService } from '../service.ts';
 import { AskUnavailableError } from '../store/ports.ts';
 import type { AskDb } from '../store/rows.ts';
-import {
-  ownerDoorRefusal,
-  SUB_FERRET_MAY_ON_AGENDA,
-  type SubFerretDirectory,
-  subFerretRefusal,
-} from '../sub-ferret/index.ts';
+import { ownerDoor, SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory } from '../sub-ferret/index.ts';
+import { wordsOfAdd } from '../question-words.ts';
 import { parseBody } from './body.ts';
 import { GONE_ACTIONS, gone } from './gone.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
@@ -649,16 +645,17 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     if (!(await ctx.sessions.has(ferret).catch(() => false)))
       throw new NoEffectError(404, 'no such ferret', 'not-found');
     if (caller !== undefined) {
-      const refused = await subFerretRefusal(ctx.subFerrets, caller, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
-      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
-      // A ferret that works by itself (nobody above it to refuse for) never reaches the owner itself: its question is Ferretry's to pass on.
-      const quiet = await ownerDoorRefusal(
+      // A sub-ferret is refused as it always was (naming the nearest ferret above it that still runs); a ferret that works by itself with nobody
+      // above it has its WHOLE question (choices and fields too) passed on by Ferretry, and a notice of it is refused.
+      const refused = await ownerDoor(
         ctx.subFerrets,
         caller,
-        { words: [request.subject, request.why].join('\n\n'), notice: kindOf(request) === 'notice' },
+        'raise an agenda item',
+        SUB_FERRET_MAY_ON_AGENDA,
+        { words: wordsOfAdd(request), notice: kindOf(request) === 'notice' },
         ctx.passToOwner,
       );
-      if (quiet !== null) throw new NoEffectError(403, quiet, 'forbidden');
+      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
     const kind = kindOf(request);
     const focused = caller === undefined ? null : await ctx.focus.focusOf(ferret).catch(() => null);

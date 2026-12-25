@@ -145,6 +145,7 @@ import {
   passedFerret,
   passKey,
   passRequestId,
+  passRoom,
   passTitle,
   passWords,
 } from './pass-to-owner.ts';
@@ -378,7 +379,10 @@ export class AsksService {
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'raise');
     checkRaiseAuthority(parsed, by, caller);
-    if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
+    // A standing ask is a notice or a task, never a question: the ONE exception is Ferretry's own item for a ferret that works by itself (a reply, by
+    // Asks itself, under `autonomous:<ferret>`), which is a standing question by design (one open item per ferret, its questions joined).
+    const ownItem = parsed.kind === 'reply' && passedFerret(parsed.raisedBy, raiseKey ?? null, by) !== null;
+    if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task' && !ownItem)
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     if (near?.reason !== undefined && !storableText(near.reason))
       throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
@@ -412,26 +416,38 @@ export class AsksService {
     question: string,
     label: { readonly name: string; readonly job?: string },
   ): Promise<{ readonly ref: AskRef; readonly joined: boolean }> {
-    const known = await this.#deps.store.keyed(PASS_RAISER, passKey(ferret));
-    const open = known !== undefined && known.state === 'open';
-    const words = passWords(open ? known.why : undefined, question);
-    if (words === undefined)
-      throw new AskRefusedError(
-        `your earlier question is still waiting for the owner on ^${idText(known?.id ?? 0)} and there is no room to add this one: wait for the answer, then ask again`,
-        'full',
+    // ONE AT A TIME PER FERRET: two questions at the same moment both read the same item, so both land in it and both calls are true.
+    return await this.#raises.run(`pass:${ferret}`, async () => {
+      const known = await this.#deps.store.keyed(PASS_RAISER, passKey(ferret));
+      const open = known !== undefined && known.state === 'open';
+      const words = passWords(open ? known.why : undefined, question, label.name);
+      if (words === undefined) {
+        if (!open)
+          throw new AskRefusedError(
+            `your question is ${String(question.trim().length)} characters and the owner's item holds ${String(passRoom(label.name))}: shorten it and ask again`,
+            'invalid',
+          );
+        throw new AskRefusedError(
+          `your earlier question is still waiting for the owner on ^${idText(known?.id ?? 0)} and there is no room to add this one: wait for the answer, then ask again`,
+          'full',
+        );
+      }
+      // The item is ABOUT the ferret and asks in words (a reply): the app shows it with a box on the ferret's own list, and whatever the
+      // owner presses there (his words, Not needed) is typed back into the ferret.
+      const ref = await this.raise(
+        PASS_RAISER,
+        {
+          kind: 'reply',
+          title: passTitle(label.name, label.job),
+          why: words,
+          howToResolve: PASS_SAFETY_LINE,
+          about: { kind: 'ferret', ref: ferret },
+          raisedBy: 'daemon',
+        } as RaiseInput,
+        { requestId: passRequestId(ferret, question, known), raiseKey: passKey(ferret), mode: 'standing' },
       );
-    const ref = await this.raise(
-      PASS_RAISER,
-      {
-        kind: 'task',
-        title: passTitle(label.name, label.job),
-        why: words,
-        howToResolve: PASS_SAFETY_LINE,
-        raisedBy: 'daemon',
-      } as RaiseInput,
-      { requestId: passRequestId(ferret, question, known), raiseKey: passKey(ferret), mode: 'standing' },
-    );
-    return { ref, joined: open };
+      return { ref, joined: open };
+    });
   }
 
   notify(caller: string, input: NoticeInput, meta: RaiseMeta): Promise<AskRef> {
@@ -737,7 +753,14 @@ export class AsksService {
             const answer: AnswerInput = { effect: 'dismiss' };
             const act = this.#act0(by, requestId, row, answer, at);
             statements.push(...insertAct(act));
-            outbox.push(...this.#deliver(row, by, act.answerId, answer));
+            // Ferretry's own item for a ferret that works by itself: what the owner wrote beside "Not needed" goes to the ferret (the ferret
+            // asked in words; a bare dismissal would leave it guessing). Every other ask keeps today's one line.
+            const said = closing.note?.trim() ?? '';
+            const told =
+              said !== '' && passedFerret(row.raised_by, row.raise_key, row.raiser) !== null
+                ? { ...answer, text: clipText(said, MAX_MESSAGE) }
+                : answer;
+            outbox.push(...this.#deliver(row, by, act.answerId, told));
           }
           // The receipt keeps whether this request took effect, so an identical retry answers the same and a different request never borrows it.
           return { statements, changes: [mark(row.id)], outbox, result: { consumed: true } };

@@ -50,14 +50,25 @@ export const passRequestId = (
 export const passTitle = (name: string, job: string | undefined): string =>
   clipText(job === undefined ? `${name} works by itself and needs you` : `${name} needs you, for ${job}`, MAX_TITLE);
 
+/** The line the ferret's words stand under, so what a ferret wrote is never read as Ferretry's own voice. */
+export const passHeader = (name: string): string => `${name} asks:`;
+
+/** The most characters of a question the item can carry beside its header: the item's words are `MAX_WHY` at most. */
+export const passRoom = (name: string): number => MAX_WHY - passHeader(name).length - 1;
+
 /**
- * The item's words: the question as the ferret wrote it, and every later question joined under it (the first is kept; a question already
- * in the words is not said twice). An unanswered question is NEVER cut away: when the joined words do not fit there are no words
- * (`undefined`), and the caller says the owner's answer is pending and the ferret must wait.
+ * The item's words: "<name> asks:", then the question as the ferret wrote it, and every later question joined under it (a question
+ * already in the words is not said twice). NOTHING a ferret wrote is cut: when the words do not fit there are no words (`undefined`), and the
+ * caller says so (a question too long to stand alone is refused with the length it must come under; one that does not fit beside an unanswered
+ * question says the owner's answer is pending and the ferret must wait).
  */
-export const passWords = (open: string | undefined, question: string): string | undefined => {
+export const passWords = (open: string | undefined, question: string, name: string): string | undefined => {
   const asked = question.trim();
-  if (open === undefined) return clipText(asked, MAX_WHY);
+  const header = passHeader(name);
+  if (open === undefined) {
+    const first = `${header}\n${asked}`;
+    return first.length <= MAX_WHY ? first : undefined;
+  }
   if (open.includes(asked)) return open;
   const joined = `${open}\n\n${asked}`;
   return joined.length <= MAX_WHY ? joined : undefined;

@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { StubAsksV2, StubAsksV2Store } from '../../../../contract/testing/v2.ts';
 import { agendaContext } from '../../../../daemon/adapters/agenda-context.ts';
 import type { AgendaFerretsContext } from '../../../../contract/index.ts';
-import { ownerDoorRefusal, ownerReachOf, type SubFerretDirectory } from '../../../../daemon/lib/sub-ferret/index.ts';
+import {
+  ownerDoor,
+  ownerDoorRefusal,
+  ownerReachOf,
+  type SubFerretDirectory,
+  subFerretRefusal,
+} from '../../../../daemon/lib/sub-ferret/index.ts';
 
 /**
  * MAY THIS FERRET REACH THE OWNER ITSELF: one rule, four rows for every shape of ferret. A ferret that works by itself (mode auto, a lead or
@@ -380,5 +386,53 @@ describe('ownerDoorRefusal: what a door says, and when Ferretry passes the quest
       'do not send the owner notices',
     );
     expect(held).toEqual([]);
+  });
+});
+
+describe('a helper whose direct lead has STOPPED is sent to the nearest ferret above that still runs', () => {
+  // `tess` (auto) <- `mid` (auto, stopped) <- `boss` (the owner's own). `fy send` to `mid` would start it again, and cost money.
+  const rows = {
+    boss: { mode: 'interactive', birth: 'person', live: true },
+    mid: { mode: 'auto', birth: 'agent', lead: 'boss', live: false },
+    tess: { mode: 'auto', birth: 'agent', lead: 'mid', live: true },
+  };
+
+  test('the old refusal names the live ferret, never the stopped one', async () => {
+    const said = await subFerretRefusal(directory(rows), 'tess', 'raise an agenda item');
+    expect(said).toContain('fy send call-boss');
+    expect(said).not.toContain('call-mid');
+  });
+
+  test('with nobody live above, the old refusal keeps naming its direct lead (nothing better to say)', async () => {
+    const dir = directory({ ...rows, boss: { ...rows.boss, live: false } });
+    expect(await subFerretRefusal(dir, 'tess', 'raise an agenda item')).toContain('fy send call-mid');
+  });
+
+  test('ownerDoor: a live lead above refuses and names it; nobody live above has the question passed on, never "ask your lead"', async () => {
+    const held: string[] = [];
+    const hold = async (_ferret: string, question: string): Promise<void> => void held.push(question);
+    const said = await ownerDoor(
+      directory(rows),
+      'tess',
+      'raise an agenda item',
+      'read it',
+      { words: 'Which colour?' },
+      hold,
+    );
+    expect(said).toContain('fy send call-boss');
+    expect(held).toEqual([]);
+    const alone = directory({ ...rows, boss: { ...rows.boss, live: false } });
+    expect(await ownerDoor(alone, 'tess', 'raise an agenda item', 'read it', { words: 'Which colour?' }, hold)).toBe(
+      NO_LEAD,
+    );
+    expect(held).toEqual(['Which colour?']);
+  });
+
+  test('ownerDoor: the owner’s own ferret goes through; an interactive helper of an autonomous ferret is refused as a sub-ferret', async () => {
+    const dir = directory({ ...rows, helper: { mode: 'interactive', birth: 'agent', lead: 'tess', live: true } });
+    expect(await ownerDoor(dir, 'boss', 'raise an agenda item', 'read it', { words: 'x' }, undefined)).toBeNull();
+    expect(await ownerDoor(dir, 'helper', 'raise an agenda item', 'read it', { words: 'x' }, undefined)).toContain(
+      'You are a sub-ferret',
+    );
   });
 });

@@ -33,11 +33,13 @@ export const waitingOnOwner = (asks: readonly AskRow[]): readonly AskRow[] =>
     );
 
 /**
- * What an autonomous ferret needs ITSELF, as opposed to what the PROGRAM holds it for: an input ask or a card of the Vault's or Accounts' (a
+ * What an autonomous ferret needs ITSELF, as opposed to what the PROGRAM holds it for: an ask it raised itself (old ones too), an input ask or a card of the Vault's or Accounts' (a
  * value, a code, an approval at the phone), and Ferretry's own item for it (`raisedBy daemon` by Asks). A ferret that works by itself never
  * reaches the owner on its own, so these never buzz at its stop. A permission prompt, a spend limit, a Warden hold stay out of this list.
  */
 const ownNeed = (ask: Pick<AskRow, 'type' | 'raisedBy' | 'raiser'>): boolean =>
+  // Everything the ferret raised ITSELF counts, one raised before the rule too: a ferret that works by itself sends no notifications.
+  ask.raisedBy === 'agent' ||
   ask.type === 'input' ||
   ask.raiser === 'vault' ||
   ask.raiser === 'accounts' ||

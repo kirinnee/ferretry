@@ -130,18 +130,18 @@ describe('buzz policy: what a ferret that works by itself needs itself does not 
     need('A1', { type: 'input', title: 'a value' }),
     need('A2', { type: 'task', raiser: 'accounts', title: 'a phone approval' }),
     need('A3', { type: 'task', raiser: 'asks', raisedBy: 'daemon', title: 'Ferretry’s own item' }),
+    // an ask it raised ITSELF, one that was open before the rule too: a ferret that works by itself sends no notifications
+    row('A6', { raiser: 'f1', title: 'its own old ask' }),
   ];
   const holds = [
     row('A4', { raiser: 'harness', raisedBy: 'daemon', title: 'a permission prompt', harnessPrompt: true }),
     row('A5', { raiser: 'warden', raisedBy: 'daemon', title: 'a spend limit' }),
-    row('A6', { raiser: 'f1', title: 'its own ask' }),
   ];
 
   test('a ferret the rule refuses keeps no buzz for its own needs, and keeps every program hold', () => {
     expect(stopBuzzAsks([...mine, ...holds], true).map(ask => ask.title)).toEqual([
       'a permission prompt',
       'a spend limit',
-      'its own ask',
     ]);
   });
 

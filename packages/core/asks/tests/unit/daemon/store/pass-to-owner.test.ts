@@ -2,8 +2,10 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import {
   PASS_SAFETY_LINE,
   passedFerret,
+  passHeader,
   passKey,
   passRequestId,
+  passRoom,
   passTitle,
   passWords,
 } from '../../../../daemon/lib/pass-to-owner.ts';
@@ -24,16 +26,22 @@ const OWNER = { by: 'host' } as const;
 const LABEL = { name: 'tess', job: '&F12' } as const;
 
 describe('the words of the item', () => {
-  test('the first question is the words; a later one joins under it; a question already there is not said twice', () => {
-    expect(passWords(undefined, ' May I delete the old build? ')).toBe('May I delete the old build?');
-    expect(passWords('first', 'second')).toBe('first\n\nsecond');
-    expect(passWords('first\n\nsecond', 'first')).toBe('first\n\nsecond');
+  test('the first question stands after "<name> asks:"; a later one joins under it; a question already there is not said twice', () => {
+    expect(passHeader('Willow')).toBe('Willow asks:');
+    expect(passWords(undefined, ' May I delete the old build? ', 'Willow')).toBe(
+      'Willow asks:\nMay I delete the old build?',
+    );
+    expect(passWords('Willow asks:\nfirst', 'second', 'Willow')).toBe('Willow asks:\nfirst\n\nsecond');
+    expect(passWords('Willow asks:\nfirst\n\nsecond', 'first', 'Willow')).toBe('Willow asks:\nfirst\n\nsecond');
   });
 
-  test('when the room runs out NO unanswered question is cut: there are no words, and the caller says the answer is pending', () => {
-    expect(passWords('x'.repeat(MAX_WHY - 3), 'newest question')).toBeUndefined();
-    expect(passWords('x'.repeat(MAX_WHY - 20), 'newest question')?.length).toBeLessThanOrEqual(MAX_WHY);
-    expect((passWords(undefined, 'y'.repeat(MAX_WHY + 50)) ?? '').length).toBeLessThanOrEqual(MAX_WHY);
+  test('NOTHING a ferret wrote is cut: when the words do not fit there are no words, alone or beside an unanswered question', () => {
+    expect(passWords('x'.repeat(MAX_WHY - 3), 'newest question', 'tess')).toBeUndefined();
+    expect(passWords('x'.repeat(MAX_WHY - 20), 'newest question', 'tess')?.length).toBeLessThanOrEqual(MAX_WHY);
+    expect(passWords(undefined, 'y'.repeat(MAX_WHY + 50), 'tess')).toBeUndefined();
+    // the room is what is left beside the header: a question of exactly that length fits, one more does not
+    expect(passWords(undefined, 'z'.repeat(passRoom('tess')), 'tess')?.length).toBe(MAX_WHY);
+    expect(passWords(undefined, 'z'.repeat(passRoom('tess') + 1), 'tess')).toBeUndefined();
   });
 
   test('the title names the ferret, and its job when it has one, and is never too long', () => {
@@ -61,9 +69,11 @@ describe('AsksService.passToOwner', () => {
     const out = await rig.service().passToOwner('tess', 'May I delete the old build?', LABEL);
     expect(out.joined).toBe(false);
     const shown = await rig.service().view('agenda').show(out.ref);
-    expect(shown).toMatchObject({ state: 'open', type: 'task', raisedBy: 'daemon' });
+    expect(shown).toMatchObject({ state: 'open', type: 'reply', raisedBy: 'daemon' });
     expect(shown?.title).toBe('tess needs you, for &F12');
-    expect(shown?.why).toBe('May I delete the old build?');
+    expect(shown?.why).toBe('tess asks:\nMay I delete the old build?');
+    // the item is ABOUT the ferret and asks in words: the app draws it on the ferret's own list, with a box
+    expect(shown).toMatchObject({ type: 'reply', about: { kind: 'ferret', ref: 'tess' } });
   });
 
   test('the item says never to type a password or code, and is a plain task with no input ask to answer', async () => {
@@ -72,8 +82,8 @@ describe('AsksService.passToOwner', () => {
     const shown = await rig.service().view('agenda').show(out.ref);
     expect(PASS_SAFETY_LINE).toBe('Never type a password or code here: this answer goes to the ferret as text.');
     expect(shown?.howToResolve).toBe(PASS_SAFETY_LINE);
-    // a question in words: a task, no fields, no options, never an input ask (a value goes to its place, not to the ferret)
-    expect(shown).toMatchObject({ type: 'task' });
+    // a question in words: a reply, no fields, no options, never an input ask (a value goes to its place, not to the ferret)
+    expect(shown).toMatchObject({ type: 'reply' });
     expect(shown).not.toHaveProperty('fields');
     expect(shown).not.toHaveProperty('options');
   });
@@ -84,10 +94,12 @@ describe('AsksService.passToOwner', () => {
     const second = await rig.service().passToOwner('tess', 'Second question?', LABEL);
     expect(second).toEqual({ ref: first.ref, joined: true });
     const shown = await rig.service().view('agenda').show(first.ref);
-    expect(shown?.why).toBe('First question?\n\nSecond question?');
+    expect(shown?.why).toBe('tess asks:\nFirst question?\n\nSecond question?');
     // the same question twice is a replay, not a third line
     await rig.service().passToOwner('tess', 'Second question?', LABEL);
-    expect((await rig.service().view('agenda').show(first.ref))?.why).toBe('First question?\n\nSecond question?');
+    expect((await rig.service().view('agenda').show(first.ref))?.why).toBe(
+      'tess asks:\nFirst question?\n\nSecond question?',
+    );
   });
 
   test('two ferrets have two items', async () => {
@@ -149,7 +161,7 @@ describe('the same question again', () => {
     const b = await rig.service().passToOwner('tess', 'Question B?', LABEL);
     const again = await rig.service().passToOwner('tess', 'Question A?', LABEL);
     expect([b.ref, again.ref]).toEqual([a.ref, a.ref]);
-    expect((await rig.service().view('agenda').show(a.ref))?.why).toBe('Question A?\n\nQuestion B?');
+    expect((await rig.service().view('agenda').show(a.ref))?.why).toBe('tess asks:\nQuestion A?\n\nQuestion B?');
   });
 
   test('a true retry of one call (the same state of the item) is ONE request', async () => {
@@ -165,11 +177,41 @@ describe('the same question again', () => {
 
   test('when the joined words would not fit, the unanswered question is NEVER cut: the ferret is told to wait for the answer', async () => {
     const rig = await fresh();
-    const first = await rig.service().passToOwner('tess', 'x'.repeat(MAX_WHY - 10), LABEL);
+    const asked = 'x'.repeat(passRoom('tess') - 10);
+    const first = await rig.service().passToOwner('tess', asked, LABEL);
     await expect(rig.service().passToOwner('tess', 'one more question that does not fit', LABEL)).rejects.toThrow(
       /still waiting for the owner on \^A\d+ and there is no room.*wait for the answer/u,
     );
-    expect((await rig.service().view('agenda').show(first.ref))?.why).toBe('x'.repeat(MAX_WHY - 10));
+    expect((await rig.service().view('agenda').show(first.ref))?.why).toBe(`tess asks:\n${asked}`);
+  });
+
+  test('a question too long to stand alone is REFUSED with the length it must come under, and nothing is raised', async () => {
+    const rig = await fresh();
+    await expect(rig.service().passToOwner('tess', 'q'.repeat(MAX_WHY + 1), LABEL)).rejects.toThrow(
+      new RegExp(`holds ${String(passRoom('tess'))}: shorten it`, 'u'),
+    );
+    const rows = await rig
+      .db()
+      .read<{ n: number }>("SELECT count(*) AS n FROM asks WHERE raise_key = 'autonomous:tess'");
+    expect(rows.ok && rows.value[0]?.n).toBe(0);
+  });
+
+  test('two questions at the same moment BOTH land in the one item, and both calls are true (one joined, one first)', async () => {
+    const rig = await fresh();
+    const both = await Promise.all([
+      rig.service().passToOwner('tess', 'Question one?', LABEL),
+      rig.service().passToOwner('tess', 'Question two?', LABEL),
+    ]);
+    expect(both[0].ref).toBe(both[1].ref);
+    expect(both.map(each => each.joined).sort()).toEqual([false, true]);
+    const why = (await rig.service().view('agenda').show(both[0].ref))?.why ?? '';
+    expect(why.startsWith('tess asks:\n')).toBe(true);
+    expect(why).toContain('Question one?');
+    expect(why).toContain('Question two?');
+    const rows = await rig
+      .db()
+      .read<{ n: number }>("SELECT count(*) AS n FROM asks WHERE raise_key = 'autonomous:tess'");
+    expect(rows.ok && rows.value[0]?.n).toBe(1);
   });
 });
 
@@ -216,6 +258,6 @@ describe('only the one item types into a ferret', () => {
     ]);
     const next = await rig.service().passToOwner('tess', 'And again?', LABEL);
     expect(next.ref).not.toBe(first.ref);
-    expect((await rig.service().view('agenda').show(next.ref))?.why).toBe('And again?');
+    expect((await rig.service().view('agenda').show(next.ref))?.why).toBe('tess asks:\nAnd again?');
   });
 });

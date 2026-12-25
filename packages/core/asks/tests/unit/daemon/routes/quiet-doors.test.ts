@@ -153,7 +153,17 @@ describe('agenda add (with flags)', () => {
     const out = await add('solo');
     expect(out.status).toBe(403);
     expect(out.body).toContain('Ferretry has put your question on the owner');
-    expect(held).toEqual([['solo', 'Ship it?\n\nThe release is ready.']]);
+    expect(held).toEqual([['solo', 'Ship it?\nThe release is ready.\nAnswer yes or no.']]);
+  });
+
+  test('the WHOLE question goes on: the choices and the form fields stand in it as plain lines', async () => {
+    held.length = 0;
+    const out = await add('solo', {
+      ...ADD,
+      ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'Later' }] },
+    });
+    expect(out.status).toBe(403);
+    expect(held[0]?.[1]).toContain('Choices: Yes / Later');
   });
 
   test('the owner’s own ferret is allowed, and an interactive helper of an autonomous one is refused like it', async () => {

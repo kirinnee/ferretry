@@ -102,6 +102,10 @@ export const subFerretRefusal = async (
     lead = await directory.leadOf(sessionId).catch(() => undefined);
   }
   if (lead === undefined) return null;
+  // The ferret is told to reach the nearest ferret above it that is STILL RUNNING: `fy send` to one that has stopped starts it again, and costs money.
+  const reach = await ownerReachOf(directory, sessionId).catch(() => undefined);
+  if (reach !== undefined && !reach.allowed && reach.unreadable !== true && reach.lead !== undefined)
+    return subFerretRefusalMessage(doing, may, reach.lead, claim);
   const address = await directory.addressOf(lead).catch(() => lead);
   return subFerretRefusalMessage(doing, may, address, claim);
 };
@@ -114,6 +118,28 @@ const worksByItself = (lead: string | undefined): string =>
   lead === undefined
     ? "You work by yourself, so you do not ask the owner. Ferretry has put your question on the owner's agenda; you will be told the answer."
     : `You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send ${lead} "…"`;
+
+/**
+ * THE WHOLE DOOR a ferret's own ask, topic, item or agenda goes through: what it reads, or `null` to go on. A ferret that works by itself with
+ * NOBODY LIVE above it has its question passed on by Ferretry (never "ask your lead", whom it cannot reach); every other sub-ferret is
+ * refused as ever (naming the nearest ferret above it that still runs), and then the owner-reach rule has its say ({@link ownerDoorRefusal}).
+ */
+export const ownerDoor = async (
+  directory: SubFerretDirectory,
+  ferret: string,
+  doing: string,
+  may: string,
+  question: { readonly words: string; readonly notice?: boolean },
+  hold: ((ferret: string, question: string) => Promise<unknown>) | undefined,
+): Promise<string | null> => {
+  const reach = await ownerReachOf(directory, ferret).catch(() => undefined);
+  const alone = reach !== undefined && !reach.allowed && reach.unreadable !== true && reach.lead === undefined;
+  if (!alone) {
+    const refused = await subFerretRefusal(directory, ferret, doing, may);
+    if (refused !== null) return refused;
+  }
+  return await ownerDoorRefusal(directory, ferret, question, hold);
+};
 
 /**
  * THE DOOR OF A FERRET'S OWN ASK: what to do when a ferret that works by itself reaches for the owner. `null` lets it through (the owner's own
