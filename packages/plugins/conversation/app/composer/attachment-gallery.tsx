@@ -540,6 +540,12 @@ const galleryKeys = (images: readonly TranscriptImage[]): string[] => {
   });
 };
 
+/** What a picture is, across a fresh mount of its row: a stored picture is the same one in every row that draws it. */
+const pictureMemory = (daemonId: string, image: TranscriptImage): string | undefined =>
+  image.kind === 'inline'
+    ? undefined
+    : `picture:${daemonId}:${image.ferretId}:${image.kind === 'transcript' ? image.handle : image.attachmentId}`;
+
 export const TranscriptAttachmentGallery = ({
   daemon,
   images,
@@ -566,6 +572,7 @@ export const TranscriptAttachmentGallery = ({
           {visible.map((image, index) => (
             <TapToLoad
               key={keys[index]}
+              memory={pictureMemory(daemon.daemonId, image)}
               what={isImageAttachment(image) ? 'image' : 'attachment'}
               {...(image.kind === 'attachment' ? { bytes: image.size } : {})}
             >
