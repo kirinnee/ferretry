@@ -29,7 +29,6 @@ beforeAll(async () => {
     JSON.stringify({ format: 1, createdBy: 'rounds-sit', createdAt: STAMP }),
   );
   await Bun.write(path.join(home, 'config/limits.yaml'), 'enabled: false\n');
-  await Bun.write(path.join(home, 'config/plugins.yaml'), 'work: on\n');
   const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
   const port = probe.port;
   await probe.stop(true);
@@ -48,8 +47,8 @@ beforeAll(async () => {
     NO_COLOR: '1',
   };
   await boot(home);
-  // Loops starts off, and a line in the file waits for the owner's yes: the owner's own command turns it on, at the next start.
-  const turned = await fy(['plugin', 'on', 'loops', '--no-restart']);
+  // Loops starts off and needs the Board. A line written by hand waits for the owner's yes, so the owner's own command turns both on.
+  const turned = await fy(['plugin', 'on', 'loops', '--with-needs', '--no-restart']);
   if (turned.code !== 0) throw new Error(`turning loops on answered ${String(turned.code)}: ${turned.err}${turned.out}`);
   await stop();
   await boot(home);
