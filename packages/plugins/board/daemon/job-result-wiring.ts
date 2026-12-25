@@ -1,11 +1,14 @@
 /** How the one result item of a job meets the board's ports (`lib/work/job-result-service.ts`, docs/board.md "A job ends on one result item"). */
-import { type ApplyingAnswer, type AsksApiV2, ASK_STATES } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, type AsksApiV2, ASK_STATES, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../contract/index.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import type { AlertAbout, TranscriptEvent } from './lib/board/index.ts';
 import { type OwnItem, parseResultEntry, resultWords } from './lib/work/job-result.ts';
 import { ResultService } from './lib/work/job-result-service.ts';
+import type { ItemApplied } from './lib/work/no-review-service.ts';
+import { COMMIT_IT, COMMIT_QUESTION, isNotCommitted, LEAVE_IT, offersCommit } from './lib/work/not-committed.ts';
+import type { RealChange } from './lib/work/real-change.ts';
 import type { NoRoundsWhy, ReviewStanding } from './lib/work/review-gate.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
 import { inWords } from './unreviewed-wiring.ts';
@@ -31,7 +34,9 @@ export interface ResultNeeds {
   readonly whyNoRounds?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   readonly ferrets: Pick<FerretsApi, 'get'>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
-  readonly find: Pick<AsksApiV2, 'find' | 'readAgenda'>;
+  readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'addFact'>;
+  /** What git says was changed for a task in its ferret's folder. */
+  readonly change?: (task: Task) => Promise<RealChange>;
   readonly asks: Pick<UnreviewedAsks, 'raise' | 'state'>;
   readonly topicOf: (task: Task) => Promise<string>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
@@ -51,7 +56,15 @@ export function resultWiring(needs: ResultNeeds) {
       if (row.raiser !== ferret) continue;
       const read = await needs.find.readAgenda?.(row.id);
       if (read === undefined) continue;
+      const { title, premise, whereWeAre, context } = read.agenda;
       items.push({
+        id: row.id,
+        words: [title, premise, whereWeAre, read.page === undefined ? context : (read.page.need ?? '')].join('\n'),
+        offersCommit: offersCommit(
+          read.agenda.rounds.flatMap(({ action }) =>
+            action.type === 'choice' ? action.options.map(option => option.label) : [],
+          ),
+        ),
         tasks: read.agenda.links.tasks,
         at: row.at,
         open: row.state === 'open',
@@ -80,6 +93,9 @@ export function resultWiring(needs: ResultNeeds) {
       const standing = await needs.standing(task);
       return standing.kind === 'passed' && standing.specVersion === task.work.spec?.version;
     },
+    // A task that only finds something out changes nothing of its own.
+    notCommitted: async task =>
+      needs.change === undefined || task.work.kind === 'find-out' ? false : isNotCommitted(await needs.change(task)),
     nameOf: async ferret => (await known(ferret))?.name ?? ferret,
     working: async ferret => {
       const state = (await known(ferret))?.state;
@@ -101,11 +117,17 @@ export function resultWiring(needs: ResultNeeds) {
           about: 'Done',
           ...resultWords(record),
           whereWeAre: `${inWords(record.task)} is finished.`,
-          presses: [{ id: GOT_IT, label: 'Got it', detail: 'You have read it.' }],
-          recommended: GOT_IT,
-          why: 'It only wants to be read.',
-          after: 'Got it puts this away. Write here if something is not right: its ferret reads it.',
+          ...(record.notCommitted === true
+            ? { ...COMMIT_QUESTION, recommended: COMMIT_IT }
+            : {
+                presses: [{ id: GOT_IT, label: 'Got it', detail: 'You have read it.' }],
+                recommended: GOT_IT,
+                why: 'It only wants to be read.',
+                after: 'Got it puts this away. Write here if something is not right: its ferret reads it.',
+              }),
         }),
+      addFact: async (by, item, fact, key) =>
+        (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
     },
     tell: async (task, text, key) =>
       await needs.tell(task.assignee ?? task.owner, text, key, { task: task.id, start: true }),
@@ -117,10 +139,19 @@ export function resultWiring(needs: ResultNeeds) {
     turnEnded: service.turnEnded.bind(service),
     tidy: service.tidy.bind(service),
     /** An answer to a result item; `undefined` when the entry is another's. */
-    apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<'applied' | undefined> => {
+    apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
       const task = parseResultEntry(entry);
       if (task === undefined) return undefined;
-      const { effect, text } = answer.answer;
+      const { effect, text, choice } = answer.answer;
+      if (effect === 'choose') {
+        if (!isOwner(answer.by)) return { refused: 'only the owner answers this', kind: 'final' };
+        if (choice !== COMMIT_IT && choice !== LEAVE_IT)
+          return { refused: 'that is not one of the answers this question offers', kind: 'final' };
+        if (choice === COMMIT_IT) {
+          if (committed) await service.commit(task, text, answer.answerId);
+          return 'applied';
+        }
+      }
       if (committed && effect !== 'dismiss' && text !== undefined) await service.wrote(task, text, answer.answerId);
       return 'applied';
     },

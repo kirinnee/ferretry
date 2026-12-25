@@ -8,6 +8,8 @@
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import { effectiveAssignee } from '../board/index.ts';
+import type { ItemFact } from '@ferretry/core-asks/contract/v2';
+import { missingFact } from './not-committed.ts';
 import type { NoRoundsWhy } from './review-gate.ts';
 import {
   closingWords,
@@ -32,6 +34,8 @@ export interface ResultPorts {
   readonly askedLoopNone?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   /** Whether a round passed it, for the plan that stands. */
   readonly reviewed: (task: Task) => Promise<boolean>;
+  /** Whether git says that its change lies in the folder uncommitted; `undefined`: git had no time, ask again. Absent: nobody asks git here. */
+  readonly notCommitted?: (task: Task) => Promise<boolean | undefined>;
   readonly nameOf: (ferret: string) => Promise<string>;
   /** Whether the ferret is in the middle of a turn. */
   readonly working: (ferret: string) => Promise<boolean>;
@@ -42,6 +46,8 @@ export interface ResultPorts {
     own(ferret: string, task: TaskId): Promise<readonly OwnItem[]>;
     raise(entry: string, record: ResultRecord, task: Task): Promise<void>;
     known(entry: string): Promise<boolean>;
+    /** Puts what the program knows on an item of the ferret; `false`: it takes nothing more. */
+    addFact?(ferret: string, item: string, fact: ItemFact, key: string): Promise<boolean>;
   };
   readonly tell: (task: Task, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -110,8 +116,7 @@ export class ResultService {
         if (endedAt !== undefined && this.ports.now() - endedAt < GRACE_MS) return;
         if (!late && (await this.ports.working(ferret))) return;
       }
-      await this.tellOnce(task, finish, ferret);
-      this.waiting.delete(id);
+      if (await this.tellOnce(task, finish, ferret)) this.waiting.delete(id);
     } catch (error) {
       // It stays on the list: the clock tries again.
       this.ports.warn(`the result of ${formatTaskRef({ id })} was not told yet: ${said(error)}`);
@@ -122,19 +127,55 @@ export class ResultService {
     return isHisJob(task) && (isTiny(task) || (await this.ports.withoutLoop(task)));
   }
 
-  private async tellOnce(task: Task, finish: Finish, ferret: string): Promise<void> {
+  /** Whether he has the result now; `false`: git had no time to say whether it is committed, so the clock asks again. */
+  private async tellOnce(task: Task, finish: Finish, ferret: string): Promise<boolean> {
     const entry = resultEntry(task.id, finish);
-    if (await this.ports.items.known(entry)) return;
-    if ((await this.ports.items.own(ferret, task.id)).some(item => tellsResult(task.id, finish, item))) return;
+    if (await this.ports.items.known(entry)) return true;
+    const told = (await this.ports.items.own(ferret, task.id)).filter(item => tellsResult(task.id, finish, item));
+    const since = this.ports.now() - Date.parse(finish.at);
+    // Much later the folder says little about THIS work: an edit in it may be of anything since.
+    const notCommitted = since < RECENT_MS ? await this.ports.notCommitted?.(task) : false;
+    if (notCommitted === undefined && this.ports.notCommitted !== undefined && since < LONG_ENOUGH_MS) return false;
+    if (told.length > 0) {
+      if (notCommitted === true) await this.sayNotCommitted(told, ferret, entry);
+      return true;
+    }
     const words = closingWords(task, finish, await this.ports.lastWords(ferret));
     const by = await this.ports.nameOf(ferret);
     const reviewed = await this.ports.reviewed(task);
     const askedLoopNone = reviewed ? undefined : await this.ports.askedLoopNone?.(task);
     await this.ports.items.raise(
       entry,
-      { task, by, words, reviewed, ...(askedLoopNone === undefined ? {} : { askedLoopNone }) },
+      {
+        ...{ task, by, words, reviewed },
+        ...(askedLoopNone === undefined ? {} : { askedLoopNone }),
+        ...(notCommitted === true ? { notCommitted } : {}),
+      },
       task,
     );
+    return true;
+  }
+
+  /** The ferret told him, and git knows more: the item he still has open says it, else the newest. */
+  private async sayNotCommitted(told: readonly OwnItem[], ferret: string, entry: string): Promise<void> {
+    const [item] = told.toSorted(
+      (one, other) => Number(other.open) - Number(one.open) || Date.parse(other.at) - Date.parse(one.at),
+    );
+    if (item === undefined || told.some(each => each.offersCommit)) return;
+    const fact = missingFact(item);
+    if (fact === undefined) return;
+    await this.ports.items.addFact?.(ferret, item.id, fact, `${entry}:${item.id}:${String(this.ports.now())}`);
+  }
+
+  /** He pressed Commit it on the Board's own item. */
+  async commit(id: TaskId, words: string | undefined, answerId: string): Promise<void> {
+    const task = await this.ports.get(id);
+    if (task !== undefined)
+      await this.ports.tell(
+        task,
+        `The owner pressed "Commit it" on the result of ${formatTaskRef(task)}${words === undefined ? '' : ` and wrote: ${words}`}. Commit what you changed for it in your folder, and nothing else there. Then tell the owner here what you committed.`,
+        `result-${answerId}`,
+      );
   }
 
   /** The owner wrote something instead of pressing Got it: his words reach its ferret. */

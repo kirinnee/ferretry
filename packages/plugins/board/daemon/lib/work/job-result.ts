@@ -7,6 +7,7 @@
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { DONE_PREFIX } from '../board/signal-done.ts';
+import { NOT_COMMITTED } from './not-committed.ts';
 import type { NoRoundsWhy } from './review-gate.ts';
 import { isHisAsk } from './triage-first.ts';
 
@@ -20,6 +21,8 @@ export interface ResultRecord {
   readonly reviewed: boolean;
   /** Set when the OWNER said loop and none could run here: why (the reason the gate gives); the item then says so instead of only "Finished without a loop.". */
   readonly askedLoopNone?: NoRoundsWhy;
+  /** Whether git says that the change lies in the folder uncommitted. */
+  readonly notCommitted?: boolean;
 }
 
 /** Why no loop could run, as the owner reads it after "None could run:". */
@@ -44,11 +47,14 @@ export const isTiny = (task: Pick<Task, 'work'>): boolean => task.work.triage?.s
 const MAX_WORDS = 1_200;
 /** What the owner reads under the title. */
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => ({
-  premise: record.reviewed
-    ? 'One other ferret reviewed it.'
-    : record.askedLoopNone === undefined
-      ? 'Finished without a loop.'
-      : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
+  premise: [
+    ...(record.notCommitted === true ? [NOT_COMMITTED] : []),
+    record.reviewed
+      ? 'One other ferret reviewed it.'
+      : record.askedLoopNone === undefined
+        ? 'Finished without a loop.'
+        : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
+  ].join(' '),
   context:
     record.words === ''
       ? ''
@@ -87,6 +93,11 @@ export const closingWords = (task: Pick<Task, 'history'>, finish: Finish, last: 
 
 /** An item the ferret raised itself, as far as it matters here. */
 export interface OwnItem {
+  readonly id: string;
+  /** Its first page: title, what it is about, where it stands, what it needs. */
+  readonly words: string;
+  /** Whether it offers, or offered in an earlier round, to commit the change: only a result does. */
+  readonly offersCommit: boolean;
   /** The tasks it names; none: it lies on its topic alone. */
   readonly tasks: readonly string[];
   readonly at: string;
@@ -97,7 +108,7 @@ export interface OwnItem {
 
 /** Whether the owner reads the result of this job there already, so that nothing more is said. */
 export const tellsResult = (id: TaskId, finish: Finish, item: OwnItem): boolean => {
-  if (item.tasks.includes(id) && item.gotIt) return true;
+  if (item.tasks.includes(id) && (item.gotIt || item.offersCommit)) return true;
   if (item.tasks.length > 0 && !item.tasks.includes(id)) return false;
-  return Date.parse(item.at) >= Date.parse(finish.begunAt) && (item.gotIt || item.open);
+  return Date.parse(item.at) >= Date.parse(finish.begunAt) && (item.gotIt || item.open || item.offersCommit);
 };

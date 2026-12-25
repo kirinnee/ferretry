@@ -116,6 +116,12 @@ describe('the words', () => {
       'One other ferret reviewed it.',
     );
   });
+  it('should say first that the change is not committed, in a line that fits', () => {
+    const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false, notCommitted: true };
+    should(resultWords(base).premise).equal('The change lies in the folder, not committed. Finished without a loop.');
+    for (const askedLoopNone of ['one-runtime', 'no-git', 'no-plan', 'empty-part'] as const)
+      should(resultWords({ ...base, askedLoopNone }).premise.length).be.belowOrEqual(160);
+  });
   it('should show the beginning of a very long last line', () => {
     const words = 'word '.repeat(2_000);
     const { context } = resultWords({ task: job(), by: 'Nova', words, reviewed: false });
@@ -132,7 +138,17 @@ describe('the words', () => {
 
 describe('an item the ferret raised itself', () => {
   const finish = { begunAt: T(1), at: T(3) };
-  const item = (more: Partial<OwnItem> = {}): OwnItem => ({ tasks: [], at: T(3), open: true, gotIt: true, ...more });
+  const item = (more: Partial<OwnItem> = {}): OwnItem => ({
+    ...{ id: 'A23', words: 'Done.', offersCommit: false, tasks: [], at: T(3), open: true, gotIt: true },
+    ...more,
+  });
+  it('should stay the result once he answered its Commit it: no second one is raised', () => {
+    const pressed = { gotIt: false, open: false, offersCommit: true };
+    should(tellsResult(ID, finish, item(pressed))).be.true();
+    should(tellsResult(ID, finish, item({ ...pressed, tasks: ['F1'], at: T(0) }))).be.true();
+    should(tellsResult(ID, finish, item({ ...pressed, tasks: ['F2'] }))).be.false();
+    should(tellsResult(ID, finish, item({ ...pressed, at: T(0) }))).be.false();
+  });
   it('should be the result when it names the task or was raised in this work', () => {
     should(tellsResult(ID, finish, item())).be.true();
     should(tellsResult(ID, finish, item({ tasks: ['F1'], at: T(0) }))).be.true();
@@ -162,6 +178,8 @@ const rig = (task: Task | undefined = job()) => {
     scans: 0,
     finished: [] as Task[],
     scanFails: false,
+    notCommitted: false as boolean | undefined,
+    facts: [] as { item: string; line: string | undefined; offer: boolean }[],
   };
   const make = () =>
     new ResultService({
@@ -174,6 +192,7 @@ const rig = (task: Task | undefined = job()) => {
       now: () => world.now,
       withoutLoop: async () => world.withoutLoop,
       reviewed: async () => world.reviewed,
+      notCommitted: async () => world.notCommitted,
       nameOf: async () => 'Nova',
       working: async () => world.working,
       lastWords: async () => 'The word is right now.',
@@ -184,6 +203,10 @@ const rig = (task: Task | undefined = job()) => {
         },
         raise: async (entry, record) => void world.raised.push({ entry, record }),
         known: async entry => world.raised.some(each => each.entry === entry),
+        addFact: async (_ferret, item, fact) => {
+          world.facts.push({ item, line: fact.line, offer: fact.offer !== undefined });
+          return true;
+        },
       },
       tell: async (_task, text) => void world.told.push(text),
       warn: message => void world.warned.push(message),
@@ -200,6 +223,69 @@ const ended = async (world: { working: boolean; now: number }, service: ResultSe
   world.now += QUIET + 1_000;
   await service.tidy();
 };
+
+describe('a result whose change is not committed', () => {
+  const LINE = 'The change lies in the folder, not committed.';
+  const own = (more: Partial<OwnItem> = {}): OwnItem => ({
+    ...{ id: 'A23', words: 'One seed reader', offersCommit: false, tasks: [], at: T(3), open: true, gotIt: true },
+    ...more,
+  });
+  const told = async (items: readonly OwnItem[], git: 'not-committed' | 'committed' | 'no-time' = 'not-committed') => {
+    const it = rig();
+    it.world.own = [...items];
+    it.world.notCommitted = git === 'no-time' ? undefined : git === 'not-committed';
+    it.service.moved(ID);
+    await ended(it.world, it.service);
+    return it;
+  };
+  it('should be said on the ferret’s own item, and no second item is raised', async () => {
+    const { world, service } = await told([own()]);
+    should(world.facts).eql([{ item: 'A23', line: LINE, offer: true }]);
+    should(world.raised).eql([]);
+    await service.tidy();
+    should(world.facts).have.length(1);
+  });
+  it('should go on the item he still has open, else on the newest', async () => {
+    const closed = own({ id: 'A30', open: false, at: T(9) });
+    should((await told([closed, own()])).world.facts.map(fact => fact.item)).eql(['A23']);
+    should((await told([own({ id: 'A29', open: false }), closed])).world.facts.map(fact => fact.item)).eql(['A30']);
+  });
+  it('should say nothing when an item offers it already, when it is committed, or when nobody can tell', async () => {
+    should((await told([own(), own({ id: 'A24', offersCommit: true })])).world.facts).eql([]);
+    should((await told([own()], 'committed')).world.facts).eql([]);
+  });
+  it('should stand on the Board’s own item when the ferret told nothing', async () => {
+    const { world } = await told([]);
+    should(world.raised.map(each => each.record.notCommitted)).eql([true]);
+    should(world.facts).eql([]);
+  });
+  it('should wait for a git that has no time, but five minutes at most: then he has the result without it', async () => {
+    const { world, service } = await told([], 'no-time');
+    should(world.raised).eql([]);
+    world.now = Date.parse(T(3)) + 5 * 60_000;
+    await service.tidy();
+    should(world.raised.map(each => each.record.notCommitted)).eql([undefined]);
+  });
+  it('should not be asked for a job that ended more than an hour ago', async () => {
+    const { world, service } = rig();
+    world.own = [own()];
+    world.notCommitted = true;
+    world.now = Date.parse(T(3)) + 61 * 60_000;
+    service.moved(ID);
+    await service.tidy();
+    should(world.facts).eql([]);
+  });
+  it('should reach its ferret when he presses Commit it, with what he wrote', async () => {
+    const { world, service } = rig();
+    await service.commit(ID, undefined, 'a1');
+    await service.commit(ID, 'on a branch please', 'a2');
+    should(world.told[0]).startWith('The owner pressed "Commit it" on the result of &F1. Commit what you changed');
+    should(world.told[1]).containEql('and wrote: on a branch please. Commit what you changed');
+    world.task = undefined;
+    await service.commit(ID, undefined, 'a3');
+    should(world.told).have.length(2);
+  });
+});
 
 describe('the one result item', () => {
   it('should come when its ferret has been quiet since its turn ended, once, also when the task is then done', async () => {
@@ -229,7 +315,9 @@ describe('the one result item', () => {
     world.working = true;
     world.now += 5_000;
     await service.tidy();
-    world.own = [{ tasks: ['F1'], at: T(3), open: true, gotIt: true }];
+    world.own = [
+      { ...{ id: 'A23', words: 'Done.', offersCommit: false }, tasks: ['F1'], at: T(3), open: true, gotIt: true },
+    ];
     world.working = false;
     world.now += QUIET + 1_000;
     await service.tidy();
@@ -327,7 +415,9 @@ describe('the one result item', () => {
   });
   it('should not come when the ferret raised one itself', async () => {
     const { world, service } = rig();
-    world.own = [{ tasks: ['F1'], at: T(3), open: true, gotIt: true }];
+    world.own = [
+      { ...{ id: 'A23', words: 'Done.', offersCommit: false }, tasks: ['F1'], at: T(3), open: true, gotIt: true },
+    ];
     service.moved(ID);
     await ended(world, service);
     world.own = [];
