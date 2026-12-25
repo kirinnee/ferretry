@@ -689,3 +689,15 @@ describe('a read that always takes a little too long does not switch the limit o
     });
   }
 });
+
+describe('the list of one login that is always late', () => {
+  it('should be said in the log, and the other login is still stopped in the same minute', async () => {
+    const r = rig();
+    // The first login's list always takes 16 s (its limit is 15 s); nothing of an old list is ever used.
+    r.gate('liveSessions').delayMs = 16_000;
+    for (let at = 0; at < 4; at += 1) await minute(r);
+    should(r.logs.some(line => line.includes('"live:office" has answered after its 15 s limit 3 times in a row'))).be.true();
+    should(r.stopped).containEql('h1');
+    should(r.stopped).not.containEql('s1');
+  });
+});
