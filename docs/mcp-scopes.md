@@ -602,7 +602,7 @@ are then in the first message, which uses more of the model's memory. What each 
 
 | Harness                      | Per server (what Ferretry writes)                                                                  | Per single tool                                                                                                                           |
 | ---------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code (pinned 2.1.337) | `alwaysLoad: true` on the server's entry.                                                          | **No.** Only the server's own author can say so, with `_meta["anthropic/alwaysLoad"]` on a tool (a `false` there needs 2.1.285 or later). |
+| Claude Code (pinned 2.1.353) | `alwaysLoad: true` on the server's entry.                                                          | **No.** Only the server's own author can say so, with `_meta["anthropic/alwaysLoad"]` on a tool (a `false` there needs 2.1.285 or later). |
 | Codex (pinned 0.174.0)       | `omit_tools_from = ["deferred"]` on the server's table. Checked, see below.                        | **No.** `mcp_servers.<name>.tools.<tool>` takes only `approval_mode` and `output_token_limit`.                                            |
 | Every other harness          | Nothing: it has no such setting, so it is written no key and the app names it instead of a switch. | No.                                                                                                                                       |
 

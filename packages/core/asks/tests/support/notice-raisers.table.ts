@@ -31,8 +31,19 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     via: 'stopBuzzWords',
   },
   [`${P}plugins/agenda/daemon/lib/buzz-service.ts`]: { tests: [`${P}plugins/agenda/tests/unit/daemon/buzz.test.ts`] },
+  [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
+  },
   [`${P}plugins/board/daemon/adapters/spec-asks.ts`]: {
     tests: [`${P}plugins/board/tests/integration/board/spec-adapters.test.ts`],
+  },
+  [`${P}plugins/board/daemon/built-first-wiring.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/daemon/built-first.test.ts`],
+    via: 'board.built-first:',
+  },
+  [`${P}plugins/board/daemon/unreviewed-wiring.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/daemon/no-review.test.ts`],
+    via: 'board.no-review:',
   },
   [`${P}plugins/conversation/daemon/prompts/adapters/prompt-asks.ts`]: {
     tests: [`${P}plugins/conversation/tests/unit/daemon/prompts/notice-words.test.ts`],
@@ -160,6 +171,18 @@ export const COVERED: Readonly<Record<string, Covered>> = {
 };
 
 export const DELEGATES: Readonly<Record<string, Delegates>> = {
+  [`${P}plugins/board/daemon/adapters/unreviewed-asks.ts`]: {
+    to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
+    reason: 'puts on the agenda the words unreviewed-wiring.ts makes',
+  },
+  [`${P}plugins/board/daemon/lib/work/built-first-service.ts`]: {
+    to: `${P}plugins/board/daemon/built-first-wiring.ts`,
+    reason: 'hands the case to its items port; the words are made in built-first-wiring.ts',
+  },
+  [`${P}plugins/board/daemon/lib/work/no-review-service.ts`]: {
+    to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
+    reason: 'hands the case to its items port; the words are made in unreviewed-wiring.ts',
+  },
   'packages/plugins/warden/daemon/lib/agenda.ts': {
     to: 'packages/plugins/warden/daemon/asks.ts',
     reason: 'the Warden’s agenda port and its types: the card is made by AsksWardenAgenda (asks.ts)',

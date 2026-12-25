@@ -199,7 +199,7 @@ function childrenOf(node: unknown): readonly (readonly [PathStep, unknown])[] | 
  * it to keep it), the node that holds it and the nearest KEY above it (`undefined` for none: an item in a list under
  * `api_keys:` is named by `api_keys`); `false` is "do not walk below this node".
  */
-function walkDocument(
+export function walkDocument(
   root: unknown,
   visit: (node: unknown, path: readonly PathStep[], parent: unknown, nearest: string | undefined) => boolean | void,
 ): void {
@@ -279,7 +279,7 @@ const MIN_URL_PASSWORD = 8;
 const ANY_BLANK = /\s/u;
 const BLANK_RUNS = /\s+/u;
 
-const flagDigest = (name: string, value: string): string =>
+export const flagDigest = (name: string, value: string): string =>
   createHash('sha256').update(`${name.toLowerCase()}\0${value}`, 'utf8').digest('hex');
 
 /** The value as the secret test reads it: unquoted, and past an `Authorization` scheme word. */
