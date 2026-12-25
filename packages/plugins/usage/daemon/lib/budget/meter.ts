@@ -183,7 +183,7 @@ export class SpendMeter {
   async #wait<T>(key: string, make: () => Promise<T>): Promise<T | typeof NO_ANSWER> {
     if (this.#reads === undefined) return await make().catch((): typeof NO_ANSWER => NO_ANSWER);
     const answer = await this.#reads
-      .read(key, make, this.timing?.waitMs ?? METER_WAIT_MS)
+      .read(key, make, this.timing?.waitMs ?? METER_WAIT_MS, true)
       .catch((): typeof NO_ANSWER => NO_ANSWER);
     return answer === LATE || answer === BUSY ? NO_ANSWER : answer;
   }
