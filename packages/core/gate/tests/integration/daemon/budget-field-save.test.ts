@@ -14,7 +14,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type ApiRequest, headersFrom, queryFrom } from '@ferretry/kernel/contract';
-import { config, currentActor, currentStanding, runInCall, scopedLog, state } from '@ferretry/kernel/host';
+import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';
@@ -136,8 +136,7 @@ async function machine(setup: Setup = {}) {
     log: scopedLog(() => {}, 'test'),
     binary: 'fy',
     // The judge the daemon hands the writer: Gate's own, asked of the call in progress.
-    judge: input =>
-      gate.judgeConfigWrite({ ...input, actor: currentActor(), standing: currentStanding() } as never) === 'apply',
+    judge: config.configWriteJudge(() => gate),
   });
   await fs.writeAtomic(`/home/fy/config/${FILE}`, seed, 0o600);
   await files.reload();
@@ -275,26 +274,32 @@ const BETA_LOWER_TEXT = IN_EFFECT.replace(
 const betaHard = (m: Machine): number | undefined => (m.inEffect() as any).budgets?.beta?.daily?.hard;
 
 describe('1) the new route sees the same caller as PUT /v1/config/file: never weaker', () => {
-  const callers: readonly { who: Who; expected: Class }[] = [
+  // `route`: what this route answers where it differs. It asks for the passkey BEFORE it writes; the file route writes and holds.
+  const callers: readonly { who: Who; expected: Class; route?: Class }[] = [
     { who: 'host-admin', expected: 'applied' },
-    { who: 'unlocked-phone', expected: 'held' },
+    { who: 'unlocked-phone', expected: 'held', route: 'refused 403 grant_step_up_required' },
     { who: 'fresh-phone', expected: 'applied' },
     { who: 'limited-device', expected: 'refused 403 grant_device_not_granted' },
     { who: 'no-grant-device', expected: 'refused 403 grant_device_not_granted' },
     { who: 'ferret', expected: 'refused 403 owner_only' },
     { who: 'warden', expected: 'refused 403 owner_only' },
   ];
-  for (const { who, expected } of callers) {
-    test(`${who}: a RAISE is ${expected} through both`, async () => {
+  for (const { who, expected, route } of callers) {
+    test(`${who}: a RAISE is ${expected} through the file route, ${route ?? 'the same'} here`, async () => {
       const viaPut = await machineFor(who);
       const viaRoute = await machineFor(who);
       const a = classOf(await viaPut.put(who, BETA_RAISE_TEXT));
       const b = classOf(await viaRoute.patch(who, BETA_RAISE_BODY));
       if (a.startsWith('refused')) expect(b.split(' ').slice(0, 2)).toEqual(a.split(' ').slice(0, 2));
-      else expect(b).toBe(a);
-      expect(b.startsWith('refused') ? b.split(' ').slice(0, 2).join(' ') : b).toBe(
-        expected.startsWith('refused') ? expected.split(' ').slice(0, 2).join(' ') : expected,
-      );
+      else if (route === undefined) expect(b).toBe(a);
+      if (route !== undefined) {
+        expect([a, b]).toEqual([expected, route]);
+        // Asked with the file untouched: nothing was written, so nothing waits.
+        expect(viaRoute.files.writer().held()).toEqual([]);
+      } else
+        expect(b.startsWith('refused') ? b.split(' ').slice(0, 2).join(' ') : b).toBe(
+          expected.startsWith('refused') ? expected.split(' ').slice(0, 2).join(' ') : expected,
+        );
       expect(betaHard(viaRoute)).toBe(expected === 'applied' ? 80 : 8);
       expect(betaHard(viaPut)).toBe(expected === 'applied' ? 80 : 8);
     });
@@ -322,10 +327,10 @@ describe('1) the new route sees the same caller as PUT /v1/config/file: never we
 
 describe('1b) budget saves run one at a time, and each is judged as ITS OWN caller', () => {
   for (const [first, second, firstWants, secondWants] of [
-    ['host-admin', 'unlocked-phone', 'applied', 'held'],
-    ['unlocked-phone', 'host-admin', 'held', 'applied'],
+    ['host-admin', 'unlocked-phone', 'applied', 'refused 403 grant_step_up_required'],
+    ['unlocked-phone', 'host-admin', 'refused 403 grant_step_up_required', 'applied'],
   ] as const)
-    test(`${first} then ${second}, started together on one etag: the first is ${firstWants}, the second is a 409 and, sent again, ${secondWants} as itself`, async () => {
+    test(`${first} then ${second}, started together on one etag: the first is ${firstWants}, the second is judged as itself: ${secondWants}`, async () => {
       const m = await machineFor('unlocked-phone');
       const [a, b] = await Promise.all([
         m.patch(first, { login: 'beta', budget: { daily: { trigger: 5, hard: 80 } } }),
@@ -334,8 +339,12 @@ describe('1b) budget saves run one at a time, and each is judged as ITS OWN call
           budget: { daily: { trigger: 10, hard: 90 }, weekly: { trigger: 50, hard: 100 } },
         }),
       ]);
-      expect([classOf(a), classOf(b)]).toEqual([firstWants, 'refused 409 config_conflict']);
-      // The etag is required, so the overlap is a conflict, never the other's verdict; read again, it is judged as ITS caller.
+      // The etag is required, so a save over one that was written is a conflict, never the other's verdict; a save that was only
+      // asked for its passkey wrote nothing, so the other one goes through.
+      expect([classOf(a), classOf(b)]).toEqual([
+        firstWants,
+        first === 'host-admin' ? 'refused 409 config_conflict' : 'applied',
+      ]);
       const again = await m.patch(second, {
         login: 'alpha',
         budget: { daily: { trigger: 10, hard: 90 }, weekly: { trigger: 50, hard: 100 } },
@@ -457,19 +466,23 @@ describe('4) the SAME login waits (decided by jamila: the person’s own budget 
     expect(m.files.writer().held()).toEqual([]);
   });
 
-  test('a person’s own RAISE for the login that waits is held as THEIR change, with its own sentence; the ferret’s is gone', async () => {
+  test('a person’s own RAISE for the login that waits asks for THEIR passkey, then is in effect alone; the ferret’s is gone', async () => {
     const m = await machine({ ferret: FERRET_EDIT });
     await m.unlock();
-    const answer = await m.patch('unlocked-phone', {
+    const raise = {
       login: 'alpha',
       budget: { daily: { trigger: 10, hard: 20 }, weekly: { trigger: 50, hard: 150 } },
-    });
-    expect([answer.status, answer.json.outcome]).toEqual([200, 'pending']);
-    expect(answer.json.budgets.alpha.weekly.hard).toBe(100);
+    };
+    const asked = await m.patch('unlocked-phone', raise);
+    expect([asked.status, asked.json.code]).toEqual([403, 'grant_step_up_required']);
     expect((m.inEffect() as any).budgets.alpha.weekly.hard).toBe(100);
-    expect(answer.json.waiting).toHaveLength(1);
-    expect(String(answer.json.waiting[0])).toContain('150');
-    expect(String(answer.json.waiting[0])).not.toContain('500');
+    // Nothing moved: the ferret's raise waits as it did.
+    expect((await m.disk()).text).toBe(FERRET_EDIT);
+    await m.prove(STEP_UP_ACTS.loosenConfig);
+    const answer = await m.patch('fresh-phone', raise);
+    expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
+    expect((m.inEffect() as any).budgets.alpha.weekly.hard).toBe(150);
+    expect(answer.json.waiting).toEqual([]);
     expect((await m.disk()).text).not.toContain('hard: 500');
   });
 
@@ -491,13 +504,13 @@ describe('4) the SAME login waits (decided by jamila: the person’s own budget 
 });
 
 describe('5) a login’s budget removed, and one added', () => {
-  test('removing a budget LOOSENS: held from the app’s unlock, in effect for the host admin', async () => {
+  test('removing a budget LOOSENS: the app’s unlock is asked for a passkey, in effect for the host admin', async () => {
     const held = await machine();
     await held.unlock();
     const answer = await held.patch('unlocked-phone', { login: 'beta', budget: null });
-    expect([answer.status, answer.json.outcome]).toEqual([200, 'pending']);
+    expect([answer.status, answer.json.code]).toEqual([403, 'grant_step_up_required']);
     expect(betaHard(held)).toBe(8);
-    expect(String(answer.json.waiting.at(-1))).toStartWith('Login beta: no daily limit stops it any more (was $8.00');
+    expect(held.files.writer().held()).toEqual([]);
     const admin = await machine();
     expect((await admin.patch('host-admin', { login: 'beta', budget: null })).json.outcome).toBe('applied');
     expect((admin.inEffect() as any).budgets.beta).toBeUndefined();
@@ -514,23 +527,23 @@ describe('5) a login’s budget removed, and one added', () => {
 });
 
 describe('6) the time zone is its OWN, second call', () => {
-  test('the budget is in effect at once and the zone alone is held: the answer of each says which half is in effect', async () => {
+  test('the budget is in effect at once and the zone alone asks for a passkey: the answer of each says which half is in effect', async () => {
     const m = await machine();
+    await m.unlock();
     await m.prove(STEP_UP_ACTS.loosenConfig);
     // A budget lowered first (in effect) …
-    await m.unlock();
     const first = await m.patch('unlocked-phone', { login: 'beta', budget: BETA_DAILY_LOWER });
     expect([first.status, first.json.outcome]).toEqual([200, 'applied']);
     expect(first.json.timeZone).toBeUndefined();
-    // … then the zone, which loosens (ANY zone change does): held, alone.
+    // … then the zone, which loosens (ANY zone change does): it takes the passkey, which the lowering did not.
     const second = await m.patch('unlocked-phone', { timeZone: 'Asia/Singapore' });
-    expect([second.status, second.json.outcome]).toEqual([200, 'pending']);
-    expect(second.json.timeZone).toBeUndefined();
+    expect([second.status, second.json.outcome]).toEqual([200, 'applied']);
+    expect(second.json.timeZone).toBe('Asia/Singapore');
     expect(second.json.budgets.beta).toEqual(BETA_DAILY_LOWER);
-    expect(second.json.waiting).toHaveLength(1);
-    expect(String(second.json.waiting[0])).toContain('Asia/Singapore');
-    expect((m.inEffect() as any).timeZone).toBeUndefined();
-    expect((await m.confirm(second.json.etag)).json.confirmed).toBe(true);
+    expect(second.json.waiting).toEqual([]);
+    // One passkey is one save: the next zone is asked for its own, and changes nothing.
+    const third = await m.patch('unlocked-phone', { timeZone: 'Europe/Oslo' });
+    expect([third.status, third.json.code]).toEqual([403, 'grant_step_up_required']);
     expect((m.inEffect() as any).timeZone).toBe('Asia/Singapore');
   });
 
@@ -651,13 +664,11 @@ describe('8) a BROKEN usage.yaml on disk (the writer of PR 4234): the lowering i
     expect(m.files.writer().held()).toEqual([]);
   });
 
-  test('a RAISE that must wait over a text that is no YAML is REFUSED (there is no text to hold it in): nothing written, text kept', async () => {
+  test('a RAISE over a text that is no YAML asks for the passkey: nothing written, text kept, none of its words said', async () => {
     const m = await machine({ ferret: 'budgets: [oops\n', held: 0 });
     await m.unlock();
     const answer = await m.patch('unlocked-phone', BETA_RAISE_BODY);
-    expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
-    // Only a count: the file's own words (here the YAML error, which quotes the text) are never in the answer.
-    expect(String(answer.json.error)).toMatch(/^usage\.yaml does not check \(\d+ problems?\); nothing was written$/u);
+    expect([answer.status, answer.json.code]).toEqual([403, 'grant_step_up_required']);
     expect(JSON.stringify(answer.json)).not.toContain('oops');
     expect(betaHard(m)).toBe(8);
     expect((await m.disk()).text).toBe('budgets: [oops\n');

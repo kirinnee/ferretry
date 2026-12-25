@@ -55,6 +55,8 @@ interface RuntimeLaunchFacts {
   readonly windows: ModelWindows;
   /** The model variables a key login of another company needs (`launchModelEnvironment`); absent for every other login. */
   readonly modelEnv?: Readonly<Record<string, string>>;
+  /** What a new Claude ferret starts on when nobody names a model (`launchStartModel`). */
+  readonly startModel?: string;
 }
 
 export interface RuntimeLaunchFactsSource {
@@ -293,6 +295,10 @@ export class LaunchGate {
         spec.login === undefined ? undefined : await this.deps.organizationType?.(spec.login).catch(() => undefined);
       return [
         ...compactPart(at),
+        // A conversation that goes on keeps the model it is on by itself, but only while nothing names another (measured).
+        ...(facts.startModel === undefined || spec.model !== undefined || spec.harnessConversation !== undefined
+          ? []
+          : [{ kind: 'model' as const, model: facts.startModel }]),
         ...(facts.modelEnv === undefined
           ? []
           : [{ kind: 'env' as const, env: { ...facts.modelEnv, ...(await this.#resumed(spec, facts.windows)) } }]),
