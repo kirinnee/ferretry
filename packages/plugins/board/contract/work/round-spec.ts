@@ -104,7 +104,7 @@ const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u202
  * the check `lint `, which GitHub treats as another check than `lint`); a command or a goal is read trimmed.
  */
 /** A run of this many spaces or tabs in a plan is refused before any pattern reads a line: no real plan holds even eight in a row. */
-export const LONG_SPACE_RUN = /[ \t]{201}/u;
+export const LONG_SPACE_RUN = /[^\S\n]{201}/u;
 export const LONG_SPACE_RUN_SENTENCE = 'a line holds more than 200 spaces or tabs in a row: take them out';
 
 const unticked = (value: string, exact = false): string => {
@@ -168,7 +168,7 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
     const body = line.item ? /^(run|check)\s*:\s*(.*\S)$/iu.exec(line.text) : null;
     if (body?.[1] === undefined || body[2] === undefined) {
       problems.push(
-        `a \`Built check\` line must be \`- run: <command>\` or \`- check: <name>\`, not: ${line.text.slice(0, 120)} (put the command in ticks, or write \`- run:\` before it)`,
+        `a \`Built check\` line must be \`- run: <command>\` or \`- check: <name>\`, not: ${line.text.slice(0, 120)} (write \`- run:\` before the command: only that form is a command)`,
       );
       continue;
     }
