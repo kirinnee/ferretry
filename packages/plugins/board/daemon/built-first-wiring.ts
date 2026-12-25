@@ -148,6 +148,11 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     hisPress: async (ferret, task) =>
       task.work.triage === undefined || smallAndSafe(task) ? await hisPress(task, ferret) : undefined,
     boardOn: needs.boardOn,
+    stopped: async ferret => {
+      const id = FerretIdSchema.safeParse(ferret);
+      return id.success && (await needs.ferrets.get(id.data))?.state === 'stopped';
+    },
+    cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
     leads,
@@ -188,7 +193,9 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
             plan
               ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
               : 'Your yes to the plan stands, but its rounds were never started.',
-            `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
+            facts.stopped === true
+              ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
+              : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
           ]
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)

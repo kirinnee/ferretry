@@ -7,6 +7,10 @@
  * THE COUNT IS THE TASK'S HISTORY: every message leaves a line there, written before it is sent, so a restart forgets nothing, the
  * owner can read it, and one turn end seen twice is one message (a turn that began before the last line was judged already).
  *
+ * A FERRET THAT HAS STOPPED CANNOT BE SENT BACK: a Board message never starts one (that stays), so there is no second try to wait for. The
+ * owner is asked AT ONCE, without counting, and the same on the Board's clock for a ferret that stopped after the first message. One
+ * item per change, kept in the item's own entry, so a restart and a second look never ask twice.
+ *
  * NEVER for a helper or a round role: they have a lead, and their work is looked at there. Silence when unsure: whatever cannot be
  * read says nothing.
  */
@@ -58,6 +62,10 @@ export interface BuiltFirstPorts {
   /** `undefined`: it cannot be read, or its folder is not known. */
   readonly ferret: (ferret: string) => Promise<TurnFerret | undefined>;
   readonly boardOn: (ferret: string) => Promise<boolean>;
+  /** Whether the ferret has stopped (Ferrets says so); `false` when that cannot be read: the send then decides. */
+  readonly stopped: (ferret: string) => Promise<boolean>;
+  /** The open tasks: the Board's clock looks at the ones a ferret left after a message. */
+  readonly cases: () => Promise<readonly Task[]>;
   readonly skipped: (ferret: string) => Promise<boolean>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   /** Whether the opener only points at the file that holds a message whose send id starts with `prefix`. */
@@ -122,6 +130,11 @@ export class BuiltFirstService {
     if (facts === undefined) return true;
     // Where no review can run there is one thing to know at work, once; the item is `no-review-service.ts`'s, when it is built.
     const most = kind === 'work' && facts.noRounds !== undefined ? 1 : MAX_TOLD;
+    // Stopped: there is no second try, so the owner has it now, and nothing is counted.
+    if (most === MAX_TOLD && told.times < most && (await this.isStopped(ferret))) {
+      await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
+      return true;
+    }
     if (told.times < most) {
       const time = told.times + 1;
       const key = `${tellKey(task.id, kind)}${String(time)}`;
@@ -152,6 +165,32 @@ export class BuiltFirstService {
     const [leave] = messages.flatMap(message => leaveIn(quote, message) ?? []);
     if (leave === undefined) throw new BoardError('blocked-by', notHisWords(task, quote));
     return leave;
+  }
+
+  private async isStopped(ferret: string): Promise<boolean> {
+    return await this.ports.stopped(ferret).catch(() => false);
+  }
+
+  /**
+   * On the Board's clock: a task whose lead was sent back once and then stopped has no turn end left to count a second time, so the owner
+   * is asked here. Never for a task that is no case any more, a helper, a ferret that works without the Board, or work with no review to ask for.
+   */
+  private async askForStopped(): Promise<void> {
+    for (const card of await this.ports.cases()) {
+      if (builtFirstOf(card) === undefined) continue;
+      const name = card.assignee ?? card.owner;
+      if (!(await this.isStopped(name))) continue;
+      // The list carries no history: the count of messages is read from the task itself.
+      const task = await this.ports.get(card.id);
+      const kind = task === undefined ? undefined : builtFirstOf(task);
+      if (task === undefined || kind === undefined || toldOf(task, kind).times === 0) continue;
+      const who = await this.ports.ferret(name);
+      if (who === undefined || who.helper) continue;
+      if (!(await this.ports.boardOn(name)) || (await this.ports.skipped(name))) continue;
+      const facts = await this.factsOf(task, kind, who);
+      if (facts === undefined || (kind === 'work' && facts.noRounds !== undefined)) continue;
+      await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
+    }
   }
 
   private async changedFiles(ferret: string, folder: string, turn: Turn): Promise<boolean> {
@@ -209,6 +248,11 @@ export class BuiltFirstService {
       }
     } catch (error) {
       this.ports.warn(`the items about work nobody planned were not looked at: ${said(error)}`);
+    }
+    try {
+      await this.askForStopped();
+    } catch (error) {
+      this.ports.warn(`the stopped ferrets that left work nobody planned were not looked at: ${said(error)}`);
     }
   }
 

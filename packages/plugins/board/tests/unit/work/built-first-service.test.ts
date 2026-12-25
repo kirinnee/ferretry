@@ -65,6 +65,8 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     who: LEAD as TurnFerret | undefined,
     task: workTask(work, { id: ID, owner: 'f1', assignee: 'f1', ...over }) as Task | undefined,
     boardOn: true,
+    stopped: false,
+    cases: [] as readonly Task[],
     skipped: false,
     tail: [person('show the time first'), edit('src/card.ts')] as readonly TranscriptEvent[],
     pointsAt: false,
@@ -86,6 +88,8 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
   const ports: BuiltFirstPorts = {
     ferret: async () => now.who,
     boardOn: async () => now.boardOn,
+    stopped: async () => now.stopped,
+    cases: async () => (now.task === undefined ? [] : now.cases.length > 0 ? now.cases : [now.task]),
     skipped: async () => now.skipped,
     tail: async () => now.tail,
     pointsAt: async () => now.pointsAt,
@@ -218,6 +222,59 @@ describe('when it is sent back', () => {
     w.now.pointsAt = true;
     await w.service.turnEnded('f1');
     expect(w.heard.notes).toEqual([toldNote('before', 2)]);
+  });
+});
+
+describe('a ferret that has stopped is not sent back: the owner has it at once', () => {
+  test('stopped before the message: no line is counted, no message is sent, and one item is raised', async () => {
+    const w = world();
+    w.now.stopped = true;
+    expect(await w.service.turnEnded('f1')).toBe(true);
+    expect(w.heard).toEqual({ ...QUIET, raised: [builtFirstEntry(ID, 'before')] });
+  });
+
+  test('never twice for the same change: an item that stands or was answered is the only one, also after a restart', async () => {
+    for (const item of ['open', 'answered'] as const) {
+      const w = world();
+      w.now.stopped = true;
+      w.now.item = item;
+      await w.service.turnEnded('f1');
+      expect(w.heard).toEqual(QUIET);
+    }
+    // A restart is a new service over the same task and the same item: the entry is the one that was raised.
+    const first = world();
+    first.now.stopped = true;
+    await first.service.turnEnded('f1');
+    const again = world();
+    again.now.stopped = true;
+    again.now.item = 'open';
+    await again.service.turnEnded('f1');
+    expect([first.heard.raised, again.heard.raised]).toEqual([[builtFirstEntry(ID, 'before')], []]);
+  });
+
+  test('stopped after the first message: the Board’s clock asks, once', async () => {
+    const w = world({ stage: 'triage' }, { history: told('before', 1) });
+    w.now.stopped = true;
+    await w.service.tidy();
+    expect(w.heard.raised).toEqual([builtFirstEntry(ID, 'before')]);
+    expect(w.heard.told).toEqual([]);
+    w.now.item = 'open';
+    await w.service.tidy();
+    expect(w.heard.raised).toHaveLength(1);
+  });
+
+  test('a ferret that is alive is sent back as ever, and the clock leaves it and a task nobody was sent back for alone', async () => {
+    const alive = world();
+    await alive.service.turnEnded('f1');
+    expect(alive.heard.told).toHaveLength(1);
+    expect(alive.heard.raised).toEqual([]);
+    const idle = world({ stage: 'triage' }, { history: told('before', 1) });
+    await idle.service.tidy();
+    expect(idle.heard.raised).toEqual([]);
+    const never = world({ stage: 'triage' });
+    never.now.stopped = true;
+    await never.service.tidy();
+    expect(never.heard.raised).toEqual([]);
   });
 });
 
