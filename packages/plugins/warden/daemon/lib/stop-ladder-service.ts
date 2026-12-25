@@ -256,6 +256,9 @@ export class StopLadderService {
       ferretsNow: point => (fleet === undefined ? 'mixed' : ferretsNow(point, fleet)),
       gaveUp: id => nowMs - (this.gaveUp.get(id) ?? -Infinity) < STOP_REACHES_OWNER_WITHIN_MS,
     });
+    // A failed send counts only while a question to that parent is still wanted (a point that closed another way leaves no memory of it).
+    const wantedParents = new Set(plan.questions.map(question => question.parent.id));
+    for (const [id, since] of this.unaskable) if (!wantedParents.has(id) || nowMs - since > 2 * STOP_STEP_MS) this.unaskable.delete(id);
     if (plan.memory !== memory) memory = await this.put(plan.memory, nowMs);
     else memory = plan.memory;
     for (const question of plan.questions) {

@@ -532,11 +532,17 @@ export function ackStops(memory: StopsMemory, ack: StopAck, who: StopAnswerer, n
       // A ferret never reaches the owner itself: it passes the stop UP (its step is over), and the program raises the item when no one is left.
       const passedUp = { words: ack.words, ...(ack.amountUsd === undefined ? {} : { amountUsd: ack.amountUsd }) };
       const mine = point.asked.findIndex(each => each.ferret === who.id);
+      const last = point.asked.at(-1);
+      // One above the last asked ends that step; one who is neither asked nor above it (the stop's own lead, late) gets an entry of its own
+      // BEFORE the last one, so the step of the one still asked is not cut short.
+      const aside = mine < 0 && last !== undefined && !who.isAbove(last.ferret);
       const index = mine >= 0 ? mine : point.asked.length - 1;
-      const asked =
-        index >= 0
+      const own = { ferret: who.id as StopAsked['ferret'], name: who.name, at: nowIso(nowMs), passedUp };
+      const asked = aside
+        ? [...point.asked.slice(0, -1), own, last]
+        : index >= 0
           ? point.asked.map((each, at) => (at === index ? { ...each, passedUp } : each))
-          : [{ ferret: who.id as StopAsked['ferret'], name: who.name, at: nowIso(nowMs), passedUp }];
+          : [own];
       next = withPoint(next, { ...point, asked });
       passedUpNumbers.push(number);
     } else {
