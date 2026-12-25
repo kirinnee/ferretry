@@ -82,6 +82,7 @@ import {
   learnReset,
   readMoveLaunch,
   recordEpisode,
+  moveNeverSucceeds,
   retryableMoveRefusal,
   retryLater,
   retryPending,
@@ -1925,14 +1926,18 @@ export class WardenAutoMoveService {
           : withSession(memory, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
       // Unknown (the logins could not be read) is not "none left": it says nothing and the next sweep rotates on.
       const another = rotate ? await this.hasUntried(subject, config, failedTargets(next, subject)) : false;
-      const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;
+      // Refused for good (the conversation cannot be resumed on another login): the harness's own sentence, whole, is the reason.
+      const never = moveNeverSucceeds(error);
+      const detail = never
+        ? failureMessage(error)
+        : `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;
       // The owner, and the lead, hear of it only when no other login is left to try: once an episode.
       const exhausted = another === false;
       const failure: LeadCause = {
         kind: 'cannot_move',
         from: subject.agent,
         because,
-        why: { code: 'move_refused', to: target.wrapper, reason: failureMessage(error) },
+        why: { code: 'move_refused', to: target.wrapper, reason: failureMessage(error), ...(never ? { never: true as const } : {}) },
         ...resetFacts(subject, config, nowMs),
       };
       // A rotating move's end is the episode's ONE report (either path, any target, across a restart). Any other failure
@@ -1940,7 +1945,11 @@ export class WardenAutoMoveService {
       if (rotate && exhausted)
         next = await this.reportExhausted(subject, next, nowMs, config, `Moving ${subject.id} failed`, detail, failure);
       else if (!rotate) {
-        await this.tell(subject, `Moving ${subject.id} failed`, detail, undefined, { kind: 'failed' });
+        await this.tell(subject, `Moving ${subject.id} failed`, detail, undefined, {
+          kind: 'failed',
+          ...(never ? { never: true as const } : {}),
+          ...(never && subject.resetAt !== undefined && subject.resetAt > nowMs ? { resetAtMs: subject.resetAt } : {}),
+        });
         if (!approved)
           await this.toLead(
             subject.id,
