@@ -1,9 +1,9 @@
 /**
  * CLASSIFY (work-model.md): what a finding is worth, from its evidence alone.
  *  - `need`: it shows a concrete failure (`test`, `input`, `goal` or `rule` evidence) and blocks the card.
- *  - `verify`: code-reading only. A verifier tries to turn it into a test or an input within its bound; if it cannot, it is a note.
+ *  - `verify`: code-reading only. Nothing was shown yet, so until the weighing finds proof it is no need.
  *  - `note`: listed, never blocks.
- * A SMALL note: a finding the reviewer weighed `low` is a note whatever its evidence, so no verifier is started for it, it opens no round
+ * A SMALL note: a finding the reviewer weighed `low` is a note whatever its evidence, so it opens no round
  * and it is never a need (the owner: "DONT nit on the reviews ok? only fix things that are truly broken, or have high impact"). Two
  * things the program does not take on the reviewer's word: `goal` evidence (a goal of the plan is missed, at any weight) and the
  * lenses `security` and `data` (a lost record or a leaked secret called "low" is tried out and counts as before).
@@ -61,7 +61,7 @@ export const classifyWithReason = (finding: Finding, wasNeed = false): Classific
     return { class: 'need', reason: `shows a concrete failure (${proof.map(e => e.kind).join(', ')})` };
   }
   if (reading)
-    return { class: 'verify', reason: 'code reading only: a verifier tries to turn it into a test or an input' };
+    return { class: 'verify', reason: 'code reading only: no test and no input shows it' };
   return { class: 'note', reason: 'no evidence' };
 };
 

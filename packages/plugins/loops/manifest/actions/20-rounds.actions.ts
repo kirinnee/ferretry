@@ -1,4 +1,4 @@
-/** The round store and the round runner (E9, E10): a make task's rounds, their routes and the `fy round` verbs, and the hooks Board declares for them. */
+/** The round store and the loop: a make task's rounds, their routes and the `fy round` verbs, and the hooks Board declares for them. */
 import { LoopNowSources, ResultRepair, RoundRoles, WorkDispatch } from '@ferretry/plugin-board/contract';
 import { manifestFragment, route, verb } from '@ferretry/kernel/manifest';
 import { configure, configured, READ, reviewed, STORED, TEXT, use } from '../shared.ts';
@@ -39,7 +39,7 @@ export default manifestFragment({
       guard: TEXT,
       naturallyIdempotent: STORED,
     }),
-    // E10: the round runner. A lead puts a make task on rounds (this starts ferrets, so it asks what a start asks); its lead or the
+    // A lead puts a make task on rounds (this starts ferrets, so it asks what a start asks); its lead or the
     // owner stops them; anyone reads where they stand.
     route('POST /v1/rounds/:task/start', {
       minimum: 'operator',
@@ -93,21 +93,21 @@ export default manifestFragment({
       args: [{ name: 'task', help: 'the task, for example F12' }],
       options: [
         { flag: '--folder <path>', help: "the task's work folder (the lead's own, or inside it)", required: true },
-        { flag: '--builder <runtime>', help: 'the runtime of the builder (round 1)', required: true },
+        { flag: '--builder <runtime>', help: 'the runtime of the builder of every round', required: true },
         {
           flag: '--fixer <runtime>',
-          help: "the runtime of each fixer (default: the builder's); a fresh ferret every round",
+          help: "the runtime that repairs a built result which no longer fits the main branch (default: the builder's)",
         },
         {
           flag: '--reviewer <runtime>',
           help: 'a reviewer runtime; the task needs one or two (write it twice), all different',
           required: true,
         },
-        { flag: '--repo <owner/name>', help: 'the GitHub repository, to read CI by commit and branch protection' },
+        { flag: '--repo <owner/name>', help: 'the GitHub repository of the work, kept with the run' },
         { flag: '--branch <name>', help: 'the branch the work is on (needed with --repo)' },
         {
           flag: '--verifier <runtime>',
-          help: "the runtime of a verifier (default: the first reviewer's); it never runs on the builder's",
+          help: "the runtime that weighs the findings and thinks after three failed rounds (default: the first reviewer's; never the builder's)",
         },
         { flag: '--lead <ferret>', help: "the owner names the lead; a ferret's own start is under itself" },
         { flag: '--json', help: 'print the protocol payload' },

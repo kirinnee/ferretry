@@ -38,6 +38,8 @@ The block `build:` in `loops.yaml` (the machine) and in `loop-projects/<id>.yaml
 
 The run stops at once, whatever the checks think, when the rounds are used up (`rounds`), two rounds were unfinished (a seat never came back), the deadline passed, or the owner pressed Stop. A checkpointer stop says its own words and which of the two answers it was. `fy round status` and the task page print these words, not the stored code.
 
+A stop that needs an answer moves the task to `stalled`, tells the lead, and gives the owner ONE item with three choices: More rounds, New spec, Drop it. A passed deadline moves it to `failed`, and a stop the Board refused moves nothing: then there is no item, and the lead, who is told so, decides. What is told is stored with the decision and sent until it lands; once a newer run of the task exists, an older one tells nothing any more.
+
 ## What stays in the repository
 
 The program pushes nothing. Each try is saved under `refs/ferretry/loops/<task>/g<generation>/try-<n>` (`n` is the round it was built in), and the passing commit also stands on the local branch `loop/<task>`, never moved backwards; when that branch has already gone on past the commit it is left and the commit is found under `refs/ferretry/loops/<task>/g<generation>/commit/<sha>`. The loop's folder is removed at the end, but only after what stands in it is saved under `…/try-end` (a run stopped while its builder works loses nothing); if that save fails, or the folder is not one of the project's own worktrees, the folder stays and the lead is told. The refs stay.

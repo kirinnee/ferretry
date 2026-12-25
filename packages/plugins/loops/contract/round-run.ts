@@ -31,7 +31,7 @@ const RepoPart = z
   .max(100)
   .regex(/^[A-Za-z0-9._-]+$/u, 'a GitHub owner or repository name');
 
-/** The repository a task's pull request lives in, so the runner can read CI by commit and what branch protection requires. */
+/** The repository a task's pull request lives in. */
 export const RoundRepoSchema = z.strictObject({ owner: RepoPart, name: RepoPart });
 export type RoundRepo = z.infer<typeof RoundRepoSchema>;
 
@@ -42,10 +42,10 @@ export type RoundRepo = z.infer<typeof RoundRepoSchema>;
 export const RoundRuntimesSchema = z
   .strictObject({
     builder: RuntimeNameSchema,
-    /** Each fix round runs a FRESH ferret on this runtime; absent, the builder's runtime. */
+    /** The runtime of the ferret that repairs a built result which no longer fits the main branch; absent, the builder's. */
     fixer: RuntimeNameSchema.optional(),
     reviewers: z.array(RuntimeNameSchema).min(1).max(2),
-    /** The runtime of a verifier (a fresh ferret that tries to turn a code-reading finding into a test or an input); absent, the first reviewer's. */
+    /** The runtime of the ferrets that weigh the findings and think after the third failed round; absent, the first reviewer's. */
     verifier: RuntimeNameSchema.optional(),
   })
   .superRefine((runtimes, context) => {
@@ -118,17 +118,9 @@ export const RoundStopRequestSchema = z.strictObject({ reason: z.string().trim()
 export type RoundStopRequest = z.infer<typeof RoundStopRequestSchema>;
 
 /**
- * How long each step may take before the round counts as MISSED (a role never came back). These are the runner's own and the
- * project's `run.minutes` (loop limits) bounds a role too WHEN ITS FILE NAMES ONE: then the tighter of the two applies; a file that does not
- * name it bounds nothing, so a builder has its 90 minutes and a reviewer 45.
+ * How long the program's own work of a round may take. How long a ferret may take is a setting (`rebuild/settings.ts`, `minutes`).
  */
 export const ROUND_TIMES = {
-  /** A builder or fixer that has not ended its work by then. */
-  buildMs: 90 * 60_000,
-  /** A reviewer that has not sent a verdict on the head by then. */
-  reviewMs: 45 * 60_000,
-  /** How long a required check may stay pending after the head is known before the lead is told which one. */
-  checksGraceMs: 30 * 60_000,
-  /** The most a single checkpoint command may run. */
+  /** The most a single command of the plan may run. */
   commandMs: 10 * 60_000,
 } as const;

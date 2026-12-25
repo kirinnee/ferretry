@@ -213,8 +213,6 @@ describe('how they stand in a prompt', () => {
     expect(said('verifier')).not.toContain('fy round finding');
     expect(said('design-reviewer')).toContain('that decides your answer');
   });
-
-});
 });
 
 describe('a long wish', () => {

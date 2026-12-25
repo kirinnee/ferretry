@@ -27,7 +27,7 @@ export interface DesignRecord {
   readonly launchFailures: number;
 }
 
-/** A design review that has answered: the decision every later fixer and reviewer is handed. */
+/** A design review that has answered. */
 export interface DesignDecision extends DesignRecord {
   readonly decision: StepBackChoice;
   readonly invariant: string;
@@ -59,5 +59,4 @@ export class DesignStore {
       ),
     )[0];
   }
-
 }

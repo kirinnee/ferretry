@@ -1,5 +1,5 @@
 /**
- * THE LEDGER (E10 fix 2): every write the round runner makes that must hold only while its IDENTITY holds, and the outbox it tells
+ * THE LEDGER: every write of a loop that must hold only while its IDENTITY holds, and the outbox it tells
  * from. One place, so there is one guard.
  *
  * THE IDENTITY of a step is `(task, run generation, round n, round rev, approved spec digest)`: the run must still be ACTIVE at that
@@ -8,8 +8,8 @@
  * so it is judged INSIDE the store's transaction: a stop, a restart, a head move or a re-versioned spec lands nothing.
  *
  * DECIDE, THEN TELL. A decision (a pass, a trip, a stop, a missed round, the next round) is ONE transaction: the run's end, the
- * round's close (or the next round's open) and the outbox rows that tell it. Nothing is told by a step from memory; the runner's
- * tick delivers the outbox afterwards, a part at a time, until each part lands. A decision that is not stored has no outbox row.
+ * round's close (or the next round's open) and the outbox rows that tell it. Nothing is told by a step from memory;
+ * `outbox-delivery.ts` delivers the rows afterwards, a part at a time, until each part lands. A decision that is not stored has no outbox row.
  *
  * START INTENTS. What a role will be started with (its request id, runtime, the exact prompt) and the head its work starts FROM are
  * written together BEFORE the launch; a replay launches the saved row and never re-reads the head.
@@ -217,7 +217,7 @@ export class Ledger {
 
   /**
    * The judged round closes and the NEXT one opens, in one transaction (a crash leaves neither half): only while the identity
-   * holds. The next round opens under the same spec digest. `outbox` is what the decision tells (the step back), stored in the same
+   * holds. The next round opens under the same spec digest. `outbox` is what the decision tells, stored in the same
    * transaction.
    */
   async advance(

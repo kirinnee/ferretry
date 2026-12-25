@@ -37,7 +37,7 @@ export const LOOPS_CONFIG = defineConfig({
 });
 
 /**
- * Naming `run.minutes` where none stood is a tightening for the rounds (a role keeps its own clock under it), but a REPEATING loop reads an
+ * Naming `run.minutes` where none stood looks like a tightening, but a REPEATING loop reads an
  * unnamed one as {@link DEFAULT_RUN_MINUTES}: a number above that gives every repeating loop of the project more time, so it waits for the owner.
  */
 const repeatingLoopRaise = (

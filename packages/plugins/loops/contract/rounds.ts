@@ -17,12 +17,12 @@ import { STEP_BACK_DECISIONS } from './round/step-back.ts';
 export const RoundTaskSchema = CardIdSchema;
 export type RoundTask = z.infer<typeof RoundTaskSchema>;
 
-/** Where a round is. The runner (E10) moves it; a reviewer's words are taken only while it is `reviewing`, and the design reviewer's only while it is `designing`. */
+/** Where a round is. The loop moves it; a reviewer's words are taken only while it is `reviewing`. */
 export const ROUND_STATES = ['building', 'reviewing', 'judging', 'designing', 'closed'] as const;
 export const RoundStateSchema = z.enum(ROUND_STATES);
 export type RoundState = z.infer<typeof RoundStateSchema>;
 
-/** The ferrets the engine starts in a round. Only a `reviewer` may submit findings and a verdict; only the `design-reviewer` (step back, once a run) may send a design answer. */
+/** The stored words for the ferrets of a round (`rebuild/seats.ts` says which seat has which). Only a `reviewer` may submit findings and a verdict. */
 export const ROUND_ROLES = ['builder', 'fixer', 'reviewer', 'verifier', 'design-reviewer'] as const;
 export const RoundRoleSchema = z.enum(ROUND_ROLES);
 export type RoundRole = z.infer<typeof RoundRoleSchema>;

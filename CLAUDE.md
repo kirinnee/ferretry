@@ -318,7 +318,7 @@ repository), tasks with nine fixed lanes in five categories, authority from owne
 GitHub watcher that moves a task when its PR or release does, and the agenda and dependency links between tasks.
 The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md). Implement against that document.
 
-`packages/plugins/loops` drives a task's rounds with one of two loops; the **rebuild loop** (a fresh build every round, one review, a program as judge) is [docs/loops-rebuild.md](docs/loops-rebuild.md), today's patching loop is [docs/loops-step-back.md](docs/loops-step-back.md).
+`packages/plugins/loops` builds a task in rounds (a fresh build every round, one review, a program as judge), starts off, and holds the watches: [docs/loops-rebuild.md](docs/loops-rebuild.md); what stops when a loop ends is [docs/loops-end.md](docs/loops-end.md).
 
 **Finished autonomous ferrets are archived (72 hours after they ended; `config/retention.yaml` `kinds.ferret.archiveAfter` changes the age,
 `off` stops it; the kernel's one retention runner does it and `fy purge` deletes archived things, [docs/retention.md](docs/retention.md)), and an archived ferret leaves memory** — its record, summary and details leave the registry and the

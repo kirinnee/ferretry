@@ -50,8 +50,7 @@ export const ProjectLoopSettingsSchema = z.strictObject({
     .strictObject({
       /**
        * The only wall clock a REPEATING loop's run has: the runner stops the ferret at `now + minutes`; absent means {@link DEFAULT_RUN_MINUTES}.
-       * It is optional on purpose: a file that does NOT name it bounds no round role (a builder has its 90 minutes, a reviewer 45),
-       * and a file that names it, 30 included, bounds them to that number. A default here could not tell the two apart.
+       * It bounds no ferret of a task's loop: how long one of those may take is `build.minutes`.
        */
       minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),
       /** Counted only where spend is known. */

@@ -747,16 +747,6 @@ export class RoundStore {
     return rows[0] === undefined ? undefined : findingOf(rows[0]);
   }
 
-  /** The issue a finding is about, or `undefined` when it is not this task's. */
-  async findingIssue(task: string, id: string): Promise<string | undefined> {
-    return unwrap(
-      await this.db.read<{ readonly issue: string }>('SELECT issue FROM findings WHERE id = ? AND task = ? LIMIT 1', [
-        id,
-        task,
-      ]),
-    )[0]?.issue;
-  }
-
   /**
    * The OPEN findings raised under an issue of this task other than `except`, in the order raised: what a ruling on the issue
    * weighs. A closed (fixed or addressed) finding is not one: a regression of it must open again. Read by bytes (the drain the

@@ -1132,6 +1132,7 @@ The one place the keys are listed, one key a row, so that work which makes a set
 | `loop-projects/<project>.yaml` | `perLoop.runsPerDay`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `perLoop.maxRuns`                                                             | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `perLoop.concurrent`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `run.minutes`                                                                 | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `haltAfter`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `selfHalt`                                                                    | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `usdPerDay`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |

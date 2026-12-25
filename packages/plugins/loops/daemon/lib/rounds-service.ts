@@ -14,7 +14,6 @@ import {
   type VerdictAnswer,
   type VerdictRequest,
   isSmallNote,
-  proofOf,
 } from '../../contract/index.ts';
 import { type LoopCaller, callerKey } from './caller.ts';
 import type { RoundAuthority } from './round-authority.ts';
@@ -65,7 +64,7 @@ const orLanded = async <T>(
 };
 
 export class RoundsService {
-  /** Where a passed run's work lives, in words (`wiring.ts` binds it once the runner exists, as the owner's items are); until then nothing is said. */
+  /** Where a passed run's work lives, in words (`wiring.ts` binds it once the loop exists, as the owner's items are); until then nothing is said. */
   #placed: (task: string, sha: string) => Promise<string | undefined> = async () => undefined;
 
   constructor(private readonly deps: RoundsServiceDeps) {}
@@ -84,22 +83,11 @@ export class RoundsService {
    * The round a reviewer is speaking in: the latest one, and the reviewer must be one of its own. Read WITHOUT its checkpoint, so
    * no checkpoint can stop a reviewer from speaking.
    */
-  private async roundOf(caller: LoopCaller, task: string, verifier?: FindingsRequest['findings']): Promise<RoundMeta> {
+  private async roundOf(caller: LoopCaller, task: string): Promise<RoundMeta> {
     const round = await this.deps.store.latestRoundMeta(task);
     if (round === undefined) throw new ApiError(404, `${task} has no round`, 'not-found');
     const verdict = await this.deps.authority.mayReview(caller, task, round.n);
-    if (verdict.allowed) return round;
-    // A verifier (E11) may send findings, and only on the issue it was started for.
-    const verifying = verifier === undefined ? undefined : await this.deps.authority.mayVerify(caller, task, round.n);
-    if (verifying === undefined || !verifying.allowed) throw forbidden(verdict.reason);
-    if (verifier?.some(finding => finding.issue !== verifying.issue) === true)
-      throw forbidden(`a verifier sends findings only on the issue it verifies: --issue ${verifying.issue}`);
-    // A verifier turns a code-reading finding into a test or an input: one more code-reading finding would start another verifier
-    // (a chain bounded only by each one's time), so a verifier's finding must carry the proof.
-    if (verifier?.some(finding => proofOf(finding).length === 0) === true)
-      throw forbidden(
-        'a verifier sends a finding only with proof: --evidence test:<the failing test> or input:<the exact input and the wrong output>',
-      );
+    if (!verdict.allowed) throw forbidden(verdict.reason);
     return round;
   }
 
@@ -135,7 +123,7 @@ export class RoundsService {
         async () => await store.replayOf(reviewer, requestId, payload),
         async late => await this.receipt(late),
         async () => {
-          const round = await this.roundOf(caller, task, request.findings);
+          const round = await this.roundOf(caller, task);
           this.underReview(task, round);
           // A finding is about a commit: the one the reviewer read must still be the head (the store checks it again in its transaction).
           if (round.headSha !== request.sha)
@@ -224,8 +212,8 @@ export class RoundsService {
               throw new ApiError(422, `${why}; open needs: ${open.length === 0 ? 'none' : open.join(', ')}`, 'invalid');
             }
           }
-          // `--blocked` over small notes alone would start a fixer with nothing to fix (the judge never passes on it): the reviewer is told
-          // the one word that is true. A need open from before, or a finding that is more than a small note, keeps `--blocked` as it was.
+          // `--blocked` over small notes alone contradicts itself, because small notes never block: the reviewer is told the one word
+          // that is true. A need open from before, or a finding that is more than a small note, keeps `--blocked` as it was.
           if (request.verdict === 'blocked') {
             const raised = await store.findings(task, round.n, round.headSha ?? undefined);
             const stillOpen = [...view.open].some(id => !closed.has(id));

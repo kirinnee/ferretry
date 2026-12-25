@@ -31,5 +31,4 @@ export class RoundAuthority {
       return { allowed: false, reason: `you are not under the lead that started ${task} round ${String(round)}` };
     return { allowed: true };
   }
-
 }

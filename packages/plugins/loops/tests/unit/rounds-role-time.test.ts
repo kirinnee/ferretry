@@ -40,9 +40,7 @@ describe('what `fy loop settings` shows for run.minutes', () => {
     for (const written of [undefined, { concurrentRuns: 4 }]) {
       const answer = new LoopSettings(config(written), allow).read('unfiled');
       expect((answer.settings.run as Record<string, unknown>).minutes).toBeUndefined();
-      expect(renderSettings(answer)).toContain(
-        'run.minutes: not set (a builder has 90 minutes, a reviewer 45, a repeating loop 30)',
-      );
+      expect(renderSettings(answer)).toContain('run.minutes: not set');
     }
   });
 
