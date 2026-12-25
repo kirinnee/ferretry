@@ -57,9 +57,9 @@ describe('a computer with no room: a wait, never a missed round', () => {
     r.fakes.startRefusal = 'The machine is overloaded; try again in a few minutes.';
     await r.ticks(8);
     expect((await r.round(1))?.missed).toBeFalsy();
-    const told = toLead(r).filter(message => message.includes('too busy to start'));
+    const told = toLead(r).filter(message => message.includes('waits: this computer is too busy'));
     expect(told).toHaveLength(1);
-    expect(told[0]).toContain('you need not do anything');
+    expect(told[0]).toContain('you are told');
     expect(toLead(r).some(message => message.includes('could not start'))).toBe(false);
     r.fakes.advance(6 * 60_000);
     await r.ticks(1);
@@ -78,7 +78,7 @@ describe('a computer with no room: a wait, never a missed round', () => {
     };
     await r.ticks(4);
     expect((await r.round(1))?.missed).toBeFalsy();
-    expect(toLead(r).filter(message => message.includes('too busy to start'))).toHaveLength(1);
+    expect(toLead(r).filter(message => message.includes('waits: this computer is too busy'))).toHaveLength(1);
   });
 
   test('a full disk says so, and a refusal of another kind takes the busy line away', async () => {

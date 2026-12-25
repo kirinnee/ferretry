@@ -148,7 +148,7 @@ describe('a computer with no room: a wait named by its cause, never a failed lau
     expect(standstillLine(T0, { kind: 'busy', cause: 'memory' })).toContain('low on memory');
     expect(standstillLine(T0, { kind: 'busy', cause: 'daemon-memory' })).toContain('Ferretry is using a lot of memory');
     expect(busyToLead(3, 'reviewer', 'load')).toBe(
-      'Round 3: this computer is too busy to start the reviewer. Ferretry starts it by itself as soon as there is room; you need not do anything.',
+      'Round 3: the reviewer waits: this computer is too busy. It starts by itself, and you are told.',
     );
   });
 

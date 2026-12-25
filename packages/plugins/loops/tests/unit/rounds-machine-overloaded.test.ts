@@ -43,8 +43,8 @@ test('told once in plain words, tried on every look, and it goes on when the com
   const { r, state, minutes, lead } = await held();
   expect(state.asked).toBe(1);
   expect(lead()).toHaveLength(1);
-  expect(lead()[0]).toContain('too busy to start');
-  expect(lead()[0]).toContain('you need not do anything');
+  expect(lead()[0]).toContain('waits: this computer is too busy');
+  expect(lead()[0]).toContain('It starts by itself, and you are told.');
   expect(lead()[0]).toMatch(ROUND_WAITS['start-refused'].words);
   await minutes(40);
   expect(state.asked).toBe(81);
@@ -57,7 +57,9 @@ test('told once in plain words, tried on every look, and it goes on when the com
   expect(state.asked).toBe(82); // it runs: nothing is started a second time
   expect((await r.round())?.n).toBe(1);
   expect((await r.round())?.missed).toBeFalsy();
-  expect(lead()).toHaveLength(1);
+  // told once when it waited, once when it started: never again
+  expect(lead()).toHaveLength(2);
+  expect(lead()[1]).toContain('the builder has started');
 });
 
 test('a busy computer is never a missed round: 46 minutes of it = one stuck run (the run says why, the owner gets one item), nothing missed', async () => {
@@ -85,7 +87,7 @@ test('another refusal before it does not keep it silent: the lead hears the mach
   expect(lead()).toHaveLength(1);
   state.error = { code: 'runner_unavailable', reason: BUSY };
   await minutes(2);
-  expect(lead().filter(message => message.includes('too busy to start'))).toHaveLength(1);
+  expect(lead().filter(message => message.includes('waits: this computer is too busy'))).toHaveLength(1);
 });
 
 test('three minutes overloaded and then ONE look at a harness that is being updated: not missed; it is missed after its own time', async () => {

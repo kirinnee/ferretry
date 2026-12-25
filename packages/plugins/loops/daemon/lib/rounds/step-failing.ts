@@ -59,16 +59,19 @@ export const standstillLine = (sinceMs: number, what: Standstill): string => {
     : `Stuck since ${since}: Ferretry could not carry out a step of this round. It keeps trying by itself.`;
 };
 
-/** What the lead is told ONCE when a start waits for room (it needs to do nothing). */
+/** What the lead is told ONCE when a start waits for room; it is told once more when it starts (`startedToLead`). */
 export const busyToLead = (round: number, role: string, cause: BusyCause): string => {
   const why: Record<BusyCause, string> = {
     load: 'this computer is too busy',
-    memory: 'this computer is low on memory',
+    memory: 'the computer is short of memory',
     'daemon-memory': 'Ferretry is using a lot of memory',
-    disk: 'the disk of this computer is nearly full',
+    disk: 'the disk is nearly full: free some space',
   };
-  return `Round ${String(round)}: ${why[cause]} to start the ${role}. Ferretry starts it by itself as soon as there is room; you need not do anything.`;
+  return `Round ${String(round)}: the ${role} waits: ${why[cause]}. It starts by itself, and you are told.`;
 };
+
+export const startedToLead = (round: number, role: string): string =>
+  `Round ${String(round)}: the ${role} has started.`;
 
 export interface StuckRun {
   readonly task: string;

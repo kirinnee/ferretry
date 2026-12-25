@@ -59,7 +59,7 @@ import {
 } from '../../../contract/index.ts';
 import { leadGoneReason } from '../../../contract/round-run.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
-import { busyCauseOf, busyToLead, type StuckRun, StepFailing } from './step-failing.ts';
+import { busyCauseOf, busyToLead, startedToLead, type StuckRun, StepFailing } from './step-failing.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
@@ -340,6 +340,8 @@ const moneyWaitReason = (money: Exclude<MoneyDecision, { readonly kind: 'allow' 
 export class RoundRunner {
   /** A start whose request id a failed launch burnt, by id: three answers of that kind make the round missed (memory only). */
   readonly #burnt = new Map<string, number>();
+  /** Starts that waited for room and whose lead was told so, by request id: the lead is told once more when each starts (memory only). */
+  readonly #waitedForRoom = new Set<string>();
   /**
    * Observed time another refusal (a login or runner away, a pack limit, a timed-out money check) has stood, per request id: a look counts at
    * most 30 s (a sleeping computer is not time Ferretry watched), and another wait of the seat (the money says no) starts it again.
@@ -764,6 +766,7 @@ export class RoundRunner {
             intent.role === 'design-reviewer',
           );
       }
+      if (busy !== undefined) this.#waitedForRoom.add(intent.requestId);
       await this.tell(
         step,
         step.round.visit,
@@ -776,6 +779,13 @@ export class RoundRunner {
     }
     this.#refusedSince.delete(intent.requestId);
     this.#certainSince.delete(intent.requestId);
+    if (this.#waitedForRoom.delete(intent.requestId))
+      await this.tell(
+        step,
+        step.round.visit,
+        `started:${intent.slot}:v${String(intent.visit)}`,
+        startedToLead(step.round.n, intent.role),
+      );
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
     const deadline =
       intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
