@@ -159,6 +159,10 @@ export async function createAgenda(
   );
 }
 
+/** What `raiseAgenda` makes an agenda with: `createAgenda` without its context. */
+type CreateAgenda = (...args: DropFirst<Parameters<typeof createAgenda>>) => ReturnType<typeof createAgenda>;
+type DropFirst<T extends readonly unknown[]> = T extends readonly [unknown, ...infer Rest] ? Rest : never;
+
 /**
  * An agenda a plugin raises under a raise key of its own, ONCE per key: a second raise (a retry, a second task that needs the same
  * answer) finds the agenda the key made and returns it, so the same question is never asked twice and never conflicts with itself.
@@ -169,6 +173,8 @@ export async function raiseAgenda(
   caller: string,
   input: AgendaRaise,
   meta: RaiseMeta,
+  /** The service's own `createAgenda`: the one door, so a case that wraps it sees this raise too. */
+  create: CreateAgenda = (...args) => createAgenda(ctx, ...args),
 ): Promise<AskId> {
   const parsed = RaiseMetaSchema.parse(meta);
   const key = parsed.raiseKey;
@@ -179,13 +185,12 @@ export async function raiseAgenda(
   };
   const known = await found();
   if (known !== undefined) return known;
-  const { tabs, ...create } = AgendaRaiseSchema.parse(input);
+  const { tabs, ...agenda } = AgendaRaiseSchema.parse(input);
   try {
     return (
-      await createAgenda(
-        ctx,
+      await create(
         caller,
-        create,
+        agenda,
         { requestId: parsed.requestId, ...(parsed.by === undefined ? {} : { by: parsed.by }) },
         key,
         undefined,
