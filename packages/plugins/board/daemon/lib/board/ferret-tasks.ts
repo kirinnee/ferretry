@@ -43,6 +43,7 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
+import { doneButAtWork } from '../work/finish-line.ts';
 import { roundStartLine, standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
 import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
 
@@ -649,14 +650,14 @@ export class FerretTasks {
 
   /**
    * A done on a make task at work that no round passed moves nothing: say so to the ferret that signalled it or, for a helper's task,
-   * to its owner, with the one next step (the rounds), so it is never silent. Never rejects.
+   * to its owner, with the one next step (the rounds, or the command that finishes it where none run), so it is never silent. Never rejects.
    */
   private async stillUnreviewed(ferret: string, task: Task): Promise<void> {
     try {
       if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
       const asked = await this.ports.unreviewed?.(task.id);
       const standing = await reviewStandingOf(task, this.ports.reviews);
-      const words = unreviewedDoneWords(task, standing);
+      const words = unreviewedDoneWords(task, standing) ?? doneButAtWork(task, standing);
       if (words === null) return;
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
