@@ -7,7 +7,7 @@
  * - On unless the owner wrote `autoMove.enabled: false`, and only for the triggers listed ({@link moveTriggers}).
  * - A non-empty `targets` is a HARD list: the ferret goes to a login on it or nowhere, however much room another login has
  *   ({@link rankMoveTargets}, {@link chooseFailoverTarget}).
- * - Only to a login of the SAME harness. A move is the move `fy move` makes, and crossing harnesses
+ * - Only to a login of the SAME harness. A move is the move `fy ferret move` makes, and crossing harnesses
  *   would be a conversion nobody asked for ({@link chooseMoveTarget}).
  * - Only to a login that is ready: an agent runtime, its CLI installed, signed in, not switched off, not
  *   holding spend, not out of quota. That is `fy recommend`'s own readiness check (`runtimeRefusal`), so a
