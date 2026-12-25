@@ -19,6 +19,7 @@ import {
 } from './fixed-layer.ts';
 import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { startupModelArguments } from './startup.ts';
+import { ownStatusLineCommand, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
 /**
@@ -64,6 +65,12 @@ export interface HomeInputs {
   readonly channels?: boolean | undefined;
   /** The `fy` executable the tools server runs as (every launch gets the server). */
   readonly fyCommand?: string | undefined;
+  /**
+   * The login the daemon is starting this ferret on, and the ferret's home. With both, the launch overlay carries the status
+   * line that hands the subscription's usage number in (see `statusline.ts`); with either missing there is none.
+   */
+  readonly login?: string | undefined;
+  readonly home?: string | undefined;
 }
 
 /**
@@ -191,7 +198,24 @@ export function homeText(inputs: HomeInputs): HomeText {
   // The repository's approved settings ride in THIS file (Claude takes one `--settings`; measured), under the launch's own
   // keys, so a pinned launch reads the project's settings from nowhere else.
   const pin = projectPinOf(inputs.parts);
-  const overlay = pin === undefined ? ownOverlay : pinnedOverlay(pin.documents, ownOverlay);
+  // The person's own status line (their settings, else the approved project's last one) is chained, never replaced.
+  const ownLine = (pin?.documents ?? []).reduce<string | undefined>(
+    (found, document) => ownStatusLineCommand(document) ?? found,
+    ownStatusLineCommand(own),
+  );
+  const withUsage =
+    inputs.login === undefined || inputs.login === '' || inputs.home === undefined || inputs.home === ''
+      ? ownOverlay
+      : {
+          ...ownOverlay,
+          statusLine: usageStatusLine({
+            fyCommand: inputs.fyCommand ?? 'fy',
+            login: inputs.login,
+            stamp: `${inputs.home}/${USAGE_STAMP_FILE}`,
+            own: ownLine,
+          }),
+        };
+  const overlay = pin === undefined ? withUsage : pinnedOverlay(pin.documents, withUsage);
   return {
     memory: memory === '' ? '' : `${memory}\n`,
     settings: `${JSON.stringify(settings, null, 2)}\n`,
