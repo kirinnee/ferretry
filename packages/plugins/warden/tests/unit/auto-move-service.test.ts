@@ -3991,6 +3991,63 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(rig.recorded.proposed).have.length(0);
   });
 
+  it('should say "no login could take it" once, and ask nobody, while the ask for numbers is paused for the hour and the numbers are still old', async () => {
+    const t = NOW;
+    // The ask answers nothing: the numbers stay old (and roomy). The first ferret is asked about as before; once "none has room" holds
+    // for the hour, the next ferret is a wait with one line to its lead, never a second question.
+    const rig = subject({ facts: async () => aging(t, NOW - 5 * MINUTE, 10), refresh: () => undefined });
+    for (const id of ['f1', 'f2']) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    await rig.sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.proposed).have.length(1);
+    const second = await rig.sweep(NOW + 70_000, config(), [limited('f2', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.proposed).have.length(1);
+    should(rig.recorded.moves).have.length(0);
+    should(JSON.stringify(second.actions)).containEql('no login could take it');
+  });
+
+  it('should carry on with the numbers it had when the facts cannot be read again after the ask', async () => {
+    let reads = 0;
+    const rig = subject({
+      facts: async () => {
+        reads += 1;
+        if (reads > 1) throw new Error('the facts are gone');
+        return aging(NOW, NOW - 5 * MINUTE, 10);
+      },
+      refresh: () => undefined,
+    });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    await rig.sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.moves).have.length(0);
+  });
+
+  it('should tell a waiting ferret’s lead that the owner said No, when the owner refused a move off its login', async () => {
+    const holder: { rig?: ReturnType<typeof subject>; refused: boolean } = { refused: false };
+    const rig = subject({
+      approvals: sessionId => {
+        const row = holder.rig?.recorded.proposed.find(proposal => proposal.sessionId === sessionId);
+        if (row === undefined) return { open: 0, rejected: false };
+        const at = holder.rig?.ledger().sessions[sessionId]?.proposed?.at ?? new Date(NOW).toISOString();
+        return {
+          open: holder.refused ? 0 : 1,
+          rejected: holder.refused,
+          approval: { askId: `A-${sessionId}`, at, from: row.from, trigger: row.trigger },
+        };
+      },
+    });
+    holder.rig = rig;
+    for (const id of ['f1', 'f2']) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    await rig.sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.proposed).have.length(1);
+    holder.refused = true;
+    // The owner's No is read for the ferret it was asked about, then another ferret of the login waits behind it.
+    await rig.sweep(NOW + MINUTE, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    await rig.sweep(NOW + 2 * MINUTE, config(), [
+      limited('f1', 'rate_limited', 'claude-a-wrapper'),
+      limited('f2', 'rate_limited', 'claude-a-wrapper'),
+    ]);
+    should(JSON.stringify(rig.recorded.leads.map(lead => lead.cause))).containEql('said No to moving a ferret off');
+  });
+
   it('should ask no question in two hours at a limit when the numbers said none has room, and ask at most three times', async () => {
     let t = NOW;
     let readAt = NOW - 5 * MINUTE;

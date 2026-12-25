@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { wardenConfigPatchFrom } from '../../app/features/warden/warden-settings-model.ts';
-import { WARDEN_AUTO_MOVE_NEAR_RANGE } from '../../app/wire.ts';
-import { effectiveWardenConfig, WardenFileSchema, wardenLoosens } from '../../contract/wire.ts';
+import {
+  effectiveWardenConfig,
+  WardenConfigViewSchema,
+  WardenFileSchema,
+  WardenStatusViewSchema,
+  wardenLoosens,
+} from '../../contract/wire.ts';
 
 /**
  * `autoMove.nearLimitPercent`: how full a login may get before its idle ferrets are moved off it (the owner's 95 % wish). The number is the
@@ -23,8 +28,19 @@ describe('autoMove.nearLimitPercent: the setting', () => {
     expect(WardenFileSchema.safeParse({ autoMove: { nearLimitPercent: '95' } }).success).toBe(false);
   });
 
-  it('should hold the range in the daemon schema', () => {
-    expect(WARDEN_AUTO_MOVE_NEAR_RANGE).toEqual({ min: 50, max: 100 });
+  it('should open the Warden page on the answer of a machine that predates the number: the default stands, nothing is written', () => {
+    const live = effectiveWardenConfig({});
+    const { nearLimitPercent: _omitted, ...autoMove } = live.autoMove;
+    const answer = { config: { ...live, autoMove }, accounts: [], warnings: [] };
+    const view = WardenConfigViewSchema.parse(answer);
+    expect(view.config.autoMove.nearLimitPercent).toBe(95);
+    // The status view holds the same config and reads it the same way.
+    expect(WardenStatusViewSchema.shape.config.parse(answer.config).autoMove.nearLimitPercent).toBe(95);
+    // A machine that does send it keeps its own number.
+    const sent = WardenConfigViewSchema.parse({ ...answer, config: { ...live, autoMove: { ...live.autoMove, nearLimitPercent: 80 } } });
+    expect(sent.config.autoMove.nearLimitPercent).toBe(80);
+    // And the page still saves nothing of it.
+    expect(JSON.stringify(wardenConfigPatchFrom(view.config, { ...view.config, autoMove: { ...view.config.autoMove, maxMovesPerHour: 3 } }))).not.toContain('nearLimitPercent');
   });
 
   it('should never be written by a save of the form: saving any other field leaves the key out of warden.yaml', () => {
