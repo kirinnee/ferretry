@@ -835,14 +835,14 @@ shortens a quiet stretch already in force, takes the ferret out of the investiga
 no streak. It is `POST /v1/warden/leave {sessionId, duration}` — `warden.configure`, because it switches the
 Warden's supervision of that ferret off for a while ([grants.md](grants.md)).
 
-**The liveness check.** Every 30 s the Warden looks at each working ferret — a digest of its screen and
+**The liveness check.** Every 15 s the Warden looks at each working ferret — a digest of its screen and
 of its transcript tail, the work counters its harness paints, and which processes run under its pane — and
 keeps a per-ferret ledger of when each last moved. That ledger is what the long-think and stuck-command
-rules (`susThinkingSeconds`, `susSubprocessSeconds`) read, and a working ferret that **three on-time looks in a
-row** could not see is flagged `dead_monitor`. It is counted in looks, not minutes: a ferret started since the
+rules (`susThinkingSeconds`, `susSubprocessSeconds`) read, and a working ferret that **six on-time looks in a
+row** (90 s of them) could not see is flagged `dead_monitor`. It is counted in looks, not minutes: a ferret started since the
 last tick has missed no look, and a tick the host starved (one that started or finished well late) or one
 blind to every ferret at once is the monitor's failure, not the ferrets' — when no tick has seen anything for
-five minutes (ten ticks) the sweep raises **one** `dead_monitor` for the whole daemon (`daemon:liveness-stalled`) instead
+five minutes the sweep raises **one** `dead_monitor` for the whole daemon (`daemon:liveness-stalled`) instead
 of one per ferret. Jev is never asked about `dead_monitor`: it is a fact about the daemon that no transcript
 can confirm, so it goes straight to an investigation or to you. A ferret with no sign of life of any kind for its
 `nudgeAfterSeconds` (default 300) is nudged once — only while `mayActAlone.nudge` is on — and one with no
