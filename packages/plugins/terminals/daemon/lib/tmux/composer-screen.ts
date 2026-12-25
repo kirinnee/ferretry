@@ -146,11 +146,30 @@ function promptRowOfRuledDraft(lines: readonly string[], at: number): number {
   if (!CLAUDE_QUEUE_CONTINUATION.test(lines[at] as string)) return at;
   for (let index = at - 1; index >= 1; index -= 1) {
     const line = lines[index] as string;
-    if (FLUSH_RULE.test(line)) return at;
+    if (FLUSH_RULE.test(line)) return composerAboveRule(lines, index) ?? at;
     if (FLUSH_PROMPT.test(line)) return FLUSH_RULE.test(lines[index - 1] as string) ? index : at;
     if (line.trim() !== '' && !CLAUDE_QUEUE_CONTINUATION.test(line)) return at;
   }
   return at;
+}
+
+/**
+ * The prompt row of the flush-left composer a rule at `rule` CLOSES, or `undefined` when it closes none.
+ *
+ * Claude draws its slash menu (typing `/compact`) UNDER the composer's closing rule, one row per command with the
+ * highlighted one marked `  ❯ /compact   Free up context…`. That row is prompt-shaped, indented and the bottom-most, so
+ * it was read as the composer: the text read `/compact   Free up context by summarizing the …`, the cursor sat above
+ * it, the landing proof failed, Enter was never pressed and the command stayed typed behind an open menu (Claude Code
+ * 2.1.353, measured on a real pane). The composer is the flush-left prompt row between two flush rules, so an indented
+ * prompt-shaped row BELOW a closing rule is a menu row, never the composer.
+ */
+function composerAboveRule(lines: readonly string[], rule: number): number | undefined {
+  for (let index = rule - 1; index >= 1; index -= 1) {
+    const line = lines[index] as string;
+    if (FLUSH_PROMPT.test(line)) return FLUSH_RULE.test(lines[index - 1] as string) ? index : undefined;
+    if (line.trim() !== '' && !CLAUDE_QUEUE_CONTINUATION.test(line)) return undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -516,4 +535,44 @@ export function paneHoldOf(visible: string, cursor: ComposerCursor, text: string
   if (queue.entries.some(entry => showsPayload(entry, text))) return 'queue';
   if (queue.cutOff !== undefined && endsPayload(queue.cutOff, text)) return 'queue';
   return queue.complete ? 'absent' : 'unknown';
+}
+
+/** A slash-menu row Claude draws UNDER the composer's closing rule: indented, the lit row marked `❯`, then the command's name. */
+const MENU_LIT_ROW = /^[^\S\n]+[❯>][\s ]+(\/\S+)/u;
+/** How many rows under the closing rule the menu may be read from. */
+const MENU_WINDOW_LINES = 12;
+
+/**
+ * The name of the row LIT in an open slash menu (`/compact`), or `undefined` when no menu is open under the composer.
+ *
+ * Claude draws the menu under the closing rule of its composer, one row per command, the lit one marked `❯`. Enter
+ * RUNS THE LIT ROW, not the words that were typed (a half-typed `/cl` with `/clear` lit runs `/clear`).
+ */
+export function litSlashMenuRow(visible: string): string | undefined {
+  const rows = composerRows(visible);
+  if (rows === undefined) return undefined;
+  const lines = visible.replaceAll('\r\n', '\n').split('\n');
+  for (let index = rows.last + 1; index < lines.length; index += 1) {
+    if (!FLUSH_RULE.test(lines[index] as string)) continue;
+    for (const line of lines.slice(index + 1, index + 1 + MENU_WINDOW_LINES)) {
+      const lit = MENU_LIT_ROW.exec(line)?.[1];
+      if (lit !== undefined) return lit;
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The lit row of an open slash menu when pressing Enter would run a DIFFERENT command than the one `text` writes, else
+ * `undefined`. Enter is safe only when the lit row's name is exactly the command written (its first word: `/compact`, or
+ * `/model opus` with `/model` lit); a half word (`/cl`, `/comp`), a bare `/` or another name leaves the text unsent.
+ * Only text that starts with `/` can be a command; a menu of another kind (`@file`) is not read here.
+ */
+export function slashMenuOtherCommand(visible: string, text: string): string | undefined {
+  const typed = text.trim();
+  if (!typed.startsWith('/')) return undefined;
+  const lit = litSlashMenuRow(visible);
+  if (lit === undefined) return undefined;
+  return lit === (typed.split(/\s+/u)[0] as string) ? undefined : lit;
 }

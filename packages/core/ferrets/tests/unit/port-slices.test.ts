@@ -111,6 +111,7 @@ interface FerretsApiAtBase {
   systemCallsign?(prefix: 'warden' | 'learning' | 'pack'): Promise<string>;
   agentControl(ferret: FerretId): Promise<AgentControl>;
   lastAutoResume?(): Promise<AutoResumeReport | null>;
+  ownKillFolder?(): Promise<string | undefined>;
   displayModel?(ferret: FerretId): Promise<string | undefined>;
   ingestEvidence?(ferret: FerretId): Promise<FerretIngestEvidence | undefined>;
   loginTimeline?(ferret: FerretId): Promise<FerretLoginTimeline | undefined>;
