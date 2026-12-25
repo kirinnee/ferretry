@@ -48,6 +48,30 @@ export interface FaceFeed {
 
 const NOTHING: FaceFeedSnapshot = { ferrets: [], needsYou: 0, needsKnown: false, asks: new Map(), justAsked: 'unknown' };
 
+/** The same facts, whatever array they came in: a plugin's list is often built anew at every draw. */
+const sameRows = (left: readonly FaceFeedFerret[], right: readonly FaceFeedFerret[]): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every((row, at) => {
+      const other = right[at];
+      return (
+        other !== undefined &&
+        row.key === other.key &&
+        row.name === other.name &&
+        row.state === other.state &&
+        row.since === other.since &&
+        row.harness === other.harness &&
+        row.lead === other.lead
+      );
+    }));
+const sameCounts = (left: ReadonlyMap<string, number>, right: ReadonlyMap<string, number>): boolean =>
+  left === right || (left.size === right.size && [...left].every(([key, count]) => right.get(key) === count));
+
+/**
+ * SAID ONCE. The stage draws again at every change here, and the panels that speak to this hub are drawn with it: a panel that says the same
+ * facts at every draw would make the app draw for ever (one core at 100 %, and React's late work, "Loading …", never gets its turn).
+ * So what says nothing new changes nothing and tells nobody.
+ */
 export class FaceFeedHub implements FaceFeed {
   private current: FaceFeedSnapshot = NOTHING;
   private readonly listeners = new Set<() => void>();
@@ -60,6 +84,7 @@ export class FaceFeedHub implements FaceFeed {
   };
 
   ferrets(rows: readonly FaceFeedFerret[]): void {
+    if (sameRows(this.current.ferrets, rows)) return;
     this.set({ ...this.current, ferrets: rows });
   }
 
@@ -75,6 +100,7 @@ export class FaceFeedHub implements FaceFeed {
   }
 
   asks(perFerret: ReadonlyMap<string, number>): void {
+    if (sameCounts(this.current.asks, perFerret)) return;
     this.set({ ...this.current, asks: perFerret });
   }
 
