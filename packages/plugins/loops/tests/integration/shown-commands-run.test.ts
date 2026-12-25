@@ -37,6 +37,23 @@ const RUNTIME = 'claude-default';
 /** A reviewer may not run on the builder's runtime. */
 const RUNTIME2 = 'claude-second';
 
+const TINY = ['--kind', 'make', '--size', 'tiny', '--risk', 'low'];
+/** The three parts a tiny task with a loop writes for itself. */
+const TINY_PLAN = `# Tiny make spec
+
+## Goal
+
+Polish the cedar bench.
+
+## Done when
+
+- G1: the bench shines
+
+## Built check
+
+- run: true (proves G1)
+`;
+
 const SPEC = `# Make spec
 
 ## Goal
@@ -243,7 +260,7 @@ const words = (line: string): string[] =>
 
 /** The shown line for `key` and the task, its placeholders filled with real values; nothing may stay in angle brackets. */
 const filled = (key: ShownCommand, task: string, digest?: string, at?: string): string => {
-  const line = SHOWN_COMMANDS[key](task as never)
+  const line = SHOWN_COMMANDS[key](task)
     .replaceAll('<path>', at ?? leadFolder)
     .replaceAll('<builder-runtime>', RUNTIME)
     .replaceAll('<reviewer-runtime>', RUNTIME2)
@@ -472,31 +489,25 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('loopHalt', ids.round);
   }, 90_000);
 
-  test('task spec: the holder prints both templates and writes the short plan of a tiny task, which no loop starts without', async () => {
-    const tiny = await type('taskTemplate', 'tiny');
-    expect(tiny.out).toContain('## Built check');
-    expect((await type('taskTemplate', 'make')).out).toContain('## Done when');
+  test('task spec: a tiny task at work gets its short plan after all, by the very steps a loop without a plan names', async () => {
     const triaged = await fy(
-      [
-        'task',
-        'triage',
-        ids.watch,
-        '--kind',
-        'make',
-        '--size',
-        'tiny',
-        '--risk',
-        'low',
-        '--loop',
-        'yes',
-        '--loop-why',
-        'asked for',
-      ],
+      ['task', 'triage', ids.watch, ...TINY, '--loop', 'no', '--loop-why', 'minutes of work'],
       'lead',
     );
     expect(triaged.code, `${triaged.err}${triaged.out}`).toBe(0);
-    const plan = await file('tiny-plan.md', SPEC);
-    await type('taskSpec', ids.watch, { path: plan });
+    const stage = async () => stageOf((await fy(['task', 'show', ids.watch, '--json'])).out);
+    expect(await stage()).toBe('work');
+    const yes = await fy(['task', 'loop', ids.watch, 'yes', '--why', 'a wrong order is hard to see'], 'lead');
+    expect(yes.code, `${yes.err}${yes.out}`).toBe(0);
+
+    await type('taskToSpec', ids.watch);
+    expect(await stage()).toBe('spec');
+    expect((await type('taskTemplate', ids.watch)).out).toContain('## Approach');
+    expect((await type('taskTinyTemplate', ids.watch)).out).toContain('## Built check');
+    await type('taskSpec', ids.watch, { path: await file('tiny-plan.md', TINY_PLAN) });
+
+    // Tiny, clear and "loop: yes": the Board takes the short plan by itself, and the loop can start.
+    expect(await stage()).toBe('work');
   }, 90_000);
 
   test('task supersede: the holder (the lead) is refused, then the task’s owner ferret writes the new spec', async () => {

@@ -1,6 +1,6 @@
 /**
  * WHAT A LOOP BUILDS AND IS JUDGED AGAINST (pure). An approved plan gives its goals and its commands, and no loop runs without one: a tiny
- * task writes the short plan first, which needs no yes. A check GitHub runs cannot speak before the push, and nothing is pushed here: it
+ * task writes the short plan first. A check GitHub runs cannot speak before the push, and nothing is pushed here: it
  * is never judged, it is NAMED with the pass, together with every goal only it can show.
  */
 import { err, ok, type Result } from '@ferretry/std';
@@ -21,9 +21,10 @@ export interface ReadPlan extends LoopPlan {
 
 export const planOf = (facts: TaskFacts): Result<ReadPlan, readonly string[]> => {
   if (facts.specMarkdown === undefined || facts.specDigest === undefined) {
-    const isTiny = facts.size === 'tiny';
+    // The Board takes a plan only while the task stands at spec, and a loop is started at work: so back first, then the plan.
+    const template = facts.size === 'tiny' ? SHOWN_COMMANDS.taskTinyTemplate() : SHOWN_COMMANDS.taskTemplate();
     return err([
-      `the task has no plan. Write it first: ${SHOWN_COMMANDS.taskTemplate(isTiny ? 'tiny' : 'make')}, fill it in, ${SHOWN_COMMANDS.taskSpec(facts.task)}${isTiny ? ' (three parts, no yes is asked for)' : ''}. Then start the loop again`,
+      `the task has no plan. Write it first: ${SHOWN_COMMANDS.taskToSpec(facts.task)}, then ${template}, fill it in, then ${SHOWN_COMMANDS.taskSpec(facts.task)}. Start the loop again when the task is back at work`,
     ]);
   }
   if (!facts.specApproved) return err(['the plan has no yes (it was changed, or the yes was taken back)']);

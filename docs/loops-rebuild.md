@@ -2,7 +2,7 @@
 
 A task can be built by the **rebuild loop** (`engine: rebuild`). Each round builds the whole piece again from the base, many reviews become one, and a program, not a model, says pass or fail. Today's loop ([loops-step-back.md](loops-step-back.md)) patches the last try; this one never does. A run keeps the loop it was started with. `fy round status <task>` prints `loop     rebuild` or `loop     today`.
 
-**No loop starts without a plan.** A start without one is refused, and the sentence names the step before it: a tiny task writes the short plan first (`fy task spec --template tiny`: goal, done when, one command), which needs no yes; every other task has its approved plan.
+**No loop starts without a plan.** A start without one is refused, and the sentence names the steps: back to `spec` (`fy task stage F12 spec --reason "…"`: the Board takes a plan only there), the template (`--template tiny`: goal, done when, one command; `--template make` for every other task), then `fy task spec F12 --file …`. The Board takes the short plan of a tiny, clear, low-risk task whose loop is `yes` by itself; every other plan waits for its yes.
 
 ## What one round does
 

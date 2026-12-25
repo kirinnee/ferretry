@@ -13,6 +13,8 @@ import { LoopsStore } from '../../daemon/lib/store.ts';
 import { world } from '../support/world.ts';
 
 const SHA = '3c9d7e5a1b2f4096a8d7c6b5e4f3a2910b8c7d6e';
+/** A plugin that is switched off. */
+const OFF = { current: () => undefined };
 
 describe('a read of where the work lives that cannot be made says nothing and never throws', () => {
   test('the run store that fails is no placement, not a failure of the pass', async () => {
@@ -51,14 +53,9 @@ describe('the wiring answers where a PASSED run lives, and nothing for any other
       db: w.db,
       store,
       rounds,
-      ferrets: { rosterComplete: async () => true, get: async () => undefined } as never,
       reconciler: {} as never,
-      board: () => undefined,
-      asks: (() => undefined) as never,
-      pulls: () => undefined,
-      conversation: () => undefined,
-      placement: () => undefined,
-      runtimes: () => undefined,
+      needs: { ferrets: { rosterComplete: async () => true, get: async () => undefined } as never },
+      uses: { board: OFF, asks: OFF, pulls: OFF, conversation: OFF, placement: OFF, runtimes: OFF, usage: OFF },
     });
   };
   const run = (state: string, branch: string | undefined) =>
