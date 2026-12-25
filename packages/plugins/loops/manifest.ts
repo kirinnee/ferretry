@@ -80,6 +80,6 @@ export default definePlugin({
     spawn: ['git', 'sh', 'curl', 'env', 'systemd-run', 'ionice', 'taskpolicy', 'nice'],
     network: [],
     secrets: [],
-    roots: ['work'],
+    roots: ['work', 'worktrees'],
   },
 });
