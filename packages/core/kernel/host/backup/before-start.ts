@@ -12,6 +12,7 @@
  */
 import { type CopySkip, skipFor } from '../../manifest/copy-skips.ts';
 import type { CopyDisk, DiskEntry } from './disk.ts';
+import { stillHeld } from './held.ts';
 import {
   BACKUPS_FOLDER,
   type Build,
@@ -43,6 +44,8 @@ export interface BeforeStartInput {
   readonly skips: readonly CopySkip[];
   readonly nowMs: number;
   readonly disk: CopyDisk;
+  /** Waits `ms`; the one real clock of this step. Absent: a real timer. */
+  readonly sleep?: (ms: number) => Promise<void>;
 }
 
 export type BeforeStart =
@@ -191,10 +194,14 @@ async function copyStep(input: BeforeStartInput): Promise<BeforeStart> {
 
   // Nobody else may have a database open: a copy of a file somebody is writing is not a copy.
   const databases = made.files.map(file => file.path).filter(path => DATABASE.test(path.replace(SIDECAR, '')));
-  const held = await disk.heldOpen(databases.map(path => `${home}/${path}`));
-  if (held !== undefined && held.length > 0)
+  const first = await stillHeld(
+    disk,
+    databases.map(path => `${home}/${path}`),
+    input.sleep,
+  );
+  if (first !== undefined)
     return refusal(
-      `Another program has ${held[0]?.slice(home.length + 1) ?? 'a database'} open, so Ferretry cannot make a safe copy of your data and did not start. Close that program (or end the old Ferretry daemon) and start again. Nothing was changed.`,
+      `${first.program} (process ${first.pid}) has ${first.path.slice(home.length + 1)} open, so Ferretry cannot make a safe copy of your data and did not start. End that program and start Ferretry again. Nothing was changed.`,
     );
 
   const backups = `${home}/${BACKUPS_FOLDER}`;

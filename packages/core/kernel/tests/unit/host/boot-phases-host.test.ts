@@ -54,7 +54,7 @@ describe('the daemon says where its boot time went', () => {
     expect(serving).toBeGreaterThan(0);
     const line = messages[serving - 1] as string;
     expect(line).toMatch(
-      /^boot phases: home \d+ms, lock \d+ms, identity \d+ms, config \d+ms, check \d+ms, state \d+ms \((state:\w+ \d+ms(, )?)+\), build \d+ms \((build:\w+ \d+ms(, )?)+\), bind \d+ms, snapshot \d+ms, mount \d+ms, listen \d+ms, jobs \d+ms; total \d+ms$/,
+      /^boot phases: home \d+ms, lock \d+ms, copy \d+ms, identity \d+ms, config \d+ms, check \d+ms, state \d+ms \((state:\w+ \d+ms(, )?)+\), build \d+ms \((build:\w+ \d+ms(, )?)+\), bind \d+ms, snapshot \d+ms, mount \d+ms, listen \d+ms, jobs \d+ms; total \d+ms$/,
     );
     expect(line).toContain('state:alpha');
     expect(line).toContain('build:beta');
@@ -71,11 +71,12 @@ describe('the daemon says where its boot time went', () => {
   test('the boot trace keeps its phases in the same order', async () => {
     const { host } = await bootRecording(['alpha']);
     const fixed = host.trace.filter(label =>
-      /^(home|lock|identity|config|check|bind|snapshot|mount|listen|jobs)$/.test(label),
+      /^(home|lock|copy|identity|config|check|bind|snapshot|mount|listen|jobs)$/.test(label),
     );
     expect(fixed).toEqual([
       'home',
       'lock',
+      'copy',
       'identity',
       'config',
       'check',

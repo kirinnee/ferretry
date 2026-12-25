@@ -93,6 +93,7 @@ test('another program that has a database of the home open stops the start with 
     if (second.kind === 'refused') {
       expect(second.cause).toBe('copy');
       expect(second.sentence).toContain('state/notes/held.sqlite');
+      expect(second.sentence).toContain(`tail (process ${holder.pid})`);
       expect(second.sentence).toContain('Nothing was changed');
     }
     expect(copies(home)).toEqual([]);
@@ -101,4 +102,25 @@ test('another program that has a database of the home open stops the start with 
     holder.kill();
     await holder.exited;
   }
+});
+
+test('a program that lets go of the database within the wait does not stop the start', async () => {
+  if (process.platform !== 'linux') return;
+  const { home, options } = await fixture();
+  const first = await start(options(100));
+  await first.stop();
+  running.pop();
+  await mkdir(`${home}/state/notes`, { recursive: true });
+  const database = `${home}/state/notes/held.sqlite`;
+  const made = new Database(database);
+  made.run('CREATE TABLE t (n INTEGER)');
+  made.close();
+  const holder = Bun.spawn(['tail', '-f', database], { stdout: 'ignore', stderr: 'ignore' });
+  await Bun.sleep(300);
+  setTimeout(() => holder.kill(), 1500);
+  const second = await bootHost(options(200));
+  expect(second.kind).toBe('running');
+  if (second.kind === 'running') running.push(second.host);
+  await holder.exited;
+  expect(copies(home)).toHaveLength(1);
 });

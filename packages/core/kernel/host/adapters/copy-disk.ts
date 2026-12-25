@@ -6,7 +6,20 @@
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, statfs } from 'node:fs/promises';
+import {
+  chmod,
+  type FileHandle,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  statfs,
+} from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { CopyDisk, DiskEntry } from '../backup/disk.ts';
 import { embeddedWorkerUrl } from './embedded-worker.ts';
@@ -63,15 +76,17 @@ async function writeThrough(
   }
 }
 
-/** The files `/proc` says another process holds open, among `wanted` (real paths). `undefined` where there is no `/proc`. */
-async function heldByOthers(wanted: ReadonlySet<string>): Promise<ReadonlySet<string> | undefined> {
+/** What `/proc` says another process holds open, among `wanted` (real paths). `undefined` where there is no `/proc`. */
+async function heldByOthers(
+  wanted: ReadonlySet<string>,
+): Promise<readonly { path: string; pid: number; program: string }[] | undefined> {
   let pids: string[];
   try {
     pids = (await readdir('/proc')).filter(name => /^\d+$/u.test(name) && Number(name) !== process.pid);
   } catch {
     return undefined;
   }
-  const held = new Set<string>();
+  const held: { path: string; pid: number; program: string }[] = [];
   for (const pid of pids) {
     let fds: string[];
     try {
@@ -81,7 +96,14 @@ async function heldByOthers(wanted: ReadonlySet<string>): Promise<ReadonlySet<st
     }
     for (const fd of fds) {
       const target = await readlink(`/proc/${pid}/fd/${fd}`).catch(() => undefined);
-      if (target !== undefined && wanted.has(target)) held.add(target);
+      if (
+        target === undefined ||
+        !wanted.has(target) ||
+        held.some(one => one.pid === Number(pid) && one.path === target)
+      )
+        continue;
+      const program = (await readFile(`/proc/${pid}/comm`, 'utf8').catch(() => '')).trim();
+      held.push({ path: target, pid: Number(pid), program: program === '' ? 'a program' : program });
     }
   }
   return held;
@@ -115,6 +137,20 @@ export function nodeCopyDisk(): CopyDisk {
       const info = await lstat(path).catch(() => undefined);
       if (info === undefined || !info.isFile() || info.size > maxBytes) return undefined;
       return await readFile(path, 'utf8');
+    },
+    async readHead(path, bytes) {
+      let handle: FileHandle | undefined;
+      try {
+        handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        if (!(await handle.stat()).isFile()) return undefined;
+        const buffer = new Uint8Array(bytes);
+        const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
+        return new TextDecoder().decode(buffer.subarray(0, bytesRead));
+      } catch {
+        return undefined;
+      } finally {
+        await handle?.close();
+      }
     },
     async mkdirp(path, mode) {
       await mkdir(path, { recursive: true, mode });
@@ -178,7 +214,7 @@ export function nodeCopyDisk(): CopyDisk {
         if (resolved !== undefined) real.set(resolved, path);
       }
       const held = await heldByOthers(new Set(real.keys()));
-      return held === undefined ? undefined : [...held].map(path => real.get(path) as string);
+      return held?.map(one => ({ ...one, path: real.get(one.path) as string }));
     },
     async checkDatabase(path) {
       try {

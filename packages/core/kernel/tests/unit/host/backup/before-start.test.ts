@@ -386,3 +386,56 @@ describe('a folder nobody may read', () => {
     }
   });
 });
+
+describe('a database another program holds is waited for, then named', () => {
+  test('a program that lets go within the wait does not stop the start', async () => {
+    const h = await home();
+    record(h, OLD);
+    let asked = 0;
+    const slept: number[] = [];
+    const disk = withDisk({
+      async heldOpen(paths) {
+        asked += 1;
+        return asked < 4 ? [{ path: paths[0] as string, pid: 4242, program: 'worker' }] : [];
+      },
+    });
+    const outcome = await copyBeforeStart({
+      home: h,
+      build: NEW,
+      skips: SKIPS,
+      nowMs: NOW,
+      disk,
+      sleep: async ms => void slept.push(ms),
+    });
+    expect(outcome.kind).toBe('copied');
+    expect(asked).toBe(4);
+    expect(slept).toHaveLength(3);
+  });
+
+  test('one that never does is named with its process id after about ten seconds, and nothing is changed', async () => {
+    const h = await home();
+    record(h, OLD);
+    const slept: number[] = [];
+    const disk = withDisk({
+      heldOpen: async paths => [
+        { path: paths.find(path => path.endsWith('board.sqlite')) as string, pid: 4242, program: 'worker' },
+      ],
+    });
+    const outcome = await copyBeforeStart({
+      home: h,
+      build: NEW,
+      skips: SKIPS,
+      nowMs: NOW,
+      disk,
+      sleep: async ms => void slept.push(ms),
+    });
+    expect(outcome.kind).toBe('refused');
+    if (outcome.kind === 'refused') {
+      expect(outcome.sentence).toContain('worker (process 4242) has state/board/board.sqlite open');
+      expect(outcome.sentence).toContain('Nothing was changed');
+    }
+    expect(slept.reduce((sum, ms) => sum + ms, 0)).toBe(10_000);
+    expect(backupsOf(h)).toEqual([]);
+    expect((await readLastBuild(nodeCopyDisk(), h))?.build).toEqual(OLD);
+  });
+});
