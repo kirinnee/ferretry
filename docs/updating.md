@@ -327,8 +327,8 @@ it does not require a still-existing old Caskroom executable.
 ## Applying an update
 
 `fy update` is the one implementation. The app's **Update** button asks the daemon, which
-starts `fy update --run --to <version> --report <file>` (the `fy` beside the daemon
-executable; `<file>` is the path Updates declares for its `report` state file) as a detached process and answers at once. Both service managers let that process
+starts `fy update --run --yes --to <version> --report <file>` (the `fy` beside the daemon
+executable; `--yes`, because the person already said yes in the app and the process has no terminal to ask at; `<file>` is the path Updates declares for its `report` state file) as a detached process and answers at once. Both service managers let that process
 survive the daemon's own restart: the systemd unit uses `KillMode=process` and the launchd agent
 `AbandonProcessGroup`, for the same reason the session panes do.
 
@@ -844,9 +844,9 @@ The Updates plugin (`packages/plugins/updates`) owns `/v1/daemon/update` (view, 
   daemon holds the edit for the owner (`202` with the sentence) instead of applying it. Whether a remote device also
   confirms with a passkey is Gate's step-up decision for the act, not a handler's.
 - **Two things the daemon half takes from the host, because the kernel ports do not carry them yet:** the running
-  build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run`) and the config
+  build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run --yes`) and the config
   write door. Without the first, the routes answer `503 update_host_unavailable` instead of guessing a version; without
-  the second, changing the setting answers `503 update_config_unavailable`. `fy update --run` (the transaction that
+  the second, changing the setting answers `503 update_config_unavailable`. `fy update --run --yes` (the transaction that
   restarts the daemon) likewise needs the `fy` shell's machine ports and exits `69` without them.
 - **Release signing.** `DAEMON_RELEASE_KEYS` (the key made for 5.0.0) and
   `DAEMON_RELEASE_SIGNATURE_CONTEXT` are exported by the plugin's contract; `scripts/ci/sign-daemon-release.sh` finds
