@@ -13,7 +13,7 @@ import { as, boot, makeTask } from './harness.ts';
 const TOPIC = { ferret: 'f1', id: 'A7' };
 const TINY = { triage: triage({ size: 'tiny', quick: true }), spec: undefined };
 
-const world = async (work: Record<string, unknown> = {}, title = 'Change the price of the paint') => {
+const world = async (work: Record<string, unknown> = {}, title = 'Change the paint price') => {
   const base = await boot({
     store: new StubAsksV2Store(),
     through: withAgendas,
@@ -60,7 +60,7 @@ describe('a task about one of the four, with Loops switched off', () => {
     await w.move('built');
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
-    expect(item?.title).toBe('Needs your look: Change the price of the paint');
+    expect(item?.title).toBe('Needs your look: Change the paint price');
     expect(item?.why).toBe('Nobody else has looked at this yet.');
     expect(item?.context).toContain('It is about money.');
     expect(JSON.stringify(item)).not.toMatch(/\b(?:loop|round)s?\b/iu);
@@ -73,7 +73,7 @@ describe('a task about one of the four, with Loops switched off', () => {
 
   test('an act goes straight to done, so done is held, and Accept makes it done', async () => {
     const w = await world({ kind: 'act' }, 'Delete the old backups');
-    expect((await w.move('done')).status).toBe(409);
+    { const said = await w.move('done'); expect(`${String(said.status)} ${said.body}`).toStartWith('409'); }
     expect(w.items()).toHaveLength(1);
     expect(w.items()[0]?.context).toContain('It is about deleting something.');
     await w.press('accept');
@@ -83,7 +83,7 @@ describe('a task about one of the four, with Loops switched off', () => {
 
   test('a tiny one from before the update is held at done as well', async () => {
     const w = await world(TINY);
-    expect((await w.move('done')).status).toBe(409);
+    { const said = await w.move('done'); expect(`${String(said.status)} ${said.body}`).toStartWith('409'); }
     expect(await w.stage()).toBe('work');
     expect(w.items()).toHaveLength(1);
     await w.host.stop();
@@ -97,7 +97,7 @@ describe('a task about one of the four, with Loops switched off', () => {
     });
     expect(again.status).not.toBe(200);
     expect((await w.store.get(w.id as never))?.work.triage?.size).toBe('tiny');
-    expect((await w.move('done')).status).toBe(409);
+    { const said = await w.move('done'); expect(`${String(said.status)} ${said.body}`).toStartWith('409'); }
     expect(await w.stage()).toBe('work');
     await w.host.stop();
   });
