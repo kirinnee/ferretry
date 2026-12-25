@@ -15,6 +15,7 @@ import type {
   RoundLimits,
   RoundMakers,
   RoundWake,
+  StartRefusal,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
@@ -37,7 +38,7 @@ export class Fakes {
   private byRequest = new Map<string, string>();
   standings = new Map<string, RoleStanding>();
   stopped: string[] = [];
-  startRefusal: string | undefined;
+  startRefusal: StartRefusal | undefined;
   leads = new Set(['fy-lead']);
   /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
   rosterComplete = true;

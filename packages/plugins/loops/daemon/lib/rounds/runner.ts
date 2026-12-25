@@ -311,7 +311,16 @@ export const readReviewerGate = async (
   return waiting ? { kind: 'wait', why: 'waiting for the reviewers to send their verdicts' } : { kind: 'ready' };
 };
 
+/** A refusal that waiting never clears is missed after this much OBSERVED time (a harness being updated is "not installed" for a moment). */
+const CERTAIN_REFUSAL_MS = 2 * 60_000;
+
 export class RoundRunner {
+  /** Observed time of an unbroken refusal, by request id (memory only: a restart begins the count again): a sure one and any other. */
+  readonly #certainSince = new Map<string, { readonly ms: number; readonly at: number }>();
+  readonly #refusedSince = new Map<string, { readonly ms: number; readonly at: number }>();
+  /** Answers of a request id that a failed launch used up, by id: three of them make the round missed. */
+  readonly #burnt = new Map<string, number>();
+
   constructor(private readonly deps: RunnerDeps) {}
 
   /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
@@ -600,6 +609,7 @@ export class RoundRunner {
     const { run } = step;
     const refusal = await this.mayStart(run);
     if (refusal !== undefined) {
+      this.forgetRefusals(intent.requestId); // the seat waits for something else: the count of a refused start begins again
       await this.tell(
         step,
         step.round.visit,
@@ -624,23 +634,50 @@ export class RoundRunner {
       prompt,
     });
     if (!started.ok) {
+      const refusal = typeof started.error === 'string' ? started.error : started.error.sentence;
+      const certain = typeof started.error !== 'string' && 'certain' in started.error;
+      const burnt = typeof started.error !== 'string' && 'over' in started.error;
       this.deps.warn('a round role could not start', {
         task: run.task,
         n: step.round.n,
         role: intent.role,
-        reason: started.error,
+        reason: refusal,
       });
       // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
       // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
       if (intent.role === 'design-reviewer') await this.deps.rounds.designs.launchFailed(run);
+      // A refusal that no wait clears is not asked again for ever. Observed time, never a count of looks (a look is at most 30 s): a sure
+      // refusal is missed after two minutes of it, any other after the 45 minutes a role may take; a used-up request id after three answers.
+      const now = this.deps.nowMs();
+      const clock = certain ? this.#certainSince : this.#refusedSince;
+      const seen = clock.get(intent.requestId);
+      const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(30_000, Math.max(0, now - seen.at)));
+      clock.set(intent.requestId, { ms, at: now });
+      const count = burnt ? (this.#burnt.get(intent.requestId) ?? 0) + 1 : 0;
+      if (burnt) this.#burnt.set(intent.requestId, count);
+      const give =
+        (certain && ms >= CERTAIN_REFUSAL_MS) ||
+        (!certain && !burnt && ms >= ROUND_TIMES.reviewMs) ||
+        (burnt && count >= MAX_LAUNCH_FAILURES);
+      if (give) {
+        this.forgetRefusals(intent.requestId);
+        return await this.missed(
+          step,
+          burnt
+            ? `the ${intent.role} could not be started: its request id was used by a launch that failed`
+            : `the ${intent.role} could not be started${certain ? '' : ' for 45 minutes'}: ${refusal}`,
+          intent.role === 'design-reviewer',
+        );
+      }
       await this.tell(
         step,
         step.round.visit,
         `refused:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${started.error}`,
+        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
       );
       return waits('start-refused');
     }
+    this.forgetRefusals(intent.requestId);
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
     const deadline =
       intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
@@ -654,6 +691,12 @@ export class RoundRunner {
     // The run ended while the ferret was starting: nothing records it, so nothing else would ever stop it.
     if (!recorded)
       await this.deps.ferrets.stop(started.value.ferret, `rounds ended before the ${intent.role} was recorded`);
+  }
+
+  private forgetRefusals(requestId: string): void {
+    this.#certainSince.delete(requestId);
+    this.#refusedSince.delete(requestId);
+    this.#burnt.delete(requestId);
   }
 
   /** Whether the lead's folder is on `head` right now (a head that cannot be read is not). */
