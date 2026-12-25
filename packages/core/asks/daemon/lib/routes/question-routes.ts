@@ -27,6 +27,10 @@ export interface QuestionReads {
   readAgenda(ref: AskRef, options: { readonly existing: boolean }): Promise<AgendaRead | undefined>;
   /** The ferrets of a task: who holds it and who works on it. */
   ferretsOf(task: string): Promise<readonly string[]>;
+  /** The tasks of a ferret; `undefined` while nothing knows (no plugin has tasks), and then the machine's page is all there is. */
+  tasksOf?(ferret: string): Promise<readonly string[] | undefined>;
+  /** What waits on the owner about these tasks, oldest first; `next` says that there is more than `limit`. */
+  waitingAbout?(tasks: readonly string[], limit: number): Promise<Page<AskRow>>;
 }
 
 /**
@@ -69,6 +73,16 @@ export function questionRoutes(reads: QuestionReads) {
     const read = await reads.readAgenda(row.id, { existing: false });
     return read?.state === 'open' ? { at: row.at, read, ...oneOff } : undefined;
   };
+  /**
+   * The rows to read: the machine's hundred that wait on the owner; for a ferret whose tasks are known, what waits on the owner about THEM. It only
+   * finds: what a ferret may read of them is decided below, as for the machine's hundred.
+   */
+  const pageOf = async (caller: string): Promise<Page<AskRow>> => {
+    const own = isOwner(caller) ? undefined : await reads.tasksOf?.(caller).catch(() => undefined);
+    return own === undefined || reads.waitingAbout === undefined
+      ? await reads.find({ type: ['agenda'], in: 'me', limit: OPEN_QUESTIONS_LIMIT })
+      : await reads.waitingAbout(own, OPEN_QUESTIONS_LIMIT);
+  };
   return {
     'GET /v1/questions': (async call => {
       const ferret = queryValue(call.request, 'ferret');
@@ -77,7 +91,9 @@ export function questionRoutes(reads: QuestionReads) {
       if (!isOwner(caller) && (ferret === undefined || ferret !== caller))
         throw new NoEffectError(404, 'not found', 'not-found');
       const task = queryValue(call.request, 'task');
-      const page = await reads.find({ type: ['agenda'], in: 'me', limit: OPEN_QUESTIONS_LIMIT });
+      // A ferret's own questions are looked up by ITS tasks, never cut out of the machine's first hundred: on a machine with more open items
+      // than that, its own could stand behind them and the page would say nothing of it.
+      const page = await pageOf(caller);
       // One that was answered between the list and its read waits no more.
       const open = (await inBatches(page.rows, AT_ONCE, row => questionOf(row, !isOwner(caller)))).filter(
         each => each !== undefined,

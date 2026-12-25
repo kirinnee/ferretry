@@ -93,12 +93,25 @@ export class FindReader {
     });
   }
 
+  /**
+   * The open agendas that wait on the owner and name one of these tasks, oldest first: `in: me` with one condition more, so how many others
+   * wait on the owner never matters. `next` only says that there are more than `limit`: it is no cursor of `find`.
+   */
+  async waitingAbout(caller: string, tasks: readonly string[], limit: number): Promise<Page<AskRow>> {
+    const query = parseFindQuery({ type: ['agenda'], in: 'me', sort: 'at', limit });
+    return await this.#masked(async scope => {
+      const { store, clock } = this.deps;
+      return await this.#page(query, caller, await store.version(), scope, clock.now(), tasks);
+    });
+  }
+
   async #page(
     query: ReturnType<typeof parseFindQuery>,
     caller: string,
     version: number,
     scope: RedactionScope,
     now: string,
+    tasks?: readonly string[],
   ): Promise<Page<AskRow>> {
     const states = STATE_ORDER.filter(state => (query.state ?? ['open']).includes(state));
     const start = positionOf(query, states);
@@ -108,7 +121,7 @@ export class FindReader {
       const rank = STATE_ORDER.indexOf(state);
       if (start !== undefined && rank < start.rank) continue;
       const after = start !== undefined && rank === start.rank ? start.keyset : undefined;
-      const read = await this.#range(query, state, caller, now, after, query.limit + 1 - found.length, scope);
+      const read = await this.#range(query, state, caller, now, after, query.limit + 1 - found.length, scope, tasks);
       found.push(...read.rows);
       truncated ||= read.truncated;
       if (found.length > query.limit) break;
@@ -153,6 +166,7 @@ export class FindReader {
     after: Keyset | undefined,
     want: number,
     scope: RedactionScope,
+    tasks?: readonly string[],
   ): Promise<{ rows: FoundDb[]; truncated: boolean }> {
     const { store } = this.deps;
     const words = isWordSearch(query) ? (query.search ?? '').toLowerCase() : undefined;
@@ -165,7 +179,7 @@ export class FindReader {
         words === undefined
           ? Math.min(READ_CHUNK, want - rows.length)
           : Math.min(READ_CHUNK, SEARCH_WINDOW + 1 - examined);
-      const read = await store.rows<FoundDb>(planRange(query, state, caller, now, cursor, size));
+      const read = await store.rows<FoundDb>(planRange(query, state, caller, now, cursor, size, tasks));
       for (const raw of read) {
         examined += 1;
         // One row past the window only proves there was more: it is never searched.

@@ -364,6 +364,7 @@ export default implementDaemon(manifest, {
         'agenda.context:board': boardAgendaContext({
           focusOf: async ferret => await world.focus.focusOf(ferret),
           task: async id => await world.store.get(id as TaskId),
+          cardsOf: async (ferrets, page) => await world.store.ferretPage(ferrets, page),
         }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
         'topic.activity:board': world.topicHooks.activity,
