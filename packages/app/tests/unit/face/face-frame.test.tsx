@@ -196,19 +196,31 @@ describe('a face in the app', () => {
 
   describe('an app that stands still', () => {
     let gone = 0;
+    let slept = 0;
     beforeEach(() => {
       gone = 0;
+      slept = 0;
     });
+    /** Both clocks of the page, further by what it lost. A computer that sleeps stops the second one, and only the first jumps. */
+    const withClocks = async (body: () => Promise<void>): Promise<void> => {
+      const [date, since] = [Date.now, performance.now];
+      Date.now = () => date() + gone + slept;
+      performance.now = () => since.call(performance) + gone;
+      try {
+        await body();
+      } finally {
+        Date.now = date;
+        performance.now = since;
+      }
+    };
     /** Each turn the app loses `lost` milliseconds and then goes on for `rest`; the frame itself says that it lives. */
     const stand = async (
       { say }: Awaited<ReturnType<typeof start>>,
       turns: number,
       lost: number,
       rest: number,
-    ): Promise<void> => {
-      const real = Date.now;
-      Date.now = () => real() + gone;
-      try {
+    ): Promise<void> =>
+      await withClocks(async () => {
         for (let turn = 0; turn < turns; turn += 1) {
           gone += lost;
           for (let left = rest; left > 0; left -= 500) {
@@ -216,10 +228,73 @@ describe('a face in the app', () => {
             await wait(450);
           }
         }
+      });
+    /** An app of a phone that goes behind another one: its clock stops at once, so nothing looks while it is away. */
+    const leave = async (away: number, clockFirst: boolean): Promise<void> => {
+      const own = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      let state = 'hidden';
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      const tell = (): void => run(() => void document.dispatchEvent(new Event('visibilitychange')));
+      try {
+        await withClocks(async () => {
+          tell();
+          gone += away;
+          state = 'visible';
+          if (clockFirst) await wait(500);
+          tell();
+        });
       } finally {
-        Date.now = real;
+        if (own === undefined) Reflect.deleteProperty(document, 'visibilityState');
+        else Object.defineProperty(document, 'visibilityState', own);
       }
     };
+
+    for (const [what, clockFirst] of [
+      ['the browser says so first', false],
+      ['its clock runs first', true],
+    ] as const)
+      test(`should not blame the face for the time the app was behind another one, when ${what}`, async () => {
+        const face = await start();
+        for (const away of [4_000, 20_000, 90_000, 90_000, 3_600_000]) {
+          await leave(away, clockFirst);
+          await stand(face, 1, 0, 1_500);
+        }
+        should(face.log).eql([]);
+        // A face that burns after that is ended as ever.
+        await stand(face, 2, 2_000, 1_000);
+        should(face.log).eql([['ended', 'slow']]);
+      });
+
+    for (const told of ['freeze', 'pagehide'])
+      test(`should look again by itself when the browser told "${told}" and never the coming back`, async () => {
+        const face = await start();
+        run(() => void (told === 'freeze' ? document : window).dispatchEvent(new Event(told)));
+        gone += 20_000;
+        await stand(face, 1, 0, 1_500);
+        should(face.log).eql([]);
+        await stand(face, 2, 2_000, 1_000);
+        should(face.log).eql([['ended', 'slow']]);
+      });
+
+    test('should not blame the face for a computer that slept and told nobody, however often', async () => {
+      const face = await start();
+      for (const away of [8_000, 90_000, 90_000, 3_600_000]) {
+        slept += away;
+        await stand(face, 1, 0, 1_500);
+      }
+      should(face.log).eql([]);
+      await stand(face, 2, 2_000, 1_000);
+      should(face.log).eql([['ended', 'slow']]);
+    });
+
+    test('should end a face that burns although somebody goes to another app every few seconds', async () => {
+      const face = await start();
+      await stand(face, 2, 1_000, 500);
+      await leave(5_000, false);
+      should(face.log).eql([]);
+      await stand(face, 2, 1_000, 500);
+      should(face.log).eql([['ended', 'slow']]);
+    });
 
     test('should end the face, also when every pause is short', async () => {
       const face = await start();
@@ -234,19 +309,15 @@ describe('a face in the app', () => {
     });
 
     test('should not blame the face for what the app lost before it began', async () => {
-      const real = Date.now;
-      Date.now = () => real() + gone;
       const lose = async (): Promise<void> => {
         gone += 2_000;
         await wait(600);
       };
-      try {
+      await withClocks(async () => {
         const face = await start({}, lose);
         await lose();
         should(face.log).eql([]);
-      } finally {
-        Date.now = real;
-      }
+      });
     });
 
     test('should look while the face is hidden too', async () => {
