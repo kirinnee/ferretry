@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
@@ -372,6 +372,13 @@ describe('the reading view follows the file', () => {
 });
 
 describe('a file being edited follows the file', () => {
+  // The merge code is a download the first time (`DraftRegistry.#take` awaits it), and `askOnce` only lets the answer settle for 50 ms. Run
+  // alone, the first case below paid that download inside its wait and read the old text; in a suite another file had already loaded it.
+  // Loading it here is what a page does once its chunk is in, and the cases still wait for the same turns.
+  beforeAll(async () => {
+    await import('../../../../app/features/files/file-follow-merge.ts');
+  });
+
   const startEditing = async (scope: ReturnType<typeof scopeOf>) => {
     const mounted = await open(<Surface scope={scope} />);
     await press(mounted.container, '[data-fs-edit]', '.cm-content');
