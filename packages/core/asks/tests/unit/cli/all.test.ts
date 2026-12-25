@@ -276,11 +276,27 @@ describe('fy agenda all', () => {
   });
 
   test('the questions are asked only after the first read of the page has come back, never beside it', async () => {
-    const { client, calls } = world([], snapshot([], { sessionId: ME }), [
+    const { client, calls } = world([], snapshot([], { sessionId: ME }), {}, [
       { id: 'A5', title: 'a plan', tasks: ['F7'] },
     ]);
-    await agendaAll(client, options());
-    expect(calls.indexOf('GET /v1/questions')).toBeGreaterThan(calls.indexOf('GET /v1/agendas'));
+    // The first read (the ferret's own items and topics) is held open: the questions must NOT have been asked while it is.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(done => {
+      release = done;
+    });
+    const held: AllClient = {
+      call: async (route, request) => {
+        if (route === 'GET /v1/agendas') await gate;
+        return await client.call(route, request);
+      },
+    };
+    const page = agendaAll(held, options());
+    await new Promise(done => setTimeout(done, 25));
+    expect(calls).not.toContain('GET /v1/questions');
+    release();
+    const shown = await page;
+    expect(calls.filter(route => route === 'GET /v1/questions')).toHaveLength(1);
+    expect(shown).toContain('The Board has asked the owner: a plan (your task &F7). Raise nothing for it.');
   });
 
   test('without such a question, with a daemon that has no such route, or with one that names no task, the page is as it was', async () => {

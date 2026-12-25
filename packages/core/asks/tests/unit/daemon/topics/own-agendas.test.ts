@@ -217,6 +217,6 @@ describe('GET /v1/agendas?ferret= over the real store', () => {
     const made = await makeAgenda(topic.id, 'Anything in it?');
     expect(await topics.hasAgendas(topic.id)).toBe(true);
     const listed = await topics.agendasOf(Number(topic.id.slice(1)), undefined);
-    expect(listed.agendas.map(each => each.id)).toContain(made.id);
+    expect(listed.agendas.map(each => String(each.id))).toContain(made.id);
   });
 });
