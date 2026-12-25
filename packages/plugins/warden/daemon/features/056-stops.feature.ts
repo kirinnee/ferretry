@@ -6,7 +6,7 @@ import { StateStops, stopRoutes } from '../adapters/index.ts';
 import { contributeRoutes } from '../lib/feature-routes.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
-import { StopLadderService } from '../lib/stop-ladder-service.ts';
+import { StopLadderService, StopQuestionKept } from '../lib/stop-ladder-service.ts';
 import { type WardenContext, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -47,7 +47,11 @@ function register({
         { kind: 'warden' },
         { message, sendId, label: 'action' },
       );
-      if (!sent.ok || sent.value.fate !== 'delivered') throw new Error('the question has no confirmed delivery');
+      if (sent.ok && sent.value.fate === 'delivered') return;
+      // Kept by the mailbox, not delivered yet (the first answer of an ordinary send to a busy ferret): a distinct failure.
+      if (sent.ok && (sent.value.fate === 'accepted' || sent.value.fate === 'queued'))
+        throw new StopQuestionKept('the question is kept in its queue, not delivered yet');
+      throw new Error('the question has no confirmed delivery');
     },
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     wardenOn: async () => (await currentConfig()).enabled,
