@@ -79,6 +79,8 @@ export class RunsService {
       );
     if (facts.stage !== 'work')
       throw new ApiError(422, `${task} is in ${facts.stage ?? 'no stage'}: rounds run in the work stage`, 'invalid');
+    if (facts.asleep !== undefined)
+      throw new ApiError(422, `${task} is asleep (${facts.asleep}): wake it first with fy task wake &${task}`, 'invalid');
     const config = {
       folder: parsed.folder,
       runtimes: parsed.runtimes,

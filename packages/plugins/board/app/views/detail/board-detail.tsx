@@ -36,7 +36,7 @@ import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useSpecState } from '../../hooks/use-spec-state.ts';
 import { specView, triageView } from '../../lib/work-detail.ts';
-import { WorkSections } from './work-sections.tsx';
+import { SnoozeSection, WorkSections } from './work-sections.tsx';
 import { agendaAskPath, boardPath, ferretPath } from '../../lib/paths.ts';
 import { taskProse, termedProse } from '../prose.tsx';
 import { TaskReferences } from '../task-references.tsx';
@@ -324,6 +324,7 @@ function DetailBody({
       </header>
 
       <div className="fy-board-detail__reading">
+        {task.work.snooze === undefined ? null : <SnoozeSection snooze={task.work.snooze} />}
         <Situation context={marked.context} premise={marked.premise} renderProse={draw} progress={marked.progress} />
 
         <DetailSection id="ask" title="Ask">

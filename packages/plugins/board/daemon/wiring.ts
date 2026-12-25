@@ -122,6 +122,8 @@ export interface BoardWiringNeeds {
   readonly moving: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moving']>;
   /** Publishes `board.card-moved` once a lane change landed. */
   readonly moved: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moved']>;
+  /** Whether review rounds run on a task now: asked before it is put to sleep. */
+  readonly roundsRun?: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['roundsRun']>;
   readonly product: string;
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
@@ -332,6 +334,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     threads: new AsksThreads(asks),
     moving: needs.moving,
     moved: needs.moved,
+    ...(needs.roundsRun === undefined ? {} : { roundsRun: needs.roundsRun }),
     archived,
     stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
     schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',

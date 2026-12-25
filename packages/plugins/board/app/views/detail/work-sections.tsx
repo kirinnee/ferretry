@@ -7,7 +7,16 @@
 
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
-import { ROUNDS_STOPS, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
+import {
+  ROUNDS_STOPS,
+  type BoardResult,
+  snoozeEndKey,
+  snoozeEndWords,
+  snoozeWhy,
+  type TaskView,
+  type WorkSnooze,
+  type WorkSpecResponse,
+} from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';
@@ -190,6 +199,30 @@ function SpecSection({
           </li>
         ))}
       </ol>
+    </DetailSection>
+  );
+}
+
+/** What a sleeping task waits for, whole: every end, who set it and why. It is told here and changed nowhere on the page. */
+export function SnoozeSection({ snooze }: { readonly snooze: WorkSnooze }): ReactNode {
+  const ends = snooze.ends.map(end => ({ key: snoozeEndKey(end), words: snoozeEndWords(end) }));
+  const only = ends.length === 1 ? ends[0] : undefined;
+  return (
+    <DetailSection id="snooze" title="Asleep">
+      {only === undefined ? (
+        <>
+          <p>Waits until the first of these:</p>
+          <ul>
+            {ends.map(end => (
+              <li key={end.key}>{end.words}</li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p>Waits until {only.words}</p>
+      )}
+      <p>{snoozeWhy(snooze)}</p>
+      {snooze.toldAt === undefined ? null : <p>This can no longer happen, so the task does not wake by itself.</p>}
     </DetailSection>
   );
 }

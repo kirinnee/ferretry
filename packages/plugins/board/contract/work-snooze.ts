@@ -24,6 +24,12 @@ const RepoSchema = z
   .max(200)
   .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u, 'a repository, owner/name');
 
+/** A version as releases are compared by: three numbers, no "v". Anything else could never be reached, so it is refused. */
+const ReleaseVersionSchema = z
+  .string()
+  .max(64)
+  .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u, 'a version like 5.1.0');
+
 /** One thing that wakes a snoozed task. */
 export const SnoozeEndSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('time'), at: BoardInstantSchema }),
@@ -36,7 +42,7 @@ export const SnoozeEndSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('release'),
     repo: RepoSchema.optional(),
-    version: z.string().min(1).max(64).optional(),
+    version: ReleaseVersionSchema.optional(),
   }),
 ]);
 export type SnoozeEnd = z.infer<typeof SnoozeEndSchema>;
@@ -85,7 +91,7 @@ export const WorkSnoozeSchema = z.strictObject({
   since: BoardInstantSchema,
   by: SnoozeBySchema,
   why: SnoozeWhySchema,
-  /** The owner's own words that asked for it and where they said them, as the ferret that set it wrote them down. */
+  /** The owner's own words that asked for it, found in a message they wrote. */
   asked: SnoozeWhySchema.optional(),
   /** The first of these wakes the task. */
   ends: SnoozeEndsSchema,
@@ -118,7 +124,7 @@ export const snoozeEndWords = (end: SnoozeEnd, zone?: string): string => {
     case 'done':
       return `&${end.task} is done`;
     case 'release':
-      return end.version === undefined ? 'the next release' : `version ${end.version.replace(/^v/u, '')} is released`;
+      return end.version === undefined ? 'the next release' : `version ${end.version} is released`;
   }
 };
 
@@ -131,11 +137,11 @@ export const snoozeLine = (snooze: Pick<WorkSnooze, 'ends'>, zone?: string): str
 };
 
 /**
- * Who set it and why, as the owner reads it: "You asked: Monday", or "Snoozed by nova: waits for the new logo". Words a ferret wrote
- * down for the owner stay marked as that ferret's: the Board does not prove them.
+ * Who set it and why, as the owner reads it: "You asked: Monday", or "Snoozed by nova: waits for the new logo". The owner's words
+ * were found in what the owner wrote when the snooze was set.
  */
 export const snoozeWhy = (snooze: Pick<WorkSnooze, 'by' | 'why' | 'asked'>): string => {
   if (snooze.by.kind === 'owner') return `You asked: ${snooze.why}`;
-  const said = snooze.asked === undefined ? '' : ` (you said, as ${snooze.by.name} wrote it down: ${snooze.asked})`;
+  const said = snooze.asked === undefined ? '' : ` (you said: "${snooze.asked}")`;
   return `Snoozed by ${snooze.by.name}: ${snooze.why}${said}`;
 };

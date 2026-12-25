@@ -87,6 +87,7 @@ import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
 import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneNote } from './signal-done.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
+import { type OwnerSaid, requireOwnerSaid } from '../work/snooze-service.ts';
 import { linkThread, requireThread } from '../work/threads.ts';
 import {
   closedScopeOf,
@@ -166,6 +167,10 @@ export interface BoardServiceDependencies {
   /** Whether the GitHub watch is on: with it off a just-linked PR (`unknown`) never resolves, so it holds no done. Absent: on. */
   readonly githubWatching?: () => boolean;
   readonly stack?: StackReconciler;
+  /** Whether words stand in a message the owner wrote to a ferret about a task. Absent, no ferret can show the owner said it. */
+  readonly ownerSaid?: OwnerSaid;
+  /** Whether review rounds run on the task now (Loops answers): such a task is not put to sleep under its ferrets. Absent: none do. */
+  readonly roundsRun?: (task: TaskId) => Promise<boolean>;
 }
 
 /** One lane change, as `card.moving` is asked about it: the task, the lanes and who moves it. */
@@ -932,6 +937,15 @@ export class BoardService {
     // helper becomes the holder of one its lead holds, so the refusal says that and nothing else is offered.
     if (holderOnly(request) && caller.kind === 'ferret' && caller.ferret !== effectiveAssignee(task)) {
       await this.refuseSubFerret(caller, subFerretDoing(request), async () => await this.claimCommand(caller, task));
+    }
+    if (request.action === 'snooze' && (await this.ports.roundsRun?.(task.id)) === true) {
+      const ref = formatTaskRef(task);
+      throw new BoardError('invalid', `rounds run on ${ref}: stop them first with fy round stop ${ref}, then snooze it`);
+    }
+    if (request.action === 'snooze' && request.asked !== undefined && (caller.kind !== 'owner' || caller.via === 'admin-token')) {
+      const ferret = caller.kind === 'ferret' ? caller.ferret : undefined;
+      const lead = ferret === undefined ? undefined : await this.ports.parents.parentOf(ferret);
+      await requireOwnerSaid(task, request.asked, [ferret, lead], this.ports.ownerSaid);
     }
     const adoptedFrom =
       request.action === 'adopt'

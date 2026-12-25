@@ -29,6 +29,34 @@ const pr = (extra: Partial<PrLink> = {}): PrLink => ({
   ...extra,
 });
 
+describe('a sleeping task on the card', () => {
+  const snooze = {
+    since: '2026-08-01T09:00:00.000Z',
+    by: { kind: 'owner' },
+    why: 'after the move',
+    ends: [{ kind: 'merged', repo: 'o/r', number: 41 }, { kind: 'release' }, { kind: 'done', task: 'F9' }],
+  };
+  const drawn = (extra: Record<string, unknown> = {}) =>
+    taskSegments(boardTask('F1', { badges: ['blocked'], work: { kind: 'make', stage: 'work', snooze }, ...extra }), {
+      names,
+      now: NOW,
+      category: 'backlog',
+      machine: null,
+    }).filter(each => each.key === 'snooze' || each.key === 'blocked');
+
+  it('says its line in place of a bare "blocked"', () => {
+    expect(drawn().map(each => [each.key, each.text, each.title])).toEqual([
+      ['snooze', 'Waits until pull request 41 is merged, or 2 more', 'You asked: after the move'],
+    ]);
+  });
+
+  it('something else that holds it back is still said beside it', () => {
+    expect(drawn({ blockedBy: [{ id: 'F2' }] }).map(each => each.key)).toEqual(['snooze', 'blocked']);
+    const blocked = { reason: 'the vendor', since: '2026-08-01T09:00:00.000Z' };
+    expect(drawn({ blocked }).map(each => each.key)).toEqual(['snooze', 'blocked']);
+  });
+});
+
 const segment = (
   task: ReturnType<typeof boardTask>,
   key: string,
