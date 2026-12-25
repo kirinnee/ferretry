@@ -24,6 +24,7 @@ function facts(
     readonly ferrets?: () => Promise<readonly FerretPaneLimit[]>;
     readonly staleAfterMs?: () => Promise<number | undefined>;
     readonly busyRuntimes?: () => Promise<readonly string[]>;
+    readonly states?: () => Promise<ReadonlyMap<string, string>>;
   } = {},
 ) {
   const runtimes: Runtimes | undefined =
@@ -42,6 +43,7 @@ function facts(
     () => NOW,
     parts.staleAfterMs ?? (async () => undefined),
     parts.busyRuntimes ?? (async () => []),
+    parts.states,
   ).facts();
 }
 
@@ -431,4 +433,83 @@ describe('Usage’s steady reads laid over the logins (piece 13)', () => {
     expect(asked).toBe(0);
     expect(result.credentials).toEqual(plain);
   });
+
+  describe('the start of a limit with no time', () => {
+    const noTime = (ferret: string, login: string, extra: { spend?: boolean; retryAt?: number } = {}) =>
+      ({ ferret, login, notice: `${ferret} hit it`, spend: extra.spend ?? false, ...extra }) as never;
+    const at = (iso: string) => Date.parse(iso);
+    const older = '2026-11-14T08:00:00.000Z';
+    const newer = '2026-11-14T09:00:00.000Z';
+
+    test('is the ferret’s stateAt from the Ferrets list, and a ferret the list does not name has none, so its limit holds', async () => {
+      const result = await facts({
+        ferrets: async () => [noTime('f1', 'alpha-login'), noTime('f2', 'delta-login'), noTime('f3', 'beta-login')],
+        states: async () => new Map([['f1', older], ['f3', 'not a time']]),
+      });
+      expect(result.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: false, since: at(older) });
+      expect(result.paneLimits?.get('delta-login')).toEqual({ notice: 'f2 hit it', spend: false });
+      expect(result.paneLimits?.get('beta-login')).toEqual({ notice: 'f3 hit it', spend: false });
+    });
+
+    test('is the newest of two ferrets on one login, held for good when either start is unknown, and a spend limit if either is', async () => {
+      const two = await facts({
+        ferrets: async () => [noTime('f1', 'alpha-login'), noTime('f2', 'alpha-login', { spend: true })],
+        states: async () =>
+          new Map([
+            ['f1', older],
+            ['f2', newer],
+          ]),
+      });
+      expect(two.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: true, since: at(newer) });
+
+      const unknown = await facts({
+        ferrets: async () => [noTime('f1', 'alpha-login'), noTime('f2', 'alpha-login')],
+        states: async () => new Map([['f1', older]]),
+      });
+      expect(unknown.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: false });
+      const unknownFirst = await facts({
+        ferrets: async () => [noTime('f2', 'alpha-login'), noTime('f1', 'alpha-login')],
+        states: async () => new Map([['f1', older]]),
+      });
+      expect(unknownFirst.paneLimits?.get('alpha-login')).toEqual({ notice: 'f2 hit it', spend: false });
+    });
+
+    test('keeps a timed limit as first said, and a row of the Usage feed neither replaces nor merges into the ferrets’ limit', async () => {
+      const result = await facts({
+        ferrets: async () => [
+          noTime('f1', 'alpha-login', { retryAt: 4_000_000_000_000 }),
+          noTime('f2', 'alpha-login'),
+          noTime('f3', 'delta-login'),
+        ],
+        states: async () =>
+          new Map([
+            ['f1', older],
+            ['f2', newer],
+            ['f3', older],
+          ]),
+        usage: {
+          headroomPercent: async () => undefined,
+          paneLimits: async () =>
+            [
+              { login: 'delta-login', notice: 'feed says so', spend: false },
+              { login: 'beta-login', notice: 'feed only', spend: false },
+            ] as never,
+        },
+      });
+      expect(result.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: false, retryAt: 4_000_000_000_000, since: at(older) });
+      expect(result.paneLimits?.get('delta-login')).toEqual({ notice: 'f3 hit it', spend: false, since: at(older) });
+      expect(result.paneLimits?.get('beta-login')).toEqual({ notice: 'feed only', spend: false });
+    });
+
+    test('is none, and every such limit holds, when the Ferrets list cannot be read', async () => {
+      const result = await facts({
+        ferrets: async () => [noTime('f1', 'alpha-login')],
+        states: async () => {
+          throw new Error('the list is not answering');
+        },
+      });
+      expect(result.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: false });
+    });
+  });
+
 });
