@@ -86,18 +86,7 @@ export default definePlugin({
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions/:version', read),
       // The two objects (Work wiring E7a): a topic and an agenda are written WHOLE (PUT with the etag read); no append route exists.
-      route('POST /v1/topics', {
-        ...read,
-        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics' },
-      }),
-      route('GET /v1/topics', read),
-      route('GET /v1/topics/:id', read),
-      // The version a topic's last whole write replaced (E20b): the same read, the same grants.
-      route('GET /v1/topics/:id/previous', read),
-      route('PUT /v1/topics/:id', {
-        ...read,
-        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
-      }),
+      // The topic object's own five routes (`/v1/topics…`) are the Topics plugin's: it declares and mounts them.
       route('POST /v1/agendas', {
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas' },

@@ -35,7 +35,7 @@ import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers
 import { RulesService } from './lib/rules/service.ts';
 import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
-import { topicRoutes } from './lib/routes/topic-routes.ts';
+import { splitObjectRoutes, topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
@@ -234,6 +234,16 @@ export default implementDaemon(manifest, {
       ),
     );
 
+    // The topic object's five routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
+    // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
+    const objectRoutes = splitObjectRoutes(
+      topicRoutes(
+        topics,
+        (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
+        true,
+        context.subFerrets,
+      ),
+    );
     return {
       hooks: { 'sync.objects': () => [{ id: 'agenda', item: summary }] },
       routes: {
@@ -248,12 +258,7 @@ export default implementDaemon(manifest, {
           },
           { now },
         ),
-        ...topicRoutes(
-          topics,
-          (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
-          true,
-          context.subFerrets,
-        ),
+        ...objectRoutes.rest,
         ...requestRoutes(requests),
         ...ruleRoutes(
           new RulesService({
@@ -305,6 +310,7 @@ export default implementDaemon(manifest, {
           standingTopic: input => topics.standingTopic(needer.id, input),
           raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
           touchTopic: topic => topics.touch(topic),
+          ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
           ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),

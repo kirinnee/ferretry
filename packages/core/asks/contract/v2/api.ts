@@ -1,4 +1,4 @@
-import { definePort } from '@ferretry/kernel/contract';
+import { definePort, type RouteHandler } from '@ferretry/kernel/contract';
 import type {
   AskChild,
   AskChildQuery,
@@ -27,6 +27,19 @@ import type {
   StandingTopicInput,
   TopicRead,
 } from './topics.ts';
+
+/**
+ * The five routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
+ * (they act through the one service that holds the stored rows), so they reach the plugin through the view {@link AsksApiV2.topicRoutes}.
+ */
+export const TOPIC_ROUTE_KEYS = [
+  'POST /v1/topics',
+  'GET /v1/topics',
+  'GET /v1/topics/:id',
+  'GET /v1/topics/:id/previous',
+  'PUT /v1/topics/:id',
+] as const;
+export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
@@ -177,6 +190,8 @@ export interface AsksApiV2 {
    * answered otherwise, dismissed, or a Request. `false`: nothing was written. ONLY the Board's view has this. Absent on a build with no topics.
    */
   addFact?(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
+  /** The handlers of {@link TOPIC_ROUTE_KEYS}: ONLY the Topics plugin's view has them (it mounts them under its own manifest). */
+  topicRoutes?: { readonly [K in TopicRouteKey]: RouteHandler };
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(
     topic: AskRef,

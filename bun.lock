@@ -1215,6 +1215,14 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/topics": {
+      "name": "@ferretry/plugin-topics",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+      },
+    },
     "packages/plugins/updates": {
       "name": "@ferretry/plugin-updates",
       "version": "5.0.0",
@@ -1559,6 +1567,8 @@
     "@ferretry/plugin-tidy": ["@ferretry/plugin-tidy@workspace:packages/plugins/tidy"],
 
     "@ferretry/plugin-tools": ["@ferretry/plugin-tools@workspace:packages/plugins/tools"],
+
+    "@ferretry/plugin-topics": ["@ferretry/plugin-topics@workspace:packages/plugins/topics"],
 
     "@ferretry/plugin-updates": ["@ferretry/plugin-updates@workspace:packages/plugins/updates"],
 
