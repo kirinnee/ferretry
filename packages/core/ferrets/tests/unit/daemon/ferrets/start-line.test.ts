@@ -12,6 +12,7 @@ import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import {
   lineWords,
   queueableFor,
+  startNoteWords,
   queuedOf,
   requestOf,
   sameLaunchIdentity,
@@ -84,6 +85,28 @@ describe('the words a waiting ferret shows', () => {
     expect(waitingForOf(hold('healthy', false))).toBeUndefined();
     expect(waitingForOf(hold('unknown'))).toBeUndefined();
     expect(waitingForOf(undefined)).toBeUndefined();
+  });
+});
+
+describe('the note a sender is told for a ferret that waits', () => {
+  test.each([
+    ['load', 'this computer is overloaded, and starts by itself when the load falls'],
+    ['memory', 'this computer is low on memory, and starts by itself when memory is free'],
+    ['disk', 'this computer is low on disk space, and starts by itself when space is free'],
+    ['daemon', 'Ferretry is using a lot of memory, and starts by itself when it has freed some'],
+    ['delay', 'this computer is catching up, and starts by itself when it has'],
+  ] as const)('a start that waits for %s says why it has not started', (waitingFor, why) => {
+    expect(startNoteWords(waitingFor)).toBe(`it has not started yet: it waits because ${why}`);
+  });
+
+  test("only a ferret in the line has one, it is the line's own words, and it holds no id, path or number", async () => {
+    const { line } = lineOver();
+    const file: QueuedStart = { ...queued('2026-01-01T00:00:00.000Z'), waitingFor: 'load' };
+    await line.hold(ferretId('kid'), file);
+    const note = line.noteOf(ferretId('kid'));
+    expect(note).toBe(startNoteWords('load'));
+    expect(note).not.toMatch(/[0-9/]|kid/);
+    expect(line.noteOf(ferretId('other'))).toBeUndefined();
   });
 });
 

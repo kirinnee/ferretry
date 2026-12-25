@@ -15,6 +15,23 @@ const WAITING_FOR_WORDS: Readonly<Record<QueueWaitingFor, string>> = {
   delay: 'the machine to catch up',
 };
 
+/**
+ * Why a ferret in the line has not started, said to whoever sends it a message (`waitNote`): the true reason, which the
+ * machine's own hold names, and that it starts by itself. No id, path or number: it is shown as a sentence to a sender.
+ */
+const START_WAIT_NOTES: Readonly<Record<QueueWaitingFor, string>> = {
+  memory:
+    'it has not started yet: it waits because this computer is low on memory, and starts by itself when memory is free',
+  disk: 'it has not started yet: it waits because this computer is low on disk space, and starts by itself when space is free',
+  load: 'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+  daemon:
+    'it has not started yet: it waits because Ferretry is using a lot of memory, and starts by itself when it has freed some',
+  delay: 'it has not started yet: it waits because this computer is catching up, and starts by itself when it has',
+};
+
+/** The sentence a sender is told for a start that waits for `waitingFor` (the one place these words live). */
+export const startNoteWords = (waitingFor: QueueWaitingFor): string => START_WAIT_NOTES[waitingFor];
+
 /** What a start waits for, in a person's words (the one place the words live). */
 export const waitingForWords = (waitingFor: QueueWaitingFor): string => WAITING_FOR_WORDS[waitingFor];
 
@@ -103,6 +120,12 @@ export class StartLine {
   ahead(ferret: FerretId): number | undefined {
     const at = this.order.findIndex(each => each.id === ferret);
     return at < 0 ? undefined : at;
+  }
+
+  /** Why `ferret` has not started, for a sender (see {@link startNoteWords}); `undefined` when it is not waiting in the line. */
+  noteOf(ferret: FerretId): string | undefined {
+    const waiting = this.order.find(each => each.id === ferret);
+    return waiting === undefined ? undefined : startNoteWords(waiting.waitingFor);
   }
 
   /** The oldest waiting ferret: the next one the machine may take. */
