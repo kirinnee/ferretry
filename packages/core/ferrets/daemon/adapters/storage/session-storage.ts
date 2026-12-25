@@ -58,6 +58,13 @@ import { StateSqliteIndex } from './sqlite-index.ts';
 export { InvalidStateDocumentError } from './session-storage-errors.ts';
 export type { ArchiveVerdict, DocumentFreshness, SessionDirectorySurvey } from './session-storage-shapes.ts';
 
+/** One record of a journal file read from its end: its type, its data and, when it carries one, its time. */
+export interface JournalTailRecord {
+  readonly type: string;
+  readonly data: unknown;
+  readonly time?: string;
+}
+
 /**
  * THE SESSION STORE, ON FERRETS' STATE PORT.
  *
@@ -904,25 +911,29 @@ export class DaemonStorage {
   }
 
   /**
-   * The last records of a session's journal FILE, oldest first, read from the file itself and not through the session index:
-   * `appendHistory` (the settle of an end, a resume's own line) writes lines the index does not count, so an index-relative
-   * window can miss them. A torn last line is not a record. At most `maxBytes` of the end are read.
+   * {@link tailRecords} with the proof of where the window began: `fromStart` is true when the journal is no larger than the window,
+   * so no record lies before it. The size is taken AFTER the window was read, so a file that grew meanwhile is never taken for one
+   * the window covered. A session with no journal has nothing before the window either.
    */
   async tailRecordsReaching(
     id: SessionId,
     maxBytes: number,
-  ): Promise<{ readonly records: Awaited<ReturnType<SessionStorage['tailRecords']>>; readonly fromStart: boolean }> {
+  ): Promise<{ readonly records: readonly JournalTailRecord[]; readonly fromStart: boolean }> {
     const records = await this.tailRecords(id, maxBytes);
     // The size is taken AFTER the window was read, so a file that grew meanwhile is never taken for one the window covered.
     const version = await this.state.version(FerretHistoryFiles, id);
     return { records, fromStart: version === undefined || version.size <= maxBytes };
   }
 
-  /** {@link tailRecordsReaching}'s sibling with no start-of-file proof: the last records of the journal FILE, oldest first. */
+  /**
+   * The last records of a session's journal FILE, oldest first, read from the file itself and not through the session index:
+   * `appendHistory` (the settle of an end, a resume's own line) writes lines the index does not count, so an index-relative
+   * window can miss them. A torn last line is not a record. At most `maxBytes` of the end are read.
+   */
   async tailRecords(
     id: SessionId,
     maxBytes = 64 * 1024,
-  ): Promise<readonly { readonly type: string; readonly data: unknown; readonly time?: string }[]> {
+  ): Promise<readonly JournalTailRecord[]> {
     this.assertOpen();
     const read = await this.state.tail(FerretHistoryFiles, { maxBytes, name: id });
     return read.records.map(record => ({

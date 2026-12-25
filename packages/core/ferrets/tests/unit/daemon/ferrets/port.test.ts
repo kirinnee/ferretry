@@ -1,4 +1,5 @@
 import { PERSON_ORIGIN } from '../../../../contract/index.ts';
+import type { Instant } from '@ferretry/std';
 import { expect, test } from 'bun:test';
 import type { LimitsFile } from '../../../../contract/index.ts';
 import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
@@ -54,7 +55,7 @@ test('endedBetweenTurns says yes only for a ferret whose last reported state was
 test('endedBetweenTurns is false for a ferret holding an OPEN declared wait: its journal says awaiting_user, but it waits on something a restart may have killed', async () => {
   const f = additivesFixture({ session: { exitedFrom: async () => 'awaiting_user' } as never });
   const port = ferretsPort(f.service, 'warden');
-  const at = (offsetMs: number): string => new Date(Date.parse(f.ports.now()) + offsetMs).toISOString();
+  const at = (offsetMs: number): Instant => new Date(Date.parse(f.ports.now()) + offsetMs).toISOString() as Instant;
   const since = at(-60_000);
   // no wait: finished, as before
   expect(await port.endedBetweenTurns!(f.id)).toBe(true);

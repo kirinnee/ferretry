@@ -88,6 +88,29 @@ describe('whether a ferret at rest still has work of its own open (openWorkIn)',
     ).toBe('none');
   });
 
+  test('is none when the background command was ended through the other id fields a stop call may carry (task_id, bash_id)', () => {
+    for (const input of [{ task_id: 'bx1' }, { bash_id: 'bx1' }])
+      expect(
+        openWorkIn(
+          [asked(), ...started('b1', 'bx1'), call('k', 'TaskStop', input), back('k', 'stopped'), answer()],
+          WHOLE,
+        ),
+      ).toBe('none');
+  });
+
+  test('is open when a stop call names no task id at all: it ended nothing', () => {
+    expect(
+      openWorkIn(
+        [asked(), ...started('b1', 'bx1'), call('k', 'KillShell', { shell_id: 7 }), back('k', 'killed'), answer()],
+        WHOLE,
+      ),
+    ).toBe('open');
+  });
+
+  test('is none for a shell call whose input is no object at all: it asked for nothing in the background', () => {
+    expect(openWorkIn([asked(), call('c1', 'Bash', 'ls'), back('c1', 'file.txt'), answer()], WHOLE)).toBe('none');
+  });
+
   test('is open when a call asks for the background but the result names no task', () => {
     expect(
       openWorkIn(

@@ -434,8 +434,8 @@ export class SessionFiles {
    * registry and `waiting.json` are no witness, because settling a ferret that was found dead takes its wait away (a stopped ferret
    * holds none) BEFORE anyone asks. A `session.waiting` line opens it; a `session.waiting_cleared`, or any line that brought the
    * ferret back or stopped it, closes it; what stands open at the last `session.exited` is the answer. `undefined` when there is no
-   * such exit, or a line after it shows the exit is an older death's. A read that fails THROWS: whoever asks keeps today's text.
-   * A wait older than the tail that is read is not seen.
+   * such exit, or a line after it shows the exit is an older death's. A read that fails THROWS, and so does a journal that holds no
+   * deciding line within the larger read: whoever asks keeps today's text.
    */
   private async waitingAtEnd(id: SessionId): Promise<boolean | undefined> {
     // Back from the last exit to the first line that DECIDES (a wait opens it; a clearing, a return or a stop closes it). The answer
