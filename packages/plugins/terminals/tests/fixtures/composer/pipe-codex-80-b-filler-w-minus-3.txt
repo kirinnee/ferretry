@@ -1,0 +1,30 @@
+
+  >_ OpenAI Codex (v0.170.0)
+     ~/project
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd ab
+  | grep -n own-kill
+
+  made-up default · ~/project
+                                                       ⚠ 1 warning · f2 to view

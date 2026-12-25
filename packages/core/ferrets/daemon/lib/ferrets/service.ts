@@ -308,7 +308,8 @@ export interface FerretsPorts {
   stateHomeHolding?(path: string): Promise<string | undefined>;
   changed(payload: FerretChangedPayload): void;
   /** Ferrets typed into this ferret's pane (a delivery or a queued line landed): the turn watch looks again soon. */
-  delivered?(ferret: FerretId): void;
+  /** A message was typed (`text`) or handed over (no text) to the ferret's pane. */
+  delivered?(ferret: FerretId, text?: string): void;
   /** A stop of this ferret is being attempted (`ferret.stopping`), before anything in it can fail. */
   stopping?(ferret: FerretId): void;
   /**

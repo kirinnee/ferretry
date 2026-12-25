@@ -17,6 +17,7 @@ import {
   permissionOptionWords,
   permissionPhrase,
   permissionWords,
+  requestOptionWords,
   shortPath,
   shortPermissionWhat,
 } from '../../../app/lib/permission-requests.ts';
@@ -215,13 +216,50 @@ describe('the plain words for a permission prompt', () => {
     expect(permissionOptionWords({ number: 1, label: 'No, and switch to auto mode', kind: 'deny' }).label).toBe('Deny');
   });
 
-  test('what a request carries besides its input is drawn even when the input was not found, and the runner’s "also sent" line of a run is a note', () => {
-    expect(permissionWords('Hadi', request({ action: 'use', what: undefined, detail: 'Tool: Save the note' }))).toEqual(
-      {
-        lead: expect.any(String),
-        note: 'Tool: Save the note',
-      },
+  test('for a tool call "don’t ask again" says it covers the tool, whatever it is given; other kinds keep "Always allow"', () => {
+    const always = {
+      number: 2,
+      label: "Yes, and don't ask again for demo — Run commands in /home/dev/project",
+      kind: 'allow-always',
+    } as const;
+    const use = request({ action: 'use', tool: 'MCP', what: 'demo — Run Tool\ncommand: "x"' });
+    expect(requestOptionWords(use, always).label).toBe('Always allow this tool, whatever it is given');
+    expect(requestOptionWords(use, always).secondary).toBe(always.label);
+    expect(requestOptionWords(use, { number: 1, label: 'Yes', kind: 'allow' }).label).toBe('Allow once');
+    expect(
+      requestOptionWords(use, { number: 3, label: 'Yes, and switch to auto mode', kind: 'allow-always' }).label,
+    ).toBe('Allow and switch to auto mode');
+    expect(requestOptionWords(request({ action: 'run' }), always).label).toBe('Always allow');
+    // A program without a terminal says its own words on its own row, never "this tool, whatever it is given".
+    expect(requestOptionWords(request({ harness: 'acp:demo', action: 'use', what: 'save' }), always).label).toBe(
+      'Always allow',
     );
+  });
+
+  test('a tool call Claude Code could not show whole draws its rows as they stand; a program without a terminal keeps its own note', () => {
+    const rows = 'demo — Run Tool\n╌╌╌\nnote: "x"\n… 2 more lines are hidden, look at the terminal';
+    expect(permissionWords('Hadi', request({ action: 'use', what: undefined, detail: rows }))).toEqual({
+      lead: 'Hadi wants to use Read',
+      raw: rows,
+    });
+    expect(
+      permissionWords('Hadi', request({ harness: 'acp:demo', action: 'use', what: undefined, detail: 'a: 1' })),
+    ).toEqual({
+      lead: 'Hadi wants to use Read',
+      note: 'a: 1',
+    });
+  });
+
+  test('what a request carries besides its input is drawn even when the input was not found, and the runner’s "also sent" line of a run is a note', () => {
+    expect(
+      permissionWords(
+        'Hadi',
+        request({ harness: 'acp:demo', action: 'use', what: undefined, detail: 'Tool: Save the note' }),
+      ),
+    ).toEqual({
+      lead: expect.any(String),
+      note: 'Tool: Save the note',
+    });
     // The runner's line stands in the reason slot (an empty first paragraph): drawn plain, by position and not by its first words.
     expect(
       permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: '\n\nalso sent: a terminal (not shown)' })),

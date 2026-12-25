@@ -173,6 +173,21 @@ describe('a computer’s first page', () => {
     await view.unmount();
   });
 
+  test('a ferret that just asked something is said beside other notices too, not only when the box is empty', async () => {
+    const { view, settle, page } = await opened();
+    await settle();
+    const card = page().querySelector('[data-needs]') as HTMLElement;
+    expect(card.hidden, 'another notice stands in the box').toBe(false);
+    expect(page().textContent).not.toContain('A ferret just asked something');
+    await interact(() => later?.({ reading: true, held: true, drawn: 0 }));
+    expect(card.textContent).toContain('Claude is signed out');
+    expect(page().textContent).toContain('A ferret just asked something');
+    expect(page().textContent).not.toContain('Nothing needs you');
+    await interact(() => later?.(0));
+    expect(page().textContent).not.toContain('A ferret just asked something');
+    await view.unmount();
+  });
+
   test('a panel whose code still loads holds the all-clear back', async () => {
     arrives = 'loading';
     const { view, settle, page } = await opened();

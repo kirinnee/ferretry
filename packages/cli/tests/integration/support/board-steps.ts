@@ -12,6 +12,12 @@ import type { RealDaemon } from './real-daemon.ts';
 
 const USAGE = /unknown (option|command|verb)|usage:|required option|missing required/iu;
 
+/** The two sections the rounds read, in the form they read: a goal with its number, and a command that proves it. */
+const FORMED: Readonly<Record<string, string>> = {
+  '## Done when': '- G1: the badge is green',
+  '## Built check': '- run: bun test (proves G1)',
+};
+
 /** The Board commands the text gives a lead, in the order it gives them (no Loops command: those are in `loopSteps`). */
 export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<string[]> {
   const transcript: string[] = [];
@@ -69,7 +75,7 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
     file,
     template.out
       .split('\n')
-      .flatMap(line => (line.startsWith('## ') ? [line, 'said', ''] : [line]))
+      .flatMap(line => (line.startsWith('## ') ? [line, FORMED[line] ?? 'said', ''] : [line]))
       .join('\n'),
   );
   const spec = await fy('owner', ['task', 'spec', id, '--file', file]);
