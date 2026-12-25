@@ -46,6 +46,11 @@ import {
 
 /** What the configuration says about budgets now. */
 export interface BudgetConfig {
+  /**
+   * `false` when usage.yaml is not in effect (no file, or one that is broken and has no last good version): "no budgets" is then
+   * not something the owner decided, so no notice is closed on it. Absent means known.
+   */
+  readonly known?: boolean;
   /** The zone written in machine.yaml, or `undefined` for the host's own. */
   readonly timeZone?: string;
   readonly logins: readonly BudgetedLogin[];
@@ -236,7 +241,7 @@ export class BudgetService {
         if (state.level === 'over_hard') await this.#enforce(state, holds).catch(() => undefined);
       }
     }
-    await this.#settleNotices(states).catch(() => undefined);
+    if (config.known !== false) await this.#settleNotices(states).catch(() => undefined);
   }
 
   /**
@@ -287,8 +292,10 @@ export class BudgetService {
       return;
     }
     // Told by an earlier build, which kept no limit in the key: that notice is the one for the limit the login is past now, so it is
-    // NOT said twice at an update. The record is carried over with the new key beside the old one, and a later, different limit is new.
-    if (told.includes(legacyToldKey(state.id, period, over.span.startMs))) {
+    // NOT said twice at an update. It counts ONLY while no key with a limit exists for the same login, period and start: the first
+    // sight writes one beside it, and from then on a later, different limit is new (the old key must never hide a second hit).
+    const legacy = legacyToldKey(state.id, period, over.span.startMs);
+    if (told.includes(legacy) && !told.some(entry => entry.startsWith(`${legacy}|`))) {
       this.#told.add(key);
       await this.ports.told.write([...told, key]).catch(() => undefined);
       return;

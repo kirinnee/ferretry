@@ -236,6 +236,8 @@ export default implementDaemon(manifest, {
       config: async () => {
         const file = kernel.config.file(USAGE_CONFIG);
         return {
+          // No file in effect says nothing about the owner's limits: no notice is closed on it (the notices' own rule).
+          known: file !== undefined,
           ...(file?.timeZone === undefined ? {} : { timeZone: file.timeZone }),
           logins: budgetedLogins(file?.budgets ?? {}),
         };

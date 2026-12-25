@@ -178,16 +178,16 @@ export const budgetZoneWords = (
   const ends = Number.isFinite(endMs) ? dayEndsWords(endMs, deviceZone) : undefined;
   const head = ends === undefined ? '' : `${ends} `;
   if (zoneNamed !== undefined)
-    return `${head}Days reset at midnight, weeks on Monday, in ${zoneNamed} (written in usage.yaml).`;
+    return `${head}Days are counted in ${zoneNamed} (written in usage.yaml); weeks start on Monday.`;
   if (zoneWaiting)
     return budget === undefined
-      ? `${head}Days reset at midnight, weeks on Monday. A time zone is waiting for you.`
-      : `${head}Days reset at midnight, weeks on Monday, in ${budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`}. A time zone is waiting for you.`;
+      ? `${head}Weeks start on Monday. A time zone is waiting for you.`
+      : `${head}Days are counted in ${budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone}, this machine’s own zone`}; weeks start on Monday. A time zone is waiting for you.`;
   if (budget === undefined)
-    return `${head}Days reset at midnight, weeks on Monday — counted in your zone (${zoneWords(deviceZone)}) once you save; it is written to usage.yaml.`;
+    return `${head}Days are counted in your zone (${zoneWords(deviceZone)}) once you save, weeks start on Monday; it is written to usage.yaml.`;
   // The file names none: the meter's zone is the machine's own, unless it was measured under a zone that has just gone (then it is not named).
-  const own = budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`;
-  return `${head}Days reset at midnight, weeks on Monday, in ${own}. Saving here writes yours (${zoneWords(deviceZone)}).`;
+  const own = budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone}, this machine’s own zone`;
+  return `${head}Days are counted in ${own}; weeks start on Monday. Saving here writes yours (${zoneWords(deviceZone)}).`;
 };
 
 /**
