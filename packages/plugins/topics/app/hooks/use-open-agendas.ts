@@ -9,14 +9,13 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
+import type { AgendaSummaryRead, MoreOpen, TopicReadView } from '../../contract/index.ts';
+import { readOpenAgendas } from '../lib/open-agendas.ts';
 import { mayHaveMoreOpen, openCursor } from '../lib/topic-model.ts';
-import { type AgendaSummaryRead, readOpenAgendas, type TopicReadView } from '../lib/topic-read.ts';
+import type { TopicClient } from '../lib/topic-runtime.ts';
 
 /** The most pages read for one topic: 40 pages is 2000 open agendas, far past anything a person answers. */
 export const MAX_OPEN_PAGES = 40;
-
-export type MoreOpen = 'none' | 'reading' | 'cut';
 
 interface Rest {
   readonly scope: string;
@@ -25,7 +24,7 @@ interface Rest {
 }
 
 export function useOpenAgendas(
-  runtime: AgendaRuntime,
+  client: TopicClient,
   topic: string,
   read: TopicReadView,
   stamp: string,
@@ -42,7 +41,7 @@ export function useOpenAgendas(
       let cursor = openCursor(read.agendas, topic);
       for (let page = 0; page < MAX_OPEN_PAGES && cursor !== undefined; page += 1) {
         try {
-          const next = await readOpenAgendas(runtime.client, topic, cursor);
+          const next = await readOpenAgendas(client, topic, cursor);
           found = [...found, ...next.agendas];
           cursor = next.next;
         } catch {
@@ -57,7 +56,7 @@ export function useOpenAgendas(
     return () => {
       live = false;
     };
-  }, [runtime.client, topic, long, scope]);
+  }, [client, topic, long, scope]);
   return useMemo(() => {
     if (!long) return { agendas: read.agendas, more: 'none' };
     // What an earlier read of this topic found is kept while the next is read, so the list does not blink.

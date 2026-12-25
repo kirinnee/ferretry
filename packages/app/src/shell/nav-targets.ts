@@ -1,6 +1,6 @@
 import { daemonHomeHref, DEVICE_SETTINGS_HREF, HOME_HREF, needsSubject, type Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
-import type { NavEntry } from '../layout/engine.ts';
+import { isPlaceOf, type NavEntry } from '../layout/engine.ts';
 import { useShell } from './context.tsx';
 import { navIconName } from './icons.tsx';
 
@@ -57,8 +57,7 @@ export function useNavTargets(daemon: string | undefined): readonly NavTarget[] 
         ? route.kind === 'device-settings' || route.kind === 'daemon-settings'
         : route.kind === 'home' || route.kind === 'daemon-home';
   // A machine's own places leave out what THAT machine has turned off (the plan lists what any paired machine has on); a device-wide place (a `/` path) is not any one machine's.
-  const offered = (entry: NavEntry): boolean =>
-    entry.kind !== 'screen' || entry.screen.path.startsWith('/') || offeredOn(daemon, entry.screen.plugin);
+  const offered = (entry: NavEntry): boolean => entry.kind !== 'screen' || isPlaceOf(entry.screen, daemon, offeredOn);
   return plan.nav.entries.filter(offered).map(entry => ({
     key: entry.kind === 'screen' ? `${entry.screen.plugin}.${entry.screen.id}` : entry.item,
     label: entry.kind === 'screen' ? entry.screen.label : entry.item === 'settings' ? 'Settings' : 'Daemons',
