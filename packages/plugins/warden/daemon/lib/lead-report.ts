@@ -37,6 +37,7 @@ export type LeftWhy =
   | { readonly code: 'too_old' }
   | { readonly code: 'held_too_long' }
   | { readonly code: 'machine_busy' }
+  | { readonly code: 'internet_down' }
   | { readonly code: 'parent_stopped' }
   | { readonly code: 'crash_repeat' }
   | { readonly code: 'lease_held' }
@@ -283,6 +284,8 @@ const refusal = (why: LeftWhy): string => {
       return 'The computer stayed too busy to start it for two hours, so the Warden left it.';
     case 'machine_busy':
       return 'The computer is busy, so it waits; the Warden starts it by itself when the computer is less busy.';
+    case 'internet_down':
+      return 'The internet is down, so it waits; the Warden starts it by itself when the internet is back.';
     case 'parent_stopped':
       return 'A ferret above it was stopped (or is gone), so a helper is not started again under it.';
     case 'crash_repeat':
@@ -346,18 +349,23 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
       ],
     };
   const { why } = cause.outcome;
-  if (why.code === 'machine_busy')
+  if (why.code === 'machine_busy' || why.code === 'internet_down') {
+    const reason = why.code === 'machine_busy' ? 'the computer is busy' : 'the internet is down';
     return {
       kind: 'died',
       ferret,
-      ownerLine: 'It waits because the computer is busy. It starts by itself.',
-      happened: `${ferret.name} ${dying}. It waits because the computer is busy and starts by itself.`,
+      ownerLine: `It waits because ${reason}. It starts by itself.`,
+      happened: `${ferret.name} ${dying}. It waits because ${reason} and starts by itself.`,
       why: refusal(why),
       options: [
-        { label: 'Leave it: it starts by itself when the computer is less busy', commands: [] },
+        {
+          label: `Leave it: it starts by itself when ${why.code === 'machine_busy' ? 'the computer is less busy' : 'the internet is back'}`,
+          commands: [],
+        },
         { label: 'Start it now yourself', commands: [resume(ferret)] },
       ],
     };
+  }
   const until = why.code === 'breaker_open' ? when(why.until) : undefined;
   const unknownStart = why.code === 'refused' && cause.doubt === 'start_unknown';
   const ownerLine = unknownStart

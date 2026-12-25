@@ -236,6 +236,7 @@ export interface ReviveSubject {
   /** What the Warden wrote down of this death's waiting: busy time and time nobody looked (see `ReviveState.held`). */
   readonly busyMs?: number;
   readonly awayMs?: number;
+  readonly offMs?: number;
 }
 
 /** A session as the planner sees the fleet: enough to walk ancestry. */
@@ -304,6 +305,8 @@ export interface ReviveState {
 }
 
 export interface HeldTime {
+  /** Of `gap`, the part spent with the internet down while the daemon was up (so the word names the real reason). */
+  readonly off?: number;
   readonly busy?: number;
   readonly gap?: number;
   readonly gapOver?: true;

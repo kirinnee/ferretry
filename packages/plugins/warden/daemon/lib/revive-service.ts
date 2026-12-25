@@ -135,6 +135,8 @@ export interface WardenRevivePorts {
    * may start now and then, as the start queue does. Read only while `startsHeld` is true. Absent: a hold is a full stop.
    */
   startsCpuOnly?(): boolean;
+  /** The internet is known to be down (a part of `startsHeld`): that time is away time, not busy time, and the words say so. */
+  startsOffline?(): boolean;
   /** Why starts are held, in the words a person reads: the internet being down is not machine load. */
   startsHeldWhy?(): string;
   spendHeld?(login: string): Promise<string | undefined>;
@@ -354,7 +356,8 @@ export class WardenReviveService {
     // A death held for a minute by a busy computer is said once: Recent actions and its lead (remembered in the state).
     for (const subject of fresh) {
       const said = `busy:${deathKey(subject)}`;
-      if ((subject.busyMs ?? 0) < BUSY_WORD_AFTER_MS || state.refused[said] !== undefined) continue;
+      const busy = (subject.busyMs ?? 0) >= BUSY_WORD_AFTER_MS;
+      if ((!busy && (subject.offMs ?? 0) < BUSY_WORD_AFTER_MS) || state.refused[said] !== undefined) continue;
       if (plan.refused.some(entry => entry.subject.id === subject.id)) continue;
       state = { ...state, refused: { ...state.refused, [said]: at } };
       const row: WardenAction = {
@@ -364,20 +367,25 @@ export class WardenReviveService {
         by: 'warden',
         actor: 'auto',
         outcome: 'held',
-        detail: `Crashed at ${pacificOf(instantMs(subject.diedAt) ?? nowMs)}, waits because the computer is busy; goes on by itself.`,
+        detail: `Crashed at ${pacificOf(instantMs(subject.diedAt) ?? nowMs)}, waits because ${busy ? 'the computer is busy' : 'the internet is down'}; goes on by itself.`,
       };
       actions.push(row);
       await persist(state, [row]);
       await this.tellDied(
         subject,
-        { status: 'left', why: { code: 'machine_busy' } },
+        { status: 'left', why: { code: busy ? 'machine_busy' : 'internet_down' } },
         undefined,
         `${deathKey(subject)}|busy`,
       );
     }
 
+    let startedBefore = false;
     for (const [index, wave] of plan.waves.entries()) {
-      if (index > 0) await this.ports.sleep(config.revive.waveGapSeconds * 1000);
+      // Under a hold the gap is only for a wave that follows one that started something and has one that may start: skipped
+      // ferrets (not their turn) must not make the sweep, and the locks behind it, wait many wave gaps for nothing.
+      const held = this.ports.startsHeld?.() === true;
+      if (index > 0 && (!held || (startedBefore && wave.some(planned => this.startGate(planned.cause, nowMs) !== 'shut'))))
+        await this.ports.sleep(config.revive.waveGapSeconds * 1000);
       if (this.ports.startsHeld?.() && this.ports.startsCpuOnly?.() !== true) break;
       const done: string[] = [];
       const waveActions: WardenAction[] = [];
@@ -388,7 +396,8 @@ export class WardenReviveService {
           break;
         }
         const outcome = await this.reviveOne(planned, state, input, spend, persist, gate !== 'open');
-        if (gate === 'one') this.cpuOnlyAt = nowMs;
+        // The spacing starts only when a ferret really started: a start that changed since the plan, or a move that was only proposed, spends no slot.
+        if (gate === 'one' && outcome.revived) this.cpuOnlyAt = nowMs;
         state = outcome.state;
         waveActions.push(outcome.action);
         actions.push(outcome.action);
@@ -402,6 +411,7 @@ export class WardenReviveService {
           ...state,
           batches: [...state.batches, { at: isoFromMs(nowMs), ids: done }].slice(-REVIVE_BATCH_LIMIT),
         };
+      startedBefore = done.length > 0;
       await persist(state, waveActions);
     }
     if (plan.waves.length === 0 || this.ports.startsHeld?.()) await persist(state, []);
@@ -432,7 +442,9 @@ export class WardenReviveService {
     const horizon = config.revive.windowMinutes * 60_000 * CANDIDATE_WINDOWS;
     const gapAfter = Math.max(5 * 60_000, 2 * config.intervalMinutes * 60_000);
     const away = last !== undefined && nowMs - last > gapAfter;
-    const busy = last !== undefined && !away && this.ports.startsHeld?.() === true;
+    const holding = last !== undefined && !away && this.ports.startsHeld?.() === true;
+    const offline = holding && this.ports.startsOffline?.() === true;
+    const busy = holding && !offline;
     const held: Record<string, HeldTime> = {};
     for (const entry of input.fleet) {
       if (entry.state.status !== 'failed') continue;
@@ -446,18 +458,20 @@ export class WardenReviveService {
       const key = `${entry.config.id}@${entry.state.finishedAt}`;
       const before = state.held?.[key];
       let time = before;
-      if (last !== undefined && (away || busy)) {
+      if (last !== undefined && (away || busy || offline)) {
         const wasCandidate = last - finished - (before?.busy ?? 0) - (before?.gap ?? 0) <= horizon;
         const span = nowMs - Math.max(last, finished);
         if (wasCandidate && span > 0) {
-          const total = (away ? (before?.gap ?? 0) : (before?.busy ?? 0)) + span;
-          time = away
-            ? {
-                ...before,
-                gap: Math.min(total, AWAY_CAP_MS),
-                ...(total > AWAY_CAP_MS ? { gapOver: true as const } : {}),
-              }
-            : { ...before, busy: Math.min(total, HELD_BUSY_CAP_MS) };
+          const total = (away || offline ? (before?.gap ?? 0) : (before?.busy ?? 0)) + span;
+          time =
+            away || offline
+              ? {
+                  ...before,
+                  gap: Math.min(total, AWAY_CAP_MS),
+                  ...(offline ? { off: (before?.off ?? 0) + span } : {}),
+                  ...(total > AWAY_CAP_MS ? { gapOver: true as const } : {}),
+                }
+              : { ...before, busy: Math.min(total, HELD_BUSY_CAP_MS) };
         }
       }
       if (time !== undefined) held[key] = time;
@@ -525,7 +539,9 @@ export class WardenReviveService {
         ...(doubt === undefined ? {} : { doubt }),
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
-      ...(outcome.status === 'left' && (outcome.why.code === 'hourly_cap' || outcome.why.code === 'machine_busy')
+      ...(outcome.status === 'left' && (outcome.why.code === 'hourly_cap' ||
+        outcome.why.code === 'machine_busy' ||
+        outcome.why.code === 'internet_down')
         ? { ownerFallback: false }
         : {}),
     });
@@ -608,7 +624,7 @@ export class WardenReviveService {
         ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
         cause: verdict.cause,
         diedAt: verdict.diedAt,
-        ...(waited === undefined ? {} : { busyMs: waited.busy ?? 0, awayMs: waited.gap ?? 0 }),
+        ...(waited === undefined ? {} : { busyMs: waited.busy ?? 0, awayMs: waited.gap ?? 0, offMs: waited.off ?? 0 }),
       };
       const evidence = await this.rebootOf(subject.id, bootNow);
       if (evidence.kind === 'held') {
@@ -832,7 +848,8 @@ export class WardenReviveService {
         revived: false,
       };
     }
-    if (!letThrough && this.ports.startsHeld?.())
+    // Asked again here, after the reads above took their time: held, and not by the CPU alone (or not let through), is still held.
+    if (this.ports.startsHeld?.() && !(letThrough && this.ports.startsCpuOnly?.() === true))
       return {
         state,
         action: { ...base, outcome: 'held', detail: this.ports.startsHeldWhy?.() ?? 'machine load holds starts' },
