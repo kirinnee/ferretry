@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { ReactElement } from 'react';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
-import { LazySettingRequestCard } from '../../../../app/setting-cards/row-setting-card.tsx';
+import { LazySettingRequestCard, namesAKnownSetting } from '../../../../app/setting-cards/row-setting-card.tsx';
 import { ran } from './card-kit.ts';
 
 ensureDom();
@@ -64,5 +64,19 @@ describe('the setting card’s door', () => {
       restore();
       for (const spy of quiet) spy.mockRestore();
     }
+  });
+});
+
+describe('the place a row keeps', () => {
+  test('is kept only for a row that names a setting this app has: an unknown one draws nothing and holds nothing', () => {
+    const known = ['voice.speed', 'layout.menu'];
+    expect(namesAKnownSetting([ran('voice.speed slower')], known)).toBe(true);
+    expect(namesAKnownSetting([ran('layout.menu bottom')], known)).toBe(true);
+    // A setting of a plugin this app does not have, and a word that is no name at all.
+    expect(namesAKnownSetting([ran('mesh.speed slower')], known)).toBe(false);
+    expect(namesAKnownSetting([ran('speed')], known)).toBe(false);
+    expect(namesAKnownSetting([], known)).toBe(false);
+    // Several commands in a row: one known setting is enough.
+    expect(namesAKnownSetting([ran('mesh.speed slower'), ran('layout.menu bottom')], known)).toBe(true);
   });
 });
