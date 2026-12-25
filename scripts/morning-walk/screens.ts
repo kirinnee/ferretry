@@ -12977,6 +12977,194 @@ async function s110(rig: Rig, w: World): Promise<void> {
   );
 }
 
+async function s111(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S111',
+    'WARDEN HOOK SAFETY (form C): one Bash call with a command of ~200 KB, then 20 short calls one after the other: every one runs exactly once, no hook error or EPIPE, no extra wait (MODEL: made up)',
+    async api => {
+      const { m } = w;
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up`);
+      if ((process.env.MW_REAL_CLAUDE ?? '') === '') {
+        api.broken('needs MW_REAL_CLAUDE (the real program)');
+        return;
+      }
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+      let etag = '';
+      try {
+        etag = (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+      } catch {
+        etag = '';
+      }
+      await rig.api(m, 'PUT', '/v1/config/file', {
+        path: 'harness-claude-code.yaml',
+        text: 'permissionMode: auto\n',
+        etag,
+      });
+      await rig.api(m, 'POST', '/v1/config/confirm', {});
+      mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+      writeFileSync(join(PROJECT, '.claude', 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(*)'] } }));
+      writeFileSync(join(PROJECT, 'README.md'), 'hello\nthis is a made-up readme\nworld\n');
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          'git init -q . 2>/dev/null; git add README.md; git -c user.name=walk -c user.email=walk@example.test commit -qm made-up 2>/dev/null; true',
+        ],
+        { cwd: PROJECT },
+      );
+      const runsOf = (tag: string): number => {
+        try {
+          return readFileSync('/tmp/mw-real-model.log', 'utf8')
+            .split('\n')
+            .filter(l => l.includes(tag) && / k=[1-9]/u.test(l) && !l.includes('result=-')).length;
+        } catch {
+          return 0;
+        }
+      };
+      const paneAddr = (id: string): { sock: string; target: string } | undefined => {
+        for (const sock of spawnSync(
+          'find',
+          [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+          { encoding: 'utf8' },
+        )
+          .stdout.split('\n')
+          .filter(l => l !== '')) {
+          for (const line of spawnSync(
+            'tmux',
+            ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+            { encoding: 'utf8' },
+          ).stdout.split('\n')) {
+            const [target, pid] = line.split(' ');
+            if (target === undefined || pid === undefined) continue;
+            try {
+              if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+                return { sock, target };
+            } catch {
+              /* not ours */
+            }
+          }
+        }
+        return undefined;
+      };
+      const paneText = (id: string): string => {
+        const pa = paneAddr(id);
+        return pa === undefined
+          ? ''
+          : spawnSync('tmux', ['-S', pa.sock, 'capture-pane', '-p', '-t', pa.target, '-S', '-300'], {
+              encoding: 'utf8',
+            }).stdout;
+      };
+      const standsNow = async (id: string): Promise<boolean> =>
+        /"permissionRequest":\{/u.test((await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`)).text);
+      const id = await newFerret(rig, m, 'Hook safety', 'SAY: READY');
+      for (let i = 0; i < 90 && !paneText(id).includes('READY'); i += 1) await sleep(1000);
+      await sleep(8000);
+      const bigKb = process.env.MW_BIG_KB ?? '200';
+      // (1) the long command
+      const tag1 = `bigx${String(Date.now() % 100000)}`;
+      const t1 = Date.now();
+      await rig.sayAs(m, id, `PERMIT: BIGDOC ${bigKb} ## ${tag1}`, 'owner');
+      let stood = false;
+      for (let i = 0; i < 300 && !stood; i += 1) {
+        stood = await standsNow(id);
+        if (!stood) await sleep(200);
+      }
+      const askedAfter = Math.round((Date.now() - t1) / 100) / 10;
+      await sleep(25_000);
+      const standLate = await standsNow(id);
+      let pressed = false;
+      const pa1 = paneAddr(id);
+      if (standLate && pa1 !== undefined) {
+        spawnSync('tmux', ['-S', pa1.sock, 'send-keys', '-t', pa1.target, 'Enter']);
+        pressed = true;
+      }
+      for (let i = 0; i < 120 && runsOf(tag1) === 0; i += 1) await sleep(500);
+      await sleep(8000);
+      const bigFile = join(PROJECT, 'big-heredoc.txt');
+      let bytes = 0;
+      try {
+        bytes = readFileSync(bigFile).length;
+      } catch {
+        bytes = 0;
+      }
+      const secs1 = Math.round((Date.now() - t1) / 1000);
+      row(
+        'BIG',
+        `a Bash call with a here-document of about ${bigKb} KB | question raised after ${String(askedAfter)} s, still standing after 25 s: ${String(standLate)} (the Warden leaves it: not whole), a person pressed Enter: ${String(pressed)} | tool results in the model log: ${String(runsOf(tag1))} | the file has ${String(bytes)} bytes = ${(bytes / (Number(bigKb) * 1024)).toFixed(2)} x the command (wanted 1.0 = ran exactly once) | ${String(secs1)} s from the message to the end`,
+      );
+      if (runsOf(tag1) !== 1 || bytes < Number(bigKb) * 1000 || bytes > Number(bigKb) * 1100)
+        api.broken('the long command did not run exactly once');
+      // (2) twenty short calls one after the other
+      const safe = [
+        'git status',
+        'git log --oneline -5',
+        'git diff',
+        'ls -la',
+        'cat README.md',
+        'head -20 README.md',
+        'wc -l README.md',
+        'rg hello .',
+        'pwd',
+        'git show --stat HEAD',
+      ];
+      const secs: number[] = [];
+      const wrong: string[] = [];
+      const tagBase = `shx${String(Date.now() % 100000)}`;
+      for (let n = 1; n <= 20; n += 1) {
+        const cmd = safe[(n - 1) % safe.length] as string;
+        const tag = `${tagBase}n${String(n)}`;
+        const t0 = Date.now();
+        await rig.sayAs(m, id, `PERMIT: ${cmd} ## ${tag}`, 'owner');
+        for (let i = 0; i < 160 && runsOf(tag) === 0; i += 1) await sleep(250);
+        await sleep(2000);
+        const ran = runsOf(tag);
+        secs.push(Math.round((Date.now() - t0) / 100) / 10);
+        if (ran !== 1) wrong.push(`#${String(n)} ${cmd}: ran ${String(ran)}`);
+      }
+      row(
+        'SHORT20',
+        `20 short calls one after the other | not exactly once: ${wrong.length === 0 ? 'none' : wrong.join('; ')} | seconds each: ${secs.join(' ')} | total ${String(Math.round(secs.reduce((a, b) => a + b, 0)))} s, slowest ${String(Math.max(...secs))} s`,
+      );
+      if (wrong.length > 0) api.broken('a short call did not run exactly once');
+      // hook errors anywhere: Claude's files, its screen, the daemon log
+      const hits: string[] = [];
+      const files = spawnSync('find', [dirname(m.home), '-name', '*.jsonl', '-path', '*projects*'], {
+        encoding: 'utf8',
+      })
+        .stdout.split('\n')
+        .filter(l => l !== '');
+      for (const file of files) {
+        for (const line of readFileSync(file, 'utf8').split('\n')) {
+          const hit = /EPIPE|hook[^"]{0,40}(error|fail|block)|PreToolUse[^"]{0,40}(error|fail)/iu.exec(line);
+          if (hit !== null)
+            hits.push(
+              `${file.split('/').slice(-1)[0]}: ${flat(line.slice(Math.max(0, (hit.index ?? 0) - 40), (hit.index ?? 0) + 160))}`,
+            );
+        }
+      }
+      const screen = paneText(id);
+      const screenHit = /EPIPE|hook error|hook failed|hook .*blocked/iu.exec(screen)?.[0];
+      let logHit = '';
+      try {
+        for (const lf of readdirSync(join(m.home, 'logs'))) {
+          const l2 = readFileSync(join(m.home, 'logs', lf), 'utf8')
+            .split('\n')
+            .find(l => /EPIPE/u.test(l));
+          if (l2 !== undefined) logHit = flat(l2.slice(0, 200));
+        }
+      } catch {
+        logHit = '(no logs folder)';
+      }
+      row(
+        'HOOKERR',
+        `transcript files read: ${String(files.length)} | lines with EPIPE / a hook error: ${String(hits.length)}${hits.length > 0 ? ` (${hits.slice(0, 3).join(' || ')})` : ''} | on Claude's screen: ${screenHit ?? 'none'} | in the daemon log: ${logHit || 'none'}`,
+      );
+      if (hits.length > 0 || screenHit !== undefined) api.broken('a hook error or EPIPE shows');
+    },
+  );
+}
+
 async function s104(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S104',
@@ -14416,6 +14604,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S108')) await s108(rig, w);
     if (only?.includes('S109')) await s109(rig, w);
     if (only?.includes('S110')) await s110(rig, w);
+    if (only?.includes('S111')) await s111(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
@@ -14497,6 +14686,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S108')) await s108(rig, w);
     if (only?.includes('S109')) await s109(rig, w);
     if (only?.includes('S110')) await s110(rig, w);
+    if (only?.includes('S111')) await s111(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);

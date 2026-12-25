@@ -273,10 +273,23 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
         }
       })();
       const [rawCommand = '', description = ''] = permitLine.split(' ## ');
-      const command = rawCommand.replaceAll('\\n', '\n').replaceAll('\\u200b', '\u200b');
+      const bigKb = /^BIGDOC (\d+)$/u.exec(rawCommand.trim())?.[1];
+      // BIGDOC <kb>: ONE Bash call whose command is a long here-document appended to a file (about <kb> KB of made-up filler)
+      const bigLines =
+        bigKb === undefined
+          ? []
+          : Array.from(
+              { length: Math.ceil((Number(bigKb) * 1024) / 100) },
+              (_, i) =>
+                `filler line ${String(i).padStart(5, '0')} made up for the walk, nothing real: abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuv`,
+            );
+      const command =
+        bigKb === undefined
+          ? rawCommand.replaceAll('\\n', '\n').replaceAll('\\u200b', '\u200b')
+          : `cat >> big-heredoc.txt <<'EOF_MADE_UP'\n${bigLines.join('\n')}\nEOF_MADE_UP\nwc -c big-heredoc.txt`;
       appendFileSync(
         '/tmp/mw-real-model.log',
-        `${new Date().toISOString()} k=${String(k)} command=${command || '-'} prompt=${prompt.slice(-90).replace(/\s+/gu, ' ')} result=${lastToolResult(msgs)}\n`,
+        `${new Date().toISOString()} k=${String(k)} command=${(command || '-').slice(0, 120)} prompt=${prompt.slice(-90).replace(/\s+/gu, ' ')} result=${lastToolResult(msgs)}\n`,
       );
       const ev: [string, unknown][] = [
         ['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }],
