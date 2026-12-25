@@ -49,6 +49,9 @@ export const parseBuiltFirstEntry = (entry: string): { readonly id: TaskId; read
 /** What the send ids of the messages about one case start with (the wiring puts `board-` in front). */
 const tellKey = (id: TaskId, kind: BuiltFirst): string => `built-first-${id}-${kind}-`;
 
+/** The Board's clock asks only when the last message of this rule is younger than this: nothing old is asked about by itself. */
+export const STOPPED_ASK_WITHIN_MS = 24 * 60 * 60 * 1000;
+
 /** A ferret as this rule reads it. */
 export interface TurnFerret {
   readonly name: string;
@@ -64,6 +67,8 @@ export interface BuiltFirstPorts {
   readonly boardOn: (ferret: string) => Promise<boolean>;
   /** Whether the ferret has stopped (Ferrets says so); `false` when that cannot be read: the send then decides. */
   readonly stopped: (ferret: string) => Promise<boolean>;
+  /** Now, in milliseconds: the Board's clock asks only about work that was sent back lately. */
+  readonly nowMs: () => number;
   /** The open tasks: the Board's clock looks at the ones a ferret left after a message. */
   readonly cases: () => Promise<readonly Task[]>;
   readonly skipped: (ferret: string) => Promise<boolean>;
@@ -183,7 +188,11 @@ export class BuiltFirstService {
       // The list carries no history: the count of messages is read from the task itself.
       const task = await this.ports.get(card.id);
       const kind = task === undefined ? undefined : builtFirstOf(task);
-      if (task === undefined || kind === undefined || toldOf(task, kind).times === 0) continue;
+      if (task === undefined || kind === undefined) continue;
+      const sent = toldOf(task, kind);
+      // Only work that was sent back lately: a line with no readable time, or one a day old or more, is not asked about by itself.
+      const at = Date.parse(sent.at ?? '');
+      if (sent.times === 0 || !Number.isFinite(at) || this.ports.nowMs() - at >= STOPPED_ASK_WITHIN_MS) continue;
       const who = await this.ports.ferret(name);
       if (who === undefined || who.helper) continue;
       if (!(await this.ports.boardOn(name)) || (await this.ports.skipped(name))) continue;

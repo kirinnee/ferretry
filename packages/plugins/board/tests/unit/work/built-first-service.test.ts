@@ -66,6 +66,7 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     task: workTask(work, { id: ID, owner: 'f1', assignee: 'f1', ...over }) as Task | undefined,
     boardOn: true,
     stopped: false,
+    clock: Date.parse('2026-12-24T12:00:00.000Z'),
     cases: [] as readonly Task[],
     skipped: false,
     tail: [person('show the time first'), edit('src/card.ts')] as readonly TranscriptEvent[],
@@ -89,6 +90,7 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     ferret: async () => now.who,
     boardOn: async () => now.boardOn,
     stopped: async () => now.stopped,
+    nowMs: () => now.clock,
     cases: async () => (now.task === undefined ? [] : now.cases.length > 0 ? now.cases : [now.task]),
     skipped: async () => now.skipped,
     tail: async () => now.tail,
@@ -261,6 +263,20 @@ describe('a ferret that has stopped is not sent back: the owner has it at once',
     w.now.item = 'open';
     await w.service.tidy();
     expect(w.heard.raised).toHaveLength(1);
+  });
+
+  test('the clock asks only about work sent back in the last 24 hours: 23 h asks, 25 h does not, a line with no readable time does not', async () => {
+    const hours = (n: number): string => new Date(Date.parse('2026-12-24T12:00:00.000Z') - n * 3_600_000).toISOString();
+    for (const [at, asks] of [
+      [hours(23), true],
+      [hours(25), false],
+      ['not a time', false],
+    ] as const) {
+      const w = world({ stage: 'triage' }, { history: told('before', 1, at) });
+      w.now.stopped = true;
+      await w.service.tidy();
+      expect(w.heard.raised).toEqual(asks ? [builtFirstEntry(ID, 'before')] : []);
+    }
   });
 
   test('a ferret that is alive is sent back as ever, and the clock leaves it and a task nobody was sent back for alone', async () => {

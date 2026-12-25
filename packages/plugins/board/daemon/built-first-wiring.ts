@@ -152,6 +152,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       const id = FerretIdSchema.safeParse(ferret);
       return id.success && (await needs.ferrets.get(id.data))?.state === 'stopped';
     },
+    nowMs: () => needs.kernel.clock.nowMs(),
     cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
