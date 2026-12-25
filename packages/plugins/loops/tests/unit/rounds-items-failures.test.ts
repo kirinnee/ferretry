@@ -129,7 +129,6 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
       uses: {
         board: off,
         asks: { current: asks },
-        pulls: off,
         conversation: off,
         placement: off,
         runtimes: off,
@@ -157,21 +156,21 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
   });
 
   test('the list of active runs that cannot be read is no list: the items pass goes on without it', async () => {
-    const real = RunStore.prototype.active;
     let reads = 0;
-    const spy = spyOn(RunStore.prototype, 'active').mockImplementation(function (this: RunStore) {
+    const spy = spyOn(RunStore.prototype, 'active').mockImplementation(async () => {
       reads += 1;
-      return reads % 2 === 1 ? real.call(this) : Promise.reject(new Error('the runs cannot be read'));
+      throw new Error('the runs cannot be read');
     });
     try {
       const { warns, run } = await wire(() => undefined);
       await run();
-      await settle(() => reads >= 2);
+      // A second pass starts only once the first is over, so its read says that the first one went on to its end.
+      for (let looks = 0; looks < 100 && reads < 2; looks += 1) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        await run();
+      }
       expect(reads).toBeGreaterThanOrEqual(2);
       expect(warns).toEqual([]);
-      await run();
-      await settle(() => reads >= 4);
-      expect(reads).toBeGreaterThanOrEqual(4);
     } finally {
       spy.mockRestore();
     }

@@ -23,7 +23,7 @@ const goOn = async (r: Rig): Promise<void> => {
   expect(await r.start('go-on-2')).toBe(true);
   expect((await r.run())?.generation).toBe(2);
 };
-const wait = (r: Rig, over: Partial<Parameters<Rig['ledger']['enqueue']>[1]> = {}) => ({
+const wait = (over: Partial<Parameters<Rig['ledger']['enqueue']>[1]> = {}) => ({
   round: 1,
   visit: 1,
   kind: 'waits:reviewer',
@@ -35,7 +35,7 @@ const wait = (r: Rig, over: Partial<Parameters<Rig['ledger']['enqueue']>[1]> = {
 const say = async (r: Rig, over: Partial<Parameters<Rig['ledger']['enqueue']>[1]> = {}): Promise<void> => {
   const run = await r.run();
   if (run === undefined) throw new Error('no run');
-  await r.ledger.enqueue(run, wait(r, over), r.fakes.now);
+  await r.ledger.enqueue(run, wait(over), r.fakes.now);
 };
 const rowOf = async (r: Rig, kind: string) => (await r.ledger.outboxOf('F12')).find(row => row.kind === kind);
 

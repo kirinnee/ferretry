@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type Checkpoint, clipTail, fitCheckpoint, localChecks } from '../../daemon/lib/rounds/checkpoint.ts';
+import { type Checkpoint, clipTail, fitCheckpoint } from '../../daemon/lib/rounds/checkpoint.ts';
 
 const BUDGET = 128 * 1024;
 const command = (at: number, tail: string, status: 'pass' | 'fail' = 'pass') => ({
@@ -55,13 +55,5 @@ describe('fitting the serialized checkpoint to the row', () => {
     expect(fitted.openIssues.at(-1)).toBe('iss-30000');
     expect(fitted.openIssues.length).toBeLessThan(30_000);
     expect(fitted.commands).toHaveLength(1);
-  });
-});
-
-describe('the judge’s local checks', () => {
-  test('each result is about the commit it ran on', () => {
-    expect(localChecks(checkpoint([{ ...command(0, ''), sha: 'b'.repeat(40) }]))).toEqual([
-      { name: 'local:check-0', sha: 'b'.repeat(40), status: 'pass' },
-    ]);
   });
 });

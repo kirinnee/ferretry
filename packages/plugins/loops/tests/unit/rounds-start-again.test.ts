@@ -23,7 +23,7 @@ const waiting = async (): Promise<Rig> => {
   return r;
 };
 const seatOf = async (r: Rig) => {
-  const seat = (await r.ledger.starts('F12', 1))[0];
+  const seat = (await r.seats.seats('F12', 1))[0];
   if (seat === undefined) throw new Error('no seat');
   return seat;
 };

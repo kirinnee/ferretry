@@ -85,8 +85,12 @@ describe('the wiring', () => {
       "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
       [JSON.stringify(CONFIG)],
     );
+    const read = () => w.db.rows<{ state: string; reason: string | null }>('SELECT state, reason FROM round_runs')[0];
     await w.host.runJob('loops-rebuild');
-    const [old] = w.db.rows<{ state: string; reason: string | null }>('SELECT state, reason FROM round_runs');
+    // The job only sets the steps going; the step itself ends the run a moment later.
+    for (let spent = 0; spent < 100 && read()?.state === 'active'; spent += 1)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    const old = read();
     expect(old?.state).toBe('stopped');
     expect(old?.reason).toStartWith('an update took this older kind of loop away');
     await w.host.stop();

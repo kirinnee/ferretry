@@ -261,7 +261,6 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     const made = await stack();
     const loops = await roundsRig(CONFIG, fakes => {
       fakes.board = boardAdapter(() => made.api);
-      fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
     });
     const asks = made.asksView('git-accounts');
     const clock = systemClock();
@@ -310,7 +309,8 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
 
     const reviewer = await toReviewing(loops, HEAD_A);
     await review(loops, reviewer, 1, HEAD_A, 'ready');
-    await loops.ticks(3);
+    expect(await loops.pass(HEAD_A)).toBe(true);
+    await loops.look(2);
     expect((await loops.run())?.state).toBe('passed');
 
     // A record the old per-session grant left on disk, and a topic with no word: the owner is asked.

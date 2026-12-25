@@ -285,7 +285,7 @@ describe('the ledger’s guard, in the transaction', () => {
     expect(await r.ledger.intend({ ...epoch, rev: 4 }, intent, 1)).toBe(false);
     expect(await r.ledger.intend(epoch, intent, 1)).toBe(true);
     await r.end();
-    const saved = (await r.ledger.starts('F12', 1))[0];
+    const saved = (await r.seats.seats('F12', 1))[0];
     if (saved === undefined) throw new Error('the intent was not saved');
     expect(await r.ledger.launched(saved, 'fy-late', 'fy-lead', 2)).toBe(false);
     expect(await r.rounds.roles('F12', 1)).toEqual([]);

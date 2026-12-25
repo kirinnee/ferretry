@@ -16,7 +16,7 @@
  */
 import { SELF_CALLER, type Statement, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { z } from 'zod';
-import { BreakerReasonSchema, type NeedMarks, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
+import { BreakerReasonSchema, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
 import { type RoundPatch, roundSets } from '../round-store.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 
@@ -224,7 +224,6 @@ export class Ledger {
     epoch: Epoch,
     at: number,
     outbox: readonly OutboxEntry[] = [],
-    judged?: NeedMarks,
     recorded?: RecordedJudgement,
   ): Promise<boolean> {
     const written = await this.store.write(
@@ -244,7 +243,6 @@ export class Ledger {
                   VALUES (?, ?, 'building', ?, ?, ?) ON CONFLICT (task, n) DO NOTHING`,
           params: [epoch.task, epoch.n + 1, at, epoch.generation, epoch.spec],
         },
-        ...(judged === undefined ? [] : [this.judgedRow(epoch, judged)]),
         ...(recorded === undefined ? [] : [this.judgementRow(epoch, recorded, at)]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, at)),
       ],
@@ -346,14 +344,6 @@ export class Ledger {
   }
 
   /** The snapshot of what the judge saw open at a CHANGES verdict, kept per round (a round judged again replaces it). */
-  private judgedRow(epoch: Epoch, needs: NeedMarks): Statement {
-    return {
-      sql: `INSERT INTO round_judged (task, generation, round, needs) VALUES (?, ?, ?, ?)
-              ON CONFLICT (task, generation, round) DO UPDATE SET needs = excluded.needs`,
-      params: [epoch.task, epoch.generation, epoch.n, JSON.stringify(needs)],
-    };
-  }
-
   // ── the open-needs view ─────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**

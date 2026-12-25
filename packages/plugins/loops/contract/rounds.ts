@@ -11,7 +11,6 @@ import { z } from 'zod';
 import { ShaSchema } from './round/sha.ts';
 import { EvidenceKindSchema, FindingSchema, LensSchema, SeveritySchema } from './round/finding.ts';
 import { RulingSchema } from './round/ruling.ts';
-import { STEP_BACK_DECISIONS } from './round/step-back.ts';
 
 /** The task a round belongs to, as the path names it: `F12` (a leading `&` is the reference sigil and is dropped by the caller). */
 export const RoundTaskSchema = CardIdSchema;

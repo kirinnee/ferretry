@@ -2,6 +2,7 @@ import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
 import { type BreakerReason, OWNER_CHOICES, type RoundRole, type RoundRunConfig } from '../../contract/index.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
+import { SeatStore } from '../../daemon/lib/rebuild/seat-store.ts';
 import { Ledger, type OutboxEntry } from '../../daemon/lib/rounds/ledger.ts';
 import type {
   RoleStanding,
@@ -240,6 +241,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
     rounds,
     runs,
     ledger,
+    seats: new SeatStore(loops, w.db),
     start,
     run,
     round,
@@ -333,7 +335,7 @@ export const nextRound = async (r: Rig, reasons: readonly string[] = ['1 open ne
   const round = await r.round();
   if (round === undefined) throw new Error('no round is open');
   const at = { task: 'F12', generation: round.generation, n: round.n, rev: round.rev, spec: round.specDigest ?? '' };
-  if (!(await r.ledger.advance(at, r.fakes.now, [], undefined, { head: round.headSha ?? HEAD_0, reasons: [...reasons] })))
+  if (!(await r.ledger.advance(at, r.fakes.now, [], { head: round.headSha ?? HEAD_0, reasons: [...reasons] })))
     throw new Error('the next round was refused');
 };
 

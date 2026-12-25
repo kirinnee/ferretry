@@ -1,5 +1,5 @@
 /**
- * THE MERGE PROOF READS ONLY THE JUDGE'S PASS (Work e2e review, blocker 1). The real Board Work service, the real round runner and the
+ * THE MERGE PROOF READS ONLY THE JUDGE'S PASS (Work e2e review, blocker 1). The real Board Work service, the loop's real rows and the
  * real merge-proof reader: a task that is Built on the Board without the judge's pass proves nothing for a merge, and a judged pass does.
  */
 import { describe, expect, test } from 'bun:test';
@@ -78,15 +78,16 @@ async function composed() {
 describe("the merge proof is the judge's pass and nothing else", () => {
   test('a judged pass on this head is proof', async () => {
     const { run, proof } = await composed();
-    run.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
     await review(run, await toReviewing(run, HEAD_A), 1, HEAD_A, 'ready');
-    await run.ticks(4);
+    expect(await proof()).toMatchObject({ passed: false });
+    expect(await run.pass(HEAD_A)).toBe(true);
+    await run.look(2);
 
     expect((await run.run())?.state).toBe('passed');
     expect(await proof()).toEqual({ passed: true });
   });
 
-  test('a Board-only Built with zero verdicts ends the run as completed from outside and proves nothing', async () => {
+  test('a Board-only Built with zero verdicts proves nothing, while the run goes on and once it is completed from outside', async () => {
     const { run, world, proof } = await composed();
     await toReviewing(run, HEAD_A);
     expect(await run.rounds.verdicts('F12', 1)).toEqual([]);
@@ -96,7 +97,9 @@ describe("the merge proof is the judge's pass and nothing else", () => {
       { stage: 'built', reason: 'recorded by lead' },
       { kind: 'ferret', ferret: 'fy-lead' },
     );
-    await run.ticks(2);
+    expect(await proof()).toMatchObject({ passed: false });
+    expect(await run.end('completed', 'F12 was moved to built without this loop')).toBe(true);
+    await run.look();
 
     expect((await run.run())?.state).toBe('completed');
     expect(await proof()).toMatchObject({ passed: false });

@@ -49,7 +49,7 @@ export const ProjectLoopSettingsSchema = z.strictObject({
   run: z
     .strictObject({
       /**
-       * The only wall clock a REPEATING loop's run has: the runner stops the ferret at `now + minutes`; absent means {@link DEFAULT_RUN_MINUTES}.
+       * How long one run of a REPEATING loop may take; absent means {@link DEFAULT_RUN_MINUTES}. Saved, and nothing acts on it yet (`not-in-effect.ts`).
        * It bounds no ferret of a task's loop: how long one of those may take is `build.minutes`.
        */
       minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),

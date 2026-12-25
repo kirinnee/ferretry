@@ -678,7 +678,7 @@ export class RebuildEngine {
   }
 
   private async nextRound(step: Step, sha: string, reasons: readonly string[]): Promise<Went> {
-    const landed = await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], undefined, {
+    const landed = await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], {
       head: sha,
       reasons: [...reasons],
     });
