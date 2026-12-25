@@ -188,11 +188,6 @@ describe('the rows a reader asked for', () => {
     const steps = run([0, 15, 45, 105], m => ({ cpuSeconds: 5, screen: `[${m + 1}/900] building\ncompiling` }));
     expect(steps.some(({ step }) => step.kind === 'sure')).toBe(false);
   });
-  it('children that end between looks (the processor sum falls) are work', () => {
-    const cpu = [500, 120, 400, 90];
-    const steps = run([0, 15, 45, 105], m => ({ cpuSeconds: cpu[[0, 15, 45, 105].indexOf(m)], screen: 'quiet' }));
-    expect(steps.some(({ step }) => step.kind === 'sure')).toBe(false);
-  });
   it('the dead sentence says to look before stopping it', () => {
     const steps = run([0, 15, 45], () => ({ cpuSeconds: 5, screen: 'waiting' }));
     const sure = steps.at(-1)?.step;
@@ -248,5 +243,38 @@ describe('through a real monitor: the old quiet flag and the look', () => {
   });
   it('a dead command under a running clock: the old flag still comes', async () => {
     expect(await flagsAfter(100, 0)).toContain('sus_subprocess');
+  });
+});
+
+describe('the processor read tick by tick (the activity, not two instants)', () => {
+  const tickRun = async (minutes: number, cpuMs: (tick: number) => number, screen: (tick: number) => string) => {
+    const told: string[] = [];
+    const service = new LongProcessService({ tell: async input => (told.push(input.sentence), true) });
+    for (let tick = 0; tick < minutes * 2; tick += 1)
+      await service.look(
+        { id: 'a', mode: 'auto' },
+        { subprocessKey: 'pid:5', pane: screen(tick), treeCpuMs: cpuMs(tick), subprocessName: 'sh' },
+        T0 + tick * 30_000,
+        false,
+      );
+    return told;
+  };
+  it('many short programs coming and going, a quiet screen, 3 hours: never a word', async () => {
+    const wobble = [800, 1400, 300, 1100, 500, 1500, 900];
+    const told = await tickRun(
+      180,
+      tick => wobble[tick % wobble.length] ?? 0,
+      () => 'running the hooks',
+    );
+    expect(told).toEqual([]);
+  });
+  it('a retry loop with a tiny curl is found: one word', async () => {
+    const told = await tickRun(
+      120,
+      tick => (tick % 2 === 0 ? 0 : 20),
+      tick => loopScreen(tick),
+    );
+    expect(told.length).toBe(1);
+    expect(told[0]).toContain('look before you stop it');
   });
 });

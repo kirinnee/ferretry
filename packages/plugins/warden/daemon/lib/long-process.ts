@@ -166,8 +166,7 @@ export function readLook(previous: LongLook | undefined, facts: LongFacts): Long
     facts.cpuSeconds !== undefined && previous.cpuSeconds !== undefined
       ? facts.cpuSeconds - previous.cpuSeconds
       : undefined;
-  // A processor sum that FELL means children ended between the looks (make, cargo, test runs start and end many): that is work.
-  const cpuWorked = cpuUsed !== undefined && (cpuUsed >= IDLE_CPU_SECONDS || cpuUsed < 0);
+  const cpuWorked = cpuUsed !== undefined && cpuUsed >= IDLE_CPU_SECONDS;
   if (filesMoved || progressUp || cpuWorked) return 'real';
   if (outputMoved) {
     // The same words again and again, with the processor known to be idle: a loop. Anything less sure is unknown, never a loop.
@@ -190,7 +189,7 @@ function longSentence(input: {
 }): string {
   const how =
     input.reading === 'loop'
-      ? 'it keeps printing the same lines again and again (only numbers and clocks change)'
+      ? 'it keeps printing the same lines again and again (only numbers and clocks change), or it only waits for something elsewhere: look before you stop it'
       : 'it used no processor time, printed nothing and changed no file in its folder over the last two looks, or it only waits for something elsewhere: look before you stop it';
   return `\`${input.command}\` has run for ${String(minutes(input.nowMs - input.sinceMs))} min and looks broken: ${how}.`;
 }
@@ -280,6 +279,15 @@ interface LongProcessPorts {
 
 export class LongProcessService {
   private readonly states = new Map<string, LongState>();
+  /**
+   * Processor ACTIVITY per command: the changes of the tree's processor sum from tick to tick, added up without their sign. Two looks are
+   * two instants, and a run of short programs (hooks, a script) shows nearly the same sum at both; their coming and going adds up to
+   * many seconds, while a retry loop's tiny curl stays under the idle line.
+   */
+  private readonly activity = new Map<
+    string,
+    { readonly key: string; readonly lastMs: number | undefined; readonly seconds: number }
+  >();
 
   constructor(private readonly ports: LongProcessPorts) {}
 
@@ -293,15 +301,27 @@ export class LongProcessService {
     const key = sample.subprocessKey;
     if (key === undefined) {
       this.states.delete(target.id);
+      this.activity.delete(target.id);
       return false;
     }
     try {
+      const seen = this.activity.get(target.id);
+      const base = seen?.key === key ? seen : { key, lastMs: undefined, seconds: 0 };
+      const activity =
+        sample.treeCpuMs === undefined
+          ? base
+          : {
+              key,
+              lastMs: sample.treeCpuMs,
+              seconds: base.seconds + (base.lastMs === undefined ? 0 : Math.abs(sample.treeCpuMs - base.lastMs) / 1000),
+            };
+      this.activity.set(target.id, activity);
       const step = stepLongProcess({
         state: this.states.get(target.id),
         key,
         nowMs,
         facts: {
-          ...(sample.treeCpuMs === undefined ? {} : { cpuSeconds: sample.treeCpuMs / 1000 }),
+          ...(sample.treeCpuMs === undefined ? {} : { cpuSeconds: activity.seconds }),
           ...(sample.pane === undefined ? {} : { screen: meaningfulPaneText(sample.pane) }),
         },
         declared,
@@ -331,5 +351,6 @@ export class LongProcessService {
 
   forget(id: string): void {
     this.states.delete(id);
+    this.activity.delete(id);
   }
 }
