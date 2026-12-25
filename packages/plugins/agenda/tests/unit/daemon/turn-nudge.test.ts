@@ -74,6 +74,8 @@ describe('what counts as a raised item', () => {
       'fy notify "x"',
       'fy topic agenda new --file a.yaml',
       'fy topic agenda put A13 --file a.yaml',
+      'fy agenda doc new --file a.yaml',
+      'fy agenda doc put A13 --file a.yaml',
     ])
       expect(raisesAgendaItem(call('Bash', { command }))).toBe(true);
     expect(raisesAgendaItem(call('Bash', { command: 'ls' }))).toBe(false);
@@ -161,6 +163,17 @@ describe('the last finished turn of a transcript tail', () => {
     const turn = finishedTurn([
       said('user', opener),
       call('Bash', { command: 'fy topic agenda put A13 --file a.yaml' }),
+      result(),
+      said('assistant', 'Tuesday.'),
+    ]);
+    expect(turn).toMatchObject({ discussed: ['A13'], handled: ['A13'] });
+  });
+
+  test('a ferret that answers an old-kind item through its home, `agenda doc put`, has handled it', () => {
+    const opener = agendaReMessage([{ id: 'A13', quote: 'Launch day' }], 'which day?');
+    const turn = finishedTurn([
+      said('user', opener),
+      call('Bash', { command: 'fy agenda doc put A13 --file a.yaml' }),
       result(),
       said('assistant', 'Tuesday.'),
     ]);

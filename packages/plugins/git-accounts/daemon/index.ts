@@ -1,4 +1,3 @@
-import { TopicsLive } from '@ferretry/core-asks/contract/v2';
 import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
@@ -248,8 +247,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async (ferret: string) => (await ferrets.current()?.workFolder(ferret as never))?.folder,
       };
-      // Whether a ferret may merge (owner, Q4; point 21; D18): never a helper; a lead on its topic grant once the judge passed the
-      // head, else the owner's yes to this one merge. `always` and CLAUDE.md lines are shown, never allowed by themselves.
+      // A ferret merges (owner, Q4; D18): never a helper; a lead on its topic grant once the judge passed, else the owner's yes.
       const merge = mergeWiring({
         state: kernel.state,
         clock: kernel.clock,
@@ -260,7 +258,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         board: () => board.current(),
         loops: () => loops.current(),
         api: (account, call) => service.api(account, call),
-        topicsLive: () => hooks.provider(TopicsLive, 'topics') !== 'unavailable',
+        hooks,
       });
       const { consent } = merge;
       const gh = new GhRunner({
