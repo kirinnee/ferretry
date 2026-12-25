@@ -12,7 +12,7 @@ const NO_PATH = 'no direct path found in 8 s — this network may block peer-to-
 export type Behaviour = 'carries' | 'fails' | 'needs-introducer';
 
 /** A dialer scripted at its own seam; what it dialled and released is kept. */
-export function scriptedDialer(network: BrowserNetwork, timers: HandTimers, behaviour: Behaviour) {
+export function scriptedDialer(network: Pick<BrowserNetwork, 'openSocket'>, timers: HandTimers, behaviour: Behaviour) {
   const attempts: WebRtcAttempt[] = [];
   const channels: RelayCarrierSocket[] = [];
   const released: string[] = [];

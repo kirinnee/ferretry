@@ -614,6 +614,30 @@ refuse_if_older_home() {
 
 # ---- the install ------------------------------------------------------------------------------------------
 
+# Whether every program of the unpacked archive ($1) is in BIN_DIR already, byte for byte. A doubt is a no.
+same_programs() {
+  command -v cmp >/dev/null 2>&1 || return 1
+  same_count=0
+  for artifact in "$1"/*; do
+    if [ -f "${artifact}" ] && [ -x "${artifact}" ]; then
+      cmp -s "${artifact}" "${BIN_DIR}/$(basename "${artifact}")" || return 1
+      same_count=$((same_count + 1))
+    fi
+  done
+  [ "${same_count}" -ge 2 ]
+}
+
+# Whether the user service runs the daemon file $1 as it stands on disk now, starts by itself after the next login, and the daemon
+# answers. Linux only: a process whose file was replaced after it started reads "(deleted)" there. Anywhere else, and on any doubt, no:
+# the service is then installed again.
+service_runs() {
+  systemctl --user is-enabled --quiet "${DAEMON}" >/dev/null 2>&1 </dev/null || return 1
+  service_pid="$(systemctl --user show -p MainPID --value "${DAEMON}" 2>/dev/null </dev/null || true)"
+  case "${service_pid}" in '' | 0 | *[!0-9]*) return 1 ;; esac
+  [ "$(readlink "/proc/${service_pid}/exe" 2>/dev/null || true)" = "$1" ] || return 1
+  "${BIN_DIR}/${BINARY}" daemon status </dev/null >/dev/null 2>&1
+}
+
 main() {
   fy_install_started=1
 
@@ -741,7 +765,6 @@ main() {
     fi
   fi
 
-  echo "📦 installing to ${BIN_DIR} ..."
   mkdir -p "${BIN_DIR}"
   contents="${tmp}/contents"
   mkdir -p "${contents}"
@@ -760,6 +783,20 @@ main() {
     esac
   fi
 
+  # The same build again, and its service already runs it: nothing is replaced and nobody's work is interrupted.
+  if [ "${INSTALL_SERVICE}" = "1" ] && same_programs "${contents}" && service_runs "${BIN_DIR}/${DAEMON}"; then
+    echo "✅ this build is already installed and running. Nothing was changed."
+    if [ -n "${preview_commit}" ]; then
+      echo "🧪 it is the 5.0 test build at commit ${preview_commit}"
+    fi
+    path_hint
+    linger_hint
+    echo "   To pair a browser:  ${BIN_DIR}/${BINARY} pair"
+    echo "   Something not right? This sets the service up again:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${BIN_DIR}/${DAEMON}\" ${BIN_DIR}/${BINARY} daemon install"
+    return 0
+  fi
+
+  echo "📦 installing to ${BIN_DIR} ..."
   installed=""
   installed_count=0
   for artifact in "${contents}"/*; do
@@ -802,7 +839,7 @@ main() {
   # goes first on the service's PATH (frozen into the unit now) so a ferret can run the CLI.
   if ! PATH="${BIN_DIR}:${PATH}" FY_DAEMON_BIN="${daemon}" "${cli}" daemon install </dev/null; then
     echo "❌ the programs are installed, but the daemon service did not start." >&2
-    echo "   Look at why with:  FY_DAEMON_BIN=\"${daemon}\" ${cli} daemon install" >&2
+    echo "   Look at why with:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${daemon}\" ${cli} daemon install" >&2
     exit 1
   fi
 
@@ -815,7 +852,7 @@ main() {
   fi
 
   # At a terminal, stay and report the scan; with no terminal, print the link and return.
-  echo "📱 pairing your phone ..."
+  echo "📱 pairing a browser ..."
   if [ -t 1 ]; then
     pair_ok=0
     "${cli}" pair </dev/null || pair_ok=1
@@ -824,12 +861,25 @@ main() {
     "${cli}" pair --no-wait </dev/null || pair_ok=1
   fi
   if [ "${pair_ok}" -ne 0 ]; then
-    echo "❌ the daemon is running, but no pairing link could be made. Try again with:  ${cli} pair" >&2
+    # At a terminal the usual reason is a link nobody opened in time: the install worked, so it does not end as a failure. The daemon
+    # is asked first, since it may be what went away.
+    if ! "${cli}" daemon status </dev/null >/dev/null 2>&1; then
+      echo "❌ nothing new was paired: the reason is above, and the daemon does not answer now." >&2
+      echo "   Look at why with:  ${cli} daemon status" >&2
+      exit 1
+    fi
+    if [ -t 1 ]; then
+      echo "ℹ️  nothing new was paired: the reason is above. Ferretry itself is installed and running."
+      echo "   For a new link, which works for 2 minutes:  ${cli} pair"
+      return 0
+    fi
+    echo "❌ no pairing link could be made: the reason is above. Ferretry itself is installed and running." >&2
+    echo "   Try again with:  ${cli} pair" >&2
     exit 1
   fi
 
   # This is a real build: the phone must pair first, and the app then asks for a passkey.
-  echo "✅ Next: pair your phone, then set up a passkey."
+  echo "✅ Next: go on in the browser. Nothing open there yet? Open the link above."
 }
 
 main "$@"
