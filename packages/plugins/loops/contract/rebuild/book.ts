@@ -84,6 +84,8 @@ export const RepairSchema = z.strictObject({
   state: z.enum(REPAIR_STATES),
   /** The commit the program made of the ferret's work, once it has. */
   made: ShaSchema.optional(),
+  /** The checks were green on `made`: kept, so a branch that cannot be moved for ten minutes does not run them again and again. */
+  green: z.literal(true).optional(),
 });
 export type Repair = z.infer<typeof RepairSchema>;
 
@@ -92,8 +94,8 @@ export const BookSchema = z.strictObject({
   weighings: z.array(WeighingSchema).max(BOOK_ROWS),
   checkpoints: z.array(At.extend({ by: z.string().min(1), answer: CheckpointRequestSchema })).max(BOOK_ROWS),
   redesigns: z.array(At.extend({ by: z.string().min(1), answer: RedesignRequestSchema })).max(BOOK_ROWS),
-  /** Written BEFORE the ferret is started, so a restart finds a repair that was under way. */
-  repairs: z.array(RepairSchema).max(BOOK_ROWS),
+  /** Written BEFORE the ferret is started, so a restart finds a repair that was under way. A book written before there were repairs has none. */
+  repairs: z.array(RepairSchema).max(BOOK_ROWS).default([]),
 });
 export type Book = z.infer<typeof BookSchema>;
 
