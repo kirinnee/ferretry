@@ -58,6 +58,10 @@ export class LoopFakes extends Fakes {
   endedBy = new Map<string, SeatStop>();
   /** What stands in the folder now: another word is a new change. */
   folderNow = 'tree-0';
+  /** Ferrets cannot say what it holds for a request id. */
+  reservedError = false;
+  /** Every request id a start was asked with, in order. */
+  asked: string[] = [];
   /** Every new ferret stands in the start line with this word. */
   line: string | undefined;
   wakeRefused: string | undefined;
@@ -124,6 +128,7 @@ export class LoopFakes extends Fakes {
   loopFerrets: LoopFerrets = {
     start: async request => {
       if (this.refusal !== undefined) return err(this.refusal);
+      this.asked.push(request.requestId);
       const known = this.seated.find(each => each.ferret === `fy-${request.requestId}`);
       if (known !== undefined) return ok({ ferret: known.ferret });
       const [, , , round, ...slot] = request.requestId.split(':');
@@ -146,6 +151,7 @@ export class LoopFakes extends Fakes {
       if (seen.state === 'ended') return stop === undefined ? { standing: 'ended' } : { standing: 'ended', stop };
       return { standing: 'live', waitsFor: seen.waitsFor };
     },
+    reserved: async requestId => (this.reservedError ? 'unreadable' : this.asked.includes(requestId) ? 'held' : 'none'),
     wake: async (ferret, words) => {
       if (this.wakeRefused !== undefined) return err(this.wakeRefused);
       const seen = this.of(ferret);

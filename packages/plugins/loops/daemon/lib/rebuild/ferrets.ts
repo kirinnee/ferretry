@@ -22,7 +22,10 @@ const WAITS: readonly string[] = ['refused', 'login_unavailable', 'runner_unavai
 const lineFor = (condition: string): string =>
   condition.replace(/^wait(?:s|ing) for /u, '').replace(/, starts by itself$/u, '');
 
-type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete' | 'causes'>;
+type Port = Pick<
+  FerretsApi,
+  'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete' | 'causes' | 'reservationOf'
+>;
 
 export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing: MissingRuntimes): LoopFerrets {
   /** Who ended a ferret that did not say it was done: the newest cause line, read as facts only. */
@@ -103,6 +106,13 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
       return err({ why: error.reason, kind: waits ? 'waits' : 'error' });
     },
     look,
+    reserved: async requestId => {
+      try {
+        return (await ferrets.reservationOf(requestId)) === undefined ? 'none' : 'held';
+      } catch {
+        return 'unreadable';
+      }
+    },
     wake: async (ferret, words) => {
       const woken = await ferrets.resume(ferret as FerretId, words, { origin: agent(ferret), automatic: true });
       return woken.ok ? ok(undefined) : err(woken.error.reason);

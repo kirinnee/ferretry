@@ -541,8 +541,19 @@ export class RebuildEngine {
       );
     const before = mine.findLast(each => each.visit < turn && each.ferret !== null)?.ferret;
     if (before !== undefined && before !== null) {
+      // A fresh start already asked for this row (its answer may not have come home) is never beside a wake of the old builder: the same
+      // request id finds the same ferret. What cannot be read is no "nothing": no wake and no start in this look, and it is asked again.
+      const held = await this.deps.ferrets.reserved(row.requestId);
+      if (held === 'unreadable') return { kind: 'moved' } as const;
+      if (held === 'held') return await this.keeper.launch(place, row);
       const words = await this.deps.ledger.promptOf(row);
       if (words === undefined || !(await this.holds(step))) return { kind: 'moved' } as const;
+      // One that still runs is stopped first: Ferrets would say the wake went out and type nothing.
+      if (
+        (await this.deps.ferrets.look(before)).standing === 'live' &&
+        (await this.deps.ferrets.stopAll(before, 'it is woken for a further turn')) > 0
+      )
+        return { kind: 'fails', why: 'the builder still runs and cannot be stopped before it is woken' } as const;
       const woken = await this.deps.ferrets.wake(before, words);
       if (woken.ok) {
         // The run ended while it was woken: the builder runs on in a folder nobody looks after, so it is stopped here.
