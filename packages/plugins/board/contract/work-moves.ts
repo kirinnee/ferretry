@@ -103,6 +103,8 @@ export const WorkMoveResponseSchema = CardResponseSchema.extend({
   rounds: z.enum(['running', 'not-known']).optional(),
   /** A make task's open-work list, asked for by its triage: the tasks its plan must say how it fits (`## Fits with the open work`). */
   openWork: OpenWorkWireSchema.optional(),
+  /** What the ferret that wrote does now, as one sentence with its command: said only when the answer alone would leave it to guess. */
+  next: z.string().min(1).optional(),
 });
 export type WorkMoveResponse = z.infer<typeof WorkMoveResponseSchema>;
 
