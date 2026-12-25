@@ -123,6 +123,13 @@ const isTerminalLogin = (runtime: FleetRuntimeView, facts: PackFleetFacts): bool
   facts.credentials.find(row => row.id === runtime.credential.id)?.store === 'host';
 
 /**
+ * Whether this is the terminal's own CODEX sign-in: the owner said yes to the Claude Code in the terminal only, so a move never reads
+ * it, never names it to Logins, and never counts it as a target.
+ */
+const neverRead = (runtime: FleetRuntimeView, facts: PackFleetFacts): boolean =>
+  isTerminalLogin(runtime, facts) && runtime.harness === 'codex';
+
+/**
  * The targets a move can use right now: a marked pair (the ferret's login and the target; the terminal's own sign-in too, when marked), and a number
  * that is there (no `noFreshReading`). One login whose read fails must not hold back the one that has a good number.
  */
@@ -132,7 +139,10 @@ const usableNow = (
   source: string,
 ): readonly FleetRuntimeView[] =>
   runtimes.filter(
-    runtime => allowedMove(facts, source, runtime) !== undefined && noFreshReading(runtime, facts) === undefined,
+    runtime =>
+      !neverRead(runtime, facts) &&
+      allowedMove(facts, source, runtime) !== undefined &&
+      noFreshReading(runtime, facts) === undefined,
   );
 
 /** What a ferret of an ended login is told while the ask for numbers is paused for the hour and no marked login has a number. */
@@ -917,6 +927,7 @@ export class WardenAutoMoveService {
         usableNow(readyEnded, wave.facts, subject.agent).length === 0 &&
         readyEnded.some(
           runtime =>
+            !neverRead(runtime, wave.facts) &&
             allowedMove(wave.facts, subject.agent, runtime) !== undefined &&
             noFreshReading(runtime, wave.facts) !== undefined,
         )
@@ -972,16 +983,22 @@ export class WardenAutoMoveService {
             asked.paused === 'minute' &&
             ranked.ready.some(
               runtime =>
+                !neverRead(runtime, facts) &&
                 facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true &&
                 nearNumberOld(runtime, facts) === true,
             )
           )
             return { memory, moved: false };
+          // The terminal's own Codex sign-in is never read before a move, so without a number that is there it is no target: no move, and
+          // ONE line to the lead (no question to the owner) that says why.
+          const terminal = ranked.ready.find(
+            runtime => neverRead(runtime, facts) && nearNumberOld(runtime, facts) === true,
+          );
           // A login that HAS room but is not marked for automatic moves (this one or the target) is no "no room": say what is true.
           const markedOf = (runtime: FleetRuntimeView): boolean =>
             facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true;
           const from = facts.runtimes.find(runtime => runtime.wrapper === subject.agent);
-          const roomy = ranked.ready;
+          const roomy = ranked.ready.filter(runtime => !neverRead(runtime, facts));
           const notMarked =
             roomy.length === 0
               ? undefined
@@ -990,7 +1007,7 @@ export class WardenAutoMoveService {
                 : roomy.some(markedOf)
                   ? undefined
                   : roomy.map(runtime => runtime.wrapper).join(', ');
-          return await this.nearNoRoom(subject, memory, nowMs, config, notMarked);
+          return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id, notMarked);
         }
         const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
         const cause: LeadCause = {
@@ -1098,6 +1115,7 @@ export class WardenAutoMoveService {
       ...new Set(
         ready
           .filter(runtime => {
+            if (neverRead(runtime, facts)) return false;
             if (isTerminalLogin(runtime, facts) && allowedMove(facts, subject.agent, runtime) === undefined)
               return false;
             if (facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove !== true) return false;
@@ -1166,9 +1184,10 @@ export class WardenAutoMoveService {
     memory: AutoMoveMemory,
     nowMs: number,
     config: WardenConfig,
+    terminal?: string,
     notMarked?: string,
   ): Promise<Considered> {
-    const { detail, key } = nearNoRoomWords(subject, notMarked);
+    const { detail, key } = nearNoRoomWords(subject, terminal, notMarked);
     // Said once per login and window, not again after every new turn of the ferret.
     if (this.nearTold.has(key)) return { memory, moved: false };
     this.nearTold.add(key);
@@ -1183,7 +1202,9 @@ export class WardenAutoMoveService {
         tried:
           notMarked !== undefined
             ? `Automatic moves are not allowed for ${notMarked}.`
-            : 'No other login has a fresh reading with room.',
+            : terminal === undefined
+              ? 'No other login has a fresh reading with room.'
+              : `No other login has a fresh reading with room; ${terminal} is the terminal's own Codex sign-in, which a move never reads.`,
       },
       ...(resetAt === undefined || resetAt <= nowMs ? {} : resetFacts({ ...subject, resetAt }, config, nowMs)),
     }).catch(() => undefined);

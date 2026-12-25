@@ -3209,9 +3209,11 @@ through `FY_USAGE_PROBE_ORIGIN` — a server on this machine; any other origin i
 
 **The person's own terminal sign-in** (`store: host`) gets the same one read, by the owner's decision of 2026-12-23 ("Yes, only for that"),
 when a person presses Check now or finishes a sign-in, and when a login file appears, that one at most once in 10 minutes for
-each tool, because a ferret can write a file too. The Warden's move is one more moment: just before it moves a ferret between two logins that are both marked "Allow
-automatic moves", at most once a minute for each login. It is read near or at a limit, also when no move follows (the number may say
-there is no room). Never from a look, a sweep or a timer, and a refused or slow read is no number and no second try within the minute. Never on a timer, a list read or a start; a ferret's own Check now is refused. The kernel lets
+each tool, because a ferret can write a file too. The Warden's move is one more moment, by the owner's decision of 2026-12-25, 9:16 AM PST ("May the Warden read how much is left on your terminal's
+sign-in, when a ferret needs another login?": Yes; it was asked about the Claude Code in the terminal, so a move never reads Codex's own
+file): just before it moves a ferret between two logins that are both marked "Allow
+automatic moves", at most once a minute for each tool. It is read near or at a limit, also when no move follows (the number may say
+there is no room), and a read that brings no number drops the last one. Never from a look, a sweep or a timer, and a refused or slow read is no number and no second try within the minute. Never on a timer, a list read or a start; a ferret's own Check now is refused. The kernel lets
 Logins open exactly two files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and follows no link. The file is read and its
 token used and dropped inside ONE function on the main thread (`host-sign-in-usage.ts`), not on the worker, whose protocol is kept
 without any field a sign-in could travel in; only percentages, reset times and the instant come back, no digest. Nothing is ever renewed or written there, and an
