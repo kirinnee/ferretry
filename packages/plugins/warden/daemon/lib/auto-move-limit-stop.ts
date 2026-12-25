@@ -18,7 +18,7 @@
  */
 import type { StopInput } from '../../contract/stops.ts';
 import type { AutoMoveMemory, MoveTargetTried } from './auto-move.ts';
-import { isoFromMs, pacificOf } from './time.ts';
+import { isoFromMs, pacificOf, resetKey } from './time.ts';
 
 /** The door's `report` and `settle`: the Warden's own stops use the same one every plugin does. */
 export interface LimitStopPort {
@@ -124,7 +124,12 @@ function limitStop(facts: LimitStopFacts, sentence: string): StopInput {
     sentence,
     canDo: [...limitStopChoices(facts)],
     // No login has room: every lead above the one asked first hears one passive line for this login and episode.
-    tellLeads: `limit|${facts.login}|${facts.episode}`.replaceAll(/\s+/gu, '_').slice(0, 200),
+    // The reset to the nearest minute (`resetKey`): two ferrets of one login whose reads of ONE window differ by a second are one episode,
+    // so the leads above hear ONE line for them. The stop's own key above keeps the exact episode.
+    tellLeads:
+      `limit|${facts.login}|${facts.resetAt === undefined ? facts.episode : `r${resetKey(facts.resetAt)}`}`
+        .replaceAll(/\s+/gu, '_')
+        .slice(0, 200),
   };
 }
 
