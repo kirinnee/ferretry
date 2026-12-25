@@ -9,6 +9,7 @@ import {
   clipAtWord,
   clipLines,
   closeRequest,
+  closeTwin,
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { NoticesState } from '../../../contract/index.ts';
@@ -176,7 +177,7 @@ export class LoginNotices {
   }
 
   /**
-   * The "needs signing in again" requests are one-off requests: each also has its own small topic and agenda (made in `#ended`). Every
+   * The "needs signing in again" requests: an older build also made a small agenda beside each. Every
    * one still open is found by the key of its sign-in, whatever became of its notice (the owner may have dismissed it, a crash may have
    * closed one half), and closed when that sign-in is no longer the login's ended one. A login not read keeps its request (absence is
    * not a restore). A pass's `closed` counts notices only.
@@ -280,17 +281,7 @@ export class LoginNotices {
         BLOCKING_URGENCY,
         ENDED_HOW_TO_RESOLVE,
       );
-      // The request is also its own small topic (once per key): a failure to make it never fails the notice, and the next pass tries again.
-      await asks
-        .oneOff?.({
-          key,
-          title: oneLine(endedSubject(row)) || 'Login',
-          premise: clipLines(endedWhy(row), MAX_WHY) || 'Login',
-          context: endedContext(row, reason),
-          after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
-          urgency: BLOCKING_URGENCY,
-        })
-        .catch(() => undefined);
+      await closeTwin(asks, key);
     });
     this.#warned.delete(`${row.id}:pass`);
     memory.raised[row.id] = Math.max(memory.raised[row.id] ?? signIn, signIn);

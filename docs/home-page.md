@@ -71,8 +71,8 @@ line, none of them said twice:
   `permission`, a code is `input`, a Request is `agenda`) **minus the asks the requests drawn on this page stand for** (one
   already answered, or raised as a notice, stands for none of them). The summary holds only counts,
   so it cannot say which are ferrets: the words stay general. Never 0 while something is above what the requests explain. Notices ask nothing and are not counted.
-  The small agenda of a one-off request (its raise key starts with `oneoff:`) is counted as a kind of its own, `oneoff`: the request has its own
-  line here, so it is said only when no line stands at all.
+  A request that is stored as a notice (an approval on the phone, a login that ended) is counted as a kind of its own, `oneoff`: it has its own
+  line here, so it is said only when no line stands at all (a device that may not read the codes, say).
 - "Some requests could not be checked": a kind of request that failed while others showed some. With none at all, a kind still being read is
   "reading" and one that failed is `{ failed: 'requests' }`; "nothing" is only every kind answering with none.
 

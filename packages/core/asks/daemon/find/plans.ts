@@ -7,6 +7,7 @@ import {
   MAX_TITLE,
   MAX_WHY,
   queryHash,
+  REQUEST_ROW_SQL,
 } from '../../contract/v2/index.ts';
 import { type Plan, searchedId } from '../lib/store/queries.ts';
 import { ROW_COLUMNS } from '../lib/store/rows.ts';
@@ -141,6 +142,7 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
     where.push('id IN (SELECT ask_id FROM raise_keys WHERE raiser = ? AND raise_key >= ? AND raise_key < ?)');
     params.push(caller, query.keyPrefix, `${query.keyPrefix}\u007f`);
   }
+  if (query.requests !== undefined) where.push(query.requests === 'only' ? REQUEST_ROW_SQL : `NOT ${REQUEST_ROW_SQL}`);
   return { where, params };
 }
 

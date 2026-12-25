@@ -190,8 +190,13 @@ describe('one per problem', () => {
   });
 
   test('a retry of a create, a join or a raise answers from its stamp after the expiry it named has passed', async () => {
-    const raised = await raise({ key: 'k-replay' });
-    const topic = (await agenda(raised.id)).topic as string;
+    const topic = (
+      await r.topics.createTopic(
+        'warden',
+        { topic: { title: 'T', premise: 'P', context: '', tabs: [] }, urgency: 1 },
+        { requestId: 'rp-topic' },
+      )
+    ).id;
     const expiry = r.iso(minutes(1));
     const body = (key: string) =>
       ({
