@@ -94,6 +94,17 @@ export interface CarrierDialer {
   readonly control?: CarrierControl;
 }
 
+/** One transport's say in which lane a request rides, bound to the pairing the transport was made for. */
+export interface ControlLane {
+  /**
+   * Whether this request rides the control lane right now: asked per request, for one that is control only while the
+   * chosen carrier cannot carry it (the unlock of a machine whose lock keeps that carrier from being introduced).
+   */
+  rides(method: string, path: string): boolean;
+  /** Told the status of every answer the daemon gave, on either lane: what {@link rides} says may change with it. */
+  answered(method: string, path: string, status: number): void;
+}
+
 /**
  * WHAT ONE CARRIER-CONTROL REQUEST RIDES (§15 "The choice", R634): `GET` and `PUT /v1/tunnel` travel the daemon's own
  * address or a rendezvous, never the tunnel or WebRTC, whatever the preference is — switching the tunnel on cannot
@@ -104,6 +115,8 @@ export interface CarrierDialer {
 export interface CarrierControl {
   /** The request paths that are carrier control, matched exactly. */
   readonly paths: readonly string[];
+  /** What decides, for one transport, which other requests ride this lane; asked for once, when the transport is made. */
+  readonly lane?: (daemon: PairedDaemon) => ControlLane;
   /** A dial over the introducing carriers only, or `undefined` when none reaches this daemon. */
   dial(daemon: PairedDaemon): CarrierDial | undefined;
   /**
