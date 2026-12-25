@@ -45,6 +45,9 @@ DSTART=%DSTART%
 NL='
 '
 TAB=$(printf '\t')
+CR=$(printf '\r')
+VT=$(printf '\v')
+FF=$(printf '\f')
 
 ${GROUP_RULE}
 # systemd writes a dash in a unit name as \x2d
@@ -102,57 +105,69 @@ protected() {
 NREF=0
 ITEMS=
 ROWS=
-refused() { # $1 the word as written, $2 what it is
+refused() { # $1 the PLACE of the word in the line (1 = the first word given), $2 the number as it reads, $3 what it is
   NREF=$((NREF+1))
   ROWS="$ROWS"R" $1$NL"
-  if [ $NREF -le %NAMED% ]; then ITEMS="@{ITEMS:+$ITEMS, }$1 ($2)"; fi
+  if [ $NREF -le %NAMED% ]; then ITEMS="@{ITEMS:+$ITEMS, }$2 ($3)"; fi
 }
 
 GRP=" "
 GRPW=
+IDX=0
 for a in "$@"; do
+  IDX=$((IDX+1))
   # bash's kill takes a number with blanks round it or a plus in front ("   1181" from $(ps -o ppid= ...)): read it as bash does,
   # and answer with the word as it was written
   t=$a
   while :; do
-    case $t in ' '*|"$TAB"*|"$NL"*|+*) t=@{t#?} ;; *) break ;; esac
+    case $t in ' '*|"$TAB"*|"$NL"*|"$CR"*|"$VT"*|"$FF"*|+*) t=@{t#?} ;; *) break ;; esac
   done
   while :; do
-    case $t in *' '|*"$TAB"|*"$NL") t=@{t%?} ;; *) break ;; esac
+    case $t in *' '|*"$TAB"|*"$NL"|*"$CR"|*"$VT"|*"$FF") t=@{t%?} ;; *) break ;; esac
   done
   case $t in -*) neg=1; d=@{t#-} ;; *) neg=; d=$t ;; esac
-  case $d in ''|*[!0-9]*) continue ;; esac
+  # zsh reads "1181-1190" as 1181: the digits at the front are the number (bash refuses such a word: asking is the safe side)
+  d=@{d%%[!0-9]*}
+  case $d in '') continue ;; esac
   strip0 "$d"
   n=$N
   [ "$n" != 0 ] || continue
   if [ -n "$neg" ]; then
-    if [ "$n" = 1 ]; then refused "$a" "every process"; continue; fi
+    if [ "$n" = 1 ]; then refused "$IDX" "$t" "every process"; continue; fi
     GRP="$GRP$n "
-    GRPW="$GRPW$n $a$NL"
+    GRPW="$GRPW$n $IDX $t$NL"
   elif protected "$n"; then
-    refused "$a" "$WHAT"
+    refused "$IDX" "$t" "$WHAT"
   fi
 done
 
 # A process GROUP is refused when it holds anything protected: one pass over the processes for every group of the line.
 if [ "$GRP" != " " ]; then
   HITS=
-  # a pgrep that does not know -g (it answers 2) is not used
-  if command -v pgrep >/dev/null 2>&1 && { pgrep -g "$" >/dev/null 2>&1; [ $? -le 1 ]; }; then
-    # the real pgrep reads the members of one group at once (a pass over every process in sh takes 340 ms at load 16)
+  # the real pgrep reads the members of one group at once (a pass over every process in sh took 460 ms at load 150): ask it for each
+  # group; an answer of 0 or 1 counts, anything else (no pgrep, or one that does not know -g) sends that group to the pass over /proc
+  SLOW=
+  if command -v pgrep >/dev/null 2>&1; then
     for _g in $GRP; do
-      for _q in $(pgrep -g "$_g" 2>/dev/null); do
-        case "$HITS" in *"$NL$_g:"*) break ;; esac
+      _m=$(pgrep -g "$_g" 2>/dev/null)
+      _c=$?
+      if [ $_c -ge 2 ]; then SLOW="$SLOW$_g "; continue; fi
+      for _q in $_m; do
         protected "$_q" || continue
         HITS="$HITS$NL$_g:$WHAT"
+        break
       done
     done
   else
+    SLOW=$GRP
+  fi
+  if [ -n "$SLOW" ]; then
+    SLOW=" $SLOW"
     set +f
     for _d in /proc/[0-9]*; do
       _q=@{_d#/proc/}
       stat_of "$_q" || continue
-      case "$GRP" in *" $ST_PGRP "*) ;; *) continue ;; esac
+      case "$SLOW" in *" $ST_PGRP "*) ;; *) continue ;; esac
       case "$HITS" in *"$NL$ST_PGRP:"*) continue ;; esac
       _g=$ST_PGRP
       protected "$_q" || continue
@@ -163,9 +178,11 @@ if [ "$GRP" != " " ]; then
   while IFS= read -r _w; do
     [ -n "$_w" ] || continue
     _n=@{_w%% *}
-    _a=@{_w#* }
+    _r=@{_w#* }
+    _i=@{_r%% *}
+    _a=@{_r#* }
     case "$HITS" in
-      *"$NL$_n:"*) _h=@{HITS#*"$NL$_n:"}; _h=@{_h%%"$NL"*}; refused "$_a" "its group holds $_h" ;;
+      *"$NL$_n:"*) _h=@{HITS#*"$NL$_n:"}; _h=@{_h%%"$NL"*}; refused "$_i" "$_a" "its group holds $_h" ;;
     esac
   done <<EOF
 $GRPW

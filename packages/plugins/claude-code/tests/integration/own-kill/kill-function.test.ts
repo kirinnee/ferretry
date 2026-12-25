@@ -64,9 +64,11 @@ const trapper = (mark: string): number => {
 /** A look the test controls: it logs its arguments and refuses the numbers listed in `$PROTECTED` (words as written). */
 const FAKE_LOOK = `#!/bin/sh
 printf '%s\\n' "$*" >> "$LOOK_LOG"
-n=0; items=
+n=0; items=; i=0
 for a in "$@"; do
-  case " $PROTECTED " in *" $a "*) printf 'R %s\\n' "$a"; n=$((n+1)); items="$items $a" ;; esac
+  i=$((i+1))
+  t=$(printf '%s' "$a" | tr -d '\\n\\r')
+  case " $PROTECTED " in *" $t "*) printf 'R %s\\n' "$i"; n=$((n+1)); items="$items $t" ;; esac
 done
 [ $n -eq 0 ] || printf 'M kill: left %s alone:%s. made-up sentence\\n' "$n" "$items"
 exit 0
@@ -105,11 +107,36 @@ interface Typed {
 const LOADED = `typeset -f kill >/dev/null 2>&1 || { echo 'kill is not the hook function' >&2; exit 97; }
 [ -n "\${_fy_own_look-}" ] || { echo 'the look is not named' >&2; exit 97; }`;
 
+/**
+ * A COPY of the hook's file in which every `builtin kill` is a stand-in that only prints what it was given ("SENT ..."). A row that
+ * must never send anything types its line against this copy, so a look that is slow on a loaded server (the real kill runs after
+ * "could not look") can never reach a real process. The copy is proved first: no `builtin kill` is left in it, and the stand-in is
+ * the one that answers a line nothing refuses.
+ */
+function standInFile(): string {
+  const text = readFileSync(envFile, 'utf8');
+  expect(text).toContain('builtin kill');
+  const copy = join(root, `stand-in-${String(Math.random()).slice(2)}.sh`);
+  const body = text.replaceAll('builtin kill', '_fy_stand_in');
+  expect(body).not.toContain('builtin kill');
+  writeFileSync(
+    copy,
+    `_fy_stand_in() { printf SENT; for _a in "$@"; do printf ' %s' "$_a"; done; printf '\\n'; return 0; }\n${body}`,
+  );
+  return copy;
+}
+
 /** Types `line` in a fresh `shell` that has read the hook's file; `PROTECTED` is the fake look's list. */
-function type(shell: string, flags: string, line: string, protectedWords: readonly (number | string)[] = []): Typed {
+function type(
+  shell: string,
+  flags: string,
+  line: string,
+  protectedWords: readonly (number | string)[] = [],
+  file: string = envFile,
+): Typed {
   writeFileSync(log, '');
   const result = Bun.spawnSync(
-    [Bun.which(shell) ?? shell, '-c', `${flags}\n. ${JSON.stringify(envFile)}\n${LOADED}\n${line}\necho "rc=$?"`],
+    [Bun.which(shell) ?? shell, '-c', `${flags}\n. ${JSON.stringify(file)}\n${LOADED}\n${line}\necho "rc=$?"`],
     {
       env: { PATH: '/usr/bin:/bin', LOOK_LOG: log, PROTECTED: protectedWords.join(' ') },
       stdout: 'pipe',
@@ -229,12 +256,57 @@ for (const shell of shells)
         expect(dies(a)).toBe(true);
       });
 
-      test('the operand -1 and the operand 0 are asked about, never skipped', () => {
-        // the fake list refuses both, so nothing is sent. CONT, never TERM: if the look were skipped the line would reach everything of this user
-        const typed = t('kill -CONT -1 0', ['-1', '0']);
+      test('the stand-in is the one that answers: a line nothing refuses is SENT to it, with the words as typed', () => {
+        const typed = type(shell, mode.flags, 'kill -CONT 123 456', [], standInFile());
+        expect(typed.out).toBe('SENT -CONT 123 456\n');
+        expect(typed.rc).toBe(0);
+      });
+
+      test('the operand -1 and the operand 0 are asked about, never skipped, and nothing is ever SENT', () => {
+        // A copy of the file whose kill is a stand-in (see standInFile): the fake list refuses both, so nothing is sent, and even if the
+        // look were late the line could not reach a real process.
+        const typed = type(shell, mode.flags, 'kill -CONT -1 0', ['-1', '0'], standInFile());
         expect(typed.looks).toEqual(['-1 0']);
         expect(typed.rc).toBe(1);
         expect(typed.err).toContain('left 2 alone');
+        expect(typed.out).not.toContain('SENT');
+      });
+
+      test('exactly ONE -- is sent, whatever was typed and whatever IFS is (zsh reads a second -- as the number 0, its own group)', () => {
+        const stand = sleeper();
+        const own = sleeper();
+        const stand2 = standInFile();
+        const lines: [string, string][] = [
+          [`kill -9 -- ${String(own)} ${String(stand)}`, `SENT -9 -- ${String(own)}`],
+          [`kill -- ${String(own)} ${String(stand)}`, `SENT -TERM -- ${String(own)}`],
+          [`kill -s KILL -- ${String(own)} ${String(stand)}`, `SENT -s KILL -- ${String(own)}`],
+          [`IFS=$'\\n'; kill -9 -- ${String(own)} ${String(stand)}`, `SENT -9 -- ${String(own)}`],
+          [`IFS=$'\\n'; kill ${String(own)} ${String(stand)}`, `SENT -TERM -- ${String(own)}`],
+        ];
+        for (const [line, sent] of lines) {
+          const typed = type(shell, mode.flags, line, [stand], stand2);
+          expect({ line, out: typed.out }).toEqual({ line, out: `${sent}\n` });
+          expect(typed.rc).toBe(1);
+        }
+      });
+
+      test('a shell where kill is not the hook function ends with 97 before the line is typed', () => {
+        const none = writeEnvFile({ [OWN_KILL_ENV]: folder });
+        // the line is harmless (a list of signal names): this row proves the guard, it must not depend on it
+        const typed = type(shell, mode.flags, 'kill -l', [], none);
+        expect(typed.exit).toBe(97);
+        expect(typed.rc).toBeUndefined();
+        expect(typed.out).not.toContain('HUP');
+        expect(typed.err).toContain('not the hook function');
+      });
+
+      test('a word with a line break in front is answered by its place, so what was refused stays and the other goes (nothing real is sent)', () => {
+        const stand = sleeper();
+        const own = sleeper();
+        const typed = type(shell, mode.flags, `kill $'\\n'${String(stand)} ${String(own)}`, [stand], standInFile());
+        expect(typed.rc).toBe(1);
+        expect(typed.out).toBe(`SENT -TERM -- ${String(own)}\n`);
+        expect(typed.err).toContain('left 1 alone');
       });
 
       test('job words, a list and a signal of 0 never ask: nothing is spawned for them', () => {
@@ -272,10 +344,11 @@ for (const shell of shells)
       });
 
       test('a word with a digit that is no job word is always asked about (the look says what it is)', () => {
-        // both words are on the fake look's list, so nothing is ever sent: a word that is no number must not reach a real kill here
-        const typed = t('kill SIGTERM1 abc2', ['SIGTERM1', 'abc2']);
+        // against the stand-in: a word that is no number must never reach a real kill here
+        const typed = type(shell, mode.flags, 'kill SIGTERM1 abc2', ['SIGTERM1', 'abc2'], standInFile());
         expect(typed.looks).toEqual(['SIGTERM1 abc2']);
         expect(typed.rc).toBe(1);
+        expect(typed.out).not.toContain('SENT');
       });
 
       test('the first word left out and no signal named: what stays still gets TERM, never a later -N as the signal', () => {

@@ -224,7 +224,7 @@ const FRONT_FUNCTION = [
 const KILL_FUNCTION = [
   'function kill {',
   '  [ $# -gt 0 ] || { builtin kill; return $?; }',
-  '  local _fy_o _fy_l _fy_m _fy_r _fy_g _fy_b _fy_ok',
+  '  local _fy_o _fy_l _fy_m _fy_r _fy_g _fy_b _fy_ok _fy_i',
   '  local -a _fy_all _fy_sig _fy_num _fy_keep _fy_to',
   '  _fy_all=("$@"); _fy_sig=(); _fy_num=(); _fy_keep=(); _fy_to=()',
   '  case $1 in',
@@ -235,7 +235,9 @@ const KILL_FUNCTION = [
   '    --) ;;',
   '    -?*) _fy_sig=("$1"); shift ;;',
   '  esac',
-  '  if [ "${1-}" = -- ]; then _fy_sig+=("$1"); shift; fi',
+  // The typed -- is dropped here and exactly ONE is added when something is sent: zsh drops one -- after the signal and reads any
+  // later one as the number 0, the shell's own group.
+  '  if [ "${1-}" = -- ]; then shift; fi',
   // EVERY word that holds a digit and is no job word goes to the program, which reads it as bash does (blanks round it, a plus or
   // zeros in front) and answers with the word as written: bash's kill takes "   1181" from `$(ps -o ppid= -p …)`.
   '  for _fy_o in "$@"; do',
@@ -260,15 +262,21 @@ const KILL_FUNCTION = [
   '    builtin kill "${_fy_all[@]}"; return $?',
   '  fi',
   '  [ "$_fy_g" != "|" ] || { builtin kill "${_fy_all[@]}"; return $?; }',
+  // The program names a refused word by its PLACE among the words it was given ("R 3"), never by its text: a word may hold a line
+  // break or a carriage return in front (bash reads it as a number all the same) and a text could not be found again.
+  '  _fy_i=0',
   '  for _fy_o in "$@"; do',
-  '    case $_fy_g in *"|$_fy_o|"*) ;; *) _fy_keep+=("$_fy_o") ;; esac',
+  '    case $_fy_o in',
+  '      %*) _fy_keep+=("$_fy_o") ;;',
+  '      *[0-9]*) _fy_i=$((_fy_i+1)); case $_fy_g in *"|$_fy_i|"*) ;; *) _fy_keep+=("$_fy_o") ;; esac ;;',
+  '      *) _fy_keep+=("$_fy_o") ;;',
+  '    esac',
   '  done',
   '  if [ ${#_fy_keep[@]} -gt 0 ]; then',
   // The words that stay may no longer begin as they did: the signal place is always named (TERM, as the line would have sent)
   // and always closed by --, so a word left first, or a later -9, can never become the signal.
   '    [ ${#_fy_sig[@]} -gt 0 ] || _fy_sig=(-TERM)',
-  '    case " ${_fy_sig[*]} " in *" -- "*) ;; *) _fy_sig+=(--) ;; esac',
-  '    builtin kill "${_fy_sig[@]}" "${_fy_keep[@]}" || :',
+  '    builtin kill "${_fy_sig[@]}" -- "${_fy_keep[@]}" || :',
   '  fi',
   '  printf "%s\\n" "$_fy_m" >&2',
   '  return 1',

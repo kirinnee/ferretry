@@ -112,11 +112,16 @@ interface Run {
   readonly refused: string[];
   readonly sentence: string;
 }
-function run(args: readonly (number | string)[], self: string | null = ownPath, path = '/usr/bin:/bin'): Run {
+function run(
+  args: readonly (number | string)[],
+  self: string | null = ownPath,
+  path = '/usr/bin:/bin',
+  extra: Record<string, string> = {},
+): Run {
   rmSync(join(root, 'cg', 'self'), { recursive: true, force: true });
   if (self !== null) place('self', self);
   const result = Bun.spawnSync([path === '/usr/bin:/bin' ? 'sh' : '/bin/sh', look, ...args.map(String)], {
-    env: { PATH: path, FY_SESSION_ID: OWN_ID, ZZ_CANARY: CANARY },
+    env: { PATH: path, FY_SESSION_ID: OWN_ID, ZZ_CANARY: CANARY, ...extra },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -126,7 +131,8 @@ function run(args: readonly (number | string)[], self: string | null = ownPath, 
     code: result.exitCode,
     out,
     err: new TextDecoder().decode(result.stderr),
-    refused: lines.filter(l => l.startsWith('R ')).map(l => l.slice(2)),
+    // an answer names a refused word by its PLACE in the line (R 3): the words here are the ones that were given
+    refused: lines.filter(l => l.startsWith('R ')).map(l => String(args[Number(l.slice(2)) - 1])),
     sentence: lines.find(l => l.startsWith('M '))?.slice(2) ?? '',
   };
 }
@@ -233,7 +239,7 @@ test('a number with zeros in front is the same number, and is answered as it was
 
 test('a word that is no number is left to the real kill: nothing is asked about it', () => {
   const theirs = sleeper(otherPath);
-  expect(run(['%1', 'abc', '1x', '--', String(theirs)]).refused).toEqual([String(theirs)]);
+  expect(run(['%1', 'abc', 'x1', '--', String(theirs)]).refused).toEqual([String(theirs)]);
 });
 
 test('a group number is refused when it holds a protected process, and only then', () => {
@@ -286,6 +292,75 @@ test('a number with blanks round it or a plus in front is the number bash reads,
   expect(run(words).refused).toEqual(words);
   const mine = sleeper(ownPath);
   expect(run([`  ${String(mine)}`, `+${String(mine)}`]).refused).toEqual([]);
+  everyoneAlive();
+});
+
+test('a word that begins with digits is that number (zsh reads "1181-1190" as 1181), also as a group', () => {
+  const theirs = sleeper(otherPath);
+  const mine = sleeper(ownPath);
+  const holdsSystemd = leader([systemdCopy, '-c', 'sleep 60 & wait']);
+  const words = [`${String(theirs)}-1190`, `${String(mine)}-1190`, `-${String(holdsSystemd)}-5`, `x${String(theirs)}`];
+  expect(run(words).refused).toEqual([words[0], words[2]]);
+  everyoneAlive();
+});
+
+test('a word with a line break, a carriage return, a tab or a form feed in front is read as the number bash reads, answered by its place', () => {
+  const theirs = sleeper(otherPath);
+  const mine = sleeper(ownPath);
+  const words = [
+    `\n${String(theirs)}`,
+    `\r${String(theirs)}`,
+    `\v${String(theirs)}`,
+    `\f${String(theirs)}`,
+    String(mine),
+    `\n${String(mine)}`,
+  ];
+  const answer = run(words);
+  expect(answer.refused).toEqual(words.slice(0, 4));
+  // one R line per refused word, each with a place and nothing else: no word text can break an answer in two
+  expect(answer.out.split('\n').filter(l => l.startsWith('R '))).toEqual(['R 1', 'R 2', 'R 3', 'R 4']);
+  everyoneAlive();
+});
+
+test('a group number is read by the real pgrep -g when it answers: asked once for each group of the line', () => {
+  const stand = made([systemdCopy, '-c', 'sleep 60 & wait']);
+  const tools = join(root, 'tools-pgrep');
+  mkdirSync(tools, { recursive: true });
+  const found = Bun.which('tr');
+  if (found !== null && !existsSync(join(tools, 'tr'))) symlinkSync(found, join(tools, 'tr'));
+  const log = join(root, 'pgrep.log');
+  writeFileSync(log, '');
+  // a made-up pgrep: logs what it is asked and lists made-up members
+  writeFileSync(
+    join(tools, 'pgrep'),
+    '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PGREP_LOG"\n[ "$1" = -g ] || exit 2\nprintf "%s\\n" $PGREP_MEMBERS\nexit 0\n',
+  );
+  chmodSync(join(tools, 'pgrep'), 0o755);
+  const group = 4242424;
+  const answer = run([`-${String(group)}`, '-4242425'], ownPath, tools, {
+    PGREP_LOG: log,
+    PGREP_MEMBERS: String(stand),
+  });
+  expect(readFileSync(log, 'utf8').split('\n').filter(Boolean)).toEqual([`-g ${String(group)}`, '-g 4242425']);
+  // both made-up groups "hold" the made-up systemd, so both are refused, by place
+  expect(answer.out.split('\n').filter(l => l.startsWith('R '))).toEqual(['R 1', 'R 2']);
+  expect(answer.sentence).toContain('its group holds systemd');
+  everyoneAlive();
+});
+
+test('a pgrep that answers 2 (it does not know -g) sends that group to the pass over /proc, which answers', () => {
+  const holdsSystemd = leader([systemdCopy, '-c', 'sleep 60 & wait']);
+  const tools = join(root, 'tools-pgrep-two');
+  mkdirSync(tools, { recursive: true });
+  const found = Bun.which('tr');
+  if (found !== null && !existsSync(join(tools, 'tr'))) symlinkSync(found, join(tools, 'tr'));
+  const log = join(root, 'pgrep-two.log');
+  writeFileSync(log, '');
+  writeFileSync(join(tools, 'pgrep'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PGREP_LOG"\nexit 2\n');
+  chmodSync(join(tools, 'pgrep'), 0o755);
+  const answer = run([`-${String(holdsSystemd)}`], ownPath, tools, { PGREP_LOG: log });
+  expect(readFileSync(log, 'utf8').split('\n').filter(Boolean)).toEqual([`-g ${String(holdsSystemd)}`]);
+  expect(answer.refused).toEqual([`-${String(holdsSystemd)}`]);
   everyoneAlive();
 });
 
