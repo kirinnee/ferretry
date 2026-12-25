@@ -1,0 +1,222 @@
+/**
+ * MANY SECRETS ON ONE CARD, in a real phone browser over the real daemon (docs/input-requests.md, "Typed secrets and
+ * ordinary rows on one card"). A ferret asks for five secrets and two plain answers in ONE `secret_request`; the card stands
+ * where the owner really meets it, the agenda's ask page.
+ *
+ * - with the phone keyboard open (the window cut to what a keyboard leaves) Send can still be reached and pressed;
+ * - a press that leaves a replacing row unticked saves the rest and says why, and the SECOND press saves at once;
+ * - the ferret reads only the names and what became of them, and the plain answers;
+ * - no typed value stands anywhere in the daemon's home but the Vault (which keeps it encrypted), failing press included.
+ *
+ * Every name and value is made up. With FY_SECRET_SET_SHOTS_DIR set it saves pictures (390 px, the Paint look).
+ */
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { BrowserContext, Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(600_000);
+const shots = process.env.FY_SECRET_SET_SHOTS_DIR;
+let world: World;
+let page: Page;
+let context: BrowserContext;
+
+type Call = (method: string, path: string, body: unknown, ferret: string) => Promise<{ status: number; text: string }>;
+const asFerret = (method: string, path: string, body?: unknown) =>
+  (world.adminCall as unknown as Call)(method, path, body, TALK_FERRET);
+const sleep = (ms: number) => page.waitForTimeout(ms);
+
+const VALUES = {
+  a: 'made-up-aaaa-1111',
+  b: 'made-up-bbbb-2222',
+  d: 'made-up-dddd-4444',
+  e: 'made-up-eeee-5555',
+} as const;
+const NOTE = 'use the small plan';
+const ROWS = [
+  { id: 'a', kind: 'secret', name: 'DEMO_PHONE_KEY', scope: 'machine', why: 'signs the demo phone page in' },
+  { id: 'b', kind: 'secret', name: 'DEMO_SMS_TOKEN', scope: 'machine', why: 'already stored: the new one replaces it' },
+  { id: 'c', kind: 'secret', name: 'DEMO_SPARE_KEY', scope: 'machine', why: 'left empty on purpose' },
+  { id: 'd', kind: 'secret', name: 'DEMO_SECOND_KEY', scope: 'machine', why: 'a second new one' },
+  { id: 'e', kind: 'secret', name: 'DEMO_LAST_KEY', scope: 'machine', why: 'the last one' },
+  { id: 'region', kind: 'one', label: 'Which demo region?', options: ['EU', 'US'] },
+  { id: 'note', kind: 'text', label: 'Anything the ferret should know?' },
+];
+
+let card = '';
+
+/** The files of the home, walked, each read whole: where a typed value could be, besides the Vault's encrypted one. */
+const filesUnder = async (dir: string): Promise<string[]> => {
+  const found: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...(await filesUnder(path)));
+    else if (entry.isFile()) found.push(path);
+  }
+  return found;
+};
+const standingIn = async (values: readonly string[]): Promise<string[]> => {
+  const hits: string[] = [];
+  for (const path of await filesUnder(world.daemon.home)) {
+    const bytes = await readFile(path).catch(() => undefined);
+    if (bytes === undefined) continue;
+    const text = bytes.toString('latin1');
+    const base = Buffer.from(bytes).toString('base64');
+    for (const value of values)
+      if (text.includes(value) || base.includes(Buffer.from(value).toString('base64'))) hits.push(`${path}`);
+  }
+  return hits;
+};
+
+const closeBanners = async (): Promise<void> => {
+  for (let round = 0; round < 4; round += 1) {
+    const notNow = page.getByRole('button', { name: 'Not now' }).first();
+    if ((await notNow.count()) > 0 && (await notNow.isVisible())) await notNow.click().catch(() => undefined);
+    const close = page.locator('button[aria-label^="Dismiss" i], button[aria-label^="Close" i]').first();
+    if ((await close.count()) === 0 || !(await close.isVisible())) return;
+    await close.click().catch(() => undefined);
+    await sleep(300);
+  }
+};
+
+beforeAll(async () => {
+  if (shots !== undefined) await mkdir(shots, { recursive: true });
+  world = await startWorld({ seed: 12, talk: true, board: false });
+  const hostFile = JSON.parse((await world.adminCall('GET', '/v1/config/file?path=host.yaml')).text) as {
+    etag: string;
+  };
+  const named = await world.adminCall('PUT', '/v1/config/file', {
+    path: 'host.yaml',
+    text: 'name: Garden computer\n',
+    etag: hostFile.etag,
+  });
+  if (named.status !== 200) throw new Error(`naming the machine answered ${named.status}`);
+  // DEMO_SMS_TOKEN already holds a value: the card must say it replaces one.
+  const old = await world.adminCall('POST', '/v1/secrets', { name: 'DEMO_SMS_TOKEN', value: 'made-up-old-0000' });
+  if (old.status !== 200) throw new Error(`storing the old value answered ${old.status}: ${old.text.slice(0, 200)}`);
+  const asked = await asFerret('POST', '/v1/agent/tools', {
+    tool: 'secret_request',
+    input: { prompt: 'I need these to run the demo phone page', rows: ROWS },
+  });
+  if (asked.status !== 200) throw new Error(`secret_request answered ${asked.status}: ${asked.text.slice(0, 300)}`);
+  const view = JSON.parse(asked.text) as { data?: { id?: string }; id?: string };
+  card = view.data?.id ?? view.id ?? '';
+  if (!/^A\d+$/u.test(card)) throw new Error(`no card id in ${asked.text.slice(0, 300)}`);
+  const target = await world.pairTarget();
+  ({ context, page } = await world.phone());
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
+    timeout: 240_000,
+    polling: 500,
+  });
+});
+
+afterAll(async () => {
+  await world?.stop();
+});
+
+const cardUrl = () =>
+  `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${encodeURIComponent(TALK_FERRET)}/${card}`;
+
+const shot = async (name: string): Promise<void> => {
+  if (shots !== undefined) await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 78 });
+};
+
+const fillBox = async (id: string, value: string): Promise<void> => {
+  const box = page.locator(`[data-input-field="${id}"]`);
+  await box.scrollIntoViewIfNeeded();
+  await box.fill(value);
+};
+
+test('the card stands in the agenda, and Send can be reached and pressed with the phone keyboard open', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(cardUrl());
+  await page.locator('[data-input-secret-set]').waitFor({ timeout: 90_000 });
+  await sleep(2_000);
+  await closeBanners();
+  // The look the owner sees: Paint, light.
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-style', 'paint');
+    root.setAttribute('data-palette', 'watercolour');
+    root.setAttribute('data-mode', 'light');
+  });
+  await sleep(500);
+  expect(await page.locator('[data-input-row-kind="secret"]').count()).toBe(5);
+  expect(await page.locator('[data-input-row="b"] [data-input-row-replaces]').count()).toBe(1);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+  ).toBeLessThanOrEqual(0);
+  await shot('card-390-paint-fresh');
+
+  // The keyboard of a phone leaves about 330 px less: the window the card has is what is left of 844.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await fillBox('a', VALUES.a);
+  await fillBox('b', VALUES.b);
+  await fillBox('d', VALUES.d);
+  await fillBox('e', VALUES.e);
+  await page.locator('[data-input-row="region"] [role="radio"]').first().click();
+  await fillBox('note', NOTE);
+  // THE POINT: with the keyboard still open (the box has focus), scroll to Send and prove it is whole inside the window.
+  const send = page.locator('[data-input-send]');
+  await send.scrollIntoViewIfNeeded();
+  const box = await send.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box && box.y >= 0 && box.y + box.height <= 500).toBe(true);
+  expect(await send.isEnabled()).toBe(true);
+  await shot('card-390-keyboard-send');
+
+  // Press it with the replacing row NOT ticked: the others are saved, DEMO_SMS_TOKEN is refused and says why.
+  await send.click();
+  await page.locator('[data-input-row="a"] [data-input-row-status]').waitFor({ timeout: 30_000 });
+  expect((await page.locator('[data-input-row="a"] [data-input-row-status]').textContent())?.trim()).toBe('Saved.');
+  expect(await page.locator('[data-input-row="a"] input[type="password"]').count()).toBe(0);
+  expect(await page.locator('[data-input-row="b"] [data-input-row-status]').textContent()).toContain('Not saved');
+  // The boxes are empty and no typed value stands anywhere on the page.
+  const html = await page.evaluate(() => document.body.innerHTML);
+  for (const value of Object.values(VALUES)) expect(html).not.toContain(value);
+  await shot('card-390-half-done');
+  // The ferret has been told nothing yet.
+  const waited = await asFerret('POST', '/v1/agent/tools', {
+    tool: 'input_wait',
+    input: { id: card, timeoutMs: 1000 },
+  });
+  expect(waited.text).toContain('some rows are saved');
+}, 600_000);
+
+test('the second press saves at once, the ferret is told, and no typed value stands in the home but the Vault', async () => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  await fillBox('b', VALUES.b);
+  await page.locator('[data-input-row-tick="b"]').check();
+  await page.locator('[data-input-send]').scrollIntoViewIfNeeded();
+  await page.locator('[data-input-send]').click();
+  await page.waitForFunction(() => document.querySelector('[data-input-secret-set]') === null, null, {
+    timeout: 30_000,
+  });
+  const told = await asFerret('POST', '/v1/agent/tools', { tool: 'input_wait', input: { id: card, timeoutMs: 5000 } });
+  expect(told.text).toContain('was answered');
+  expect(told.text).toContain('DEMO_PHONE_KEY');
+  expect(told.text).toContain('Not given: DEMO_SPARE_KEY');
+  expect(told.text).toContain('Which demo region?: EU');
+  for (const value of Object.values(VALUES)) expect(told.text).not.toContain(value);
+  const listed = (await world.adminCall('GET', '/v1/secrets')).text;
+  for (const name of ['DEMO_PHONE_KEY', 'DEMO_SMS_TOKEN', 'DEMO_SECOND_KEY', 'DEMO_LAST_KEY'])
+    expect(listed).toContain(name);
+  expect(listed).not.toContain('DEMO_SPARE_KEY');
+  for (const value of Object.values(VALUES)) expect(listed).not.toContain(value);
+  // THE SEARCH: the whole home, every file, as text and as base64 — a value anywhere but the Vault's own encrypted store is a leak.
+  const where = await standingIn(Object.values(VALUES));
+  console.log(`HOME SEARCH: ${(await filesUnder(world.daemon.home)).length} files read, ${where.length} hits`);
+  expect(where).toEqual([]);
+}, 600_000);

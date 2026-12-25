@@ -381,7 +381,7 @@ function OrdinaryRowView({
       <span className="text-ui font-semibold text-fg" id={`${id}-label`}>
         {row.label}
       </span>
-      <span className="text-meta text-err" data-input-row-reads="">
+      <span className="text-meta text-muted" data-input-row-reads="">
         {READS_TAG}
       </span>
       {row.kind === 'text' ? (

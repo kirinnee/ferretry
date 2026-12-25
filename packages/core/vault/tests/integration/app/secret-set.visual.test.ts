@@ -15,6 +15,37 @@ const MATRIX = [
 ] as const;
 const VALUE = 'made-up-typed-0001';
 
+const PAINT = '&style=paint&palette=watercolour&mode=light';
+
+describe('the card of many secrets in the Paint look, light', () => {
+  for (const width of [390, 1280] as const) {
+    it(`draws five rows and a form that fit, with the reads-tag in the calm grey (${width})`, () =>
+      scene.open({ width, scheme: 'light' }, async (page, run) => {
+        await run.goto(`/?theme=studio-light${PAINT}&form=1`);
+        await page.waitForSelector('[data-scene-ready] [data-input-secret-set]', { timeout: 15_000 });
+        await settled(page);
+        expect(await page.locator('[data-input-row-kind="ordinary"]').count()).toBe(2);
+        // The tag is not drawn in the error colour: it is a plain fact, not a fault.
+        const tag = await page
+          .locator('[data-input-row-reads]')
+          .first()
+          .evaluate(node => node.className);
+        expect(tag).toContain('text-muted');
+        expect(tag).not.toContain('text-err');
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        ).toBeLessThanOrEqual(0);
+        await run.shot(page, `${width}-paint-form`, { fullPage: true });
+        await run.goto(`/?theme=studio-light${PAINT}`);
+        await page.waitForSelector('[data-scene-ready] [data-input-secret-set]', { timeout: 15_000 });
+        await settled(page);
+        await page.locator('[data-input-field="a"]').fill(VALUE);
+        await run.shot(page, `${width}-paint-five`, { fullPage: true });
+        expect(run.errors).toEqual([]);
+      }));
+  }
+});
+
 describe('the card of many secrets', () => {
   for (const cell of cells(MATRIX)) {
     it(`draws five rows, replaces one, leaves one empty and sends only the filled ones (${cell.width}, ${cell.scheme})`, () =>

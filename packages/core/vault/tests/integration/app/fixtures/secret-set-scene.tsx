@@ -2,7 +2,7 @@
  * The browser entry for the card of many secrets (docs/input-requests.md, "Typed secrets and ordinary rows on one
  * card"), over FAKE data: the REAL `InputCard` over a recording client. Every name here is made up.
  *
- *   ?theme=<family>-<mode>   ?style=<style id>   ?form=1 (two secret rows beside two ordinary ones)   ?half=1 (a half-done press)
+ *   ?theme=<family>-<mode>   ?style=<style id>   ?style=paint&palette=watercolour&mode=light (the Paint look)   ?form=1 (two secret rows beside two ordinary ones)   ?half=1 (a half-done press)
  */
 import { createRoot } from 'react-dom/client';
 import { InputCard } from '../../../../app/features/input/input-card.tsx';
@@ -12,6 +12,10 @@ import { recordingClient, terminalRequest } from '../../../support/app/input-fix
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 document.documentElement.dataset.style = params.get('style') ?? 'studio';
+if (params.has('palette')) {
+  document.documentElement.setAttribute('data-palette', params.get('palette') ?? 'studio');
+  document.documentElement.setAttribute('data-mode', params.get('mode') ?? 'light');
+}
 
 const NOW = Date.parse('2026-12-19T00:00:00.000Z');
 const form = params.get('form') === '1';
