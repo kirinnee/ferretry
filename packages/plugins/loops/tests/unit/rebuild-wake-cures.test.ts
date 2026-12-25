@@ -70,3 +70,115 @@ describe('the owner’s stop while a builder is woken', () => {
     expect(r.fakes.live('builder')).toHaveLength(0);
   });
 });
+
+describe('a fresh start that was asked for the row', () => {
+  const woken = (r: Awaited<ReturnType<typeof readyToWake>>, failFirst: boolean) => {
+    const calls = { wakes: 0 };
+    r.fakes.loopFerrets.wake = async ferret => {
+      calls.wakes += 1;
+      r.fakes.of(ferret).state = 'live';
+      return failFirst && calls.wakes === 1 ? err('its new turn could not be typed into its pane') : ok(undefined);
+    };
+    return calls;
+  };
+
+  it('should never be followed by a wake of the old builder, when its answer did not come home', async () => {
+    const r = await readyToWake();
+    const old = r.fakes.seated[0];
+    const calls = woken(r, true);
+    const plain = r.fakes.loopFerrets.start;
+    let lost = false;
+    r.fakes.loopFerrets.start = async request => {
+      if (lost) return await plain(request);
+      lost = true;
+      await plain(request);
+      throw new Error('the daemon died before the answer');
+    };
+
+    await r.tick().catch(() => undefined);
+    r.restart();
+    r.fakes.advance(15_000);
+    await r.tick();
+
+    expect(calls.wakes).toBe(1);
+    expect(old?.state).toBe('ended');
+    expect(r.fakes.live('builder')).toHaveLength(1);
+    expect(r.fakes.seated.filter(each => each.slot === 'builder')).toHaveLength(2);
+  });
+
+  it('should leave the old builder asleep when the fresh one was started and stopped again before the next look', async () => {
+    const r = await readyToWake();
+    const calls = woken(r, true);
+
+    await r.tick();
+    for (const seat of r.fakes.live('builder')) seat.state = 'ended';
+    r.fakes.advance(15_000);
+    await r.tick();
+
+    expect(calls.wakes).toBe(1);
+    expect(r.fakes.live('builder').map(each => each.ferret)).not.toContain(r.fakes.seated[0]?.ferret);
+  });
+
+  it('should start and wake nobody in a look when Ferrets cannot say what it holds', async () => {
+    const r = await readyToWake();
+    const calls = woken(r, false);
+    r.fakes.reservedError = true;
+    const before = r.fakes.asked.length;
+
+    await r.tick();
+
+    expect(calls.wakes).toBe(0);
+    expect(r.fakes.asked).toHaveLength(before);
+    r.fakes.reservedError = false;
+    r.fakes.advance(15_000);
+    await r.tick();
+    expect(calls.wakes).toBe(1);
+  });
+});
+
+describe('an old builder that still lives when it is to be woken', () => {
+  /** Its end is seen once, as it was; the look right before the wake finds it running (a stop that failed, or a wake whose answer was lost). */
+  const livingAtWake = async (cannotStop: boolean) => {
+    const r = await readyToWake();
+    const old = r.fakes.seated[0];
+    if (old === undefined) throw new Error('nobody builds');
+    const order: string[] = [];
+    const look = r.fakes.loopFerrets.look;
+    const stopAll = r.fakes.loopFerrets.stopAll;
+    let looks = 0;
+    r.fakes.loopFerrets.look = async ferret => {
+      if (ferret === old.ferret) {
+        looks += 1;
+        if (looks === 2) return { standing: 'live' };
+      }
+      return await look(ferret);
+    };
+    r.fakes.loopFerrets.stopAll = async (ferret, why) => {
+      if (why.includes('woken')) order.push('stop');
+      return cannotStop && why.includes('woken') ? 1 : await stopAll(ferret, why);
+    };
+    r.fakes.loopFerrets.wake = async ferret => {
+      order.push('wake');
+      r.fakes.of(ferret).state = 'live';
+      return ok(undefined);
+    };
+    return { r, order };
+  };
+
+  it('should be stopped first, and woken only when nobody is left', async () => {
+    const { r, order } = await livingAtWake(false);
+
+    await r.tick();
+
+    expect(order).toEqual(['stop', 'wake']);
+  });
+
+  it('should be no wake and a trouble when it cannot be stopped', async () => {
+    const { r, order } = await livingAtWake(true);
+
+    await r.tick();
+
+    expect(order).toEqual(['stop']);
+    expect((await r.told()).some(line => line.includes('trouble with the start of the builder'))).toBe(true);
+  });
+});

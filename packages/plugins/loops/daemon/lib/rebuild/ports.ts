@@ -154,6 +154,13 @@ export interface LoopFerrets {
   look(ferret: string): Promise<SeatLook>;
   /** Wakes an ended ferret in its own conversation with these words. One that runs is left alone (`ok`). */
   wake(ferret: string, words: string): Promise<Result<void, string>>;
+  /**
+   * Does Ferrets hold anything for this request id (reserved, launched, gone or failed)? `unreadable`: it could not be read, which is never
+   * "nothing there".
+   */
+  reserved(requestId: string): Promise<'none' | 'held' | 'unreadable'>;
+  /** When the ferret was last started or brought back (its newest start or revive in the causes); `undefined` when that cannot be read. */
+  lastStart(ferret: string): Promise<number | undefined>;
   /** Asks the ferret and every helper below it to stop, politely; answers how many of them still run. One that cannot be stopped is counted, never thrown. */
   stopAll(ferret: string, reason: string): Promise<number>;
   /** How many run of this ferret and everybody below it. */

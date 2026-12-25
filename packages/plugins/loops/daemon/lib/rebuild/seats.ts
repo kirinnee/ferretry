@@ -160,7 +160,7 @@ export class Seats {
       return { kind: 'waits', why: inLine(seen.waitsFor), ferret };
     }
     if (nowMs() - since <= minutes * 60_000) return { kind: 'runs', ferret };
-    await ferrets.stopAll(ferret, `its ${String(minutes)} minutes are over`);
+    await ferrets.stopAll(ferret, `its ${String(Math.round(minutes))} minutes are over`);
     return { kind: 'ended', ferret, overTime: true };
   }
 }

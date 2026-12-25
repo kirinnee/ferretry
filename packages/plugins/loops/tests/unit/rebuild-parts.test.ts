@@ -417,7 +417,31 @@ describe('the engine’s ferrets', () => {
 
     it('should be finished when its own done ended it, or no cause is on record', async () => {
       expect(await reading(stopped({ kind: 'completed' }), { kind: 'unavailable' })).toEqual({ standing: 'ended' });
-      expect(await reading(stopped(), { kind: 'unavailable' })).toEqual({ standing: 'ended' });
+    });
+
+    it('should not be finished when no cause is on record, and not when it is gone', async () => {
+      expect(await reading(stopped(), { kind: 'unavailable' })).toEqual({
+        standing: 'ended',
+        stop: { by: 'unread', why: 'it ended and no cause is on record', atMs: Date.parse(STAMP) },
+      });
+      const { loop } = port();
+      expect(await loop.look('nobody')).toEqual({
+        standing: 'gone',
+        stop: { by: 'other', why: 'its record is gone', atMs: 0 },
+      });
+    });
+
+    it('should look past the loop’s own stops', async () => {
+      const look = await reading(stopped({ kind: 'stopped' }), {
+        kind: 'read',
+        causes: [
+          line('start', { kind: 'owner' }),
+          line('stop', { kind: 'plugin', id: 'usage' }),
+          line('stop', { kind: 'plugin', id: 'loops' }),
+        ],
+      });
+
+      expect(look).toMatchObject({ stop: { by: 'limit' } });
     });
 
     const STOPS: readonly (readonly [string, Record<string, unknown>, 'limit' | 'other', string])[] = [
@@ -438,6 +462,41 @@ describe('the engine’s ferrets', () => {
       });
 
       expect(look).toEqual({ standing: 'ended', stop: { by, why, atMs: Date.parse(STAMP) } });
+    });
+
+    it('should be on its way back when it stopped and the newest line is no stop, as with Restart CLI', async () => {
+      const look = await reading(stopped({ kind: 'stopped' }), {
+        kind: 'read',
+        causes: [line('start', { kind: 'owner' }), line('revive', { kind: 'owner' })],
+      });
+
+      expect(look).toMatchObject({ standing: 'ended', stop: { by: 'unread' } });
+    });
+
+    it('should say it gave up itself when the stop is its own', async () => {
+      const look = await reading(stopped({ kind: 'stopped' }), {
+        kind: 'read',
+        causes: [line('start', { kind: 'owner' }), line('stop', { kind: 'ferret', id: 'x' })],
+      });
+
+      expect(look).toMatchObject({ stop: { by: 'other', why: 'it gave up and said so: read what it said last' } });
+    });
+
+    it('should know when it was last started or brought back', async () => {
+      const later = '2026-12-25T15:00:00.000Z';
+      const { loop } = port({
+        causes: async () => ({
+          kind: 'read',
+          causes: [
+            line('start', { kind: 'owner' }),
+            line('stop', { kind: 'plugin', id: 'usage' }),
+            { ...line('revive', { kind: 'owner' }), at: later },
+          ],
+        }),
+      });
+
+      expect(await loop.lastStart('x')).toBe(Date.parse(later));
+      expect(await port({ causes: async () => ({ kind: 'unavailable' }) }).loop.lastStart('x')).toBeUndefined();
     });
 
     it('should say what ended it when no stop is on record', async () => {
@@ -480,8 +539,8 @@ describe('the engine’s ferrets', () => {
 
     expect(await loop.look('waits')).toEqual({ standing: 'live', waitsFor: 'memory, 2 ahead of it' });
     expect(await loop.look('runs')).toEqual({ standing: 'live' });
-    expect(await loop.look('over')).toEqual({ standing: 'ended' });
-    expect(await loop.look('nobody')).toEqual({ standing: 'gone' });
+    expect(await loop.look('over')).toMatchObject({ standing: 'ended' });
+    expect(await loop.look('nobody')).toMatchObject({ standing: 'gone' });
     // Stopped by a computer restart and still on its way back: today's one rule says so, and it is asked.
     expect(await withToday('live').look('over')).toEqual({ standing: 'live' });
     const loading = port({ rosterComplete: async () => false });

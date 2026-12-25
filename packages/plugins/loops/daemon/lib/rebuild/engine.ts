@@ -426,6 +426,11 @@ export class RebuildEngine {
     });
   }
 
+  /** When the builder's present run began: the later of its row and its newest start or revive. */
+  private async clockOf(row: Pick<SeatRow, 'savedAt' | 'startedAt'>, ferret: string): Promise<number> {
+    return Math.max(row.savedAt, row.startedAt ?? 0, (await this.deps.ferrets.lastStart(ferret)) ?? 0);
+  }
+
   private stopKey(step: Pick<Step, 'run' | 'round'>, turn: number): string {
     return `${keyOf(step.run)}:${String(step.round.n)}:${String(turn)}`;
   }
@@ -456,12 +461,13 @@ export class RebuildEngine {
     if (stop.by === 'other') return await unfinished(stop.why);
     const row = rows.find(each => each.slot === BUILDER_SEAT && each.visit === turn);
     if (row === undefined) return 'waits';
-    const tree = await folder.snapshot();
-    if (!tree.ok) return await this.trouble(step, 'the work folder', tree.error);
     const key = this.stopKey(step, turn);
     let seen = this.limitStops.get(key);
+    // Looked at once per stop: the folder is read whole, and a limit may wait for days.
     if (seen?.endedAt !== stop.atMs) {
-      const since = Math.max(row.savedAt, row.startedAt ?? 0);
+      const tree = await folder.snapshot();
+      if (!tree.ok) return await this.trouble(step, 'the work folder', tree.error);
+      const since = await this.clockOf(row, ended.ferret);
       seen = {
         endedAt: stop.atMs,
         tree: tree.value,
@@ -554,14 +560,26 @@ export class RebuildEngine {
       return await this.keeper.look(
         row,
         row.ferret,
-        // A woken builder's clock began when it was woken; a fresh one's when it left the start line.
-        Math.max(row.savedAt, row.startedAt ?? 0),
+        // A woken builder's clock began when it was woken; a fresh one's when it left the start line; one somebody else brought back (the owner
+        // after the limit, the Warden) began when that happened, never at the first start.
+        await this.clockOf(row, row.ferret),
         settings.minutes.builder - (this.limitStops.get(this.stopKey(step, turn))?.ranMs ?? 0) / 60_000,
       );
     const before = mine.findLast(each => each.visit < turn && each.ferret !== null)?.ferret;
     if (before !== undefined && before !== null) {
+      // A fresh start already asked for this row (its answer may not have come home) is never beside a wake of the old builder: the same
+      // request id finds the same ferret. What cannot be read is no "nothing": no wake and no start in this look, and it is asked again.
+      const held = await this.deps.ferrets.reserved(row.requestId);
+      if (held === 'unreadable') return { kind: 'moved' } as const;
+      if (held === 'held') return await this.keeper.launch(place, row);
       const words = await this.deps.ledger.promptOf(row);
       if (words === undefined || !(await this.holds(step))) return { kind: 'moved' } as const;
+      // One that still runs is stopped first: Ferrets would say the wake went out and type nothing.
+      if (
+        (await this.deps.ferrets.look(before)).standing === 'live' &&
+        (await this.deps.ferrets.stopAll(before, 'it is woken for a further turn')) > 0
+      )
+        return { kind: 'fails', why: 'the builder still runs and cannot be stopped before it is woken' } as const;
       const woken = await this.deps.ferrets.wake(before, words);
       if (woken.ok) {
         // The run ended while it was woken: the builder runs on in a folder nobody looks after, so it is stopped here.

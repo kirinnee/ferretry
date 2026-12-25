@@ -48,4 +48,4 @@ A git repository a builder starts or clones inside the folder comes in as its fi
 
 The lead's message after a pass names the commit and how to take it, and to push once, after the last plan. What the tables have no word for is kept in one small file per task, `state/loops/rebuild/<task>.json` (the book), outside the repository.
 
-A pass is not yet a yes to a merge. GitHub first sees the commit when the lead pushes it, so a ferret may merge a passed commit only when, at that moment, every check GitHub reports on it is green and the ones the plan names and the target branch requires are among them. What cannot be read counts as not green; the owner can always merge on GitHub.
+A pass is not yet a yes to a merge. GitHub first sees the commit when the lead pushes it, so a ferret may merge a passed commit only when, at that moment, every check that the plan names or the target branch requires has passed on it there, and nothing has failed. There must be at least one such check: silence is not green, because right after a push GitHub reports nothing. In a project where nobody names one, or where the checks cannot be read, the owner merges on GitHub.

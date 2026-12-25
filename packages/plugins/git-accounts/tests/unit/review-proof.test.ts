@@ -35,18 +35,18 @@ describe('the judge’s pass covers a merge only when it is on this head for eve
 
   test('no pass, a pass on an older head, or one linking task without it: no proof, named', async () => {
     const none = await reviewProof(facts([task('F1')], []), REQUEST);
-    expect(none).toEqual({ passed: false, why: 'the rounds have not passed F1 on this commit, or a check on GitHub is not green on it' });
+    expect(none).toEqual({ passed: false, why: 'the rounds have not passed F1 on this commit, or the GitHub checks that its plan names or the branch requires (at least one) have not all passed on it' });
     const moved = await reviewProof(facts([task('F1')], ['F1']), { ...REQUEST, headSha: 'b'.repeat(40) });
     expect(moved).toMatchObject({ passed: false });
     const second = await reviewProof(facts([task('F1'), task('F2')], ['F1']), REQUEST);
-    expect(second).toEqual({ passed: false, why: 'the rounds have not passed F2 on this commit, or a check on GitHub is not green on it' });
+    expect(second).toEqual({ passed: false, why: 'the rounds have not passed F2 on this commit, or the GitHub checks that its plan names or the branch requires (at least one) have not all passed on it' });
   });
 
   test('a closed child that links the pull request never blocks the proof; an open one still does', async () => {
     expect(await reviewProof(facts([task('F1'), task('F2')], ['F1'], ['F2']), REQUEST)).toEqual({ passed: true });
     expect(await reviewProof(facts([task('F1'), task('F2')], ['F2'], ['F2']), REQUEST)).toEqual({
       passed: false,
-      why: 'the rounds have not passed F1 on this commit, or a check on GitHub is not green on it',
+      why: 'the rounds have not passed F1 on this commit, or the GitHub checks that its plan names or the branch requires (at least one) have not all passed on it',
     });
     expect(await reviewProof(facts([task('F2')], [], ['F2']), REQUEST)).toEqual({
       passed: false,
