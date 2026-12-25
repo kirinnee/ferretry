@@ -1192,6 +1192,7 @@ export class DaemonClient {
       else this.#backoff.forget(key);
     }
     // A locked machine answers nothing but its exempt routes, so this one was unlocked elsewhere (another window).
+    // A late answer to a request from before the lock looks the same and costs one refused dial.
     if (answer.status < 400 && !exempt && this.#locked()) this.noteConfirmed();
     return answer;
   }
@@ -1513,6 +1514,7 @@ export class DaemonClient {
   ): TransportSocket {
     let inner: TransportSocket | undefined;
     let closed = false;
+    let stopWaiting: (() => void) | undefined;
     const abandon = (): void => {
       if (closed) return;
       closed = true;
@@ -1522,7 +1524,10 @@ export class DaemonClient {
     void (async () => {
       while (!closed && !this.#stopped) {
         if (this.#socketsHeld()) await this.#ready;
-        else if (listeners.extra === 'wait' && this.#locked()) await this.#unaskedChange();
+        else if (listeners.extra === 'wait' && this.#locked())
+          await new Promise<void>(heard => {
+            stopWaiting = this.#onceUnasked(heard);
+          });
         else break;
       }
       this.#waitingSockets.delete(abandon);
@@ -1546,6 +1551,7 @@ export class DaemonClient {
       close: (code, reason) => {
         if (closed) return;
         closed = true;
+        stopWaiting?.();
         inner?.close(code, reason);
       },
     };
@@ -1556,17 +1562,16 @@ export class DaemonClient {
     return this.#unasked?.kind === 'unlock';
   }
 
-  /** Resolves when {@link #unasked} changes next, or the client stops. */
-  async #unaskedChange(): Promise<void> {
-    await new Promise<void>(resolve => {
-      const over = (): void => {
-        this.#unaskedListeners.delete(over);
-        this.#waitingSockets.delete(over);
-        resolve();
-      };
-      this.#unaskedListeners.add(over);
-      this.#waitingSockets.add(over);
-    });
+  /** Tells `heard` once: when {@link #unasked} changes next, when the client stops, or when the returned function is called. */
+  #onceUnasked(heard: () => void): () => void {
+    const over = (): void => {
+      this.#unaskedListeners.delete(over);
+      this.#waitingSockets.delete(over);
+      heard();
+    };
+    this.#unaskedListeners.add(over);
+    this.#waitingSockets.add(over);
+    return over;
   }
 
   /** No live list yet, or a reconnect's re-read has not answered. */
