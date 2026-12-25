@@ -158,11 +158,12 @@ describe('the board of a machine that removed this device', () => {
       await settleUntil(() => page.shows(TITLE), 'the kept task, before any answer', interact);
       expect(page.runtime.isRefused('ws')).toBe(false);
       expect(page.shows('What changed on Laptop since then is not here yet.')).toBe(true);
-      expect(page.shows('A project on Laptop')).toBe(true);
+      expect(page.shows('atlas')).toBe(true);
 
       verdict.reject(new RelaySessionError('this device is not accepted', RELAY_CLOSE_CODES.authRejected));
       await settleUntil(() => page.runtime.isRefused('ws'), 'the refusal', interact);
       expect(page.shows(TITLE)).toBe(false);
+      expect(page.shows('atlas')).toBe(false);
       expect(page.view.container.querySelector('.fy-board')).toBeNull();
     } finally {
       await page.view.unmount();
@@ -175,6 +176,7 @@ describe('the board of a machine that removed this device', () => {
       for (let turn = 0; turn < 40; turn += 1)
         await interact(() => new Promise<void>(resolve => setImmediate(resolve)));
       expect(after.shows(TITLE)).toBe(false);
+      expect(after.shows('atlas')).toBe(false);
     } finally {
       await after.view.unmount();
     }

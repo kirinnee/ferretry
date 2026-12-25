@@ -60,6 +60,20 @@ export class AskQueryError extends Error {
   readonly code = 'bad-query';
 }
 
+/** What the program knows of a ferret's result and the item leaves out (see {@link AsksApiV2.addFact}). */
+export interface ItemFact {
+  /** One line for the item's first words; left out when they say it already. */
+  readonly line?: string;
+  /** What an item that only wants to be read asks for from now on; any other item keeps its own question. */
+  readonly offer?: {
+    readonly need: string;
+    /** Two or three presses, the first one recommended. */
+    readonly options: readonly { readonly label: string; readonly detail: string }[];
+    readonly why: string;
+    readonly after: string;
+  };
+}
+
 /**
  * AsksApi v2 (PLAN §1, §2.1, §4): one agenda per machine, machine-wide `A<n>` ids, Find-shaped reads, and exactly-once
  * mutations. Every mutation takes a request id; the same id from the same caller with the same payload returns the first
@@ -157,6 +171,12 @@ export interface AsksApiV2 {
   readTopic?(topic: AskRef): Promise<TopicRead | undefined>;
   /** An agenda as Asks reads it (its tasks, thread and replies), or `undefined` when the id is no agenda. Read-only. Absent on a build with no topics. */
   readAgenda?(agenda: AskRef): Promise<AgendaRead | undefined>;
+  /**
+   * Puts a fact on the item in which `by` (the ferret that raised it) told a result: the line stands before its words, and a Got it
+   * (with its `after` and the sentence that asks for it) becomes the offered choice, whose answer reaches the ferret like any other. One he already put away with Got it comes back with it; never one he
+   * answered otherwise, dismissed, or a Request. `false`: nothing was written. ONLY the Board's view has this. Absent on a build with no topics.
+   */
+  addFact?(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(
     topic: AskRef,

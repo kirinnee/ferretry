@@ -678,6 +678,11 @@ export class BoardService {
     return outcome;
   }
 
+  /** The owner has the result of this tiny task and its ferret said no done (`tiny-done.ts`): it ends as with one. */
+  async resultTold(id: TaskId): Promise<void> {
+    await this.recorded.told(id);
+  }
+
   /** One action on one task. */
   async act(id: TaskId, request: TaskActionRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
     // An assign is judged inside the write: a helper that is the task's assignee may hand it down (`decide`).

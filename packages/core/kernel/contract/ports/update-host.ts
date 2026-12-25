@@ -16,7 +16,7 @@ export type UpdateLaunchOutcome = { readonly kind: 'started' } | { readonly kind
 
 /**
  * The daemon's own update seam (today's `DaemonUpdateService` host parts): the release this build carries, what the
- * running executable is, and one launch: `<fy> update --run --to <target> --report <report>` (the verb is the host's
+ * running executable is, and one launch: `<fy> update --run --yes --to <target> --report <report>` (the verb is the host's
  * `UPDATE_LAUNCH_VERB`), detached in its own process group so it survives the daemon's restart. The plugin's declared
  * state files `report` and `log` (its manifest `data.state`) say where the report is written and the output is
  * appended; the host spells neither path. No other command.

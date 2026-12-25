@@ -193,6 +193,13 @@ describe('projects of a machine that has not said its list', () => {
     ]);
   });
 
+  it('are left alone when this device kept their name, one by one', () => {
+    const rows = [row(laptop, 'Laptop', PROJECT), row(laptop, 'Laptop', OTHER_PROJECT)];
+    expect([...unnamedProjects(rows, (_daemon, project) => project === PROJECT)]).toEqual([
+      [OTHER_PROJECT, 'A project on Laptop'],
+    ]);
+  });
+
   it('are left alone once the machine said its list', () => {
     const rows = [row(laptop, 'Laptop', PROJECT), row(workstation, 'Workstation', 'p3')];
     expect([...unnamedProjects(rows, daemonId => daemonId === laptop.daemonId).keys()]).toEqual(['p3']);
