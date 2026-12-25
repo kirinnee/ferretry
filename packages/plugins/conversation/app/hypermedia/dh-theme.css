@@ -205,6 +205,9 @@
   --ls-data: normal;
   --ls-data-xl: normal;
 
+  /* A wide table scrolls in the message's own column; Durian would let it stand out of the text on both sides. */
+  --dh-table-max: 100%;
+
   /* ---- shape: the style's corners, strokes and shadows ---- */
   --r-s: calc(var(--hm-radius, 9px) * 0.6);
   --r-m: var(--hm-radius, 9px);
