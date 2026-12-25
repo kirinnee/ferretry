@@ -116,7 +116,10 @@ export default implementDaemon(manifest, {
       warn,
     });
     // The two objects (topics, agendas): asks written whole; what still runs on a topic is asked of Board and Loops at each pruning.
+    /** Asked at each call: the Topics plugin is live while it takes `topics.live`. ONE fact, read by the service's writes and by this view. */
+    const topicsLive = (): boolean => hooks.provider(TopicsLive, 'topics') !== 'unavailable';
     const topics = new TopicsService({
+      topicsLive,
       store,
       asks: v2,
       clock: { now },
@@ -237,8 +240,6 @@ export default implementDaemon(manifest, {
       ),
     );
 
-    /** Asked at each call: the Topics plugin is live while it takes `topics.live`. */
-    const topicsLive = (): boolean => hooks.provider(TopicsLive, 'topics') !== 'unavailable';
     // The topic object's five routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
     // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
     const objectRoutes = splitObjectRoutes(

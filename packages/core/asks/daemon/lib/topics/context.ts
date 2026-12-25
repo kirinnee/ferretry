@@ -22,6 +22,11 @@ export interface TopicsServiceDeps {
     (key: 'board'): TopicActivitySource | 'unavailable';
     (key: 'loops'): WatchActivitySource | 'unavailable';
   };
+  /**
+   * Whether the Topics plugin is on, asked at EACH call (a failed plugin counts as off). Absent means on, as before the plugin existed.
+   * The one fact the writes read: with topics off an item is written with its own id as topic, nothing is archived, no topic is woken.
+   */
+  readonly topicsLive?: () => boolean;
 }
 
 export interface TopicsContext {
