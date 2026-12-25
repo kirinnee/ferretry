@@ -222,3 +222,68 @@ describe('after Enter, a text that stands only in the chat above the box is not 
     should(composerHolds(other, text, 'chars')).equal(false);
   });
 });
+
+/**
+ * The same folded box at a phone's width (50), a laptop's (80) and a wide screen's (120). The text width is the pane's
+ * columns less 4; a paragraph is wrapped here by a plain loop of its own, never by the reader's, so the two can disagree.
+ */
+describe('a folded box at other widths', () => {
+  const PARAGRAPH =
+    'the round is moved to built and the task has no live pull request linked while auto merge is not armed so merge only this exact commit when your topic grant covers it or the owner is asked and otherwise tell the owner it is ready';
+
+  /** `words` wrapped greedily into rows no wider than `width`, one row per entry. */
+  const wrapped = (words: readonly string[], width: number): readonly string[] => {
+    const rows: string[] = [];
+    let row = '';
+    for (const word of words) {
+      if (row !== '' && row.length + 1 + word.length > width) {
+        rows.push(row);
+        row = word;
+      } else row = row === '' ? word : `${row} ${word}`;
+    }
+    return [...rows, row];
+  };
+  const bar = (columns: number, label = ''): string =>
+    `${'─'.repeat(3)}${label === '' ? '' : ` ${label} `}`.padEnd(columns, '─');
+  const box = (columns: number, hidden: number, shown: readonly string[], below = ''): string =>
+    [
+      '✻ Churned for 7s · done 7:27 AM',
+      '',
+      bar(columns, `↑ ${hidden} more`),
+      ...shown.map(row => `  ${row}`),
+      bar(columns, below === '' ? '' : `↓ ${below} more`),
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+    ].join('\n');
+
+  for (const columns of [50, 80, 120]) {
+    it(`should prove a ${columns}-column paragraph that wraps over many rows`, () => {
+      const text = Array.from({ length: 4 }, () => PARAGRAPH).join(' ');
+      const rows = wrapped(text.split(' '), columns - 4);
+      should(rows.length).be.above(5);
+      should(rowsOf(text, columns)).equal(rows.length);
+      const hidden = 2;
+      should(tallTailEndsPayload(box(columns, hidden, rows.slice(hidden)), text)).equal(true);
+    });
+
+    it(`should prove nothing at ${columns} columns when the box counts one more hidden row than the text takes`, () => {
+      const text = Array.from({ length: 4 }, () => PARAGRAPH).join(' ');
+      const rows = wrapped(text.split(' '), columns - 4);
+      should(tallTailEndsPayload(box(columns, 3, rows.slice(2)), text)).equal(false);
+    });
+
+    it(`should prove nothing at ${columns} columns when a person's words follow the end`, () => {
+      const text = Array.from({ length: 4 }, () => PARAGRAPH).join(' ');
+      const rows = [...wrapped(text.split(' '), columns - 4)];
+      rows[rows.length - 1] = `${rows[rows.length - 1]} typed by hand`;
+      should(tallTailEndsPayload(box(columns, 2, rows.slice(2)), text)).equal(false);
+    });
+  }
+
+  it('should prove nothing from a box scrolled to the middle (rows hidden above AND below)', () => {
+    const text = Array.from({ length: 4 }, () => PARAGRAPH).join(' ');
+    const rows = wrapped(text.split(' '), 76);
+    const middle = rows.slice(3, rows.length - 2);
+    should(tallTailEndsPayload(box(80, 3, middle, '2'), text)).equal(false);
+    should(composerHoldsOtherText(box(80, 3, middle, '2'), { x: 2, y: 3 }, text)).equal(true);
+  });
+});
