@@ -157,7 +157,7 @@ describe('LongProcessService', () => {
 
 /** A real Claude screen: its own running clock and token count move by themselves under the command's last output. */
 const claudeScreen = (minute: number, output: string): string =>
-  [output, '', `✻ Running… (${minute}m ${(minute * 7) % 60}s · ↓ ${minute * 321} tokens · esc to interrupt)`, '', '──────────────────────────────', '> ', '  ? for shortcuts'].join('\n');
+  [output, '', `✻ Running… (${minute}m ${(minute * 7) % 60}s · ↓ 1200 tokens · esc to interrupt)`, '', '──────────────────────────────', '> ', '  ? for shortcuts'].join('\n');
 
 describe('the rows a reader asked for', () => {
   it('a quiet real build under a moving Claude clock, processor growing = never a word', () => {
