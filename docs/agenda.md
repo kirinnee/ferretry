@@ -159,9 +159,12 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
   one). So a ferret's question is never lifted into the Requests, and the owner's yes to it never marks the part's raise `covered`. A ferret's raise waits at most 24 hours (`expiresAt` is kept there), so a stale
   row of its own holds nothing for long.
 - **Expiry.** The sweep is the job that already wakes snoozes (`asks-wake`, every 30 s); there is no second timer. In the ask's own queue and ONE
-  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`), moves the
-  agenda to the Inbox (`place: inbox`, `expired` on the read) and marks it applied, so a crash leaves all of it or none and a second sweep does
-  nothing. The agenda stays open: **the owner can still answer it in the Inbox.**
+  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`) and marks it applied
+  (`expired` on the read), so a crash leaves all of it or none and a second sweep does nothing.
+  - **A Request the program raised is closed** (close reason `expired`): it stays a Request, marked ended, and waits for nobody. A late press is refused
+    with "This request has ended: its time ran out. Nothing was done." One that an older build ended and left open in the Inbox is closed the same way at
+    the first sweep, with no word to anybody. What waits until it is settled (a held setting, an ended login) has no expiry and never ends by the clock.
+  - **A ferret's own row with request fields is an item**: it moves to the Inbox (`place: inbox`) and stays open, and the owner can still answer it there.
 - **Nothing says yes for the owner.** A choice round names its yes options (`yes`), a default can never be one, and the rule is re-checked on EVERY write of the
   round (a promotion, the raiser's whole write, the round after a reply): a round that drops an option the Request names is refused. The sweep skips a Request
   whose round is answering (the owner's answer is still being applied), so a default never follows a yes and a stuck row never holds the head of the sweep; a round
@@ -170,7 +173,7 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
 - **Only the owner answers one.** A lead cannot answer or snooze a Request (one in the Requests, or one whose default already ran), even one it promoted:
   `403 A lead cannot answer a Request`. A lead cannot promote an expired one either (`409`: its default was already applied: raise it again), and cannot
   close or dismiss a promoted or expired one (`403 A lead cannot close a Request`): that is the owner's, and the raiser keeps `end`.
-- **A late Allow asks again.** The owner may still answer an expired Request in the Inbox, but it offers no yes: a late yes is recorded for the raiser as
+- **A late Allow asks again.** The owner may still answer a ferret's expired row in the Inbox, but it offers no yes: a late yes is recorded for the raiser as
   `effect: ask-again` (never a second act after the default), and the raiser raises a fresh Request. A late refusal is a plain answer.
 - **Ends with its cause.** `endRequest(ref, reason)` (`POST /v1/requests/:id/end`) closes it with `ended: reset | signed-in-elsewhere | resolved | cleared` and answers
   `{ended: true}`. An ANSWERED Request is not closed but **stops covering and joining**: a new cause with the same key raises its own Request and is never

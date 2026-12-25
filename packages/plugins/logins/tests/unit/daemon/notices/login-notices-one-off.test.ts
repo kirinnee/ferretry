@@ -33,28 +33,32 @@ function world() {
   let reads = 0;
   let kept: NoticesState = EMPTY;
   const warnings: string[] = [];
-  const notices = new LoginNotices({
-    asks: () => asks,
-    reader: {
-      rows: async () => {
-        reads += 1;
-        if (reads > 1 && later === 'down') throw new Error('the logins are unreadable');
-        return reads > 1 && later !== undefined && later !== 'down' ? later : rows;
+  const make = () =>
+    new LoginNotices({
+      asks: () => asks,
+      reader: {
+        rows: async () => {
+          reads += 1;
+          if (reads > 1 && later === 'down') throw new Error('the logins are unreadable');
+          return reads > 1 && later !== undefined && later !== 'down' ? later : rows;
+        },
       },
-    },
-    memory: {
-      read: async () => kept,
-      write: async next => {
-        kept = next;
+      memory: {
+        read: async () => kept,
+        write: async next => {
+          kept = next;
+        },
       },
-    },
-    subscriptionReminders: false,
-    nowMs: () => T0,
-    warn: message => warnings.push(message),
-  });
+      subscriptionReminders: false,
+      nowMs: () => T0,
+      warn: message => warnings.push(message),
+    });
+  const notices = make();
   return {
     asks,
     notices,
+    /** The service of the next process, over the same asks and the same memory. */
+    restarted: make,
     /** What an older build made beside the request of this sign-in. */
     twin: async (key: string) => await asks.oneOff?.({ key, title: 'The same again', premise: 'p', after: 'a' }),
     warnings,
@@ -120,6 +124,60 @@ describe('the "needs signing in again" request is a one-off request', () => {
     w.set([alive()]);
     await w.notices.reconcile();
     expect(await w.open(oneOffKey(key))).toBeUndefined();
+  });
+
+  const waited = (...waiters: string[]): LoginNoticeRow => ({ ...dead(), waiting: waiters.length, waiters });
+
+  it('put away, it comes back once for each ferret that starts to wait for the login, and for nothing else', async () => {
+    const w = world();
+    const key = endedEntry('claude-4', 3);
+    const look = async (row: LoginNoticeRow) => {
+      w.set([row]);
+      await w.notices.reconcile();
+      return (await w.open(key)) !== undefined;
+    };
+    const putAway = async (id: string) =>
+      await w.asks.close((await w.open(key))?.id as never, { reason: 'dismissed' }, { requestId: id });
+    expect(await look(waited('api-fix'))).toBe(true);
+    await putAway('away-1');
+    // the same one, nobody, the same one again, and a look that could not read the ferrets: he knows of it
+    expect(await look(waited('api-fix'))).toBe(false);
+    expect(await look(waited())).toBe(false);
+    expect(await look(waited('api-fix'))).toBe(false);
+    expect(await look({ ...dead(), waiting: 0 })).toBe(false);
+    expect(await look(waited('api-fix'))).toBe(false);
+    // another one in its place: as many as before, and still he is asked, once
+    expect(await look(waited('docs-fix'))).toBe(true);
+    expect((await w.notices.reconcile()).raised).toBe(0);
+    expect((await w.asks.find({ state: ['open'], limit: 50 })).rows).toHaveLength(1);
+    // one that came while it stood there was in its words: put away, it is quiet for all three
+    expect(await look(waited('docs-fix', 'ci-fix'))).toBe(true);
+    await putAway('away-2');
+    expect(await look(waited('api-fix', 'docs-fix', 'ci-fix'))).toBe(false);
+    // a new sign-in that ends is a new request, whoever waits
+    w.set([alive()]);
+    await w.notices.reconcile();
+    w.set([{ ...waited('api-fix'), signInCounter: 5, ended: { ...(dead().ended as object), signIn: 5 } as never }]);
+    await w.notices.reconcile();
+    expect(await w.open(endedEntry('claude-4', 5))).toBeDefined();
+  });
+
+  it('put away, a restart alone does not bring it back, not even when the first look cannot read the ferrets', async () => {
+    const w = world();
+    const key = endedEntry('claude-4', 3);
+    w.set([waited('api-fix', 'docs-fix')]);
+    await w.notices.reconcile();
+    await w.asks.close((await w.open(key))?.id as never, { reason: 'dismissed' }, { requestId: 'away' });
+    const fresh = w.restarted();
+    w.set([{ ...dead(), waiting: 0 }]);
+    await fresh.reconcile();
+    w.set([waited('api-fix', 'docs-fix')]);
+    await fresh.reconcile();
+    await fresh.reconcile();
+    expect(await w.open(key)).toBeUndefined();
+    w.set([waited('api-fix', 'docs-fix', 'ci-fix')]);
+    await fresh.reconcile();
+    expect(await w.open(key)).toBeDefined();
   });
 
   it('finishes a close that stopped half way: the notice closed, the agenda still open', async () => {

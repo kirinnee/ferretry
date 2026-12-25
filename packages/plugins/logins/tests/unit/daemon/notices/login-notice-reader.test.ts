@@ -5,7 +5,7 @@ import { loginNoticeReader } from '../../../../daemon/lib/notices/index.ts';
 
 const view = (over: Record<string, unknown>) => ({ id: 'claude-4', ...over }) as unknown as LoginView;
 const ended = { signIn: 3, reason: 'revoked' as const, since: '2026-12-08T17:00:00.000Z' as Instant };
-const ferret = (login: string | undefined) => ({ login }) as never;
+const ferret = (login: string | undefined, id = 'f-0') => ({ id, login }) as never;
 
 describe('the notice reader', () => {
   it('counts live ferrets per ended login (not other logins), and carries label, counter and token issue time', async () => {
@@ -15,22 +15,39 @@ describe('the notice reader', () => {
       ferrets: () => ({
         list: async filter => {
           expect(filter).toEqual({ live: true });
-          return [ferret('claude-4'), ferret('claude-4'), ferret('other'), ferret(undefined)];
+          return [ferret('claude-4', 'f-1'), ferret('claude-4', 'f-2'), ferret('other'), ferret(undefined)];
         },
       }),
     });
     const [first, second] = await reader.rows();
-    expect(first).toEqual({ id: 'claude-4', label: 'Work', signInCounter: 3, ended, waiting: 2 });
+    expect(first).toEqual({
+      id: 'claude-4',
+      label: 'Work',
+      signInCounter: 3,
+      ended,
+      waiting: 2,
+      waiters: ['f-1', 'f-2'],
+    });
     expect(second).toEqual({ id: 'tok', tokenIssuedAt: '2026-01-01T00:00:00.000Z' as Instant });
   });
 
-  it('reads no ferrets as none waiting, and never throws', async () => {
+  it('names nobody when the ferrets were read and none is on it', async () => {
+    const reader = loginNoticeReader({
+      list: async () => ({ logins: [view({ ended })] }),
+      tokenIssuedAt: () => undefined,
+      ferrets: () => ({ list: async () => [] }),
+    });
+    expect((await reader.rows())[0]).toMatchObject({ waiting: 0, waiters: [] });
+  });
+
+  it('reads no ferrets as none waiting without naming any (not known is not none), and never throws', async () => {
     const off = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
       ferrets: () => undefined,
     });
     expect((await off.rows())[0]?.waiting).toBe(0);
+    expect((await off.rows())[0]).not.toHaveProperty('waiters');
     const broken = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
@@ -41,5 +58,6 @@ describe('the notice reader', () => {
       }),
     });
     expect((await broken.rows())[0]?.waiting).toBe(0);
+    expect((await broken.rows())[0]).not.toHaveProperty('waiters');
   });
 });
