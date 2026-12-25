@@ -59,13 +59,13 @@ export const RoundRuntimesSchema = z
       context.addIssue({
         code: 'custom',
         path: ['verifier'],
-        message: 'a verifier may not run on the builder’s runtime: it would believe what the builder believed',
+        message: `verifier ${runtimes.verifier ?? runtimes.builder} is also the builder (${runtimes.builder}): give --verifier another runtime (\`fy recommend\` lists the usable ones by the name --verifier takes). Only one here? The owner adds a second in Settings > Runtimes; until then leave the verifier out and it runs on the first reviewer's.`,
       });
     if (runtimes.reviewers.includes(runtimes.builder))
       context.addIssue({
         code: 'custom',
         path: ['reviewers'],
-        message: 'a reviewer may not run on the builder’s runtime: it would find what the builder did not',
+        message: `reviewer ${runtimes.builder} is also the builder (${runtimes.builder}): give --reviewer another runtime (\`fy recommend\` lists the usable ones by the name --reviewer takes). Only one here? The owner adds a second in Settings > Runtimes; until then this task cannot be reviewed.`,
       });
   });
 export type RoundRuntimes = z.infer<typeof RoundRuntimesSchema>;
