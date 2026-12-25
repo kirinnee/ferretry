@@ -748,6 +748,25 @@ describe('an end from outside', () => {
     expect((await r.run())?.state).toBe('passed');
   });
 
+  it('should stop a ferret that was just starting when the loop ended: nothing else knows it', async () => {
+    const r = await rebuildRig();
+    const { start } = r.fakes.loopFerrets;
+    r.fakes.loopFerrets.start = async request => {
+      const started = await start(request);
+      const run = await r.run();
+      if (run?.state === 'active')
+        await r.ledger.decide(run, undefined, { state: 'stopped', reason: 'enough', at: r.fakes.now }, []);
+      return started;
+    };
+
+    await r.tick();
+
+    const [ferret] = r.fakes.seated;
+    expect(ferret?.state).toBe('ended');
+    expect(await r.rounds.roles('F12', 1)).toEqual([]);
+    expect((await r.run())?.state).toBe('stopped');
+  });
+
   it('should ask again to stop a ferret that did not, and keep its folder until then', async () => {
     const r = await rebuildRig();
     await r.tick();
