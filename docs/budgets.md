@@ -286,11 +286,40 @@ same work on another login (it names one that is not held), or wait for the rese
 who wants an existing ferret on another login moves it with `fy ferret move <id> -a <runtime>`. A ferret stopped for its budget is not
 a crash: the Warden does not revive it and auto-resume after a restart skips it.
 
-The budget check runs on its **own timer**, not the Warden sweep, so it holds with the Warden switched off, and
-the hard stop never waits on the publish: a fleet that will not publish (a broken runtime elsewhere) does not
-keep a login's ferrets running past their hard limit. A check whose inputs cannot be read — the published
-manifest, the sessions, the prices — is skipped whole: the last standing and holds stay, rather than reading as
-nothing spent and lifting every hold.
+The budget check runs on its **own timer**, not the Warden sweep, so it holds with the Warden switched off.
+
+**The check never hangs.** One step a minute, and every wait inside it has a time limit on the kernel's clock, so one thing that never
+answers can never hold the next minute (a second call used to join the running one, so a stuck wait stopped every later minute until a
+restart). The limits are numbers with a reason: a polite stop takes at most about 12 s today (5 s of grace for the session to end by itself,
+then two steps of 2 s for what is left of its tree), so a stop gets 20 s; the configuration 5 s; the measure 15 s as a whole; the publish
+10 s; one login's whole enforce 30 s; the whole step ends within 50 s. The step runs in this order:
+
+1. **Read the configuration.** One that is late or refuses leaves the LAST limits in force (and nothing is closed on it).
+2. **Measure.** The meter limits each of its own waits (the list of ferrets, one ferret's login history, the read of the cells, 5 s each) and
+   never asks one again beside one that still runs. A wait that is late is NOT "nothing spent": a history that does not answer leaves every login
+   reading "at least" (which logins that ferret ever ran on is not known), a read that does not answer leaves the ferrets it was for unread, a list
+   of ferrets that does not answer leaves what was held and every login "at least"; every login is still counted on and a late answer is dropped.
+   A measure that is late as a whole is the same: **the old spend stays, but the limits, the periods and the clock are those of now.** A raise by
+   the owner takes effect at once; a period that is over stops nobody on its old spend.
+3. **Stop, and publish beside it.** Every login past its hard limit is stopped at the same time, each login on its own, a few ferrets (4) of one
+   login at a time, and the publish of the holds runs beside the stops (remember and republish are two waits of their own). A stop that is late
+   counts as not stopped yet for this minute ("could not stop yet" in the notice) and is looked at again next minute. A wait that is late is never
+   started a second time beside one that still runs: a ferret is never asked to stop twice at once and the meter never refreshes twice at once.
+4. **Tell the owner, outside the step.** What the stops found is kept, and a telling pass tells one login at a time after the step has ended, each
+   wait (the told record, the last session, the alternative, the raise) within its limit. A ferret stopped in an earlier minute before the notice
+   went is still named. The raise of an item that lands after the minute gave up on it counts as told; a repeated raise that Asks refuses as
+   "this request id was used with other words" (the words change every minute) means the item stands, and the Warden's event and the told record
+   go on from there. The told record has ONE writer at a time, is never reset, and keeps its 14-day clean-up. A told record that does not answer
+   is not "not told": nothing is raised until it does.
+5. **Close old items**, after the telling (a new item first, then the old ones), each wait within its limit, as before.
+
+What is left running after a step (a late stop, a late raise) holds nothing: the daemon's shutdown does not wait for it. Declared: a stop that
+never answers keeps its ferret out of every later stop of that login until it does, and four such stops on one login keep that login's
+other ferrets from being stopped (they read "could not stop yet" every minute) — Ferrets' own stop has deadlines, so this is a stop that cannot
+end at all.
+
+A check whose configuration cannot be read in time keeps the last limits; one whose sessions or prices cannot be read leaves the last standing
+and holds, rather than reading as nothing spent and lifting every hold.
 Which (login, period) the owner was told about is kept in `<FY_HOME>/state/budget-told.json`, so a restart
 never sends a notice twice, and the daemon also remembers them itself, so a record it cannot write does not
 turn one notice into one a minute. The holds last published are kept in `<FY_HOME>/state/budget-holds.json` and read

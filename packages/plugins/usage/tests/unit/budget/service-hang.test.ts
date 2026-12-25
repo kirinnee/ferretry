@@ -98,6 +98,14 @@ interface Rig {
   notifyCalls: number;
   /** The most stops that ran at the same time. */
   mostStopsAtOnce: number;
+  /** The owner's open limit notices, and the ones closed. */
+  open: { ref: string; id: string }[];
+  closed: string[];
+  /** How the roster answers: yes, rejects, or the port is not wired at all. */
+  complete: 'yes' | 'rejects' | 'absent';
+  closeFails: Set<string>;
+  recentFails: boolean;
+  alternativeFails: boolean;
   /** A new service over the same machine: what a restart does. */
   restart: () => void;
   /** The raise lands but its answer comes late (Asks wrote the item), and a repeat is refused as another wording. */
@@ -111,7 +119,7 @@ const BOTH = {
   ],
 } satisfies BudgetConfig;
 
-const rig = (): Rig => {
+const rig = (options: { officeSpend?: number } = {}): Rig => {
   const clock = new Clock();
   const gates = new Map<string, Gate>();
   const gate = (name: string): Gate => {
@@ -120,7 +128,7 @@ const rig = (): Rig => {
     return known;
   };
   const ledgers = { office: new Ledger('office'), home: new Ledger('home') };
-  ledgers.office.spend('2026-10-30T11:50:00Z', 70);
+  ledgers.office.spend('2026-10-30T11:50:00Z', options.officeSpend ?? 70);
   ledgers.home.spend('2026-10-30T11:50:00Z', 70);
   const ferrets = [
     { id: 's1', login: 'office' },
@@ -142,6 +150,12 @@ const rig = (): Rig => {
     notifyCalls: 0,
     mostStopsAtOnce: 0,
     restart: () => undefined,
+    open: [],
+    closed: [],
+    complete: 'yes',
+    closeFails: new Set<string>(),
+    recentFails: false,
+    alternativeFails: false,
     conflictOnRepeat: false,
     service: undefined as unknown as BudgetService,
   };
@@ -196,6 +210,7 @@ const rig = (): Rig => {
       },
       recentSession: async agents => {
         await gate('recentSession').pass();
+        if (world.recentFails) throw new Error('no session record');
         return world.live.find(one => agents.has(one.agent)) ?? session('old', [...agents][0] ?? 'office');
       },
       stop: async one => {
@@ -213,6 +228,7 @@ const rig = (): Rig => {
       },
       alternative: async () => {
         await gate('alternative').pass();
+        if (world.alternativeFails) throw new Error('no logins list');
         return undefined;
       },
       notify: async notice => {
@@ -227,6 +243,25 @@ const rig = (): Rig => {
         if (raisedKeys.has(key)) return;
         raisedKeys.add(key);
         world.raised.push(notice);
+      },
+      notices: {
+        open: async () => {
+          await gate('notices.open').pass();
+          return [...world.open];
+        },
+        close: async id => {
+          if (world.closeFails.has(id)) throw new Error('asks refused the close');
+          world.closed.push(id);
+          world.open = world.open.filter(row => row.id !== id);
+        },
+        ...(world.complete === 'absent'
+          ? {}
+          : {
+              complete: async () => {
+                if (world.complete === 'rejects') throw new Error('the roster could not be read');
+                return true;
+              },
+            }),
       },
       told: {
         read: async () => {
@@ -438,5 +473,94 @@ describe('what the minute check keeps when waits are late', () => {
     const step = await minute(r);
     should(step.done).be.true();
     should(step.tookMs).be.below(MINUTE);
+  });
+});
+
+describe('what the minute check does when a late answer or a refusal comes in the telling', () => {
+  it('should name a ferret whose stop landed after the minute gave up on it as stopped, in the notice that had not gone yet', async () => {
+    const r = rig();
+    r.gate('stop:s1').hang = true;
+    r.gate('told.read').hang = true;
+    await minute(r);
+    r.gate('stop:s1').release();
+    await flush();
+    await minute(r);
+    r.gate('told.read').release();
+    await flush();
+    await minute(r);
+    const office = r.raised.find(notice => notice.login === 'office');
+    should(office?.stopped.map(one => one.id).sort()).eql(['s1', 's2']);
+    should(office?.failed).eql([]);
+  });
+
+  it('should tell on with no alternative and on the last session when those two reads refuse', async () => {
+    const r = rig();
+    r.live = [];
+    r.recentFails = true;
+    await minute(r);
+    // No ferret was running and the last session cannot be read: nobody to tell it on yet; the next minute looks again.
+    should(r.raised).have.length(0);
+    r.recentFails = false;
+    r.alternativeFails = true;
+    await minute(r);
+    should(r.raised).have.length(2);
+  });
+
+  it('should leave a notice a late list cannot show, and go on, when the list of open items never answers', async () => {
+    const r = rig();
+    r.gate('notices.open').hang = true;
+    await minute(r);
+    // The hard limit was not held up by it: both logins were stopped and told.
+    should(r.stopped).containEql('h1');
+    should(r.raised).have.length(2);
+  });
+});
+
+describe('what the closing of old notices needs to be sure of', () => {
+  const item = { ref: 'budget:office:daily:2026-10-31T00:00:00.000Z:h6000', id: 'A7' };
+
+  it('should close the notice of a login that is no longer past its limit when what was spent is known whole', async () => {
+    const r = rig({ officeSpend: 50 });
+    r.open = [item];
+    await minute(r);
+    await advance(r, 1_000);
+    should(r.closed).eql(['A7']);
+  });
+
+  it('should close nothing for "no longer past it" when the roster cannot be read', async () => {
+    const r = rig({ officeSpend: 50 });
+    r.complete = 'rejects';
+    r.open = [item];
+    await minute(r);
+    await advance(r, 1_000);
+    should(r.closed).eql([]);
+  });
+
+  it('should close nothing for "no longer past it" when the roster port is not wired', async () => {
+    const r = rig({ officeSpend: 50 });
+    r.complete = 'absent';
+    r.restart();
+    r.open = [item];
+    await minute(r);
+    await advance(r, 1_000);
+    should(r.closed).eql([]);
+  });
+
+  it('should close nothing for "no longer past it" while the measure has never answered', async () => {
+    const r = rig({ officeSpend: 50 });
+    r.gate('ferrets').hang = true;
+    r.open = [item];
+    await minute(r);
+    await advance(r, 1_000);
+    should(r.closed).eql([]);
+  });
+
+  it('should go on with the next item when one close is refused', async () => {
+    const r = rig({ officeSpend: 50 });
+    r.closeFails.add('A7');
+    r.open = [item, { ref: 'budget:office:daily:2026-10-31T00:00:00.000Z:h5000', id: 'A8' }];
+    await minute(r);
+    await advance(r, 1_000);
+    should(r.closed).eql(['A8']);
   });
 });

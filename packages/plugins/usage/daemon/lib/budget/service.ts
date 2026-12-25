@@ -255,7 +255,9 @@ export class BudgetService {
 
   async #tick(): Promise<void> {
     // CONFIG. A configuration that is late or refuses is not "no budgets": the LAST limits read stay (and nothing is closed on them).
-    const read = await this.#once('config', async () => await this.ports.config(), LIMITS.configMs).catch(() => LATE);
+    const read = await this.#once('config', async () => await this.ports.config(), LIMITS.configMs).catch(
+      (): typeof LATE => LATE,
+    );
     const fresh = read === LATE || read === BUSY ? undefined : read;
     if (fresh !== undefined) this.#lastConfig = fresh;
     const config = fresh ?? this.#lastConfig;
@@ -330,7 +332,9 @@ export class BudgetService {
           ).catch(() => undefined),
       key === this.#publishedKey
         ? Promise.resolve(undefined)
-        : this.#once('republish', async () => await this.ports.republish(), LIMITS.publishMs).catch(() => LATE),
+        : this.#once('republish', async () => await this.ports.republish(), LIMITS.publishMs).catch(
+            (): typeof LATE => LATE,
+          ),
     ]);
     // Kept only once it landed (a failed remember is let go as before: the record is best effort); a late or failed publish is tried again.
     if (key !== this.#rememberedKey && remembered !== LATE && remembered !== BUSY) this.#rememberedKey = key;
@@ -368,18 +372,18 @@ export class BudgetService {
   async #enforceAll(states: ReadonlyMap<string, LoginBudgetState>): Promise<void> {
     const over = [...states.values()].filter(state => state.level === 'over_hard');
     // What waits to be told for a limit that no login is past any more is let go (the closing of notices takes care of an item).
-    const standing = new Set(
-      over.flatMap(state => {
-        const period = (['weekly', 'daily'] as const).find(name => state.periods[name]?.level === 'over_hard');
-        const hard = period === undefined ? undefined : state.periods[period]?.limit.hard;
-        const span = period === undefined ? undefined : state.periods[period]?.span;
-        return period === undefined || hard === undefined || span === undefined
-          ? []
-          : [toldKey(state.id, period, span.startMs, hard)];
-      }),
-    );
+    const standing = new Set<string>();
+    await Promise.all(over.map(async state => await this.#enforce(state, standing).catch(() => undefined)));
     for (const key of this.#pending.keys()) if (!standing.has(key)) this.#pending.delete(key);
-    await Promise.all(over.map(async state => await this.#enforce(state).catch(() => undefined)));
+  }
+
+  /** Whether what was SPENT is known whole: measured at least once and every ferret's record read; a wait that is late or fails is "not whole". */
+  async #whole(notices: NonNullable<BudgetServicePorts['notices']>): Promise<boolean> {
+    if (!this.ports.meter.measured || notices.complete === undefined) return false;
+    const asked = await this.#once('notices.complete', async () => await notices.complete?.(), LIMITS.readMs).catch(
+      () => false,
+    );
+    return asked === true;
   }
 
   /**
@@ -387,10 +391,11 @@ export class BudgetService {
    * stop that is late counts as failed for this minute and is looked at again next minute; the ferret that is being stopped is never asked
    * to stop a second time beside it.
    */
-  async #enforce(state: LoginBudgetState): Promise<void> {
+  async #enforce(state: LoginBudgetState, standing: Set<string>): Promise<void> {
     const period = (['weekly', 'daily'] as const).find(name => state.periods[name]?.level === 'over_hard');
     const over = period === undefined ? undefined : state.periods[period];
     if (period === undefined || over === undefined || over.limit.hard === undefined) return;
+    standing.add(toldKey(state.id, period, over.span.startMs, over.limit.hard));
     const until = this.ports.nowMs() + LIMITS.enforceMs;
     const left = (ms: number): number => Math.max(1, Math.min(ms, until - this.ports.nowMs()));
     const live = await this.#once(
@@ -491,12 +496,10 @@ export class BudgetService {
   }
 
   async #tellPass(): Promise<void> {
-    for (const [key, pending] of [...this.#pending]) {
-      if (this.#told.has(key)) {
-        this.#pending.delete(key);
-        continue;
-      }
-      await this.#tellOne(key, pending).catch(() => undefined);
+    for (const key of [...this.#pending.keys()]) {
+      // A notice that landed late while an earlier one was being told is no longer waiting.
+      const pending = this.#pending.get(key);
+      if (pending !== undefined) await this.#tellOne(key, pending).catch(() => undefined);
     }
     await this.#flushTold().catch(() => undefined);
   }
@@ -563,9 +566,7 @@ export class BudgetService {
 
   /** One answer within the limit of a read, one at a time per name; `undefined` when it is late, still out or failed. */
   async #answer<T>(key: string, work: () => Promise<T | undefined>): Promise<T | undefined> {
-    const answer = await this.#once(key, async () => await work().catch(() => undefined), LIMITS.readMs).catch(
-      () => undefined,
-    );
+    const answer = await this.#once(key, async () => await work().catch(() => undefined), LIMITS.readMs);
     return answer === LATE || answer === BUSY ? undefined : answer;
   }
 
@@ -585,7 +586,7 @@ export class BudgetService {
         await this.ports.told.write([...recent, ...keys.map(([key]) => key).filter(key => !recent.includes(key))]);
       },
       LIMITS.readMs * 2,
-    ).catch(() => LATE);
+    ).catch((): typeof LATE => LATE);
     if (wrote !== LATE && wrote !== BUSY) for (const [key] of keys) this.#toldDirty.delete(key);
   }
 
@@ -617,11 +618,7 @@ export class BudgetService {
     const listed = await this.#once('notices.open', async () => await notices.open(), LIMITS.noticesMs);
     if (listed === LATE || listed === BUSY || listed.length === 0) return;
     const open = listed;
-    const asked =
-      this.ports.meter.measured && notices.complete !== undefined
-        ? await this.#once('notices.complete', async () => await notices.complete?.(), LIMITS.readMs).catch(() => false)
-        : false;
-    const whole = asked === true;
+    const whole = await this.#whole(notices);
     // Judged by what stands NOW, after the list has answered: Asks may answer minutes late, and a limit raised and hit meanwhile has a new,
     // true item in the list that the states of the tick that asked would close. And nothing is closed while no configuration is in effect.
     if (!this.#configKnown) return;
