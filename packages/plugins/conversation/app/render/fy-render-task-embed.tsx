@@ -18,6 +18,7 @@
  */
 
 import { RendererView } from '@ferretry/app';
+import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
 import { FileWarning } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { FyRenderEmbedBlock } from './fy-render.ts';
@@ -79,6 +80,7 @@ function FallbackRows({
 
 export function FyRenderTaskEmbed({ block, host }: FyRenderTaskEmbedProps) {
   const { embed } = block;
+  useKeepDrawn(true);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset draws a border and legend; this is a plain labelled group of tasks.
     <div className="fy-card-embed" data-fy-card-embed={block.type} role="group" aria-label={block.alt}>
