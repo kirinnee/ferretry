@@ -1,7 +1,8 @@
 /**
  * AN AGENDA ANSWERED ON ITS ROW (the Inbox's in-place answer for the objects E7a added): the two actions whose answer needs no
  * words of the owner's. `got-it` is answered "Got it"; a `choice` is answered with the option its writer recommended, which the
- * row calls "Use default". A form, or a choice that names no recommendation, opens its own page.
+ * row calls "Use default". A form, or a choice that names no recommendation, opens its own page. So does every choice the Board raises
+ * ({@link needsALook}: a plan, how a topic runs): a row shows its title only, and one tap there would be a yes to words nobody read.
  *
  * A tap answers THE ROUND THE BUTTON SHOWED, never whatever the round is at tap time. So the row is drawn from one read of the
  * agenda ({@link readShown}: its etag, its action type and, for a choice, the option "Use default" stands for), and the tap
@@ -15,7 +16,6 @@ import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
 import { AGENDA_ANSWER, AGENDA_ONE } from './agenda-wire.ts';
 import { actsOnAnswer } from './answer-acts.ts';
-import { asksForWords } from './change-words.ts';
 import { isHeldChange } from './held-change.ts';
 
 /** What a row's answer button stood for when it was drawn. */
@@ -46,6 +46,10 @@ const roundOf = async (client: AgendaCall, id: string): Promise<ShownRound | und
 export const readShown = (client: AgendaCall, id: string): Promise<ShownRound | undefined> =>
   roundOf(client, id).catch(() => undefined);
 
+/** Whether this round is read on its own page before it is answered, whatever it recommends: a choice the Board raised. */
+export const needsALook = (row: AskRow, shown: ShownRound | undefined): boolean =>
+  row.raiser === 'board' && row.waiting === 'owner' && shown?.type === 'choice';
+
 /** The words of the button an agenda row offers for the round it showed, or `undefined` when it needs its own page. */
 export const agendaInPlace = (row: AskRow, shown: ShownRound | undefined): { readonly label: string } | undefined =>
   row.type === 'agenda' &&
@@ -54,8 +58,7 @@ export const agendaInPlace = (row: AskRow, shown: ShownRound | undefined): { rea
   shown !== undefined &&
   actsOnAnswer(row) &&
   !isHeldChange(row) &&
-  // Change on the Board's plan question needs words: one press on a row never sends it, the row opens the item.
-  !(shown.type === 'choice' && asksForWords(row, shown.recommended))
+  !needsALook(row, shown)
     ? { label: shown.type === 'got-it' ? 'Got it' : 'Use default' }
     : undefined;
 

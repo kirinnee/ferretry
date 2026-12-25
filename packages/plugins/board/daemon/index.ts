@@ -89,6 +89,7 @@ export default implementDaemon(manifest, {
       answers: stateOf('answers') as BoardDefs['answers'],
       heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
       reviews: stateOf('reviews') as BoardDefs['reviews'],
+      loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.

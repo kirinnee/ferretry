@@ -21,6 +21,7 @@ import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
 import { WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
+import type { MemoryLoopDecisions } from './loop-decisions.ts';
 import { MemoryReviewMarks } from './review-marks.ts';
 import { RoundRuns } from '../../daemon/lib/work/round-runs.ts';
 
@@ -67,6 +68,8 @@ export const workWorld = (
     readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
     /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
     readonly hisPress?: SpecEffects['hisPress'];
+    /** Loop or no loop (`loops.json`) in memory; absent: no such question is asked (every older test). */
+    readonly loops?: MemoryLoopDecisions;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -79,6 +82,7 @@ export const workWorld = (
   });
   const reviews = new MemoryReviewMarks();
   const roundRuns = new RoundRuns();
+  const loopNotes: string[] = [];
   const workPorts = {
     store,
     clock: ports.clock,
@@ -91,6 +95,14 @@ export const workWorld = (
     actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
     reviews,
     rounds: roundRuns,
+    ...(options.loops === undefined
+      ? {}
+      : {
+          loops: options.loops,
+          loopNote: async (_task: TaskId, text: string) => {
+            loopNotes.push(text);
+          },
+        }),
   };
   const prove = new ProveService(workPorts, board);
   const rounds = new RoundOutcomeService(workPorts, board);
@@ -171,7 +183,7 @@ export const workWorld = (
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
   const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove);
-  return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns };
+  return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns, loopNotes };
 };
 
 /** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */
