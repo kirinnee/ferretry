@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  DEFAULT_MACHINE_LOOP_CEILING,
+  DEFAULT_PROJECT_LOOP_SETTINGS,
+  LOOP_CEILING_CONFIG,
+  LOOP_PROJECTS_CONFIG,
+  MachineSettingsFileSchema,
+  ProjectSettingsFileSchema,
+  readRebuild,
+} from '../../../contract/index.ts';
+
+const machine = (build?: Record<string, unknown>) => MachineSettingsFileSchema.parse(build ? { build } : {});
+const project = (build?: Record<string, unknown>) => ProjectSettingsFileSchema.parse(build ? { build } : {});
+
+describe('the build block beside the old keys', () => {
+  it('a file without it reads as before, in both files', () => {
+    expect(machine()).toEqual(DEFAULT_MACHINE_LOOP_CEILING);
+    expect(project()).toEqual(DEFAULT_PROJECT_LOOP_SETTINGS);
+    expect('build' in DEFAULT_MACHINE_LOOP_CEILING).toBe(false);
+  });
+
+  it('a typo or a number out of range inside it is refused', () => {
+    expect(MachineSettingsFileSchema.safeParse({ build: { rounds: 0 } }).success).toBe(false);
+    expect(ProjectSettingsFileSchema.safeParse({ build: { roundz: 3 } }).success).toBe(false);
+    expect(ProjectSettingsFileSchema.safeParse({ build: { usdPerDay: 3 } }).success).toBe(false);
+  });
+});
+
+describe('readRebuild: the project replaces the machine, key by key', () => {
+  it('names the defaults when no file says anything', () => {
+    expect(readRebuild(undefined, undefined).rounds).toBe(6);
+  });
+
+  it('takes the project over the machine and the machine over the default', () => {
+    const got = readRebuild(machine({ rounds: 4, sentBack: 1 }), project({ rounds: 9, minutes: { builder: 20 } }));
+    expect(got.rounds).toBe(9);
+    expect(got.sentBack).toBe(1);
+    expect(got.minutes).toEqual({ builder: 20, reviewer: 45, other: 15 });
+  });
+});
+
+describe('what the block loosens is held, what only tightens applies', () => {
+  const held = (before: ReturnType<typeof project> | undefined, after: ReturnType<typeof project> | undefined) =>
+    LOOP_PROJECTS_CONFIG.loosens(before, after);
+  const heldMachine = (before: ReturnType<typeof machine> | undefined, after: ReturnType<typeof machine> | undefined) =>
+    LOOP_CEILING_CONFIG.loosens(before, after);
+
+  it('fewer rounds, fewer minutes, fewer sends back, an earlier thinking round: applies at once', () => {
+    const before = project({ rounds: 6, sentBack: 2, thinkAfter: 3, minutes: { builder: 90 } });
+    const after = project({ rounds: 4, sentBack: 1, thinkAfter: 2, minutes: { builder: 60 } });
+    expect(held(before, after)).toEqual([]);
+  });
+
+  it('more of any of them is held, with the two numbers', () => {
+    expect(held(project({ rounds: 6 }), project({ rounds: 8 }))).toEqual(['build.rounds goes up from 6 to 8']);
+    expect(held(project({ minutes: { reviewer: 45 } }), project({ minutes: { reviewer: 90 } }))).toEqual([
+      'build.minutes.reviewer goes up from 45 to 90',
+    ]);
+  });
+
+  it('the first file is judged against the defaults a missing block means', () => {
+    expect(held(undefined, project({ rounds: 3 }))).toEqual([]);
+    expect(held(undefined, project({ rounds: 12 }))).toEqual(['build.rounds goes up from 6 to 12']);
+    expect(heldMachine(machine({ rounds: 9 }), undefined)).toEqual([]);
+  });
+
+  it.each([
+    ['the loop used', { loop: 'never' }],
+    ['which loop', { engine: 'rebuild' }],
+    ['how many makers', { makers: 3 }],
+    ['how many areas', { areas: 2 }],
+    ['a command that tidies', { quickFix: ['fmt'] }],
+    ['a standing check', { checks: ['test'] }],
+  ])('%s is held', (_name, change) => {
+    expect(held(project(), project(change)).length).toBeGreaterThan(0);
+  });
+
+  it('a command list is judged as one value, and a command is never quoted', () => {
+    const sentence = held(project({ checks: ['one'] }), project({ checks: ['one', 'rm -rf x'] }))[0] ?? '';
+    expect(sentence).toBe('build.checks changed');
+  });
+
+  it('the machine file follows the same rule', () => {
+    expect(heldMachine(machine({ rounds: 6 }), machine({ rounds: 5 }))).toEqual([]);
+    expect(heldMachine(machine({ rounds: 6 }), machine({ rounds: 7 }))).toEqual(['build.rounds goes up from 6 to 7']);
+  });
+});
+
+describe('a file that stands before anything was in effect', () => {
+  // The kernel judges a first file as `loosens(undefined, file)`: the answer here is what it will hold, so a rig that wants the new
+  // loop on from the first start writes its file and confirms the held edit, or lets the owner do it.
+  it('is held when it switches the new loop on or raises a number, and names the key', () => {
+    expect(LOOP_PROJECTS_CONFIG.loosens(undefined, project({ engine: 'rebuild', rounds: 9 }))).toEqual([
+      'build.engine changed',
+      'build.rounds goes up from 6 to 9',
+    ]);
+  });
+});

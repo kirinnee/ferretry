@@ -14,6 +14,14 @@ export default manifestFragment({
       audit: READ,
       guard: TEXT,
     }),
+    route('GET /v1/rounds/:task/loop', {
+      minimum: 'operator',
+      caller: 'any',
+      capability: use,
+      noStore: true,
+      audit: READ,
+      guard: TEXT,
+    }),
     route('GET /v1/rounds/:task', {
       minimum: 'operator',
       caller: 'any',

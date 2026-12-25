@@ -28,6 +28,7 @@ import {
 } from './lib/rebuild/answers.ts';
 import { loopCaller } from './lib/caller.ts';
 import type { RoundsService } from './lib/rounds-service.ts';
+import type { LoopReadService } from './lib/rebuild/loop-read-service.ts';
 import type { RoundDetailService } from './lib/rounds/detail-service.ts';
 import type { RunsService } from './lib/rounds/runs-service.ts';
 import type { LoopsService } from './lib/service.ts';
@@ -46,6 +47,7 @@ export interface LoopRouteDeps {
   readonly rounds: RoundsService;
   readonly roundRuns: RunsService;
   readonly detail: RoundDetailService;
+  readonly loopRead: LoopReadService;
   readonly watches: WatchService;
   /** The rebuild loop's seats and book, once its engine is wired; absent, its three answer routes say the loop is not on. */
   readonly answers?: AnswerPorts;
@@ -182,6 +184,7 @@ export function loopRoutes(deps: LoopRouteDeps) {
         const words = detail.run === null ? undefined : await told(await roundRuns.show(params.task).catch(() => undefined));
         return words === undefined || detail.run === null ? detail : { ...detail, run: { ...detail.run, reason: words } };
       },
+      roundLoop: async ({ params }) => await deps.loopRead.show(params.task),
 
       watch: async ({ params }) => await watches.show(cardOf(params.task)),
       startWatch: async ({ call, params, body }) =>

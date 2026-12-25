@@ -1,0 +1,105 @@
+.fy-loop-part {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-md);
+}
+.fy-loop-part h3,
+.fy-loop-part h4 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.fy-loop-part__sum {
+  display: flex;
+  margin: 0;
+  flex-wrap: wrap;
+  gap: var(--gap-xs) var(--gap-md);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-loop-part__round {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+/* a phone keeps the six columns by scrolling the table sideways, so no cell is squeezed to nothing */
+.fy-loop-part__scroll {
+  overflow-x: auto;
+}
+.fy-loop-part__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.fy-loop-part__table th {
+  padding: 0 var(--gap-sm);
+  height: 26px;
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.fy-loop-part__table td {
+  padding: 0 var(--gap-sm);
+  height: 36px;
+  border-bottom: 1px solid var(--divider-color);
+  white-space: nowrap;
+}
+.fy-loop-part__table th.r,
+.fy-loop-part__table td.r {
+  text-align: right;
+}
+.fy-loop-part__table th:first-child,
+.fy-loop-part__table td:first-child {
+  padding-left: 0;
+}
+.fy-loop-part__quiet {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-loop-part__bars,
+.fy-loop-part__decided {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  list-style: none;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-loop-part__bars li {
+  display: grid;
+  grid-template-columns: minmax(80px, 28%) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--gap-sm);
+}
+.fy-loop-part__bar-name {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-loop-part__track {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  background: var(--surface-3);
+  border-radius: 2px;
+}
+.fy-loop-part__track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+}
+.fy-loop-part__track i[data-waiting] {
+  background: var(--fg-soft);
+  opacity: 0.55;
+}
