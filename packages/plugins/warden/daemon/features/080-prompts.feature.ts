@@ -16,6 +16,7 @@ import { DIALOG_CLEAR_REF, type DialogClearPorts, knownWords, WardenDialogClear 
 import { DIALOG_WATCH_REF, WardenDialogWatch } from '../lib/dialog-watch.ts';
 import { DialogLearnRefused } from '../lib/dialog-learn.ts';
 import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } from '../lib/command-prompt.ts';
+import { DECLINE_ENDS_REF, DeclineEnds } from '../lib/decline-ends.ts';
 import { decideCommand } from '../lib/command-decide.ts';
 import { fyRmFolder, localLiveFerrets } from '../adapters/fy-rm-folder.ts';
 import { FyRmHints } from '../lib/fy-rm-hint.ts';
@@ -176,6 +177,7 @@ function register({
     nowMs,
     fingerprint,
     deleteHint: async (sessionId, command) => await trashHints.hint(sessionId, command),
+    ends: new DeclineEnds(new StateMachineMembers(kernel.state, DECLINE_ENDS_REF)),
     memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
     ...(decisions === undefined
       ? {}

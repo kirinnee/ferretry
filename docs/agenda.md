@@ -63,7 +63,9 @@ Nothing is stored twice: every place reads what the daemon already holds.
   The etag sent is the one of the draw, never one read in the tap, so the daemon also refuses a round rewritten in between.
   An agenda on your turn holds its button's slot (a fixed size) before the read lands, so a phone's rows never move when it arrives.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
-  "All done". The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
+  "All done". While a ferret's own question is in its first minute (it becomes an item only after it) an empty **Needs an answer** says
+  "A ferret just asked something. If it still needs you in a minute, it shows here." instead, and "Checking what needs you…" while that
+  is not known; the first page uses the same reading (`useFerretJustAsked`). The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
   say `n+` (and `99+` past 99), never an exact-looking number.
 - **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
   own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
@@ -571,6 +573,13 @@ referenced. If the ferret finishes a turn without touching a referenced item (a 
 only the 30-minute silence nudge ([States](#states)) speaks. The turn-end nudge says: "Owner replied about ^A5; it
 rests, waiting on you. Answer on it: `fy agenda put A5 --file f` with `answer:` in the file (back on their list), or `fy agenda done A5`
 when nothing more is expected." It never says it is the ferret's turn to hand the item back.
+
+**An answer to the owner never stands only in the chat** (the turn-end check, `daemon/lib/turn-nudge.ts`). The owner reads the agenda,
+so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, `task spec`, an ask tool;
+a `notify` is no answer), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
+the send ledger (a "Read the file" pointer names its send or its turn; a turn no send started is read from its turn document). A ferret's,
+a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a slash command, an unknown author, a helper, an auto ferret's first
+prompt and a turn that ended on a limit say nothing; an owner's `[re ^A5 …]` keeps its own line above. Gap: Board, Lessons and Voice send in the owner's name, so only their words tell a notice from the owner.
 
 Picking an option on the item (`respond`) answers the item and rests it, waiting on the ferret ([States](#states));
 it no longer closes it. `--other "<words>"` remains on the CLI and in the app for "none of the options"; chat no
@@ -1090,6 +1099,29 @@ with it, and part of the request. `topic new` and `topic agenda new` are checked
 reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+
+### Headers are one short line
+
+An item's `about` and a topic's `premise` and `context` are **headers**: one short line saying what the thing is, never the news or the
+answer (the ferret's start text says so: `asks.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
+(`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` and an empty topic `context` pass. Over the limit,
+`POST|PUT /v1/topics` (premise, context) and `POST|PUT /v1/agendas` through the item door (`about`) answer 400 `invalid` with ONE sentence
+that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
+put the rest on a page (tabs)`; for `about`: `put the rest in where or a tab`), before anything is stored. `about` stays capped at 320 characters
+by the item schema; the header limit is the tighter one for a ferret.
+
+It is never held for the owner, and never for a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP): nobody
+would read a refusal at night. A topic or item stored with a long header before the limit still reads, lists and is answered; a ferret that
+writes it back (`put`, also with `--still-true about`) is told to shorten it.
+
+The limit is held only where the start text sends a ferret: the item door and the topic routes. The older doors are **not held**, on purpose and
+measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
+so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
+
+What `about` says is also fixed by the start text, not by the program: one short line on **whose wish it is**, "You asked: …" when it is
+the owner's own wish (in their own words) and "Not asked by you: …" when it is the ferret's own idea. Only what the owner wrote counts as a
+wish of theirs, never a ferret, the Warden or a job. The daemon does not check which of the two a ferret chose; the owner reads the first
+line of every item, so it is the one place where a ferret's own idea is never shown as theirs.
 
 ### Finished is a Got it
 

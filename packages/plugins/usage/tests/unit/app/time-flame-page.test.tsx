@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { interact, mount } from '@ferretry/app/testing';
 import { FlameChart } from '../../../app/features/time/flame-chart.tsx';
 import { buildInOrder } from '../../../app/features/time/flame-model.ts';
@@ -22,9 +23,9 @@ startClosed();
 const TIME = 'GET /v1/ferrets/:ferretId/time';
 const PACK = 'GET /v1/ferrets/:ferretId/time/pack';
 
-// Both prototypes: a file that ran before this one may have left its own on HTMLElement, which would hide the one on Element.
-let realRect: typeof Element.prototype.getBoundingClientRect;
-let realHtmlRect: typeof HTMLElement.prototype.getBoundingClientRect;
+// Both prototypes, each put back as it was (its own property or none): a plain assignment of the old value would leave an own copy on HTMLElement that hides what another file stubs on Element.
+let putElementRectBack: () => void = () => {};
+let putHtmlRectBack: () => void = () => {};
 const widthOf = (px: number): void => {
   const fake = function () {
     return { x: 0, y: 0, top: 0, left: 0, right: px, bottom: 100, width: px, height: 100, toJSON: () => ({}) };
@@ -33,14 +34,14 @@ const widthOf = (px: number): void => {
   HTMLElement.prototype.getBoundingClientRect = fake;
 };
 beforeEach(() => {
-  realRect = Element.prototype.getBoundingClientRect;
-  realHtmlRect = HTMLElement.prototype.getBoundingClientRect;
+  putElementRectBack = rememberOwn(Element.prototype, 'getBoundingClientRect');
+  putHtmlRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   timeHow.write('added');
   packHow.write('added');
 });
 afterEach(() => {
-  Element.prototype.getBoundingClientRect = realRect;
-  HTMLElement.prototype.getBoundingClientRect = realHtmlRect;
+  putHtmlRectBack();
+  putElementRectBack();
 });
 
 const answerOf = (base: ReturnType<typeof timeAnalysis>, call: { query?: Record<string, string> }) => {
@@ -432,8 +433,10 @@ const live = (base: ReturnType<typeof timeAnalysis>) => {
 };
 
 describe('the flame chart on its page, second look: a way back is always there', () => {
-  it('after a jump from any of the longest waits, All is there and Escape goes one step back', async () => {
-    for (const at of [0, 1, 2]) {
+  // One case per wait, each drawing the page once: all three in one case took 6.4 s on a full server, past the 5 s a case
+  // may take, and a case killed there takes the whole group with it ("pageClock().wait ran outside a test").
+  for (const at of [0, 1, 2]) {
+    it(`after a jump from the longest wait number ${at + 1}, All is there and Escape goes one step back`, async () => {
       const { view, container } = await open(() => timeAnalysis());
       const wait = [...container.querySelectorAll('[data-time-waits] button')][at] as HTMLElement;
       await tap(wait);
@@ -445,8 +448,8 @@ describe('the flame chart on its page, second look: a way back is always there',
       expect(after.bars > 0 || (after.empty ?? '') !== '').toBe(true);
       expect(after.crumbs.length === 0 || after.crumbs[0] === 'All').toBe(true);
       await view.unmount();
-    }
-  });
+    });
+  }
 
   it('in order, ticking off the kind you are zoomed to keeps All, and says only this part is left out', async () => {
     timeHow.write('order');
