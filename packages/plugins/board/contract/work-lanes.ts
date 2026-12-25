@@ -63,6 +63,25 @@ const CATEGORY_BY_LANE: Readonly<Record<WorkLaneId, LaneCategory>> = Object.from
 /** The category a Work lane is read as. */
 export const workLaneCategory = (lane: WorkLaneId): LaneCategory => CATEGORY_BY_LANE[lane];
 
+/**
+ * How long (in minutes) a lane category's tasks may sit untouched before the board calls them stale, and so how often the board's
+ * sweep reminds their ferret. `null` is never: a `verify` lane is the owner's clock and a `closed` one is finished. The ONE place
+ * this is said: the board derives staleness from it and the Warden reads when reminders stopped helping from it.
+ */
+export const STALE_AFTER_MINUTES: Readonly<Record<LaneCategory, number | null>> = {
+  backlog: 3 * 24 * 60,
+  active: 2 * 60,
+  shipped: 3 * 24 * 60,
+  verify: null,
+  closed: null,
+};
+
+/** The stale threshold of a Work lane in milliseconds; `null` when its tasks are never stale. */
+export const workLaneStaleAfterMs = (lane: WorkLaneId): number | null => {
+  const minutes = STALE_AFTER_MINUTES[workLaneCategory(lane)];
+  return minutes === null ? null : minutes * 60_000;
+};
+
 /** What a lane reads as to a person: the Work lane's name, or the id itself for one this build does not know. */
 export const workLaneName = (id: string): string => WORK_LANES.find(lane => lane.id === id)?.name ?? id;
 
