@@ -3,6 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { boardReader } from '../board.ts';
 import { StateMachineMembers, StateOutageStore, StateWardenJevCheckLog } from '../adapters/index.ts';
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
+import { conversationIdleAlone } from '../idle-alone-port.ts';
 import { onceFiled } from '../lib/filed-reports.ts';
 import { fleetAccountHealth } from '../lib/fleet-account-health.ts';
 import { conversationStuckInbox, conversationStuckInput } from '../stuck-ports.ts';
@@ -171,6 +172,8 @@ function register({
     // The send ledgers: a sub-ferret overdue on a report its parent asked for is flagged `report_overdue`, nudged
     // once, and its parent told (a ferret that declared a wait or said `signal done` is skipped).
     exchanges: { sends: async ferret => await exchangeSends(conversation, ferret as FerretId) },
+    // A ferret that works alone, whose turn is over, and that never said done: one push, then the way up (`idle-alone.ts`).
+    idleAlone: conversationIdleAlone(conversation, agenda),
     // A message of ours typed and never sent, and a queue stuck far past due (B187): both checks read Conversation's
     // ledger and queue, act only through its verified paths, and list a ferret on ONE machine notice each.
     stuckInput: conversationStuckInput(
