@@ -325,11 +325,7 @@ describe('fy round start --plan <file>', () => {
 
   it.each([
     ['a shell that cannot read files', undefined, 'cannot read the plan'],
-    [
-      'a file that is not there',
-      async () => await Promise.reject(new Error('no file')),
-      'plan.md cannot be read',
-    ],
+    ['a file that is not there', async () => await Promise.reject(new Error('no file')), 'plan.md cannot be read'],
     ['a file that is far too long', async () => 'x'.repeat(SHORT_PLAN_LETTERS * 4 + 1), 'too long for three lines'],
   ])('should say what is wrong with %s, and send nothing', async (_name, readText, sentence) => {
     const r = rig(readText);

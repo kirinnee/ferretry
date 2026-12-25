@@ -33,11 +33,7 @@ const wordsOf = (invocation: VerbInvocation, name: string): readonly string[] =>
 };
 
 /** `fy round start|stop|status` (E10): put a make task on rounds, stop them, read where they stand. */
-export function buildRunVerbs(
-  client: PluginClient,
-  io: TerminalIo,
-  readText?: ReadText,
-): Record<RunVerb, VerbHandler> {
+export function buildRunVerbs(client: PluginClient, io: TerminalIo, readText?: ReadText): Record<RunVerb, VerbHandler> {
   const api = endpointsClient(LoopsEndpoints, client);
   const usage = (message: string): number => {
     io.err(`${message}\n`);

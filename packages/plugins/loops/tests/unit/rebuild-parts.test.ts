@@ -70,19 +70,20 @@ describe('putting a task on the rebuild loop', () => {
   });
 
   // A tiny task is told another way (`rebuild-tiny-plan.test.ts`): its lead gives three lines at the start.
-  it.each([
-    ['medium', 'then fy task spec --template make, fill it in, then fy task spec F12 --file <path>'],
-  ] as const)('should start no %s task without a plan, and name the one step before it', async (size, step) => {
-    const { start } = await starting(fakes => {
-      fakes.task = facts({ size, specMarkdown: undefined, specDigest: undefined, specApproved: false });
-    });
+  it.each([['medium', 'then fy task spec --template make, fill it in, then fy task spec F12 --file <path>']] as const)(
+    'should start no %s task without a plan, and name the one step before it',
+    async (size, step) => {
+      const { start } = await starting(fakes => {
+        fakes.task = facts({ size, specMarkdown: undefined, specDigest: undefined, specApproved: false });
+      });
 
-    const refused = await start.start(LEAD, 'a', 'F12', REQUEST).catch((error: unknown) => error);
+      const refused = await start.start(LEAD, 'a', 'F12', REQUEST).catch((error: unknown) => error);
 
-    expect(refused).toMatchObject({ status: 422 });
-    expect(String((refused as Error).message)).toContain('fy task stage F12 spec --reason "<why>"');
-    expect(String((refused as Error).message)).toContain(step);
-  });
+      expect(refused).toMatchObject({ status: 422 });
+      expect(String((refused as Error).message)).toContain('fy task stage F12 spec --reason "<why>"');
+      expect(String((refused as Error).message)).toContain(step);
+    },
+  );
 
   it.each<[string, Parameters<typeof rebuildRig>[0], number, string]>([
     [

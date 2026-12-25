@@ -83,11 +83,7 @@ export class RebuildStart {
     if (caller.kind === 'ferret' && request.lead !== undefined && request.lead !== caller.ferret)
       throw refused(403, 'forbidden', 'a ferret starts a loop only under itself: leave --lead out');
     if (caller.kind === 'ferret' && seen.holder !== caller.ferret)
-      throw refused(
-        403,
-        'forbidden',
-        `${task} is held by ${seen.holder ?? 'nobody'}: only its holder starts its loop`,
-      );
+      throw refused(403, 'forbidden', `${task} is held by ${seen.holder ?? 'nobody'}: only its holder starts its loop`);
     const standing = await ferrets.leadStanding(lead);
     if (standing === 'unknown')
       throw refused(503, 'unavailable', 'the daemon is still loading its ferrets: try again in a few seconds');
