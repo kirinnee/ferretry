@@ -13,6 +13,10 @@ describe('what a ferret reads again of its topics after a compaction', () => {
     expect(built.hooks['launch.parts']?.()).toEqual([{ id: 'topics-compaction', item: topicsCompactionPart }]);
   });
 
+  test('it speaks of topics alone, so it needs no condition: how an item is read is the line of the Agenda', () => {
+    expect(JSON.stringify(TOPICS_COMPACTION)).not.toMatch(/agenda|\bitems?\b/iu);
+  });
+
   test('a lead gets it, a helper does not', async () => {
     expect(await topicsCompactionPart.parts({ role: 'lead' } as never)).toEqual([
       { kind: 'compaction', ...TOPICS_COMPACTION },

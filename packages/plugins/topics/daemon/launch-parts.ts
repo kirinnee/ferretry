@@ -3,8 +3,7 @@ import type { CompactionExtras, LaunchPartSource } from '@ferretry/core-ferrets/
 /** What a lead reads again of its topics after a compaction. The page of `fy agenda all` holds them, so the line falls away where it is printed. */
 export const TOPICS_COMPACTION: CompactionExtras = {
   order: 51,
-  reabsorb:
-    'Your topics, if you have any: `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+  reabsorb: 'Your topics, if you have any: `fy topic ls` marks yours; `fy topic show <id>` for each of yours.',
   page: '',
   keep: 'your topic ids',
 };
