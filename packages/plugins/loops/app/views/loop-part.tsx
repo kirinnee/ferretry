@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { type LoopRead, LoopsEndpoints } from '../../contract/index.ts';
 import { loopPartModel } from '../lib/loop-part.ts';
 import { inMachine } from './round-detail.tsx';
+import './loop-part.css';
 
 /** Read again every 15 s: a seat starting or ending is not published as an event. */
 const LOOP_EVERY_MS = 15_000;
