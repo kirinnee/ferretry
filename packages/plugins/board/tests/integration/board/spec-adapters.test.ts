@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
-import { DEFAULT_ROUND_CAP, MISSED_ROUNDS_LIMIT } from '@ferretry/plugin-loops/contract';
+import { DEFAULT_ROUNDS } from '@ferretry/plugin-loops/contract';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import {
   AUTONOMY_ASK,
@@ -90,7 +90,7 @@ describe('AsksSpecAsks', () => {
     should(after(0)).containEql(ROUNDS_STOPS);
     // The sentence's numbers are the loops contract's own; it names no deadline, because nothing can give a task one.
     should(ROUNDS_STOPS).containEql(
-      `stop after ${String(DEFAULT_ROUND_CAP)} rounds, or after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`,
+      `stop after ${String(DEFAULT_ROUNDS.stopAfterRounds)} rounds, or after ${String(DEFAULT_ROUNDS.missedRounds)} that did not finish`,
     );
     should(ROUNDS_STOPS).not.containEql('deadline');
     should(after(1)).not.containEql('Rounds have no money limit');

@@ -5,7 +5,7 @@ import type { PendingEntry } from '../../daemon/lib/rounds/ledger.ts';
 import type { DetailFacts } from '../../daemon/lib/rounds/detail.ts';
 import { CONFIG, NEED } from './rounds-rig.ts';
 import { HEAD_A, SPEC, digestOf } from './rounds-facts.ts';
-import { emptyStats, readMakeSpec } from '../../contract/index.ts';
+import { DEFAULT_ROUNDS, emptyStats, readMakeSpec } from '../../contract/index.ts';
 import { spec, T0 } from './watch-rig.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 
@@ -66,6 +66,7 @@ export const finding = (over: Partial<Finding> = {}): Finding => ({
 });
 export const ledger = (findings: readonly Finding[] = []) => ({
   ...needsLedger({
+    rules: DEFAULT_ROUNDS,
     rounds: [{ n: 2, missed: false, findings }],
     rulings: [],
     closed: new Set(),
@@ -90,6 +91,7 @@ export const judgement = (over: Partial<JudgementInput> = {}): JudgementInput =>
       ],
       notes: [],
     },
+    settings: DEFAULT_ROUNDS,
     missedRounds: 0,
     expectedReviewers: ['fy-review'],
     verdicts: [VERDICT],

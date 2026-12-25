@@ -1,10 +1,12 @@
 /** The detail read has no writes, launches, kicks or Inbox raises. A missing watch is ordinary; a failed read stays a failure. */
 import { ApiError } from '@ferretry/kernel/contract';
 import {
+  DEFAULT_ROUNDS,
   RoundTaskSchema,
   readMakeSpec,
   type RoundDetail,
   type RoundRunRow,
+  type RoundSettings,
   type WatchRow,
 } from '../../../contract/index.ts';
 import type { RoundRecord, RoundStore } from '../round-store.ts';
@@ -33,7 +35,7 @@ export interface DetailDeps {
   readonly ci: RoundCi;
   readonly git: RoundGit;
   readonly ferrets: Pick<RoundFerrets, 'standing'>;
-  readonly limits: Pick<RoundLimits, 'roleMs'>;
+  readonly limits: Pick<RoundLimits, 'roleMs' | 'rounds'>;
   readonly nowMs: () => number;
   readonly watch: (task: string) => Promise<WatchRow>;
   readonly ask: (key: string) => Promise<string | null>;
@@ -52,7 +54,8 @@ export class RoundDetailService {
     const round = run === undefined || latest?.generation === run.generation ? latest : undefined;
     const facts = run === undefined ? undefined : await this.deps.board.facts(task.data);
     const identity = { task: task.data, generation: run?.generation ?? round?.generation ?? 0 };
-    const ledger = await readRoundLedger(rounds, identity, facts);
+    const settings = this.settingsOf(run, facts);
+    const ledger = await readRoundLedger(rounds, identity, facts, settings);
     const verdicts = round === undefined ? [] : await rounds.verdicts(task.data, round.n);
     const head = await this.head(run);
     const read = await this.read(run, round, facts, ledger, head);
@@ -112,6 +115,12 @@ export class RoundDetailService {
     return answer;
   }
 
+  /** The numbers of the rounds for the run's project, else its task's; no project known reads the built-in defaults. */
+  private settingsOf(run: RoundRunRow | undefined, facts: TaskFacts | undefined): RoundSettings {
+    const project = run?.project ?? facts?.project;
+    return project === undefined ? DEFAULT_ROUNDS : this.deps.limits.rounds(project);
+  }
+
   private async head(run: RoundRunRow | undefined): Promise<string | null> {
     if (run === undefined) return null;
     try {
@@ -149,7 +158,7 @@ export class RoundDetailService {
       return holding('the round has no readable checkpoint');
     const headWait = headWaitReason(head, round.headSha);
     if (headWait !== undefined) return holding(headWait);
-    const plan = reviewPlanOf(facts);
+    const plan = reviewPlanOf(facts, this.settingsOf(run, facts));
     if (!plan.ok) return holding(plan.error);
     const roles = await this.deps.rounds.roles(run.task, round.n);
     const verdicts = await this.deps.rounds.verdicts(run.task, round.n);

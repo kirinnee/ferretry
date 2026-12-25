@@ -2,7 +2,8 @@ import { describe, test } from 'bun:test';
 import should from 'should';
 import {
   BreakerInputSchema,
-  DEFAULT_ROUND_CAP,
+  breakerLimitsOf,
+  DEFAULT_ROUNDS,
   evaluateBreaker,
   OWNER_CHOICES,
   trackRepeats,
@@ -43,7 +44,7 @@ describe('trackRepeats', () => {
 });
 
 const input = (rounds: readonly (readonly Finding[])[], over: Record<string, unknown> = {}) =>
-  BreakerInputSchema.parse({ rounds, missedRounds: 0, nowMs: 1_000, ...over });
+  BreakerInputSchema.parse({ rounds, missedRounds: 0, nowMs: 1_000, ...breakerLimitsOf(DEFAULT_ROUNDS), ...over });
 
 describe('evaluateBreaker', () => {
   test('a loop making progress does not trip', () => {
@@ -106,10 +107,10 @@ describe('evaluateBreaker', () => {
     should(evaluateBreaker(input([[a], [a]]))).be.null();
   });
 
-  test('the round cap defaults to 5 and can be set', () => {
-    should(DEFAULT_ROUND_CAP).equal(5);
-    const distinct = ['a', 'b', 'c', 'd', 'e'].map(n => [finding({ id: n, file: `src/${n}.ts` })]);
-    should(evaluateBreaker(input(distinct.slice(0, 4)))).be.null();
+  test('the round cap is 6 by default and can be set', () => {
+    should(DEFAULT_ROUNDS.stopAfterRounds).equal(6);
+    const distinct = ['a', 'b', 'c', 'd', 'e', 'f'].map(n => [finding({ id: n, file: `src/${n}.ts` })]);
+    should(evaluateBreaker(input(distinct.slice(0, 5)))).be.null();
     should(evaluateBreaker(input(distinct))?.reason).equal('round-cap');
     should(evaluateBreaker(input(distinct.slice(0, 2), { roundCap: 2 }))?.reason).equal('round-cap');
   });

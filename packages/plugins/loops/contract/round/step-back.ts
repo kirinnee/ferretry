@@ -18,9 +18,6 @@
  * may hand it digests: a snapshot then stays small whatever long paths and ids the findings carry.
  */
 
-/** The CHANGES verdict that starts the step back: the 3rd, or a later one when the first 3 did not qualify. */
-export const STEP_BACK_ROUND = 3;
-
 /** What the rule reads of the open needs at ONE judgement: the issues and the files they name, each listed once. */
 export interface NeedMarks {
   readonly issues: readonly string[];
@@ -40,6 +37,8 @@ export interface StepBackDecision {
 }
 
 export interface StepBackInput {
+  /** The verdict number that starts the step back (`rounds.redesignCheckAt`; 3 unless a person set another). */
+  readonly at: number;
   /** How many CHANGES verdicts this run gave BEFORE the one being judged now. */
   readonly changes: number;
   /** What was open when the CHANGES verdict just before this one was given; `undefined` when there was none. */
@@ -58,7 +57,7 @@ export interface StepBackTrigger {
 /** `null` when the loop goes on with another fix round. Total. */
 export const evaluateStepBack = (input: StepBackInput): StepBackTrigger | null => {
   const { before } = input;
-  if (input.fired || input.changes + 1 < STEP_BACK_ROUND || before === undefined) return null;
+  if (input.fired || input.changes + 1 < input.at || before === undefined) return null;
   const carried = new Set(before.issues);
   if (input.current.issues.some(issue => carried.has(issue))) return null;
   const known = new Set(before.files);

@@ -1,7 +1,7 @@
 import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
-import type { RoundRunConfig } from '../../contract/index.ts';
+import { DEFAULT_ROUNDS, type RoundRunConfig, type RoundSettings } from '../../contract/index.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
 import type {
@@ -44,7 +44,10 @@ export class Fakes {
   sent: { ferret: string; sendId: string; message: string }[] = [];
   gateRefusal: string | undefined;
   ceiling = { machine: 8, project: 4 };
+  /** The clock of every role; `Infinity` means no limit is named, so each role has its own (builder 90, reviewer 45). */
   roleMs = 30 * 60_000;
+  /** The numbers of the rounds the runner reads; a test changes a key to move a rule. */
+  settings: RoundSettings = { ...DEFAULT_ROUNDS, stopAfterRounds: 5 }; // the older rig scenes count five rounds; a scene of its own sets 6
   commandResults = new Map<string, CommandResult>();
   ran: string[] = [];
   /** The commits the commands were checked out at, one entry per snapshot. */
@@ -144,7 +147,11 @@ export class Fakes {
   limits: RoundLimits = {
     gate: async () => (this.gateRefusal === undefined ? { open: true } : { open: false, reason: this.gateRefusal }),
     ceiling: () => this.ceiling,
-    roleMs: () => this.roleMs,
+    roleMs: (_project, role) =>
+      this.roleMs === Number.POSITIVE_INFINITY
+        ? (role === 'builder' ? DEFAULT_ROUNDS.builderMinutes : DEFAULT_ROUNDS.reviewerMinutes) * 60_000
+        : this.roleMs,
+    rounds: () => this.settings,
   };
 
   /** The ferret a role's start was given, by the slot name the runner used in the request id. */

@@ -18,7 +18,7 @@
  *     at the locked severity and listed). Lowering is a ruling's job. Every location and all admissible evidence stay.
  * Gate by proof, not by round: nothing here looks at which round it is, so a round-4 need counts as much as a round-1 need.
  */
-import { classifyWithReason, proofOf, type FindingClass } from './classify.ts';
+import { type ClassifyRules, classifyWithReason, proofOf, type FindingClass } from './classify.ts';
 import { type Evidence, type Finding, severityRank } from './finding.ts';
 import { bringsNewProof, dedupeKey, evidenceKey, normalizeText, sameNeed } from './identity.ts';
 import type { Ruling } from './ruling.ts';
@@ -38,6 +38,8 @@ export interface DampenerInput {
    * ranks nothing, and "program" does not name RAM.
    */
   readonly rankedParams?: readonly string[];
+  /** Which proof counts and what reading alone is worth (`rounds.count`, `rounds.readOnly`). */
+  readonly rules: ClassifyRules;
 }
 
 export type DropReason = 'duplicate' | 'locked-ruling';
@@ -80,14 +82,14 @@ export interface DampenedRound {
 }
 
 const CLASS_RANK: Readonly<Record<FindingClass, number>> = { need: 2, verify: 1, note: 0 };
-const strength = (f: Finding): readonly [number, number] => [
-  CLASS_RANK[classifyWithReason(f).class],
+const strength = (f: Finding, rules: ClassifyRules): readonly [number, number] => [
+  CLASS_RANK[classifyWithReason(f, rules).class],
   severityRank(f.severity),
 ];
 
-const stronger = (a: Finding, b: Finding): boolean => {
-  const [ac, as] = strength(a);
-  const [bc, bs] = strength(b);
+const stronger = (a: Finding, b: Finding, rules: ClassifyRules): boolean => {
+  const [ac, as] = strength(a, rules);
+  const [bc, bs] = strength(b, rules);
   if (ac !== bc) return ac > bc;
   return as !== bs ? as > bs : a.id < b.id;
 };
@@ -119,7 +121,10 @@ interface Group {
   readonly members: readonly Finding[];
 }
 
-const dedupe = (findings: readonly Finding[]): { kept: readonly Group[]; dropped: readonly Dropped[] } => {
+const dedupe = (
+  findings: readonly Finding[],
+  rules: ClassifyRules,
+): { kept: readonly Group[]; dropped: readonly Dropped[] } => {
   const groups = new Map<string, Finding[]>();
   for (const f of findings) {
     const key = JSON.stringify([reachBlocked(f), dedupeKey(f)]);
@@ -128,7 +133,7 @@ const dedupe = (findings: readonly Finding[]): { kept: readonly Group[]; dropped
   const kept: Group[] = [];
   const dropped: Dropped[] = [];
   for (const group of groups.values()) {
-    const lead = group.reduce((best, f) => (stronger(f, best) ? f : best));
+    const lead = group.reduce((best, f) => (stronger(f, best, rules) ? f : best));
     const reach = lead.reachPath ?? group.find(f => f.reachPath !== undefined)?.reachPath;
     kept.push({
       merged: {
@@ -230,18 +235,19 @@ const citesRankedParam = (f: Finding, ranked: readonly string[] | undefined): bo
 
 /** Total: any input gives a result. Same input, same output, whatever order the findings come in. */
 export const dampen = (input: DampenerInput): DampenedRound => {
+  const { rules } = input;
   // 0. A performance need that cites no ranked parameter is a note on its own; it never reaches the grouping.
   const demoted: Demoted[] = [];
   const eligible: Finding[] = [];
   for (const f of input.findings) {
-    if (classifyWithReason(f).class === 'need' && !citesRankedParam(f, input.rankedParams)) {
+    if (classifyWithReason(f, rules).class === 'need' && !citesRankedParam(f, input.rankedParams)) {
       demoted.push({
         finding: f,
         reason: `performance finding names none of the ranked parameters (${(input.rankedParams ?? []).join(', ')}) in its text or its proof`,
       });
     } else eligible.push(f);
   }
-  const { kept, dropped } = dedupe(eligible);
+  const { kept, dropped } = dedupe(eligible, input.rules);
   const dropList: Dropped[] = [...dropped];
   const reopened: string[] = [];
   const live: Group[] = [];
@@ -260,14 +266,14 @@ export const dampen = (input: DampenerInput): DampenedRound => {
       });
     }
   }
-  const needGroups = live.filter(g => classifyWithReason(g.merged).class === 'need');
+  const needGroups = live.filter(g => classifyWithReason(g.merged, rules).class === 'need');
   const issues = [...new Set(needGroups.map(g => g.merged.issue))];
   const resolved = new Map<string, Finding['severity']>();
   const severityAdjustments: SeverityAdjustment[] = [];
   for (const issue of issues) {
     const contributors = needGroups
       .filter(g => g.merged.issue === issue)
-      .flatMap(g => g.members.filter(m => classifyWithReason(m).class === 'need'));
+      .flatMap(g => g.members.filter(m => classifyWithReason(m, rules).class === 'need'));
     const history = input.priorNeeds.map(round => round.filter(p => sameNeed(p, { issue })));
     const r = resolveSeverity(
       contributors.length > 0 ? contributors : needGroups.filter(g => g.merged.issue === issue).map(g => g.merged),
@@ -280,7 +286,7 @@ export const dampen = (input: DampenerInput): DampenedRound => {
   const notes: Finding[] = [];
   const verify: Finding[] = [];
   for (const { merged } of live) {
-    const cls = classifyWithReason(merged).class;
+    const cls = classifyWithReason(merged, rules).class;
     if (cls === 'need') needs.push({ ...merged, severity: resolved.get(merged.issue) ?? merged.severity });
     else if (cls === 'verify') verify.push(merged);
     else notes.push(merged);

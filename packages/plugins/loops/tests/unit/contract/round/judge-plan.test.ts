@@ -3,12 +3,14 @@ import should from 'should';
 import {
   BreakerInputSchema,
   BreakerTripSchema,
+  breakerLimitsOf,
+  DEFAULT_ROUNDS,
   evaluateBreaker,
   judge,
   JudgeInputSchema,
   mayArmAutoMerge,
   ReviewTagSchema,
-  reviewPlan,
+  reviewPlan as reviewPlanWith,
   type JudgeInput,
 } from '../../../../contract/index.ts';
 import { finding, sha } from './support.ts';
@@ -34,8 +36,18 @@ const ready = (over: Record<string, unknown> = {}): JudgeInput =>
     ...over,
   });
 
+/** The review plan with no setting of a person: `auto`, the rule of the size and risk. */
+const reviewPlan = (
+  size: Parameters<typeof reviewPlanWith>[0],
+  risk: Parameters<typeof reviewPlanWith>[1],
+  tags: Parameters<typeof reviewPlanWith>[2],
+  performance?: Parameters<typeof reviewPlanWith>[3],
+) => reviewPlanWith(size, risk, tags, performance, 'auto');
+
 const tripOf = (over: Record<string, unknown>) =>
-  evaluateBreaker(BreakerInputSchema.parse({ rounds: [], missedRounds: 0, nowMs: 0, ...over }));
+  evaluateBreaker(
+    BreakerInputSchema.parse({ rounds: [], missedRounds: 0, nowMs: 0, ...breakerLimitsOf(DEFAULT_ROUNDS), ...over }),
+  );
 
 describe('judge', () => {
   test('passes when nothing is open, checks are green, goals proved and verdicts are on the head', () => {

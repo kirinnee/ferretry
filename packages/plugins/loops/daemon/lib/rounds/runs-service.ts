@@ -85,7 +85,7 @@ export class RunsService {
       ...(parsed.repo === undefined ? {} : { repo: parsed.repo }),
       ...(parsed.branch === undefined ? {} : { branch: parsed.branch }),
     };
-    const problems = [...RoundRunner.configProblems(facts, config)];
+    const problems = [...RoundRunner.configProblems(facts, config, this.deps.limits.rounds(facts.project))];
     if (!this.deps.commands.reaches(lead, config.folder))
       problems.push(`${config.folder} is not ${lead}'s work folder or inside it: checks run only where the lead could`);
     problems.push(...(await this.makerProblems(config.runtimes.reviewers)));

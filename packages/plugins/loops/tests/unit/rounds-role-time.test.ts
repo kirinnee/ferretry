@@ -101,17 +101,34 @@ describe('a project file that NAMES run.minutes keeps its number for the rounds'
 });
 
 describe('the limit adapter says what it bounds', () => {
-  test('roleMs is no bound (infinite) unless the project file names run.minutes', () => {
-    const adapter = (project: () => ProjectLoopSettings | undefined) =>
+  test('a role has its own clock; run.minutes bounds it only where a file names it, and the new keys win', () => {
+    const adapter = (project: () => unknown, machine: () => unknown = () => undefined) =>
       limitsAdapter({
         reconciler: { startGate: async () => ({ open: true as const }) },
-        machine: () => undefined,
-        project,
+        machine: machine as never,
+        project: project as never,
       });
-    expect(adapter(() => undefined).roleMs('p')).toBe(Number.POSITIVE_INFINITY);
-    expect(adapter(() => ProjectLoopSettingsSchema.parse({})).roleMs('p')).toBe(Number.POSITIVE_INFINITY);
-    expect(adapter(() => ProjectLoopSettingsSchema.parse({ run: { minutes: 15 } })).roleMs('p')).toBe(min(15));
-    expect(adapter(() => ProjectLoopSettingsSchema.parse({ run: { minutes: 30 } })).roleMs('p')).toBe(min(30));
+    const parsed = (written: Record<string, unknown>) => ProjectLoopSettingsSchema.parse(written);
+    expect(adapter(() => undefined).roleMs('p', 'builder')).toBe(min(90));
+    expect(adapter(() => undefined).roleMs('p', 'reviewer')).toBe(min(45));
+    expect(adapter(() => parsed({})).roleMs('p', 'builder')).toBe(min(90));
+    expect(adapter(() => parsed({ run: { minutes: 15 } })).roleMs('p', 'builder')).toBe(min(15));
+    expect(adapter(() => parsed({ run: { minutes: 30 } })).roleMs('p', 'reviewer')).toBe(min(30));
+    expect(adapter(() => parsed({ run: { minutes: 120 } })).roleMs('p', 'builder')).toBe(min(90));
+    // a project that names the new key: it is the only clock of that role, run.minutes bounds nothing
+    expect(
+      adapter(() => parsed({ run: { minutes: 15 }, rounds: { builderMinutes: 120 } })).roleMs('p', 'builder'),
+    ).toBe(min(120));
+    expect(
+      adapter(() => parsed({ run: { minutes: 15 }, rounds: { builderMinutes: 120 } })).roleMs('p', 'reviewer'),
+    ).toBe(min(15));
+    // the computer's own number is the default of every project that names none
+    expect(
+      adapter(
+        () => undefined,
+        () => ({ rounds: { reviewerMinutes: 20 } }),
+      ).roleMs('p', 'reviewer'),
+    ).toBe(min(20));
   });
 });
 

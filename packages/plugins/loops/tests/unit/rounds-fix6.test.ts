@@ -7,7 +7,7 @@
  *    r6 opus2: a reach-blocked or demoted note at the same place closed a need nobody addressed).
  */
 import { describe, expect, test } from 'bun:test';
-import type { Finding } from '../../contract/index.ts';
+import { DEFAULT_ROUNDS, type Finding } from '../../contract/index.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
 import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
@@ -224,8 +224,13 @@ describe('the open-needs view the runner keeps', () => {
     ...over,
   });
   const view = (findings: readonly Finding[], closed: readonly string[] = [], rankedParams?: readonly string[]) =>
-    needsLedger({ rounds: [{ n: 1, findings, missed: false }], rulings: [], rankedParams, closed: new Set(closed) })
-      .view;
+    needsLedger({
+      rules: DEFAULT_ROUNDS,
+      rounds: [{ n: 1, findings, missed: false }],
+      rulings: [],
+      rankedParams,
+      closed: new Set(closed),
+    }).view;
 
   test('each open need once, and each finding merged into one; a note, a demoted need and a closed need have no row', () => {
     const lead = found({ id: 'fnd-1' });

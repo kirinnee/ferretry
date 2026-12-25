@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
-import { type Finding, type Ruling, readMakeSpec } from '../../contract/index.ts';
+import { DEFAULT_ROUNDS, type Finding, type Ruling, type RoundSettings, readMakeSpec } from '../../contract/index.ts';
 import { designReviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
 import {
   type CheckResult,
@@ -235,7 +235,7 @@ describe('the step back beside the breaker, over the needs ledger', () => {
   ];
   /** What the judge saw OPEN at the two earlier CHANGES judgements. */
   const before = { count: 2, marks: { issues: [digestOf('iss-b')], files: [digestOf('src/b.ts')] } };
-  const judged = (over: { roundCap?: number; stepBackFired?: boolean }) =>
+  const judged = (over: { settings?: RoundSettings; stepBackFired?: boolean }) =>
     judgeRound({
       head: HEAD_A,
       spec: parsed.value,
@@ -245,13 +245,20 @@ describe('the step back beside the breaker, over the needs ledger', () => {
         checks: [pass('local:bun test packages/x'), pass('ci:lint')],
         notes: [],
       },
-      ledger: needsLedger({ rounds, rulings: [], rankedParams: undefined, closed: new Set(['a', 'b']) }),
+      ledger: needsLedger({
+        rules: DEFAULT_ROUNDS,
+        rounds,
+        rulings: [],
+        rankedParams: undefined,
+        closed: new Set(['a', 'b']),
+      }),
       missedRounds: 0,
       expectedReviewers: ['fy-r1'],
       verdicts: [{ reviewer: 'fy-r1', sha: HEAD_A, verdict: 'blocked' }],
       deadlineMs: undefined,
       nowMs: 1,
       judgedBefore: before,
+      settings: DEFAULT_ROUNDS,
       ...over,
     });
 
@@ -264,7 +271,7 @@ describe('the step back beside the breaker, over the needs ledger', () => {
   });
 
   test('the breaker is read first and wins: a used-up round cap is a stop', () => {
-    const out = judged({ roundCap: 3 });
+    const out = judged({ settings: { ...DEFAULT_ROUNDS, stopAfterRounds: 3 } });
     expect(out.trip?.reason).toBe('round-cap');
     expect(out.outcome.outcome).toBe('stop');
   });
@@ -286,7 +293,14 @@ describe('the step back beside the breaker, over the needs ledger', () => {
         notes: [],
       },
       verdicts: [{ reviewer: 'fy-r1', sha: HEAD_A, verdict: 'blocked' }],
-      ledger: needsLedger({ rounds, rulings: [], rankedParams: undefined, closed: new Set(['a']) }),
+      ledger: needsLedger({
+        rules: DEFAULT_ROUNDS,
+        rounds,
+        rulings: [],
+        rankedParams: undefined,
+        closed: new Set(['a']),
+      }),
+      settings: DEFAULT_ROUNDS,
       judgedBefore: before,
     });
     expect(out.outcome.outcome).toBe('another-round');

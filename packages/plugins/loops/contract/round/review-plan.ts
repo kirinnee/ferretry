@@ -6,6 +6,7 @@
  * Every reviewer looks through every lens: lenses WIDEN the review and are never intersected.
  */
 import { z } from 'zod';
+import type { Reviewers } from '../rounds-settings.ts';
 import type { Lens } from './finding.ts';
 
 export const CHANGE_SIZES = ['tiny', 'small', 'medium', 'large'] as const;
@@ -52,9 +53,11 @@ export const reviewPlan = (
   size: ChangeSize,
   risk: Risk,
   tags: readonly ReviewTag[],
-  performance?: PerformanceSpec,
+  performance: PerformanceSpec | undefined,
+  /** `rounds.reviewers`: `auto` is the rule above; 1 or 2 is what a person set for the computer or the project. */
+  setting: Reviewers,
 ): ReviewPlan => {
-  const one = (size === 'tiny' || size === 'small') && risk === 'low';
+  const one = setting === 'auto' ? (size === 'tiny' || size === 'small') && risk === 'low' : setting === 1;
   const tagged = REVIEW_TAGS.filter(t => tags.includes(t));
   const lenses = [...ALWAYS_ON, ...tagged];
   return {

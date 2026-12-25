@@ -1,7 +1,10 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
-import { dampen, type Ruling } from '../../../../contract/index.ts';
+import { dampen, DEFAULT_ROUNDS, type DampenerInput, type Ruling } from '../../../../contract/index.ts';
 import { ev, finding } from './support.ts';
+
+/** The dampener reads which proof counts from its input: these rows use the built-in rules. */
+const dampenIn = (input: Omit<DampenerInput, 'rules'>) => dampen({ ...input, rules: DEFAULT_ROUNDS });
 
 const none = { rulings: [], priorNeeds: [] } as const;
 
@@ -16,7 +19,7 @@ const ruling = (f = finding({ id: 'old' }), over: Partial<Ruling> = {}): Ruling 
 
 describe('dampen: sorting', () => {
   test('splits findings into needs, notes and the verify queue', () => {
-    const r = dampen({
+    const r = dampenIn({
       ...none,
       findings: [
         finding({ id: 'n', line: 1 }),
@@ -31,7 +34,7 @@ describe('dampen: sorting', () => {
   });
 
   test('an empty round is an empty result', () => {
-    const r = dampen({ ...none, findings: [] });
+    const r = dampenIn({ ...none, findings: [] });
     should(r).eql({
       needs: [],
       notes: [],
@@ -46,7 +49,7 @@ describe('dampen: sorting', () => {
   test('a round-4 need counts exactly as a round-1 need: nothing here reads the round', () => {
     const early = finding({ id: 'r1', line: 5 });
     const late = finding({ id: 'r4', file: 'src/new.ts', line: 99 });
-    const r = dampen({ findings: [late], rulings: [], priorNeeds: [[early]] });
+    const r = dampenIn({ findings: [late], rulings: [], priorNeeds: [[early]] });
     should(r.needs.map(f => f.id)).eql(['r4']);
   });
 });
@@ -61,7 +64,7 @@ describe('dampen: dedupe', () => {
       severity: 'high',
       evidence: [ev('input', 'i1'), ev('test', 't1')],
     });
-    const r = dampen({ ...none, findings: [a, b] });
+    const r = dampenIn({ ...none, findings: [a, b] });
     should(r.needs.map(f => f.id)).eql(['b']);
     should(r.needs[0]?.evidence.map(e => e.detail)).eql(['i1', 't1']);
     should(r.dropped).have.length(1);
@@ -72,11 +75,11 @@ describe('dampen: dedupe', () => {
   test('a duplicate that carries proof makes a code-reading original a need', () => {
     const a = finding({ id: 'a', issue: 'I', evidence: [ev('code-reading', 'x')] });
     const b = finding({ id: 'b', issue: 'I', evidence: [ev('test', 't')] });
-    should(dampen({ ...none, findings: [a, b] }).needs.map(f => f.id)).eql(['b']);
+    should(dampenIn({ ...none, findings: [a, b] }).needs.map(f => f.id)).eql(['b']);
   });
 
   test('a different lens or line is not a duplicate', () => {
-    const r = dampen({
+    const r = dampenIn({
       ...none,
       findings: [
         finding({ id: 'a', issue: 'I' }),
@@ -88,13 +91,13 @@ describe('dampen: dedupe', () => {
   });
 
   test("two different issues at one place are two findings: neither borrows the other's proof", () => {
-    const r = dampen({ ...none, findings: [finding({ id: 'a' }), finding({ id: 'b' })] });
+    const r = dampenIn({ ...none, findings: [finding({ id: 'a' }), finding({ id: 'b' })] });
     should(r.needs.map(f => f.id)).eql(['a', 'b']);
     should(r.dropped).eql([]);
   });
 
   test('two different findings with no line are not merged', () => {
-    const r = dampen({
+    const r = dampenIn({
       ...none,
       findings: [
         finding({ id: 'a', issue: 'I', text: 'first thing' }),
@@ -121,7 +124,7 @@ describe('dampen: dedupe', () => {
       text: '404',
       evidence: [ev('input', 'a different, concrete input')],
     });
-    const r = dampen({ ...none, findings: [located, rest] });
+    const r = dampenIn({ ...none, findings: [located, rest] });
     should(r.needs.map(f => f.id)).eql(['loc', 'file']);
     should(r.dropped).eql([]);
   });
@@ -129,7 +132,7 @@ describe('dampen: dedupe', () => {
 
 describe('dampen: locked rulings', () => {
   test('a re-raise of a ruled issue is dropped, with the ruling named', () => {
-    const r = dampen({
+    const r = dampenIn({
       findings: [finding({ id: 'again', issue: 'I-old', evidence: [ev('test', 'test for old')] })],
       rulings: [ruling()],
       priorNeeds: [],
@@ -145,19 +148,19 @@ describe('dampen: locked rulings', () => {
       issue: 'I-old',
       evidence: [ev('test', 'test for old'), ev('code-reading', 'still wrong')],
     });
-    should(dampen({ findings: [f], rulings: [ruling()], priorNeeds: [] }).needs).eql([]);
+    should(dampenIn({ findings: [f], rulings: [ruling()], priorNeeds: [] }).needs).eql([]);
   });
 
   test('a re-raise with NEW proof reopens it', () => {
     const f = finding({ id: 'again', issue: 'I-old', evidence: [ev('input', 'exact input and wrong output')] });
-    const r = dampen({ findings: [f], rulings: [ruling()], priorNeeds: [] });
+    const r = dampenIn({ findings: [f], rulings: [ruling()], priorNeeds: [] });
     should(r.needs.map(x => x.id)).eql(['again']);
     should(r.reopened).eql(['again']);
     should(r.dropped).eql([]);
   });
 
   test('a ruling on a different issue leaves a finding alone', () => {
-    const r = dampen({ findings: [finding({ id: 'x', file: 'src/other.ts' })], rulings: [ruling()], priorNeeds: [] });
+    const r = dampenIn({ findings: [finding({ id: 'x', file: 'src/other.ts' })], rulings: [ruling()], priorNeeds: [] });
     should(r.needs).have.length(1);
   });
 
@@ -172,7 +175,7 @@ describe('dampen: locked rulings', () => {
       text: 'must reject empty input',
       evidence: [ev('input', '"" -> accepted')],
     });
-    const r = dampen({ findings: [fresh], rulings: [ruling(old)], priorNeeds: [] });
+    const r = dampenIn({ findings: [fresh], rulings: [ruling(old)], priorNeeds: [] });
     should(r.needs.map(f => f.id)).eql(['fresh']);
     should(r.dropped).eql([]);
   });
@@ -184,7 +187,7 @@ describe('dampen: locked rulings', () => {
       issue: 'I-old',
       evidence: [ev('input', '"ADMIN" -> undefined, expected a match')],
     });
-    const r = dampen({ findings: [again], rulings: [ruling(locked)], priorNeeds: [] });
+    const r = dampenIn({ findings: [again], rulings: [ruling(locked)], priorNeeds: [] });
     should(r.reopened).eql(['again']);
     should(r.needs.map(f => f.id)).eql(['again']);
   });
@@ -192,7 +195,7 @@ describe('dampen: locked rulings', () => {
   test('proof that differs only in inner white space is NEW proof', () => {
     const locked = finding({ id: 'old', evidence: [ev('input', 'a b -> wrong')] });
     const again = finding({ id: 'again', issue: 'I-old', evidence: [ev('input', 'a  b -> wrong')] });
-    should(dampen({ findings: [again], rulings: [ruling(locked)], priorNeeds: [] }).reopened).eql(['again']);
+    should(dampenIn({ findings: [again], rulings: [ruling(locked)], priorNeeds: [] }).reopened).eql(['again']);
   });
 
   test('every earlier ruling counts: proof the FIRST ruling weighed does not reopen after a second ruling', () => {
@@ -202,11 +205,11 @@ describe('dampen: locked rulings', () => {
     const second = ruling(finding({ id: 'old', evidence: [b] }), { round: 2, evidenceSeen: [b] });
     const againA = finding({ id: 'again', issue: 'I-old', evidence: [a] });
     const againB = finding({ id: 'again2', issue: 'I-old', evidence: [b] });
-    const r = dampen({ findings: [againA], rulings: [first, second], priorNeeds: [] });
+    const r = dampenIn({ findings: [againA], rulings: [first, second], priorNeeds: [] });
     should(r.reopened).eql([]);
     should(r.dropped[0]?.detail).match(/round 2/u);
-    should(dampen({ findings: [againB], rulings: [first, second], priorNeeds: [] }).reopened).eql([]);
-    should(dampen({ findings: [againA], rulings: [second, first], priorNeeds: [] }).reopened).eql([]);
+    should(dampenIn({ findings: [againB], rulings: [first, second], priorNeeds: [] }).reopened).eql([]);
+    should(dampenIn({ findings: [againA], rulings: [second, first], priorNeeds: [] }).reopened).eql([]);
   });
 
   test('an outside-diff note with no reach path cannot reopen a ruling held by a finding with a reach path', () => {
@@ -223,7 +226,7 @@ describe('dampen: locked rulings', () => {
       outsideDiff: true,
       evidence: [ev('input', 'a different failure')],
     });
-    const r = dampen({ findings: [a, b], rulings: [ruling(a)], priorNeeds: [] });
+    const r = dampenIn({ findings: [a, b], rulings: [ruling(a)], priorNeeds: [] });
     should(r.needs).eql([]);
     should(r.reopened).eql([]);
     should(r.dropped.map(d => [d.finding.id, d.reason])).eql([['a', 'locked-ruling']]);
@@ -233,7 +236,7 @@ describe('dampen: locked rulings', () => {
   test('a reach-blocked finding with the SAME issue still never lends its proof to a located one', () => {
     const a = finding({ id: 'a', outsideDiff: true, reachPath: 'via speak.ts', evidence: [ev('test', 'old proof')] });
     const b = finding({ id: 'b', issue: 'I-a', outsideDiff: true, evidence: [ev('input', 'new but unreached')] });
-    const r = dampen({ findings: [a, b], rulings: [ruling(a)], priorNeeds: [] });
+    const r = dampenIn({ findings: [a, b], rulings: [ruling(a)], priorNeeds: [] });
     should(r.reopened).eql([]);
     should(r.needs).eql([]);
   });
@@ -244,7 +247,7 @@ describe('dampen: severity lock', () => {
   const same = [ev('test', 't')];
 
   test('a rise without new proof is held at the locked severity and listed', () => {
-    const r = dampen({
+    const r = dampenIn({
       findings: [finding({ id: 'again', issue: 'I-p', severity: 'high', evidence: same })],
       rulings: [],
       priorNeeds: [[prior]],
@@ -257,13 +260,13 @@ describe('dampen: severity lock', () => {
 
   test('a rise with new proof stands', () => {
     const f = finding({ id: 'again', issue: 'I-p', severity: 'high', evidence: [ev('input', 'a new case')] });
-    const r = dampen({ findings: [f], rulings: [], priorNeeds: [[prior]] });
+    const r = dampenIn({ findings: [f], rulings: [], priorNeeds: [[prior]] });
     should(r.needs[0]?.severity).equal('high');
     should(r.severityAdjustments[0]?.outcome).equal('raised');
   });
 
   test('a drop is never silent: it is held and listed', () => {
-    const r = dampen({
+    const r = dampenIn({
       findings: [finding({ id: 'again', issue: 'I-p', severity: 'low', evidence: same })],
       rulings: [],
       priorNeeds: [[prior]],
@@ -274,7 +277,7 @@ describe('dampen: severity lock', () => {
 
   test('the most recent earlier severity is the locked one', () => {
     const older = finding({ id: 'o', issue: 'I-p', severity: 'low' });
-    const r = dampen({
+    const r = dampenIn({
       findings: [finding({ id: 'again', issue: 'I-p', severity: 'medium', evidence: same })],
       rulings: [],
       priorNeeds: [[older], [prior]],
@@ -284,8 +287,11 @@ describe('dampen: severity lock', () => {
 
   test('the same severity changes nothing', () => {
     should(
-      dampen({ findings: [finding({ id: 'again', issue: 'I-p', evidence: same })], rulings: [], priorNeeds: [[prior]] })
-        .severityAdjustments,
+      dampenIn({
+        findings: [finding({ id: 'again', issue: 'I-p', evidence: same })],
+        rulings: [],
+        priorNeeds: [[prior]],
+      }).severityAdjustments,
     ).eql([]);
   });
 
@@ -295,13 +301,13 @@ describe('dampen: severity lock', () => {
     const r1 = finding({ id: 'r1', issue: 'I', severity: 'low', evidence: [a] });
     const r2 = finding({ id: 'r2', issue: 'I', severity: 'low', evidence: [b] });
     const high = finding({ id: 'r3', issue: 'I', severity: 'high', evidence: [a] });
-    const r = dampen({ findings: [high], rulings: [], priorNeeds: [[r1], [r2]] });
+    const r = dampenIn({ findings: [high], rulings: [], priorNeeds: [[r1], [r2]] });
     should(r.needs[0]?.severity).equal('low');
     should(r.severityAdjustments[0]?.outcome).equal('held');
   });
 
   test('a different issue at the same place does not inherit the locked severity', () => {
-    const r = dampen({
+    const r = dampenIn({
       findings: [finding({ id: 'other', severity: 'high', evidence: same })],
       rulings: [],
       priorNeeds: [[prior]],
@@ -316,13 +322,13 @@ describe("dampen: performance findings cite the spec's ranked parameters", () =>
     finding({ id, lens: 'performance', line: id.length, text, evidence: [ev('test', detail)] });
 
   test('a performance finding that names no ranked parameter is a note', () => {
-    const r = dampen({ ...none, rankedParams: ['latency', 'throughput'], findings: [perf('p1', 'this is slow')] });
+    const r = dampenIn({ ...none, rankedParams: ['latency', 'throughput'], findings: [perf('p1', 'this is slow')] });
     should(r.needs).eql([]);
     should(r.notes.map(f => f.id)).eql(['p1']);
   });
 
   test('naming one in the text or the evidence keeps it a need, whatever the case', () => {
-    const r = dampen({
+    const r = dampenIn({
       ...none,
       rankedParams: ['latency', 'throughput'],
       findings: [perf('p1', 'LATENCY goes up 40 ms'), perf('p22', 'this is slow', 'p99 throughput fell')],
@@ -331,8 +337,8 @@ describe("dampen: performance findings cite the spec's ranked parameters", () =>
   });
 
   test('other lenses are not held to it, and a card with no ranked list holds nothing to it', () => {
-    should(dampen({ ...none, rankedParams: ['latency'], findings: [finding({ id: 'e' })] }).needs).have.length(1);
-    should(dampen({ ...none, findings: [perf('p1', 'this is slow')] }).needs).have.length(1);
+    should(dampenIn({ ...none, rankedParams: ['latency'], findings: [finding({ id: 'e' })] }).needs).have.length(1);
+    should(dampenIn({ ...none, findings: [perf('p1', 'this is slow')] }).needs).have.length(1);
   });
 });
 
@@ -348,7 +354,7 @@ describe('dampen: performance citation is per finding, before any grouping (r2 b
       [cited, uncited],
       [uncited, cited],
     ]) {
-      const r = dampen({ ...ranked, findings });
+      const r = dampenIn({ ...ranked, findings });
       should(r.needs.map(f => f.id)).eql(['low']);
       should(r.needs[0]?.evidence.map(e => e.detail)).eql(['RSS rises from 90 to 150 MiB']);
       should(r.notes.map(f => f.id)).eql(['high']);
@@ -363,29 +369,29 @@ describe('dampen: performance citation is per finding, before any grouping (r2 b
       severity: 'low',
       evidence: [ev('code-reading', 'RAM may be involved')],
     });
-    const r = dampen({ ...ranked, findings: [uncited, reading] });
+    const r = dampenIn({ ...ranked, findings: [uncited, reading] });
     should(r.needs).eql([]);
     should(r.notes.map(f => f.id)).eql(['high']);
     should(r.verify.map(f => f.id)).eql(['read']);
   });
 
   test('the parameter must be a whole word: "program" does not cite RAM', () => {
-    const r = dampen({
+    const r = dampenIn({
       ...ranked,
       findings: [perf('p', 'the program returns the wrong value', 'program(2) gives 3, expected 4')],
     });
     should(r.needs).eql([]);
     should(r.demoted.map(d => d.finding.id)).eql(['p']);
-    should(dampen({ ...none, rankedParams: ['io'], findings: [perf('q', 'the ratio is wrong', 'ratio 2')] }).needs).eql(
-      [],
-    );
     should(
-      dampen({ ...none, rankedParams: ['I/O'], findings: [perf('s', 'I/O blocks', 'read 3s')] }).needs,
+      dampenIn({ ...none, rankedParams: ['io'], findings: [perf('q', 'the ratio is wrong', 'ratio 2')] }).needs,
+    ).eql([]);
+    should(
+      dampenIn({ ...none, rankedParams: ['I/O'], findings: [perf('s', 'I/O blocks', 'read 3s')] }).needs,
     ).have.length(1);
   });
 
   test('a locked low ruling does not make an uncited high both reopened and a note', () => {
-    const r = dampen({
+    const r = dampenIn({
       findings: [cited, uncited],
       rulings: [ruling(cited, { evidenceSeen: cited.evidence })],
       priorNeeds: [],
@@ -410,10 +416,10 @@ describe('dampen: one resolved severity per issue per round, whatever the order 
       [highB, lowA],
       [lowA, highB],
     ]) {
-      const second = dampen({ findings: round2, rulings: [], priorNeeds: [[r1]] });
+      const second = dampenIn({ findings: round2, rulings: [], priorNeeds: [[r1]] });
       should(second.needs.map(f => f.severity)).eql(['high', 'high']);
       for (const saved of [second.needs, [...second.needs].reverse()]) {
-        const third = dampen({
+        const third = dampenIn({
           findings: [finding({ id: 'again', issue: 'X', severity: 'high', line: 11, evidence: [B] })],
           rulings: [],
           priorNeeds: [[r1], saved],
@@ -431,7 +437,7 @@ describe('dampen: one resolved severity per issue per round, whatever the order 
       [highOld, lowNew],
       [lowNew, highOld],
     ]) {
-      const r = dampen({ findings, rulings: [], priorNeeds: [[r1]] });
+      const r = dampenIn({ findings, rulings: [], priorNeeds: [[r1]] });
       should(r.needs).have.length(1);
       should(r.needs[0]?.severity).equal('low');
       should(r.needs[0]?.evidence.map(e => e.detail).sort()).eql(['proof A', 'proof B']);
@@ -440,7 +446,7 @@ describe('dampen: one resolved severity per issue per round, whatever the order 
   });
 
   test('two proposals that each carry old proof, at two places, are both held and every location stays', () => {
-    const r = dampen({
+    const r = dampenIn({
       findings: [
         finding({ id: 'a', issue: 'X', severity: 'high', line: 11, evidence: [A] }),
         finding({ id: 'b', issue: 'X', severity: 'medium', line: 12, evidence: [A] }),

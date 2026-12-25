@@ -1,5 +1,5 @@
 /** Read-only inputs shared by the runner and its task detail. Every long list is drained to its end. */
-import type { MakeSpecChecks, RoundRunRow, VerdictAt } from '../../../contract/index.ts';
+import type { ClassifyRules, MakeSpecChecks, RoundRunRow, VerdictAt } from '../../../contract/index.ts';
 import type { RoleRecord, RoundRecord, RoundStore } from '../round-store.ts';
 import { gatherChecks, needsLedger, performanceOf, type RoundFindings } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, localChecks } from './checkpoint.ts';
@@ -27,6 +27,7 @@ export const readRoundLedger = async (
   store: Pick<RoundStore, 'roundsOf' | 'findings' | 'rulings' | 'closedNeeds'>,
   run: Pick<RoundRunRow, 'task' | 'generation'>,
   facts: TaskFacts | undefined,
+  rules: ClassifyRules,
 ) => {
   const rounds: RoundFindings[] = [];
   for (const round of await store.roundsOf(run.task, run.generation))
@@ -43,6 +44,7 @@ export const readRoundLedger = async (
       rounds,
       rulings,
       rankedParams: performance?.ok ? performance.value?.ranked : undefined,
+      rules,
       closed: await store.closedNeeds(run.task),
     }),
     missed: rounds.filter(round => round.missed).length,

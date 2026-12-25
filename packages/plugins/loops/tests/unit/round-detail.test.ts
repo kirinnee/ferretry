@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type Ruling } from '../../contract/index.ts';
+import { DEFAULT_ROUNDS, type Ruling } from '../../contract/index.ts';
 import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
 import { CHOICE_WORDS, OFFERED_CHOICES } from '../../daemon/lib/rounds/breaker.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
@@ -53,6 +53,7 @@ describe('E17 review probes: the authoritative round detail', () => {
       evidenceSeen: need.evidence,
     };
     const held = needsLedger({
+      rules: DEFAULT_ROUNDS,
       rounds: [{ n: 2, missed: false, findings: [need, addressed] }],
       rulings: [ruling],
       closed: new Set([addressed.id]),
@@ -105,7 +106,7 @@ describe('E17 review probes: the authoritative round detail', () => {
     expect(first.next).not.toBeNull();
     expect(ruled.next).not.toBeNull();
     expect(first.rows.every(row => row.severity === 'low')).toBe(true);
-    const loaded = await readRoundLedger(rounds, { task: 'F12', generation: 1 }, facts());
+    const loaded = await readRoundLedger(rounds, { task: 'F12', generation: 1 }, facts(), DEFAULT_ROUNDS);
     expect(loaded.open.map(row => row.id)).toEqual(['fnd-25']);
     expect(loaded.rulings).toBe(24);
   });
@@ -183,9 +184,9 @@ describe('E17 review probes: the authoritative round detail', () => {
       rulings: async () => [],
       closedNeeds: async () => new Set<string>(),
     };
-    expect((await readRoundLedger(store, RUN, undefined)).missed).toBe(1);
-    await readRoundLedger(store, RUN, facts({ performance: { params: ['latency'], mode: 'felt' } }));
-    await readRoundLedger(store, RUN, facts({ performance: { params: [''], mode: 'felt' } }));
+    expect((await readRoundLedger(store, RUN, undefined, DEFAULT_ROUNDS)).missed).toBe(1);
+    await readRoundLedger(store, RUN, facts({ performance: { params: ['latency'], mode: 'felt' } }), DEFAULT_ROUNDS);
+    await readRoundLedger(store, RUN, facts({ performance: { params: [''], mode: 'felt' } }), DEFAULT_ROUNDS);
   });
 
   test('latest reviewer seats and CI reads use the shared runner helpers', async () => {

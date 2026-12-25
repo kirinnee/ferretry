@@ -11,6 +11,7 @@ export * from './loosens.ts';
 export * from './port.ts';
 export * from './requests.ts';
 export * from './round/index.ts';
+export * from './rounds-settings.ts';
 export * from './state.ts';
 export * from './templates.ts';
 export * from './watch/index.ts';

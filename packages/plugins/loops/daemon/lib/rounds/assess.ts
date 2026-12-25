@@ -25,11 +25,14 @@ import {
   type ReviewPlan,
   type ReviewTag,
   type Ruling,
+  type ClassifyRules,
+  type RoundSettings,
   type VerdictRow,
   checkName,
   dampen,
   evaluateBreaker,
   evaluateStepBack,
+  breakerLimitsOf,
   bringsNewProof,
   sameNeed,
   judge,
@@ -74,14 +77,17 @@ export const performanceOf = (facts: TaskFacts): Result<PerformanceSpec | undefi
 };
 
 /** Who reviews this task and through which lenses, from its triage. Refused when the triage is not there. */
-export const reviewPlanOf = (facts: TaskFacts): Result<ReviewPlan, string> => {
+export const reviewPlanOf = (
+  facts: TaskFacts,
+  settings: Pick<RoundSettings, 'reviewers'>,
+): Result<ReviewPlan, string> => {
   if (facts.size === undefined || facts.risk === undefined)
     return err('the task has no triage record (size and risk): triage it before rounds');
   const performance = performanceOf(facts);
   if (!performance.ok) return performance;
   const tags: ReviewTag[] = [...facts.reviewTags];
   if (performance.value !== undefined && !tags.includes('performance')) tags.push('performance');
-  return ok(reviewPlan(facts.size, facts.risk, tags, performance.value));
+  return ok(reviewPlan(facts.size, facts.risk, tags, performance.value, settings.reviewers));
 };
 
 /**
@@ -186,6 +192,7 @@ export const dampenRounds = (
   rounds: readonly RoundFindings[],
   rulings: readonly Ruling[],
   rankedParams: readonly string[] | undefined,
+  rules: ClassifyRules,
 ): readonly (DampenedRound & { readonly n: number })[] => {
   const out: (DampenedRound & { readonly n: number })[] = [];
   const last = rounds.at(-1)?.n;
@@ -196,6 +203,7 @@ export const dampenRounds = (
       findings: [...round.findings].sort(byId),
       rulings: known,
       priorNeeds: out.map(previous => previous.needs),
+      rules,
       ...(rankedParams === undefined ? {} : { rankedParams }),
     });
     out.push({ ...result, n: round.n });
@@ -256,6 +264,7 @@ export const needsLedger = (input: {
   readonly rounds: readonly RoundFindings[];
   readonly rulings: readonly Ruling[];
   readonly rankedParams: readonly string[] | undefined;
+  readonly rules: ClassifyRules;
   readonly closed: ReadonlySet<string>;
 }): NeedsLedger => {
   // Closures decide only what is OPEN: an addressed finding is out of every round's pile before the dampener reads it for the
@@ -269,9 +278,10 @@ export const needsLedger = (input: {
     kept.map(round => ({ ...round, missed: false })),
     input.rulings,
     input.rankedParams,
+    input.rules,
   );
   const open = everything.flatMap(round => round.needs.filter(need => !heldByRuling(need, round.n, input.rulings)));
-  const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams);
+  const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams, input.rules);
   const last = judged.at(-1);
   const openIds = new Set(open.map(need => need.id));
   const merged = everything.flatMap(round =>
@@ -301,7 +311,8 @@ export interface JudgementInput {
   readonly expectedReviewers: readonly string[];
   /** Only the verdicts of THIS visit of the round, on the head: an older visit's word never counts again. */
   readonly verdicts: readonly VerdictRow[];
-  readonly roundCap?: number;
+  /** The numbers of the rounds in force for THIS round (`rounds-settings.ts`); no number is spelled here. */
+  readonly settings: RoundSettings;
   readonly deadlineMs: number | undefined;
   readonly nowMs: number;
   /** Verifiers that have not finished: an unfinished verify is a pending review (it can never pass, and blocks auto-merge). */
@@ -346,7 +357,7 @@ export const judgeRound = (input: JudgementInput): Judgement => {
   const needs = input.ledger.open;
   const trip = evaluateBreaker({
     rounds: input.ledger.rounds.map(round => [...round.needs]),
-    roundCap: input.roundCap ?? 5,
+    ...breakerLimitsOf(input.settings),
     missedRounds: input.missedRounds,
     ...(input.deadlineMs === undefined ? {} : { deadlineMs: input.deadlineMs }),
     nowMs: input.nowMs,
@@ -355,6 +366,7 @@ export const judgeRound = (input: JudgementInput): Judgement => {
   const stepBack =
     trip === null &&
     evaluateStepBack({
+      at: input.settings.redesignCheckAt,
       changes: input.judgedBefore?.count ?? 0,
       before: input.judgedBefore?.marks,
       current: marksOf(needs),

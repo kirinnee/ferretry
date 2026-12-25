@@ -11,6 +11,7 @@
  */
 import { z } from 'zod';
 import { MAX_RUN_MINUTES } from './loop-file.ts';
+import { RoundsWrittenSchema } from './rounds-settings.ts';
 
 const MAX = 1_000_000;
 
@@ -33,6 +34,8 @@ export const MachineLoopCeilingSchema = z.strictObject({
   startsPerMinute: count(2),
   /** Queued runs per loop; past it a trigger is `skipped` and one ask is raised. */
   queueMax: count(50),
+  /** The numbers of the rounds for every project that does not name its own (`rounds-settings.ts`). */
+  rounds: RoundsWrittenSchema.optional(),
 });
 export type MachineLoopCeiling = z.infer<typeof MachineLoopCeilingSchema>;
 
@@ -79,6 +82,8 @@ export const ProjectLoopSettingsSchema = z.strictObject({
   usdPerDay: z.number().positive().max(MAX).optional(),
   /** The whole project's runs a day; absent means only the machine ceiling. */
   runsPerDay: z.number().int().min(1).max(MAX).optional(),
+  /** This project's own numbers of the rounds: each REPLACES the computer's (`rounds-settings.ts`). */
+  rounds: RoundsWrittenSchema.optional(),
 });
 export type ProjectLoopSettings = z.infer<typeof ProjectLoopSettingsSchema>;
 

@@ -100,7 +100,7 @@ describe('loop limits that nothing acts on', () => {
       },
     );
     expect(changed.limits.ceiling('p')).toEqual(base.limits.ceiling('p'));
-    expect(changed.limits.roleMs('p')).toBe(base.limits.roleMs('p'));
+    expect(changed.limits.roleMs('p', 'builder')).toBe(base.limits.roleMs('p', 'builder'));
     expect(await changed.limits.gate('p')).toEqual(await base.limits.gate('p'));
     expect(changed.gates).toEqual(base.gates);
   });

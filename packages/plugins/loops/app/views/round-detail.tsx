@@ -7,6 +7,7 @@ import {
   type Finding,
   LoopsEndpoints,
   type RoundDetail,
+  DEFAULT_ROUNDS,
   classifyWithReason,
   stepBackLine,
 } from '../../contract/index.ts';
@@ -34,7 +35,8 @@ function Findings({ title, lines }: { readonly title: string; readonly lines: re
                 {[
                   line.lens,
                   line.file === undefined ? null : `${line.file}${line.line === undefined ? '' : `:${line.line}`}`,
-                  classifyWithReason(line).reason,
+                  // the reason is read with the built-in rules: a project that switched a kind of problem off is not told apart here (declared gap)
+                  classifyWithReason(line, DEFAULT_ROUNDS).reason,
                 ]
                   .filter(part => part !== null)
                   .join(' · ')}

@@ -3,7 +3,7 @@
  * so the state machine is tested with fakes and the wiring (`wiring.ts`) is the only place that knows which plugin answers which.
  * Each is narrower than the plugin behind it on purpose: the runner asks for what it uses and cannot reach for more.
  */
-import type { ReviewTag } from '../../../contract/index.ts';
+import type { ReviewTag, RoundSettings } from '../../../contract/index.ts';
 import type { Result } from '@ferretry/std';
 import type { MovedBy } from '../items/texts.ts';
 import type { LeadStanding } from '../lead-standing.ts';
@@ -179,6 +179,8 @@ export interface RoundLimits {
   gate(project: string): Promise<{ readonly open: true } | { readonly open: false; readonly reason: string }>;
   /** How many round ferrets may be alive at once on the machine (`concurrentRuns`), and in this project. */
   ceiling(project: string): { readonly machine: number; readonly project: number };
-  /** The wall clock the project bounds a role with: its `run.minutes` when its file NAMES one, else infinite (a role keeps only its own clock: `ROUND_TIMES`). */
-  roleMs(project: string): number;
+  /** How long one role may work: `rounds.builderMinutes` / `rounds.reviewerMinutes` (a project file that NAMES `run.minutes` and not these bounds it too). */
+  roleMs(project: string, role: 'builder' | 'reviewer'): number;
+  /** The numbers of the rounds for this project now: its own, else the computer's, else the built-in default (`rounds-settings.ts`). */
+  rounds(project: string): RoundSettings;
 }

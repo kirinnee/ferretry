@@ -18,6 +18,7 @@ import {
 } from './limits.ts';
 import { type LoopFile, LoopFileSchema } from './loop-file.ts';
 import { loopFileNotes, machineCeilingNotes, projectSettingsNotes } from './not-in-effect.ts';
+import { roundsLoosenings } from './rounds-settings.ts';
 import { loopFileLoosens, MACHINE_CEILING_RULES, PROJECT_SETTINGS_RULES, settingsLoosens } from './loosens.ts';
 
 /** The file name of a loop under `config/loops/`, without `.yaml`: also the `slug` of its row. */
@@ -49,14 +50,28 @@ const repeatingLoopRaise = (
     : [];
 };
 
+/** The settings without the `rounds` block, which `roundsLoosenings` judges (default-deny would hold every change of it). */
+const withoutRounds = <T extends { readonly rounds?: unknown }>(
+  settings: T | undefined,
+): Omit<T, 'rounds'> | undefined => {
+  if (settings === undefined) return undefined;
+  const { rounds: _judgedElsewhere, ...rest } = settings;
+  return rest;
+};
+
 export const LOOP_PROJECTS_CONFIG = defineConfig({
   collection: 'loop-projects',
   name: LOOP_PROJECT_NAME_PATTERN,
   schema: ProjectLoopSettingsSchema,
   axis: 'configure',
   loosens: (before: ProjectLoopSettings | undefined, after: ProjectLoopSettings | undefined) => [
-    ...settingsLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS)(before, after),
+    ...settingsLoosens(PROJECT_SETTINGS_RULES, withoutRounds(DEFAULT_PROJECT_LOOP_SETTINGS))(
+      withoutRounds(before),
+      withoutRounds(after),
+    ),
     ...repeatingLoopRaise(before, after),
+    // a project's own number replaces the computer's, up or down: judged against what stood, else the built-in default
+    ...roundsLoosenings({ project: before?.rounds }, { project: after?.rounds }),
   ],
   notes: projectSettingsNotes,
 });
@@ -65,7 +80,12 @@ export const LOOP_CEILING_CONFIG = defineConfig({
   file: 'loops.yaml',
   schema: MachineLoopCeilingSchema,
   axis: 'configure',
-  loosens: (before: MachineLoopCeiling | undefined, after: MachineLoopCeiling | undefined) =>
-    settingsLoosens(MACHINE_CEILING_RULES, DEFAULT_MACHINE_LOOP_CEILING)(before, after),
+  loosens: (before: MachineLoopCeiling | undefined, after: MachineLoopCeiling | undefined) => [
+    ...settingsLoosens(MACHINE_CEILING_RULES, withoutRounds(DEFAULT_MACHINE_LOOP_CEILING))(
+      withoutRounds(before),
+      withoutRounds(after),
+    ),
+    ...roundsLoosenings({ machine: before?.rounds }, { machine: after?.rounds }),
+  ],
   notes: machineCeilingNotes,
 });

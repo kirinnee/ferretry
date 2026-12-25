@@ -2,7 +2,8 @@ import { describe, test } from 'bun:test';
 import should from 'should';
 import {
   BreakerInputSchema,
-  STEP_BACK_ROUND,
+  breakerLimitsOf,
+  DEFAULT_ROUNDS,
   evaluateBreaker,
   evaluateStepBack,
   judge,
@@ -32,6 +33,7 @@ const marks = (needs: readonly Finding[]): NeedMarks => ({
 });
 const rule = (previous: readonly (readonly Finding[])[], current: readonly Finding[], fired = false) =>
   evaluateStepBack({
+    at: DEFAULT_ROUNDS.redesignCheckAt,
     changes: previous.length,
     before: previous.length === 0 ? undefined : marks(previous[previous.length - 1] ?? []),
     current: marks(current),
@@ -139,7 +141,7 @@ describe('evaluateStepBack: when the 3rd CHANGES verdict is in different code pa
 
   test('it is pure and total: the same snapshots always answer the same way', () => {
     should(rule([[a], [b]], [c])).eql(rule([[a], [b]], [c]));
-    should(STEP_BACK_ROUND).equal(3);
+    should(DEFAULT_ROUNDS.redesignCheckAt).equal(3);
   });
 });
 
@@ -158,7 +160,14 @@ describe('the step back beside the breaker and the judge', () => {
       trip: null,
       ...over,
     });
-  const trip = evaluateBreaker(BreakerInputSchema.parse({ rounds: [[a], [a], [a]], missedRounds: 0, nowMs: 0 }));
+  const trip = evaluateBreaker(
+    BreakerInputSchema.parse({
+      rounds: [[a], [a], [a]],
+      missedRounds: 0,
+      nowMs: 0,
+      ...breakerLimitsOf(DEFAULT_ROUNDS),
+    }),
+  );
 
   test('a CHANGES verdict with the step back fires is a step-back, not another round', () => {
     const out = judge(ready({ stepBack: true }));

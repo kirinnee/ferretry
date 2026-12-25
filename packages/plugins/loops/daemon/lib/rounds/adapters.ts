@@ -18,6 +18,8 @@ import {
   DEFAULT_PROJECT_LOOP_SETTINGS,
   type MachineLoopCeiling,
   type ProjectLoopSettings,
+  resolveRounds,
+  roundValueOf,
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
@@ -212,11 +214,16 @@ export const limitsAdapter = (sources: LimitSources): RoundLimits => ({
     machine: (sources.machine() ?? DEFAULT_MACHINE_LOOP_CEILING).concurrentRuns,
     project: (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).concurrentRuns,
   }),
-  // A project file that does not NAME `run.minutes` bounds no role (its own clock, 90 or 45 minutes, is the only one).
-  roleMs: project => {
+  // A role has its own clock (`rounds.builderMinutes` / `rounds.reviewerMinutes`). A project file that names `run.minutes` and NOT the new key keeps
+  // that number for its rounds (the tighter of the two); once the key is named anywhere, it is the only clock.
+  roleMs: (project, role) => {
+    const key = role === 'builder' ? 'builderMinutes' : 'reviewerMinutes';
+    const own = roundValueOf(key, sources.machine()?.rounds, sources.project(project)?.rounds);
+    const ms = Number(own.value) * 60_000;
     const named = sources.project(project)?.run.minutes;
-    return named === undefined ? Number.POSITIVE_INFINITY : named * 60_000;
+    return own.source !== 'default' || named === undefined ? ms : Math.min(ms, named * 60_000);
   },
+  rounds: project => resolveRounds(sources.machine()?.rounds, sources.project(project)?.rounds),
 });
 
 // ── git head and commands ───────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { evaluateBreaker, type Finding, type Ruling, readMakeSpec } from '../../contract/index.ts';
+import {
+  breakerLimitsOf,
+  DEFAULT_ROUNDS,
+  evaluateBreaker,
+  type Finding,
+  type Ruling,
+  readMakeSpec,
+} from '../../contract/index.ts';
 import {
   type CheckResult,
   dampenRounds,
@@ -34,7 +41,8 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
 
 /** The judge over the rounds' findings, through the needs ledger it reads (`closed`: the finding ids a later visit addressed). */
 const judgeOf = (
-  input: Omit<JudgementInput, 'ledger' | 'missedRounds'> & {
+  input: Omit<JudgementInput, 'ledger' | 'missedRounds' | 'settings'> & {
+    readonly settings?: JudgementInput['settings'];
     readonly rounds: readonly RoundFindings[];
     readonly rulings?: readonly Ruling[];
     readonly rankedParams?: readonly string[] | undefined;
@@ -43,8 +51,9 @@ const judgeOf = (
 ) => {
   const { rounds, rulings = [], rankedParams, closed = new Set<string>(), ...rest } = input;
   return judgeRound({
+    settings: DEFAULT_ROUNDS,
     ...rest,
-    ledger: needsLedger({ rounds, rulings, rankedParams, closed }),
+    ledger: needsLedger({ rules: DEFAULT_ROUNDS, rounds, rulings, rankedParams, closed }),
     missedRounds: rounds.filter(round => round.missed).length,
   });
 };
@@ -59,9 +68,9 @@ const READY = {
 
 describe('who reviews', () => {
   test('risk outranks size: a small low-risk task gets one reviewer, a medium one two', () => {
-    const one = reviewPlanOf(facts());
-    const two = reviewPlanOf(facts({ size: 'medium' }));
-    const risky = reviewPlanOf(facts({ risk: 'high' }));
+    const one = reviewPlanOf(facts(), DEFAULT_ROUNDS);
+    const two = reviewPlanOf(facts({ size: 'medium' }), DEFAULT_ROUNDS);
+    const risky = reviewPlanOf(facts({ risk: 'high' }), DEFAULT_ROUNDS);
     expect(one.ok && one.value.reviewers).toBe(1);
     expect(two.ok && two.value.reviewers).toBe(2);
     expect(risky.ok && risky.value.reviewers).toBe(2);
@@ -70,6 +79,7 @@ describe('who reviews', () => {
   test('the triage tags widen the lenses, and a ranked performance parameter adds the performance lens', () => {
     const plan = reviewPlanOf(
       facts({ reviewTags: ['security'], performance: { params: ['latency'], mode: 'absolute' } }),
+      DEFAULT_ROUNDS,
     );
     expect(plan.ok && plan.value.lenses).toEqual(['spec-fit', 'rules', 'edge-cases', 'security', 'performance']);
     expect(plan.ok && plan.value.performance?.ranked).toEqual(['latency']);
@@ -77,11 +87,11 @@ describe('who reviews', () => {
 
   test('a blank ranked parameter is refused, not guessed at', () => {
     expect(performanceOf(facts({ performance: { params: ['  '], mode: 'felt' } })).ok).toBe(false);
-    expect(reviewPlanOf(facts({ performance: { params: [''], mode: 'felt' } })).ok).toBe(false);
+    expect(reviewPlanOf(facts({ performance: { params: [''], mode: 'felt' } }), DEFAULT_ROUNDS).ok).toBe(false);
   });
 
   test('a task with no triage record is refused', () => {
-    expect(reviewPlanOf(facts({ size: undefined })).ok).toBe(false);
+    expect(reviewPlanOf(facts({ size: undefined }), DEFAULT_ROUNDS).ok).toBe(false);
   });
 });
 
@@ -174,6 +184,7 @@ describe('the findings the dampener leaves', () => {
       ],
       [],
       undefined,
+      DEFAULT_ROUNDS,
     );
     expect(rounds.map(round => round.n)).toEqual([1, 3]);
   });
@@ -187,8 +198,8 @@ describe('the findings the dampener leaves', () => {
       evidence: [{ kind: 'test', detail: 'two' }],
       reviewer: 'fy-r2',
     });
-    const forward = dampenRounds([{ n: 1, findings: [a, b], missed: false }], [], undefined);
-    const backward = dampenRounds([{ n: 1, findings: [b, a], missed: false }], [], undefined);
+    const forward = dampenRounds([{ n: 1, findings: [a, b], missed: false }], [], undefined, DEFAULT_ROUNDS);
+    const backward = dampenRounds([{ n: 1, findings: [b, a], missed: false }], [], undefined, DEFAULT_ROUNDS);
     expect(forward).toEqual(backward);
   });
 
@@ -207,10 +218,11 @@ describe('the findings the dampener leaves', () => {
       ],
       [ruling],
       undefined,
+      DEFAULT_ROUNDS,
     );
     expect(second[1]?.needs).toEqual([]);
     expect(second[0]?.needs.length).toBe(1);
-    const same = dampenRounds([{ n: 1, findings: [finding()], missed: false }], [ruling], undefined);
+    const same = dampenRounds([{ n: 1, findings: [finding()], missed: false }], [ruling], undefined, DEFAULT_ROUNDS);
     expect(same[0]?.needs).toEqual([]);
   });
 });
@@ -379,7 +391,7 @@ describe('the needs ledger', () => {
     rounds: readonly RoundFindings[],
     closed: ReadonlySet<string> = none,
     rulings: readonly Ruling[] = [],
-  ) => needsLedger({ rounds, rulings, rankedParams: undefined, closed });
+  ) => needsLedger({ rules: DEFAULT_ROUNDS, rounds, rulings, rankedParams: undefined, closed });
 
   test('a need is open whatever round, head or visit raised it, until a verdict addressed it', () => {
     const rounds = [
@@ -396,7 +408,7 @@ describe('the needs ledger', () => {
   const tripOf = (closed: ReadonlySet<string>, rounds: readonly RoundFindings[]) =>
     evaluateBreaker({
       rounds: ledger(rounds, closed).rounds.map(round => [...round.needs]),
-      roundCap: 5,
+      ...breakerLimitsOf({ ...DEFAULT_ROUNDS, stopAfterRounds: 5 }),
       missedRounds: 0,
       nowMs: 0,
     });

@@ -1,7 +1,16 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
-import { classify, classifyWithReason, EvidenceSchema, FindingSchema } from '../../../../contract/index.ts';
+import {
+  classify as classifyWith,
+  classifyWithReason as reasonWith,
+  DEFAULT_ROUNDS,
+  EvidenceSchema,
+  FindingSchema,
+} from '../../../../contract/index.ts';
 import { ev, finding } from './support.ts';
+
+const classify = (f: Parameters<typeof classifyWith>[0]) => classifyWith(f, DEFAULT_ROUNDS);
+const classifyWithReason = (f: Parameters<typeof reasonWith>[0]) => reasonWith(f, DEFAULT_ROUNDS);
 
 describe('classify', () => {
   for (const kind of ['test', 'input', 'goal', 'rule'] as const) {

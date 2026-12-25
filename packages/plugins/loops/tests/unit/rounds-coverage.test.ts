@@ -396,7 +396,7 @@ describe('the adapters over the plugins', () => {
       project: () => undefined,
     });
     expect(limits.ceiling('p')).toEqual({ machine: 3, project: 4 });
-    expect(limits.roleMs('p')).toBe(Number.POSITIVE_INFINITY); // no file: a role has only its own clock
+    expect(limits.roleMs('p', 'builder')).toBe(90 * 60_000); // no file: a role has only its own clock
     expect(await limits.gate('p')).toEqual({ open: true });
     const defaults = limitsAdapter({
       reconciler: { startGate: async () => ({ open: true as const }) },
@@ -404,7 +404,7 @@ describe('the adapters over the plugins', () => {
       project: () => ({ concurrentRuns: 2, run: { minutes: 5 } }) as never,
     });
     expect(defaults.ceiling('p')).toEqual({ machine: 8, project: 2 });
-    expect(defaults.roleMs('p')).toBe(300_000);
+    expect(defaults.roleMs('p', 'builder')).toBe(300_000);
   });
 });
 

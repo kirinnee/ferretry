@@ -47,11 +47,13 @@ import {
   type MakeSpecChecks,
   ROUND_TIMES,
   type RoundRunConfig,
+  type RoundSettings,
   type ReviewPlan,
   type RoundRunRow,
   type BreakerTrip,
   BREAKER_MESSAGES,
   OWNER_CHOICES,
+  breakerLimitsOf,
   evaluateBreaker,
   readMakeSpec,
   stepBackLine,
@@ -182,7 +184,7 @@ interface GateDeps {
   readonly rounds: Pick<RoundStore, 'roles'>;
   readonly ledger: Pick<Ledger, 'starts'>;
   readonly ferrets: Pick<RoundFerrets, 'standing'>;
-  readonly limits: Pick<RoundLimits, 'roleMs'>;
+  readonly limits: Pick<RoundLimits, 'roleMs' | 'rounds'>;
   readonly nowMs: () => number;
 }
 
@@ -226,8 +228,7 @@ export const readVerifierGate = async (
     if (intent.role !== 'verifier' || intent.visit !== visit || intent.ferret === null) continue;
     if ((await deps.ferrets.standing(intent.ferret)) !== 'live') continue;
     const since = roles.find(role => role.ferret === intent.ferret)?.startedAt ?? 0;
-    if (deps.nowMs() - since > Math.min(ROUND_TIMES.reviewMs, deps.limits.roleMs(run.project)))
-      expired.push(intent.ferret);
+    if (deps.nowMs() - since > deps.limits.roleMs(run.project, 'reviewer')) expired.push(intent.ferret);
     else live.add(intent.ferret);
   }
   return {
@@ -253,7 +254,7 @@ export const readQuickFixGate = async (
     if ((await deps.ferrets.standing(mine.ferret)) !== 'live') return { kind: 'done' as const };
     const since =
       (await deps.rounds.roles(run.task, round.n)).find(role => role.ferret === mine.ferret)?.startedAt ?? 0;
-    return deps.nowMs() - since <= Math.min(ROUND_TIMES.buildMs, deps.limits.roleMs(run.project))
+    return deps.nowMs() - since <= deps.limits.roleMs(run.project, 'builder')
       ? { kind: 'wait' as const, why }
       : { kind: 'expired' as const, ferret: mine.ferret };
   }
@@ -292,7 +293,7 @@ export const readReviewerGate = async (
     if (given(current.ferret)) continue;
     if ((await deps.ferrets.standing(current.ferret)) === 'live') {
       const since = checkpoint.visit === 1 ? current.startedAt : Math.max(current.startedAt, checkpoint.at);
-      if (deps.nowMs() - since > Math.min(ROUND_TIMES.reviewMs, deps.limits.roleMs(run.project)))
+      if (deps.nowMs() - since > deps.limits.roleMs(run.project, 'reviewer'))
         return { kind: 'missed', why: 'a reviewer did not send a verdict in time', timedOut: true };
       waiting = true;
       continue;
@@ -633,8 +634,7 @@ export class RoundRunner {
       );
     }
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
-    const deadline =
-      intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
+    const deadline = intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, 'reviewer') : undefined;
     const recorded = await this.deps.ledger.launched(
       intent,
       started.value.ferret,
@@ -688,8 +688,9 @@ export class RoundRunner {
     );
   }
 
-  private roleMs(run: RoundRunRow, ms: number): number {
-    return Math.min(ms, this.deps.limits.roleMs(run.project));
+  /** The clock of one role of this run (its own number, `rounds-settings.ts`). */
+  private roleMs(run: RoundRunRow, role: 'builder' | 'reviewer'): number {
+    return this.deps.limits.roleMs(run.project, role);
   }
 
   // ── building ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -701,7 +702,7 @@ export class RoundRunner {
     const worker = roles.find(role => role.role === 'builder' || role.role === 'fixer');
     if (worker === undefined) return await this.startWorker(step);
     if ((await ferrets.standing(worker.ferret)) === 'live') {
-      if (this.deps.nowMs() - worker.startedAt <= this.roleMs(run, ROUND_TIMES.buildMs)) return;
+      if (this.deps.nowMs() - worker.startedAt <= this.roleMs(run, 'builder')) return;
       await ferrets.stop(worker.ferret, `round ${String(round.n)} ran past its time`);
       return await this.missed(step, `the ${worker.role} did not finish in time`);
     }
@@ -752,7 +753,8 @@ export class RoundRunner {
 
   /** The read-only ledger is shared with the detail; only the runner persists its addressing view. */
   private async ledgerOf(run: RoundRunRow, facts: TaskFacts): Promise<NeedsLedger & { readonly missed: number }> {
-    const ledger = await readRoundLedger(this.deps.rounds, run, facts);
+    const rules = this.deps.limits.rounds(run.project);
+    const ledger = await readRoundLedger(this.deps.rounds, run, facts, rules);
     await this.deps.ledger.noteNeeds(run, ledger.view);
     return ledger;
   }
@@ -775,7 +777,7 @@ export class RoundRunner {
       commands: this.deps.commands,
       nowMs: this.deps.nowMs,
       visit,
-      commandMs: this.roleMs(run, ROUND_TIMES.commandMs),
+      commandMs: Math.min(ROUND_TIMES.commandMs, this.roleMs(run, 'builder')),
       mayRun: async () => await this.holds(epoch),
       openIssues: issues.map(issue => issue.id),
     });
@@ -832,7 +834,7 @@ export class RoundRunner {
     const now = await this.deps.git.head(run.lead, run.config.folder);
     if (!now.ok) return await this.headUnreadable(step, checkpoint.visit, now.error);
     if (headWaitReason(now.value, head) !== undefined) return await this.moveHead(step, checkpoint.visit, now.value);
-    const plan = reviewPlanOf(facts);
+    const plan = reviewPlanOf(facts, this.deps.limits.rounds(run.project));
     if (!plan.ok) return await this.end(run, 'stopped', plan.error);
 
     const roles = (await rounds.roles(run.task, round.n)).filter(role => role.role === 'reviewer');
@@ -995,7 +997,7 @@ export class RoundRunner {
     for (const note of read.notes) await this.tell(step, checkpoint.visit, `note:${shortKey(note)}`, note);
 
     const performance = performanceOf(facts);
-    const plan = reviewPlanOf(facts);
+    const plan = reviewPlanOf(facts, this.deps.limits.rounds(run.project));
     if (!plan.ok || !performance.ok)
       return await this.end(run, 'stopped', plan.ok ? 'the performance spec is not usable' : plan.error);
     // An unfinished verify is a pending review: nothing is judged while one runs, and the judge is told so all the same. A code-reading
@@ -1015,6 +1017,7 @@ export class RoundRunner {
       spec,
       checks: read,
       ledger,
+      settings: this.deps.limits.rounds(run.project),
       missedRounds: ledger.missed,
       expectedReviewers: await this.currentReviewers(run, round.n),
       verdicts: currentVerdicts(round, await rounds.verdicts(run.task, round.n)),
@@ -1268,9 +1271,10 @@ export class RoundRunner {
     const { run, round, facts } = step;
     if (round.missed) {
       const ledger = await this.ledgerOf(run, facts);
+      const settings = this.deps.limits.rounds(run.project);
       const trip = evaluateBreaker({
         rounds: ledger.rounds.map(each => [...each.needs]),
-        roundCap: 5,
+        ...breakerLimitsOf(settings),
         missedRounds: ledger.missed,
         ...(facts.deadlineMs === undefined ? {} : { deadlineMs: facts.deadlineMs }),
         nowMs: this.deps.nowMs(),
@@ -1323,11 +1327,15 @@ export class RoundRunner {
   }
 
   /** What `start` may say about whether a config can run (the round-start rules that need no I/O). */
-  static configProblems(facts: TaskFacts, config: RoundRunConfig): readonly string[] {
+  static configProblems(
+    facts: TaskFacts,
+    config: RoundRunConfig,
+    settings: Pick<RoundSettings, 'reviewers'>,
+  ): readonly string[] {
     const problems: string[] = [];
     const spec = facts.specMarkdown === undefined ? err(['the task has no spec']) : readMakeSpec(facts.specMarkdown);
     if (!spec.ok) problems.push(...spec.error);
-    const plan = reviewPlanOf(facts);
+    const plan = reviewPlanOf(facts, settings);
     if (!plan.ok) problems.push(plan.error);
     else if (config.runtimes.reviewers.length !== plan.value.reviewers)
       problems.push(

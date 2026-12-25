@@ -13,11 +13,7 @@
 import { z } from 'zod';
 import { FindingSchema, type Finding } from './finding.ts';
 import { trackRepeats } from './repeats.ts';
-
-export const DEFAULT_ROUND_CAP = 5;
-export const SAME_NEEDS_ROUNDS = 3;
-export const REPEAT_LIMIT = 2;
-export const MISSED_ROUNDS_LIMIT = 2;
+import type { RoundSettings } from '../rounds-settings.ts';
 
 /** What the owner may answer when the loop stops. The same four every time, so the answer is a button. */
 export const OWNER_CHOICES = ['more-rounds', 'split', 'change-spec', 'drop'] as const;
@@ -33,10 +29,24 @@ export const BREAKER_REASONS = [
 ] as const;
 export type BreakerReason = (typeof BREAKER_REASONS)[number];
 
+/** The four numbers the breaker reads, from one set of settings: the only place their names are matched. */
+export const breakerLimitsOf = (
+  settings: Pick<RoundSettings, 'stopAfterRounds' | 'sameFaultsRounds' | 'faultReturns' | 'missedRounds'>,
+) => ({
+  roundCap: settings.stopAfterRounds,
+  sameNeedsRounds: settings.sameFaultsRounds,
+  repeatLimit: settings.faultReturns,
+  missedLimit: settings.missedRounds,
+});
+
 export const BreakerInputSchema = z.strictObject({
   /** Each completed round's needs after the dampener, oldest first. The last entry is the round just judged. */
   rounds: z.array(z.array(FindingSchema)),
-  roundCap: z.number().int().min(1).default(DEFAULT_ROUND_CAP),
+  /** The numbers of the rounds (`rounds-settings.ts`): the breaker spells none of its own. */
+  roundCap: z.number().int().min(1),
+  sameNeedsRounds: z.number().int().min(1),
+  repeatLimit: z.number().int().min(1),
+  missedLimit: z.number().int().min(1),
   /** Rounds in which a build or a review never came back. */
   missedRounds: z.number().int().min(0),
   /** Spend against the spec's allowance, in one unit (dollars, minutes). Absent: no budget was set. */
@@ -74,10 +84,10 @@ export type BreakerTrip = z.output<typeof BreakerTripSchema>;
 
 export const BREAKER_MESSAGES: Readonly<Record<BreakerReason, string>> = {
   'same-needs-open':
-    'The same needs stayed open through three rounds: two fixes in a row changed nothing that mattered.',
-  'repeat-need': 'One need came back twice. Is the approach wrong?',
+    'The same problems stayed open for several rounds in a row: the fixes changed nothing that mattered.',
+  'repeat-need': 'One problem came back again and again. Is the approach wrong?',
   'round-cap': 'The round limit is used up.',
-  'missed-rounds': 'Two rounds did not finish.',
+  'missed-rounds': 'Too many rounds did not finish.',
   'budget-used': 'The budget is used up.',
   'deadline-passed': 'The deadline has passed.',
 };
@@ -97,12 +107,12 @@ const sameIssues = (rounds: readonly (readonly Finding[])[]): boolean => {
 const reasonsFor = (input: BreakerInput): readonly BreakerReason[] => {
   const { rounds } = input;
   const last = rounds.at(-1) ?? [];
-  const repeated = trackRepeats(rounds.slice(0, -1), last).some(t => t.repeatCount >= REPEAT_LIMIT);
+  const repeated = trackRepeats(rounds.slice(0, -1), last).some(t => t.repeatCount >= input.repeatLimit);
   const checks: readonly [BreakerReason, boolean][] = [
-    ['same-needs-open', rounds.length >= SAME_NEEDS_ROUNDS && sameIssues(rounds.slice(-SAME_NEEDS_ROUNDS))],
+    ['same-needs-open', rounds.length >= input.sameNeedsRounds && sameIssues(rounds.slice(-input.sameNeedsRounds))],
     ['repeat-need', repeated],
     ['round-cap', rounds.length >= input.roundCap],
-    ['missed-rounds', input.missedRounds >= MISSED_ROUNDS_LIMIT],
+    ['missed-rounds', input.missedRounds >= input.missedLimit],
     ['budget-used', input.budget !== undefined && input.budget.used >= input.budget.limit],
     ['deadline-passed', input.deadlineMs !== undefined && input.nowMs >= input.deadlineMs],
   ];
