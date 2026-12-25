@@ -38,6 +38,10 @@ const spawn = restrictSpawn('ferrets', ['git'], processes, undefined, pins, unde
 export interface WorktreeWorldOptions {
   readonly ferret?: boolean;
   readonly repoPins?: string[];
+  /** Replaces the real git spawn: a test of a computer without git. */
+  readonly spawn?: typeof spawn;
+  /** What the daemon says when git is missing (the package manager lookup). */
+  readonly gitAdvice?: () => Promise<string>;
   /** The repository the ferret stands in, when a test needs more than the one-commit default (a copy of a seed, see `repository.ts`). */
   readonly repository?: (label: string) => Promise<TempRepository>;
 }
@@ -73,7 +77,8 @@ export async function composeWorktreeWorld(label: string, options: WorktreeWorld
     worktrees: observed(roots.root('worktrees')),
     work: (ferret: FerretId) => observed(roots.root('work', { ferret })),
     ferrets: () => (options.ferret === false ? [] : [{ id: WORLD_FERRET, folder: repository.root }]),
-    spawn,
+    spawn: options.spawn ?? spawn,
+    ...(options.gitAdvice === undefined ? {} : { gitAdvice: options.gitAdvice }),
   };
   function observed(root: RootHandle): RootHandle {
     return {

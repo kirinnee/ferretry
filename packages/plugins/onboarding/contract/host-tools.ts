@@ -1,6 +1,6 @@
 /**
  * THE HOST TOOLS CARD'S WIRE SHAPE. Ferretry runs on the tools a machine already has: tmux (every Claude Code and Codex ferret),
- * git (projects and the board), Chrome (browser pages), Xvfb + x11vnc (a real sign-in window, Linux), cloudflared (the tunnel
+ * git (branches, worktrees and pull requests; optional: projects and the board work without it), Chrome (browser pages), Xvfb + x11vnc (a real sign-in window, Linux), cloudflared (the tunnel
  * carrier). Each row says whether the machine has one, in one plain sentence, and what to run when it does not. The daemon
  * answers it (`GET /v1/onboarding/host-tools`); the setup page, `fy onboard --check` and `fyd --check` read the same rows, so
  * a sentence is written once. A row never carries a path outside this machine's own tool locations and never a secret.
