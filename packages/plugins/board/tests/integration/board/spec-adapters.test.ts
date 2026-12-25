@@ -69,7 +69,7 @@ describe('AsksSpecAsks', () => {
     should(agenda.rounds[0]?.action.recommended).equal(SPEC_APPROVE);
   });
 
-  it('should say, for a make task only, that rounds have no money limit yet and name the real stops', async () => {
+  it('should say, for a make task only, the real stops of rounds and nothing about money', async () => {
     const { raised, adapter } = view();
 
     await adapter.approval({
@@ -94,7 +94,10 @@ describe('AsksSpecAsks', () => {
       `stop after ${String(DEFAULT_ROUND_CAP)} rounds, or after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`,
     );
     should(ROUNDS_STOPS).not.containEql('deadline');
-    should(after(1)).not.containEql('Rounds have no money limit');
+    // The only limit a loop has is the login's, and the plan's item says nothing about money: no promise that is not true.
+    should(ROUNDS_STOPS).equal('Rounds stop after 6 rounds, or after 2 that did not finish.');
+    should(ROUNDS_STOPS).not.match(/money|\$/u);
+    should(after(1)).not.containEql('Rounds stop after');
   });
 
   it('should word an empty intent by the task and keep the title one line', async () => {

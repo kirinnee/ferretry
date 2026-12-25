@@ -31,7 +31,7 @@
  * from the credential and WHEN from its own clock, and refuses a body that says anything more.
  */
 
-import type { FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import { OWN_KILL_ENV, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
 const REPORT_URL = 'http://localhost/v1/ferrets/hook-event';
@@ -124,6 +124,28 @@ export const claudeConversationCommand = (): string =>
 const hook = (kind: FerretSignalKind) => ({ type: 'command', command: claudeSignalCommand(kind) }) as const;
 const conversationHook = () => ({ type: 'command', command: claudeConversationCommand() }) as const;
 
+/**
+ * Ferretry's own pkill and killall in Claude's own shell (docs/ferret-limits.md, "pkill and killall"): a SessionStart hook that
+ * appends two shell FUNCTIONS to the environment file Claude names (`CLAUDE_ENV_FILE`, a file of this session's own) and
+ * changes no PATH, because a person's own direnv helper compares PATH with its cache and would reload before every command.
+ * The functions call our files by absolute path. They are read after the snapshot Claude took, so they also replace Claude's
+ * own pkill guard function. Written as `function pkill { …; }`, never `pkill() {`: an alias of the person's makes the second
+ * form a parse error in zsh and bash.
+ *
+ * The hook prints nothing, never fails a start, does nothing without `CLAUDE_ENV_FILE` and the folder our launch part named
+ * ({@link OWN_KILL_ENV}), quotes the folder for a path with a space or a quote, and writes nothing but that one file.
+ */
+export const claudeOwnKillCommand = (): string =>
+  [
+    `( [ -n "$CLAUDE_ENV_FILE" ] && d="$${OWN_KILL_ENV}" && [ -n "$d" ] || exit 0`,
+    'case $d in /*) ;; *) exit 0 ;; esac',
+    'case $d in *[![:print:]]*) exit 0 ;; esac',
+    `e=$(printf '%s' "$d" | sed "s/'/'\\\\\\\\''/g")`,
+    `Q="'"`,
+    `{ printf 'function pkill { %s%s/pkill%s "$@"; }\\n' "$Q" "$e" "$Q"; printf 'function killall { %s%s/killall%s "$@"; }\\n' "$Q" "$e" "$Q"; } >> "$CLAUDE_ENV_FILE"`,
+    ') 2>/dev/null; exit 0',
+  ].join('\n');
+
 /** The matcher a `Notification` hook takes: Claude's own `notification_type`. */
 export const CLAUDE_PERMISSION_MATCHER = 'permission_prompt';
 export const CLAUDE_IDLE_MATCHER = 'idle_prompt';
@@ -137,7 +159,12 @@ export const CLAUDE_SIGNAL_HOOKS = {
   ],
   PreCompact: [{ hooks: [hook('compaction-start')] }],
   // Every source (startup, resume, clear, compact) tells which conversation Claude is in; the `compact` group is the report above.
-  SessionStart: [{ matcher: 'compact', hooks: [hook('compaction-done')] }, { hooks: [conversationHook()] }],
+  // The last group (every source) puts Ferretry's own pkill and killall in Claude's shell: see {@link claudeOwnKillCommand}.
+  SessionStart: [
+    { matcher: 'compact', hooks: [hook('compaction-done')] },
+    { hooks: [conversationHook()] },
+    { hooks: [{ type: 'command', command: claudeOwnKillCommand() }] },
+  ],
   UserPromptSubmit: [{ hooks: [conversationHook()] }],
 } as const;
 

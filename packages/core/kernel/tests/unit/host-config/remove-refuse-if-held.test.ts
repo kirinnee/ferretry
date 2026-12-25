@@ -111,7 +111,9 @@ describe('ConfigPort.remove with refuseIfHeld', () => {
     });
     const h = judged(false, programDef as never);
     const port = h.files.port('logins');
-    await h.files.write('logins', programDef as never, 'work', 'model: y\n');
+    const made = await h.files.write('logins', programDef as never, 'work', 'model: y\n', { byPerson: true });
+    // Said in full when it fails: the login must be IN EFFECT before it is taken back, never held.
+    expect({ made, held: h.files.held() }).toMatchObject({ made: { kind: 'applied' }, held: [] });
     // Not taken back: the removal of what a ferret may run is a held change, as before.
     expect(await port.remove(programDef as never, 'work', { refuseIfHeld: true })).toMatchObject({
       kind: 'refused',
@@ -123,7 +125,10 @@ describe('ConfigPort.remove with refuseIfHeld', () => {
       takesBack: true,
       ifMatch: await port.etag(programDef as never, 'work'),
     });
-    expect(outcome).toMatchObject({ kind: 'written', loosened: [] });
+    expect({ outcome, asked: h.asked.slice(asked) }).toMatchObject({
+      outcome: { kind: 'written', loosened: [] },
+      asked: [],
+    });
     expect([h.asked.length - asked, h.files.held(), port.collection(programDef as never).has('work')]).toEqual([
       0,
       [],

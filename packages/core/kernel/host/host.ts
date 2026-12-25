@@ -53,6 +53,7 @@ import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
+import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
 import { CORE_IDS, type FerretId, type PluginId } from '../contract/ids.ts';
 import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
@@ -91,7 +92,7 @@ import type { HostFs } from './adapters/node-fs.ts';
 import { bindDirectory } from './bound-directory.ts';
 import { bindProgram, checkDirectory, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from './paths.ts';
 import { type ExecutableProbe, handleReaders, locateCommand, whichCommand, whichForCommand } from './which.ts';
-import { currentActor, currentStanding, runInCall } from './call-scope.ts';
+import { runInCall } from './call-scope.ts';
 import { mayWritePin } from './pin-authority.ts';
 import { loadDataPlugins } from './data-plugins.ts';
 import { configOwnedKinds, type InstalledItems, installedItemReach, itemReach } from './items.ts';
@@ -254,6 +255,10 @@ export type ConfigJudge = (input: {
   readonly sentences: readonly string[];
   /** Only a `ConfigPort.writeAsCaller` sets it: `sentences` are the secret references the edit adds. */
   readonly secretAdd?: true;
+  /** Only a `ConfigPort.writeAsOwner` sets it: a passkey is asked for before the write instead of holding it. */
+  readonly ownSave?: true;
+  /** Only a def's `heldForAgents` sets it: no passkey, only whether the ambient call is a person (`sentences` is empty). */
+  readonly agentCall?: true;
 }) => boolean;
 
 export interface HostAdapters {
@@ -652,19 +657,7 @@ async function bootLocked(
   const judgeAdmission: { current?: Admission } = {};
   const config = adapters.config(
     manifests.flatMap(manifest => (manifest.data?.config ?? []).map(def => ({ plugin: manifest.id, def }))),
-    input => {
-      try {
-        return (
-          judgeAdmission.current?.judgeConfigWrite?.({
-            ...input,
-            actor: currentActor(),
-            standing: currentStanding(),
-          }) === 'apply'
-        );
-      } catch {
-        return false;
-      }
-    },
+    configWriteJudge(() => judgeAdmission.current),
     await configEtagKey(identity),
   );
   await config.reload();
@@ -1082,7 +1075,7 @@ async function bootLocked(
       log: scopedLog(adapters.logSink, manifest.id),
       hosted: hosted.registry.portFor(manifest.id as PluginId, manifest.tail?.joins),
       state: records.get(manifest.id)?.state?.port as StatePort,
-      config: config.port(manifest.id),
+      config: claimedOwnSaves(config.port(manifest.id), held),
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),

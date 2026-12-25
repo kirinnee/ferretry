@@ -75,6 +75,11 @@ describe('what a lead is told about a ferret that died', () => {
   const CASES: readonly (readonly [string, LeftWhy, string])[] = [
     ['stopped', { code: 'stopped' }, 'stopped on purpose'],
     ['hourly_cap', { code: 'hourly_cap', times: 3, cap: 3 }, 'started again 3 times in the last hour'],
+    [
+      'hourly_cap after a restart',
+      { code: 'hourly_cap', times: 6, cap: 6, restart: true },
+      'The computer restarted, and the Warden had already started it again after a restart 6 times in the last hour',
+    ],
     ['breaker_open', { code: 'breaker_open', until: '2026-12-18T21:00:00.000Z' }, 'paused'],
     ['cooldown', { code: 'cooldown' }, 'waits before it starts the same ferret twice'],
     ['too_old', { code: 'too_old' }, 'too long ago'],

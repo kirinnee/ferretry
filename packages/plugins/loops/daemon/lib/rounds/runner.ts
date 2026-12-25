@@ -52,8 +52,10 @@ import {
   type BreakerTrip,
   BREAKER_MESSAGES,
   OWNER_CHOICES,
+  DEFAULT_ROUND_CAP,
   evaluateBreaker,
   readMakeSpec,
+  smallNotesOf,
   stepBackLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
@@ -94,6 +96,7 @@ import {
   headMovedLine,
   reviewerPrompt,
 } from './prompts.ts';
+import { withOwnerWords } from './owner-words.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
 import type { RunStore } from './run-store.ts';
 
@@ -492,7 +495,9 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
-      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
+      // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
+      const small = smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
+      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small);
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
@@ -538,6 +543,7 @@ export class RoundRunner {
     entry: PendingEntry,
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
+    small: number,
   ): string {
     const where =
       message.pr !== null
@@ -552,7 +558,11 @@ export class RoundRunner {
       message.unverified === 0
         ? ''
         : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
-    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}`;
+    const smallNotes =
+      small === 0
+        ? ''
+        : ` ${String(small)} small note(s) were written down and not fixed (they do not block; the owner can have them repaired in one go): read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
+    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}${smallNotes}`;
   }
 
   // ── opening a round and starting its roles ──────────────────────────────────────────────────────────────────────────────
@@ -670,14 +680,10 @@ export class RoundRunner {
     const made = await make();
     if (made === undefined) return;
     const intent = {
-      slot: seat.slot,
-      visit: seat.visit,
-      role: seat.role,
-      requestId: made.requestId,
-      runtime: made.runtime,
+      ...seat,
+      ...made,
       title: `${seat.role} · ${run.task} round ${String(round.n)}`,
-      prompt: made.prompt,
-      baseSha: made.baseSha,
+      prompt: withOwnerWords(made.prompt, seat, run.task, await this.deps.board.words(run.task)),
     };
     if (!(await this.deps.ledger.intend(epochOf(step), intent, this.deps.nowMs()))) return;
     const { prompt, ...seated } = intent;
@@ -796,6 +802,8 @@ export class RoundRunner {
     const moved = await this.checkpoint(step, head, visit + 1);
     if (moved === undefined) return;
     const { open } = await this.ledgerOf(run, step.facts);
+    const words = await this.deps.board.words(run.task);
+    const text = withOwnerWords(headMovedLine(run.task, head, open), { role: 'reviewer' }, run.task, words);
     const wakes: OutboxEntry[] = [];
     for (const role of await this.deps.rounds.roles(run.task, round.n))
       if (role.role === 'reviewer' && (await this.deps.ferrets.standing(role.ferret)) === 'live')
@@ -805,7 +813,7 @@ export class RoundRunner {
           kind: `moved:${role.ferret}`,
           terminal: false,
           recipient: role.ferret,
-          message: { type: 'text', text: headMovedLine(run.task, head, open), note: false, wake: true },
+          message: { type: 'text', text, note: false, wake: true },
         });
     const landed = await this.write(
       step,
@@ -1270,7 +1278,7 @@ export class RoundRunner {
       const ledger = await this.ledgerOf(run, facts);
       const trip = evaluateBreaker({
         rounds: ledger.rounds.map(each => [...each.needs]),
-        roundCap: 5,
+        roundCap: DEFAULT_ROUND_CAP,
         missedRounds: ledger.missed,
         ...(facts.deadlineMs === undefined ? {} : { deadlineMs: facts.deadlineMs }),
         nowMs: this.deps.nowMs(),

@@ -51,6 +51,19 @@ export type SessionRuntimeFailure =
   /** It was attempted, and the attempt failed. */
   | 'failed';
 
+/**
+ * A command was typed into the pane and nothing PROVED it was taken: it may be in the composer, or running.
+ *
+ * Distinct from every other typing failure, because the others say what did not happen and this one cannot. A `/compact`
+ * must never be reported as failed on this evidence; a model switch still reports it as it always did (the same message).
+ */
+export class CommandNotProvedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CommandNotProvedError';
+  }
+}
+
 /** A refusal raised by the runtime control service, in a taxonomy the mount can map to HTTP. */
 export class SessionRuntimeError extends Error {
   constructor(
@@ -104,6 +117,11 @@ export interface RuntimePaneObservation {
   readonly dead: boolean;
   /** The harness is at a prompt and will accept a native command. */
   readonly promptReady: boolean;
+  /**
+   * What the pane shows right now (already masked), when the reader can say. Only a `/compact` reads it: its own status
+   * line (and the harness's refusal) is the proof of what it did. Absent: the reader could not take a frame.
+   */
+  readonly visible?: string;
 }
 
 /**

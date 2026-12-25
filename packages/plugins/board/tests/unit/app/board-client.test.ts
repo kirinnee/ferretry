@@ -6,7 +6,7 @@ import {
   REQUEST_ID_HEADER,
   specApprovalRefusal,
 } from '../../../app/lib/board-client.ts';
-import { NO_BOARD_FILTERS, toServerQuery } from '../../../app/lib/board-model.ts';
+import { DESKTOP_PAGE, NO_BOARD_FILTERS, PHONE_PAGE, toServerQuery } from '../../../app/lib/board-model.ts';
 import { boardTask, COUNTS, laptop, PROJECT } from './board-support.ts';
 
 type Call = {
@@ -105,9 +105,27 @@ describe('the board read', () => {
     const again = await port.find(laptop, query, lane);
     expect(asked).toEqual([undefined, '"a"']);
     expect(again.tasks.map(entry => entry.id)).toEqual(first.tasks.map(entry => entry.id));
-    expect((await port.peekFind(laptop, query, lane))?.tasks.map(entry => entry.id)).toEqual(['F1']);
+    expect((await port.peekFind(laptop, query, lane))?.body.tasks.map(entry => entry.id)).toEqual(['F1']);
     // Another page of the same lane is another read: it holds nothing yet.
     expect(await port.peekFind(laptop, query, lane, 'c2')).toBeUndefined();
+  });
+
+  it('peeks the page the other width kept when its own was never read, and its own first', async () => {
+    const answers = [page(['F1']), page(['F2'])];
+    const client = {
+      ...clientOf({}),
+      conditional: async () => ({ status: 200, etag: '"a"', body: answers.shift() }) as never,
+    };
+    const port = clientBoardPort(client as never);
+    const phone = { ...query, limit: PHONE_PAGE };
+    const desktop = { ...query, limit: DESKTOP_PAGE };
+    const peeked = async (asked: typeof phone) =>
+      (await port.peekFind(laptop, asked, lane))?.body.tasks.map(entry => entry.id);
+    await port.find(laptop, phone, lane);
+    expect(await peeked(desktop)).toEqual(['F1']);
+    await port.find(laptop, desktop, lane);
+    expect(await peeked(desktop)).toEqual(['F2']);
+    expect(await peeked(phone)).toEqual(['F1']);
   });
 
   it('peeks the held counts: nothing held is undefined, a held answer is parsed', async () => {
@@ -119,7 +137,7 @@ describe('the board read', () => {
     const port = clientBoardPort(client as never);
     expect(await port.peekCounts(laptop, query)).toBeUndefined();
     await port.counts(laptop, query);
-    expect((await port.peekCounts(laptop, query))?.lanes[PROJECT]).toEqual({ implement: 3 });
+    expect((await port.peekCounts(laptop, query))?.body.lanes[PROJECT]).toEqual({ implement: 3 });
   });
 
   it('reads a person’s press live: the held read has no way to ask for the passkey', async () => {
