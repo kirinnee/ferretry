@@ -33,6 +33,8 @@ export interface ConnectorOptions {
    * carriers the choice is wholly Connections'.
    */
   readonly direct: DirectDial;
+  /** Waits; a test's own clock. */
+  readonly wait?: (ms: number) => Promise<void>;
 }
 
 /** The carrier for one daemon: the first registered one that can reach it, else the shell's direct one. */
@@ -127,6 +129,8 @@ export class ControlLaneTransport implements DaemonTransport {
   events: DaemonTransport['events'] = (listener, onClose, onOpen) => this.main.events(listener, onClose, onOpen);
   socket: DaemonTransport['socket'] = (path, listeners) => this.main.socket(path, listeners);
   onReconnect: DaemonTransport['onReconnect'] = listener => this.main.onReconnect(listener);
+  crowded = (): boolean => this.main.crowded();
+  onCrowded = (listener: () => void): (() => void) => this.main.onCrowded(listener);
 
   close(): void {
     this.main.close();
@@ -159,6 +163,7 @@ export function connector(options: ConnectorOptions): (daemon: PairedDaemon) => 
       device,
       claim: () => claims.claim(daemon),
       ...(claims.rotation === undefined ? {} : { rotation: claims.rotation }),
+      ...(options.wait === undefined ? {} : { wait: options.wait }),
     };
     const main = new SessionTransport({ ...keyed, dial: chosen.dial });
     const control = chosen.carrier?.control;

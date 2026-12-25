@@ -48,6 +48,10 @@ export interface StopFacts {
   readonly reason?: string;
   /** Which core piece or why the read failed, for the reference line (names and ids only). */
   readonly detail?: string;
+  /** For `unreadable`: the relay refused this page for one of its counts. */
+  readonly relayRefused?: true;
+  /** Beside it: it had no place left for this page. */
+  readonly placesTaken?: true;
   /** The status the machine answered, for `turned-away`. */
   readonly status?: number;
   /**
@@ -161,6 +165,23 @@ export function describeStop(facts: StopFacts): MachineStop {
         reference: 'Reference: no session could be opened for this pairing.',
       };
     case 'unreadable':
+      // The relay answered that every place is taken: the machine runs, and "check that it is reachable" would be untrue.
+      if (facts.placesTaken === true)
+        return {
+          kind: 'unreadable',
+          headline: `Too many pages of ${name} are open`,
+          why: 'Close Ferretry in another tab or on another device. This page then goes on by itself.',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail ?? 'the relay has no place left'}.`,
+        };
+      if (facts.relayRefused === true)
+        return {
+          kind: 'unreadable',
+          headline: `Can't read what ${name} offers right now`,
+          why: 'Too many connections were opened within a minute. The app keeps trying on its own, and this passes within a minute.',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail ?? 'the relay refused this page'}.`,
+        };
       if (facts.empty === true)
         return {
           kind: 'unreadable',
@@ -272,7 +293,14 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
   if (inventory?.kind === 'unreadable') {
     const refusal = inventory.refusal;
     return refusal === undefined
-      ? { kind: 'unreadable', machine, ...withDetail, ...(inventory.empty === true ? { empty: true as const } : {}) }
+      ? {
+          kind: 'unreadable',
+          machine,
+          ...withDetail,
+          ...(inventory.relayRefused === true ? { relayRefused: true as const } : {}),
+          ...(inventory.empty === true ? { empty: true as const } : {}),
+          ...(inventory.placesTaken === true ? { placesTaken: true as const } : {}),
+        }
       : {
           kind: 'turned-away',
           machine,

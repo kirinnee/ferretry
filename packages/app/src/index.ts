@@ -49,6 +49,7 @@ export {
   PAIRING_CLEARED_REASON,
   PREFERENCE_CHANGED_REASON,
   STALE_WALK_REASON,
+  RELAY_PLACES_TAKEN,
 } from './session/session-error.ts';
 export { directDial, type DirectDialOptions, directSessionUrl, type SocketLike } from './session/direct-dial.ts';
 export {
@@ -139,6 +140,7 @@ export {
   isCarrierOutage,
   type SocketListeners,
   type TransportSocket,
+  isCarrierDrop,
 } from './client/transport.ts';
 export type { View } from './surfaces/halves.ts';
 export type { GeneratedSurfaces, SurfaceEntry } from './surfaces/registry.ts';

@@ -1,4 +1,5 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
+import { saysPlacesTaken } from '../session/session-error.ts';
 import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
@@ -89,6 +90,8 @@ const GATE_PACKAGE = 'gate';
 
 /** Said when a call died on the carrier, before any answer. */
 const CARRIER_OUTAGE_SENTENCE = 'The connection to this machine was lost before it answered.';
+/** The same when nothing was lost: the relay had no place for this page. */
+const PLACES_TAKEN_SENTENCE = 'Too many pages of this machine are open, so this could not be asked.';
 
 /** Why this client stopped dialling the machine: it ended a session with `4403`, or the walk proved the daemon is another one. */
 export type RefusedWhy = 'refused' | 'replaced';
@@ -313,6 +316,8 @@ export class DaemonClient {
   #inventory: Inventory | undefined;
   /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
   #provisional = false;
+  /** The relay refused this page while only that list is there: it stays drawn, reads go on waiting, a write gets its answer ({@link #told}). */
+  #turnedAway = false;
   readonly #onRead: DaemonClientOptions['onRead'];
   readonly #heldStore: HeldStore | undefined;
   readonly #kept: ReadonlySet<string>;
@@ -963,11 +968,25 @@ export class DaemonClient {
   #told(inventory: Inventory, read: number, unanswered: boolean): void {
     this.#endOpening();
     if (this.#stopped) return;
+    // The relay refused this page for one of its counts: that says nothing about the machine, so the remembered list stays
+    // drawn, and the rows with it. Reads and sockets go on waiting for the live list: one that failed now would show its error
+    // for good, since nothing asks it again. A write that waits is woken, to be sent and get the refusal as its answer.
+    const refused = this.#turnedAway || (inventory.kind === 'unreadable' && inventory.relayRefused === true);
+    if (this.#provisional && unanswered && refused) {
+      if (!this.#turnedAway) {
+        this.#turnedAway = true;
+        this.#settle();
+        this.#ready = this.#pending();
+      }
+      this.#planReread(inventory);
+      return;
+    }
     if (unanswered && this.#inventory?.kind === 'read' && !this.#provisional) {
       this.#planReread(inventory);
       return;
     }
     this.#provisional = false;
+    this.#turnedAway = false;
     this.#inventory = inventory;
     if (this.#socketsAfterRead !== undefined && read > this.#socketsAfterRead) this.#socketsAfterRead = undefined;
     try {
@@ -1028,13 +1047,14 @@ export class DaemonClient {
 
   /**
    * Waits for the inventory, then checks the caller and the owner. Throws `plugin_paused` without sending. A plugin's own
-   * call that INTRODUCES a carrier never waits: the inventory may be waiting for the carrier it opens.
+   * call that INTRODUCES a carrier never waits: the inventory may be waiting for the carrier it opens. A call `atOnce` does not
+   * wait for a relay that turned the page away: it is sent, and meets that refusal.
    */
-  async #admit(caller: string, owner: string, introduces = false): Promise<void> {
+  async #admit(caller: string, owner: string, introduces = false, atOnce = false): Promise<void> {
     const listed = (): boolean => this.#inventory !== undefined && !this.#provisional;
     // A list that could not be read says nothing either: its next read may need the same carrier.
     const early = introduces && caller === owner && (!listed() || saidNothing(this.#inventory));
-    while (!early && !listed() && !this.#stopped) await this.#ready;
+    while (!early && !listed() && !this.#stopped && !(atOnce && this.#turnedAway)) await this.#ready;
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
     // A machine that refused this device, or is not the one paired, is not asked again, whatever list was held.
@@ -1107,8 +1127,11 @@ export class DaemonClient {
   ): Promise<TransportAnswer> {
     const owner = this.#routeOwner.get(route);
     if (owner === undefined) throw new TypeError(`${caller} called ${route}, which no compiled manifest declares`);
-    await this.#admit(caller, owner, init.introduces);
     const { method, path } = parseRouteKey(route);
+    // Every write, a background one too: its sender knows that it failed and tries again (the chat's outbox), and one that hung
+    // could not be taken back. And a read a person pressed for.
+    const atOnce = requestOrigin(method) !== 'background' || (!background && init.quiet === false);
+    await this.#admit(caller, owner, init.introduces, atOnce);
     const request = {
       method,
       path: fillPath(path, init.params),
@@ -1145,7 +1168,7 @@ export class DaemonClient {
       origin,
       unasked && read && !exempt && this.#lockedAnswer !== undefined ? this.#lockedAnswer : await this.#sent(request),
       async () => {
-        await this.#admit(caller, owner, init.introduces);
+        await this.#admit(caller, owner, init.introduces, atOnce);
         return await this.#sent(request);
       },
       init.signal,
@@ -1256,7 +1279,7 @@ export class DaemonClient {
       return new DaemonCallError(
         0,
         CARRIER_OUTAGE_CODE,
-        CARRIER_OUTAGE_SENTENCE,
+        saysPlacesTaken(error) ? PLACES_TAKEN_SENTENCE : CARRIER_OUTAGE_SENTENCE,
         undefined,
         true,
         error,
@@ -1527,6 +1550,7 @@ export class DaemonClient {
     const queryString = new URLSearchParams(query ?? {}).toString();
     const opened = fillPath(path, params);
     const socket = this.#transport.socket(queryString === '' ? opened : `${opened}?${queryString}`, {
+      ...(listeners.extra === undefined ? {} : { extra: listeners.extra }),
       ...(listeners.onOpen === undefined ? {} : { onOpen: listeners.onOpen }),
       onFrame: listeners.onFrame,
       onClose: (reason, code, refusal) => {

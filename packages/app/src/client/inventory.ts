@@ -1,6 +1,7 @@
 import { CORE_IDS, PROTOCOL } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
+import { isRelayRefusal, saysPlacesTaken } from '../session/session-error.ts';
 import { isVersionUnsupported } from './transport.ts';
 
 /**
@@ -50,6 +51,10 @@ export type Inventory =
       readonly cause?: string;
       readonly refusal?: InventoryRefusal;
       readonly versionUnsupported?: true;
+      /** The relay refused this page for one of its counts, so the read says nothing about the machine. */
+      readonly relayRefused?: true;
+      /** Beside it: the count is that of the places, and only a page that closes helps. */
+      readonly placesTaken?: true;
       /** The daemon has no plugin list at all: `404 unknown_route` on `GET /v1/plugins` (a Ferretry 4 daemon). */
       readonly listAbsent?: true;
       /** The machine answered with a list that names nothing: it cannot say what this device may use (`gate.yaml` waits for the owner). */
@@ -80,16 +85,22 @@ const CAUSE_MAX = 240;
 
 /** An unreadable list because the read itself failed: the failure's sentence is kept, capped, so the screen can name it. */
 export function unreadableBecause(error: unknown): Inventory {
-  const versionUnsupported = isVersionUnsupported(error) ? { versionUnsupported: true as const } : {};
+  // Read from the whole sentence: it names every carrier in turn, and the cap below can cut the relay's word off.
+  const known = isVersionUnsupported(error)
+    ? { versionUnsupported: true as const }
+    : {
+        ...(isRelayRefusal(error) || saysPlacesTaken(error) ? { relayRefused: true as const } : {}),
+        ...(saysPlacesTaken(error) ? { placesTaken: true as const } : {}),
+      };
   const message = error instanceof Error ? error.message.trim().replace(/\s+/gu, ' ') : '';
-  if (message !== '') return { kind: 'unreadable', cause: message.slice(0, CAUSE_MAX), ...versionUnsupported };
+  if (message !== '') return { kind: 'unreadable', cause: message.slice(0, CAUSE_MAX), ...known };
   // A failure with no sentence of its own (a bare browser event, a rejected string, an empty message) is still
   // a failure ON THE WAY, and says so with its kind, rather than the sentence for a damaged list.
   const kind = error instanceof Error ? error.name : error === null ? 'null' : typeof error;
   return {
     kind: 'unreadable',
     cause: `the read failed before an answer came (${kind.slice(0, 40)})`,
-    ...versionUnsupported,
+    ...known,
   };
 }
 
