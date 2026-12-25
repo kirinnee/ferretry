@@ -100,6 +100,19 @@ describe('the verify queue', () => {
     expect((await r.run())?.state).toBe('passed');
   });
 
+  test('with no limit named by the project a verifier has its own 45 minutes: alive at 44, stopped at 46', async () => {
+    const { r } = await withVerifier(rg => {
+      rg.fakes.roleMs = Number.POSITIVE_INFINITY;
+    });
+    const verifier = r.fakes.ferretOf(1, VERIFIER);
+    r.fakes.advance(44 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).not.toContain(verifier);
+    r.fakes.advance(2 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).toContain(verifier);
+  });
+
   test('a verifier that cannot start waits, the lead is told, and it is launched again as it was saved', async () => {
     const r = await rig();
     green(r, HEAD_A);
@@ -281,6 +294,20 @@ describe('the quick fix', () => {
     await r.ticks(1);
     expect(r.fakes.stopped).toContain(r.fakes.ferretOf(1, 'quick-fix'));
     expect((await r.round())?.state).toBe('judging');
+  });
+
+  test('with no limit named by the project a quick fixer has its own 90 minutes: alive at 89, stopped at 91', async () => {
+    const { r } = await withQuickFix(rg => {
+      rg.fakes.roleMs = Number.POSITIVE_INFINITY;
+    });
+    await r.ticks(1);
+    const fixer = r.fakes.ferretOf(1, 'quick-fix');
+    r.fakes.advance(89 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).not.toContain(fixer);
+    r.fakes.advance(2 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).toContain(fixer);
   });
 
   test('one that could not start is launched again as it was saved', async () => {
