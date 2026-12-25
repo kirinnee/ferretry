@@ -559,6 +559,12 @@ export interface Harness {
     readonly ferret: FerretId;
     readonly reported: string;
     readonly bound: string;
+    /**
+     * Texts Ferretry itself typed into this ferret's pane lately (newest last; Ferrets keeps them in memory for ten minutes).
+     * A harness whose new file names no origin (Claude without a `derived-from` record, after a `/clear`) may take a file that
+     * holds one of them, written only after the held conversation stopped, as this ferret's own. Absent or empty: nothing to go on.
+     */
+    readonly typed?: readonly string[];
   }): Promise<ConversationFollowProof>;
   /**
    * Additive (conversation-followed): makes this ferret's harness READ and RESUME `conversation` from now on (Claude: its

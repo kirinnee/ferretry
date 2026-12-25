@@ -32,7 +32,6 @@ export class ClaudeHarness implements Harness {
       composeClaudeHarness({
         deps: { resolveLink: path => readlinkF(deps, path), ...deps },
         delivered: new Set<string>(),
-        typed: new Map(),
       }),
     );
   }

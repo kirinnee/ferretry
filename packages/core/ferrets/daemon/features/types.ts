@@ -142,6 +142,8 @@ export interface FerretsContext {
   /** The registry edge the state document's lifecycle status follows, and the ended ferret's environment file removal. */
   readonly followStatus: (ferret: FerretId, state: FerretSummary['state'], cause: 'lifecycle' | 'reconcile') => void;
   readonly removeEnvironment: (ferret: FerretId) => void;
+  /** What Ferretry typed into each ferret's pane lately (memory only): the proof of whose file a new conversation is. */
+  readonly typedTexts: import('../lib/ferrets/typed-texts.ts').TypedTexts;
   /** A ferret's `waiting.json`, or an empty one: what it declared, the time credited for it, and when it finished. */
   readonly parkedFile: (ferret: FerretId) => Promise<WaitDocument>;
   /** The file browser's service for one ferret (it pins that ferret's `work` root), and the Git it runs through. */

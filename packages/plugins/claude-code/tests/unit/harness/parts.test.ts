@@ -48,7 +48,7 @@ const NOT_SERVED = [
   'loginOwnedEnv',
 ] as const satisfies readonly (keyof Harness)[];
 
-const core = { deps: {} as never, delivered: new Set<string>(), typed: new Map() } satisfies ClaudeCore;
+const core = { deps: {} as never, delivered: new Set<string>() } satisfies ClaudeCore;
 
 describe('the Claude harness parts', () => {
   it('serves each member from exactly one part', () => {

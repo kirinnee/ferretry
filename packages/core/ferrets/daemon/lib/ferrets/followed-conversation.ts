@@ -62,6 +62,8 @@ export interface FollowedConversationDeps {
   readonly heldBefore: (ferret: FerretId, conversation: string) => Promise<boolean>;
   /** The injected clock: a wait of this many milliseconds. */
   readonly sleep: (ms: number) => Promise<void>;
+  /** What Ferretry typed into the ferret's pane lately (`TypedTexts.recent`), handed to the harness as the proof of whose file a new one is. */
+  readonly typed?: (ferret: FerretId) => readonly string[];
   readonly warn?: (sentence: string) => void;
 }
 
@@ -171,6 +173,7 @@ export class FollowedConversations {
           ferret,
           reported,
           bound: first.harnessConversation as string,
+          typed: this.deps.typed?.(ferret) ?? [],
         })) ?? { proved: false, why: 'the harness gives no proof' };
       } catch {
         return { proved: false, why: 'the harness could not prove it' };

@@ -11,7 +11,7 @@ const user = (content: unknown, ms = 0, extra: Record<string, unknown> = {}) => 
   message: { role: 'user', content },
   ...extra,
 });
-const typed = (text: string) => [{ text, at: T0 }];
+const typed = (text: string) => [text];
 
 describe('a new file is the ferret’s own when it holds a message Ferretry typed and the held conversation stopped before it began', () => {
   test('the exact text, as a string or as text blocks, proves it; surrounding spaces do not matter', () => {
