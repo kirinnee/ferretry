@@ -1,6 +1,7 @@
 /** Consent for ending a money hold is the same fresh, subject-bound claim used by held config changes. */
 import { ApiError, type CallContext } from '@ferretry/kernel/contract';
 import { requirePairedConfigPerson, claimEveryCallerProof, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { ferretNamed } from '../../../contract/ferret-words.ts';
 import { moneyConsentSubject, type MoneyConsent } from '../../../contract/money.ts';
 
 export function requireMoneyConsent(
@@ -9,6 +10,8 @@ export function requireMoneyConsent(
   consent: MoneyConsent,
   ferret?: string,
   lift = true,
+  /** What the sentence names besides the task: the ferret by its call name (else its id), and the run limit that ends with it. */
+  words: { readonly who?: string; readonly limitUsd?: number } = {},
 ): void {
   requirePairedConfigPerson(call);
   if (ferret === undefined && !lift) return;
@@ -23,8 +26,8 @@ export function requireMoneyConsent(
         subject,
         summary:
           ferret === undefined
-            ? `Allow another run with up to $${consent.amountUsd.toFixed(2)}.`
-            : 'Take this ferret out of this run and end its money limit.',
+            ? `Allow task ${task} to go on with up to $${consent.amountUsd.toFixed(2)}.`
+            : `Take ${ferretNamed(words.who, ferret ?? '')} out of task ${task} and end its share of the ${words.limitUsd === undefined ? 'run' : `$${words.limitUsd.toFixed(2)}`} money limit.`,
       },
     });
 }
