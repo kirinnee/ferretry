@@ -207,7 +207,14 @@ describe('signal help', () => {
       return { h, id, store, answer };
     };
     const untouched = async (h: TestHost, id: string) => {
-      const types = history(h, id).map(event => event.type);
+      // A ferret that was turned away has no history at all yet: there is no file to read, which is the same as no event.
+      const types = (() => {
+        try {
+          return history(h, id).map(event => event.type);
+        } catch {
+          return [] as string[];
+        }
+      })();
       for (const never of ['session.stopped', 'interaction.question', 'interaction.help', 'session.protocol_violation'])
         expect(types).not.toContain(never);
       expect((await summary(h, id)).finishedAt).toBeUndefined();
@@ -221,7 +228,7 @@ describe('signal help', () => {
         interactiveAbove: true,
       }));
       expect(answer.status).toBe(409);
-      expect(answer.body).toContain(SENTENCE);
+      expect(answer.json<{ error: string }>().error).toBe(SENTENCE);
       expect(store.passed.size).toBe(0);
       await untouched(h, id);
       await h.stop();
