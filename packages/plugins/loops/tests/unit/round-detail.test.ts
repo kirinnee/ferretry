@@ -36,6 +36,12 @@ describe('E17 review probes: the authoritative round detail', () => {
     expect(currentVerdicts(ROUND, [VERDICT])).toEqual([VERDICT]);
   });
 
+  test('a loop names the commit its round is about, and says nothing of one before there is any', () => {
+    const run = { ...RUN, config: { ...RUN.config, loop: 'rebuild' as const } };
+    expect(projectRoundDetail(detailFacts({ run })).headStatus).toBe(`on ${(ROUND.headSha ?? '').slice(0, 7)}`);
+    expect(projectRoundDetail(detailFacts({ run, round: undefined })).headStatus).toBeNull();
+  });
+
   test('a valid ruling weighing all proof and an addressed finding are NOT in Needs', () => {
     const need = finding();
     const addressed = finding({ id: 'fnd-2', issue: 'iss-2' });

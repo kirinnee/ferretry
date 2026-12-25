@@ -713,6 +713,41 @@ describe('an end from outside', () => {
     expect(r.fakes.stopped).not.toContain('fy-lead');
   });
 
+  const OTHER_PLAN = SPEC.replace('Refuse a blank name.', 'Refuse a blank name and one that is too long.');
+  it.each<[string, Parameters<typeof facts>[0], string]>([
+    ['the task goes back to its plan', { stage: 'spec' }, 'F12 is spec'],
+    [
+      'another plan, as good as the first, takes its place',
+      { specMarkdown: OTHER_PLAN, specDigest: digestOf(OTHER_PLAN) },
+      'the plan changed: start the loop again on the new one',
+    ],
+  ])('should stop and say why when %s', async (_name, over, reason) => {
+    const r = await rebuildRig();
+    await r.tick();
+    r.fakes.task = facts(over);
+
+    await r.tick();
+
+    expect(await r.run()).toMatchObject({ state: 'stopped', reason });
+    expect(r.fakes.live()).toEqual([]);
+  });
+
+  it('should not commit a build while a helper of its builder still runs and will not stop, and go on once it is gone', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const builder = r.fakes.live('builder')[0]?.ferret ?? '';
+    await act(r, {});
+    r.fakes.stubborn.add(builder);
+
+    await r.tick();
+
+    expect(r.fakes.live('review:')).toEqual([]);
+    expect((await r.told()).filter(text => text.includes('trouble with the end of the builder'))).toHaveLength(1);
+    r.fakes.stubborn.clear();
+    await playOut(r, {});
+    expect((await r.run())?.state).toBe('passed');
+  });
+
   it('should ask again to stop a ferret that did not, and keep its folder until then', async () => {
     const r = await rebuildRig();
     await r.tick();

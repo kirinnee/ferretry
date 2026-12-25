@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { type Checkpoint, clipTail, fitCheckpoint } from '../../daemon/lib/rounds/checkpoint.ts';
+import { err } from '@ferretry/std';
+import { type Checkpoint, clipTail, fitCheckpoint, runCheckpoint } from '../../daemon/lib/rounds/checkpoint.ts';
 
 const BUDGET = 128 * 1024;
 const command = (at: number, tail: string, status: 'pass' | 'fail' = 'pass') => ({
@@ -55,5 +56,22 @@ describe('fitting the serialized checkpoint to the row', () => {
     expect(fitted.openIssues.at(-1)).toBe('iss-30000');
     expect(fitted.openIssues.length).toBeLessThan(30_000);
     expect(fitted.commands).toHaveLength(1);
+  });
+});
+
+describe('a commit that cannot be checked out', () => {
+  test('fails each of its checks and says why, so a check that never ran is not taken for a green one', async () => {
+    const made = await runCheckpoint({
+      checks: [{ kind: 'run', command: 'bun test packages/x', proves: ['G1'] }],
+      lead: 'fy-lead',
+      folder: '/work/lead',
+      head: 'a'.repeat(40),
+      commands: { reaches: () => true, open: async () => err('the disk is full') },
+      nowMs: () => 7,
+      visit: 1,
+      mayRun: async () => true,
+      openIssues: [],
+    });
+    expect(made?.commands).toMatchObject([{ status: 'fail', exitCode: null, tail: expect.stringContaining('the disk is full') }]);
   });
 });
