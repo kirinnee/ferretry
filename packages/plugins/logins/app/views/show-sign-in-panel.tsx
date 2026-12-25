@@ -67,7 +67,7 @@ function OneCommand(props: CardProps): ReactNode {
   // A card somebody signs in on stays open when the ferret asks again: what was typed there is not lost.
   if (newest || again) return <OpenCard {...props} onUse={() => setAgain(true)} />;
   return (
-    <div className="fy-lg-chat fy-lg-chat--old" data-show-sign-in="old">
+    <div className="fy-lg-chat fy-lg-chat--old" data-show-sign-in="old" data-transcript-density="chrome">
       <div className="fy-lg-chat__line">
         <p className="fy-lg-chat__words fy-lg-chat__why">An earlier sign-in</p>
         <Button type="button" variant="ghost" onClick={() => setAgain(true)}>
@@ -100,12 +100,12 @@ function OpenCard({
   const shown = list.logins.filter(login => meant.includes(login) || waited.current.has(login.id) || maybe(login));
   if (shown.length === 0)
     return asked.kind === 'none' ? (
-      <div className="fy-lg-chat" data-show-sign-in="none">
+      <div className="fy-lg-chat" data-show-sign-in="none" data-transcript-density="chrome">
         <p className="fy-lg-chat__title">No login needs a sign-in</p>
       </div>
     ) : null;
   return (
-    <div className="fy-lg-chat" data-show-sign-in="open">
+    <div className="fy-lg-chat" data-show-sign-in="open" data-transcript-density="chrome">
       {shown.map(login => (
         <OneLogin
           client={client}

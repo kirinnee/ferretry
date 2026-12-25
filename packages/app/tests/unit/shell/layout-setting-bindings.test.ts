@@ -1,14 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import type { EventDef } from '@ferretry/kernel/contract';
 import type { ShellPluginClient } from '../../../src/client/daemon-client.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import { DEFAULT_LAYOUT, type Layout, type Viewport } from '../../../src/layout/layout.ts';
-import {
-  layoutBindings,
-  overrideIn,
-  type SharedLayout,
-  withOverride,
-} from '../../../src/shell/layout-setting-bindings.ts';
+import { overrideIn, withOverride } from '../../../src/shell/layout-file.ts';
+import { layoutBindings, type SharedLayout } from '../../../src/shell/layout-setting-bindings.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 
 /**
@@ -22,7 +19,14 @@ const withSide = (side: 'left' | 'bottom', extra: Partial<Layout> = {}): Layout 
   nav: { ...DEFAULT_LAYOUT.nav, side },
 });
 
-function rig(options: { viewport?: Viewport; base?: Layout; shared?: boolean } = {}) {
+function rig(
+  options: {
+    viewport?: Viewport;
+    base?: Layout;
+    shared?: boolean;
+    loadFile?: () => Promise<typeof import('../../../src/shell/layout-file.ts')>;
+  } = {},
+) {
   const storage = memoryStore();
   const layouts = new DeviceLayoutStore(storage);
   let viewport: Viewport = options.viewport ?? 'wide';
@@ -104,6 +108,7 @@ function rig(options: { viewport?: Viewport; base?: Layout; shared?: boolean } =
     base: () => base,
     viewport: () => viewport,
     ...(options.shared === false ? {} : { shared: () => shared }),
+    ...(options.loadFile === undefined ? {} : { loadFile: options.loadFile }),
   });
   return {
     storage,
@@ -468,6 +473,56 @@ describe('On all my devices', () => {
   test('without the machine it says so and changes nothing', async () => {
     const { menu, layouts } = rig({ shared: false });
     await expect(menu?.everywhere?.write('bottom')).rejects.toThrow('cannot be reached');
+    expect(layouts.snapshot()).toEqual({});
+  });
+});
+
+describe('the part that edits layout.yaml is its own chunk', () => {
+  const file = (): Promise<typeof import('../../../src/shell/layout-file.ts')> =>
+    import('../../../src/shell/layout-file.ts');
+
+  test('the chat’s first load holds no YAML reader: the bindings import that part only by import()', () => {
+    const own = readFileSync(new URL('../../../src/shell/layout-setting-bindings.ts', import.meta.url), 'utf8');
+    expect(own).not.toMatch(/^import .*['"]@ferretry\/std\/yaml['"]/mu);
+    expect(own).not.toMatch(/^import .*layout-file\.ts['"]/mu);
+    expect(own).toContain("import('./layout-file.ts')");
+  });
+
+  test('a press for this device needs no YAML part at all: it works while that part cannot be loaded', async () => {
+    const { menu, layouts } = rig({
+      loadFile: () => Promise.reject(new Error('chunk failed')),
+    });
+    menu?.write('bottom');
+    expect(layouts.valueAt('nav.side')).toBe('bottom');
+  });
+
+  test('"On all my devices" waits for a slow part and then works, once', async () => {
+    let arrive: (() => void) | undefined;
+    const { menu, machine } = rig({
+      loadFile: () =>
+        new Promise(resolve => {
+          arrive = () => resolve(file());
+        }),
+    });
+    const pending = menu?.everywhere?.write('bottom') as Promise<string>;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    // Nothing was read or written while the part was on its way.
+    expect(machine.reads).toBe(0);
+    expect(machine.patches).toEqual([]);
+    arrive?.();
+    await pending;
+    expect(machine.patches).toHaveLength(1);
+  });
+
+  test('a part that cannot be loaded stops both "On all my devices" and its Undo before anything is read or written, and says so', async () => {
+    const good = rig();
+    const mark = (await good.menu?.everywhere?.write('bottom')) as string;
+    const { menu, machine, layouts } = rig({ loadFile: () => Promise.reject(new Error('chunk failed')) });
+    await expect(menu?.everywhere?.write('bottom')).rejects.toThrow('could not be loaded, so nothing was changed');
+    await expect(menu?.everywhere?.undo(mark, 'bottom')).rejects.toThrow('could not be loaded, so nothing was changed');
+    expect(machine.reads).toBe(0);
+    expect(machine.patches).toEqual([]);
+    expect(machine.puts).toEqual([]);
     expect(layouts.snapshot()).toEqual({});
   });
 });

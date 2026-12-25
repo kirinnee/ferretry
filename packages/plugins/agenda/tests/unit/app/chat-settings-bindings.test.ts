@@ -81,7 +81,10 @@ describe('the kinds of notice', () => {
 
   it('warns, before the press, that turning off “needs you” stops the one notice that waits for the person', () => {
     const { bindings } = rig();
-    expect(bindings['notify.needs-you']?.warning?.('off')).toContain('waiting for you');
+    // True words: only the system notification stops; the ask is still in Agenda, under Needs you.
+    expect(bindings['notify.needs-you']?.warning?.('off')).toBe(
+      'This device will show no notification when a ferret is waiting for you. You still see it under Needs you in Agenda.',
+    );
     expect(bindings['notify.needs-you']?.warning?.('on')).toBeUndefined();
     expect(bindings['notify.finished']?.warning?.('off')).toBeUndefined();
   });

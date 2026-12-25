@@ -157,7 +157,7 @@ describe('the transcript bundle', () => {
     // through `chat/reference-surface.ts` (its fences draw a block), so this list does not claim it for the chat. None of these costs belongs in
     // the transcript's first load.
     const only = real.firstModules.filter(path =>
-      /\/(packages\/app\/src\/(hooks\/(processed-text|post-process)\.tsx?|ui\/image-viewer(-model)?\.tsx?)|packages\/plugins\/conversation\/app\/hypermedia\/(plugin-run\.tsx|file-link\.ts|fy-render-parse\.ts|fy-render-read-body\.ts)|packages\/plugins\/conversation\/(app\/render\/(fy-render|authoring-noise)|contract\/fy-render)\.ts|packages\/app\/src\/hooks\/bus\.ts|packages\/core\/ferrets\/contract\/file-reference\.ts)$/u.test(
+      /\/(packages\/plugins\/conversation\/app\/setting-cards\/setting-card\.tsx|packages\/app\/src\/(hooks\/(processed-text|post-process)\.tsx?|ui\/image-viewer(-model)?\.tsx?)|packages\/plugins\/conversation\/app\/hypermedia\/(plugin-run\.tsx|file-link\.ts|fy-render-parse\.ts|fy-render-read-body\.ts)|packages\/plugins\/conversation\/(app\/render\/(fy-render|authoring-noise)|contract\/fy-render)\.ts|packages\/app\/src\/hooks\/bus\.ts|packages\/core\/ferrets\/contract\/file-reference\.ts)$/u.test(
         path,
       ),
     );
@@ -167,6 +167,8 @@ describe('the transcript bundle', () => {
     expect(lazyModules.some(path => path.endsWith('hypermedia/plugin-run.tsx'))).toBe(true);
     expect(lazyModules.some(path => path.endsWith('hypermedia/file-link.ts'))).toBe(true);
     expect(lazyModules.some(path => path.endsWith('ui/image-viewer.tsx'))).toBe(true);
+    // The setting card (and what only it reads: the app's setting bindings) comes by import() when a row asked for a setting.
+    expect(lazyModules.some(path => path.endsWith('setting-cards/setting-card.tsx'))).toBe(true);
   });
 
   test('Durian’s stylesheet IS in the first load: the plugin keeps the bare import of a side-effect-free package', () => {

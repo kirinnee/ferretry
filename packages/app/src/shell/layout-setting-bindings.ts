@@ -18,7 +18,7 @@
  *
  * Nothing here checks who asks. Whoever draws a control over it (the chat's setting card) calls it ONLY on the person's press.
  */
-import { editConfigText, readConfigText } from '@ferretry/std/yaml';
+
 import type { ShellPluginClient } from '../client/daemon-client.ts';
 import type { DeviceLayoutStore } from '../layout/device-layout.ts';
 import { applyOverrides, type Layout, resolveLayout, type Viewport } from '../layout/layout.ts';
@@ -72,9 +72,24 @@ export interface LayoutPorts {
   /** The width the app is drawn at now. */
   readonly viewport: () => Viewport;
   readonly shared?: () => SharedLayout | undefined;
+  /** Loads the reader and editor of `layout.yaml`; a suite hands a slow or failing one. Absent: the real file, fetched on the first press that needs it. */
+  readonly loadFile?: () => Promise<LayoutFileModule>;
 }
 
+/** The part that reads and edits `layout.yaml`: its own chunk, so the chat's first load holds no YAML reader. */
+type LayoutFileModule = typeof import('./layout-file.ts');
+const importLayoutFile = (): Promise<LayoutFileModule> => import('./layout-file.ts');
+
 const LAYOUT_FILE = 'layout.yaml';
+
+/** The layout-file part, or the sentence that nothing was changed: it is asked for BEFORE the first read or write of a press. */
+async function layoutFileOf(ports: LayoutPorts): Promise<LayoutFileModule> {
+  try {
+    return await (ports.loadFile ?? importLayoutFile)();
+  } catch {
+    throw new Error('The part that changes the machine’s layout could not be loaded, so nothing was changed.');
+  }
+}
 
 /** The phone's key a wide press wrote beside the wide one, so the phones stay as they were. */
 interface Beside {
@@ -133,46 +148,6 @@ async function readLayoutFile(kernel: ShellPluginClient): Promise<{ readonly tex
   if (answer === null || typeof answer.etag !== 'string' || answer.etag === '')
     throw new Error('The machine’s layout file could not be read, so nothing was changed.');
   return { text: typeof answer.text === 'string' ? answer.text : '', etag: answer.etag };
-}
-
-const fileValue = (text: string): Record<string, unknown> => {
-  const read = readConfigText(text);
-  if (!read.ok) throw new Error('The machine’s layout file does not parse, so nothing was changed.');
-  return isRecord(read.read.value) ? read.read.value : {};
-};
-
-/** @public docs/chat-settings.md: What `layout.yaml` holds for one override key (`nav.side` is `overrides: { nav: { side } }`), or `undefined`. */
-export function overrideIn(text: string, path: string): string | undefined {
-  let cursor: unknown = fileValue(text).overrides;
-  for (const key of path.split('.')) cursor = isRecord(cursor) ? cursor[key] : undefined;
-  return typeof cursor === 'string' ? cursor : undefined;
-}
-
-/** @public docs/chat-settings.md: The text of `layout.yaml` with one override key set, or removed (`undefined`) with every other key and comment as it was. */
-export function withOverride(text: string, path: string, value: string | undefined): string {
-  const now = fileValue(text);
-  const target = structuredClone(now);
-  const keys = ['overrides', ...path.split('.')];
-  const trail: Record<string, unknown>[] = [target];
-  let cursor = target;
-  for (const key of keys.slice(0, -1)) {
-    if (!isRecord(cursor[key])) {
-      if (value === undefined) return text;
-      cursor[key] = {};
-    }
-    cursor = cursor[key] as Record<string, unknown>;
-    trail.push(cursor);
-  }
-  const last = keys[keys.length - 1] as string;
-  if (value === undefined) delete cursor[last];
-  else cursor[last] = value;
-  // What this left empty goes too (`nav: {}`, `overrides: {}`), deepest first.
-  for (let depth = keys.length - 1; depth > 0; depth -= 1) {
-    const emptied = trail[depth];
-    if (emptied !== undefined && Object.keys(emptied).length === 0)
-      delete (trail[depth - 1] as Record<string, unknown>)[keys[depth - 1] as string];
-  }
-  return editConfigText(text, target, now, undefined);
 }
 
 async function writeLayoutFile(
@@ -256,6 +231,7 @@ export function layoutBindings(ports: LayoutPorts): Readonly<Record<string, Sett
         available: () => ports.shared?.() !== undefined,
         write: async value => {
           const shared = need();
+          const { overrideIn } = await layoutFileOf(ports);
           const path = pathNow();
           const word = spec.toLayout(value);
           // Everything that can refuse comes before the first write: the file is read, then the machine's own route is asked.
@@ -293,6 +269,7 @@ export function layoutBindings(ports: LayoutPorts): Readonly<Record<string, Sett
         },
         undo: async (text, value) => {
           const shared = need();
+          const { overrideIn, withOverride } = await layoutFileOf(ports);
           const mark = markOf(text);
           const fresh = await shared.refresh();
           if (fresh === undefined) throw new Error('This machine did not answer, so nothing was put back.');

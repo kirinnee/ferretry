@@ -179,6 +179,15 @@ describe('the sign-in card a ferret asked for', () => {
     expect(w.writes()).toEqual([]);
   });
 
+  it('every box of the card stands as chat chrome, so the chat puts its normal gap above it', async () => {
+    const w = world();
+    const ask = (key: string, minute: number) => command(key, ['show', 'sign-in'], minute);
+    const view = await w.draw(row(ask('old', 0), ask('new', 1)));
+    const boxes = Array.from(view.container.querySelectorAll('[data-show-sign-in]'));
+    expect(boxes.map(each => each.getAttribute('data-show-sign-in'))).toEqual(['old', 'open']);
+    expect(boxes.map(each => each.getAttribute('data-transcript-density'))).toEqual(['chrome', 'chrome']);
+  });
+
   it('a card in use keeps its box, and what was typed in it, when the ferret asks again', async () => {
     const w = world();
     const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };
