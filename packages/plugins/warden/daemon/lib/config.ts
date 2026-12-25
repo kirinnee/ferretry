@@ -62,9 +62,9 @@ export const defaultWardenConfig: WardenConfig = DEFAULT_WARDEN_CONFIG;
 /**
  * What the Warden runs on when `warden.yaml` is THERE but cannot be read and no good older copy is in effect (a file that does not
  * check, with a kept copy that no longer checks either): EVERYTHING OFF. Never the defaults — they are looser than what the
- * owner may have set, so an unreadable file would silently loosen the Warden. It still looks and tells (`enabled`), but it moves
- * nobody, restarts nothing, stops nothing, spends nothing (both paid layers off, the smallest cap the schema allows) and no
- * act is its own to take alone. A home with NO `warden.yaml` has nothing set and keeps the defaults.
+ * owner may have set, so an unreadable file would silently loosen the Warden. It still looks and tells (`enabled`: it may
+ * write to a lead, which is a turn of the lead's), but it moves nobody, restarts nothing, stops nothing, starts no paid check
+ * (both paid layers off, the smallest cap the schema allows) and no act is its own to take alone. A home with NO `warden.yaml` has nothing set and keeps the defaults.
  */
 export const unreadableWardenConfig: WardenConfig = {
   ...DEFAULT_WARDEN_CONFIG,
@@ -87,7 +87,7 @@ export const unreadableWardenConfig: WardenConfig = {
 
 /** The one sentence the page and the notice say while {@link unreadableWardenConfig} is what runs. */
 export const UNREADABLE_WARDEN_SENTENCE =
-  'warden.yaml cannot be read, so the Warden runs with every move off and spends nothing until it is fixed (fy config check says what is wrong).';
+  'warden.yaml cannot be read, so the Warden moves, restarts and stops nobody by itself and starts no paid check; it only looks and tells until it is fixed (fy config check says what is wrong).';
 
 export interface StoredWardenConfig {
   readonly config: WardenConfig;

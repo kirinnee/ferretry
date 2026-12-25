@@ -21,6 +21,8 @@ test('one quiet notice says the settings cannot be read, once per episode, and c
   const { raised, resolved, notice } = notices();
 
   await notice.sync(true);
+  expect(raised).toHaveLength(0);
+  await notice.sync(true);
   await notice.sync(true);
   expect(raised).toHaveLength(1);
   expect(raised[0]).toMatchObject({
@@ -31,13 +33,27 @@ test('one quiet notice says the settings cannot be read, once per episode, and c
   await notice.sync(false);
   expect(resolved).toEqual([SETTINGS_UNREAD_REF]);
   await notice.sync(true);
+  expect(raised).toHaveLength(1);
+  await notice.sync(true);
   expect(raised).toHaveLength(2);
+});
+
+test('a file that cannot be read for one look only is never said', async () => {
+  const { raised, notice } = notices();
+
+  await notice.sync(true);
+  await notice.sync(false);
+  await notice.sync(true);
+  await notice.sync(false);
+
+  expect(raised).toHaveLength(0);
 });
 
 test('a refused notice write or clear is tried again instead of being marked as delivered', async () => {
   let fail = true;
   const { raised, resolved, notice } = notices({ failing: () => fail });
 
+  await notice.sync(true);
   await expect(notice.sync(true)).rejects.toThrow('store unavailable');
   fail = false;
   await notice.sync(true);

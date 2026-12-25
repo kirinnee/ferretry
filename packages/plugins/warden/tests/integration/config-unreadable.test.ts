@@ -1,6 +1,6 @@
 /**
  * `warden.yaml` that is THERE but cannot be read, over the kernel's REAL config reader and writer (an in-memory home): with no good
- * older copy in effect the Warden runs with EVERYTHING OFF and spends nothing, never on the defaults (they are looser than what the
+ * older copy in effect the Warden runs with EVERY MOVE OFF and starts no paid check, never on the defaults (they are looser than what the
  * owner may have set); a home with no `warden.yaml` keeps the defaults; a file that reads, or a kept good copy, is untouched. Made-up
  * values only.
  */
@@ -65,7 +65,7 @@ async function home(
 const read = async (store: ConfigWardenConfigStore) => parseStoredWardenConfig(await store.read()).config;
 
 describe('warden.yaml that cannot be read, with no good copy in effect', () => {
-  it('should run with every move off and spend nothing, never on the defaults, and say so in one sentence', async () => {
+  it('should run with every move off and no paid check, never on the defaults, and say so in one sentence', async () => {
     // Arrange: the file names a key this release does not know, and the kept copy does not check any more either
     const { store, port } = await home({ text: UNKNOWN_KEY, kept: { text: UNKNOWN_KEY, checks: false } });
 
