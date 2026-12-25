@@ -43,13 +43,18 @@ export interface MoneyStop {
   readonly limitUsd?: number;
   /** Of an 'unknown' stop: why, by its name, so that the item adds only a way on that helps (never read from the sentence). */
   readonly because?: MoneyUnknownBecause;
+  /** With `because`: the ids of the ferrets it speaks of. */
+  readonly ferrets?: readonly string[];
   /** The saved details could not be read: `runs` then come from the runs that still carry this key, and no time or amount is known. */
   readonly damaged?: true;
   /** With `damaged`: the runs table could not be read either, so nobody can say that every run is settled. */
   readonly carriersUnread?: true;
 }
 
-type StopDetails = Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' | 'usedUsd' | 'limitUsd' | 'because'>;
+type StopDetails = Pick<
+  MoneyStop,
+  'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' | 'usedUsd' | 'limitUsd' | 'because' | 'ferrets'
+>;
 
 /**
  * One stop row with its saved details. A row whose details cannot be read becomes a stop that says so, ALONE: the others stay readable, so
@@ -415,6 +420,7 @@ export class MoneyStore {
               usedUsd: stop.usedUsd,
               limitUsd: stop.limitUsd,
               because: stop.because,
+              ferrets: stop.ferrets,
             }),
             ...affected.flatMap(run => [run.task, run.generation]),
           ],

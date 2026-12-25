@@ -24,10 +24,12 @@ const Detach = MoneyConsentSchema.extend({
  * out helps at once), or something a person can settle: a model without a price, a price list or a ferret's own record that cannot be read, a ferret that could not be ended. Absent: it is only not read yet, or a reason with no name.
  */
 const MoneyUnknownBecauseSchema = z.enum([
+  'settings',
   'left-unread',
   'price',
   'price-list',
   'inner-agents',
+  'agents-unread',
   'record-unread',
   'cannot-end',
 ]);

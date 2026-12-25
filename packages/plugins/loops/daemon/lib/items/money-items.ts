@@ -44,23 +44,29 @@ export function moneyItems(input: {
           const day = stop.scope.endsWith('-day');
           const unknown = stop.scope === 'unknown';
           const count = new Set(stop.runs.map(run => run.task)).size;
-          const suffix = unknown
-            ? ' stopped: its spend could not be read'
-            : stop.usedUsd !== undefined && stop.limitUsd !== undefined && stop.usedUsd < stop.limitUsd
-              ? ' stopped: too little money left'
-              : day
-                ? ' stopped: day limit reached'
-                : ' reached its money limit';
+          const settings = stop.because === 'settings';
+          const suffix = settings
+            ? ' stopped: settings cannot be read'
+            : unknown
+              ? ' stopped: its spend could not be read'
+              : stop.usedUsd !== undefined && stop.limitUsd !== undefined && stop.usedUsd < stop.limitUsd
+                ? ' stopped: too little money left'
+                : day
+                  ? ' stopped: day limit reached'
+                  : ' reached its money limit';
           const title =
             count > 1
-              ? `${count} tasks ${unknown ? 'stopped: spend could not be read' : day ? 'stopped: day limit reached' : 'reached a money limit'}`
+              ? `${count} tasks ${settings ? 'stopped: settings cannot be read' : unknown ? 'stopped: spend could not be read' : day ? 'stopped: day limit reached' : 'reached a money limit'}`
               : `${clipAtWord(stop.runs[0]?.title ?? 'A task', NOTICE_TITLE_LENGTH - suffix.length)}${suffix}`;
           const context = [
             stop.sentence,
             ...stop.runs.map(run => `Task ${run.task}: work is kept in \`${run.folder}\`.`),
             ...(stop.setBy === 'spec'
               ? [SPEC_MONEY_RECOVERY]
-              : stop.because === 'record-unread' || stop.because === 'inner-agents'
+              : stop.because === 'settings' ||
+                  stop.because === 'record-unread' ||
+                  stop.because === 'inner-agents' ||
+                  stop.because === 'agents-unread'
                 ? [] // The sentence above names the ferret and the way on; Usage has nothing to show for it.
                 : unknown
                   ? [

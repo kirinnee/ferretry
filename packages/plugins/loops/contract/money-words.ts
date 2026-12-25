@@ -153,14 +153,31 @@ export const moneyPriceListSentence = (names: readonly string[]): string =>
 export const moneyPriceListStopSentence = (names: readonly string[]): string =>
   `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${names.length > 1 ? 'have' : 'has'} spent.`;
 
+/** The settings file of the loop limits cannot be read and no earlier good version is kept: the amounts are UNKNOWN, never the usual ones. */
+export const moneySettingsWaitSentence = (file: string): string =>
+  `The settings for the loop limits cannot be read (${file}), so no new ferret may start. Repair the file; it goes on by itself.`;
+export const moneySettingsStopSentence = (file: string): string =>
+  `Stopped: the settings for the loop limits could not be read for five minutes (${file}). Repair the file, then press Go on.`;
+/** The card's words: the way on is Go on, here (a run that stopped does not start by itself when the file reads well). */
+export const moneySettingsCardSentence = (file: string): string =>
+  `The settings for the loop limits cannot be read (${file}). Repair the file, then press Go on here.`;
+export const SETTINGS_ITEM_TITLE = 'Loops wait: the limits settings cannot be read';
+export const settingsItemContext = (file: string): string =>
+  `${file} cannot be read and no earlier good version is kept, so the limits of the loops are not known. No new loop, seat or helper starts, and a run that is going on stops after five minutes. Repair the file (the app shows the line in Settings › Files); the item closes by itself when it reads well again.`;
 /**
  * A member started agents inside its own harness: what they spent is not in any transcript Ferretry reads. The way on is named: take
  * the ferret out of the run, or press Go on.
  */
 export const moneyInnerAgentsStopSentence = (names: readonly string[]): string =>
-  `Stopped: ${nameList(names)} started agents of its own, and we cannot see what they spent. Take ${names.length > 1 ? 'them' : 'it'} out of this run, then press Go on.`;
+  `Stopped: ${nameList(names)} started agents of ${names.length > 1 ? 'their' : 'its'} own, and we cannot see what they spent. Take ${names.length > 1 ? 'them' : 'it'} out of this run, then press Go on.`;
 export const moneyInnerAgentsSentence = (names: readonly string[]): string =>
-  `${nameList(names)} started agents of its own, and we cannot see what they spent. No new ferret may start until that is settled.`;
+  `${nameList(names)} started agents of ${names.length > 1 ? 'their' : 'its'} own, and we cannot see what they spent. No new ferret may start until that is settled.`;
+/** The files that would show such agents cannot be read: nobody knows whether there are any. It may heal, so only the stop says what to do. */
+const agentsUnread = (names: readonly string[]): string =>
+  `could not read whether ${nameList(names)} started agents of ${names.length > 1 ? 'their' : 'its'} own.`;
+export const moneyAgentsUnreadSentence = (names: readonly string[]): string => `We ${agentsUnread(names)}`;
+export const moneyAgentsUnreadStopSentence = (names: readonly string[]): string =>
+  `Stopped: we ${agentsUnread(names)} Take ${names.length > 1 ? 'them' : 'it'} out of this run, then press Go on.`;
 
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 

@@ -73,7 +73,9 @@ test('two members that started agents are named together', async () => {
   for (const id of ['builder', 'second']) w.inner.set(id, { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
   w.r.fakes.advance(2_000);
   const held = await w.money.check(w.run, true);
-  expect(held.kind === 'allow' ? '' : held.sentence).toContain('started agents of its own');
+  expect(held.kind === 'allow' ? '' : held.sentence).toBe(
+    'peggie and wren started agents of their own, and we cannot see what they spent. No new ferret may start until that is settled.',
+  );
 });
 
 test('a look at the agent files that fails or takes too long is UNKNOWN, never "no agents"', async () => {
@@ -81,7 +83,11 @@ test('a look at the agent files that fails or takes too long is UNKNOWN, never "
   w.inner.set('builder', { files: 0, unreadable: true });
   const held = await w.money.check(w.run, true);
   expect(held.kind).toBe('refuse');
-  expect(held.kind === 'refuse' ? held.sentence : '').toContain('agent files could not be read');
+  expect(held).toMatchObject({
+    because: 'agents-unread',
+    sentence:
+      'No new ferret may start until spend is known. We could not read whether peggie started agents of its own. We check again by ourselves.',
+  });
 });
 
 test('a ferret that ENDS a minute after its agents began is not stored as whole: it stays a floor and the run stops in the agents words', async () => {
@@ -138,4 +144,21 @@ test('a price list that could not be read says nothing beside a current figure: 
   w.spends.set('builder', { ...spend, readAtMs: w.r.fakes.now, incompleteBecause: 'price-list' } as never);
   const held = await w.money.check(w.run, true);
   expect(held.kind === 'refuse' ? held.sentence : held.kind).toBe(WAIT);
+});
+
+test('a model without a price is said before the agents: a price is what a person can set', async () => {
+  const w = await peggie();
+  w.inner.set('builder', { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
+  w.r.fakes.advance(2_000);
+  const spend = w.spends.get('builder');
+  if (spend === undefined) throw new Error('no spend');
+  w.spends.set('builder', {
+    ...spend,
+    status: 'partial',
+    readAtMs: w.r.fakes.now,
+    cost: { usdMicros: 600_000, unpricedCalls: 1 },
+  } as never);
+  const held = await w.money.check(w.run, true);
+  expect(held).toMatchObject({ kind: 'refuse', because: 'price' });
+  expect(held.kind === 'refuse' ? held.sentence : '').not.toContain('agents of its own');
 });

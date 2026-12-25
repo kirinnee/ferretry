@@ -114,7 +114,14 @@ describe('q: through the REAL adapter, the code of Ferrets’ refusal and its `o
   });
 
   test('a certain code is certain; the others (and an unknown code) keep their code', async () => {
-    for (const code of ['harness_not_installed', 'unservable_model', 'folder', 'state_home', 'state_home_unresolved'])
+    for (const code of [
+      'harness_not_installed',
+      'harness_no_member',
+      'unservable_model',
+      'folder',
+      'state_home',
+      'state_home_unresolved',
+    ])
       expect(await failing({ code, reason: 'no' }).start(request), code).toEqual({
         ok: false,
         error: { certain: true, sentence: 'no' },

@@ -167,7 +167,10 @@ export function moneyRecovery(input: {
               sentence = !facts.specApproved
                 ? 'Waiting for a new spec. When it is approved, press Go on here.'
                 : `The task is ${board.stage ?? 'not available'}. Leave it stopped.`;
-            } else if (money.allowAvailable && (stop.because === 'record-unread' || stop.because === 'inner-agents')) {
+            } else if (
+              money.allowAvailable &&
+              (stop.because === 'record-unread' || stop.because === 'inner-agents' || stop.because === 'agents-unread')
+            ) {
               sentence = money.sentence; // what the stop said to do is done
             } else if (!money.allowAvailable) {
               sentence = money.sentence;
@@ -176,10 +179,23 @@ export function moneyRecovery(input: {
                 recovery = 'unknown';
                 // One place for the words of a stop: the item, the message to the lead and this card say the SAME stored sentence, and only
                 // the way on is added here. A ferret that left without a figure is never read again: "Read again" would be a lie.
-                if (money.refusal.because === 'inner-agents') sentence = stop.sentence;
-                else if (money.refusal.because === 'record-unread' || money.refusal.because === 'cannot-end') {
-                  // Usage has nothing to show for it: the sentence says the way on by itself.
-                  if (stop.because === 'record-unread') sentence = stop.sentence;
+                const now = money.refusal.because === 'cannot-end' ? 'record-unread' : money.refusal.because;
+                // The file is broken, not Usage: the settings sentence names the file and the way on, and no Usage is shown.
+                if (now === 'settings') sentence = stop.because === 'settings' ? stop.sentence : money.sentence;
+                else if (now === 'inner-agents' || now === 'agents-unread' || now === 'record-unread') {
+                  // Usage has nothing to show for it: the sentence says the way on by itself. The stop's own words only while they are still
+                  // true: the same reason, and every ferret they name is still in this run. Else the words of now, which name the right one.
+                  const named = stop.ferrets ?? [];
+                  const inRun = (id: string): boolean =>
+                    members.some(
+                      member =>
+                        member.id === id &&
+                        member.task === run.task &&
+                        member.generation === run.generation &&
+                        !member.detached &&
+                        (now === 'record-unread' || member.closed !== true),
+                    );
+                  if (stop.because === now && named.length > 0 && named.every(inRun)) sentence = stop.sentence;
                 } else if (money.refusal.because !== 'left-unread')
                   sentence = `${stop.scope === 'unknown' ? stop.sentence : 'We could not read what this task spent.'} Open Usage to see why, then press Read again.`;
               } else if (money.refusal?.kind === 'later') {

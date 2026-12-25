@@ -14,6 +14,8 @@ describe('Claude Code’s facts', () => {
       transcriptFormat: 'claude',
       catalogHalf: 'claude',
       historyPool: 'claude',
+      agentsInside: 'held',
+      spendLive: true,
     });
   });
 

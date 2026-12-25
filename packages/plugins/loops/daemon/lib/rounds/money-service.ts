@@ -7,6 +7,7 @@ import { runMoneyLimits, type EffectiveLimits, type MoneyRunLimits } from '../..
 import { ROUND_TIMES, type RoundRunRow } from '../../../contract/round-run.ts';
 import {
   decideMoney,
+  SETTINGS_UNAVAILABLE,
   MONEY_UNKNOWN_GRACE_MS,
   type MoneyDecision,
   type MoneyRun,
@@ -23,6 +24,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { MoneyConsent, MoneySnapshot } from '../../../contract/money.ts';
 import type { MoneyNext } from '../../../contract/money-words.ts';
 import { moneyHoldSentence, SPEC_MONEY_RECOVERY } from './money-words.ts';
+import { moneySettingsCardSentence } from '../../../contract/money-words.ts';
 
 export interface RoundMoney {
   check(run: RoundRunRow, start: boolean, intent?: string): Promise<MoneyDecision>;
@@ -31,6 +33,15 @@ export interface RoundMoney {
 }
 
 export interface MoneyServiceDeps {
+  /**
+   * The name of the settings file that cannot be read with NO earlier good version (so the limits are unknown, never the usual amounts):
+   * the machine's file, or the project's when `project` is given. `undefined`: all read, or no file at all (the usual amounts then).
+   */
+  readonly settingsProblem?: (project?: string) => string | undefined;
+  /** Every such file of the projects the look knows. */
+  readonly settingsProblems?: (projects: readonly string[]) => readonly string[];
+  /** ONE item per file: raised while it cannot be read, closed by itself when it can. */
+  readonly settingsItem?: (files: readonly string[]) => Promise<void>;
   readonly home?: string;
   readonly store: MoneyStore;
   readonly runs: RunStore;
@@ -455,12 +466,19 @@ export class MoneyService implements RoundMoney {
     if (start && changed)
       return refused('The approved spec changed. Approve the new version before starting more work.');
     let limits = this.deps.limits(facts ?? { project: run.project, specMarkdown: undefined });
-    if ((changed || facts === undefined) && saved?.allowedLimits != null) {
+    const settingsFile = this.deps.settingsProblem?.(run.project);
+    if ((changed || facts === undefined || settingsFile !== undefined) && saved?.allowedLimits != null) {
       // A changed spec or an unreadable Board is judged by the amounts this run was allowed under, ALONE: today's settings read
       // without the approved spec would turn an approved $25 into the usual $3. A good read of the same spec refreshes them below.
       const allowed = JSON.parse(saved.allowedLimits) as MoneyRunLimits;
       limits = { ...limits, runUsd: allowed.runUsd, loopUsdPerDay: allowed.loopUsdPerDay };
-    } else if (saved !== undefined && !changed && facts !== undefined && run.state === 'active') {
+    } else if (
+      saved !== undefined &&
+      !changed &&
+      facts !== undefined &&
+      run.state === 'active' &&
+      settingsFile === undefined
+    ) {
       if (saved.allowedLimits === null)
         await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
       // Every good read of the SAME approved spec refreshes the two stored amounts, so a confirmed raise and a cut both survive a Board fault.
@@ -493,6 +511,23 @@ export class MoneyService implements RoundMoney {
             },
           ]
         : sessions;
+    const withSettings =
+      settingsFile === undefined
+        ? unknown
+        : [
+            ...unknown,
+            {
+              id: SETTINGS_UNAVAILABLE,
+              task: run.task,
+              generation: run.generation,
+              project: run.project,
+              startedAt: now,
+              endedAt: null,
+              live: false,
+              unknown: settingsFile,
+              because: 'settings' as const,
+            },
+          ];
     const staleNow = sessions.some(session => session.stale === true && session.task === run.task);
     const staleSeen = this.#staleLooks.get(key);
     if (!staleNow) this.#staleLooks.delete(key);
@@ -504,7 +539,7 @@ export class MoneyService implements RoundMoney {
         staleLooks: this.#staleLooks.get(key)?.count ?? 0,
         run,
         runs: reading.runs,
-        sessions: unknown,
+        sessions: withSettings,
         limits,
         now,
         day,
@@ -577,6 +612,7 @@ export class MoneyService implements RoundMoney {
           resetsAtMs: day?.endMs ?? now,
           timeZone: zone ?? this.deps.hostTimeZone(),
           ...(decision.because === undefined ? {} : { because: decision.because }),
+          ...(decision.ferrets === undefined ? {} : { ferrets: decision.ferrets }),
           ...(decision.bound === undefined
             ? {}
             : {
@@ -748,6 +784,8 @@ export class MoneyService implements RoundMoney {
       if (!same(member, run) || member.detached) continue;
       const found = await this.deps.ferrets.get(member.id as FerretId);
       if (found?.state === 'stopped') continue;
+      // Closed with a whole figure: its end was seen, so a record that is damaged since holds nothing. (One that works again has a record.)
+      if (found === undefined && member.closed === true && member.finalPartial !== true) continue;
       if (found === undefined && (await this.goneFor(member.id))) continue;
       return false;
     }
@@ -773,6 +811,8 @@ export class MoneyService implements RoundMoney {
     const settingUsd = amount(this.deps.limits({ ...facts, ownerMoneyApproved: false }));
     const saved = await this.deps.store.run(task, run.generation);
     const stop = (await this.deps.store.stops()).find(each => each.key === saved?.stopKey);
+    // The limits are unknown while their settings cannot be read: no amount is promised, and Go on is not offered.
+    const settingsFile = this.deps.settingsProblem?.(run.project);
     let allowAvailable = false;
     let sentence = stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`;
     let refusal: MoneySnapshot['refusal'];
@@ -784,7 +824,10 @@ export class MoneyService implements RoundMoney {
       sentence = cannotEndWords(stuck);
       refusal = { kind: 'unknown', because: 'cannot-end' };
     } else if (stopping) sentence = 'Stopping. This takes a few seconds.';
-    else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
+    else if (settingsFile !== undefined) {
+      sentence = moneySettingsCardSentence(settingsFile);
+      refusal = { kind: 'unknown', because: 'settings' };
+    } else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
     else if (stop !== undefined || (run.state !== 'active' && run.reason?.startsWith('budget-used'))) {
       const reading = await this.readMoney(await this.deps.runs.active());
       const preview = decideMoney({
@@ -817,7 +860,11 @@ export class MoneyService implements RoundMoney {
       } else if (stop?.setBy === 'spec')
         sentence = `May use up to $${leftUsd?.toFixed(2)} more. Press Go on here. What this task used today counts toward the new amount.`;
       // The ferret is taken out, or its record can be read again: "take it out" is over, so what helps now is said.
-      else if (stop?.because === 'record-unread' || stop?.because === 'inner-agents')
+      else if (
+        stop?.because === 'record-unread' ||
+        stop?.because === 'inner-agents' ||
+        stop?.because === 'agents-unread'
+      )
         sentence = `May use up to $${leftUsd?.toFixed(2)} more. Press Go on here.`;
     }
     return {
@@ -913,6 +960,15 @@ export class MoneyService implements RoundMoney {
 
   private async tickOnce(): Promise<void> {
     const active = await this.deps.runs.active();
+    // Before the early return: with no run going the item must still close once the file reads well again.
+    await this.boundedSettlement('settings-item', {}, async () => {
+      try {
+        const files = this.deps.settingsProblems?.([...new Set(active.map(run => run.project))]) ?? [];
+        await this.deps.settingsItem?.(files);
+      } catch (error) {
+        this.deps.warn('the settings item could not be updated', { error: String(error) });
+      }
+    });
     if (active.length > 0) await this.one(async () => await this.seed());
     const held = await this.deps.store.heldRuns();
     if (active.length === 0 && held.length === 0 && !(await this.deps.store.hasUnclosedMembers())) return;

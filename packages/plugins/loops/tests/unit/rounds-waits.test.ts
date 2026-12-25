@@ -112,7 +112,7 @@ describe('e: the lead no longer exists', () => {
 });
 
 test('a: the words of a stop row are the words the program says (the table is not only judged by its own shape)', async () => {
-  const { moneyKeptSentence, moneyNearSentence, moneyClosedKeptSentence } = await import(
+  const { moneyInnerAgentsSentence, moneyKeptSentence, moneyNearSentence, moneyClosedKeptSentence } = await import(
     '../../contract/money-words.ts'
   );
   const { spendNeverReadWords, spendNotReadWords, spendStopWords } = await import('../../contract/ferret-words.ts');
@@ -122,6 +122,7 @@ test('a: the words of a stop row are the words the program says (the table is no
   expect(`No new ferret may start until spend is known. ${spendNotReadWords(['peggie'])}`).toMatch(
     ROUND_WAITS['other-unknown'].words,
   );
+  expect(moneyInnerAgentsSentence(['peggie'])).toMatch(ROUND_WAITS['other-unknown'].words);
   expect(spendNeverReadWords(['peggie'])).toMatch(ROUND_WAITS['left-unread'].words);
   // Nobody is told of the run's own unread ferret: the words of that row are those of the stop that ends it.
   expect(spendStopWords(['peggie'])).toMatch(ROUND_WAITS['spend-unknown'].words);

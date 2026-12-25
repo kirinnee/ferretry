@@ -388,15 +388,6 @@ export interface HarnessProtocolFact {
 }
 
 /**
- * The transcript a harness PROVED to be one ferret's own, as RAW bytes, for the one reader that parses records itself
- * (Conversation's transcript reader, G162). UNMASKED: it is evidence, not an answer. Its consumer, Conversation's
- * reader, masks every answer it cuts from these bytes through the kernel's read-scoped redaction (Conversation's
- * `reads.ts`), exactly as v4's reader masked what it read from the file. Logins is the one other trusted consumer,
- * because it keeps only the normalized rate_limits fields and timestamps (a Codex login's passive usage reading), so no
- * message text ever leaves the bytes. No other plugin calls `transcriptBytes` (a consumer-check test pins it), and it
- * never names the file's path.
- */
-/**
  * What a ferret's harness shows of the agents it started INSIDE itself (Claude Code writes each to a file of its own beside the
  * conversation). A loop run's money counts only the ferrets Ferretry starts, so this is how Loops learns that a member spent
  * where no transcript of the member shows. Only a file that holds a record with usage counts: a folder, an empty file or a
@@ -414,6 +405,15 @@ export interface HarnessInnerAgents {
   readonly unreadable?: true;
 }
 
+/**
+ * The transcript a harness PROVED to be one ferret's own, as RAW bytes, for the one reader that parses records itself
+ * (Conversation's transcript reader, G162). UNMASKED: it is evidence, not an answer. Its consumer, Conversation's
+ * reader, masks every answer it cuts from these bytes through the kernel's read-scoped redaction (Conversation's
+ * `reads.ts`), exactly as v4's reader masked what it read from the file. Logins is the one other trusted consumer,
+ * because it keeps only the normalized rate_limits fields and timestamps (a Codex login's passive usage reading), so no
+ * message text ever leaves the bytes. No other plugin calls `transcriptBytes` (a consumer-check test pins it), and it
+ * never names the file's path.
+ */
 export interface HarnessTranscriptBytes {
   /** Which parser speaks these bytes. */
   readonly format: TranscriptFormatId;

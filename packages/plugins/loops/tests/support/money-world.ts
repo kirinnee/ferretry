@@ -95,7 +95,10 @@ export async function moneyWorld(
             }),
           ),
   } as unknown as UsageApi;
+  /** The settings file that cannot be read with no last good version (the limits unknown), as the daemon's config would say it. */
+  const settings: { file: string | undefined } = { file: undefined };
   const deps = {
+    settingsProblem: () => settings.file,
     store,
     runs: r.runs,
     ferrets,
@@ -144,6 +147,7 @@ export async function moneyWorld(
     records,
     spends,
     frozen,
+    settings,
     inner,
     proof,
     stopped,

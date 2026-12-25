@@ -105,6 +105,7 @@ const roundWork = (api: BoardApi | undefined): NonNullable<BoardApi['work']> =>
 /** Ferrets' own codes of a refusal that waiting never clears. Any other code (and a code this build does not know) is NOT certain. */
 const CERTAIN_REFUSALS: ReadonlySet<string> = new Set([
   'harness_not_installed',
+  'harness_no_member',
   'unservable_model',
   'folder',
   'state_home',

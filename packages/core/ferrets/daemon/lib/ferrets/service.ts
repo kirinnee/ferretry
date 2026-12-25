@@ -1289,15 +1289,9 @@ export class FerretsService
       return { allow: false as const, sentence: 'Loops could not check this run’s money: the clock is unavailable.' };
     // A harness that can neither be held back nor seen is no member: refused before anything is launched, from the one door all
     // three ways in pass (a round's start, the runner's next seat, a member's own `fy new`). A mark of another home is not asked.
-    if (
-      run !== undefined &&
-      harness !== undefined &&
-      (run.home === undefined || run.home === this.ports.loopStamp?.home)
-    ) {
-      const refused = this.harnessCannotBeMember(harness);
-      if (refused !== undefined)
-        return { allow: false as const, sentence: refused, refusal: { kind: 'needs-yes' as const } };
-    }
+    const noMember = this.loopMemberRefusal(run, harness);
+    if (noMember !== undefined)
+      return { allow: false as const, sentence: noMember, refusal: { kind: 'needs-yes' as const } };
     const answer = await loopAdmission({
       ferret,
       ...(run === undefined ? {} : { run }),
@@ -1309,6 +1303,16 @@ export class FerretsService
     });
     if (run !== undefined && answer.allow && !answer.outside && by === 'start') this.pendingLoopStarts.set(ferret, run);
     return answer;
+  }
+
+  /** The sentence when a member of THIS home's run is on a harness that cannot be trusted with a limit; `undefined` otherwise (a mark of another home is not asked). */
+  private loopMemberRefusal(
+    run: LoopRunMembership | undefined,
+    harness: { readonly key: HarnessKey; readonly label: string } | undefined,
+  ): string | undefined {
+    if (run === undefined || harness === undefined) return undefined;
+    if (run.home !== undefined && run.home !== this.ports.loopStamp?.home) return undefined;
+    return this.harnessCannotBeMember(harness);
   }
 
   /**
@@ -1656,12 +1660,12 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
+        // Its own code, not a money refusal: it never clears by waiting, so the runner reads it as certain (three looks, not 45 minutes).
+        const noMember = this.loopMemberRefusal(loopRun, { key: harnessKey, label: runtimeName ?? harnessKey });
+        if (noMember !== undefined && admission.released?.money === undefined)
+          return err({ code: 'harness_no_member', reason: noMember });
         const money =
-          admission.released?.money ??
-          (await this.loopMayStart(id, loopRun, 'start', admission.loopIntent, false, {
-            key: harnessKey,
-            label: runtimeName ?? harnessKey,
-          }));
+          admission.released?.money ?? (await this.loopMayStart(id, loopRun, 'start', admission.loopIntent, false));
         if (!money.allow)
           return err({
             code: 'refused',
