@@ -1049,19 +1049,34 @@ describe('the turn-end check stays for a turn of several messages and for words 
     ...over,
   });
 
+  describe('a ferret that works by itself is never reminded', () => {
+    // A turn the owner opened that did its work and ended with no word: the same turn is one reminder for an Interactive ferret and none for an Auto one.
+    const silent = {
+      events: [said('user', OWNER), call('Bash', { command: 'sed -i s/teh/the/ README.md' }, 'c1'), result('c1')],
+      sends: [sent(OWNER)],
+    };
+
+    test('the silent-turn reminder never reaches mode auto, also when the owner opened the turn; the same turn Interactive is told once', async () => {
+      expect(await run({ ...silent, mode: 'auto' })).toEqual([]);
+      expect(await run({ ...silent, mode: 'interactive' })).toEqual([silentNudgeMessage('fy')]);
+    });
+  });
+
   /** The real check over a transcript and a ledger: what it typed to the ferret. */
   const run = async (over: {
     events: TranscriptEvent[];
     sends: NudgeSend[];
     typedOn?: (ferret: string, item: string) => Promise<string | undefined>;
     mark?: NudgeMark;
+    /** The ferret's mode: Interactive unless a row says it works by itself. */
+    mode?: NudgeSubject['mode'];
   }): Promise<string[]> => {
     const out: string[] = [];
     const store = { mark: over.mark };
     const check = new AgendaTurnNudge(
       {
         enabled: () => true,
-        subject: async () => subject,
+        subject: async () => ({ ...subject, mode: over.mode ?? subject.mode }),
         tail: async () => over.events,
         sends: async () => over.sends,
         pause: async () => undefined,
@@ -1202,6 +1217,20 @@ describe('the turn-end check stays for a turn of several messages and for words 
             expect(out).toHaveLength(1);
             expect(out[0]).toContain('stands only in this chat');
             expect(asked).toEqual(['f1:A2']);
+          }
+      });
+
+      test('the owner’s words in the answer to Ferretry’s item reach an Auto ferret and start no turn-end check in it (the same words check an Interactive one)', async () => {
+        for (const opened of [inline, pointed])
+          for (const message of [choice, textOnly, form]) {
+            const asked: string[] = [];
+            const typedOn = async (ferret: string, item: string) => {
+              asked.push(`${ferret}:${item}`);
+              return TYPED;
+            };
+            expect(await run({ ...opened(message), mode: 'auto', typedOn })).toEqual([]);
+            expect(asked).toEqual([]);
+            expect(await run({ ...opened(message), mode: 'interactive', typedOn })).toHaveLength(1);
           }
       });
 
