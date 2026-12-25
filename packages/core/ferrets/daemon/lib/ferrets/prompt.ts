@@ -1,6 +1,26 @@
 import type { JsonValue } from '@ferretry/std';
-import type { FerretPrompt } from '../../../contract/index.ts';
+import type { FerretFailedTurn, FerretPrompt } from '../../../contract/index.ts';
 import type { SessionState } from '../protocol/session.ts';
+import type { TranscriptEvent } from '../session/peers/transcript.ts';
+import { transcriptLoginEnded, transcriptUsageLimit } from '../session/peers/turn.ts';
+
+/**
+ * What the transcript's NEWEST turn failed on: the login's usage limit or its ended sign-in, read from the end by the two
+ * readers that set Ferrets' own status (one source), or `undefined`. A turn that ended any other way, one that has not ended,
+ * a later turn, message or call, and a limit of one model are all `undefined`. `at` is the failure record's own time. Pure.
+ */
+export function failedTurnOf(events: readonly TranscriptEvent[]): FerretFailedTurn | undefined {
+  const limit = transcriptUsageLimit(events);
+  const kind = transcriptLoginEnded(events)
+    ? ('login-ended' as const)
+    : limit !== undefined && limit.scope !== 'model'
+      ? ('limit' as const)
+      : undefined;
+  if (kind === undefined) return undefined;
+  const stamp = events.findLast(event => event.kind === 'error')?.timestamp;
+  const at = stamp === undefined ? Number.NaN : Date.parse(stamp);
+  return { kind, ...(Number.isFinite(at) ? { at } : {}) };
+}
 
 /** Every string in a JSON value passed through `mask`, keys included; the shape is kept. Pure and total. */
 export function maskedStrings(value: JsonValue, mask: (text: string) => string): JsonValue {

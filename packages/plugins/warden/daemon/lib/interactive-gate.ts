@@ -99,8 +99,8 @@ export const CHECKS: readonly Check[] = [
   },
   {
     id: 'go-on-after-signin',
-    driven: 'later',
-    said: `Goes on after a sign-in, once, only if the newest turn FAILED on the ended login (${OWNER_WORDS}); not built: nothing can prove the failed turn yet`,
+    driven: 'runs',
+    said: `Goes on after a sign-in, once, only if the newest turn FAILED on the ended login (Ferrets' \`failedTurn\`, read again right before the key) and the screen reads idle (${OWNER_WORDS})`,
     date: SAID,
     reader: { kind: 'auto-move' },
   },

@@ -128,7 +128,8 @@ import { SessionConfigSchema, SessionStateSchema } from './lib/protocol/session.
 import { displayModel, ingestEvidence } from './lib/protocol/session-subtree.ts';
 import { loginTimeline } from './lib/ferrets/launch-evidence.ts';
 import { livePaneLimits } from './lib/ferrets/pane-limits.ts';
-import { promptOf } from './lib/ferrets/prompt.ts';
+import { failedTurnOf, promptOf } from './lib/ferrets/prompt.ts';
+import { TURN_TAIL_EVENTS } from './lib/session/observer/turn.ts';
 import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-snapshot-store.ts';
 import { LastSnapshotCapture } from './lib/session/snapshot/capture.ts';
 import { LastSnapshotReading } from './lib/session/snapshot/read.ts';
@@ -984,6 +985,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       );
       if (!state.success) return { unreadable: true };
       return await kernel.redaction.read(scope => promptOf(state.data, text => scope.text(text)));
+    },
+    // What the newest turn FAILED on (`FerretsApi.failedTurn`): one tail read, on this call only, through the same two readers the
+    // turn watch uses. Not proved (another end, a later event, an unreadable tail) is `undefined`.
+    failedTurnState: async ferret => {
+      const tail = await transcripts.tail.tail(ferret as unknown as SessionId, TURN_TAIL_EVENTS).catch(() => undefined);
+      return tail?.kind === 'read' ? failedTurnOf(tail.events) : undefined;
     },
     // The stored last screen (`FerretsApi.lastSnapshot`): masked again with the Vault's values now; no frame on any failure.
     storedLastSnapshot: async ferret => await lastSnapshotReading.read(ferret),

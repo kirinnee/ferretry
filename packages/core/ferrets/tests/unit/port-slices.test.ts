@@ -30,6 +30,7 @@ import type {
   FerretIngestEvidence,
   FerretLoginTimeline,
   FerretPaneLimit,
+  FerretFailedTurn,
   FerretPrompt,
   FerretRuntimeRecord,
   FerretRuntimeRename,
@@ -118,6 +119,7 @@ interface FerretsApiAtBase {
   harness?(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined>;
   turns?(ferret: FerretId, caller?: FerretId): Promise<FerretTurns | undefined>;
   prompt?(ferret: FerretId, caller?: FerretId): Promise<FerretPrompt | undefined>;
+  failedTurn?(ferret: FerretId, caller?: FerretId): Promise<FerretFailedTurn | undefined>;
   lastSnapshot?(ferret: FerretId, caller?: FerretId): Promise<string | undefined>;
   move?(
     ferret: FerretId,

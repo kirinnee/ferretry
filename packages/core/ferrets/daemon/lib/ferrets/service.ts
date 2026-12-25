@@ -37,7 +37,7 @@ import { readLaunchFacts, type SessionLaunchReads } from './launch-facts.ts';
 import { compactAt, setCompactAt } from './compact-at.ts';
 import { agentControl, effectiveLimits, revokeToken, turnUsage } from './insights.ts';
 import { accountOf, repointRuntime, runtimeRecords, withRuntimeModel } from './runtime-records.ts';
-import { lastSnapshot, prompt, turnObserved, turns } from './turns.ts';
+import { failedTurn, lastSnapshot, prompt, turnObserved, turns } from './turns.ts';
 import { endOfExit } from './exit-cause.ts';
 import { FAILED_ENDS, tellCarried } from './end-rules.ts';
 import { type CauseLedger, DAEMON_ACTOR, reviveActorOf, reviveReason, startActorOf } from './causes.ts';
@@ -82,6 +82,7 @@ import type {
   FerretTurnDocument,
   FerretTurnWritten,
   FerretTurns,
+  FerretFailedTurn,
   FerretPrompt,
   MoveFailure,
   MoveOptions,
@@ -402,6 +403,11 @@ export interface FerretsPorts {
    * `Redaction.read` (`FerretsApi.prompt`). Unbound: nothing is asked.
    */
   promptState?(ferret: FerretId): Promise<FerretPrompt>;
+  /**
+   * What the ferret's newest turn failed on (`FerretsApi.failedTurn`), read from its transcript's tail on this call; `undefined`
+   * when it is not proved. Unbound: nothing is proved.
+   */
+  failedTurnState?(ferret: FerretId): Promise<FerretFailedTurn | undefined>;
   /**
    * The ferret's stored last screen (`last-snapshot.txt`), MASKED AGAIN with the Vault's values now; `undefined` when
    * there is none, it cannot be read or it cannot be masked. Unbound: no stored screen is answered.
@@ -2333,6 +2339,11 @@ export class FerretsService
   /** What the ferret's pane is asking right now (`turns.ts`). */
   async prompt(ferret: FerretId, caller?: FerretId): Promise<FerretPrompt | undefined> {
     return await prompt(this.core, ferret, caller);
+  }
+
+  /** What the ferret's newest turn failed on, proved now from its transcript (`turns.ts`). */
+  async failedTurn(ferret: FerretId, caller?: FerretId): Promise<FerretFailedTurn | undefined> {
+    return await failedTurn(this.core, ferret, caller);
   }
 
   /** A ferret's OWN compaction trigger (`compact-at.ts`). */

@@ -84,6 +84,7 @@ import {
   moveNote,
 } from './auto-move-words.ts';
 import { moveCandidates } from './auto-move-candidates.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 
 export type {
   StoppedAgentJobs,
@@ -97,6 +98,10 @@ export { moveNote } from './auto-move-words.ts';
 
 /** No login could take the ferret: a DEFINITE answer, reached only after every guard of `failover` (identity, hold, open approval). */
 export class NoMoveTargetError extends Error {}
+
+/** Why a driven ferret is told to go on after a sign-in, in the words of its Activity line. */
+const DRIVEN_SIGN_IN_REASON =
+  'Its newest turn failed because its login ended, nobody wrote since, the login is signed in again, and nobody had its screen.';
 
 export class WardenAutoMoveService {
   /**
@@ -256,12 +261,22 @@ export class WardenAutoMoveService {
         if (
           view === undefined ||
           (await this.ports.agentOf(end.ferret)) !== end.agent ||
-          view.config.mode === 'interactive'
+          !drivenMayRun('go-on-after-signin', view.config.mode)
         ) {
           next = withoutEnd(next, key);
           continue;
         }
         if (!config.mayActAlone.resume || (await this.holdNow(end.ferret)) !== undefined) continue;
+        // A ferret the owner drives is gone on only where Ferrets proves its newest turn FAILED on the ended login right now (a person
+        // wrote, an own turn began or nothing is proved: the end is forgotten and nothing is typed), and nobody has its screen.
+        const driven = view.config.mode !== 'auto';
+        if (driven) {
+          if ((await this.ports.failedTurn?.(end.ferret).catch(() => undefined)) !== 'login-ended') {
+            next = withoutEnd(next, key);
+            continue;
+          }
+          if ((await this.ports.driven?.gate('go-on-after-signin', end.ferret, key)) !== 'go') continue;
+        }
         const base = {
           at: isoFromMs(nowMs),
           sessionId: end.ferret,
@@ -269,8 +284,11 @@ export class WardenAutoMoveService {
           by: 'warden' as const,
           actor: 'auto' as const,
           fromAgent: end.agent,
+          ...(driven ? { reason: DRIVEN_SIGN_IN_REASON } : {}),
         };
         next = withoutEnd(next, key);
+        // ONE key per sign-in: the end is closed in the ledger BEFORE the message, so a daemon that dies in between never types it again.
+        if (driven) await this.ports.ledger.write(next);
         try {
           await this.ports.resume(
             end.ferret,

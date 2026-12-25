@@ -99,6 +99,17 @@ export interface FerretPrompt {
   readonly unreadable?: true;
 }
 
+/**
+ * What a ferret's NEWEST turn FAILED on (additive): `limit` (the login's usage limit) or `login-ended` (its sign-in expired, was
+ * revoked or was rejected), proved from its own transcript by the two readers Ferrets already uses for its status (one
+ * source), at the moment of THIS read. `at` is when the harness wrote the failure, epoch milliseconds; **absent means not
+ * proved: a reader must type nothing on it**.
+ */
+export interface FerretFailedTurn {
+  readonly kind: 'limit' | 'login-ended';
+  readonly at?: number;
+}
+
 /** A ferret's turn documents, what its pane is asking and its last screen. */
 export interface TurnsApi {
   /**
@@ -114,6 +125,14 @@ export interface TurnsApi {
    * is refused with a 403 `forbidden`. Read only: it never answers the dialog.
    */
   prompt?(ferret: FerretId, caller?: FerretId): Promise<FerretPrompt | undefined>;
+  /**
+   * What the ferret's NEWEST turn FAILED on (additive), read from its transcript's tail on THIS call (a tail read per ferret
+   * is dear, so it is asked only where a key depends on it: never by a page, never every few seconds). `undefined` when it is
+   * not proved: the turn ended any other way (a question to the person, an answer), is still running, a later turn, message or
+   * tool call stands after the failure, the limit is of ONE model, the tail cannot be read, or the ferret is not known. Same
+   * `mayTouch` rule as `prompt`. A fact about the turn, never about the login file or the status.
+   */
+  failedTurn?(ferret: FerretId, caller?: FerretId): Promise<FerretFailedTurn | undefined>;
   /**
    * A stopped ferret's last screen (additive): the frame kept when it stopped, MASKED AGAIN with the Vault's values at
    * the moment of THIS read (a value added to the Vault after the capture is masked too), so the text is never the raw

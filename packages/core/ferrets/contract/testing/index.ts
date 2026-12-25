@@ -81,6 +81,7 @@ import type {
   FerretPaneLimit,
   FerretRuntimeRecord,
   FerretRuntimeRename,
+  FerretFailedTurn,
   FerretPrompt,
   FerretAddress,
   FerretsApi,
@@ -1308,6 +1309,19 @@ export class FakeFerrets implements FerretsApi {
     if (caller !== undefined && !this.mayTouch(caller, ferret))
       throw new ApiError(403, `a ferret acts only on itself and its helpers, and ${ferret} is neither`, 'forbidden');
     return this.#prompts.get(ferret) ?? {};
+  }
+  readonly #failedTurns = new Map<FerretId, FerretFailedTurn>();
+  /** TEST ONLY: what a ferret's newest turn failed on, as the real service proves it. */
+  setFailedTurn(ferret: FerretId, failed: FerretFailedTurn | undefined): void {
+    if (failed === undefined) this.#failedTurns.delete(ferret);
+    else this.#failedTurns.set(ferret, failed);
+  }
+  /** As the real service: `undefined` for an unknown ferret or one with nothing proved, a 403 for a caller that may not touch it. */
+  async failedTurn(ferret: FerretId, caller?: FerretId): Promise<FerretFailedTurn | undefined> {
+    if (!this.#ferrets.has(ferret)) return undefined;
+    if (caller !== undefined && !this.mayTouch(caller, ferret))
+      throw new ApiError(403, `a ferret acts only on itself and its helpers, and ${ferret} is neither`, 'forbidden');
+    return this.#failedTurns.get(ferret);
   }
   readonly #compactAt = new Map<FerretId, CompactAt>();
   /** As the real service: `undefined` for an unknown ferret or one that recorded none, a 403 for a caller that may not touch it. */

@@ -31,6 +31,8 @@ import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { classifyEnd } from '../../daemon/lib/revive.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
+import { keysOf, screenRig } from '../support/driven.ts';
+import type { DrivenKeys } from '../../daemon/lib/index.ts';
 
 const NOW = Date.parse('2026-12-08T20:00:00.000Z');
 const DAY = 24 * 60 * 60_000;
@@ -89,6 +91,8 @@ interface Rig {
   /** The approvals the Warden asked for, as the moves they would make. */
   readonly proposed: { sessionId: string; agent: string; proposal: MoveProposal }[];
   readonly resumed: string[];
+  /** Whether the end was already closed in the ledger at the moment each resume was made. */
+  readonly closedBeforeResume: boolean[];
   readonly notices: { sessionId: string; trigger: string; title: string }[];
   readonly leads: { causeKey: string; leadOnly?: true }[];
   readonly agents: Map<string, string>;
@@ -104,6 +108,10 @@ function rig(
     ownerHold?: (sessionId: string) => Promise<string | undefined>;
     jobs?: readonly { pid: number; command: string }[];
     resume?: (sessionId: string) => Promise<void>;
+    /** A driven ferret: what Ferrets proves its newest turn failed on, right now. Left out: not wired. */
+    failed?: () => 'limit' | 'login-ended' | undefined;
+    /** The gate every key in a driven ferret passes. Left out: not wired. */
+    driven?: DrivenKeys;
     propose?: () => 'raised' | { readonly refused: string };
     agentOf?: (sessionId: string) => Promise<string | undefined>;
     journal?: (kind: string, data: unknown) => void;
@@ -115,6 +123,7 @@ function rig(
     moves: [],
     proposed: [],
     resumed: [],
+    closedBeforeResume: [],
     notices: [],
     leads: [],
     agents: new Map(Object.entries(agents)),
@@ -153,8 +162,11 @@ function rig(
       state.proposed.push({ sessionId: proposal.sessionId, agent: proposal.to, proposal });
       return options.propose?.() ?? 'raised';
     },
+    ...(options.failed === undefined ? {} : { failedTurn: async () => options.failed?.() }),
+    ...(options.driven === undefined ? {} : { driven: options.driven }),
     resume: async sessionId => {
       await options.resume?.(sessionId);
+      state.closedBeforeResume.push(Object.keys((state.ledger as AutoMoveMemory | undefined)?.ends ?? {}).length === 0);
       state.resumed.push(sessionId);
     },
     launchOf: async () => ({ model: 'exact-model' }),
@@ -686,18 +698,137 @@ describe('a login that is signed in again', () => {
     should(Object.keys(ends(r))).deepEqual([endKey('f0', 'claude-4-login', ENDED.signIn + 1)]);
   });
 
-  it('should never type a resume into an interactive ferret’s own terminal', async () => {
-    // Arrange
-    const r = rig(world({ dead: { ended: undefined } }), onDead(['f0']), {
-      ledger: parkedLedger(ENDED.signIn, ['f0']),
+  describe('a ferret the owner drives (owner, 24 Dec 2026)', () => {
+    const mine = () => [ferret('f0', 'claude-4-wrapper', 'interactive')];
+    const alive = () => world({ dead: { ended: undefined } });
+
+    it('should be told to go on ONCE when Ferrets proves its newest turn failed on the ended login and nobody has the screen; the end is closed BEFORE the message', async () => {
+      // Arrange
+      const screen = screenRig();
+      const r = rig(alive(), onDead(['f0']), {
+        ledger: parkedLedger(ENDED.signIn, ['f0']),
+        failed: () => 'login-ended' as const,
+        driven: keysOf(screen),
+      });
+
+      // Act
+      const result = await r.service.run({ fleet: mine(), config: config(), nowMs: NOW });
+      const again = await r.service.run({ fleet: mine(), config: config(), nowMs: NOW + 60_000 });
+
+      // Assert
+      should(r.resumed).deepEqual(['f0']);
+      should(r.closedBeforeResume).deepEqual([true]);
+      should(ends(r)).deepEqual({});
+      should(result.actions[0]?.reason).match(/newest turn failed because its login ended.*nobody wrote since/u);
+      should([...again.resumed]).deepEqual([]);
     });
 
-    // Act
-    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper', 'interactive')], config: config(), nowMs: NOW });
+    it('should not be told to go on when its turn ended normally (a question to the person) and the login ended meanwhile: the fact is absent, the end is forgotten, nothing is typed', async () => {
+      // Arrange
+      const screen = screenRig();
+      const r = rig(alive(), onDead(['f0']), {
+        ledger: parkedLedger(ENDED.signIn, ['f0']),
+        failed: () => undefined,
+        driven: keysOf(screen),
+      });
 
-    // Assert
-    should(r.resumed).deepEqual([]);
-    should(ends(r)).deepEqual({});
+      // Act
+      await r.service.run({ fleet: mine(), config: config(), nowMs: NOW });
+
+      // Assert
+      should(r.resumed).deepEqual([]);
+      should(ends(r)).deepEqual({});
+      should(screen.reads).equal(0);
+    });
+
+    it('should forget the end and type nothing when the failure is not proved (a person wrote, a turn began, nothing can be read), and keep it while something of the owner is open', async () => {
+      // Arrange
+      const screen = screenRig();
+      const options = { ledger: parkedLedger(ENDED.signIn, ['f0']), driven: keysOf(screen) };
+      const wrote = rig(alive(), onDead(['f0']), { ...options, failed: () => undefined });
+      const unread = rig(alive(), onDead(['f0']), { ...options, failed: () => undefined });
+      const held = rig(alive(), onDead(['f0']), {
+        ...options,
+        failed: () => 'login-ended' as const,
+        ownerHold: async () => 'a question',
+      });
+
+      // Act
+      for (const each of [wrote, unread, held]) await each.service.run({ fleet: mine(), config: config(), nowMs: NOW });
+
+      // Assert
+      should([wrote, unread, held].map(each => each.resumed)).deepEqual([[], [], []]);
+      should([wrote, unread, held].map(each => Object.keys(ends(each)).length)).deepEqual([0, 0, 1]);
+      should(screen.reads).equal(0);
+    });
+
+    it('should type nothing while somebody holds the screen or types, and say a screen it cannot read ONCE', async () => {
+      // Arrange
+      const screen = screenRig('held');
+      const r = rig(alive(), onDead(['f0']), {
+        ledger: parkedLedger(ENDED.signIn, ['f0']),
+        failed: () => 'login-ended' as const,
+        driven: keysOf(screen),
+      });
+      const look = async () => await r.service.run({ fleet: mine(), config: config(), nowMs: NOW });
+
+      // Act
+      await look();
+      screen.screen = 'typing';
+      await look();
+      const quiet = [...screen.records];
+      screen.screen = 'unknown';
+      await look();
+      await look();
+
+      // Assert
+      should(r.resumed).deepEqual([]);
+      should(quiet).eql([]);
+      should(screen.records).eql(['fleet.warden_driven_unreadable']);
+      should(Object.keys(ends(r))).have.length(1);
+    });
+
+    it('should type nothing where no gate is wired at all', async () => {
+      // Arrange
+      const r = rig(alive(), onDead(['f0']), {
+        ledger: parkedLedger(ENDED.signIn, ['f0']),
+        failed: () => 'login-ended' as const,
+      });
+
+      // Act
+      await r.service.run({ fleet: mine(), config: config(), nowMs: NOW });
+
+      // Assert
+      should(r.resumed).deepEqual([]);
+    });
+
+    it('should forget a parked end whose ferret is gone from the fleet, or is no longer on that login, and type nothing', async () => {
+      // Arrange
+      const screen = screenRig();
+      const gone = rig(alive(), onDead(['f0']), {
+        ledger: parkedLedger(ENDED.signIn, ['f0']),
+        failed: () => 'login-ended' as const,
+        driven: keysOf(screen),
+      });
+      const moved = rig(
+        alive(),
+        { f0: 'claude-2-wrapper' },
+        {
+          ledger: parkedLedger(ENDED.signIn, ['f0']),
+          failed: () => 'login-ended' as const,
+          driven: keysOf(screen),
+        },
+      );
+
+      // Act
+      await gone.service.run({ fleet: [], config: config(), nowMs: NOW });
+      await moved.service.run({ fleet: mine(), config: config(), nowMs: NOW });
+
+      // Assert
+      should([gone.resumed, moved.resumed]).deepEqual([[], []]);
+      should([ends(gone), ends(moved)]).deepEqual([{}, {}]);
+      should(screen.reads).equal(0);
+    });
   });
 
   it('should list a resume that did not start as failed, and forget the parked record', async () => {

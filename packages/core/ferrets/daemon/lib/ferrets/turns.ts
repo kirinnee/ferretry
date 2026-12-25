@@ -1,4 +1,4 @@
-import type { FerretId, FerretPrompt, FerretState, FerretTurnAuthor, FerretTurns } from '../../../contract/index.ts';
+import type { FerretFailedTurn, FerretId, FerretPrompt, FerretState, FerretTurnAuthor, FerretTurns } from '../../../contract/index.ts';
 import { queuedPayloadFile } from '../protocol/turn-handoff.ts';
 import type { FerretsCore } from './core.ts';
 
@@ -61,6 +61,21 @@ export async function prompt(
   if (registry.get(ferret) === undefined) return undefined;
   requireMayTouch(caller, ferret);
   return (await ports.promptState?.(ferret).catch(() => undefined)) ?? { unreadable: true };
+}
+
+/**
+ * What the ferret's newest turn failed on (`FerretsApi.failedTurn`): read from the transcript's tail now. The same `mayTouch` rule
+ * as `prompt`. `undefined` for a ferret this daemon does not know, and whenever it is not proved (an unbound or failing read too).
+ */
+export async function failedTurn(
+  { registry, ports, requireMayTouch }: FerretsCore,
+  ferret: FerretId,
+  caller?: FerretId,
+): Promise<FerretFailedTurn | undefined> {
+  await ports.ready?.();
+  if (registry.get(ferret) === undefined) return undefined;
+  requireMayTouch(caller, ferret);
+  return await ports.failedTurnState?.(ferret).catch(() => undefined);
 }
 
 /**
