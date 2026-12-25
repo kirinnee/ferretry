@@ -35,9 +35,8 @@ type Answer = { status: number; text: string };
 type Send = (method: string, path: string, body?: unknown, ferret?: string) => Promise<Answer>;
 
 /** An item in the shape a ferret writes one. */
-const agenda = (title: string, premise: string, action: Record<string, unknown>, topic?: string, tabs?: unknown): Record<string, unknown> => ({
-  item: { title, ...(topic === undefined ? {} : { topic }), about: premise, where: 'not-needed', need: 'Say what you want.', tabs: tabs ?? 'not-needed', ...action, after: 'The plan goes on.' },
-  urgency: 1,
+const agenda = (title: string, premise: string, action: Record<string, unknown>, topic?: string, tabs?: unknown, urgency = 1): Record<string, unknown> => ({
+  item: { title, ...(topic === undefined ? {} : { topic }), about: premise, where: 'not-needed', need: 'Say what you want.', tabs: tabs ?? 'not-needed', ...action, after: 'The plan goes on.', urgency },
 });
 const MONTH = { type: 'choice', options: [{ label: 'June' }, { label: 'July' }], recommended: 'June', why: 'It is dry.' };
 const NAME = { type: 'form', fields: [{ id: 'name', type: 'text', label: 'What is the tent called?' }] };
@@ -48,6 +47,7 @@ const make = async (send: Send, key: string, path: string, body: unknown, ferret
   const value = id?.id ?? id?.task?.id;
   if (value !== undefined) ids[key] = value;
   say('made', { key, path, status: made.status, id: value, ...(made.status < 300 && value !== undefined ? {} : { answer: made.text.slice(0, 300) }) });
+  if (value === undefined) throw new Error(`${key} was not made: ${made.text.slice(0, 300)}`);
   return value;
 };
 const task = (title: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -120,6 +120,9 @@ beforeAll(async () => {
   const state = Object.fromEntries(['topics', 'agenda', 'board', 'loops'].map(id => [id, list.plugins.find(one => one.id === id)?.on ?? 'not there']));
   say('parts', state);
   for (const id of off) if (state[id] !== false) throw new Error(`${id} is not off: ${JSON.stringify(state)}`);
+  const host = JSON.parse((await world.adminCall('GET', '/v1/config/file?path=host.yaml')).text) as { etag: string };
+  const named = await world.adminCall('PUT', '/v1/config/file', { path: 'host.yaml', text: 'name: Garden computer\n', etag: host.etag });
+  say('named', { status: named.status });
   const target = await world.pairTarget();
   ({ context, page } = await world.phone());
   page.on('console', one => void (one.type() === 'error' && errors.push(one.text().slice(0, 200))));
@@ -492,7 +495,7 @@ test('what one press does not reach', async () => {
   const asTalk: Send = (method, path, body) => (world.adminCall as Send)(method, path, body, TALK_FERRET);
   await make(asTalk, 'food', '/v1/agendas', agenda('Pick the food', 'Somebody shops for dinner on Friday.', { ...MONTH, options: [{ label: 'Soup' }, { label: 'Rice' }], recommended: 'Soup', why: 'One pot is enough.' }), TALK_FERRET);
   await make(asTalk, 'boat', '/v1/agendas', agenda('The boat is paid', 'The harbour lends one until sunset.', { type: 'got-it' }), TALK_FERRET);
-  await make(asTalk, 'signin', '/v1/agendas', { ...agenda('Sign in to the map shop', 'The map cannot be fetched before that.', { type: 'got-it' }), urgency: 3 }, TALK_FERRET);
+  await make(asTalk, 'signin', '/v1/agendas', agenda('Sign in to the map shop', 'The map cannot be fetched before that.', { type: 'got-it' }, undefined, undefined, 3), TALK_FERRET);
   await make(asTalk, 'car', '/v1/board/tasks', task('Pack the car'), TALK_FERRET);
   for (const word of ['trip', 'month', 'plan', 'beds', 'food', 'car']) await search(word);
   await eachRow('Requests', '/agenda?place=requests', '[data-place-body="requests"]');
