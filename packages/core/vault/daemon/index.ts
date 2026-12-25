@@ -496,6 +496,11 @@ export default implementDaemon(manifest, {
             "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly.",
           interactiveAbove: false,
         },
+      passToOwner: async (ferret, question) => {
+        const pass = ctx.needs.asks.passToOwner;
+        if (pass === undefined) throw new Error('this view cannot pass a question on');
+        await pass(ferret, question);
+      },
       cancelInput: async (ferret, id) => await inputs.service.cancelForFerret(ferret, id),
       inputState: async id => await inputs.service.requestState(id),
       // What a ferret did to a page and where page scripts ran, told by Browsers (lead DECISIONS-2 #5, I98–I100):

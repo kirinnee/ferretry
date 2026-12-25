@@ -5,7 +5,7 @@ import should from 'should';
 import { meetsRules, parsePasswordRules } from '../../../../daemon/lib/generator.ts';
 import type { PasswordChanges } from '../../../../daemon/lib/change-password/service.ts';
 import { changePasswordToolHandler, changePasswordWords } from '../../../../daemon/lib/change-password/tool.ts';
-import type { OwnerReachView } from '@ferretry/core-vault/contract';
+import { type OwnerReachView, PASSED_ON } from '@ferretry/core-vault/contract';
 import { account, everything, GITHUB, listing, OLD, settle, world } from './world.ts';
 
 describe('a ferret asks', () => {
@@ -404,6 +404,38 @@ describe('the tool, for a ferret that works by itself', () => {
     should(answer.text).containEql('github.com');
     should(w.raised).eql([]);
     should(w.service.cards()).eql([]);
+  });
+
+  it("should pass the ask on as Ferretry's own item with no lead above, tell the ferret so, and pass nothing on when a lead is above", async () => {
+    const passed: { ferret: string; question: string }[] = [];
+    const pass = async (ferret: string, question: string) => void passed.push({ ferret, question });
+    const w = world();
+    const alone = async (): Promise<OwnerReachView> => ({
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    });
+    const answer = await changePasswordToolHandler(
+      w.service,
+      async text => text,
+      alone,
+      pass,
+    )(FERRET, {
+      account: 'GitHub work',
+    });
+    should(answer.isError).be.true();
+    should(answer.text).equal(PASSED_ON);
+    should(passed).have.length(1);
+    should(passed[0]?.question).containEql('GitHub work');
+    should(w.raised).eql([]);
+    const lead = async (): Promise<OwnerReachView> => ({
+      allowed: false,
+      sentence: 'Tell your lead: fy send lead-1 "…"',
+      lead: 'lead-1',
+      interactiveAbove: true,
+    });
+    await changePasswordToolHandler(w.service, async text => text, lead, pass)(FERRET, { account: 'GitHub work' });
+    should(passed).have.length(1);
   });
 
   it('should refuse with no lead above, and when the rule cannot be read or throws', async () => {

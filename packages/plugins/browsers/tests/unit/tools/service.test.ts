@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import type { OwnerReachView } from '@ferretry/core-vault/contract';
+import { type OwnerReachView, PASSED_ON } from '@ferretry/core-vault/contract';
 import should from 'should';
 import { pageTarget } from '../../../daemon/pages/acts.ts';
 import type { BrowserActGuard } from '../../../daemon/pages/service.ts';
@@ -245,6 +245,8 @@ async function harness(
     readonly clock?: DrivenClock;
     /** What the one rule says of the ferret: the owner's own (the default), a ferret by itself, or no answer at all. */
     readonly reach?: OwnerReachView | 'unreadable' | 'throws' | 'no-port';
+    /** Ferretry's own item for a ferret with nobody above: it works (the default) or fails. */
+    readonly pass?: 'fails';
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'ferretry-browser-tools-'));
@@ -258,6 +260,7 @@ async function harness(
   const events: RecordedSurfaceEvent[] = [];
   const journal = { reads: 0, unreadable: 0 };
   const reachAsked: string[] = [];
+  const passedOn: { ferret: string; question: string }[] = [];
   const control = new SurfaceControl(
     {
       publish: async (_sessionId, type, data) => {
@@ -295,6 +298,10 @@ async function harness(
               : (options.reach ?? { allowed: true as const });
           },
         }),
+    passToOwner: async (ferret: string, question: string) => {
+      if (options.pass === 'fails') throw new Error('the agenda is paused');
+      passedOn.push({ ferret, question });
+    },
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
     ...(options.typedIdentities === undefined ? {} : { typedIdentities: options.typedIdentities }),
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
@@ -314,7 +321,7 @@ async function harness(
           },
         }),
   });
-  return { root, work, browser, kernel, tools, control, events, journal, clock, reachAsked };
+  return { root, work, browser, kernel, tools, control, events, journal, clock, reachAsked, passedOn };
 }
 
 /** What a call failed with, whatever it is. */
@@ -1647,6 +1654,33 @@ describe('a ferret that works by itself does not hand a page to the owner', () =
     should(w.events.length).equal(before);
     should(w.events.some(event => event.type === 'surface.asked')).equal(false);
     should(w.reachAsked).deepEqual(['s1']);
+  });
+
+  it("passes the ask on as Ferretry's own item when no live ferret is above, and says so instead of naming a lead; with a lead, or when the pass fails, nothing is passed", async () => {
+    const alone: OwnerReachView = {
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    const w = await harness({ reach: alone });
+    await w.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    const refused = await refusal(
+      w.tools.call(agent, { tool: 'browser.ask_owner', name: 'app', message: 'solve the check' }),
+    );
+    should(refused.message).equal(PASSED_ON);
+    should(w.passedOn).have.length(1);
+    should(w.passedOn[0]?.ferret).equal('s1');
+    should(w.passedOn[0]?.question).containEql('%browser:app');
+    should(w.passedOn[0]?.question).containEql('solve the check');
+    should(w.events.some(event => event.type === 'surface.asked')).equal(false);
+    const lead = await harness({ reach: byItself });
+    await lead.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    await refusal(lead.tools.call(agent, { tool: 'browser.ask_owner', name: 'app' }));
+    should(lead.passedOn).eql([]);
+    const failing = await harness({ reach: alone, pass: 'fails' });
+    await failing.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    const said = await refusal(failing.tools.call(agent, { tool: 'browser.ask_owner', name: 'app' }));
+    should(said.message).equal(alone.sentence);
   });
 
   it("refuses the page tool's hand-over (what browser_ask_owner calls) too", async () => {

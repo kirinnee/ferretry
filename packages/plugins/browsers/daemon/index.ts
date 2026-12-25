@@ -609,6 +609,11 @@ export function buildBrowsers(
     pageActs: { acted: (sessionId, script) => vault.pageActed?.(sessionId as FerretId, script) },
     // The one rule, through the Vault (Browsers holds no Asks view). No answer reads as refused.
     ownerReach: async ferret => await vault.ownerReach?.(ferret as FerretId),
+    passToOwner: async (ferret, question) => {
+      const pass = vault.passToOwner;
+      if (pass === undefined) throw new Error('the Vault cannot pass a question on');
+      await pass(ferret as FerretId, question);
+    },
     captcha: solving,
     sealed: gate,
     // A takeover ends a secure paste still waiting for that page (the Vault refuses it now, P2-5).

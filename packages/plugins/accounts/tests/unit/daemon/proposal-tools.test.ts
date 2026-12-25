@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import type { OwnerReachView } from '@ferretry/core-vault/contract';
+import { type OwnerReachView, PASSED_ON } from '@ferretry/core-vault/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
 import should from 'should';
 import { LoginEntryError } from '../../../daemon/lib/accounts.ts';
@@ -26,6 +26,8 @@ interface Options {
   readonly reach?: OwnerReachView | 'unreadable' | 'throws';
   /** The sign-in's own switch applies the recipe at once with no card (default: it asks, which is a card). */
   readonly autoApply?: true;
+  /** Ferretry's own item for a ferret with nobody above: it works (the default) or fails. */
+  readonly pass?: 'fails';
 }
 
 function world(options: Options = {}) {
@@ -33,6 +35,7 @@ function world(options: Options = {}) {
     recipes: [] as unknown[][],
     links: [] as unknown[],
     reach: [] as string[],
+    passed: [] as { ferret: string; question: string }[],
   };
   const deps: ProposalToolDeps = {
     recipes: {
@@ -61,6 +64,10 @@ function world(options: Options = {}) {
             },
           },
         }),
+    passToOwner: async (ferret: string, question: string) => {
+      if (options.pass === 'fails') throw new Error('the agenda is paused');
+      seen.passed.push({ ferret, question });
+    },
     redact: options.redact ?? (async text => text),
     ownerReach: async (ferret: string) => {
       seen.reach.push(ferret);
@@ -83,7 +90,9 @@ describe('account_propose', () => {
     const answer = await run(tools.account_propose, PROPOSE);
 
     should(answer.isError).not.equal(true);
-    should(seen.recipes).eql([['F1', { signIn: SIGN_IN }, PROPOSE.recipe, PROPOSE.why, undefined]]);
+    should(seen.recipes.map(args => args.slice(0, 5))).eql([
+      ['F1', { signIn: SIGN_IN }, PROPOSE.recipe, PROPOSE.why, undefined],
+    ]);
     should(answer.text)
       .containEql('Proposed a recipe')
       .and.containEql('(^A7)')
@@ -293,6 +302,21 @@ describe('a ferret that works by itself does not propose a recipe to the owner',
     const answer = await w.run(w.tools.account_propose, PROPOSE);
     should(answer.isError).equal(true);
     should(w.seen.recipes).eql([]);
+  });
+
+  it("passes the recipe on as Ferretry's own item with no lead above, tells the ferret so, and files nothing", async () => {
+    const w = world({
+      reach: { allowed: false, sentence: 'No ferret above you can pass it on.', interactiveAbove: false },
+    });
+    const answer = await w.run(w.tools.account_propose, PROPOSE);
+    should(answer.isError).equal(true);
+    should(answer.text).equal(PASSED_ON);
+    should(w.seen.passed).have.length(1);
+    should(w.seen.passed[0]?.question).containEql(SIGN_IN);
+    should(w.seen.recipes).eql([]);
+    const lead = world({ reach: byItself });
+    await lead.run(lead.tools.account_propose, PROPOSE);
+    should(lead.seen.passed).eql([]);
   });
 
   it('is refused when the rule cannot be read: an answer of nothing, or a rule that throws', async () => {

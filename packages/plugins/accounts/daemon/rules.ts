@@ -129,6 +129,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   const isoClock = { now: () => kernel.clock.now() as string };
   const redact = async (text: string): Promise<string> => await maskedText(kernel.redaction, text);
   const audit: AuditSink = gateAuditSink(ctx.needs.gate);
+  /** Ferretry's own item for a ferret with nobody above it: a QUESTION in words (the doors say it), never a value. */
+  const passOn = async (ferret: string, question: string): Promise<void> => {
+    const pass = ctx.needs.asks.passToOwner;
+    if (pass === undefined) throw new Error('this view cannot pass a question on');
+    await pass(ferret, question);
+  };
   const id = (): string => randomUUID().replaceAll('-', '');
   const security = accountSecurity(ctx.uses.access);
   const terminalRules = () => TERMINAL_RULES_OFFERED;
@@ -452,6 +458,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       redact,
       links: core.links,
       ownerReach: async ferret => await ctx.needs.asks.ownerReach?.(ferret),
+      passToOwner: async (ferret, question) => await passOn(ferret, question),
     }),
     signInTools: {
       sign_in: signInToolHandler(signIn, redact),
@@ -459,6 +466,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
         passwordChanges,
         redact,
         async ferret => await ctx.needs.asks.ownerReach?.(ferret),
+        async (ferret, question) => await passOn(ferret, question),
       ),
     },
     sessionEnded: ferret => {

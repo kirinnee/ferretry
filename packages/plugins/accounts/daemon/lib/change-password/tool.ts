@@ -39,6 +39,8 @@ export function changePasswordToolHandler(
   redact: (text: string) => Promise<string>,
   /** Asks' one rule: may this ferret reach the owner itself? Required, so no wiring leaves the door open; no answer refuses. */
   ownerReach: (ferret: string) => Promise<OwnerReachView | undefined>,
+  /** Ferretry's own item for a ferret with nobody above it: the ask in words, never a value. */
+  passToOwner?: (ferret: string, question: string) => Promise<unknown>,
 ): ToolHandler {
   return async (call, input) => {
     if (!isFerretCall(call)) return { text: NOT_AN_AGENT, isError: true };
@@ -47,9 +49,13 @@ export function changePasswordToolHandler(
     const parsed = ChangePasswordCallSchema.safeParse(input ?? {});
     if (!parsed.success) return { text: CALL_WORDS, isError: true };
     // A password change is a ferret's own ask of the owner: a ferret that works by itself tells its lead instead, and nothing is raised.
-    const refusal = ownerReachRefusal(await ownerReach(ferret).catch(() => undefined), {
-      lead: `I need the owner to say yes to changing the password of ${parsed.data.account}${parsed.data.site === undefined ? '' : ` on ${parsed.data.site}`}.`,
-    });
+    const refusal = await ownerReachRefusal(
+      await ownerReach(ferret).catch(() => undefined),
+      {
+        lead: `I need the owner to say yes to changing the password of ${parsed.data.account}${parsed.data.site === undefined ? '' : ` on ${parsed.data.site}`}.`,
+      },
+      async question => await passToOwner?.(ferret, question),
+    );
     if (refusal !== undefined) return { text: await redact(refusal), isError: true };
     const result = await service.ask(ferret, parsed.data.account, parsed.data.site);
     return { text: await redact(changePasswordWords(result)), isError: result.status === 'stopped', data: result };

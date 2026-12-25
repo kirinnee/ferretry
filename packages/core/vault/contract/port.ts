@@ -218,6 +218,12 @@ export interface VaultApi {
    * cannot be made is never an allowance).
    */
   ownerReach?(ferret: FerretId): Promise<OwnerReachView>;
+  /**
+   * Ferretry's own ONE item for a ferret that works by itself and has nobody live above it (`AsksApiV2.passToOwner`), handed on to Terminals and
+   * Browsers for the same reason as `ownerReach`. A QUESTION in words only: a value, a code or a phone approval is never asked this way.
+   * Throws when it cannot be raised (the door then says what it can). Absent: the door says the sentence alone.
+   */
+  passToOwner?(ferret: FerretId, question: string): Promise<void>;
   cancelInput(ferret: FerretId, id: InputRequestId): Promise<void>;
   inputState(id: InputRequestId): Promise<InputRequestState | undefined>;
   /**

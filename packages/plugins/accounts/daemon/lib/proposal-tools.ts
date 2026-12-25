@@ -44,6 +44,8 @@ export interface ProposalToolDeps {
    * works by itself is refused with its lead's command. Required, so no wiring leaves the door open; no answer refuses.
    */
   readonly ownerReach: (ferret: string) => Promise<OwnerReachView | undefined>;
+  /** Ferretry's own item for a ferret with nobody above it: the ask in words, never a value. */
+  readonly passToOwner?: (ferret: string, question: string) => Promise<unknown>;
   /** The vault redactor, over every sentence on its way out. */
   readonly redact: (text: string) => Promise<string>;
 }
@@ -124,9 +126,13 @@ export function proposalTools(deps: ProposalToolDeps): {
     // own switch applies is applied as ever. The check runs once the sign-in is known, before anything is filed.
     const askingTheOwner = async (outcome: RecipeOutcome): Promise<void> => {
       if (outcome === 'applies') return;
-      const refusal = ownerReachRefusal(await deps.ownerReach(ferret).catch(() => undefined), {
-        lead: `I propose a new sign-in recipe for ${call.signIn} and need the owner to approve it. Why: ${call.why}`,
-      });
+      const refusal = await ownerReachRefusal(
+        await deps.ownerReach(ferret).catch(() => undefined),
+        {
+          lead: `I propose a new sign-in recipe for ${call.signIn} and need the owner to approve it. Why: ${call.why}`,
+        },
+        async question => await deps.passToOwner?.(ferret, question),
+      );
       if (refusal !== undefined) throw new RecipeRefusedError(refusal);
     };
     let filed: LoginRecipeProposed | undefined;

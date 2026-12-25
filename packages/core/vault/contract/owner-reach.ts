@@ -26,14 +26,30 @@ export type OwnerReachView =
  * `undefined` (a view with no rule, or a read that failed) is a refusal too: a read that fails is never an allowance.
  * Returns `undefined` when the ferret may go on.
  */
-export function ownerReachRefusal(
+export async function ownerReachRefusal(
   reach: OwnerReachView | undefined,
   wording: { readonly lead: string },
-): string | undefined {
+  passToOwner?: (question: string) => Promise<unknown>,
+): Promise<string | undefined> {
   if (reach?.allowed === true) return undefined;
-  const sentence =
-    reach === undefined
-      ? "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly."
-      : reach.sentence;
-  return `${sentence}\nWhat your lead needs to hear: ${wording.lead}`;
+  if (reach === undefined) return `${UNREADABLE}\nWhat your lead needs to hear: ${wording.lead}`;
+  if (reach.lead !== undefined) return `${reach.sentence}\nWhat your lead needs to hear: ${wording.lead}`;
+  // NOBODY LIVE ABOVE: the question is not lost. Ferretry puts it on the owner's list as its own ONE item (a question in words; a
+  // value, a code or a phone approval never goes this way), and the ferret reads that it was passed on, not a lead it does not have.
+  if (
+    passToOwner !== undefined &&
+    (await passToOwner(wording.lead).then(
+      () => true,
+      () => false,
+    ))
+  )
+    return PASSED_ON;
+  return reach.sentence;
 }
+
+/** What a ferret with nobody above it reads once Ferretry has put its question on the owner's list. */
+export const PASSED_ON =
+  "You work by yourself, so you do not ask the owner yourself, and no ferret above you can pass it on. Ferretry has put your question on the owner's list as one item that names you. You need do nothing more about it, and do not ask again: if the owner answers, it arrives here as a message.";
+
+const UNREADABLE =
+  "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly.";

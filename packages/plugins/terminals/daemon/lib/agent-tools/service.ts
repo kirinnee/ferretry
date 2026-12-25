@@ -157,6 +157,8 @@ export interface TerminalToolPorts {
    * owner. Absent, or a read that fails: refused, never allowed.
    */
   readonly ownerReach?: (ferret: string) => Promise<OwnerReachView | undefined>;
+  /** Ferretry's own item for a ferret with nobody above it: a QUESTION in words (`ask_owner`'s), never a value. */
+  readonly passToOwner?: (ferret: string, question: string) => Promise<void>;
   /** Raises an input card through the Vault (I68: the only way a ferret gets a password typed). Not an act. */
   readonly raiseInput?: (
     ferret: string,
@@ -592,9 +594,13 @@ export class TerminalToolService {
   ): Promise<void> {
     if (caller.kind !== 'agent') return;
     const reach = await this.ports.ownerReach?.(caller.sessionId).catch(() => undefined);
-    const refusal = ownerReachRefusal(reach, {
-      lead: `I need the owner to take over ${surfaceReference('terminal', terminal)}${typeof askOwner === 'string' ? `: ${askOwner}` : '.'}`,
-    });
+    const refusal = await ownerReachRefusal(
+      reach,
+      {
+        lead: `I need the owner to take over ${surfaceReference('terminal', terminal)}${typeof askOwner === 'string' ? `: ${askOwner}` : '.'}`,
+      },
+      async question => await this.ports.passToOwner?.(caller.sessionId, question),
+    );
     if (refusal !== undefined) throw new AgentToolError('forbidden', refusal);
   }
 

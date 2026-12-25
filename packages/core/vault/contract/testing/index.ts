@@ -719,6 +719,11 @@ export class FakeVault implements VaultApi {
   }
   /** What the fake says a ferret may do: nothing set = the owner's own ferret (allowed). */
   readonly ownerReaches = new Map<string, OwnerReachView>();
+  /** The questions passed on to the owner as Ferretry's own item. */
+  readonly passed: { readonly ferret: string; readonly question: string }[] = [];
+  async passToOwner(ferret: FerretId, question: string): Promise<void> {
+    this.passed.push({ ferret, question });
+  }
   async ownerReach(ferret: FerretId): Promise<OwnerReachView> {
     return this.ownerReaches.get(ferret) ?? { allowed: true };
   }

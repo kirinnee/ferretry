@@ -192,6 +192,8 @@ export interface BrowserToolPorts {
    * Absent, or a read that fails: refused, never allowed.
    */
   readonly ownerReach?: (ferret: string) => Promise<OwnerReachView | undefined>;
+  /** Ferretry's own item for a ferret with nobody above it: a QUESTION in words (`ask_owner`'s), never a value. */
+  readonly passToOwner?: (ferret: string, question: string) => Promise<void>;
   /** The command-line client's name, for a refusal that tells the owner the command to type. */
   readonly binaryName: string;
   /** When a credential was live and which origins are the app's: the evidence an agent's content act is held to. */
@@ -742,9 +744,13 @@ export class BrowserTools {
   private async refuseUnlessOwnerReach(caller: ToolCaller, page: string, askOwner: true | string): Promise<void> {
     if (caller.kind !== 'agent') return;
     const reach = await this.ports.ownerReach?.(caller.sessionId).catch(() => undefined);
-    const refusal = ownerReachRefusal(reach, {
-      lead: `I need the owner to take over ${surfaceReference(page)}${typeof askOwner === 'string' ? `: ${askOwner}` : '.'}`,
-    });
+    const refusal = await ownerReachRefusal(
+      reach,
+      {
+        lead: `I need the owner to take over ${surfaceReference(page)}${typeof askOwner === 'string' ? `: ${askOwner}` : '.'}`,
+      },
+      async question => await this.ports.passToOwner?.(caller.sessionId, question),
+    );
     if (refusal !== undefined) throw new BrowserToolError('forbidden', refusal);
   }
 

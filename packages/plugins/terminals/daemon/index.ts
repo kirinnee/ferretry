@@ -608,6 +608,11 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     // The one rule, through the Vault (Terminals holds no Asks view). No answer reads as refused.
     ownerReach: async ferret => await ctx.needs.vault.ownerReach?.(ferret as FerretId),
+    passToOwner: async (ferret, question) => {
+      const pass = ctx.needs.vault.passToOwner;
+      if (pass === undefined) throw new Error('the Vault cannot pass a question on');
+      await pass(ferret as FerretId, question);
+    },
     raiseInput: async (ferret, raise, askedBy) => {
       const vault = ctx.needs.vault;
       return await vault.raiseInput(ferret as FerretId, raise, askedBy as FerretId | undefined);
