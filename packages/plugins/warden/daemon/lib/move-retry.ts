@@ -15,6 +15,17 @@ export class MovePreflightRefusal extends Error {
   }
 }
 
+/**
+ * The code Ferrets gives a move its harness refuses BEFORE anything is stopped, because the conversation cannot be resumed on the other
+ * login (it ran a helper, it is over the copy bound, it cannot be found, or its account cannot be read; `move-login.ts`). The same
+ * request is refused again at every try, so the Warden says so, offers no move command and does not ask for one to be tried again.
+ */
+const UNRESUMABLE = 'unresumable';
+
+/** A move refused for good: trying it again, or a command that is the same request, is refused again. */
+export const moveNeverSucceeds = (error: unknown): boolean =>
+  error instanceof MovePreflightRefusal && error.refusal.code === 'x-never';
+
 /** These refusals can clear on a later look without changing the request. Unknown crashes remain failures. */
 export const retryableMoveRefusal = (error: unknown): boolean =>
   error instanceof MovePreflightRefusal &&

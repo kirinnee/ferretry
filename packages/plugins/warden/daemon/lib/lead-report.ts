@@ -70,7 +70,7 @@ type CannotMoveWhy =
       readonly resumesItself?: boolean;
     }
   | { readonly code: 'resume_refused'; readonly reason: string }
-  | { readonly code: 'move_refused'; readonly to: string; readonly reason: string }
+  | { readonly code: 'move_refused'; readonly to: string; readonly reason: string; readonly never?: true }
   | { readonly code: 'unexpected'; readonly reason: string };
 
 /** One cause and the facts that make its message. */
@@ -548,6 +548,20 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
         ],
       };
     case 'move_refused':
+      // A conversation that can never be resumed on another login: the same move is refused again, so no command for it, and the
+      // way out is a new conversation (the reason, whole, says why).
+      if (why.never === true)
+        return {
+          kind: 'cannot_move',
+          ferret,
+          happened: `${ferret.name} stays on ${from}: it cannot move to another login, although ${because}.`,
+          why: `The move was refused, and trying it again is refused again: ${why.reason}`,
+          options: [
+            { label: 'Start a new conversation on another login to go on now (this one cannot be moved)', commands: [] },
+            ...reset,
+            stopIt,
+          ],
+        };
       return {
         kind: 'cannot_move',
         ferret,

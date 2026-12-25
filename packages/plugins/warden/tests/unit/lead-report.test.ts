@@ -376,6 +376,23 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
     should(leadMessage(report)).containEql('`fy ferret move wren-1 -a claude-b`');
   });
 
+  it('should offer no move and no retry for a move refused for good, and keep the reason whole and a new conversation as the way out', () => {
+    const sentence =
+      "this conversation ran a subagent whose separate transcript cannot be copied to the other Claude account, so Claude Code would stop at its 'belongs to another account' screen; start a new conversation on this login instead";
+    const report = buildLeadReport(WREN, {
+      kind: 'cannot_move',
+      from: 'claude-a',
+      because: 'claude-a hit its usage limit',
+      why: { code: 'move_refused', to: 'claude-b', reason: sentence, never: true },
+    });
+
+    should(report.why).containEql(sentence);
+    should(report.options.some(option => option.label.includes('Start a new conversation on another login'))).equal(true);
+    const message = leadMessage(report);
+    should(message).not.containEql('fy ferret move');
+    should(message).not.containEql('Try the move again');
+  });
+
   it('should carry the sentence of an unexpected failure', () => {
     // Act
     const report = buildLeadReport(WREN, {
