@@ -23,6 +23,8 @@ export const FRAME_SLOTS = [
   'home.foot',
   'settings',
   'device.settings',
+  'face.chat',
+  'face.feed',
 ] as const satisfies readonly FrameSlot[];
 
 type Missing = Exclude<FrameSlot, (typeof FRAME_SLOTS)[number]>;
@@ -41,6 +43,8 @@ export const PANEL_SLOTS = [
   'home.left',
   'home.today',
   'home.foot',
+  'face.chat',
+  'face.feed',
 ] as const;
 
 /** A slot name a plugin screen offers: `<plugin>.<name>`, kebab-case on both sides. */
