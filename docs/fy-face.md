@@ -31,16 +31,18 @@ The first line, one `<title>`, any `<style>`, exactly one `<script type="fy/face
 
 ## The words
 
-| Word                               | Does                                                                                                     |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `face(world => html)`              | called again when anything changes; returns HTML text                                                    |
-| `state(name, start)`               | `const [n, setN] = state('n', 0)`; setting it draws again; works anywhere                                |
-| `tap(name, fn)`                    | `data-tap="pick:3"` calls `tap('pick', ({ value }) => ...)` with value "3"; call it once, outside `face` |
-| `key(fn)`                          | arrows, Space, Enter; never a letter                                                                     |
-| `every(seconds, fn)`               | a clock, 0.1 s or more; call it once, outside `face`                                                     |
-| `glide(name, target, seconds)`     | a number that moves softly to its target                                                                 |
-| `steady(text)`                     | 0 to 1, always the same for the same text                                                                |
-| `open(id)`, `close()`, `go(place)` | our real chat; `go` takes `home`, `agenda`, `board`                                                      |
+| Word                               | Does                                                                              |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `face(world => html)`              | called again when anything changes; returns HTML text                             |
+| `state(name, start)`               | `const [n, setN] = state('n', 0)`; setting it draws again; works anywhere         |
+| `tap(name, fn)`                    | `data-tap="pick:3"` calls `tap('pick', ({ value }) => ...)`; once, outside `face` |
+| `key(fn)`                          | arrows, Space, Enter; never a letter                                              |
+| `every(seconds, fn)`               | a clock, 0.1 s or more; call it once, outside `face`                              |
+| `glide(name, target, seconds)`     | a short, soft move to a target                                                    |
+| `steady(text)`                     | 0 to 1, always the same for the same text                                         |
+| `open(id)`, `close()`, `go(place)` | our real chat; `go` takes `home`, `agenda`, `board`                               |
+
+For movement that never stops use a CSS animation (transform); `glide` is for a short move from one place to another; draw by a timer only when something really changes.
 
 All types: `fy render guide face-types`.
 
