@@ -59,6 +59,36 @@ export const MINIMUM_SUS_SECONDS = 60;
  *  daemon never starts spending on its own. Detection still runs and the evidence is still served. */
 export const defaultWardenConfig: WardenConfig = DEFAULT_WARDEN_CONFIG;
 
+/**
+ * What the Warden runs on when `warden.yaml` is THERE but cannot be read and no good older copy is in effect (a file that does not
+ * check, with a kept copy that no longer checks either): EVERYTHING OFF. Never the defaults — they are looser than what the
+ * owner may have set, so an unreadable file would silently loosen the Warden. It still looks and tells (`enabled`), but it moves
+ * nobody, restarts nothing, stops nothing, spends nothing (both paid layers off, the smallest cap the schema allows) and no
+ * act is its own to take alone. A home with NO `warden.yaml` has nothing set and keeps the defaults.
+ */
+export const unreadableWardenConfig: WardenConfig = {
+  ...DEFAULT_WARDEN_CONFIG,
+  revive: { ...DEFAULT_WARDEN_CONFIG.revive, enabled: false },
+  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: false, when: [], targets: [] },
+  layers: { jev: false, llm: false },
+  caps: { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 },
+  mayActAlone: {
+    nudge: false,
+    resume: false,
+    restart: false,
+    failover: false,
+    stop: false,
+    closeLeftovers: false,
+    cleanUpWorktrees: false,
+    kill: false,
+  },
+  jevActs: { nudge: 1, resume: 1, restart: 1, stop: 1 },
+};
+
+/** The one sentence the page and the notice say while {@link unreadableWardenConfig} is what runs. */
+export const UNREADABLE_WARDEN_SENTENCE =
+  'warden.yaml cannot be read, so the Warden runs with every move off and spends nothing until it is fixed (fy config check says what is wrong).';
+
 export interface StoredWardenConfig {
   readonly config: WardenConfig;
   /** Non-empty exactly when the stored document could not be used as written. */
