@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { lineWords } from '../../../../core/ferrets/daemon/lib/ferrets/start-line.ts';
 import { inLine, lineFor } from '../../daemon/lib/rebuild/line-words.ts';
 import {
   busyCauseOf,
@@ -140,14 +139,16 @@ describe('a computer with no room: a wait named by its cause, never a failed lau
     expect(busyCauseOf('The provider is overloaded; try again later.')).toBeUndefined();
   });
 
+  // The start line's own words, as Ferrets' `start-line.test.ts` holds them: a plugin may not import another package's daemon.
   test.each([
     ['memory', 'memory'],
-    ['disk', 'disk'],
-    ['load', 'load'],
-    ['delay', 'load'],
-    ['daemon', 'daemon-memory'],
-  ] as const)('a ferret that stands in the start line for %s is a computer with no room (%s)', (waitingFor, cause) => {
-    for (const ahead of [0, 2]) expect(busyCauseOf(inLine(lineFor(lineWords(waitingFor, ahead))))).toBe(cause);
+    ['disk space', 'disk'],
+    ['the machine to be less busy', 'load'],
+    ['the machine to catch up', 'load'],
+    ['Ferretry to free its memory', 'daemon-memory'],
+  ] as const)('a ferret that stands in the start line for %s is a computer with no room (%s)', (waitsFor, cause) => {
+    for (const place of ['it is next', '2 ahead of it'])
+      expect(busyCauseOf(inLine(lineFor(`waits for ${waitsFor}, ${place}, starts by itself`)))).toBe(cause);
   });
 
   test('each cause says what is true: a full disk is not "it starts by itself" without the way out', () => {
