@@ -19,6 +19,7 @@ import {
   type FerretSummary,
   type FerretView,
   type OpenRecordedHarness,
+  type PermissionRequest,
   recordedHarnessOf,
 } from '@ferretry/core-ferrets/contract';
 import type { ChatPrompt } from './chat-prompt.ts';
@@ -53,7 +54,6 @@ export type ChatSessionState = Partial<
     | 'activity'
     | 'promptReady'
     | 'pendingQuestion'
-    | 'permissionRequest'
     | 'harnessDialog'
     | 'waiting'
     | 'usageAuthOk'
@@ -65,6 +65,8 @@ export type ChatSessionState = Partial<
   >
 > & {
   readonly status: ViewState['status'] | typeof UNREAD_STATUS;
+  /** The request as the daemon serves it: the stored one plus `blockedBy` while the message box holds text. */
+  readonly permissionRequest?: PermissionRequest | undefined;
 };
 
 export interface ChatSession {

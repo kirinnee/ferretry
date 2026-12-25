@@ -1,4 +1,4 @@
-import { commandNotWhole, type FormKey, type RunnerRequestOutcome } from '@ferretry/core-ferrets/contract';
+import { commandNotWhole, type FormKey, type RunnerRequestOutcome, TEXT_IN_BOX } from '@ferretry/core-ferrets/contract';
 import type { PermissionAnswerRequest, PermissionAnswerResult, PermissionRequest } from '../../../contract/index.ts';
 import { parsePermissionPrompt, permissionAnswerKeys, recordedPermissionId } from '../pane/permission-prompt.ts';
 
@@ -113,6 +113,10 @@ export class PermissionAnswerService {
         'this prompt is gone: the agent’s screen no longer shows it, so nothing was sent',
         shown,
       );
+    // The box holds unsent text and the harness takes no answer: no key at all (a Deny is Escape, and Escape goes into the box).
+    // Decided on THIS read of the pane, never on what was stored.
+    if (shown.blockedBy !== undefined)
+      throw new PermissionAnswerError('invalid_choice', `${TEXT_IN_BOX} Nothing was sent.`, shown);
     // Enter confirms whatever row the cursor is on, so a cursor that is not positively read (no marker, or two) refuses
     // before any key: it is not row 1, and arrows counted from a guess would land anywhere.
     if (

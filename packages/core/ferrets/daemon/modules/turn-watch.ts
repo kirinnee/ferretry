@@ -28,6 +28,7 @@ import type { Log } from '@ferretry/kernel/contract';
 import type { FerretId, FerretRecord, Runner, RunnerExit, RunnerHandle, RunnerLook } from '../../contract/index.ts';
 import { turnPaneEvidenceOfLook } from '../adapters/session/observer/runner-look.ts';
 import { InlineObserverHost } from '../adapters/session/observer/inline-observer-host.ts';
+import type { BlockedBoxMemory } from '../lib/ferrets/blocked-box.ts';
 import { SessionObservationApplier } from '../adapters/session/observer/session-observation-applier.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
@@ -50,6 +51,8 @@ const outsideAnyCall = AsyncLocalStorage.snapshot();
 
 export interface TurnWatchDeps {
   readonly storage: DaemonStorage;
+  /** What each recorded look said of a question held back by text in the box (memory; the served prompt reads it). */
+  readonly blockedBox?: Pick<BlockedBoxMemory, 'note'>;
   /** The transcript tail through the harness that wrote it (`HarnessTranscript.tail`). */
   readonly tail: SessionTranscriptTail;
   /** The registry's record of a ferret: which runner and handle its pane is, and whether it still runs. */
@@ -208,6 +211,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
       return record !== undefined && record.runner !== 'tmux';
     },
     id => deps.loginEndedHint?.(id as unknown as FerretId),
+    deps.blockedBox,
   );
   // The ONE writer, then the registry: only a turn that was written moves the ferret, and never on the tick's time.
   const recording = {

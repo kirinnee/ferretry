@@ -1,5 +1,7 @@
 import { SessionStateSchema } from '../../../lib/protocol/session.ts';
 import type { SerialExecutor } from '../../../lib/ports.ts';
+import type { BlockedBoxMemory } from '../../../lib/ferrets/blocked-box.ts';
+import { storedRequestOf } from '../../../lib/protocol/session-permission.ts';
 import type { ObserverPatch } from '../../../lib/session/observer/observer.ts';
 import {
   type QuestionPatch,
@@ -36,6 +38,8 @@ export async function recordTurnChange(
    * that Logins should read the session's login file soon. It sets no status; only that file read decides.
    */
   loginEndedHint?: (id: SessionId) => void,
+  /** Told what the look said of the question (held back by text in the box, or not) once the change is written: memory, never stored. */
+  blockedBox?: Pick<BlockedBoxMemory, 'note'>,
 ): Promise<boolean> {
   let written = false;
   await storage.updateState(id, raw => {
@@ -55,7 +59,8 @@ export async function recordTurnChange(
     if (change.prompt === undefined) delete next.turnPrompt;
     else next.turnPrompt = change.prompt;
     if (change.request === undefined) delete next.permissionRequest;
-    else next.permissionRequest = change.request;
+    // The ordinary shape, whatever the screen added: the file's schema and hash stay as they are.
+    else next.permissionRequest = storedRequestOf(change.request).stored;
     if (change.dialog === undefined) delete next.harnessDialog;
     else next.harnessDialog = change.dialog;
     // A session parked on "You've hit your … limit", or whose turn the transcript says ended on it, is rate
@@ -73,6 +78,7 @@ export async function recordTurnChange(
     return next as typeof raw;
   });
   if (!written) return false;
+  blockedBox?.note(id, change.request);
   if (change.loginEndedHint === true) {
     try {
       loginEndedHint?.(id);
@@ -88,7 +94,7 @@ export async function recordTurnChange(
     to: change.to ?? null,
     prompt: change.prompt ?? null,
     // The request itself rides the feed, so a page shows the approval card from the event alone.
-    permissionRequest: change.request ?? null,
+    permissionRequest: change.request === undefined ? null : storedRequestOf(change.request).stored,
     harnessDialog: change.dialog ?? null,
   });
   return true;
@@ -121,6 +127,8 @@ export class SessionObservationApplier {
     private readonly keepsLastTurnDate: (id: SessionId) => boolean = () => false,
     /** Passes a `login-ended` dialog on to Logins (`LoginKind.hintEnded` of the ferret's login); absent: no hint is passed. */
     private readonly loginEndedHint?: (id: SessionId) => void,
+    /** What the last recorded look said of a question held back by text in the box: memory the served prompt reads. */
+    private readonly blockedBox?: Pick<BlockedBoxMemory, 'note'>,
   ) {}
 
   /** Applies one patch; answers whether the state document was written. */
@@ -134,6 +142,7 @@ export class SessionObservationApplier {
           at,
           this.keepsLastTurnDate(id),
           this.loginEndedHint,
+          this.blockedBox,
         );
       if (patch.kind === 'runtime') return await this.runtime(id, patch);
       return await this.question(id, patch);

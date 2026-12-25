@@ -25,6 +25,10 @@ const fixture = (name: string): string => readFileSync(join(FIXTURES, `${name}.t
 const BASH = fixture('claude-2.1.220-bash');
 const WRITE = fixture('claude-2.1.220-write');
 const IDLE = '❯ \n  ? for shortcuts';
+const TEXT_IN_BOX_FRAME = readFileSync(
+  join(import.meta.dir, '../../fixtures/mcp-questions/claude-2.1.353-text-in-box.txt'),
+  'utf8',
+);
 
 const idOf = (pane: string): string =>
   (parsePermissionPrompt(pane) as NonNullable<ReturnType<typeof parsePermissionPrompt>>).id;
@@ -183,6 +187,40 @@ describe('PermissionAnswerService.answer', () => {
       'the command could not be read whole, so it can only be denied here; to allow it, answer it at the terminal. Nothing was sent.',
     );
     should(pane.writes).eql([]);
+  });
+
+  it('refuses every answer to a question the message box holds back — Deny too, its Escape would go into the box — and types nothing', async () => {
+    // Arrange: the frame itself decides, on THIS read of the pane; no stored field is involved
+    for (const answer of [choice(TEXT_IN_BOX_FRAME, 1), choice(TEXT_IN_BOX_FRAME, 2), deny(TEXT_IN_BOX_FRAME)]) {
+      const pane = new ScriptedPane([TEXT_IN_BOX_FRAME]);
+      const service = new PermissionAnswerService(pane, recordingSleep().sleep, TIMING);
+
+      // Act
+      const error = await refusalOf(service.answer('s1', answer));
+
+      // Assert
+      should(error.refusal).equal('invalid_choice');
+      should(error.message).equal(
+        'There is unsent text in the box. Send or clear it in the terminal, then answer here. Nothing was sent.',
+      );
+      should(pane.writes).eql([]);
+    }
+  });
+
+  it('answers the same question as always once the box is cleared (its own id, the ordinary prompt)', async () => {
+    const lines = TEXT_IN_BOX_FRAME.split('\n');
+    const cleared = lines
+      .filter(line => !line.includes('Send or clear') && !line.includes('my half written note'))
+      .join('\n');
+    const pane = new ScriptedPane([cleared]);
+    const service = new PermissionAnswerService(pane, recordingSleep().sleep, TIMING);
+    const error = await refusalOf(
+      service.answer('s1', deny(cleared)).then(async () => await service.answer('s1', choice(cleared, 1))),
+    );
+    // No cursor is drawn on this frame, so a choice is refused as an unknown selection — never as text in the box.
+    should(error.refusal).equal('cursor_unknown');
+    should(error.message).not.containEql('unsent text');
+    should(pane.writes[0]).equal('Escape');
   });
 
   it('refuses an unlisted choice, and types nothing', async () => {
@@ -470,4 +508,35 @@ describe('PermissionAnswerService — an unknown cursor is never confirmed', () 
     should(result.cleared).be.true();
     should(pane.writes).eql(['Escape']);
   });
+});
+
+describe('PermissionAnswerService.answer, a question whose id the build before wrote down', () => {
+  // The ids of the two MCP screens as the build before read them (it kept only the first and the last row of the dialog).
+  const OLD_ID = { 'claude-2.1.220-mcp': 'cfe6b47ae5404258', 'claude-2.1.281-mcp': '157f40c3f50ccfa5' } as const;
+
+  for (const name of Object.keys(OLD_ID) as (keyof typeof OLD_ID)[]) {
+    it(`${name}: the old id answers gone and types nothing; the open question is shown again under its new id and answered once`, async () => {
+      // Arrange
+      const screen = fixture(name);
+      const shown = parsePermissionPrompt(screen) as NonNullable<ReturnType<typeof parsePermissionPrompt>>;
+      const pane = new KeyPane(screen, IDLE);
+      const service = new PermissionAnswerService(pane, recordingSleep().sleep, TIMING);
+
+      // Act: a card still holding the id the old build wrote down
+      const error = await refusalOf(service.answer('s1', { kind: 'choice', requestId: OLD_ID[name], number: 1 }));
+
+      // Assert: refused as gone, nothing typed, and the pane's own question is named under the new id
+      should(OLD_ID[name]).not.equal(shown.id);
+      should(error.refusal).equal('gone');
+      should(error.current?.id).equal(shown.id);
+      should(pane.keys).eql([]);
+
+      // Act: the same question under the id this build reads answers once
+      const answered = await service.answer('s1', { kind: 'choice', requestId: shown.id, number: 1 });
+
+      // Assert
+      should(answered.cleared).be.true();
+      should(pane.keys).eql(['Enter']);
+    });
+  }
 });

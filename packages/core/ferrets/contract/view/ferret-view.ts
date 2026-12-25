@@ -18,7 +18,7 @@ import { CompactAtSchema } from './compact-at.ts';
 import { ProviderQuotaBalanceSchema } from './fleet-credentials.ts';
 import { HarnessSchema, SessionStatusSchema } from './session-base.ts';
 import { HarnessDialogSchema } from './session-dialog.ts';
-import { PermissionRequestSchema } from './session-permission.ts';
+import { StoredPermissionRequestSchema } from './session-permission.ts';
 
 export const InteractionModeSchema = z.enum(['auto', 'interactive']);
 
@@ -456,7 +456,7 @@ export const SessionStateSchema = z.object({
    * The tool-permission prompt the agent's pane is parked on while `turnState` is `needs-input`: what it
    * wants to do and the choices its harness offered. Absent for every other turn.
    */
-  permissionRequest: PermissionRequestSchema.optional(),
+  permissionRequest: StoredPermissionRequestSchema.optional(),
   /**
    * The harness's own dialog the agent's pane is parked on while `turnState` is `needs-input` — hooks to
    * review, an update, a sign-in, an MCP server to approve — with the choices it offers. Absent for every

@@ -8,7 +8,7 @@
  * clock, and a read that fails or says something this build cannot read is `undefined` ("not live": nothing is acted on).
  */
 
-import { FerretViewSchema } from '@ferretry/core-ferrets/contract';
+import { FerretViewSchema, type PermissionRequest, PermissionRequestSchema } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 
@@ -30,7 +30,8 @@ export interface ChatPrompt {
   /** When the last turn changed, kept after the turn itself is cleared (a stopped or finished ferret): what the Agent process card dates "last turn" by. */
   readonly lastTurnAt?: string | undefined;
   readonly turnPrompt?: string | undefined;
-  readonly permissionRequest?: z.infer<typeof stored.permissionRequest> | undefined;
+  /** The request as the daemon SERVES it (it adds `blockedBy` while the message box holds text), not as the state document stores it. */
+  readonly permissionRequest?: PermissionRequest | undefined;
   readonly harnessDialog?: z.infer<typeof stored.harnessDialog> | undefined;
 }
 
@@ -47,7 +48,7 @@ export const chatPromptOf = (raw: unknown): ChatPrompt | undefined => {
   const turnState = narrow(stored.turnState.unwrap(), answer.data.turnState);
   const turnStateAt = narrow(stored.turnStateAt.unwrap(), answer.data.turnStateAt);
   const turnPrompt = narrow(stored.turnPrompt.unwrap(), answer.data.prompt);
-  const permissionRequest = narrow(stored.permissionRequest.unwrap(), answer.data.permissionRequest);
+  const permissionRequest = narrow(PermissionRequestSchema, answer.data.permissionRequest);
   const harnessDialog = narrow(stored.harnessDialog.unwrap(), answer.data.dialog);
   return {
     ...(turnState === undefined ? {} : { turnState }),

@@ -15,6 +15,7 @@ export {
 } from '@ferretry/kernel/contract';
 export * from './app-hooks.ts';
 export * from './bash-dialog.ts';
+export * from './tool-dialog.ts';
 export * from './callsign.ts';
 export * from './compaction-text.ts';
 export * from './context-window.ts';
@@ -80,6 +81,7 @@ export {
   SessionReplyDraftSchema,
 } from './view/session-live.ts';
 export * from './view/session-search.ts';
+export { type PermissionRequest, PermissionRequestSchema } from './view/session-permission.ts';
 export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';
 export * from './pins.ts';
 export * from './session-restart.ts';

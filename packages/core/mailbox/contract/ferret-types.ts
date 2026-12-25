@@ -204,13 +204,24 @@ const PermissionRequestSchema = z
     /** The question as the pane asks it. */
     question: z.string().min(1).max(300),
     options: z.array(PermissionOptionSchema).min(2).max(9),
-    /** The `number` of the option the harness's cursor is on — what Enter alone would pick. */
-    selected: z.number().int().min(1).max(9),
+    /** The `number` of the option the harness's cursor is on — what Enter alone would pick. Absent only for a blocked question: no cursor is drawn then. */
+    selected: z.number().int().min(1).max(9).optional(),
+    /**
+     * Why the question cannot be answered NOW, when it cannot: `text-in-box` = the message box holds unsent text and the
+     * harness will not take an answer (its Escape would go into the box). Absent for an ordinary question. Nothing is
+     * pressed for a blocked one — not Yes, not No, not Escape — by the app, the Warden or the answer route.
+     */
+    blockedBy: z.enum(['text-in-box']).optional(),
   })
   .refine(request => request.options.every((option, index) => option.number === index + 1), {
     message: 'options are numbered 1..n in order',
   })
-  .refine(request => request.selected <= request.options.length, { message: 'the selection is one of the options' });
+  .refine(request => request.selected !== undefined || request.blockedBy !== undefined, {
+    message: 'a question with no cursor read is only the blocked one',
+  })
+  .refine(request => request.selected === undefined || request.selected <= request.options.length, {
+    message: 'the selection is one of the options',
+  });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 export const AgendaIdSchema = z.string().regex(/^A[1-9][0-9]*$/u);
 export type AgendaId = z.infer<typeof AgendaIdSchema>;
