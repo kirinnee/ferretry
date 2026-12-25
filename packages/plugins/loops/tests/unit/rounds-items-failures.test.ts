@@ -126,6 +126,7 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
       rounds,
       needs: { ferrets: { rosterComplete: async () => true, get: async () => undefined } as never },
       reconciler: {} as never,
+      tries: () => ({}) as never,
       uses: {
         board: off,
         asks: { current: asks },

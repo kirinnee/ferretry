@@ -469,7 +469,7 @@ describe('the engine’s ferrets', () => {
       expect(look).toMatchObject({ stop: { by: 'limit' } });
     });
 
-    it.each([
+    const STOPS: readonly (readonly [string, Record<string, unknown>, 'limit' | 'other', string])[] = [
       [
         'the usage plugin stopped it',
         { kind: 'plugin', id: 'usage' },
@@ -479,7 +479,8 @@ describe('the engine’s ferrets', () => {
       ['the owner stopped it', { kind: 'owner' }, 'other', 'the owner stopped it'],
       ['the Warden stopped it', { kind: 'warden' }, 'other', 'the Warden stopped it'],
       ['its lead stopped it', { kind: 'ferret', id: 'lead' }, 'other', 'its lead stopped it'],
-    ])('should say who stopped it: %s', async (_name, actor, by, why) => {
+    ];
+    it.each(STOPS)('should say who stopped it: %s', async (_name, actor, by, why) => {
       const look = await reading(stopped({ kind: 'stopped' }), {
         kind: 'read',
         causes: [line('start', { kind: 'owner' }), line('stop', actor)],

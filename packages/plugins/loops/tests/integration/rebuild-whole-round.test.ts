@@ -26,6 +26,7 @@ import { buildOwnerItems } from '../../daemon/lib/items/wiring.ts';
 import { takeCheckpoint, takeRedesign, takeWeighing } from '../../daemon/lib/rebuild/answers.ts';
 import { buildRoundRecords } from '../../daemon/lib/round-records.ts';
 import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
+import { triesAdapter } from '../../daemon/adapters/rebuild/tries-adapter.ts';
 import { buildRounds } from '../../daemon/lib/rounds/wiring.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
 import { itemsRig } from '../support/items-rig.ts';
@@ -240,6 +241,7 @@ async function whole(isTold = false) {
     needs,
     watch: { show: async () => undefined } as never,
     reconciler: { startGate: async () => ({ open: true }) } as never,
+    tries: triesAdapter,
     uses: {
       board: { current: () => board as never },
       placement: { current: () => placement as never },

@@ -7,7 +7,7 @@
 import { err, ok, type Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { RootHandle } from '@ferretry/kernel/contract';
-import type { Squashed, TryFolder, TryRun, Tries } from './ports.ts';
+import type { Squashed, TryFolder, TryRun, Tries } from '../../lib/rebuild/ports.ts';
 import { tidyFolder, type ToolHost } from './tidy.ts';
 import {
   keepCommit,
@@ -34,7 +34,7 @@ import {
   parseStatus,
   refRoot,
   tryRef,
-} from './tries.ts';
+} from '../../lib/rebuild/tries.ts';
 
 export interface TriesHost extends ToolHost {
   /** The lead's own work folder, as a fenced root handle: the repository the worktree is cut from. */
