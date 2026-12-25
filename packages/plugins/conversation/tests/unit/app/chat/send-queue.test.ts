@@ -282,6 +282,55 @@ describe('readFerretQueuePage', () => {
   });
 });
 
+describe('the start line’s reason for a message to a ferret that has not started', () => {
+  const START_WAIT = 'GET /v1/ferrets/:ferretId/start-wait';
+  const launching = () => message({ id: 'm1', waitReason: 'launching' });
+
+  test('is asked once for a message that waits for a start, and rides on that message only', async () => {
+    const client = fakeClient({
+      [QUEUE]: () => ({ messages: [launching(), message({ id: 'm2', waitReason: 'busy' })] }),
+      [START_WAIT]: () => ({
+        note: 'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+      }),
+    });
+    const page = await readFerretQueuePage(client, 's');
+    expect(page.messages[0]).toEqual(
+      Object.assign(launching(), {
+        startWait:
+          'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+      }),
+    );
+    expect(page.messages[1]).toEqual(message({ id: 'm2', waitReason: 'busy' }));
+    expect(client.callsTo(START_WAIT)).toHaveLength(1);
+    expect(client.callsTo(START_WAIT)[0]?.params).toEqual({ ferretId: 's' });
+  });
+
+  test('is not asked when no message waits for a start, and the queue answer is read as it always was', async () => {
+    const client = fakeClient({ [QUEUE]: () => ({ messages: [message({ waitReason: 'busy' })] }) });
+    expect(await readFerretQueuePage(client, 's')).toEqual({
+      messages: [message({ waitReason: 'busy' })],
+      nextCursor: null,
+    });
+    expect(client.callsTo(START_WAIT)).toHaveLength(0);
+  });
+
+  test('an older daemon (404), a refusal, nothing to say or a shape nobody knows leave today’s words, never an error', async () => {
+    for (const answer of [
+      () => {
+        throw new DaemonCallError(404, 'not found', 'no route');
+      },
+      () => {
+        throw new DaemonCallError(403, 'refused', 'no');
+      },
+      () => ({}),
+      () => ({ note: 7 }),
+    ]) {
+      const client = fakeClient({ [QUEUE]: () => ({ messages: [launching()] }), [START_WAIT]: answer });
+      expect(await readFerretQueuePage(client, 's')).toEqual({ messages: [launching()], nextCursor: null });
+    }
+  });
+});
+
 describe('a queue window against its ledger', () => {
   test('a bubble whose queue row fell outside the window is drawn from its ledger row alone', () => {
     const old = row({ sendId: 'old', message: 'from long ago', fate: 'delivered' });

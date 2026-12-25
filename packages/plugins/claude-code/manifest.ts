@@ -277,6 +277,7 @@ export default definePlugin({
     // The registry answers the newest-version question AND serves the one pinned tarball (`downloads`); `tar` unpacks its verified bytes.
     network: ['registry.npmjs.org'],
     // tmux: the answers type into the ferret's pane; which, readlink, uname, printenv: the facts the kernel has no port for.
+    // ps: the system one, by absolute path, sealed: before an earlier pinned Claude Code folder is removed, no live process may run from it (macOS; Linux reads /proc).
     spawn: [
       'claude',
       'npm',
@@ -291,6 +292,7 @@ export default definePlugin({
       'uname',
       'printenv',
       'tar',
+      'ps',
     ],
     secrets: [],
   },

@@ -13,6 +13,7 @@
 import { AutoResumeDecideInputSchema } from '@ferretry/core-ferrets/contract';
 import type { HookDecision } from '@ferretry/kernel/contract';
 import { RuntimeIdSchema, type RuntimesApi } from '../../../contract/index.ts';
+import { WAITS } from './runtime-start-answer.ts';
 
 /** Why nothing is resumed while the machine's switch cannot be read. */
 export const AUTO_RESUME_SWITCH_UNREAD =
@@ -22,6 +23,8 @@ export interface AutoResumeAnswerDeps {
   /** The machine's switch: `true` on, `false` off, `undefined` when it cannot be read. */
   readonly switchOn: () => boolean | undefined;
   readonly resolve: RuntimesApi['resolve'];
+  /** Whether a file under this runtime's name waits for the owner's yes. Absent: none does. */
+  readonly waiting?: (runtime: string) => boolean;
   /**
    * Resolves once the publish after start has ended, however it ended, and never later than the first moment after the start:
    * what was edited while the daemon was off is in the rows then. It waits for no network.
@@ -46,7 +49,9 @@ export function autoResumeAnswer(deps: AutoResumeAnswerDeps): (input: unknown) =
     const runtime = RuntimeIdSchema.safeParse(parsed.data.runtime);
     if (!runtime.success) return { allow: false, reason: 'its record names no runtime this machine can have' };
     const resolved = await deps.resolve(runtime.data);
-    return resolved.ok ? { allow: true } : { allow: false, reason: resolved.sentence };
+    if (resolved.ok) return { allow: true };
+    const waits = deps.waiting?.(runtime.data) === true;
+    return { allow: false, reason: waits ? `${resolved.sentence}. ${WAITS}` : resolved.sentence };
   };
 }
 

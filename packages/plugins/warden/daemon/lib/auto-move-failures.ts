@@ -1,4 +1,5 @@
 import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { recordedKeyOfWord } from '@ferretry/core-ferrets/contract';
 import {
   AGENDA_PUSH_TITLE_LENGTH,
   clipAtWord,
@@ -155,11 +156,18 @@ export const NO_OTHER_LOGIN = 'none';
 const REASON_LENGTH = 240;
 const NO_RESET_TIME = 'Its reset time is not known.';
 
+/**
+ * The program a harness name belongs to, read through Ferrets' one table (`claude` and `claude-code` are the same program): a real home lists
+ * its logins as `claude-code` where a session records `claude`, so a count of "logins of this kind" must treat them as one or it says
+ * "no other login" when there are two. A word the table does not know is its own program.
+ */
+export const harnessFamily = (harness: string): string => recordedKeyOfWord(harness) ?? harness;
+
 /** What a ferret is waiting on, in the owner's words. */
 const waitingOn = (trigger: string, switchable: boolean): string =>
   trigger === 'budget_exceeded'
-    ? `its login passed its spend budget${switchable ? '.' : ' and no other login is free.'}`
-    : `its login hit its usage limit${switchable ? '.' : ' and no other login is free.'}`;
+    ? `its login passed its spend budget${switchable ? '.' : ' and the Warden did not move it.'}`
+    : `its login hit its usage limit${switchable ? '.' : ' and the Warden did not move it.'}`;
 
 /** The same member for the same ferret and the same limit; a new limit of the same ferret is a new member. */
 const memberOf = (row: Pick<FailedRow, 'id' | 'episode'>): string =>
@@ -273,7 +281,7 @@ function autoMoveFailedWords(
       if (row.midTurn && row.candidate !== undefined) lines.push('It can switch when its turn ends.');
     }
     if (row.candidate !== undefined && !row.midTurn)
-      lines.push(`Switch it now: \`fy move ${row.id} -a ${row.candidate}\``);
+      lines.push(`Switch it now: \`fy ferret move ${row.id} -a ${row.candidate}\``);
     return lines;
   });
   const fitted: string[] = [];

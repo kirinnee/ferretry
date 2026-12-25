@@ -175,19 +175,42 @@ const sourceOf = (words: string): DecisionSource => {
 };
 
 /**
- * The marks of the `Decisions` rows: a list item is a row (its own lines decide its mark), a paragraph line is a row too, and a
- * row with no recognisable mark is `new` (not traceable to anyone).
+ * The `Decisions` rows, each in its words and with its mark: a list item is a row (its own lines decide its mark), a paragraph line is
+ * a row too, and a row with no recognisable mark is `new` (not traceable to anyone).
  */
-const decisionsOf = (markdown: string): readonly DecisionSource[] => {
+const decisionRows = (markdown: string): readonly { readonly words: string; readonly source: DecisionSource }[] => {
   const read = specSectionGroups(markdown, 'Decisions');
   if (read === undefined) return [];
   return [
     ...read.groups
       .filter(group => !saysNoDecision(group.text))
-      .map(group => (group.lines.some(line => NEW_MARK.test(line)) ? 'new' : sourceOf(group.text))),
-    ...read.prose.filter(line => !saysNoDecision(line)).map(sourceOf),
+      .map(group => ({
+        words: group.lines.join(' '),
+        source: group.lines.some(line => NEW_MARK.test(line)) ? ('new' as const) : sourceOf(group.text),
+      })),
+    ...read.prose.filter(line => !saysNoDecision(line)).map(line => ({ words: line, source: sourceOf(line) })),
   ];
 };
+
+/** The marks of the `Decisions` rows. */
+const decisionsOf = (markdown: string): readonly DecisionSource[] => decisionRows(markdown).map(row => row.source);
+
+const EVERY_NEW_MARK = new RegExp(NEW_MARK.source, 'giu');
+/** One line of words with no stop at its end. Read from the end once, so a very long run of stops costs no time. */
+const unended = (text: string): string => {
+  const line = text.replace(/\s+/gu, ' ').trim();
+  let end = line.length;
+  while (end > 0 && ' .,;'.includes(line[end - 1] ?? '')) end -= 1;
+  return line.slice(0, end);
+};
+
+/** Every row that counts as `new`, marked or not, in its own words without the mark: what a person is told was decided. */
+export const newDecisionsIn = (markdown: string): readonly string[] =>
+  decisionRows(markdown)
+    .filter(row => row.source === 'new')
+    .map(row =>
+      unended(unended(row.words.replace(EVERY_NEW_MARK, ' ').replace(/`|\*\*/gu, '')).replace(/ ?[:—–] ?new$/iu, '')),
+    );
 
 /** One labelled line: `Time: 20 minutes`, `money : none`. The label is case-insensitive; spaces around the colon and the line are fine. */
 const LABELLED_LINE = /^[ \t]*(time|money)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
