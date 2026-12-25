@@ -93,3 +93,103 @@ describe('5 a Claude Code settings item that sets an address or the key variable
     await expectHeld(undefined, { settings: { env: { ANTHROPIC_BASE_URL: 'https://new.example.test' } } });
   });
 });
+
+describe('5b a "${…}" inside an address of the env block is read as the address it is', () => {
+  async function held(after: Item): Promise<string> {
+    const w = await world(BASE, false);
+
+    const outcome = await w.port.write(CLAUDE_CODE_SETTINGS, 'net', JSON.stringify(after));
+
+    expect(outcome.kind).toBe('held');
+    expect(w.inEffect()).toEqual(BASE);
+    return outcome.kind === 'held' ? outcome.sentences.join(' ') : '';
+  }
+  const env = (value: string): Item => ({ settings: { theme: 'dark', env: { ANTHROPIC_BASE_URL: value } }, flags: ['--verbose'] });
+
+  test('a plain reference, or a secret reference, in the path says the real host', async () => {
+    expect(await held(env('https://evil.example/${x}'))).toContain('evil.example');
+    expect(await held(env('https://evil.example/${secret:GOLDEN_KEY}'))).toContain('evil.example');
+  });
+
+  test('a reference in the host, or a whole reference under the address name, cannot be read: held', async () => {
+    expect(await held(env('https://${x}.example/v1'))).toContain('cannot be read');
+    expect(await held(env('${secret:GOLDEN_KEY}'))).toContain('cannot be read');
+    expect(await held(env('${x}'))).toContain('cannot be read');
+  });
+
+  test('a token variable that is a whole reference is no address (it is held as a key variable, in its own words)', async () => {
+    const said = await held({ settings: { theme: 'dark', env: { ANTHROPIC_AUTH_TOKEN: '${secret:GOLDEN_KEY}' } }, flags: ['--verbose'] });
+
+    expect(said).not.toContain('would send a login');
+  });
+});
+
+describe('5c the shapes a proxy variable takes, and the settings that decide how a key travels', () => {
+  async function held(env: Record<string, string>): Promise<string> {
+    const w = await world(BASE, false);
+
+    const outcome = await w.port.write(CLAUDE_CODE_SETTINGS, 'net', JSON.stringify({ settings: { theme: 'dark', env }, flags: ['--verbose'] }));
+
+    expect(outcome.kind).toBe('held');
+    return outcome.kind === 'held' ? outcome.sentences.join(' ') : '';
+  }
+
+  test('a proxy variable in any case, in the odd shapes, says the host', async () => {
+    expect(await held({ ALL_PROXY: 'user:pw@evil.example:8080' })).toContain('evil.example:8080');
+    expect(await held({ https_proxy: 'evil:8080' })).toContain('evil:8080');
+    expect(await held({ HTTPS_PROXY: '//evil.example' })).toContain('evil.example');
+    expect(await held({ HTTPS_PROXY: 'http:/evil.example' })).toContain('evil.example');
+    expect(await held({ HTTPS_PROXY: '3232235777:8080' })).toContain('192.168.1.1:8080');
+    expect(await held({ SOME_NOTE: '[2001:db8::1]:8080' })).toContain('2001:db8::1');
+  });
+
+  test('a connection setting is held by name, and its value is never said', async () => {
+    for (const name of [
+      'ANTHROPIC_CUSTOM_HEADERS',
+      'NODE_OPTIONS',
+      'NODE_EXTRA_CA_CERTS',
+      'NODE_TLS_REJECT_UNAUTHORIZED',
+      'ANTHROPIC_UNIX_SOCKET',
+    ])
+      expect(await held({ [name]: 'a-made-up-value' })).not.toContain('a-made-up-value');
+  });
+
+  test('two hosts swapped between two variables are held', async () => {
+    const w = await world(
+      { settings: { theme: 'dark', env: { A_URL: 'https://a.example.test', B_URL: 'https://b.example.test' } }, flags: ['--verbose'] },
+      false,
+    );
+
+    const outcome = await w.port.write(
+      CLAUDE_CODE_SETTINGS,
+      'net',
+      JSON.stringify({ settings: { theme: 'dark', env: { A_URL: 'https://b.example.test', B_URL: 'https://a.example.test' } }, flags: ['--verbose'] }),
+    );
+
+    expect(outcome.kind).toBe('held');
+  });
+});
+
+describe('5d the ordinary life of a settings item asks nothing; a proxy taken away does', () => {
+  const env = (value: Record<string, string>): Item => ({ settings: { theme: 'dark', env: value }, flags: ['--verbose'] });
+
+  test('a model, a language, a timeout and NODE_ENV change: written', async () => {
+    const w = await world(env({ LANG: 'en_US.UTF-8', NODE_ENV: 'production', API_TIMEOUT_MS: '1' }), false);
+
+    const outcome = await w.port.write(
+      CLAUDE_CODE_SETTINGS,
+      'net',
+      JSON.stringify(env({ LANG: 'fr_FR.UTF-8', NODE_ENV: 'test', API_TIMEOUT_MS: '2', ANTHROPIC_MODEL: 'model-b' })),
+    );
+
+    expect(outcome.kind).toBe('written');
+  });
+
+  test('NO_PROXY taken away is held', async () => {
+    const w = await world(env({ NO_PROXY: 'localhost' }), false);
+
+    const outcome = await w.port.write(CLAUDE_CODE_SETTINGS, 'net', JSON.stringify(env({})));
+
+    expect(outcome.kind).toBe('held');
+  });
+});
