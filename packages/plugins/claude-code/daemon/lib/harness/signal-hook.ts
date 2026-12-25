@@ -68,13 +68,16 @@ const CONVERSATION_CONFIG = configOf(
  */
 const NOT_A_BACKGROUND_JOB = '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0';
 
-/** The shell command of one report: exits 0 at once on every path, and says nothing for a background job. */
+/**
+ * The shell command of one report: exits 0 at once on every path, and says nothing for a background job. `--disable` (it only
+ * counts as the first word) keeps a person's `~/.curlrc` out: a `trace` in it would write the credential to a file.
+ */
 export const claudeSignalCommand = (kind: FerretSignalKind): string =>
   [
     NOT_A_BACKGROUND_JOB,
     'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
     '[ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1 || exit 0',
-    `{ printf '${CONFIG}\\n' "$home" "$token" '${kind}' | curl -K - ; } >/dev/null 2>&1 &`,
+    `{ printf '${CONFIG}\\n' "$home" "$token" '${kind}' | curl --disable -K - ; } >/dev/null 2>&1 &`,
     'exit 0',
   ].join('\n');
 
@@ -111,7 +114,7 @@ export const claudeConversationCommand = (): string =>
     // The first key goes to a line of its own (a backslash and a real newline: `sed` has no portable `\n` in a replacement).
     `    id=$(dd bs=${STDIN_WINDOW_BYTES} count=1 | LC_ALL=C sed 's/"session_id":"/\\\n&/' | LC_ALL=C sed -n '/^"session_id":"/{s/^"session_id":"\\([A-Za-z0-9-]*\\)".*$/\\1/p;q;}')`,
     // The report is its own background job: the drain below never waits for `curl`.
-    `    [ -z "$id" ] || { printf '${CONVERSATION_CONFIG}\\n' "$home" "$token" "$id" | curl -K - ; } &`,
+    `    [ -z "$id" ] || { printf '${CONVERSATION_CONFIG}\\n' "$home" "$token" "$id" | curl --disable -K - ; } &`,
     '  fi',
     '  cat >/dev/null',
     '} <&3 3<&- &',

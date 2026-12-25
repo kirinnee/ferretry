@@ -87,14 +87,26 @@ const fieldShape = (field: FormField): string =>
     field.type === 'yesno' ? YES_NO : (field.options ?? []).map(option => [option.label, option.description ?? null]),
   ]);
 
+/** What was typed or picked for a question that was then reworded or taken out: kept beside the draft, never filled in by itself, never sent. */
+export interface LeftWords {
+  /** The id of the field it was typed for (it may be gone, or still there under a new wording). */
+  readonly id: string;
+  /** The question as it was when he answered it. */
+  readonly question: string;
+  /** What he typed, or the picks by their label. */
+  readonly answer: string;
+}
+
 /** The draft with the round it was made for, so a rewritten round can be told from the same one. */
 export interface KeptForm {
   readonly shapes: readonly string[];
   readonly draft: FormDraft;
+  /** Optional: an entry written before this existed has none, and an older app reads an entry with it as it always did. */
+  readonly left?: readonly LeftWords[];
 }
 
-export const keepForm = (fields: readonly FormField[], draft: FormDraft): string =>
-  JSON.stringify({ shapes: fields.map(fieldShape), draft } satisfies KeptForm);
+export const keepForm = (fields: readonly FormField[], draft: FormDraft, left: readonly LeftWords[] = []): string =>
+  JSON.stringify({ shapes: fields.map(fieldShape), draft, ...(left.length === 0 ? {} : { left }) } satisfies KeptForm);
 
 const isDraft = (value: unknown): value is FormDraft =>
   typeof value === 'object' &&
@@ -104,6 +116,24 @@ const isDraft = (value: unknown): value is FormDraft =>
     each => typeof each === 'string' || (Array.isArray(each) && each.every(item => typeof item === 'string')),
   );
 
+const isLeft = (value: unknown): value is readonly LeftWords[] =>
+  Array.isArray(value) &&
+  value.every(
+    each =>
+      typeof each === 'object' &&
+      each !== null &&
+      typeof (each as LeftWords).id === 'string' &&
+      typeof (each as LeftWords).question === 'string' &&
+      typeof (each as LeftWords).answer === 'string' &&
+      (each as LeftWords).answer !== '',
+  );
+
+/** Everything a kept draft holds, as words (for a round that is no longer the one on the page). */
+export const wordsOfKept = (text: string): readonly LeftWords[] => {
+  const kept = readKept(text);
+  return kept === undefined ? [] : [...keptQuestions(kept), ...(kept.left ?? [])];
+};
+
 /** Reads what {@link keepForm} wrote; nothing (not an error) when it is empty or not that. */
 export const readKept = (text: string): KeptForm | undefined => {
   if (text === '') return undefined;
@@ -111,7 +141,11 @@ export const readKept = (text: string): KeptForm | undefined => {
     const body = JSON.parse(text) as Partial<KeptForm> | null;
     if (body === null || !Array.isArray(body.shapes) || !body.shapes.every(each => typeof each === 'string'))
       return undefined;
-    return isDraft(body.draft) ? { shapes: body.shapes, draft: body.draft } : undefined;
+    if (!isDraft(body.draft)) return undefined;
+    const left = isLeft(body.left) ? body.left : [];
+    return left.length === 0
+      ? { shapes: body.shapes, draft: body.draft }
+      : { shapes: body.shapes, draft: body.draft, left };
   } catch {
     return undefined;
   }
@@ -119,6 +153,8 @@ export const readKept = (text: string): KeptForm | undefined => {
 
 export interface Restored {
   readonly draft: FormDraft;
+  /** Words left behind by a reworded or removed question, newest first (this change's first, then the ones kept before). */
+  readonly left: readonly LeftWords[];
   /** The form is not the one the draft was made for, and the owner had answered something. Said once. */
   readonly changed: boolean;
 }
@@ -128,15 +164,52 @@ export interface Restored {
  * type and options are the same as they were.
  */
 export const restoreDraft = (fields: readonly FormField[], kept: KeptForm | undefined): Restored => {
-  if (kept === undefined) return { draft: {}, changed: false };
+  if (kept === undefined) return { draft: {}, left: [], changed: false };
   const before = new Set(kept.shapes);
   const now = fields.map(fieldShape);
   const same = kept.shapes.length === now.length && now.every((shape, at) => shape === kept.shapes[at]);
-  if (same) return { draft: kept.draft, changed: false };
+  if (same) return { draft: kept.draft, left: kept.left ?? [], changed: false };
   const draft: Record<string, string | readonly string[]> = {};
+  const stayed = new Set<string>();
   for (const field of fields) {
     const answer = before.has(fieldShape(field)) ? answerOf(field, kept.draft) : undefined;
-    if (answer !== undefined) draft[field.id] = answer;
+    if (answer !== undefined) {
+      draft[field.id] = answer;
+      stayed.add(field.id);
+    }
   }
-  return { draft, changed: Object.keys(kept.draft).length > 0 };
+  // Nothing typed or picked is erased by a change from the other side: what did not stay goes beside the draft, with its OLD question.
+  const had = new Set(kept.left ?? []);
+  const fresh = keptQuestions(kept)
+    .filter(each => !stayed.has(each.id))
+    .filter(
+      each => ![...had].some(old => old.id === each.id && old.question === each.question && old.answer === each.answer),
+    );
+  return { draft, left: [...fresh, ...(kept.left ?? [])], changed: Object.keys(kept.draft).length > 0 };
 };
+
+/** What a kept draft holds, question by question, with each question as it was WHEN he answered it (its label is in the kept shape). */
+export const keptQuestions = (
+  kept: KeptForm,
+): readonly { readonly id: string; readonly question: string; readonly answer: string }[] => {
+  const out: { id: string; question: string; answer: string }[] = [];
+  for (const shape of kept.shapes) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(shape);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed) || typeof parsed[0] !== 'string' || typeof parsed[2] !== 'string') continue;
+    const [id, , label] = parsed as [string, unknown, string];
+    if (!Object.hasOwn(kept.draft, id)) continue;
+    const value = kept.draft[id];
+    const answer = (typeof value === 'string' ? value : (value ?? []).join(', ')).trim();
+    if (answer !== '') out.push({ id, question: label, answer });
+  }
+  return out;
+};
+
+/** The ids of the fields that are STILL the question the kept draft was made for (same id, type, wording and options). */
+export const unchangedFieldIds = (fields: readonly FormField[], kept: KeptForm): ReadonlySet<string> =>
+  new Set(fields.filter(field => kept.shapes.includes(fieldShape(field))).map(field => field.id));

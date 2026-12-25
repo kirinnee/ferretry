@@ -1329,7 +1329,7 @@ A **test build** is one of exactly two things: a **try instance** (`scripts/loca
 owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install on port 7457; owner order 2026-12-11, because
 the passkey was blocking testing). Both are compiled with a build-time fact,
 `TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
-variable or route. The preview is told apart from a try instance by its origin alone (one check, `testInstanceKind`); it also
+variable or route. The preview is told apart from a try instance by its origin (one check, `testInstanceKind`), and from a real build of the same address by the switch alone; it also
 needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and an app connected to it shows "TEST INSTANCE · PREVIEW · no passkey".
 A **release build can never carry it**: `scripts/validate/try-instance.sh` fails when any release, nix-release, Homebrew,
 deb/rpm or goreleaser route could set it, and the build script refuses it on any origin but the two test ones. In such a build a paired device counts as **unlocked and stepped up for every use and configure

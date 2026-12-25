@@ -16,3 +16,24 @@ export const FLEET_SLICE_STEM = `${scope.replaceAll('-', '_')}_fleet`;
 
 /** What a ferret's harness scope and its terminals' scopes are named before the id and the nonce. */
 export const AGENT_SCOPE_STEM = `${scope}-agent`;
+
+/**
+ * The two environment variables bash reads as the functions `pkill` and `killall` (its exported-function spelling), each a call
+ * of our file by absolute path. A shell that rebuilds `PATH` in a start file (Debian's `/etc/profile`) still finds OUR function
+ * first, because a function is looked up before any `PATH`. One writer: Terminals puts these in what an agent opens and nobody
+ * spells the text twice. Never the person's own terminal, never the daemon's environment.
+ */
+const FUNCTION_NAMES = { pkill: 'BASH_FUNC_pkill%%', killall: 'BASH_FUNC_killall%%' } as const;
+
+/** One absolute folder with no control character: what a function body can quote without surprise. */
+const FOLDER_TEXT = /^\/[^\p{Cc}]*$/u;
+
+/** `NAME` -> `VALUE` of the two functions for a folder, quoted for a folder with a space or a quote; none for a folder that is not one. */
+export function ownKillFunctionVariables(folder: string): Readonly<Record<string, string>> {
+  if (!FOLDER_TEXT.test(folder)) return {};
+  const quoted = (file: string): string => `'${`${folder}/${file}`.replaceAll("'", `'\\''`)}'`;
+  return {
+    [FUNCTION_NAMES.pkill]: `() { ${quoted('pkill')} "$@"; }`,
+    [FUNCTION_NAMES.killall]: `() { ${quoted('killall')} "$@"; }`,
+  };
+}

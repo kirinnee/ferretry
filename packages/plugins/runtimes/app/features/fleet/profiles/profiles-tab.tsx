@@ -16,13 +16,14 @@ import { Loading } from '@ferretry/app/ui';
 import { daemonSettingsHref } from '@ferretry/app';
 import {
   type AccountChange,
+  type AccountChangeView,
   type ComponentKind,
   type LayeredProfileView,
   profileDisplayName,
 } from '../../../../contract/index.ts';
 import { notChosen } from '../../../lib/chosen-runtimes.ts';
 import { runtimeWords } from '../../../lib/runtime-words.ts';
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, SelectBox } from '../../../ui.ts';
 import { type AccountCatalog, allComponents, useAccountCatalog } from '../components/account-catalog.ts';
 import {
@@ -334,22 +335,69 @@ function DetailPage(props: DetailProps) {
   );
 }
 
-/** P6, E21: blocked while another profile contains it; runtimes on it pick a replacement; its components stay saved. */
+/** The profile offered first: one the runtimes that move can use, so the panel does not open on a refusal. */
+const firstTarget = (others: readonly LayeredProfileView[], moving: ReadonlySet<string>): string | undefined =>
+  (
+    others.find(
+      ({ scope }) =>
+        scope.kind === 'scoped' && (scope.scope === 'generic' || [...moving].every(harness => harness === scope.scope)),
+    ) ?? others[0]
+  )?.name;
+
+/**
+ * P6, E21: blocked while another profile contains it; runtimes on it pick a replacement; its components stay saved.
+ * A move is tried on the daemon first (it writes nothing), so the panel says the model and the profile the runtimes end on in
+ * the daemon's own words, and the button applies exactly that dry run.
+ */
 function DeletePanel(props: DetailProps & { onKeep: () => void }) {
   const { catalog, profile, machineName, online, client, onKeep, onDeleted } = props;
   const id = useId();
   const [detached, setDetached] = useState(false);
   const loops = new Set(profile.wouldIncludeItself);
   const others = catalog.profiles.profiles.filter(candidate => !loops.has(candidate.name));
-  const [target, setTarget] = useState<string | undefined>(others[0]?.name);
+  const harnesses = new Set(
+    catalog.runtimes.runtimes.filter(each => profile.usedBy.includes(each.name)).map(each => each.harness),
+  );
+  const [target, setTarget] = useState<string | undefined>(() => firstTarget(others, harnesses));
   const changes = useAccountChanges({ client });
+  const [tried, setTried] = useState<{ readonly asked: string; readonly view: AccountChangeView } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  // The change state's functions are made afresh on every render; the dry run reads them through a ref.
+  const latest = useRef(changes);
+  latest.current = changes;
+  const newest = useRef(0);
+  const moving = profile.usedBy.length > 0;
+  const blocked = profile.baseFor.length > 0 && !detached;
+  const change: AccountChange = {
+    kind: 'profile.remove',
+    name: profile.name,
+    ...(detached ? { removeFromProfiles: true } : {}),
+    ...(moving && target !== undefined ? { switchRuntimesTo: target } : {}),
+  };
+  const asked = JSON.stringify(change);
+  // A dry run counts only for exactly what is picked now: the button never applies one the picker has moved on from.
+  const staged = tried?.asked === asked ? tried.view : null;
+  const check = useCallback(async (wanted: string): Promise<void> => {
+    newest.current += 1;
+    const mine = newest.current;
+    setTried(null);
+    const result = await latest.current.stage(JSON.parse(wanted) as AccountChange);
+    if (mine === newest.current && result.kind === 'staged') setTried({ asked: wanted, view: result.staged });
+  }, []);
+  const mayChange = changes.authority !== null && changes.authority.kind !== 'refused';
+  // Taken out of other profiles, it can change the model of the runtimes behind them, so that is tried first too.
+  const tries = moving || detached;
+  const checks = tries && !blocked && (!moving || target !== undefined) && online && mayChange;
+  useEffect(() => {
+    if (checks) void check(asked);
+  }, [checks, asked, check]);
   const keep = (
     <Button type="button" size="sm" data-profile-keep="" onClick={onKeep}>
       Keep it
     </Button>
   );
 
-  if (profile.baseFor.length > 0 && !detached)
+  if (blocked)
     return (
       <CatalogNote
         tone="danger"
@@ -377,12 +425,14 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
       </CatalogNote>
     );
 
-  const moving = profile.usedBy.length > 0;
-  const change: AccountChange = {
-    kind: 'profile.remove',
-    name: profile.name,
-    ...(detached ? { removeFromProfiles: true } : {}),
-    ...(moving && target !== undefined ? { switchRuntimesTo: target } : {}),
+  // The dry run was refused, or an apply did not go through and used it up: ask again before anything is pressed.
+  const again = tries && staged === null && changes.refusal !== null;
+  const remove = async (): Promise<void> => {
+    setDeleting(true);
+    const result = await (staged === null ? changes.apply(change) : changes.applyStaged(staged));
+    setDeleting(false);
+    setTried(null);
+    if (result.kind === 'applied') onDeleted(`Deleted profile ${profile.name}.`);
   };
   const removedFrom = detached ? `It is taken out of ${listed(profile.baseFor)} first. ` : '';
   return (
@@ -420,7 +470,25 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
           )}
         </>
       ) : (
-        <span>{removedFrom}Nothing uses it now. Its components stay saved. This can’t be undone.</span>
+        <span>
+          {removedFrom}
+          {detached ? 'No runtime uses it directly.' : 'Nothing uses it now. Its components stay saved.'} This can’t be
+          undone.
+        </span>
+      )}
+      {staged === null ? (
+        tries && changes.busy && !deleting ? (
+          <span role="status">Checking what this changes…</span>
+        ) : null
+      ) : (
+        <ul
+          className="m-0 flex list-none flex-col gap-1 p-0 text-cell leading-base text-fg"
+          data-profile-delete-consequences=""
+        >
+          {staged.consequences.map(sentence => (
+            <li key={sentence}>{sentence}</li>
+          ))}
+        </ul>
       )}
       <ChangeApplyPanel
         machineName={machineName}
@@ -428,18 +496,16 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
         busy={changes.busy}
         refusal={changes.refusal}
         submitLabel={
-          moving
-            ? `Switch ${counted(profile.usedBy.length, 'runtime')} and delete ${profile.name}`
-            : `Delete ${profile.name}`
+          again
+            ? 'Check again'
+            : moving
+              ? `Switch ${counted(profile.usedBy.length, 'runtime')} and delete ${profile.name}`
+              : `Delete ${profile.name}`
         }
-        busyLabel="Deleting…"
+        busyLabel={deleting || !tries ? 'Deleting…' : 'Checking…'}
         variant="danger"
-        disabled={!online || (moving && target === undefined)}
-        onSubmit={() =>
-          void changes.apply(change).then(result => {
-            if (result.kind === 'applied') onDeleted(`Deleted profile ${profile.name}.`);
-          })
-        }
+        disabled={!online || (moving && target === undefined) || (tries && staged === null && !again)}
+        onSubmit={() => void (again ? check(asked) : remove())}
       >
         {keep}
       </ChangeApplyPanel>

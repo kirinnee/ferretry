@@ -58,6 +58,21 @@ describe('the words', () => {
   });
 });
 
+describe('no release yet', () => {
+  test('the quiet fact says no 5.x release yet, in the ok tone, not "could not check"', () => {
+    const none = view({
+      available: false,
+      check: {
+        state: 'failed',
+        checkedAt: '2026-10-18T09:00:00.000Z',
+        reason: 'No 5.x release found yet. This looks like a test build.',
+      },
+    });
+    expect(updatesFact(none)).toEqual({ tone: 'ok', words: 'Ferretry 5.0.0, no 5.x release yet' });
+    expect(updatesNeed(none)).toBeUndefined();
+  });
+});
+
 const clientOf = (answer: () => unknown) => {
   const calls: string[] = [];
   const listeners = new Set<() => void>();
