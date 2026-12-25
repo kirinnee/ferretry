@@ -1,3 +1,4 @@
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { TaskId } from '../../../contract/index.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 
@@ -80,6 +81,17 @@ export const loopChange = (
   return { ok: true, decision, changed: prior?.loop !== answer.answer || prior.by !== decision.by };
 };
 
-/** The line the task's page and the plan item show: "Loop: no. A mistake here is easy to see and to undo." */
-export const loopLine = (decision: LoopDecision): string =>
-  `Loop: ${decision.loop}. ${decision.why.replace(/\s+/gu, ' ').replace(/[.!?]+$/u, '')}.`;
+/** The owner's words on that line: the whole of them stands in the task's history. */
+const SAID_LENGTH = 160;
+
+/**
+ * The line the plan item shows: "Loop: no. A mistake here is easy to see and to undo." When the owner said it, the owner's own words stand
+ * there instead of a ferret's why, so the owner sees what was taken for their word: 'Loop: yes. You said: "loop it" (told by Ada).' `teller`:
+ * the ferret that brought the words, when it is known.
+ */
+export const loopLine = (decision: LoopDecision, teller?: string): string => {
+  const line = (text: string): string => text.replace(/\s+/gu, ' ').trim();
+  if (decision.by === 'owner' && decision.words !== undefined)
+    return `Loop: ${decision.loop}. You said: "${clipAtWord(line(decision.words), SAID_LENGTH)}"${teller === undefined ? '' : ` (told by ${teller})`}.`;
+  return `Loop: ${decision.loop}. ${line(decision.why).replace(/[.!?]+$/u, '')}.`;
+};
