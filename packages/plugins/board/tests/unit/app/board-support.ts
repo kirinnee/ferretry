@@ -173,6 +173,7 @@ export const fakePort = (
       return { counts: COUNTS, lanes: {}, version: 1, quarantined: [] };
     },
     peekCounts: async () => undefined,
+    peekProjectNames: async () => [],
     history: async (_daemon, _id) => ({ events: [], before: null }),
     card: async (daemon, id) => {
       calls.push(`card:${daemon.daemonId}:${id}`);
