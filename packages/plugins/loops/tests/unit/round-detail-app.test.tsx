@@ -58,7 +58,7 @@ describe('the loops-owned rounds panel', () => {
     for (const text of [
       'Needs',
       'To verify',
-      'Notes',
+      'Small notes, not fixed',
       'Recorded judge outcome',
       'stop',
       'More rounds',
