@@ -134,6 +134,16 @@ export interface NoReviewPorts {
   readonly warn: (message: string) => void;
 }
 
+/** The owner's words as notes on the task, each as long as a note may be. */
+const noted = (words: string): readonly string[] => {
+  const before = 'the owner wrote: ';
+  const room = MAX_TASK_NOTE_LENGTH - before.length;
+  return Array.from(
+    { length: Math.ceil(words.length / room) },
+    (_, at) => before + words.slice(at * room, (at + 1) * room),
+  );
+};
+
 /** Whether the task still stands where the question about this version of its plan was asked. */
 const waits = (task: Task, version: number): boolean =>
   task.dropped === null && task.work.stage === 'work' && versionOf(task) === version;
@@ -437,11 +447,9 @@ export class NoReviewService {
     // This press is never recorded, so what he wrote with it goes to the lead here, or he hears that it did not.
     if (pressed.words !== undefined)
       try {
-        await this.ports.note(
-          task.id,
-          `the owner wrote: ${pressed.words}`.slice(0, MAX_TASK_NOTE_LENGTH),
-          `board.no-review-words.${pressed.answerId}`,
-        );
+        // First on the task: a message the lead's box refuses is only logged. Long words take two notes; nothing is cut.
+        for (const [index, part] of noted(pressed.words).entries())
+          await this.ports.note(task.id, part, `board.no-review-words.${pressed.answerId}.${String(index)}`);
         await this.wrote(asked, pressed.words, pressed.answerId);
       } catch (error) {
         this.ports.warn(said(error));
