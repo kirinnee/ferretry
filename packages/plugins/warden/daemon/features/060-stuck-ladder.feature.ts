@@ -2,6 +2,7 @@ import { kernelSecretSender, StateWardenStateStore } from '../adapters/index.ts'
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { type StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import { CallBudget } from '../lib/decisions.ts';
+import { SpendStop } from '../lib/spend-stop.ts';
 import { JevTriageGuard } from '../lib/jev.ts';
 import { daemonBusy } from '../lib/jev-memory.ts';
 import { type WardenContext, type WardenBindings, scalars, stopwatch } from './shared.ts';
@@ -45,10 +46,13 @@ function register({
   };
   const stuckAsker = new WardenStuckAsker(stuckPorts);
   // ONE daily dollar stop for every ask to Jev: the decision API (Work's waits, the command prompts) asks through the same day's dollars.
-  host.decisions?.bindSpend({
-    room: async () => await stuckAsker.room(),
-    note: async costUsd => await late.loop.exclusive(async () => await stuckAsker.noteSpend(costUsd)),
-  });
+  // It does not wait for the sweep's section: the cost is counted at once and stored when the section is free (`spend-stop.ts`).
+  host.decisions?.bindSpend(
+    new SpendStop({
+      day: async () => await stuckAsker.day(),
+      write: async costUsd => await late.loop.exclusive(async () => await stuckAsker.noteSpend(costUsd)),
+    }),
+  );
 
   return { bindings: { investigationsHeld, jevHeld, stuckPorts, stuckAsker } };
 }

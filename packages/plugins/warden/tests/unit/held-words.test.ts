@@ -38,7 +38,7 @@ describe('the words of a held Warden change', () => {
     ['trigger', /also move a ferret|now also moves/u],
     ['target', /onto/u],
     ['headroom', /needs only|share a login must have left/u],
-    ['d-address', /another address|another path|aimed at/u],
+    ['d-address', /another address|another path|aimed at|which then gets your Jev key/u],
     ['d-model', /may ask th|asks another model/u],
     ['d-conf', /answer counts|lower confidence/u],
     ['d-calls', /yes\/no questions an hour \(|more decision API asks/u],
@@ -251,7 +251,7 @@ describe('the words of a held Warden change', () => {
       'Decisions may be sent to another path on api.typesafe.ai',
     ]);
     expect(decisionApiLoosens(was, { ...was, endpoint: 'https://hook.example.test/key-abc' })).toEqual([
-      'Decisions may be sent to another address: hook.example.test',
+      'Decisions may be sent to hook.example.test, which then gets your Jev key and what is asked',
     ]);
   });
 
@@ -290,17 +290,25 @@ describe('the Warden’s own Jev checks: where they go and which model they ask 
 
   test('a changed or new guard.endpoint is held, by its host only', () => {
     expect(at({ endpoint: 'https://jev.example.test/v1/x?key=SECRET' })).toEqual([
-      'Jev checks may go to another address: jev.example.test',
+      'Jev checks may go to jev.example.test, which then gets your Jev key and the end of ferrets’ screens',
     ]);
+    expect(
+      wardenLoosens(
+        { guard: { threshold: 0.7, usdPerMillionInputTokens: 0.042, endpoint: 'https://jev.example.test/a' } } as never,
+        { guard: { threshold: 0.7, usdPerMillionInputTokens: 0.042, endpoint: 'https://jev.example.test/b' } } as never,
+      ),
+    ).toEqual(['Jev checks may go to another path on jev.example.test']);
     expect(at({ endpoint: 'https://api.typesafe.ai/v1/systemone' })).toEqual([]);
   });
 
   test('a changed guard.model is held, with the old one beside it', () => {
-    expect(at({ model: 'jev-dear' })).toEqual(['Jev checks may ask this model: jev-dear (was jev-latest)']);
+    expect(at({ model: 'jev-dear' })).toEqual([
+      'Jev checks may ask the model jev-dear, which can cost more than Ferretry counts (was jev-latest)',
+    ]);
   });
 
   test('the longest address and model the file allows still fit the approval window', () => {
-    const host = `${'h'.repeat(60)}.example.test`;
+    const host = `${'h'.repeat(60)}.example.test`; // 73 characters
     for (const sentence of at({ endpoint: `https://${host}/p`, model: `m-${'x'.repeat(60)}` }))
       expect(sentence.length, sentence).toBeLessThanOrEqual(159);
   });
