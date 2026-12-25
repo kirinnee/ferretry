@@ -235,10 +235,10 @@ describe('a card of several fields', () => {
 
   it('should keep a confirmed username only with the owner’s new-or-update choice (secrev-1331 M2)', () => {
     const head = { deliveryId: DELIVERY, observedDigest: DIGEST, submit: true, padded: padInputValue('a-password-1') };
-    const save = { entry: 'GOOGLE_SAM', label: 'Google · sam@example.org' };
+    const save = { entry: 'GOOGLE_ERNEST', label: 'Google · ernest@atomi.tech' };
 
     should(
-      InputDeliverBodySchema.safeParse({ ...head, save: { ...save, username: 'sam@example.org' } }).success,
+      InputDeliverBodySchema.safeParse({ ...head, save: { ...save, username: 'ernest@atomi.tech' } }).success,
     ).be.false();
     for (const mode of ['new', 'update'])
       should(

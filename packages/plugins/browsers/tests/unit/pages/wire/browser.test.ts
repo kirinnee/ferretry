@@ -175,7 +175,7 @@ const browserCases: SchemaCase[] = [
   {
     name: 'clicked identity',
     schema: browser.BrowserClickedIdentitySchema,
-    value: { host: 'accounts.google.com', username: 'sam@example.org' },
+    value: { host: 'accounts.google.com', username: 'ernest@atomi.tech' },
   },
   { name: 'agent page', schema: browser.BrowserAgentPageSchema, value: agentPage },
   { name: 'capacity', schema: browser.BrowserCapacitySchema, value: capacity },

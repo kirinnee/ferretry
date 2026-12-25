@@ -42,7 +42,7 @@ const sheet = (extra: Partial<Parameters<typeof SignInRuleSheet>[0]> = {}) => (
     phase={{ kind: 'idle' }}
     place={sitePlace}
     scopes={[{ kind: 'any' }]}
-    username="robin@example.com"
+    username="kirin@atomi.cloud"
     {...extra}
   />
 );
@@ -139,7 +139,7 @@ describe('the rule card', () => {
       expect(q(mounted.container, '[data-rule-row="Code key"]').textContent).toContain(CODE_KEY);
       expect(mounted.container.querySelectorAll('[data-rule-row="Code key"]')).toHaveLength(1);
       expect(q(mounted.container, '[data-rule-row="Account"]').textContent).toContain(
-        'gitlab work · robin@example.com',
+        'gitlab work · kirin@atomi.cloud',
       );
     } finally {
       await mounted.unmount();

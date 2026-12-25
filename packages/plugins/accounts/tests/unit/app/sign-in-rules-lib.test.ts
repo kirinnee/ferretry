@@ -228,14 +228,14 @@ describe('the words the sheet and the card draw', () => {
   it('names the site and the pinned code key on the sheet, once the code is ticked', () => {
     const plain = sheetWords({
       accountName: 'github work',
-      username: 'robin@example.com',
+      username: 'kirin@atomi.cloud',
       place: sitePlace,
       ticks,
       codeKey: 'GitHub authenticator',
     });
     expect(plain.rows).toEqual([
       { label: 'Site', value: 'github.com' },
-      { label: 'Account', value: 'github work · robin@example.com' },
+      { label: 'Account', value: 'github work · kirin@atomi.cloud' },
     ]);
     expect(plain.does).toBe('Ferretry signs in to github.com as github work for any ferret, without asking.');
     const withCode = sheetWords({

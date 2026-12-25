@@ -50,7 +50,7 @@ describe('narrowing a rule', () => {
     const page = await mount(card(pageRule()));
     try {
       expect(q(terminal.container, '[data-rule-title]').textContent).toBe('sudo on kirin-box');
-      expect(q(page.container, '[data-rule-title]').textContent).toBe('github work · robin@example.com');
+      expect(q(page.container, '[data-rule-title]').textContent).toBe('github work · kirin@atomi.cloud');
     } finally {
       await terminal.unmount();
       await page.unmount();
@@ -229,7 +229,7 @@ describe('one shape on every rule screen', () => {
 
 describe('the page sheet shows its facts as rows', () => {
   it('shows the site, and the pinned code key once the code is ticked', async () => {
-    const mounted = await mount(sheet(sitePlace, { codeKey: 'GitHub authenticator', username: 'robin@example.com' }));
+    const mounted = await mount(sheet(sitePlace, { codeKey: 'GitHub authenticator', username: 'kirin@atomi.cloud' }));
     try {
       expect(q(mounted.container, '[data-rule-row="Site"] dd').textContent).toBe('github.com');
       expect(mounted.container.querySelector('[data-rule-row="Code key"]')).toBeNull();

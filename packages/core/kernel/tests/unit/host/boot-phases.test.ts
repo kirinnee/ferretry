@@ -78,7 +78,7 @@ describe('boot phase timings', () => {
     expect(line).toBe(
       'boot phases: state 100ms, build 100ms, beforeListen 100ms, carrier 100ms, config 100ms, other 100ms; total 600ms',
     );
-    for (const leaked of ['/home', 'kirin', 'durian', 'claude', 'llm2', 'token', 'example', '@'])
+    for (const leaked of ['/home', 'kirin', 'robin', 'claude', 'llm2', 'token', 'example', '@'])
       expect(line).not.toContain(leaked);
   });
 

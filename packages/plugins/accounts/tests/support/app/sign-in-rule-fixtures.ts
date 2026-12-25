@@ -59,7 +59,7 @@ export const pageRule = (extra: Partial<SignInRuleView> = {}): SignInRuleView =>
     revision: 1,
     signIn: SITE_SIGN_IN,
     account: { id: 'GITHUB_WORK', label: 'github work' },
-    username: 'robin@example.com',
+    username: 'kirin@atomi.cloud',
     place: sitePlace,
     fields: ['username', 'password'],
     totp: false,
@@ -144,7 +144,7 @@ export const stagedRule = (extra: Partial<SignInRuleStaged> = {}, facts: StageWo
     stageExpiresAt: STAGE_EXPIRES,
     ...extra,
   } as const;
-  const username = facts.username ?? (base.place.kind === 'site' ? 'robin@example.com' : undefined);
+  const username = facts.username ?? (base.place.kind === 'site' ? 'kirin@atomi.cloud' : undefined);
   const codeKey = facts.codeKey ?? ((base.fields as readonly string[]).includes('totp') ? CODE_KEY : undefined);
   const words = signInRuleWords({
     ...base,

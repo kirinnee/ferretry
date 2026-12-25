@@ -497,11 +497,12 @@ describe('the account a code card is titled from', () => {
  */
 describe('who the page is signing in', () => {
   const GOOGLE = 'accounts.google.com';
-  const kirin = () => account('ACCOUNTS_GOOGLE_COM', { label: 'accounts.google.com', username: 'robin97@example.com' });
+  const kirin = () =>
+    account('ACCOUNTS_GOOGLE_COM', { label: 'accounts.google.com', username: 'kirinnee97@gmail.com' });
 
-  it('I143 I157 should offer no one-tap of robin97 to a page signing in sam@example.org, and say so (the owner scenario)', () => {
+  it('I143 I157 should offer no one-tap of kirinnee97 to a page signing in ernest@atomi, and say so (the owner scenario)', () => {
     const saved = savedFor('secret', GOOGLE, listing([kirin()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
-      typedUsername: 'sam@example.org',
+      typedUsername: 'ernest@atomi.tech',
     });
 
     should(saved.offers.some(offer => offer.primary === true)).be.false();
@@ -509,17 +510,17 @@ describe('who the page is signing in', () => {
     should(saved.differentFrom).deepEqual({
       id: 'ACCOUNTS_GOOGLE_COM',
       label: 'accounts.google.com',
-      username: 'robin97@example.com',
+      username: 'kirinnee97@gmail.com',
     });
-    should(saved.typedUsername).equal('sam@example.org');
+    should(saved.typedUsername).equal('ernest@atomi.tech');
     // Save as suggests a NEW account named for who is signing in, never the saved one.
-    should(saved.newAccount).deepEqual({ id: 'GOOGLE_SAM', label: 'Google · sam@example.org' });
+    should(saved.newAccount).deepEqual({ id: 'GOOGLE_ERNEST', label: 'Google · ernest@atomi.tech' });
     should(saved.suggest).deepEqual(saved.newAccount);
   });
 
   it('should keep the one-tap when the page signs in the saved account’s own username, whatever its case', () => {
     const saved = savedFor('secret', GOOGLE, listing([kirin()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
-      typedUsername: '  RobIn97@example.com ',
+      typedUsername: '  KirinNee97@gmail.com ',
     });
 
     should(offersOf(saved)).deepEqual([['ACCOUNTS_GOOGLE_COM', true, 'only']]);
