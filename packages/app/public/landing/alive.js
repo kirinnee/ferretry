@@ -1,7 +1,7 @@
 /*
  * The ferrets answer a touch. Each ferret picture on the landing page and on the get-started page keeps its own small life
  * inside its svg (ears, blink, breathing, bobbing: `scripts/ferret-motion.ts`); this file adds the ANSWER: a click, a tap, or
- * Enter and Space on the big one makes it jump, tilt, spin or squeak, in turns, in a small bubble. The sleeping one wakes up.
+ * Enter and Space on the big one makes it jump, nod, hop twice or step aside, in turns, in a small bubble. The sleeping one wakes up.
  *
  * Rules it keeps: it moves only `translate`, `rotate` and `opacity` (never layout, never the `transform` the page's own
  * rise and sway use); a ferret that is not clicked costs nothing; under "reduce motion" nothing moves and the answer is the
@@ -66,10 +66,10 @@
       return el.animate(
         [
           { rotate: '0deg' },
-          { rotate: '-9deg' },
-          { rotate: '8deg' },
-          { rotate: '-5deg' },
+          { rotate: '-3deg' },
           { rotate: '3deg' },
+          { rotate: '-2deg' },
+          { rotate: '1deg' },
           { rotate: '0deg' },
         ],
         700,
@@ -78,9 +78,11 @@
     function (el) {
       return el.animate(
         [
-          { rotate: '0deg', translate: '0 0', easing: 'ease-out' },
-          { rotate: '180deg', translate: '0 -14%', offset: 0.5, easing: 'ease-in' },
-          { rotate: '360deg', translate: '0 0' },
+          { translate: '0 0', easing: 'ease-out' },
+          { translate: '0 -14%', offset: 0.25, easing: 'ease-in' },
+          { translate: '0 0', offset: 0.5, easing: 'ease-out' },
+          { translate: '0 -8%', offset: 0.75, easing: 'ease-in' },
+          { translate: '0 0' },
         ],
         760,
       );
@@ -89,9 +91,9 @@
       return el.animate(
         [
           { translate: '0 0' },
-          { translate: '-5% -9%', rotate: '-6deg', offset: 0.25 },
-          { translate: '5% 0', rotate: '5deg', offset: 0.5 },
-          { translate: '-3% -6%', rotate: '-3deg', offset: 0.75 },
+          { translate: '-5% -9%', rotate: '-2deg', offset: 0.25 },
+          { translate: '5% 0', rotate: '2deg', offset: 0.5 },
+          { translate: '-3% -6%', rotate: '-1deg', offset: 0.75 },
           { translate: '0 0', rotate: '0deg' },
         ],
         780,

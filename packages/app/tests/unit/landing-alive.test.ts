@@ -116,6 +116,17 @@ describe('a ferret answers a click', () => {
     for (const name of properties) expect(['translate', 'rotate', 'easing', 'offset']).toContain(name);
   });
 
+  test('a ferret never spins or tips over: no turn goes past a few degrees', () => {
+    const page = boot();
+    for (let turn = 0; turn < 8; turn += 1) page.click(page.ferret);
+    const turns = page.ferret.animations.flatMap(frames =>
+      (frames as { rotate?: string }[]).flatMap(frame =>
+        frame.rotate === undefined ? [] : [Math.abs(Number.parseFloat(frame.rotate))],
+      ),
+    );
+    expect(turns.length).toBeGreaterThan(0);
+    expect(Math.max(...turns)).toBeLessThanOrEqual(4);
+  });
   test('a click on nothing in particular does nothing', () => {
     const page = boot();
     page.click(null);
