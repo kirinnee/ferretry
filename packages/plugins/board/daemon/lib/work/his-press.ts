@@ -4,11 +4,21 @@
  * the yes to which plan. The daemon reads the presses from what Asks stored (`adapters/owner-answers.ts`), never from a ferret's words.
  *
  * WHENEVER IN DOUBT, HE IS ASKED: a press that could be about something else, more than one press, an item that showed him nothing, a plan
- * that is bigger, risky or holds a new decision. What no program can see is whether the plan stays within what the item showed: that is
- * the ferret's word, so it marks what it added, and an added decision asks.
+ * that is bigger or risky, or decides something new about money, sign-in, stored data, going live or what is hard to undo.
+ *
+ * A small detail the ferret settled on the way ("(new)" in the plan) is told, not asked: every honest plan has one. The line in the
+ * history and the item he pressed name it in words, and he can write "change it" there. What no program can see is whether the plan stays
+ * within what the item showed: the ferret is told to put anything the wish did not ask for to him as a question, never as a "(new)".
  */
 import { effectiveAssignee } from '../board/index.ts';
-import { formatTaskRef, specSection, type Task } from '../../../contract/index.ts';
+import {
+  formatTaskRef,
+  MAX_TASK_NOTE_LENGTH,
+  newDecisionsIn,
+  specSection,
+  type Task,
+} from '../../../contract/index.ts';
+import { clip } from '../board/signal-done.ts';
 import { lineNeverSmall, pathNeverSmall } from './never-small.ts';
 import { finished } from './no-rounds.ts';
 import { isStandingTopic } from './topic-word-rule.ts';
@@ -53,7 +63,7 @@ const sentencesIn = (text: string): number =>
   text.split(/[.!?…]+(?=\s|$)|\n+/u).filter(part => (part.match(/[\p{L}\p{N}]+/gu) ?? []).length >= 3).length;
 
 /** The rules that ask the owner only because the wish was his. Any other rule that fired is a question he has not seen. */
-const ONLY_HIS_WISH: ReadonlySet<string> = new Set(['owner-idea', 'topic-asks']);
+const ONLY_HIS_WISH: ReadonlySet<string> = new Set(['owner-idea', 'topic-asks', 'tiny-with-loop']);
 
 /** Whether the triage is one a press can stand for: tiny or small, low risk with no tag, nothing open that blocks. */
 export const smallAndSafe = (task: Pick<Task, 'work'>): boolean => {
@@ -70,9 +80,28 @@ export const smallAndSafe = (task: Pick<Task, 'work'>): boolean => {
   );
 };
 
-/** Going live, money and stored data as a sentence says them; the words for files and lines of code are in `never-small.ts`. */
+/** Going live, money, stored data and no way back as a sentence says them; the words for files and lines of code are in `never-small.ts`. */
 const IN_PROSE =
-  /\b(?:go(?:es|ing)? live|online|production|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)|charg(?:e|es|ed|ing)|dollars?|euros?|delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing))\b/iu;
+  /\b(?:go(?:es|ing)? live|online|production|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)|charg(?:e|es|ed|ing)|dollars?|euros?|delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|irreversibl[ey]|permanently|hard to undo|no way back|(?:cannot|can['’]t) be (?:undone|reversed))\b/iu;
+/**
+ * More words for a decision he has not seen, besides the ones that hold for the whole plan: money, what is kept or written over, going
+ * live, who may do what, the code of others, and what is sent out or watched. No list catches all; risk and size are the other guards.
+ */
+const IN_NEW: readonly RegExp[] = [
+  /\b(?:pric(?:e|es|ing)|costs?|fees?|paid|subscriptions?|payments?|invoices?|refunds?)\b|[$€£]\s*\d/iu,
+  /\b(?:sav(?:e|es|ed|ing)|stor(?:es|ed|ing)|remember(?:s|ed|ing)?|overwrit(?:e|es|ing|ten)|purg(?:e|es|ed|ing))\b/iu,
+  /\b(?:deploy(?:s|ed|ing|ments?)?|public|domains?|(?:push|merg)[a-z]* (?:\w+ ){0,3}(?:in)?to (?:main|master))\b/iu,
+  /\b(?:admins?|access|permissions?|roles?)\b/iu,
+  /\b(?:dependenc(?:y|ies)|packages?|librar(?:y|ies)|install(?:s|ed|ing)?)\b/iu,
+  /\b(?:upload(?:s|ed|ing)?|e-?mails?|sen(?:d|ds|t|ding)|third[- ]part(?:y|ies)|(?:outside|external) services?|track(?:s|ed|ing)?|analytics)\b/iu,
+];
+/** Taking away asks only when it takes something that is kept: "Remove the spaces at the end" is a detail, "Drop the old table" is not. */
+const TAKES_AWAY =
+  /\b(?:remov(?:e|es|ed|ing)|drop(?:s|ped|ping)?|clear(?:s|ed|ing)?|reset(?:s|ting)?|truncat(?:e|es|ed|ing))\b/iu;
+const KEPT = /\b(?:entr(?:y|ies)|rows?|records?|tables?|data|lists?|logs?|files?|users?|accounts?|counters?)\b/iu;
+/** "No new dependency" takes nothing in, and many an honest plan says it. */
+const TAKES_NOTHING_IN =
+  /\b(?:no|without) (?:(?:a|an|any|new|extra|other|more) ){0,3}(?:dependenc(?:y|ies)|packages?|librar(?:y|ies))\b/giu;
 /** What looks like a file in a text: a path, or a name with an ending. Bounded, so one very long word costs no time. */
 const FILES = /[\w@.-]{0,200}(?:\/[\w@.-]+)+|\b[\w-]+\.[a-z][a-z0-9]{0,5}\b/giu;
 
@@ -84,7 +113,8 @@ const FILES = /[\w@.-]{0,200}(?:\/[\w@.-]+)+|\b[\w-]+\.[a-z][a-z0-9]{0,5}\b/giu;
 const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'option'>): boolean => {
   const plan = task.work.spec?.markdown;
   if (plan === undefined) return true;
-  const said = [press.option, specSection(plan, 'Goal') ?? '', specSection(plan, 'Done when') ?? '']
+  // The whole of Decisions, whatever a row is marked: a mark is the ferret's word.
+  const said = [press.option, ...['Goal', 'Done when', 'Decisions'].map(name => specSection(plan, name) ?? '')]
     .join('\n')
     .split('\n');
   // The files are looked at on their own: a sentence that names a test is no test, and says what it says.
@@ -93,7 +123,25 @@ const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'opti
   return said.some(speaks) || [...plan.matchAll(FILES)].some(([file]) => pathNeverSmall(file));
 };
 
-/** Whether THIS plan may take `press` for its yes: the first version, of a small and safe task of its own, asked about for no other reason. */
+/** Whether one new decision speaks of something he has to be asked about, or says nothing he could be told. */
+const needsHim = (decided: string): boolean => {
+  const words = decided.replace(FILES, ' ').replace(TAKES_NOTHING_IN, ' ');
+  return (
+    !/[\p{L}\p{N}]/u.test(decided) ||
+    IN_NEW.some(kind => kind.test(words)) ||
+    (TAKES_AWAY.test(words) && KEPT.test(words))
+  );
+};
+
+/** What the plan of `task` decided on the way, in words: he is told of it where he pressed. */
+export const decidedOnTheWay = (task: Pick<Task, 'work'>): readonly string[] =>
+  newDecisionsIn(task.work.spec?.markdown ?? '');
+
+/**
+ * Whether THIS plan may take `press` for its yes: the first version, of a small and safe task of its own, asked about for no other reason.
+ * `reasons` are why he would be asked if the plan held NO new decision: a new decision hides every softer reason (`whoApproves` names
+ * only what fires first), so a plan that touches his pinned suggestion would else need his yes without such a line and none with one.
+ */
 export const takesHisPress = (
   task: Task,
   version: number,
@@ -104,6 +152,7 @@ export const takesHisPress = (
   task.parent === null &&
   smallAndSafe(task) &&
   !touchesNeverSmall(task, press) &&
+  !decidedOnTheWay(task).some(needsHim) &&
   reasons.length > 0 &&
   reasons.every(reason => ONLY_HIS_WISH.has(reason.code));
 
@@ -154,18 +203,27 @@ export const hisPressFor = (
   return sentencesIn(press.option) >= 1 && sentencesIn(press.shown) >= MIN_SENTENCES ? press : undefined;
 };
 
-/** The line in the task's history: whose yes it is, and where he gave it. */
-export const pressNote = (press: HisPress): string =>
-  `${YES}"${press.words}" on ^${press.item}, so he is not asked a second time${press.option === '' ? '' : `. What he pressed: ${press.option}`}`;
+const onTheWay = (decided: readonly string[]): string =>
+  decided.length === 0 ? '' : ` Decided on the way: ${decided.join('; ')}.`;
 
-/** What the ferret does next, in the answer to its `fy task spec`: the item he pressed shows him the plan. */
+/** The line in the task's history: whose yes it is, where he gave it, and what was decided since. Whose yes comes first: {@link usedBy} reads it. */
+export const pressNote = (press: HisPress, decided: readonly string[] = []): string =>
+  clip(
+    `${YES}"${press.words}" on ^${press.item}, so he is not asked a second time${decided.length === 0 ? '' : `.${onTheWay(decided).slice(0, -1)}`}${press.option === '' ? '' : `. What he pressed: ${press.option}`}`,
+    MAX_TASK_NOTE_LENGTH,
+  );
+
+/** What the ferret does next, in the answer to its `fy task spec`: the item he pressed shows him the plan, and says what was decided on the way. */
 export const pressReason = (
   task: Pick<Task, 'id'>,
   press: HisPress,
+  decided: readonly string[] = [],
 ): { readonly code: string; readonly text: string } => {
   const file = `/tmp/item-${press.item}.yaml`;
+  // Quoted when it says more: a colon in a bare YAML value breaks the file.
+  const where = decided.length === 0 ? 'Being built.' : JSON.stringify(`Being built.${onTheWay(decided)}`);
   return {
     code: 'his-press',
-    text: `the owner said "${press.words}" on ^${press.item}. Show him the plan there: \`fy agenda show ${press.item} --yaml > ${file}\`, set \`type: got-it\`, \`where: Being built.\` and \`tabs: [{id: plan, from-work: spec, task: ${task.id}}]\`, take out options, recommended and why, then \`fy agenda put ${press.item} --file ${file}\`. Then go on with ${formatTaskRef(task)}`,
+    text: `the owner said "${press.words}" on ^${press.item}. Show him the plan there: \`fy agenda show ${press.item} --yaml > ${file}\`, set \`type: got-it\`, \`where: ${where}\` and \`tabs: [{id: plan, from-work: spec, task: ${task.id}}]\`, take out options, recommended and why, then \`fy agenda put ${press.item} --file ${file}\`. Then go on with ${formatTaskRef(task)}`,
   };
 };

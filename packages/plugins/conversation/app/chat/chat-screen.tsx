@@ -58,6 +58,7 @@ import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { startChatCompanions, type ChatCompanionControl } from './chat-companions.ts';
 import { useConversationLog } from './use-conversation-log.ts';
+import { useFreshFerret } from './use-fresh-ferret.ts';
 import { ConversationBodyContext } from './conversation-rest.tsx';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 
@@ -355,12 +356,21 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     void refreshControl.current?.refresh(true);
   }, []);
 
+  const fresh = useFreshFerret(view?.createdAt);
+  // Nothing written yet by a ferret that has only just started: the log is not there, and nothing is wrong.
+  const starting =
+    fresh &&
+    log.available &&
+    log.error === null &&
+    log.status === 'gone' &&
+    log.rows.length === 0 &&
+    (ferretStatus === 'starting' || ferretStatus === 'running');
   const chatState: ChatState = view !== null ? 'connected' : error !== null ? 'failed' : 'opening';
   const logError =
     log.error ??
     (!log.available
       ? 'Transcript: conversation sync is unavailable.'
-      : log.status === 'gone'
+      : log.status === 'gone' && !starting
         ? 'Transcript: no replies can be read for this ferret right now. This chat keeps checking by itself; the Console tab shows its screen.'
         : null);
   const issue =
@@ -426,6 +436,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
                 opening={view === null && error === null}
                 refreshError={issue}
+                starting={starting}
                 // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
                 // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.
                 sends={machineSends}

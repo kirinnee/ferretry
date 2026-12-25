@@ -61,6 +61,8 @@ import { claimedGo, startedOnHisWord } from './owner-go.ts';
 import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange } from './loop-decisions.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
+import type { RoundRuns } from './round-runs.ts';
+import { planBeforeOwner } from './spec-rules.ts';
 import {
   NEEDS_UNBLOCKED,
   stagedWork,
@@ -106,6 +108,8 @@ export type WorkPorts = Pick<
   readonly actorOf: (caller: BoardCaller) => Promise<Task['createdBy']>;
   /** Which tasks a round passed: read by a ferret's move to built, written by the rounds' pass. */
   readonly reviews: ReviewMarks;
+  /** Which tasks have a round run now (`round-runs.ts`): the lane of a task at work. Absent in a board with no Loops. */
+  readonly rounds?: RoundRuns;
   /** Loop or no loop (`loops.json`): asked at the triage of a make task while Loops is live. Absent: no such question (tests, Loops off). */
   readonly loops?: LoopDecisions;
   /** Says a line in a task's history (a loop decision turned round): by the board, as a note. */
@@ -113,7 +117,7 @@ export type WorkPorts = Pick<
 };
 
 /** The stages of a make task in which loop or no loop may still be decided: every one before built. */
-const LOOP_STAGES: readonly string[] = ['triage', 'discovery', 'spec', 'plans', 'work'];
+const LOOP_STAGES: readonly string[] = ['triage', 'discovery', 'spec', 'plans', 'work', 'stalled'];
 
 /** What each choice on a stop the rounds made is called in the task's history. */
 const HOLD_LABELS: Readonly<Record<WorkHoldChoice, string>> = {
@@ -274,6 +278,7 @@ export class WorkService {
           const response = await this.responseOf(stored, born, {
             route: decided.value.route,
             made: born.map(each => ({ id: each.id })),
+            ...this.stillOnRounds(held, loop?.decision),
           });
           return { task: stored, created: born, result: { task: stored, born, response }, answer: { response } };
         },
@@ -306,9 +311,18 @@ export class WorkService {
       if (prior === undefined && loops.asked()) throw new BoardError('invalid', LOOP_ASKED_WORDS);
       return prior === undefined ? undefined : ({ ok: true, decision: prior, changed: false } as const);
     }
-    const change = loopChange(prior, answer, caller.kind === 'owner' ? 'owner' : 'ferret', this.ports.clock.now());
+    const change = this.loopChanged(await this.requireTask(id), prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     return change;
+  }
+
+  /** {@link loopChange} for `task`. A run the breaker stopped is on the task itself; any other is known since the boot. */
+  private loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
+    const rounds = this.ports.rounds;
+    const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
+    const ran = !known && rounds?.settling() === true ? 'not-known' : known;
+    const who = caller.kind === 'owner' ? 'owner' : 'ferret';
+    return loopChange(prior, answer, who, this.ports.clock.now(), ran, planBeforeOwner(task));
   }
 
   /**
@@ -342,13 +356,22 @@ export class WorkService {
         'invalid',
         'the board file of the loop answers cannot be read, so nothing is written: ask the owner to look at state/board/loops.json',
       );
-    const change = loopChange(prior, answer, caller.kind === 'owner' ? 'owner' : 'ferret', this.ports.clock.now());
+    const change = this.loopChanged(task, prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     if (change.changed) {
       await loops.decide(id, change.decision);
       await this.noteLoop(id, task, change.decision, caller);
     }
-    return await this.responseOf(task, [], { made: [] });
+    return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });
+  }
+
+  /** What an answer "no loop" says beside itself when rounds of the task still run, or may: nothing else ends them. Loops says its runs
+   * every 15 s, so for a task at work "none that I know of" is never "none": a run started a moment ago would go on with nobody told. */
+  private stillOnRounds(task: Task, decision: LoopDecision | undefined): Pick<WorkMoveResponse, 'rounds'> {
+    const rounds = this.ports.rounds;
+    if (decision?.loop !== 'no' || rounds === undefined) return {};
+    if (rounds.has(task.id)) return { rounds: 'running' };
+    return rounds.live() && task.work.stage === 'work' ? { rounds: 'not-known' } : {};
   }
 
   /** The history line of a loop answer: who said it, and what is known (a ferret's report of the owner's words says so). */
@@ -631,7 +654,7 @@ export class WorkService {
   private async responseOf(
     written: Task,
     born: readonly Task[],
-    extra: Pick<WorkMoveResponse, 'route' | 'made'>,
+    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'rounds'>,
   ): Promise<WorkMoveResponse> {
     return WorkMoveResponseSchema.parse({ ...(await this.host.view(written.id, [written, ...born])), ...extra });
   }

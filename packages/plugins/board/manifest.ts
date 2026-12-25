@@ -49,6 +49,7 @@ import {
   CardMoved,
   CardMoving,
   RoundRoles,
+  LoopNowSources,
   WorkDispatch,
   cap,
   formerPath,
@@ -58,6 +59,7 @@ import {
   TOPIC_TASKS_SLOT,
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
+  HeldLinesFileSchema,
 } from './contract/index.ts';
 import { LOOPS } from './contract/loops-file.ts';
 import { REVIEWS } from './contract/reviews-file.ts';
@@ -73,6 +75,15 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
+/** What the owner decided while a task's ferret was stopped: told once it runs again. */
+const HELD_LINES = defineState({
+  name: 'held-lines',
+  path: 'held-lines.json',
+  store: 'json',
+  maxBytes: 3 * 1024 * 1024,
+  format: 1,
+  schema: HeldLinesFileSchema,
+});
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
   name: 'answers',
@@ -756,6 +767,7 @@ export default definePlugin({
             flag: '--template <kind>',
             help: 'print the spec template of a kind (find-out | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
           },
+          { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],
       }),
       verb('task approve', {
@@ -1083,7 +1095,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -1114,7 +1126,12 @@ export default definePlugin({
     ],
     // The live ferrets of a task's rounds, for the planner's capacity, and the takers of the scheduler's orders for work no single
     // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
-    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }, { hook: WorkDispatch }],
+    offers: [
+      { hook: CardMoving, timeoutMs: 200 },
+      { hook: RoundRoles },
+      { hook: WorkDispatch },
+      { hook: LoopNowSources },
+    ],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with

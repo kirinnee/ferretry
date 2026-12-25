@@ -11,6 +11,8 @@ import type { ReviewStanding } from './review-gate.ts';
 export interface ReviewMarks {
   /** What the file says of `task`: a pass for a spec version, none, unreadable, or `off` when Loops is not live. `stands` is the spec version that stands now. */
   standing(task: TaskId, stands?: number): Promise<ReviewStanding>;
+  /** The same answers from ONE read of the file, for a look at many tasks at once (absent: ask `standing` for each). */
+  snapshot?(): Promise<Pick<ReviewMarks, 'standing'>>;
   /** Records a pass (idempotent: a newer spec version replaces an older one, the same version keeps the first). */
   mark(task: TaskId, mark: ReviewMark): Promise<void>;
 }
@@ -24,5 +26,5 @@ export const reviewStandingOf = async (task: Task, reviews: Pick<ReviewMarks, 's
   const standing = await reviews.standing(task.id, task.work.spec?.version);
   // A plan that is built by the merge keeps that check with no loop too: no loop is no reason to say built before the merge.
   if (standing.kind === 'off' || !asksMergedGreen(task.work.spec?.markdown)) return standing;
-  return { kind: 'merge-built', merged: mergedAll(task) };
+  return { kind: 'merge-built', merged: mergedAll(task), ...(standing.kind === 'no-loop' ? { noLoop: true } : {}) };
 };

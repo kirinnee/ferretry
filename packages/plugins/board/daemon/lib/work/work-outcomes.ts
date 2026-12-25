@@ -36,6 +36,7 @@ export class WorkOutcomes {
       windowEnded: async (watch, end) => await settle(async () => await this.prove.windowEnded(watch, end)),
       roundPassed: async (task, pass) => await settle(async () => await this.rounds.passed(task, pass)),
       roundTripped: async (task, trip) => await settle(async () => await this.rounds.tripped(task, trip)),
+      roundsRunning: async tasks => await this.rounds.running(tasks),
       loopOf: async task => await this.loopOf(task),
     };
   }

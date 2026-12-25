@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DAEMON_RUN_FILE, DaemonRunSchema } from '@ferretry/kernel/contract';
 import { testDaemon } from '../../../../../kernel/testing/test-daemon.ts';
 import { FAKE_REPLY, startFakeProvider, type FakeProvider } from './fake-provider.ts';
@@ -200,7 +200,7 @@ async function bootDaemon(
     cmd: [...launch.cmd],
     cwd: REPO,
     env: {
-      PATH: `${stubs.dir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      PATH: `${stubs.dir}:${daemonPath()}`,
       HOME: userHome,
       TMPDIR: process.env.TMPDIR ?? '/tmp',
       LANG: 'C.UTF-8',
@@ -286,7 +286,7 @@ async function bootDaemon(
     ['-S', join(home, 'state/terminals/tmux.sock'), 'new-session', '-d', '-s', 'e2e-keeper', 'sleep', '86400'],
     {
       // A CLEAN environment: a pane inherits its tmux server's, and the developer's own CLAUDE_* must never leak into a ferret.
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: userHome },
+      env: { PATH: daemonPath(), HOME: userHome },
     },
   );
   if (secret !== undefined) {
@@ -295,6 +295,37 @@ async function bootDaemon(
   }
   for (const [path, text] of Object.entries(ownerFiles)) await ownerWrites(daemon, path, text);
   return daemon;
+}
+
+/**
+ * This process's PATH for the daemon, at most 48 folders, in their own order. The guard that keeps a test from starting a real
+ * claude or codex refuses a launch PATH of more than 64 folders (it could not search it whole), a devshell alone comes close to
+ * that, and the daemon and each launch part add folders of their own. The folders that hold a program this test needs always stay.
+ */
+function daemonPath(): string {
+  const all = [...new Set((process.env.PATH ?? '/usr/bin:/bin').split(':').filter(folder => folder.startsWith('/')))];
+  const needed = new Set(
+    [
+      'tmux',
+      'git',
+      'sh',
+      'bash',
+      'env',
+      'cat',
+      'sleep',
+      'ps',
+      'pgrep',
+      'stty',
+      'systemd-run',
+      'systemctl',
+      'busctl',
+    ].flatMap(name => {
+      const found = Bun.which(name);
+      return found === null ? [] : [dirname(found)];
+    }),
+  );
+  let others = 48 - all.filter(folder => needed.has(folder)).length;
+  return all.filter(folder => needed.has(folder) || others-- > 0).join(':');
 }
 
 /** The owner's door for a config file: write it, and confirm the held edit when the daemon holds it. */
@@ -595,7 +626,7 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     const proc = Bun.spawn([process.execPath, FY, ...args], {
       cwd: daemon.folder,
       env: {
-        PATH: process.env.PATH ?? '/usr/bin:/bin',
+        PATH: daemonPath(),
         HOME: join(daemon.home, '..', 'user-home'),
         NO_COLOR: '1',
         FY_HOME: daemon.home,

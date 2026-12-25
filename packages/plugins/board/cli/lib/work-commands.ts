@@ -21,6 +21,7 @@ import {
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
 import { requireTaskRef } from './board-request.ts';
+import { openWorkText } from './spec-commands.ts';
 import { refuse } from './errors.ts';
 import { patchProblems, readPatchText } from './patch-document.ts';
 import type { BoardOutput, TextFiles } from './ports.ts';
@@ -176,6 +177,12 @@ const stageRequestFrom = (stage: string, flags: StageFlags, file: string | undef
 
 const asJson = (value: unknown): string => JSON.stringify(value, null, 2);
 
+/** "No loop" ends no round by itself: said to whoever gave the answer, with the command that does. */
+const endRoundsLine = ({ card, rounds }: WorkMoveResponse): string =>
+  rounds === undefined
+    ? ''
+    : ` ${rounds === 'running' ? 'Its rounds still run: end' : 'If its rounds still run, end'} them now with \`fy round stop ${card.id}\`, then build it yourself.`;
+
 export interface WorkDeps {
   readonly gateway: WorkGateway;
   readonly output: BoardOutput;
@@ -198,7 +205,7 @@ export class WorkController {
     const response = await explainingRefusals(async () => await this.deps.gateway.triage(ref.id, request));
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     this.deps.output.success(
-      `${formatTaskRef(response.card)}: loop ${answerText}${flags.said === undefined ? '' : ' (his words kept)'}.`,
+      `${formatTaskRef(response.card)}: loop ${answerText}${flags.said === undefined ? '' : ' (his words kept)'}.${endRoundsLine(response)}`,
     );
   }
 
@@ -216,11 +223,15 @@ export class WorkController {
     // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
     if (response.card.work.stage === 'work') {
       return this.deps.output.success(
-        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; hand it on${made}.`,
+        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it${made}.${endRoundsLine(response)}`,
       );
     }
+    const moveLine = `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}`;
+    // A make task going to its spec is handed the open work its plan must say how it fits (`## Fits with the open work`).
     this.deps.output.success(
-      `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\``,
+      response.openWork === undefined
+        ? moveLine
+        : `${moveLine}\n\n${openWorkText(response.openWork, formatTaskRef(response.card), this.deps.binary)}`,
     );
   }
 

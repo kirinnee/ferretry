@@ -2,6 +2,7 @@ import { defineEvent, defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { WorkLaneIdSchema } from './work-lanes.ts';
 import { CardIdSchema } from './refs.ts';
+import type { LoopNowSource } from './loop-now.ts';
 import { WorkKindSchema } from './work/kinds.ts';
 import { BoardChangedSchema, CardActorSchema } from './wire.ts';
 
@@ -95,3 +96,9 @@ export const WorkDispatch = defineHook('board.work-dispatch', {
   mode: 'contribute',
   item: z.custom<WorkDispatchTaker>(),
 });
+
+/**
+ * WHERE EACH TASK'S LOOP IS NOW, for the line "now" on a card and the lane Doing while a run goes on (`LoopNowSource`, contract `loop-now.ts`).
+ * Loops runs the loops; Board never imports Loops, so Board DECLARES this hook (`board.loop-now`) and Loops contributes the source.
+ */
+export const LoopNowSources = defineHook('board.loop-now', { mode: 'contribute', item: z.custom<LoopNowSource>() });

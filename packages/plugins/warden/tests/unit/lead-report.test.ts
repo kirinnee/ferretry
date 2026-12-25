@@ -75,6 +75,11 @@ describe('what a lead is told about a ferret that died', () => {
   const CASES: readonly (readonly [string, LeftWhy, string])[] = [
     ['stopped', { code: 'stopped' }, 'stopped on purpose'],
     ['hourly_cap', { code: 'hourly_cap', times: 3, cap: 3 }, 'started again 3 times in the last hour'],
+    [
+      'hourly_cap after a restart',
+      { code: 'hourly_cap', times: 6, cap: 6, restart: true },
+      'The computer restarted, and the Warden had already started it again after a restart 6 times in the last hour',
+    ],
     ['breaker_open', { code: 'breaker_open', until: '2026-12-18T21:00:00.000Z' }, 'paused'],
     ['cooldown', { code: 'cooldown' }, 'waits before it starts the same ferret twice'],
     ['too_old', { code: 'too_old' }, 'too long ago'],
@@ -324,7 +329,18 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
     });
 
     // Assert
-    should(leadMessage(named)).containEql('`fy login signin login-a`');
+    // A lead is a ferret and may not sign a login in, and asks the owner nothing (Logins raises that item itself): it is told so, with no command
+    // to run and no "just wait" behind it.
+    should(leadMessage(named)).containEql('Do not ask them yourself');
+    should(leadMessage(named)).not.containEql('Ask the owner');
+    should(leadMessage(named)).not.containEql('just wait');
+    should(leadMessage(named)).not.containEql('fy login signin');
+    // The same options go to the OWNER when no lead can take the report: Kirin is the one to sign it in, and gets the command.
+    const owner = leadOwnerNotice(named).why;
+    should(owner).containEql('Sign login-a in again');
+    should(owner).containEql('`fy login signin login-a`');
+    should(owner).not.containEql('Ask the owner');
+    should(owner).not.containEql('Do not ask them yourself');
     should(leadMessage(named)).containEql('resumes it by itself');
     should(leadMessage(unnamed)).containEql('`fy login ls`');
     should(leadMessage(unnamed)).not.containEql('resumes it by itself');
@@ -550,6 +566,46 @@ describe('the commands a lead is offered', () => {
       should(source).containEql(`verb('${verb}`);
     });
   }
+
+  // The same verbs, in the OTHER words the Warden and the usage reader give: the notice Kirin reads, the words to a lead, the prompt of the AI
+  // that investigates, and the remedy of a login that needs signing in. A verb that does not exist in 5.0 told a reader to run nothing.
+  const otherWords = [
+    'plugins/warden/daemon/lib/auto-move-failures.ts',
+    'plugins/warden/daemon/lib/report-overdue.ts',
+    'plugins/warden/daemon/lib/prompt.ts',
+    'plugins/warden/daemon/lib/focus-task.ts',
+    'plugins/usage/daemon/lib/usage/quota.ts',
+  ]
+    .map(path => readFileSync(join(packages, path), 'utf8'))
+    .join('\n');
+
+  it('should name no verb that is gone in the other words it gives', () => {
+    for (const gone of [
+      'fy move',
+      '} move ',
+      'credential signin',
+      'stop cascade',
+      '} snapshot',
+      '} events ',
+      'task move ',
+    ])
+      should(otherWords).not.containEql(gone);
+  });
+
+  it('should name the verbs that exist, and the CLI declares each of them', () => {
+    for (const named of ['ferret move', 'login signin', '} logs ', '} status ', 'task stage'])
+      should(otherWords).containEql(named);
+    should(otherWords).containEql('stop ${id} -r');
+    for (const verb of ['ferret move <id>', 'stop [ferret]', 'login signin'])
+      should(source).containEql(`verb('${verb}`);
+    // `logs` and `status` are the investigator's first steps; `task stage` is the lane move of a lead that was started again.
+    const others = declared(
+      'plugins/conversation/manifest/actions',
+      'core/ferrets/manifest/actions',
+      'plugins/board/manifest.ts',
+    );
+    for (const verb of ['logs', 'status [id]', 'task stage']) should(others).containEql(`verb('${verb}`);
+  });
 
   it('should only offer flags that the move verb declares', () => {
     should(source).containEql("flag: '-a, --agent <agent>'");

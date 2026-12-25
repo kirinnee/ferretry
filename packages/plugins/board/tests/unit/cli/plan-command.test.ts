@@ -57,7 +57,11 @@ describe('fy board plan', () => {
     const lines = body(
       report({
         plan: {
-          assign: [{ card: 'F1', to: 'helper' }],
+          assign: [
+            { card: 'F1', to: 'helper', frees: 5 },
+            { card: 'F6', to: 'lead', frees: 1 },
+            { card: 'F7', to: 'helper' },
+          ],
           preempt: [{ pause: 'F2', for: 'F3' }],
           stalled: [{ card: 'F4', code: 'spend', why: 'spend limit: $5.50 of $5.00 today' }],
           failed: [{ card: 'F5', why: 'deadline passed' }],
@@ -65,7 +69,9 @@ describe('fy board plan', () => {
       }),
     );
     expect(lines).toEqual([
-      'would start &F1 with a helper',
+      'would start &F1 with a helper (frees 5 tasks)',
+      'would start &F6 with a lead (frees 1 task)',
+      'would start &F7 with a helper',
       'would pause &F2 for &F3',
       '&F4 waits: spend limit: $5.50 of $5.00 today',
       '&F5 failed: deadline passed',
