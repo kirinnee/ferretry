@@ -60,21 +60,37 @@ describe('fy plugin on|off against a real daemon: one command, really on', () =>
     should(await file()).equal(undefined);
   });
 
-  it('turns Agenda on in ONE command: writes work: on, restarts the daemon, and the running daemon shows Board and Agenda on', async () => {
+  it('turns Agenda on alone in ONE command: writes work: on and an off line for Board and Topics, restarts, and only Agenda runs', async () => {
     const ran = await daemon.fy('owner', ['plugin', 'on', 'agenda']);
     expect(ran.code, ran.err).toBe(0);
     should(ran.out)
-      .containEql('Turned Agenda on. Board, Agenda and Topics come on together.')
-      .and.containEql('Restarting the daemon so Board, Agenda and Topics start.')
+      .containEql('Turned Agenda on.\n')
+      .and.not.containEql('together')
+      .and.containEql('Restarting the daemon so Agenda starts.')
       .and.containEql('Agenda is now on.');
-    should(await file()).match(/^work: on$/mu);
+    should(await file())
+      .match(/^work: on$/mu)
+      .and.match(/^ {2}board: off$/mu)
+      .and.match(/^ {2}topics: off$/mu);
     should(await stateOf('agenda')).equal('on');
-    should(await stateOf('board')).equal('on');
-    should(await stateOf('topics')).equal('on');
+    should(await stateOf('board')).equal('off');
+    should(await stateOf('topics')).equal('off');
     const status = await daemon.fy('owner', ['daemon', 'status']);
-    should(status.out).not.containEql('turn Work on').and.not.containEql('work     ');
-    // Loops starts off, and only its own line turns it on.
-    should(status.out).match(/plugins\s+\d+ plugins, 1 off \(loops\)/u);
+    should(status.out).not.containEql('turn Work on');
+    should(status.out).containEql('Board turned off in config/plugins.yaml: `fy plugin on board`');
+    should(status.out).containEql('Topics turned off in config/plugins.yaml: `fy plugin on topics`');
+  });
+
+  it('turns Board on later: its off line turns to on, Agenda stays on and Topics stays off', async () => {
+    const ran = await daemon.fy('owner', ['plugin', 'on', 'board']);
+    expect(ran.code, ran.err).toBe(0);
+    should(ran.out).containEql('Turned Board on.\n').and.containEql('Board is now on.');
+    should(await file())
+      .match(/^ {2}board: on$/mu)
+      .and.match(/^ {2}topics: off$/mu);
+    should(await stateOf('board')).equal('on');
+    should(await stateOf('agenda')).equal('on');
+    should(await stateOf('topics')).equal('off');
   });
 
   it('says already on the second time, writes nothing and does not restart again', async () => {
@@ -99,7 +115,7 @@ describe('fy plugin on|off against a real daemon: one command, really on', () =>
   it('with --no-restart writes only, and the next plain run restarts to catch the daemon up', async () => {
     const ran = await daemon.fy('owner', ['plugin', 'on', 'agenda', '--no-restart']);
     expect(ran.code, ran.err).toBe(0);
-    should(ran.out).containEql('start when the daemon restarts: `fy daemon restart`');
+    should(ran.out).containEql('starts when the daemon restarts: `fy daemon restart`');
     should(await stateOf('agenda')).equal('off');
     const status = await daemon.fy('owner', ['daemon', 'status']);
     should(status.out).containEql('Agenda on in config/plugins.yaml but not started: restart the daemon');

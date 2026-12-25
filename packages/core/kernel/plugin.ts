@@ -48,6 +48,17 @@ export function pluginsYamlSaysOn(
   return (yaml?.plugins[id] ?? (startsOff ? 'off' : 'on')) === 'on';
 }
 
+/** What turning `work` on starts in this file: the work plugins whose own line is not `off`, as "Board, Agenda and Topics start". */
+function workStarts(file: z.infer<typeof PluginsYamlSchema>): string {
+  const names = WORK_PLUGINS.filter(id => file.plugins[id] !== 'off').map(
+    id => `${id.slice(0, 1).toUpperCase()}${id.slice(1)}`,
+  );
+  if (names.length === 0) return 'nothing starts';
+  const list =
+    names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
+  return `${list} start${names.length === 1 ? 's' : ''}`;
+}
+
 /**
  * Person-only and passkey-checked (§7.2): turning a plugin ON can widen what ferrets may do (a tool, an item), so it
  * is a loosening edit; turning one off only tightens. A plugin with no line is off when it starts off (`place.startsOff`), so
@@ -59,7 +70,7 @@ export const PluginsConfig = defineConfig({
   axis: 'configure',
   personOnly: true,
   loosens: (before, after, place) =>
-    (after.work === 'on' && before?.work !== 'on' ? ['turns work on (Board, Agenda and Topics start)'] : [])
+    (after.work === 'on' && before?.work !== 'on' ? [`turns work on (${workStarts(after)})`] : [])
       .concat(
         before?.simple === 'on' && after.simple !== 'on' ? ['turns simple mode off (every plugin starts again)'] : [],
       )
