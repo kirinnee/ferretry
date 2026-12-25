@@ -31,6 +31,50 @@ export const builtFirstOf = (task: Pick<Task, 'work' | 'dropped'>): BuiltFirst |
   return task.work.stage === 'work' && needsRounds(task) ? 'work' : undefined;
 };
 
+/**
+ * A task that STANDS STILL: sized as work that needs a plan (make or act, not tiny), with no plan written and none on its way, and a
+ * ferret whose turn ended all the same. Neither `builtFirstOf` (it asks for changed files) nor any other check looks at it.
+ */
+export const standStillOf = (task: Pick<Task, 'work' | 'dropped'>): 'make' | 'act' | undefined => {
+  const { kind, stage, spec, triage } = task.work;
+  if (task.dropped !== null || (kind !== 'make' && kind !== 'act')) return undefined;
+  // Discovery is the phase of a task that is still finding out, often with parts running: it has no plan on purpose.
+  if (
+    stage === 'discovery' ||
+    // A triage that asked for discovery leaves the task at 'triage' until the move to discovery: the plan waits for what it finds out.
+    (stage === 'triage' && triage?.discovery != null) ||
+    !BEFORE_WORK.has(stage) ||
+    spec !== undefined ||
+    triage === undefined ||
+    triage.size === 'tiny'
+  )
+    return undefined;
+  return kind;
+};
+
+/** The line in the task's history that the one message to a ferret that stood still leaves: it counts them, so a restart forgets nothing. */
+const STILL_NOTE = 'no plan was written: its ferret was told once to write it';
+export const stillNote = (): string => STILL_NOTE;
+
+/** Whether the task's ferret was told, and when. Only the daemon's own line counts. */
+export const stillToldOf = (task: Pick<Task, 'history'>): { readonly times: number; readonly at?: string } => {
+  const lines = task.history.filter(
+    event => event.type === 'note' && event.actor.kind === 'daemon' && event.text.startsWith(STILL_NOTE),
+  );
+  const last = lines.at(-1);
+  return last === undefined ? { times: 0 } : { times: lines.length, at: last.at };
+};
+
+/** The one line to a ferret whose turn ended with the plan unwritten. Its turn is the one it opens, so no file is named. */
+export const standStillMessage = (task: Task, kind: 'make' | 'act'): string => {
+  const file = `/tmp/plan-${task.id}.md`;
+  const first =
+    task.work.stage === 'spec'
+      ? ''
+      : `\`fy task stage ${task.id} spec --reason "the plan comes before the code"\`, then `;
+  return `${formatTaskRef(task)} has no plan yet, and your turn ended without one. Write it now, in this same turn: ${first}\`fy task spec --template ${kind} > ${file}\`, fill that file in, then \`fy task spec ${task.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. If you wait for something, record it with \`fy task block\` or \`fy task depend\`, so that nobody asks.`;
+};
+
 /** The words every message of this check starts with, up to what tells the two cases apart. */
 const OPENING = 'You changed files, but ';
 const CASE: Readonly<Record<BuiltFirst, string>> = { before: 'has no plan', work: 'is at work' };
@@ -122,6 +166,8 @@ export interface CaseFacts {
   readonly noLoop?: true;
   /** The ferret stopped, so it could not be sent back: the owner is asked at once. */
   readonly stopped?: true;
+  /** The task stood still: no file was changed, the plan was asked for once and is still not there. */
+  readonly still?: true;
   /** His "Build it" on an item, when it is the yes to a small plan of exactly that. */
   readonly press?: Pick<HisPress, 'item' | 'words'>;
 }
@@ -150,23 +196,25 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
   const marks =
     press === undefined
       ? ''
-      : ` He said "${press.words}" on ^${press.item}: a small plan of what that item showed him needs no second yes. So end each line under Decisions with its mark: (owner) for what stood on the item, (new) for a detail you settled yourself. He is told of it, not asked, unless it is about money, sign-in, stored data, going live or hard to undo. What his wish did not ask for is no (new): leave it out and ask him on the item.`;
+      : ` He said "${press.words}" on ^${press.item}: a small plan of what that item showed him needs no second yes. So end each line under Decisions with its mark: (owner) for what stood on the item, (new) for a detail you settled yourself. He is told of it, not asked, unless it is about money, sign-in, stored data, going live or hard to undo. What his wish did not ask for is no (new): leave it out and tell him.`;
   return [
     ...(task.work.triage === undefined
       ? [
-          `\`fy task triage ${task.id} --kind make --size small --risk low${facts.noRounds === 'off' ? '' : ' --loop yes|no --loop-why "<one line>"'} --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low${facts.noRounds === 'off' ? '' : '; and whether a mistake here hurts: loop yes, else no'}). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
+          `\`fy task triage ${task.id} --kind make --size small --risk low${facts.noRounds === 'off' ? '' : ' --loop yes|no --loop-why "<one line>"'} --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low${facts.noRounds === 'off' ? '' : '; and whether a mistake here hurts: loop yes, else no'}). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then tell the owner the result.`,
         ]
       : []),
     ...(task.work.stage === 'spec'
       ? []
       : [`\`fy task stage ${task.id} spec --reason "the plan comes before the code"\``]),
-    `\`fy task spec --template make > ${file}\`, then fill that file in: what you built already, and what is still missing.${marks}`,
-    `\`fy task spec ${task.id} --file ${file}\` (${press === undefined ? 'the owner gets it by itself; raise no item' : 'raise no item'}).`,
-    facts.noLoop === true || facts.noRounds === 'off'
-      ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`.${facts.noLoop === true ? ' No rounds: it was decided no loop.' : ''}`
-      : facts.noRounds === undefined
-        ? `${wait} Then start its rounds: \`${facts.roundStart}\` ${OTHER_REVIEWER}`
-        : `${wait} No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${task.id} built --reason "…"\`.`,
+    `\`fy task spec --template ${task.work.kind ?? 'make'} > ${file}\`, then fill that file in${facts.still === true ? '' : ': what you built already, and what is still missing'}.${marks}`,
+    `\`fy task spec ${task.id} --file ${file}\` (the owner is asked by itself; ask nothing about it yourself).`,
+    task.work.kind === 'act'
+      ? `${wait} Then do it, and run \`fy task stage ${task.id} done --reason "…"\`.`
+      : facts.noLoop === true || facts.noRounds === 'off'
+        ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`.${facts.noLoop === true ? ' No rounds: it was decided no loop.' : ''}`
+        : facts.noRounds === undefined
+          ? `${wait} Then start its rounds: \`${facts.roundStart}\` ${OTHER_REVIEWER}`
+          : `${wait} No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${task.id} built --reason "…"\`.`,
   ]
     .map((words, index) => step(index, words))
     .join('\n');
@@ -188,7 +236,7 @@ export const builtFirstSteps = (kind: BuiltFirst, task: Task, facts: CaseFacts):
 export const builtFirstMessage = (kind: BuiltFirst, task: Task, facts: CaseFacts): string => {
   const ref = formatTaskRef(task);
   if (kind === 'work' && facts.noRounds !== undefined)
-    return `${OPENING}${ref} ${CASE.work} and nobody else looks at it: no review can run here (${noRoundsWords(facts.noRounds)}). When it is finished and committed, run \`fy task stage ${task.id} built --reason "…"\`: ${tinyAndClear(task.work.triage) ? `it goes straight on, with no review and no question for the owner. Put the result on your ONE item as a tiny task always does; if he asked for a loop and none could run, say so there: "You asked for a loop. None could run: <why>."` : 'the owner then gets an item to accept it without a review. Raise none yourself.'}`;
+    return `${OPENING}${ref} ${CASE.work} and nobody else looks at it: no review can run here (${noRoundsWords(facts.noRounds)}). When it is finished and committed, run \`fy task stage ${task.id} built --reason "…"\`: ${tinyAndClear(task.work.triage) ? `it goes straight on, with no review and no question for the owner. Tell the owner the result, as a tiny task always does; if he asked for a loop and none could run, say so there: "You asked for a loop. None could run: <why>."` : 'the owner is then asked by itself to accept it without a review: ask nothing about it yourself.'}`;
   const why =
     kind === 'before'
       ? `${CASE.before} the owner said yes to${facts.noRounds === 'off' ? '' : ', and nobody has reviewed it'}`

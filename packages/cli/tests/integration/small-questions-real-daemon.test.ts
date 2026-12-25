@@ -17,13 +17,13 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 setDefaultTimeout(180_000);
 
 const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/agenda.md');
-const WITH_TOPICS = join(import.meta.dir, '../../../core/asks/instructions/agenda-topics.md');
+const WITH_TOPICS = join(import.meta.dir, '../../../plugins/topics/instructions/agenda-topics.md');
 
 let daemon: RealDaemon;
 let scratch: string;
 
 beforeAll(async () => {
-  daemon = await bootRealDaemon([{ id: 'sm-lead', mode: 'auto' }]);
+  daemon = await bootRealDaemon([{ id: 'sm-lead', mode: 'auto' }], {}, { workOn: true });
   scratch = await mkdtemp(join(tmpdir(), 'fy-small-questions-'));
 });
 afterAll(async () => {

@@ -22,6 +22,7 @@ import type { AlertAbout, BoardCaller } from './lib/board/index.ts';
 import {
   ACCEPT,
   asksAgainWords,
+  endOf,
   type ItemApplied,
   LEAVE_OPEN,
   type NoReviewItems,
@@ -31,7 +32,7 @@ import {
 } from './lib/work/no-review-service.ts';
 import { roundsHere } from './lib/work/no-rounds.ts';
 import { named, plural, type RealChange, shortSha } from './lib/work/real-change.ts';
-import { neverTiny } from './lib/work/never-tiny.ts';
+import { fourAtTheEnd } from './lib/work/never-tiny.ts';
 import { quickDoneOwed } from './lib/work/quick-path.ts';
 import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding } from './lib/work/review-gate.ts';
 
@@ -152,9 +153,11 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   const asks = new UnreviewedAsks(needs.asks);
   const topics = new AsksSpecTopics(needs.asks, needs.projectName);
 
-  /** The task's own topic, else its project's one standing topic for the owner's yes. */
-  const topicOf = async (task: Task): Promise<string> => {
-    const own = task.work.topic ?? (await topics.standing(task.projectId));
+  /** The task's own topic, else its project's one standing topic for the owner's yes. While topics are off: its own, or none. */
+  const topicOf = async (task: Task): Promise<string | undefined> => {
+    const off = topics.off();
+    const own = task.work.topic ?? (off ? undefined : await topics.standing(task.projectId));
+    if (own === undefined && off) return undefined;
     if (own === undefined) throw new Error('no topic could be made to ask on');
     return AskIdSchema.parse(own.id);
   };
@@ -179,7 +182,8 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
             needs.warn(`the names of what changed are not in the history of ${formatTaskRef(task)}: ${String(error)}`),
           );
       if (why === 'unseen') {
-        const four = neverTiny(task);
+        const four = fourAtTheEnd(task);
+        const ends = endOf(task) === 'built' ? 'Built' : 'Done';
         // The sentence is the owner's to read first, and it is the same for each of the four.
         return await asks.raise(entry, {
           task,
@@ -198,12 +202,16 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
             .replaceAll(/^/gmu, '- '),
           whereWeAre: `${inWords(task)} waits at work until you accept it.`,
           presses: [
-            { id: ACCEPT, label: 'Accept it', detail: 'It counts as finished on your word.' },
-            { id: LEAVE_OPEN, label: 'Leave it open', detail: `It stays at work, and ${again}.` },
+            { id: ACCEPT, label: 'Accept it', detail: `It moves to ${ends} on your word.` },
+            {
+              id: LEAVE_OPEN,
+              label: 'Leave it open',
+              detail: 'Nothing moves. This stays here, so you can accept it later.',
+            },
           ],
           recommended: LEAVE_OPEN,
           why: 'Only the ferret that did it has seen it, so look at it yourself before you accept it.',
-          after: 'Accept finishes the task and tells its ferret. Leave it open changes nothing.',
+          after: `Accept moves the task to ${ends} and tells its ferret. Leave it open changes nothing.`,
         });
       }
       await asks.raise(entry, {
@@ -309,7 +317,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
       const choice = answer.answer.choice;
       if (choice !== ACCEPT && choice !== (item.why === 'no-plan' ? REVIEW_IT : LEAVE_OPEN))
         return { refused: 'that is not one of the answers this question offers', kind: 'final' };
-      return await service.answered(item, choice, answer.answerId, committed);
+      return await service.answered(item, choice, answer.answerId, committed, text);
     },
   };
 }

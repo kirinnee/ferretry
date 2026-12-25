@@ -1,11 +1,12 @@
 /**
- * The two views Asks puts in the app, built for one daemon's client: the "Waiting on you" screen and a ferret's own asks
- * above its composer. Loaded on first use (`../index.ts`), so the app half imports no React until one is drawn.
+ * The views Asks puts in the app, built for one daemon's client: the "Waiting on you" screen, a ferret's own asks
+ * above its composer, a task's on its page. Loaded on first use (`../index.ts`), so the app half imports no React until one is drawn.
  */
 import { daemonOfClient } from '@ferretry/app';
 import type { PanelProps, PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { createHomeNeedsPanel } from '../features/home/home-needs-panel.tsx';
 import { FerretAsksPanel } from '../features/asks/ferret-asks-panel.tsx';
+import { TaskQuestionsPanel } from '../features/asks/task-questions-panel.tsx';
 import { WaitingScreen } from '../features/asks/waiting-screen.tsx';
 
 export function createSurfaces(client: PluginClient) {
@@ -15,6 +16,8 @@ export function createSurfaces(client: PluginClient) {
     'ferret-asks': ({ subject }: PanelProps) =>
       subject === undefined ? null : <FerretAsksPanel client={client} daemon={daemon} ferret={subject} />,
     'home-needs': createHomeNeedsPanel(client),
+    'task-questions': ({ subject }: PanelProps) =>
+      subject === undefined ? null : <TaskQuestionsPanel client={client} daemon={daemon} task={subject} />,
   };
 }
 

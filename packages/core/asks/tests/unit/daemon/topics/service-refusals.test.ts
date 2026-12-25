@@ -79,7 +79,7 @@ describe('the asks service refuses', () => {
     expect([made.status, made.status === 200 ? '' : JSON.stringify(made.body)]).toEqual([200, '']);
     const id = (jsonBody(made) as { id: string }).id;
     await expect(rig.service().document(who, id as never)).rejects.toThrow(
-      /is an agenda made the old way .*fy topic agenda show/u,
+      /is an agenda made the old way .*fy agenda doc show/u,
     );
   });
 

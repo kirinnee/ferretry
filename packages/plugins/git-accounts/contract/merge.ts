@@ -118,6 +118,9 @@ export const MergeGrantsState = defineState({
 export const MERGE_GRANTS_ENDED =
   'Per-session merge grants have ended and allow nothing. Leave to merge is now given per topic: the owner runs `fy topic autonomy <id> own`.';
 
+/** The same sentence without the part on topics, while the Topics plugin is off. */
+export const MERGE_GRANTS_ENDED_WITHOUT_TOPICS = 'Per-session merge grants have ended and allow nothing.';
+
 /** The answer to a delete or a list: the old records still on disk, none of which allows anything. */
 export const MergeGrantsAnswerSchema = z.strictObject({ grants: z.array(MergeGrantSchema).max(500) });
 export type MergeGrantsAnswer = z.infer<typeof MergeGrantsAnswerSchema>;

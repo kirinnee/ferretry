@@ -213,14 +213,18 @@ export async function asksHalf(
       body?: unknown,
       standing: CallStanding = ownerStanding(),
       governance?: CallerGovernance,
+      query: Readonly<Record<string, string>> = {},
     ): Promise<Answered> {
-      const handler = half.routes[key];
+      // The topic object's five routes are built here and mounted by the Topics plugin, from its own view.
+      const topicRoutes = (asksV2For('topics') as { readonly topicRoutes?: Readonly<Record<string, RouteHandler>> })
+        .topicRoutes;
+      const handler = half.routes[key] ?? topicRoutes?.[key];
       if (handler === undefined) throw new Error(`no handler for ${key}`);
       const [method, path] = key.split(' ') as [string, string];
       const request: ApiRequest = {
         method,
         path,
-        query: new Map(),
+        query: new Map(Object.entries(query).map(([name, value]) => [name, [value]])),
         // A client sends a fresh request id with every call; a human's answer is refused without one.
         headers: new Map([['x-fy-request-id', crypto.randomUUID()]]),
         arrival: testArrival(owner()),

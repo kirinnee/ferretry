@@ -12,7 +12,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * push service host is answered and counted, nothing leaves the machine).
  *
  * The same journeys run with Agenda OFF (`work` absent, the default) and ON (`work: on`), and must buzz the same: a `--buzz` notice exactly
- * once, a quiet notice and an ordinary `fy agenda add` not at all. A card's own ask buzzes through the same subscriber (the
+ * once, a quiet notice and an ordinary `fy agenda add` not at all (while the Agenda is off that verb only says so). A card's own ask buzzes through the same subscriber (the
  * host-level `ask-buzz.test.ts` in Access); a card's ask cannot be raised by a verb, so it is not repeated here.
  */
 
@@ -105,8 +105,9 @@ describe.each([
     for (let waited = 0; waited < 20_000 && (await pushes(daemon)) < before + 1; waited += 250) await Bun.sleep(250);
     await Bun.sleep(500);
     expect(await pushes(daemon)).toBe(before + 1);
-    const again = await daemon.fy('f1', ['agenda', 'ls', '--ferret', 'f1']);
-    expect(again.code).toBe(0);
+    const again = await daemon.call('GET', '/v1/ferrets/f1/agenda');
+    expect(again.status, again.text).toBe(200);
+    expect(again.text).toContain('Relay is down');
     await Bun.sleep(500);
     expect(await pushes(daemon)).toBe(before + 1);
     expect(await readFile(join(daemon.home, 'state/access/ask-buzzes.jsonl'), 'utf8')).toContain('"kind":"notice"');
@@ -128,8 +129,8 @@ describe.each([
       'Two regions are near',
       '--json',
     ]);
-    expect(added.err).toBe('');
-    expect(added.code).toBe(0);
+    if (workOn) expect([added.err, added.code]).toEqual(['', 0]);
+    else expect([added.err, added.code]).toEqual([expect.stringContaining('Agenda is turned off'), 69]);
     await Bun.sleep(1_500);
     expect(await pushes(daemon)).toBe(before);
   });
