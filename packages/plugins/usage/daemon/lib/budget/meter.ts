@@ -159,6 +159,8 @@ export class SpendMeter {
   readonly #reads: ReadFlights | undefined;
   /** The last list of ferrets did not come in time: every amount reads "at least" until one does. */
   #listLate = false;
+  /** This refresh used an answer that came late before (not a fresh one). */
+  #oldAnswer = false;
   #tracks = new Map<string, FerretTrack>();
   #nowMs = 0;
   #measured = false;
@@ -183,8 +185,10 @@ export class SpendMeter {
   async #wait<T>(key: string, make: () => Promise<T>): Promise<T | typeof NO_ANSWER> {
     if (this.#reads === undefined) return await make().catch((): typeof NO_ANSWER => NO_ANSWER);
     const answer = await this.#reads
-      .read(key, make, this.timing?.waitMs ?? METER_WAIT_MS)
+      .read(key, make, this.timing?.waitMs ?? METER_WAIT_MS, true)
       .catch((): typeof NO_ANSWER => NO_ANSWER);
+    // An old answer (one that came late and is used again) makes every amount of this refresh "at least": a ferret may have started since.
+    if (this.#reads.usedKept(key)) this.#oldAnswer = true;
     return answer === LATE || answer === BUSY ? NO_ANSWER : answer;
   }
 
@@ -199,6 +203,7 @@ export class SpendMeter {
    */
   async refresh(sinceMs: number, nowMs: number, budgeted: ReadonlySet<string> = new Set()): Promise<void> {
     this.#nowMs = nowMs;
+    this.#oldAnswer = false;
     const listed = await this.#wait('ferrets', async () => await this.ports.ferrets(sinceMs));
     // A list that did not come is a mark of THIS refresh (no amount reads whole until one has come), never of the tracks: what was held stays,
     // and the next list that answers makes every ferret what it was.
@@ -446,7 +451,7 @@ export class SpendMeter {
     let requests = 0;
     // Before the first whole refresh nothing is measured: no ferret is known, so $0 would read as "measured completely".
     let partial =
-      startMs < windowFloor(this.#nowMs, WINDOW_SPAN_MS) || this.#archiveOpen || !this.#measured || this.#listLate;
+      startMs < windowFloor(this.#nowMs, WINDOW_SPAN_MS) || this.#archiveOpen || !this.#measured || this.#listLate || this.#oldAnswer;
     for (const track of this.#tracks.values()) {
       // The logins this ferret may have spent on: its history, its cells, its login now; every budgeted one when not known.
       const touched = new Set<string>(track.history ?? []);

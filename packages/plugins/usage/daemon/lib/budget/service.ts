@@ -149,13 +149,14 @@ const toldKey = (login: string, period: BudgetPeriod, startMs: number, hardUsd: 
  * ends before 58 s of the kernel's clock whatever answers (a wait is never longer than what is left of that): config 5 + measure 15, then the list of what runs
  * (5) and the stops (no new one starts after 20 s; the publish runs beside them), under the minute the tick runs at.
  */
-export const LIMITS = {
+const LIMITS = {
   configMs: 5_000,
   refreshMs: 15_000,
   publishMs: 10_000,
   /** No new stop of a login starts after this long; the ones not asked by then are asked next minute (and the notice waits for them). */
   startMs: 20_000,
-  liveMs: 5_000,
+  /** The list of what runs on ONE login: it holds only that login, and an old list is never used, so it gets more time than the others. */
+  liveMs: 15_000,
   relocateMs: 3_000,
   stopMs: 20_000,
   /** A read of the told record, the last session, the alternative. */
@@ -273,7 +274,7 @@ export class BudgetService {
     const startedMs = this.ports.nowMs();
     // CONFIG. A configuration that is late or refuses is not "no budgets": the LAST limits read stay (and nothing is closed on them).
     const read = await this.#reads
-      .read('config', async () => await this.ports.config(), LIMITS.configMs)
+      .read('config', async () => await this.ports.config(), LIMITS.configMs, true)
       .catch((): typeof LATE => LATE);
     const fresh = read === LATE || read === BUSY ? undefined : read;
     if (fresh !== undefined) this.#lastConfig = fresh;
