@@ -1310,7 +1310,7 @@ describe('re-attempting a send under its original id', () => {
           busyTyped: true,
         });
         should(ledger.only().matchText).equal(terminal.typed[0]);
-        should(record).match({ fate: 'accepted', busyTyped: true });
+        should(record).match({ fate: 'queued', busyTyped: true });
       }
     });
 
@@ -1326,7 +1326,7 @@ describe('re-attempting a send under its original id', () => {
 
       const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
 
-      should(withheld).be.instanceof(SendPaneNotReady);
+      should(withheld).be.instanceof(SendRetypeWithheld);
       should(terminal.calls).not.containEql('queue');
       should(ledger.only()).match({ untyped: true });
     });
