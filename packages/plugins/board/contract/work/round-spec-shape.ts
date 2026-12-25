@@ -241,7 +241,13 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
   const bodyOf = (line: SpecLocatedLine): string => line.body.replace(BOX, '').trim();
   const leadOf = (line: SpecLocatedLine): string =>
     line.kind === 'item' ? line.lead.replace(BOX, '') : `${/^\s*/u.exec(line.source)?.[0] ?? ''}- `;
-  const topItems = goalLines.filter(line => line.kind === 'item' && line.top && bodyOf(line) !== '');
+  // A goal written without its bullet (`G1: a`) holds its id as well: the next goal is numbered after it.
+  const topItems = goalLines.filter(
+    line =>
+      ((line.kind === 'item' && line.top) ||
+        (line.kind === 'prose' && !wrapped.has(line.index) && GOAL_LEAD.test(tickedInside(bodyOf(line))))) &&
+      bodyOf(line) !== '',
+  );
   // A goal written without its bullet (`G1: a` on a line of its own) is a goal; a bullet is form. A sentence is one only by guess.
   const items = goalLines.filter(
     line =>

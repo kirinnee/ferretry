@@ -396,6 +396,12 @@ describe('shapeMakeSpec: the small points of the second reading', () => {
     expect(readMakeSpec(shaped.markdown).ok).toBe(true);
   });
 
+  test('the id of a goal written without a bullet is counted: the next goal is numbered after it', () => {
+    const shaped = shapeMakeSpec(spec('G1: a\n- second', '- run: bun test'));
+    expect(shaped.markdown).toContain('- G1: a\n- G2: second');
+    expect(readMakeSpec(shaped.markdown).ok).toBe(true);
+  });
+
   test('a path that ends in a dot is an argument, not the end of a sentence', () => {
     for (const command of ['go test ./...', 'eslint .', 'biome check .']) {
       const shaped = shapeMakeSpec(spec('- G1: a', `- ${command}`));
