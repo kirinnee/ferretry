@@ -135,7 +135,12 @@ export default definePlugin({
     ],
   },
   instructions: [
-    { id: 'asks', text: 'instructions/asks.md', when: { role: 'lead' } },
+    // Each text speaks of its own thing only; a text about two is given only where both run (docs/launch-settings.md, "Texts stack").
+    { id: 'asks', text: 'instructions/agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    { id: 'agenda-topics', text: 'instructions/agenda-topics.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'topics', text: 'instructions/topics.md', when: { role: 'lead' } },
+    { id: 'writing', text: 'instructions/writing.md', when: { role: 'lead' } },
     { id: 'notify', text: 'instructions/notify.md', when: { role: 'lead' } },
   ],
 });

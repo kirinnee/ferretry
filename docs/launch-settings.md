@@ -305,6 +305,10 @@ snapshot reads the words through `instructionText`, and `fyd` answers it from `p
 words. A declaration without that map reaches no ferret, and a file the map cannot read is left out rather than guessed.
 `scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
 
+- **Texts stack.** A plugin's text speaks of its own thing only: it says "ask the owner", never where. Where the owner reads is said by one text, `agenda.md` (the agenda on) or `chat.md` (off).
+  A rule about two plugins is a few lines of their own, given only while both run (`when.withPlugin`): `agenda-topics.md`, `tasks-agenda.md` (`tasks-chat.md` with the agenda off), `tasks-topics.md`. The loop's text (`loops.md`) alone says when a loop is worth it.
+  `scripts/gen/tests/ferret-texts.test.ts` puts the texts together for each combination and holds three things: no word of what is off, nothing twice, at most 10,118 characters for all of them.
+
 ### Ferretry's own rules
 
 The words Ferretry itself tells every ferret stand as `instruction` launch parts, written into every harness home like a plugin's
@@ -325,7 +329,7 @@ switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did:
 
 - **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` is not a
   permission and withholds no instruction: the chat draws the ferret's agenda line, and the reminder at the end of a turn says to raise
-  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`asks.md`, `notify.md`), which reach a lead
+  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`agenda.md`, or `chat.md` with the agenda off, and `notify.md`), which reach a lead
   whatever the switch says. `fy instructions` says this on the Agenda line, and tells a helper (`FY_SUB_FERRET=1`): "not for a helper;
   report to your lead". A new section added to the wrapper's lists must be said here or named in
   `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.

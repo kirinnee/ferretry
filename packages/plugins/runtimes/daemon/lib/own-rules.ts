@@ -12,7 +12,7 @@
  * `after` step, once all the others have. An absent switch is off, as it always was for the wrapper.
  *
  * AGENDA MODE IS NOT HERE. Its old text (`AGENDA_INSTRUCTION`) teaches verbs and an item shape 5.0 does not have; what still holds
- * is said by Asks' own instruction files (asks.md, notify.md), which every ferret that may raise an ask is given.
+ * is said by Asks' own instruction files (agenda.md, chat.md, notify.md), which every ferret that may raise an ask is given.
  */
 import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import {
