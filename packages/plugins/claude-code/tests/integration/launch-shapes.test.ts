@@ -182,6 +182,7 @@ describe('a Claude launch', () => {
     // The shapes are not all one launch: a chooser that stopped choosing would pass against a golden of its own.
     expect(new Set(seen.map(one => one.run)).size).toBeGreaterThan(60);
     expect(new Set(seen.map(one => one.home)).size).toBeGreaterThan(60);
+    seen.forEach((one, at) => console.log(`SEENROW ${at} ${one.run} ${one.home} ${one.record}`));
     expect(seen).toEqual(golden);
   });
 });
