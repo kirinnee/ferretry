@@ -6,12 +6,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { BrowserSocket, RelayCarrierSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import {
   PLACE_HELD_MS,
+  PLACE_HELD_SLOW_MS,
   PLACE_WAIT_MAX_MS,
   PROVING_AT_ONCE,
   ProvingPlaces,
   REDIALS_END_MS,
   REFUSED_REDIAL_MS,
   REFUSED_REDIALS_MAX,
+  SLOW_OPEN_MS,
 } from '../../../app/carriers/proving-places.ts';
 import { RACE_JOIN_CAP_MS } from '../../../app/carriers/router.ts';
 import { MAX_DIRECT_UNPROVEN_PER_PEER } from '../../../daemon/lib/relay/direct-carrier.ts';
@@ -59,6 +61,9 @@ describe('the places of one address', () => {
     const { dialled, dial } = gate();
     const [first, , third] = [dial(), dial(), dial()];
     expect(dialled.length).toBe(2);
+    dialled[0]?.onOpen?.();
+    dialled[1]?.onOpen?.();
+    expect(dialled.length).toBe(2);
     expect(third?.timed()).toBe(0);
     first?.socket.proved?.();
     expect(dialled.length).toBe(3);
@@ -96,6 +101,73 @@ describe('the places of one address', () => {
     expect(dialled.length).toBe(5);
   });
 
+  /** A page whose first session took long to open, and is in. */
+  const slowPage = () => {
+    const page = gate();
+    const first = page.dial();
+    page.timers.fireExactly(SLOW_OPEN_MS);
+    page.dialled[0]?.onOpen?.();
+    first.socket.proved?.();
+    return page;
+  };
+
+  test('on a slow link one dial opens at a time, and the next is timed from its own', () => {
+    const { timers, dialled, dial } = slowPage();
+    const [, rows, news] = [dial(), dial(), dial()];
+    expect(dialled.length).toBe(2);
+    timers.fireExactly(PLACE_HELD_MS);
+    expect(dialled.length).toBe(2);
+    expect(rows?.timed()).toBe(0);
+    timers.fireExactly(SLOW_OPEN_MS);
+    dialled[1]?.onOpen?.();
+    expect(dialled.length).toBe(3);
+    expect(rows?.timed()).toBe(1);
+    // Two prove themselves now: the last one needs a place as well as its turn.
+    timers.fireExactly(SLOW_OPEN_MS);
+    dialled[2]?.onOpen?.();
+    expect(dialled.length).toBe(3);
+    rows?.socket.proved?.();
+    expect(dialled.length).toBe(4);
+    expect(news?.timed()).toBe(1);
+  });
+
+  test('a link that opens quickly, and one that has become quick again, has two opening at once', () => {
+    const quick = gate();
+    const first = quick.dial();
+    quick.dialled[0]?.onOpen?.();
+    // The second passes after it opened: that says nothing about how long it took.
+    quick.timers.fireExactly(SLOW_OPEN_MS);
+    first.socket.proved?.();
+    for (let more = 0; more < 3; more += 1) quick.dial();
+    expect(quick.dialled.length).toBe(3);
+    const again = slowPage();
+    for (let more = 0; more < 3; more += 1) again.dial();
+    expect(again.dialled.length).toBe(2);
+    again.dialled[1]?.onOpen?.();
+    expect(again.dialled.length).toBe(3);
+    again.dialled[1]?.onClose?.(1006, '');
+    expect(again.dialled.length).toBe(4);
+  });
+
+  test('the session that showed the address answers is gone: the next no longer waits for the one that is opening', () => {
+    const { dialled, dial } = slowPage();
+    dial();
+    dial();
+    expect(dialled.length).toBe(2);
+    dialled[0]?.onClose?.(1006, '');
+    expect(dialled.length).toBe(3);
+  });
+
+  test('on a slow link, too, an address that swallows a dial does not hold up the rest for long: ten seconds', () => {
+    const { timers, dialled, dial } = slowPage();
+    dial();
+    dial();
+    timers.fireExactly(PLACE_HELD_MS);
+    expect(dialled.length).toBe(2);
+    timers.fireExactly(PLACE_HELD_SLOW_MS - PLACE_HELD_MS);
+    expect(dialled.length).toBe(3);
+  });
+
   test('a socket that opened keeps its place however slowly it proves itself, for the machine counts it', () => {
     const { timers, dialled, dial } = gate();
     const [first] = [dial(), dial(), dial(), dial()];
@@ -120,16 +192,35 @@ describe('the places of one address', () => {
     expect(dialled.length).toBe(5);
   });
 
-  test('a dial that finds no place in fifteen seconds fails, so the walk can try another carrier', () => {
+  test('a dial that waits fifteen seconds while nothing moves there fails, so the walk can try another carrier', () => {
     const { timers, dialled, dial } = gate();
     dial();
     dial();
-    const third = dial();
     dialled[0]?.onOpen?.();
     dialled[1]?.onOpen?.();
+    const third = dial();
     timers.fireExactly(PLACE_WAIT_MAX_MS);
     expect(third.closes).toEqual([1006]);
     expect(dialled.length).toBe(2);
+  });
+
+  test('the fifth of a page on a very slow link still gets its turn: whoever opens or proves itself before it renews its wait', () => {
+    const { timers, dialled, dial } = slowPage();
+    const [second, third, , fifth] = [dial(), dial(), dial(), dial()];
+    dialled[1]?.onOpen?.();
+    timers.fireExactly(PLACE_WAIT_MAX_MS);
+    expect(fifth?.closes).toEqual([]);
+    dialled[2]?.onOpen?.();
+    second?.socket.proved?.();
+    timers.fireExactly(PLACE_WAIT_MAX_MS);
+    expect(fifth?.closes).toEqual([]);
+    expect(dialled.length).toBe(4);
+    dialled[3]?.onOpen?.();
+    third?.socket.proved?.();
+    expect(dialled.length).toBe(5);
+    expect(fifth?.timed()).toBe(1);
+    timers.fireExactly(PLACE_WAIT_MAX_MS);
+    expect(fifth?.closes).toEqual([]);
   });
 
   test('what an ended socket still says after a redial touches nothing', () => {

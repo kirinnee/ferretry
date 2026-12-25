@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
+import { type ReadPress, readPress } from '@ferretry/app/ui';
 import type { BodyReadState } from './conversation-bodies.ts';
 
 export interface ConversationBodyControl {
@@ -6,7 +7,7 @@ export interface ConversationBodyControl {
   readonly load: (id: string, owner?: symbol) => Promise<void>;
   readonly cancel?: (id: string, owner?: symbol) => void;
   readonly holes?: ReadonlyMap<string, { readonly loading: boolean; readonly error?: string }>;
-  readonly fillGap?: (id: string) => Promise<void>;
+  readonly fillGap?: (id: string, press?: ReadPress) => Promise<void>;
 }
 export const ConversationBodyContext = createContext<ConversationBodyControl | null>(null);
 
@@ -82,7 +83,12 @@ export function ConversationGap({ id }: { readonly id: string }) {
   return (
     <div ref={host} className="px-3 py-1 text-meta text-muted" data-conversation-gap={id} role="status">
       {hole.error === undefined ? null : <span>Couldn’t fill this gap: {hole.error} </span>}
-      <button type="button" className="underline" disabled={hole.loading} onClick={() => void control?.fillGap?.(id)}>
+      <button
+        type="button"
+        className="underline"
+        disabled={hole.loading}
+        onClick={() => void control?.fillGap?.(id, readPress(true))}
+      >
         {hole.loading ? 'Loading missing rows…' : 'Load missing rows'}
       </button>
     </div>
