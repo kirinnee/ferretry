@@ -23,7 +23,7 @@ const stale = (id: string): TaskView =>
   );
 
 /** A board that answers the stale query in two pages (so the walk across pages is read), and nothing else. */
-const board = (stuck: () => readonly TaskView[]): BoardApi =>
+const board = (stuck: () => readonly TaskView[], cardOf: (id: string) => TaskView | undefined): BoardApi =>
   new Proxy({} as BoardApi, {
     get: (_target, property) => {
       if (property === 'then') return undefined;
@@ -32,6 +32,7 @@ const board = (stuck: () => readonly TaskView[]): BoardApi =>
           query.cursor === undefined
             ? { cards: stuck().slice(0, 1), nextCursor: stuck().length > 1 ? 'next' : null }
             : { cards: stuck().slice(1), nextCursor: null };
+      if (property === 'card') return async (id: string) => cardOf(id);
       if (property === 'orphanedCards') return async () => ({ cards: [] });
       if (property === 'cardWaits') return async () => [];
       return async () => undefined;
@@ -40,7 +41,11 @@ const board = (stuck: () => readonly TaskView[]): BoardApi =>
 
 const online: FetchPort = { request: async () => new Response('', { status: 401 }) };
 
-const world = (stuck: () => readonly TaskView[], withBoard = true) => {
+const world = (
+  stuck: () => readonly TaskView[],
+  withBoard = true,
+  cardOf: (id: string) => TaskView | undefined = () => undefined,
+) => {
   const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-22T08:00:00.000Z' });
   const ferrets = new FakeFerrets();
   Object.assign(ferrets, { rosterComplete: async () => true });
@@ -54,7 +59,7 @@ const world = (stuck: () => readonly TaskView[], withBoard = true) => {
     conversation: fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never }),
     asks,
     usage: () => undefined,
-    board: () => (withBoard ? board(stuck) : undefined),
+    board: () => (withBoard ? board(stuck, cardOf) : undefined),
     runtimes: () => fakeRuntimes(),
     terminals: () => fakeTerminals([], {}),
     monotonicMs: () => fake.kernel.clock.nowMs(),
@@ -82,6 +87,31 @@ describe('the way up for stuck work, through the real subsystem', () => {
       should([...(await pass(40)), ...said()]).containEql('2 things are stuck');
       tasks = [];
       should(await pass(11)).not.containEql('2 things are stuck');
+    } finally {
+      disarm();
+    }
+  });
+
+  it('should keep the item while a task is only woken by a reminder, and close it when the card itself moves', async () => {
+    // Arrange
+    let tasks: readonly TaskView[] = [stale('F1')];
+    let woken: TaskView | undefined;
+    const { subsystem, pass, said } = world(
+      () => tasks,
+      true,
+      () => woken,
+    );
+    const disarm = subsystem.arm();
+    try {
+      // Act + Assert: stuck, and listed after the first hour
+      should([...(await pass(70)), ...said()]).containEql('One thing is stuck');
+      // the board no longer calls it stale (its ferret woke for a reminder), the card has not moved: the row stays
+      tasks = [];
+      woken = taskView({ owner: 'nora', assignee: 'nora', id: 'F1' as never }, { activity: 'active' });
+      should(await pass(11)).containEql('One thing is stuck');
+      // the card moves (it is gone from the board): the row leaves and the item closes
+      woken = undefined;
+      should(await pass(11)).not.containEql('One thing is stuck');
     } finally {
       disarm();
     }

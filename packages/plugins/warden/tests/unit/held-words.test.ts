@@ -229,6 +229,31 @@ describe('the words of a held Warden change', () => {
     for (const sentence of sentences) expect(sentence.length, sentence).toBeLessThanOrEqual(159);
   });
 
+  test('the Jev sentence fits the approval window at the highest allowed daily amount and with no limit', () => {
+    const dear = wardenLoosens({}, {
+      layers: { jev: true },
+      caps: { jevUsdPerDay: 100 },
+      guard: { usdPerMillionInputTokens: 1 },
+    } as never);
+    const free = wardenLoosens({}, { layers: { jev: true }, guard: { usdPerMillionInputTokens: 0 } } as never);
+    for (const sentence of [...dear, ...free].filter(line => line.startsWith('Jev (TypeSafe AI)')))
+      expect(sentence.length, sentence).toBeLessThanOrEqual(159);
+    expect(dear.some(line => line.endsWith('may spend up to $100.00 a day'))).toBe(true);
+    // A person may write more places: as written while short (0.0625), rounded UP past four places, never past 159 characters.
+    const written = (amount: number) =>
+      wardenLoosens({}, {
+        layers: { jev: true },
+        caps: { jevUsdPerDay: amount },
+        guard: { usdPerMillionInputTokens: 1 },
+      } as never).find(line => line.startsWith('Jev (TypeSafe AI)')) ?? '';
+    expect(written(0.0625)).toEndWith('may spend up to $0.0625 a day');
+    expect(written(0.123456789012)).toEndWith('may spend up to $0.1235 a day');
+    expect(written(99.9999999)).toEndWith('may spend up to $100 a day');
+    for (const amount of [0.0625, 0.123456789012, 99.9999999, 99.99999, 100, 0.000001])
+      expect(written(amount).length, String(amount)).toBeLessThanOrEqual(159);
+    expect(free.some(line => line.endsWith('has no daily limit'))).toBe(true);
+  });
+
   test('every added login is named, never cut to "and N more"', () => {
     const names = [1, 2, 3, 4, 5, 6].map(n => `claude-llm${String(n)}`);
     const [sentence] = wardenLoosens({}, { accounts: names.map(agent => ({ agent, model: 'claude-opus-5-6' })) });
