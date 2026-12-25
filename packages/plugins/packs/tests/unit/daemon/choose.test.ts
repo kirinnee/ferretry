@@ -229,7 +229,8 @@ describe('the model check of a ferret’s start', () => {
     const verdict = check({ by: 'ferret', model: 'astra', bypass: 'I really want it' });
     expect(verdict.ok).toBe(false);
     if (verdict.ok) return;
-    expect(verdict.sentence).toContain('--bypass does not open that');
+    expect(verdict.sentence).toContain('no reason opens that');
+    expect(verdict.sentence).not.toContain('--bypass "');
     expect(verdict.sentence).toContain('Allowed now: A, B');
   });
 
