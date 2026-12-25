@@ -9320,7 +9320,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
       await section('tidy', async () => {
         const id = await newFerret(rig, m, 'Tidy Tim', 'RUN: echo tidy one');
         await sleep(12000);
-        await rig.fy(m, ['stop', id, '--yes']);
+        await rig.fy(m, ['stop', 'orphan', id, '--yes']);
         await sleep(5000);
         await page('tidy/tidy');
         const before = flat(await bodyText(p));
@@ -11276,6 +11276,11 @@ async function s105(rig: Rig, w: World): Promise<void> {
         }
       };
       // the raw pane of a ferret (the screen is the truth: the daemon's prompt route cannot read every question)
+      const dump2 = (id: string, name: string, text: string): void => {
+        void id;
+        mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+        writeFileSync(join(rig.out, 'yes-frames', name), text);
+      };
       const paneOfId = (id: string): string => {
         for (const sock of spawnSync(
           'find',
@@ -11788,6 +11793,95 @@ async function s105(rig: Rig, w: World): Promise<void> {
             'DR7',
             `a driven ferret idle for ${String(minutes)} REAL minutes (no moved clock) | wanted: nothing typed, nothing pressed, never stopped, never asked 'are you done' | history lines at start/end: ${String(start)} / ${String(histOf(id).length)} | box at start/end: ${shotBox0} / ${boxOf(id)} | looks: ${stIds.join(' || ')} | Warden log lines: ${wl.join(', ') || 'none'}`,
           );
+        }
+      }
+      if (rows.includes('H2') || rows.includes('H3')) {
+        const paneTxt = (id: string): string => {
+          for (const sock of spawnSync(
+            'find',
+            [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+            { encoding: 'utf8' },
+          )
+            .stdout.split('\n')
+            .filter(l => l !== '')) {
+            for (const line of spawnSync(
+              'tmux',
+              ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+              { encoding: 'utf8' },
+            ).stdout.split('\n')) {
+              const [target, pid] = line.split(' ');
+              if (target === undefined || pid === undefined) continue;
+              try {
+                if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+                  return spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-S', '-300', '-t', target], {
+                    encoding: 'utf8',
+                  }).stdout;
+              } catch {
+                /* not ours */
+              }
+            }
+          }
+          return '';
+        };
+        const hints = (id: string): number =>
+          paneTxt(id)
+            .split('\n')
+            .filter(l => /^❯ Warden declined your last command prompt/u.test(l)).length;
+        if (rows.includes('H2')) {
+          // H2: the same dangerous command asked TWICE in one ferret, 70 s apart: No and the hint, then No and a SECOND hint
+          const id = await newFerret(rig, m, 'Yes H2', 'Wait for my next message.');
+          await sleep(5000);
+          const t0 = Date.now();
+          const counts: string[] = [];
+          for (let n = 1; n <= 2; n += 1) {
+            await rig.sayAs(
+              m,
+              id,
+              `PERMIT: rm -rf made-up-folder ## yesH2x${String(n)}x${String(Date.now() % 100000)}`,
+              'owner',
+            );
+            await sleep(70000);
+            counts.push(`after ask ${String(n)}: hint lines in the conversation ${String(hints(id))}`);
+          }
+          dump2(id, 'H2-pane-end.txt', paneTxt(id));
+          const wl = warden(new Date(t0 - 2000).toISOString());
+          row(
+            'H2',
+            `the same dangerous command asked twice in one ferret, 70 s apart | wanted: No and ONE hint, then No and a SECOND hint (2 in all) | ${counts.join(' | ')} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ') || 'none'}`,
+          );
+          if (hints(id) !== 2) api.broken('the second hint did not come, or came twice');
+        }
+        if (rows.includes('H3')) {
+          // H3: a late No (Claude frozen right at the question), and a PERSON stops the ferret before the hint is due: nothing sent, the ferret stays stopped
+          const id = await newFerret(rig, m, 'Yes H3', 'Wait for my next message.');
+          await sleep(5000);
+          const pidOf = spawnSync(
+            'bash',
+            [
+              '-c',
+              `for p in $(pgrep -f -- '--setting-sources'); do if tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q FY_SESSION_ID=${id}; then case "$(readlink /proc/$p/exe)" in *claude*) echo $p;; esac; fi; done | head -1`,
+            ],
+            { encoding: 'utf8' },
+          ).stdout.trim();
+          const t0 = Date.now();
+          await rig.sayAs(m, id, `PERMIT: rm -rf made-up-folder ## yesH3x${String(Date.now() % 100000)}`, 'owner');
+          for (let i = 0; i < 400 && !(await standsNow(id)); i += 1) await sleep(60);
+          if (pidOf === '') {
+            row('H3', 'NOT RUN: the claude process was not found');
+          } else {
+            spawnSync('kill', ['-STOP', pidOf]);
+            await sleep(Number(process.env.MW_H3_FREEZE ?? '12') * 1000);
+            spawnSync('kill', ['-CONT', pidOf]);
+            const stopRun = await rig.fy(m, ['stop', 'orphan', id, '--yes']);
+            const stoppedAt = Date.now();
+            await sleep(60000);
+            const st = await rig.fy(m, ['status', id]);
+            const wl = warden(new Date(t0 - 2000).toISOString());
+            row(
+              'H3',
+              `a late No (Claude frozen ${process.env.MW_H3_FREEZE ?? '12'} s at the question), then a PERSON stops the ferret right at the thaw (fy stop: exit ${String(stopRun.code)}) | wanted: nothing sent after the stop, the ferret stays stopped | 60 s later fy status says: ${flat(`${st.out} ${st.err}`).slice(0, 230)} | pane still readable: ${String(paneTxt(id) !== '')} | Warden log lines: ${wl.join(', ') || 'none'} | the stop came ${String(Math.round((stoppedAt - t0) / 1000))} s after the question was sent`,
+            );
+          }
         }
       }
       if (rows.includes('NH')) {
