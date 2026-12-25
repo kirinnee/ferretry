@@ -12,6 +12,20 @@ export interface SessionExitRead {
   resumedAt?(ferret: FerretId): Promise<string | undefined>;
 }
 
+/** Whether the ferret holds a declared wait that has not run out (no deadline is open); a registry that cannot be read counts as open. */
+function hasOpenWait(core: FerretsCore, ferret: FerretId): boolean {
+  try {
+    const wait = core.registry.waitingOf(ferret);
+    if (wait === undefined) return false;
+    if (wait.until === undefined) return true;
+    const until = Date.parse(wait.until);
+    const now = Date.parse(core.ports.now());
+    return !Number.isFinite(until) || !Number.isFinite(now) || until > now;
+  } catch {
+    return true;
+  }
+}
+
 /** The instant of the ferret's latest `session.resumed` line (`FerretsApi.lastResumedAt`); `undefined` on any doubt. */
 export async function lastResumedAt(core: FerretsCore, ferret: FerretId): Promise<string | undefined> {
   const session = core.ports.session as (FerretSessionPort & SessionExitRead) | undefined;
@@ -25,6 +39,10 @@ export async function lastResumedAt(core: FerretsCore, ferret: FerretId): Promis
  * finished (`SAY_NOTHING`) and keeps today's text for every other answer.
  */
 export async function endedBetweenTurns(core: FerretsCore, ferret: FerretId): Promise<boolean | undefined> {
+  // A declared wait (`fy signal waiting`) ends the turn and leaves only `awaiting_user` in the journal, so the journal alone says
+  // "finished" for a ferret that is waiting on something the restart may have killed. It is read BEFORE the journal: an open wait,
+  // or a wait that cannot be read, is not finished: today's text is typed.
+  if (hasOpenWait(core, ferret)) return false;
   // The daemon's session files serve both halves (`SessionFiles.port`); a port without the read answers nothing.
   const session = core.ports.session as (FerretSessionPort & SessionExitRead) | undefined;
   const from = await session?.exitedFrom?.(ferret).catch(() => undefined);

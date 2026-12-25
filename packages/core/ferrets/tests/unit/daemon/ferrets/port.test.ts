@@ -51,6 +51,37 @@ test('endedBetweenTurns says yes only for a ferret whose last reported state was
   expect(await ferretsPort(unbound.service, 'warden').endedBetweenTurns!(unbound.id)).toBeUndefined();
 });
 
+test('endedBetweenTurns is false for a ferret holding an OPEN declared wait: its journal says awaiting_user, but it waits on something a restart may have killed', async () => {
+  const f = additivesFixture({ session: { exitedFrom: async () => 'awaiting_user' } as never });
+  const port = ferretsPort(f.service, 'warden');
+  const at = (offsetMs: number): string => new Date(Date.parse(f.ports.now()) + offsetMs).toISOString();
+  const since = at(-60_000);
+  // no wait: finished, as before
+  expect(await port.endedBetweenTurns!(f.id)).toBe(true);
+  // open: its deadline is ahead, or it named none
+  f.registry.putWaiting(f.id, { since, until: at(3_600_000) });
+  expect(await port.endedBetweenTurns!(f.id)).toBe(false);
+  f.registry.putWaiting(f.id, { since, condition: 'a peer' });
+  expect(await port.endedBetweenTurns!(f.id)).toBe(false);
+  // over: the deadline has passed, the turn was finished
+  f.registry.putWaiting(f.id, { since, until: at(-1_000) });
+  expect(await port.endedBetweenTurns!(f.id)).toBe(true);
+  // cleared again
+  f.registry.putWaiting(f.id, undefined);
+  expect(await port.endedBetweenTurns!(f.id)).toBe(true);
+});
+
+test("endedBetweenTurns is false when the declared wait cannot be read: no read is today's text", async () => {
+  const f = additivesFixture({ session: { exitedFrom: async () => 'awaiting_user' } as never });
+  const port = ferretsPort(f.service, 'warden');
+  Object.assign(f.registry, {
+    waitingOf: () => {
+      throw new Error('the registry could not be read');
+    },
+  });
+  expect(await port.endedBetweenTurns!(f.id)).toBe(false);
+});
+
 test('lastResumedAt is the time of the latest resume line the session files serve; every doubt is unknown', async () => {
   let at: string | undefined = '2026-12-25T01:00:00.000Z';
   let throws = false;
