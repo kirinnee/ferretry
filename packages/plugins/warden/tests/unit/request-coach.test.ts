@@ -106,6 +106,19 @@ describe('the request coach', () => {
     should(world.sent).have.length(1);
   });
 
+  it('should name the notice, not the item, while the Agenda plugin is off, asked at each word', async () => {
+    const { world, ports } = stand();
+    let on = false;
+    const coach = new WardenRequestCoach({ ...ports, agendaOn: () => on });
+    await coach.look();
+    should(world.sent[0]?.message).containEql('fy notify');
+    should(world.sent[0]?.message).not.containEql('fy agenda');
+    on = true;
+    world.fleet = [idle('ryu', { turnStateAt: '2026-12-19T20:00:30.000Z' })];
+    await coach.look();
+    should(world.sent[1]?.message).containEql('fy agenda add');
+  });
+
   it('should coach the ferret again when it ends another turn on a question', async () => {
     const { world, coach } = stand();
     await coach.look();

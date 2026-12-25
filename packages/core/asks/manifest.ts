@@ -135,6 +135,6 @@ export default definePlugin({
     { id: 'asks', text: 'instructions/agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
     { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
     { id: 'writing', text: 'instructions/writing.md', when: { role: 'lead' } },
-    { id: 'notify', text: 'instructions/notify.md', when: { role: 'lead' } },
+    { id: 'notify', text: 'instructions/notify.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
   ],
 });
