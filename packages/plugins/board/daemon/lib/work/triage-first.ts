@@ -55,7 +55,7 @@ const topNeedsTriage = (top: Pick<Task, 'ask' | 'askedBy' | 'dropped' | 'work'>)
 
 /** The refusal: one sentence, with the command to run (on the top task: that is the one that is his ask). */
 export const triageFirstSentence = (top: Pick<Task, 'id'>): string =>
-  `${formatTaskRef(top)} is the owner's own ask, so it is triaged before a helper starts on it: run \`fy task triage ${formatTaskRef(top)} --kind <find-out|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> [--loop <yes|no> --loop-why "<one line>" for a make task]\` (a \`--no <question>\` answer needs \`--discovery <inquiry>\`; a helper asks its lead to run it).`;
+  `${formatTaskRef(top)} is the owner's own ask, so it is triaged before a helper starts on it: run \`fy task triage ${formatTaskRef(top)} --kind <find-out|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>" [--loop <yes|no> --loop-why "<one line>" for a make task]\` (a \`--no <question>\` answer needs \`--discovery <inquiry>\`; a helper asks its lead to run it).`;
 
 /** Why a task is still in New, and what the reader does about it. */
 export interface NewHold {
