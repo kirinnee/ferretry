@@ -22,6 +22,20 @@ test('Board fills the slot the agenda offers for an item’s work, by its name',
   expect(board).toContain(`panel('${String(slot)}', { id: 'item-work'`);
 });
 
+/** The fields of an interface as its file writes them: name and type, comments left out. */
+const fieldsOf = (text: string | undefined, name: string): readonly string[] => {
+  const body = new RegExp(`export interface ${name} \\{([\\s\\S]*?)\\n\\}`, 'u').exec(text ?? '')?.[1] ?? '';
+  return [...body.matchAll(/readonly (\w+\??: [^;]+);/gu)].map(field => field[1] ?? '');
+};
+
+test('the slot hands over the props Board reads, field for field: else the tab is empty', () => {
+  const [agenda, board] = texts('agenda/contract/slots.ts', 'board/app/views/item-work.tsx') ?? [];
+  if (agenda === undefined) return;
+  const given = fieldsOf(agenda, 'AgendaItemWorkSlotProps');
+  expect(given.length).toBeGreaterThan(0);
+  expect(fieldsOf(board, 'ItemWorkProps')).toEqual(given);
+});
+
 test('the agenda listens to the event Board publishes when a task moves, by its name', () => {
   const [agenda, board] = texts('agenda/app/hooks/use-decision-ranking.ts', 'board/contract/hooks.ts') ?? [];
   if (agenda === undefined) return;
