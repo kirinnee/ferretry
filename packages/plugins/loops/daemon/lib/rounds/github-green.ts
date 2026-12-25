@@ -1,8 +1,10 @@
 /**
  * ARE GITHUB'S OWN CHECKS GREEN ON THE COMMIT ABOUT TO BE MERGED. The loop pushes nothing, so when it passes a commit GitHub has not seen
  * it: the pass speaks for the review and for the commands run here, and for nothing GitHub runs. A ferret's merge needs both, so the
- * proof for a merge asks GitHub at that moment (`judged.ts`). Yes only when all of this was read: every check reported on the commit
- * is green, and each one the plan names or the target branch requires is among them. Whatever cannot be read is no.
+ * proof for a merge asks GitHub at that moment (`judged.ts`). Yes only when each check the plan names or the target branch requires has
+ * passed on the commit, and nothing reported there has failed. SILENCE IS NEVER GREEN: seconds after a push GitHub reports nothing, and
+ * a job that waits for another is not listed before its turn. So where neither the plan nor the branch names a check there is nothing to
+ * wait for, and the answer is no: the owner merges. Whatever cannot be read is no.
  */
 import type { JudgedPull } from '../../../contract/index.ts';
 import type { RoundCi } from './ports.ts';
@@ -28,7 +30,8 @@ export const greenOnGitHub = async (
   if (required.kind === 'unknown') return false;
   const read = await ci.checksOn(asked.project, repo, asked.head);
   if (read.kind !== 'read') return false;
-  if (!read.checks.every(each => each.sha === asked.head && each.status === 'pass')) return false;
-  const green = new Set(read.checks.map(each => each.name));
-  return [...asked.named, ...(required.kind === 'required' ? required.names : [])].every(each => green.has(each));
+  const here = read.checks.filter(each => each.sha === asked.head);
+  const green = new Set(here.filter(each => each.status === 'pass').map(each => each.name));
+  const wanted = [...asked.named, ...(required.kind === 'required' ? required.names : [])];
+  return wanted.length > 0 && wanted.every(each => green.has(each)) && !here.some(each => each.status === 'fail');
 };
