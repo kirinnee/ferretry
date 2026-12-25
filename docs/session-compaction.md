@@ -87,10 +87,10 @@ prints them on one page), and the messages it still owes a reply to. The text is
   keeps the transcript line with what it shows, and says plainly that short messages sent before the clear are not listed anywhere. After
   a compaction the conversation is the same one, so its transcript line is unchanged.
 
-The page `fy agenda all` hands over after a compaction also holds the owner's rules first (`docs/agenda.md`, "The owner's rules a
+The page `fy agenda all` hands over after a compaction or a `/clear` also holds the owner's rules first (`docs/agenda.md`, "The owner's rules a
 ferret keeps"): they are never the part the 8 KB limit cuts, and a daemon without the route gives the page as it was.
 
-## The texts after a compaction name the owner's rules
+### The texts name the owner's rules
 
 The three texts a ferret reads after it loses its context (the summary request, the re-read list and the page the hook prints) name the
 owner's standing rules beside its topics and items, so a ferret that holds a rule and no topic still knows to look:
@@ -99,6 +99,6 @@ owner's standing rules beside its topics and items, so a ferret that holds a rul
   says the ferret will read "the agenda, the rules and the owed messages" again.
 - **The re-read list** (Codex always; Claude when the page cannot be had) names `fy agenda all`, which prints the rules first, and
   `fy agenda rules` for the rules alone.
-- **The page** (Claude) opens its third item with "Your rules, topics and open agenda items are printed below".
+- **The page** (Claude, after a compaction and after a `/clear`) says in the item before the last, "Your rules, topics and open agenda items are printed below".
 
 What the page prints when the topics are late is not in this text: `fy agenda all` itself decides it (`packages/core/asks/cli/lib/all.ts`).

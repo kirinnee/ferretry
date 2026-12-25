@@ -765,7 +765,7 @@ export default definePlugin({
           { flag: '-f, --file <path>', help: 'the spec as Markdown (- reads standard input)' },
           {
             flag: '--template <kind>',
-            help: 'print the spec template of a kind (find-out | make | act | watch) and write nothing',
+            help: 'print the spec template of a kind (find-out | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
           },
           { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],

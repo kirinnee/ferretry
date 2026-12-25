@@ -290,6 +290,8 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
         'Your context was cleared, so all of your earlier context is gone. This is session sess-42.',
       );
       should(out).not.containEql('compacted');
+      // The rules a ferret keeps are on that page too: after a clear it is told so, as after a compaction.
+      should(out).containEql('Your rules, topics and open agenda items are printed below');
       should(out).containEql(`${folderOf('sess-42')}/${ferretTurnFile(1)}`);
       should(out).containEql('A107  [choice]  ANSWERED, your turn');
       should(out).containEql('fy transcript sess-42 --tail');
