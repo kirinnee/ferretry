@@ -285,10 +285,6 @@ const DEFAULT_FEED_REDIAL_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 1
 /** A link signal replaces a dial in flight only when that dial is at least this old. */
 const FEED_SIGNAL_SPACING_MS = 1_000;
 
-/** The shortest and the longest {@link DaemonClient.firstAnswers} waits; between them, four times what the inventory took. */
-const FIRST_ANSWERS_FLOOR_MS = 500;
-const FIRST_ANSWERS_CAP_MS = 15_000;
-
 /** A stream that may not be dialled now, told so after its handle was given back, as every other end of a stream is. */
 function deniedSocket(listeners: SocketListeners): TransportSocket {
   const told = setTimeout(
@@ -328,10 +324,6 @@ export class DaemonClient {
   readonly #sockets = new Set<OpenSocket>();
   readonly #changeListeners = new Set<() => void>();
   readonly #versionListeners = new Set<() => void>();
-  /** Every request sent and not answered yet. */
-  readonly #underway = new Set<Promise<unknown>>();
-  /** How long the last inventory read took, its dial included: what this link needs for one answer. */
-  #inventoryTookMs = 0;
   readonly #awayListeners = new Set<() => void>();
   #inventory: Inventory | undefined;
   /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
@@ -763,23 +755,6 @@ export class DaemonClient {
     for (const id of ids) this.#fetched.add(id);
   }
 
-  /**
-   * Resolves once everything the page has asked by now is answered. One session answers in the order the answers are ready and
-   * never sends two at once, so what is heavy and can wait (the signed plugin list) goes after what a person is looking at.
-   * One slow answer holds it no longer than this link explains.
-   */
-  async firstAnswers(): Promise<void> {
-    // The calls that waited for the inventory leave in this turn of the page, some after whoever heard of it first.
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-    const longest = Math.min(FIRST_ANSWERS_CAP_MS, Math.max(FIRST_ANSWERS_FLOOR_MS, 4 * this.#inventoryTookMs));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<void>(resolve => {
-      timer = setTimeout(resolve, longest);
-    });
-    await Promise.race([Promise.allSettled([...this.#underway]), late]);
-    clearTimeout(timer);
-  }
-
   /** The body of `GET /v1/plugins/list` (the signed list), unparsed: the loader verifies it. Rejects on a refusal. */
   async readPluginList(signal?: AbortSignal): Promise<unknown> {
     const answer = await this.#sent({
@@ -950,7 +925,6 @@ export class DaemonClient {
 
   async #read(): Promise<void> {
     const read = ++this.#readCount;
-    const began = this.#clock();
     this.#beginOpening();
     const listing = within(
       signal => this.#transport.request({ method: 'GET', path: parseRouteKey(INVENTORY_ROUTE).path, signal }),
@@ -963,7 +937,6 @@ export class DaemonClient {
     let absent: boolean;
     try {
       const answer = await listing;
-      this.#inventoryTookMs = this.#clock() - began;
       inventory = inventoryFromAnswer(answer);
       // A daemon that is starting, or stopping: it says nothing about its plugins yet.
       unanswered = answer.status >= 500;
@@ -1335,15 +1308,10 @@ export class DaemonClient {
     if (this.#refused) throw deviceRefused();
     const generation = this.#generation;
     let answer: TransportAnswer;
-    let asked: Promise<TransportAnswer> | undefined;
     try {
-      asked = this.#transport.request(request);
-      this.#underway.add(asked);
-      answer = await asked;
+      answer = await this.#transport.request(request);
     } catch (error) {
       throw this.#failed(error, request.signal);
-    } finally {
-      if (asked !== undefined) this.#underway.delete(asked);
     }
     if (answer.status === 401 && this.#need(answer)?.kind === 'unlock') {
       if (generation === this.#generation) this.#lockedAnswer = answer;

@@ -15,8 +15,6 @@ export interface ConversationQuery {
   readonly beforeId?: string;
   readonly after?: string;
   readonly afterId?: string;
-  /** The most rows of the page; absent, the most the machine gives. */
-  readonly max?: number;
 }
 export interface ConversationAround extends ConversationPage {
   readonly hit: string;
@@ -57,12 +55,7 @@ interface Hole {
   query: ConversationQuery | undefined;
   readonly direction?: 'down';
   pending?: Promise<void>;
-  /** Not filled by itself before the live rows have come this far: they bring what is missing, and most often close it. */
-  until?: ChatLogRow['version'];
 }
-
-const older = (a: ChatLogRow['version'], b: ChatLogRow['version']): boolean =>
-  a.epoch < b.epoch || (a.epoch === b.epoch && a.seq < b.seq);
 
 /**
  * How long the rows stay on screen after the machine called their log gone. A machine that has just started says it until its
@@ -70,12 +63,6 @@ const older = (a: ChatLogRow['version'], b: ChatLogRow['version']): boolean =>
  * time, not in answers: a lost link brings none, and what this device may not read any more must not stay.
  */
 export const GONE_ROWS_MS = 5_000;
-
-/**
- * How many rows a chat opened again asks for ahead of its live ones. Few: everything else the page reads waits behind them on the
- * same connection.
- */
-export const AHEAD_ROWS = 10;
 
 /** History lives beside the shared sync object, never in its cache or its resume version. */
 export class ConversationHistory {
@@ -101,8 +88,6 @@ export class ConversationHistory {
   #pending: Promise<void> | undefined;
   readonly #holes = new Map<string, Hole>();
   #stopped = false;
-  /** The one ask of {@link #askAhead} was made, or the live rows were there first. */
-  #aheadOver = false;
 
   constructor(private readonly deps: HistoryDeps) {}
   readonly get = (): ConversationHistoryView => this.#view;
@@ -173,7 +158,6 @@ export class ConversationHistory {
     if (this.#stopped || object === this.#object) return;
     const previous = this.#object;
     this.#object = object;
-    if (object.status === 'live') this.#aheadOver = true;
     const { absent, missing } = this.#view;
     // A reader that has only just started has the log and no row of it yet: that is not the log being back.
     if (
@@ -222,7 +206,6 @@ export class ConversationHistory {
       object.version?.epoch === previous.version?.epoch
     ) {
       this.#say({ status: object.status, heldAt: object.status === 'live' ? undefined : object.asOf });
-      this.#fillReached(object);
       return;
     }
     let rows = readConversationRows(object.value);
@@ -280,75 +263,11 @@ export class ConversationHistory {
     });
     for (const [id, hole] of this.#holes)
       if (!previousHoles.has(id) && hole.pending === undefined) void this.fillGap(id);
-    this.#fillReached(object);
-    if (object.status === 'stale') void this.#askAhead();
-  }
-
-  /**
-   * THE NEW MESSAGE GOES FIRST. A chat opened again draws the rows this device kept; its live rows come over a connection of
-   * their own, dialled only when the first one has answered. On a slow link that is many seconds, so what came after the kept
-   * rows is asked for ONCE per opened chat, over the connection that stands first. When that is more than {@link AHEAD_ROWS},
-   * the newest rows are asked for instead, once, and stand behind a gap: the message a person came back for is the last one.
-   *
-   * Device Sync stays the truth. This only adds rows of the same log: another epoch, a refusal, or an answer that comes after the
-   * live rows changes nothing here. It says nothing about the chat being current, so the "as of" mark stays; and the live rows
-   * merge over these by version.
-   */
-  async #askAhead(): Promise<void> {
-    if (this.#aheadOver) return;
-    const newest = this.#view.rows.findLast(row => row.damaged === undefined && !this.#holes.has(row.id));
-    if (newest === undefined) return;
-    this.#aheadOver = true;
-    const next = await this.#ahead({ afterId: newest.id, max: AHEAD_ROWS });
-    if (next === undefined) return;
-    // The kept row goes with them: the machine said that they follow it, also where a version between them has no row.
-    if (next.below !== 'more') {
-      if (next.rows.length > 0) this.#addAhead([newest, ...next.rows]);
-      return;
-    }
-    const last = await this.#ahead({ max: AHEAD_ROWS });
-    if (last === undefined) return;
-    // A tool's result whose call is behind the gap says nothing yet.
-    const first = last.rows.findIndex(row => row.kind !== 'tool-result');
-    if (first >= 0) this.#addAhead(last.rows.slice(first));
-  }
-
-  /** One page ahead of the live rows, or nothing when it says nothing about what is drawn now. */
-  async #ahead(query: ConversationQuery): Promise<ConversationPage | undefined> {
-    const generation = this.#generation;
-    const page = await this.deps.page(query).catch(() => undefined);
-    if (this.#stopped || generation !== this.#generation || this.#object?.status !== 'stale') return undefined;
-    return page?.head?.epoch === this.#epoch ? page : undefined;
-  }
-
-  #addAhead(rows: readonly ChatLogRow[]): void {
-    const last = rows.at(-1);
-    const ordered = rows.every((row, index) => {
-      const before = rows[index - 1];
-      return row.damaged === undefined && (before === undefined || older(before.version, row.version));
-    });
-    if (last === undefined || !ordered) return;
-    const before = new Set(this.#holes.keys());
-    const inserted = this.#insert(rows);
-    for (const [id, hole] of this.#holes) if (!before.has(id)) hole.until = last.version;
-    this.#say(inserted);
-  }
-
-  /** The live rows have come as far as the rows ahead of them: a gap that is still there is one they do not close. */
-  #fillReached(object: ObjectView): void {
-    if (object.status !== 'live' || object.version === undefined) return;
-    for (const [id, hole] of this.#holes) {
-      if (hole.until === undefined || older(object.version, hole.until)) continue;
-      hole.until = undefined;
-      void this.fillGap(id);
-    }
   }
 
   readonly fillGap = (id: string, press?: ReadPress): Promise<void> => {
     const hole = this.#holes.get(id);
     if (this.#stopped || hole === undefined) return Promise.resolve();
-    // Only a person's press fills it while the live rows are still on their way.
-    if (hole.until !== undefined && press?.quiet !== false) return Promise.resolve();
     if (hole.pending !== undefined) return hole.pending;
     this.#say({ holes: new Map(this.#view.holes).set(id, { loading: true }) });
     hole.pending = this.#recover(id, hole, press).finally(() => {

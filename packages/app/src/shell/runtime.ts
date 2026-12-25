@@ -955,23 +955,12 @@ export class ShellRuntime {
         ),
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
-    let listWaits = false;
     client.onChange(() => {
       if (blockedWhole()) {
         // A daemon blocked whole is asked nothing more, and no fetched half may send a frame through it.
         client.setFetched([]);
       } else if (!saidNothing(client.inventory)) {
-        const loader = this.loading.loaderOf(paired.daemon);
-        // THE FIRST LIST OF A PAGE GOES LAST: it is by far the largest answer of an opening page, and nothing it names runs yet.
-        // A later one (a reconnect) goes at once: it may take away what runs now.
-        if (loader?.snapshot.status !== 'unread') void loader?.refresh();
-        else if (!listWaits) {
-          listWaits = true;
-          void client.firstAnswers().then(() => {
-            listWaits = false;
-            if (this.loading.loaderOf(paired.daemon) === loader) void loader.refresh();
-          });
-        }
+        void this.loading.loaderOf(paired.daemon)?.refresh();
       }
       const live = standingsKey(this.surfaces, id => client.standing(id));
       // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next

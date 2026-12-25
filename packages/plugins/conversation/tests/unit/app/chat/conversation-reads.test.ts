@@ -25,8 +25,6 @@ test('UP and DOWN keep their own cursor direction and isolate an unreadable page
   expect(down.next).toBe('1.2');
   expect(down.below).toBe('start');
   expect(client.calls[1]?.query).toEqual({ afterId: row.id, max: '50' });
-  await readConversationPage(client, 'f', { afterId: row.id, max: 20 });
-  expect(client.calls[2]?.query).toEqual({ afterId: row.id, max: '20' });
 });
 test('AROUND sends exact identity and line start, and reads its bounded piece', async () => {
   const identity = '0123456789abcdef';

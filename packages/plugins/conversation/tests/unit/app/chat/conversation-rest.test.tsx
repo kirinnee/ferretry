@@ -43,15 +43,15 @@ test('offscreen bodies wait, visible bodies load, leaving cancels the queued rea
   }
 });
 test('a failed hole keeps its words and retries at its own position', async () => {
-  const retried: unknown[] = [];
+  const retried: string[] = [];
   const view = await mount(
     <ConversationBodyContext.Provider
       value={{
         states: new Map(),
         load: async () => {},
         holes: new Map([['gap:a', { loading: false, error: 'Invented disconnected host' }]]),
-        fillGap: async (id, press) => {
-          retried.push([id, press]);
+        fillGap: async id => {
+          retried.push(id);
         },
       }}
     >
@@ -63,8 +63,7 @@ test('a failed hole keeps its words and retries at its own position', async () =
   try {
     expect(view.container.textContent).toContain('Invented disconnected host');
     await interact(() => view.container.querySelector('button')!.click());
-    // A press says so: it fills a gap that waits for the live rows.
-    expect(retried).toEqual([['gap:a', { quiet: false }]]);
+    expect(retried).toEqual(['gap:a']);
     expect(view.container.firstElementChild?.textContent).toBe('Invented earlier rows');
     expect(view.container.lastElementChild?.textContent).toBe('Invented later rows');
   } finally {
@@ -83,15 +82,15 @@ test('X7 a search hole fills on approach without a button press', async () => {
     disconnect() {}
   }
   globalThis.IntersectionObserver = Observer as unknown as typeof IntersectionObserver;
-  const filled: unknown[] = [];
+  const filled: string[] = [];
   const view = await mount(
     <ConversationBodyContext.Provider
       value={{
         states: new Map(),
         load: async () => {},
         holes: new Map([['search-hole', { loading: false }]]),
-        fillGap: async (id, press) => {
-          filled.push([id, press]);
+        fillGap: async id => {
+          filled.push(id);
         },
       }}
     >
@@ -102,7 +101,7 @@ test('X7 a search hole fills on approach without a button press', async () => {
     expect(filled).toEqual([]);
     expect(typeof notify).toBe('function');
     await interact(() => notify([{ isIntersecting: true }]));
-    expect(filled).toEqual([['search-hole', undefined]]);
+    expect(filled).toEqual(['search-hole']);
   } finally {
     await view.unmount();
     globalThis.IntersectionObserver = original;

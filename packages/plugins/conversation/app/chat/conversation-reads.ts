@@ -38,10 +38,9 @@ export async function readConversationPage(
   query: ConversationQuery,
   press: ReadPress = {},
 ): Promise<ConversationPage> {
-  const { max = 50, ...place } = query;
   const raw = await client.call('GET /v1/ferrets/:ferretId/conversation-rows', {
     params: { ferretId },
-    query: { ...place, max: String(max) },
+    query: { ...query, max: '50' },
     ...press,
   });
   if (query.after !== undefined || query.afterId !== undefined) {

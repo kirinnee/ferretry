@@ -1,4 +1,4 @@
-import { describe, expect, jest, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import type { PasskeyHandler, PromptOrigin } from '../../../src/passkey/passkey.ts';
 import type { TransportRequest } from '../../../src/client/transport.ts';
@@ -32,62 +32,6 @@ describe('the plugin list and client-half reads', () => {
     expect(await bytes.client.readClientHalf(url)).toEqual(new Uint8Array([1, 2, 3]));
     expect(await daemon().client.readClientHalf(url)).toBeUndefined();
     expect(await daemon({ [`GET ${url}`]: () => json({ not: 'js' }) }).client.readClientHalf(url)).toBeUndefined();
-  });
-});
-
-describe('what is heavy goes after the first answers', () => {
-  test('it waits for a request sent in this turn of the page, answered or refused', async () => {
-    for (const end of ['answered', 'refused'] as const) {
-      let answer!: () => void;
-      const transport = new FakeTransport(
-        async () =>
-          await new Promise((resolve, reject) => {
-            answer = () => (end === 'answered' ? resolve(json({ entries: [] })) : reject(new Error('invented loss')));
-          }),
-      );
-      const client = new DaemonClient({ transport, surfaces: CORE });
-      let over = false;
-      const waited = client.firstAnswers().then(() => {
-        over = true;
-      });
-      const first = client.readPluginList().catch(() => undefined);
-      await Bun.sleep(20);
-      expect(over).toBe(false);
-      answer();
-      await first;
-      await waited;
-      expect(over).toBe(true);
-    }
-  });
-
-  test('with nothing on its way it ends at once, and one answer that never comes holds it no longer than the link explains', async () => {
-    const idle = daemon();
-    await idle.client.firstAnswers();
-    const stuck = new DaemonClient({
-      transport: new FakeTransport(async () => await new Promise(() => undefined)),
-      surfaces: CORE,
-    });
-    const turns = async () => {
-      for (let i = 0; i < 20; i++) await Promise.resolve();
-    };
-    jest.useFakeTimers();
-    try {
-      void stuck.readPluginList();
-      let over = false;
-      const waited = stuck.firstAnswers().then(() => {
-        over = true;
-      });
-      jest.advanceTimersByTime(1);
-      await turns();
-      jest.advanceTimersByTime(490);
-      await turns();
-      expect(over).toBe(false);
-      jest.advanceTimersByTime(20);
-      await waited;
-      expect(over).toBe(true);
-    } finally {
-      jest.useRealTimers();
-    }
   });
 });
 
