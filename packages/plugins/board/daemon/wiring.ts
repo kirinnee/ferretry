@@ -86,6 +86,7 @@ import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
+import { builtFirstWiring } from './built-first-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
@@ -544,9 +545,25 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     'fy',
   );
+  const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
+    (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
+  // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
+  const builtFirst = builtFirstWiring({
+    ...{ kernel, ferrets, store, machineId, focus, heldBy, boardOn, note },
+    ...{
+      conversation: needs.conversation,
+      tail: tailEvents,
+      roundRoles: needs.roundRoles,
+      tell: tellFerret,
+      warn: diagnostics.warn,
+    },
+    ...{ asks: unreviewed.asks, topicOf: unreviewed.topicOf, rounds: unreviewed.rounds },
+    standing: async task => await reviewStandingOf(task, reviews),
+  });
   const turnEnded = async (ferret: string): Promise<void> => {
-    await turnCheck
-      .check(ferret)
+    await builtFirst
+      .turnEnded(ferret)
+      .then(async judged => judged || (await turnCheck.check(ferret)))
       .catch((error: unknown) => diagnostics.warn(`the board turn check of ${ferret} failed: ${String(error)}`));
   };
 
@@ -587,7 +604,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
     // A spec's yes or a topic's word (E3'), or work no review can run for: its own entries, answered by its own service.
-    for (const part of [specs, unreviewed]) {
+    for (const part of [specs, unreviewed, builtFirst]) {
       const applied = await part.apply(entry, answer, committed);
       if (applied !== undefined) return applied;
     }
@@ -637,9 +654,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       diagnostics.warn(String(error instanceof Error ? error.message : error));
     }
   };
-
-  const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
-    (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
 
   // ── the Find: pages, deltas and counts, each bounded by a page and never the board whole (B3) ───────────────────
   const findViews = new FindViews({ store, machineId, activity, asks: askLinks, parents, clock });
@@ -719,6 +733,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await sweep.tick(signal);
       await drainWithoutHalting(signal);
       await unreviewed.tidy();
+      await builtFirst.tidy();
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,
