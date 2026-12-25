@@ -470,6 +470,8 @@ export interface WardenRuntimeState {
   readonly idleAlone?: IdleAloneMemory;
   /** The instants of the pushes of the last hour (ISO): the hour's cap survives a ferret that answered "done" and a daemon restart. */
   readonly idleAlonePushes?: readonly string[];
+  /** The boot id seen at the last daemon start: a different one at the next means the computer restarted (`idle-alone.ts`). */
+  readonly bootSeen?: string;
   /**
    * The ferrets the Warden pressed Enter for, or named on the stuck-input notice (`input-stuck.ts`), keyed by
    * session id, kept while each is flagged: what stops it pressing or noticing again every sweep.
@@ -591,6 +593,7 @@ const RuntimeStateSchema = z.object({
     )
     .optional(),
   idleAlonePushes: z.array(Instant).optional(),
+  bootSeen: z.string().max(200).optional(),
   idleAlone: z
     .record(
       z.string(),

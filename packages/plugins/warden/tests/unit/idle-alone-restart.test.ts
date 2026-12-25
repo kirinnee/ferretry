@@ -47,6 +47,8 @@ interface World {
   state: IdleAloneState;
   readonly pushes: Map<string, number>;
   readonly journal: string[];
+  /** What the sweep keeps between looks of one daemon start: whether it came after a computer restart (decided at the first look). */
+  latch: { decided: boolean; atMs?: number | undefined };
 }
 
 /** Look once a minute for `minutes` minutes, as the sweep does, carrying the state over. */
@@ -59,6 +61,8 @@ async function look(
     errored?: ReadonlySet<string>;
     answersDone?: boolean;
     heldForHour?: { value: boolean };
+    /** What the daemon says of its boot and of the ferrets the core was handed; absent = the port has no such read. */
+    restart?: () => Promise<{ bootId: string | undefined; broughtBack: ReadonlySet<string> }>;
   },
 ): Promise<void> {
   for (let minute = 0; minute < options.minutes; minute += 1) {
@@ -68,7 +72,10 @@ async function look(
         queued: async () => 0,
         openItems: async () => 0,
         endedInError: async id => options.errored?.has(id) === true,
+        // The real port always answers; the ordinary world is one whose boot id is the one the Warden saw last.
+        restart: options.restart ?? (async () => ({ bootId: 'boot-now', broughtBack: new Set<string>() })),
       },
+      restartLatch: world.latch,
       sends: async id => (id === 'lead' ? [] : [send('lead', options.orderAt(id))]),
       nudge: async (id, message) => {
         if (id === 'lead') return;
@@ -98,14 +105,16 @@ const worldOf = (ferrets: readonly FerretSummary[], revivedAtMs?: number): World
   fleet: [lead, ...ferrets.map(real)],
   state:
     revivedAtMs === undefined
-      ? {}
+      ? { bootSeen: 'boot-now' }
       : {
+          bootSeen: 'boot-now',
           revive: {
             sessions: Object.fromEntries(ferrets.map(f => [f.id, { revivedAt: iso(revivedAtMs) }])),
           },
         },
   pushes: new Map(),
   journal: [],
+  latch: { decided: false },
 });
 
 describe('after a computer restart nothing that rested unreported before the revive is pushed', () => {
@@ -161,5 +170,120 @@ describe('at most twenty pushes an hour, in all, even when every push is answere
     const total = [...world.pushes.values()].reduce((sum, count) => sum + count, 0);
     expect(total).toBe(2 * IDLE_ALONE_PER_HOUR);
     expect(world.journal).toContain('fleet.warden_idle_alone_resumed');
+  });
+});
+
+describe('every road that starts a ferret again after a restart is read as brought back', () => {
+  const ten = Array.from({ length: 10 }, (_, index) => summary(`r${String(index)}`));
+  const old = () => T0 - 180 * MINUTE;
+  const boot =
+    (bootId: string | undefined, broughtBack: readonly string[] = []) =>
+    async () => ({
+      bootId,
+      broughtBack: new Set(broughtBack),
+    });
+  const total = (world: World): number => [...world.pushes.values()].reduce((sum, count) => sum + count, 0);
+  const afterRestart = (): World => {
+    const world = worldOf(ten);
+    world.state = { bootSeen: 'boot-before' };
+    return world;
+  };
+
+  it('the core brings ten back after a computer restart (Warden "resume alone" off, no revive memory): 0 pushes in 60 minutes', async () => {
+    const world = afterRestart();
+    await look(world, { from: T0 + 3 * MINUTE, minutes: 60, orderAt: old, restart: boot('boot-now') });
+    expect(total(world)).toBe(0);
+    expect(world.state.bootSeen).toBe('boot-now');
+  });
+
+  it('the Warden revives ten (its memory): 0; five revived and five by the core: 0', async () => {
+    const mixed = afterRestart();
+    mixed.state = {
+      bootSeen: 'boot-before',
+      revive: { sessions: Object.fromEntries(ten.slice(0, 5).map(f => [f.id, { revivedAt: iso(T0 + MINUTE) }])) },
+    };
+    await look(mixed, { from: T0 + 3 * MINUTE, minutes: 60, orderAt: old, restart: boot('boot-now') });
+    expect(total(mixed)).toBe(0);
+  });
+
+  it('one of them with a NEW order after the restart: pushed once; one whose turn ended in an error: pushed once', async () => {
+    const world = afterRestart();
+    await look(world, {
+      from: T0 + 3 * MINUTE,
+      minutes: 60,
+      orderAt: id => (id === 'r3' ? T0 + 90_000 : old()),
+      errored: new Set(['r5']),
+      restart: boot('boot-now'),
+    });
+    expect([...world.pushes].sort()).toEqual([
+      ['r3', 1],
+      ['r5', 1],
+    ]);
+  });
+
+  it('a boot id that cannot be told, or a read that throws, is read as a restart: 0', async () => {
+    const unknown = worldOf(ten);
+    await look(unknown, { from: T0 + 3 * MINUTE, minutes: 30, orderAt: old, restart: boot('unknown') });
+    expect(total(unknown)).toBe(0);
+    const failing = worldOf(ten);
+    failing.state = { bootSeen: 'boot-now' };
+    await look(failing, {
+      from: T0 + 3 * MINUTE,
+      minutes: 30,
+      orderAt: old,
+      restart: async () => {
+        throw new Error('no boot');
+      },
+    });
+    expect(total(failing)).toBe(0);
+  });
+
+  it('the core was handed the ferrets (take() missed its two seconds, same boot): 0; one with a new order: 1', async () => {
+    const forty = Array.from({ length: 40 }, (_, index) => summary(`h${String(index)}`));
+    const world = worldOf(forty);
+    world.state = { bootSeen: 'boot-now' };
+    const ids = forty.map(f => f.id as string);
+    await look(world, {
+      from: T0 + 3 * MINUTE,
+      minutes: 60,
+      orderAt: id => (id === 'h9' ? T0 + 90_000 : old()),
+      restart: boot('boot-now', ids),
+    });
+    expect([...world.pushes]).toEqual([['h9', 1]]);
+  });
+
+  it('the daemon alone restarted (same boot id) and nobody was handed over: a cut turn is pushed once, as today', async () => {
+    const world = worldOf([summary('s1')]);
+    world.state = { bootSeen: 'boot-now' };
+    await look(world, { from: T0 + 3 * MINUTE, minutes: 30, orderAt: old, restart: boot('boot-now') });
+    expect([...world.pushes]).toEqual([['s1', 1]]);
+  });
+});
+
+describe('the rows kept while held back name only ferrets that still live', () => {
+  it('held for load: the row of a ferret that stands there stays, the row of one that is gone does not', async () => {
+    const live = real(summary('alive'));
+    const rows = [
+      { key: 'idle:alive', line: 'a', since: iso(T0) },
+      { key: 'idle:gone', line: 'b', since: iso(T0) },
+    ];
+    const done = await runIdleAlone({
+      idleAlone: { queued: async () => 0, openItems: async () => 0, endedInError: async () => false },
+      sends: async () => [],
+      nudge: async () => undefined,
+      journal: () => undefined,
+      fleet: [lead, live],
+      state: {},
+      enabled: true,
+      mayNudge: true,
+      overdue: new Set(),
+      watchSinceMs: T0,
+      cli: 'fy',
+      at: iso(T0 + 20 * MINUTE),
+      down: async () => false,
+      stretch: 3,
+      lastRows: rows,
+    });
+    expect(done.rows.map(row => row.key)).toEqual(['idle:alive']);
   });
 });

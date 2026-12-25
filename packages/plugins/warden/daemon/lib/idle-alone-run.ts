@@ -3,6 +3,7 @@
  * push woke nothing. Every read that cannot be made means "do nothing" for that ferret. Off, offline, a computer under load: nothing.
  */
 import {
+  afterComputerRestart,
   type IdleAloneAct,
   type IdleAloneMemory,
   type IdleAloneReads,
@@ -29,6 +30,11 @@ export interface WardenIdleAlonePort {
    * The way up: its lead, then the next above (the stops ladder's one `report`). Absent: the lead is told once, the old way.
    * A call that throws means do not act.
    */
+  /**
+   * What says this daemon start was a computer restart, and who was handed to the core's auto-resume: the boot id now, and the ferrets
+   * StateBootRecovery was asked about. A call that throws reads as a restart with nobody known.
+   */
+  readonly restart?: () => Promise<{ readonly bootId: string | undefined; readonly broughtBack: ReadonlySet<string> }>;
   readonly wayUp?: (stop: {
     readonly key: string;
     readonly ferret: string;
@@ -43,6 +49,8 @@ export interface IdleAloneState {
   readonly idleAlone?: IdleAloneMemory;
   /** The instants of the pushes of the last hour (ISO), kept beside the memory so that a restart does not empty the hour's cap. */
   readonly idleAlonePushes?: readonly string[];
+  /** The boot id the Warden saw at its last daemon start: a different one now means the computer restarted. */
+  readonly bootSeen?: string;
   /** The Warden's own memory of the ferrets it revived. */
   readonly revive?: { readonly sessions: Readonly<Record<string, { readonly revivedAt: string }>> };
 }
@@ -73,6 +81,11 @@ export interface IdleAloneRunInput<S extends IdleAloneState> {
   readonly heldForHour?: boolean;
   /** The rows of the last look: kept while the rule is held back, so an item does not leave "Stuck work" and come back as new. */
   readonly lastRows?: readonly IdleAloneRow[];
+  /**
+   * Decided ONCE per daemon start, at the first look: when this start came after a computer restart, the instant of the start (the
+   * service keeps this object between looks).
+   */
+  readonly restartLatch?: { decided: boolean; atMs?: number | undefined };
 }
 
 export interface IdleAloneRunResult<S> {
@@ -85,6 +98,16 @@ export interface IdleAloneRunResult<S> {
 }
 
 const OVERLOADED = 2;
+
+/** The last rows, kept while the rule is held back: only a ferret that still stands there (one that ended meanwhile has no row). */
+function stillLive(input: IdleAloneRunInput<IdleAloneState>): readonly IdleAloneRow[] {
+  const live = new Set(
+    idleAloneCandidates(input.fleet, Date.parse(input.at), { watchSinceMs: input.watchSinceMs }).map(
+      ({ child }) => `idle:${child.config.id}`,
+    ),
+  );
+  return (input.lastRows ?? []).filter(row => live.has(row.key));
+}
 
 /** One candidate's reads, or `undefined` when any of them could not be made. */
 async function readOne(
@@ -132,10 +155,10 @@ export async function runIdleAlone<S extends IdleAloneState>(
   if (input.stretch >= OVERLOADED) {
     if (input.heldForLoad !== true)
       input.journal('fleet.warden_idle_alone_held', { reason: 'load', stretch: input.stretch });
-    return { ...nothing, rows: input.lastRows ?? [], heldForLoad: true };
+    return { ...nothing, rows: stillLive(input), heldForLoad: true };
   }
   if (input.heldForLoad === true) input.journal('fleet.warden_idle_alone_resumed', { reason: 'load' });
-  if (await input.down()) return { ...nothing, rows: input.lastRows ?? [] };
+  if (await input.down()) return { ...nothing, rows: stillLive(input) };
   const nowMs = Date.parse(input.at);
   const memory = input.state.idleAlone ?? {};
   const candidates = idleAloneCandidates(input.fleet, nowMs, { watchSinceMs: input.watchSinceMs });
@@ -144,6 +167,17 @@ export async function runIdleAlone<S extends IdleAloneState>(
     const read = await readOne(input, port, sends, child, lead, memory[child.config.id]);
     if (read !== undefined) reads.set(child.config.id, read);
   }
+  // WHO WAS BROUGHT BACK, by any road: decided once at the first look (silence is the cheap mistake).
+  const latch = input.restartLatch;
+  const seen = await port.restart?.().catch(() => undefined);
+  if (latch !== undefined && !latch.decided) {
+    latch.decided = true;
+    latch.atMs = afterComputerRestart(seen?.bootId, input.state.bootSeen) ? input.watchSinceMs : undefined;
+  }
+  const revivedAt: Record<string, string> = Object.fromEntries(
+    Object.entries(input.state.revive?.sessions ?? {}).map(([id, record]) => [id, record.revivedAt]),
+  );
+  for (const id of seen?.broughtBack ?? []) revivedAt[id] ??= isoFromMs(input.watchSinceMs);
   const plan = planIdleAlone({
     candidates,
     reads,
@@ -153,9 +187,8 @@ export async function runIdleAlone<S extends IdleAloneState>(
     mayPush: input.mayNudge,
     cli: input.cli,
     nowMs,
-    revivedAt: Object.fromEntries(
-      Object.entries(input.state.revive?.sessions ?? {}).map(([id, record]) => [id, record.revivedAt]),
-    ),
+    revivedAt,
+    restartAtMs: latch?.atMs,
     recentPushes: (input.state.idleAlonePushes ?? []).map(at => Date.parse(at)).filter(Number.isFinite),
   });
   // The hour's cap: ONE line when it starts to hold a push back, and one when it lets go.
@@ -164,7 +197,8 @@ export async function runIdleAlone<S extends IdleAloneState>(
     input.journal('fleet.warden_idle_alone_resumed', { reason: 'hour' });
   const kept: Record<string, IdleAloneTold> = { ...plan.memory };
   for (const act of plan.acts) await carryOut(input, port, act, kept);
-  const { idleAlone: _before, idleAlonePushes: _pushes, ...rest } = input.state;
+  const { idleAlone: _before, idleAlonePushes: _pushes, bootSeen: _boot, ...rest } = input.state;
+  const bootNow = seen?.bootId;
   // The service's own list of push instants: the last hour only, so it stays small.
   const hourOf = [
     ...(input.state.idleAlonePushes ?? []).filter(at => nowMs - Date.parse(at) < 60 * 60_000),
@@ -174,6 +208,8 @@ export async function runIdleAlone<S extends IdleAloneState>(
     ...rest,
     ...(Object.keys(kept).length === 0 ? {} : { idleAlone: kept }),
     ...(hourOf.length === 0 ? {} : { idleAlonePushes: hourOf }),
+    // The boot this daemon saw, for the next start to compare with (never an unknown one).
+    ...(bootNow === undefined || bootNow === '' || bootNow === 'unknown' ? {} : { bootSeen: bootNow }),
   } as S;
   return { state, rows: plan.rows, heldForLoad: false, heldForHour: plan.heldForHour };
 }

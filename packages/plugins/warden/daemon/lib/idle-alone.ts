@@ -31,6 +31,10 @@
  * (`state.revive.sessions[id].revivedAt`, kept across a daemon restart). A ferret whose last order from anybody else is OLDER than that
  * rested unreported BEFORE it was brought back: the "started again" turn is not a new silence, so it is not pushed, not taken up and not
  * a row. A new order after the revive, or a last turn that ended in an error, counts as always.
+ * Every other road that starts a ferret again leaves no such memory: the core's auto-resume (also when the Warden's `take` misses its two
+ * seconds or the settings cannot be read) and a restart of the computer itself. So a daemon start that came after a computer restart
+ * (boot id changed, or unknown), and a ferret the core was handed (StateBootRecovery), read as brought back at the daemon's start. A
+ * restart of one ferret on its own (Restart CLI) is not covered: only the hour cap holds there.
  * The hour cap does not depend on any of that: the service's own list of push instants (kept in the state document, so a restart does not
  * empty it) holds the hour to {@link IDLE_ALONE_PER_HOUR} even when every ferret answers "done" and its memory goes away.
  *
@@ -228,6 +232,20 @@ export interface IdleAlonePlanInput {
   readonly revivedAt: Readonly<Record<string, string>>;
   /** The instants of the pushes of the last hour that the service remembers (they survive a ferret that answered "done"). */
   readonly recentPushes: readonly number[];
+  /**
+   * When this daemon started, if that start came after a computer restart (or the boot could not be told): every ferret is then read as
+   * brought back at that instant, whoever brought it (the Warden's revive, the core's auto-resume, a restart of its own).
+   */
+  readonly restartAtMs?: number | undefined;
+}
+
+/**
+ * Whether this daemon start came after a computer restart: the boot id differs from the one the Warden saw last, or it saw none, or
+ * either is unknown. Unknown reads as a restart: silence is the cheap mistake, a push is paid.
+ */
+export function afterComputerRestart(bootNow: string | undefined, bootSeen: string | undefined): boolean {
+  const known = (id: string | undefined): id is string => id !== undefined && id !== '' && id !== 'unknown';
+  return !known(bootNow) || !known(bootSeen) || bootNow !== bootSeen;
 }
 
 /** One ferret that is stuck NOW with no lead left to tell: a row of the one "Stuck work" item (its keeper adds the rows, this only names them). */
@@ -314,8 +332,9 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     const given = lastInputOf(reads.inbox, pushedMs);
     // BROUGHT BACK by the Warden: its last order is older than the revive = it rested unreported before. Nothing is said for it (an
     // error of the service, or a new order after the revive, counts as always).
-    const revivedMs = latestInstantMs(input.revivedAt[id]);
-    if (revivedMs !== undefined && (given?.atMs ?? 0) < revivedMs && !reads.endedInError) continue;
+    // The same after a computer restart, whoever started it again (the core's auto-resume leaves no revive memory).
+    const revivedMs = Math.max(latestInstantMs(input.revivedAt[id]) ?? 0, input.restartAtMs ?? 0);
+    if (revivedMs > 0 && (given?.atMs ?? 0) < revivedMs && !reads.endedInError) continue;
     const episode = idleAloneEpisode(child, given);
     // A new input is a new episode: what was remembered of the old one is let go.
     const told = previous?.episode === episode ? previous : undefined;

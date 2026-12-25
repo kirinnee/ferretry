@@ -789,6 +789,8 @@ export class WardenSweepService {
   private idleRows: readonly IdleAloneRow[] = [];
   private idleHeldForLoad = false;
   private idleHeldForHour = false;
+  /** Whether this daemon start came after a computer restart, decided at the first idle-alone look. */
+  private readonly idleRestart: { decided: boolean; atMs?: number | undefined } = { decided: false };
 
   /** The ferrets stuck NOW with no lead to tell, as rows of the one "Stuck work" item (empty until a sweep has looked). */
   idleAloneRows(): readonly IdleAloneRow[] {
@@ -1408,6 +1410,7 @@ export class WardenSweepService {
       heldForLoad: this.idleHeldForLoad,
       heldForHour: this.idleHeldForHour,
       lastRows: this.idleRows,
+      restartLatch: this.idleRestart,
     });
     this.idleRows = idled.rows;
     this.idleHeldForLoad = idled.heldForLoad;
