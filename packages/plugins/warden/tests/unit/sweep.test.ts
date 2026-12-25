@@ -18,6 +18,7 @@ import {
   type Harness,
   harness,
   journalTypes,
+  roomyCaps,
   session,
   triageable,
   unattended,
@@ -539,7 +540,7 @@ describe('escalating to a fleet warden', () => {
 
   it('should refuse a second escalation for an unchanged anomaly set', async () => {
     // Arrange
-    const subject = harness({ config: enabled(), fleet: [triageable('s1')] });
+    const subject = harness({ config: enabled({ caps: roomyCaps }), fleet: [triageable('s1')] });
     await subject.service.run({ force: false });
     subject.setFleet([triageable('s1'), session({ id: 'w0', label: WARDEN_LABEL, status: 'completed' })]);
 
@@ -552,7 +553,7 @@ describe('escalating to a fleet warden', () => {
 
   it('should escalate the same set again after a clean recovery', async () => {
     // Arrange
-    const subject = harness({ config: enabled(), fleet: [triageable('s1')] });
+    const subject = harness({ config: enabled({ caps: roomyCaps }), fleet: [triageable('s1')] });
     await subject.service.run({ force: false });
     const retired = session({ id: 'w0', label: WARDEN_LABEL, status: 'completed' });
     subject.setFleet([retired]);
