@@ -255,12 +255,20 @@ describe('at work it is a case only when it is known that nobody looks', () => {
   test.each<[string, Partial<ReturnType<typeof world>['now']>]>([
     ['a round passed it', { standing: { kind: 'passed', specVersion: 1 } }],
     ['the marks cannot be read', { standing: { kind: 'unreadable' } }],
+    ['it was decided that no loop builds it', { standing: { kind: 'no-loop' } }],
     ['nobody can say whether one can run', { rounds: { kind: 'unknown', why: 'git is slow', later: true } }],
     ['rounds were started', { started: true }],
     ['nobody can say whether they were', { started: undefined }],
   ])('%s: nothing is said', async (_name, facts) => {
     const w = world(PLANNED);
     Object.assign(w.now, facts);
+    expect(await w.service.turnEnded('f1')).toBe(true);
+    expect(w.heard).toEqual(QUIET);
+  });
+
+  test('a task with no plan that was decided no loop is told nothing: nobody has to start rounds', async () => {
+    const w = world();
+    w.now.standing = { kind: 'no-loop' };
     expect(await w.service.turnEnded('f1')).toBe(true);
     expect(w.heard).toEqual(QUIET);
   });

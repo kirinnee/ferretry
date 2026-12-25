@@ -6,6 +6,7 @@ import type { BoardProjectId, TaskId } from '../../../contract/index.ts';
 import { BoardFiles, BoardSwitchFiles } from '../../../daemon/adapters/projects/index.ts';
 import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
+import { KernelLoopDecisions } from '../../../daemon/adapters/store/loop-decisions.ts';
 import { KernelReviewMarks } from '../../../daemon/adapters/store/review-marks.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
 import { BoardUnavailableError, EMPTY_SWEEP_MEMORY } from '../../../daemon/lib/board/index.ts';
@@ -192,6 +193,82 @@ describe('the per-project board files over the state folder', () => {
   });
 });
 
+describe('the loop decisions file', () => {
+  const LOOPS = file('loops');
+  const AT = '2026-12-24T22:00:00.000Z';
+  const NO = { loop: 'no', why: 'easy to undo', by: 'ferret', at: AT } as const;
+  const setup = (on = true) => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    const loops = new KernelLoopDecisions(folder.port([LOOPS]), LOOPS as never, () => on, diagnostics);
+    return { folder, said, loops };
+  };
+
+  test('says nothing before a decision, then the decision; a later one for the same task replaces it', async () => {
+    const { loops } = setup();
+    expect(await loops.of('F1' as never)).toBeUndefined();
+    expect(await loops.withoutLoop('F1' as never)).toBe(false);
+
+    await loops.decide('F1' as never, NO);
+    expect(await loops.of('F1' as never)).toEqual(NO);
+    expect(await loops.withoutLoop('F1' as never)).toBe(true);
+
+    await loops.decide('F1' as never, { ...NO, loop: 'yes' });
+    expect((await loops.of('F1' as never)) as { loop: string }).toMatchObject({ loop: 'yes' });
+    expect(await loops.withoutLoop('F1' as never)).toBe(false);
+  });
+
+  test('is asked for only while Loops is live', () => {
+    expect(setup(true).loops.asked()).toBe(true);
+    expect(setup(false).loops.asked()).toBe(false);
+  });
+
+  test('reads a damaged file as unreadable and warns, never as "no loop"', async () => {
+    const { loops, folder, said } = setup();
+    folder.plant(LOOPS as never, '{ not json');
+
+    expect(await loops.of('F1' as never)).toBe('unreadable');
+    expect(await loops.withoutLoop('F1' as never)).toBe(false);
+    expect(said.length).toBe(2);
+    expect(folder.raw(LOOPS as never)).toBe('{ not json');
+  });
+
+  test('a decision whose file cannot be written warns and throws', async () => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    const real = folder.port([LOOPS]);
+    const unwritable = { ...real, update: async () => ({ ok: false as const, error: new Error('disk full') }) };
+    const loops = new KernelLoopDecisions(unwritable as never, LOOPS as never, () => true, diagnostics);
+
+    await expect(loops.decide('F1' as never, NO)).rejects.toThrow('the board loop decisions cannot be written');
+    expect(said.length).toBe(1);
+  });
+
+  test('a review mark standing answers no-loop for a task decided no, and asks for a review as before for the rest', async () => {
+    const REVIEWS = file('reviews');
+    const folder = new MemoryStateFolder();
+    const { diagnostics } = warnings();
+    const loops = new KernelLoopDecisions(folder.port([LOOPS]), LOOPS as never, () => true, diagnostics);
+    const marks = new KernelReviewMarks(
+      folder.port([REVIEWS]),
+      REVIEWS as never,
+      () => true,
+      async () => undefined,
+      diagnostics,
+      undefined,
+      loops,
+    );
+    await loops.decide('F1' as never, NO);
+    await loops.decide('F2' as never, { ...NO, loop: 'yes' });
+
+    expect(await marks.standing('F1' as never)).toEqual({ kind: 'no-loop' });
+    expect(await marks.standing('F2' as never)).toEqual({ kind: 'none' });
+    expect(await marks.standing('F3' as never)).toEqual({ kind: 'none' });
+    folder.plant(LOOPS as never, '{ not json');
+    expect(await marks.standing('F1' as never)).toEqual({ kind: 'none' });
+  });
+});
+
 describe('the review marks file', () => {
   const REVIEWS = file('reviews');
   const SHA = 'c'.repeat(40);
@@ -258,6 +335,26 @@ describe('the review marks file', () => {
 
     expect(await marks.standing('F1' as never, 1)).toEqual({ kind: 'passed', specVersion: 1 });
     expect(await marks.standing('F1' as never, 2)).toEqual({ kind: 'none', noRounds: 'no-git' });
+  });
+
+  test('a mark whose file cannot be written warns and throws: the pass is not kept, and nothing says it was', async () => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    const real = folder.port([REVIEWS]);
+    const unwritable = { ...real, update: async () => ({ ok: false as const, error: new Error('disk full') }) };
+    const marks = new KernelReviewMarks(
+      unwritable as never,
+      REVIEWS as never,
+      () => true,
+      async id => task(id),
+      diagnostics,
+    );
+
+    await expect(marks.mark('F1' as never, { specVersion: 1, sha: SHA, at: AT })).rejects.toThrow(
+      'the board review marks cannot be written',
+    );
+    expect(said.length).toBe(1);
+    expect(folder.files.size).toBe(0);
   });
 
   test('says off while Loops is off, whatever the file holds', async () => {

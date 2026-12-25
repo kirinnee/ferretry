@@ -195,7 +195,9 @@ export class WorkService {
     if (loop?.ok === true && loop.changed) await this.ports.loops?.decide(id, loop.decision);
     let queued = false;
     // A triage that may send his ask to work reads the STORED clash waits, as every move into work does: it takes the dependency section.
-    const promotable = record.size === 'tiny' && record.risk.level === 'low';
+    // A tiny task decided loop yes is not quick (quick means no loop): it takes the spec route, where its three-line plan is approved at once.
+    const looped = loop?.ok === true && loop.decision.loop === 'yes';
+    const promotable = record.size === 'tiny' && record.risk.level === 'low' && !looped;
     // archived: refuse (default) — a person's or a ferret's triage of a task on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
       this.host.write(
@@ -226,13 +228,15 @@ export class WorkService {
           // His own ask, triaged tiny / low risk / clear with no owner trigger, goes to work (the Board marks it quick).
           // A ferret that triages a task nobody holds holds it from then on, as a quick start does (it shows in Doing, not Ready).
           const claimer = held.assignee === null && caller.kind === 'ferret' ? caller.ferret : null;
-          const promotion = tinyAskPromotion(
-            claimer === null ? held : { ...held, assignee: claimer },
-            decided.value,
-            await this.topTask(held),
-            now,
-            await waitingOn(held, this.ports),
-          );
+          const promotion = looped
+            ? null
+            : tinyAskPromotion(
+                claimer === null ? held : { ...held, assignee: claimer },
+                decided.value,
+                await this.topTask(held),
+                now,
+                await waitingOn(held, this.ports),
+              );
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
@@ -300,7 +304,7 @@ export class WorkService {
     if (prior === 'unreadable') return undefined;
     if (answer === undefined) {
       if (prior === undefined && loops.asked()) throw new BoardError('invalid', LOOP_ASKED_WORDS);
-      return undefined;
+      return prior === undefined ? undefined : ({ ok: true, decision: prior, changed: false } as const);
     }
     const change = loopChange(prior, answer, caller.kind === 'owner' ? 'owner' : 'ferret', this.ports.clock.now());
     if (!change.ok) throw new BoardError('forbidden', change.words);

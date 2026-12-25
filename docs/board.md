@@ -368,6 +368,13 @@ takes the spec. Anything else takes the normal spec and his yes. Its intent stan
 `TINY_ASK_PATH` (`daemon/lib/work/triage-first.ts`) is the one constant that turns the tiny path off: with `false` every ask of his
 gets a spec and his yes first. A task already at work before this rule keeps its mark and goes on to built and done as before.
 
+**A job ends on one result item** (`daemon/lib/work/job-result.ts`, `job-result-service.ts`). The ferret decides what is tiny, does it, checks it and tells the owner with one plain item. When it told him
+nothing, the Board does: "Done: <title>", "Finished without a loop.", "Nova says: …" and **Got it**. When a round passed it, it says "One other ferret reviewed it." instead (read from the review mark). The words are the ferret's own (what it said with its done, else its last line in the chat, else the
+reason of its move; none = no such line); the Board has not seen what the ferret says it checked, so it never says so itself, and it warns of nothing. The same item is made for a bigger task that was decided to need no loop: the port `withoutLoop` says so, and nothing answers it yet.
+It comes when the task is built or done, whichever is first, once its ferret's turn is over (or the ferret stopped, or five minutes went by), and **never twice**: an item of the ferret that names the task, or that it raised
+during this work, is the result. A job whose loop stopped and asks is not built, so it has only the item of the stopped loop. What the owner writes on the item reaches the ferret. A helper's task and one a ferret
+began for itself have none: their lead tells the owner. Nothing is stored; the item's raise key names the finish. Declared gap: a ferret that announces a start with a Got it item on the task has told the owner, as the Board reads it.
+
 **Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
 done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
 `fy new` under a quick ask; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it, which needs a
@@ -1232,8 +1239,9 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   question the review gate asks: a task decided `no` stands as `no-loop` (`review-gate.ts`), so a ferret moves it to built, its done says no "have it reviewed", and no
   word is worn on the Board; a task decided `yes` is held as before. The owner's word wins: a ferret that gives the other answer where the owner decided is refused
   (`forbidden`) unless it brings new words of his; the same answer again changes nothing; a ferret turns round its own. A change is a note in the task's history (who and
-  why). A task with no row (older, a quick start) and a file that cannot be read are as they were: a review is asked for. The plan item before the yes carries the one line
-  "Loop: no. <why>." (`SpecApprovalDraft.loop`). Declared gaps: rounds already running are not stopped when the answer turns from yes to no (they end by their own pass or
+  why). The one plain result item also comes for a bigger task decided no loop (`loops.withoutLoop`, handed to the built-first wiring): nobody else will look at it, so the item is the report. A task with no row (older, a quick start) and a file that cannot be read are as they were: a review is asked for. The plan item before the yes carries the one line
+  "Loop: no. <why>." (`SpecApprovalDraft.loop`). Going back: an older build never opens `state/board/loops.json` (the kernel looks only at the files a plugin declares), so
+  the answers stay where they are and are read again by a newer build. Declared gaps: rounds already running are not stopped when the answer turns from yes to no (they end by their own pass or
   trip), and the line is not yet on the task's own page.
 - **Nobody else has looked: a ferret does not build a make task alone (`daemon/lib/work/review-gate.ts`).** A `make` task that is not quick goes
   `work → built` by a FERRET's move (`fy task stage <id> built`) only when a round PASSED for the spec version that stands. The pass is kept in the Board's own small

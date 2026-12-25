@@ -314,3 +314,25 @@ describe('a plan that says merged green keeps that check with no loop', () => {
     should((await reviewStandingOf(plain, marks)).kind).equal('no-loop');
   });
 });
+
+describe('a tiny ask decided loop yes is not quick', () => {
+  const his = (): Task => boardTask({ id: 'F12', assignee: 'lead' });
+
+  it('should stay in New for its plan, where a tiny with no loop goes to work at once', async () => {
+    const loopsNo = new MemoryLoopDecisions('on');
+    const quick = workWorld([his()], { loops: loopsNo });
+    await quick.work.triage(F12, { triage: triage({ size: 'tiny' }), loop: { answer: 'no', why: 'a typo' } }, OWNER);
+    should(quick.store.cards.get(F12)?.work.stage).equal('work');
+    should(quick.store.cards.get(F12)?.work.triage?.quick).equal(true);
+
+    const loopsYes = new MemoryLoopDecisions('on');
+    const looped = workWorld([his()], { loops: loopsYes });
+    await looped.work.triage(
+      F12,
+      { triage: triage({ size: 'tiny' }), loop: { answer: 'yes', why: 'it hurts' } },
+      OWNER,
+    );
+    should(looped.store.cards.get(F12)?.work.stage).equal('triage');
+    should(looped.store.cards.get(F12)?.work.triage?.quick).not.equal(true);
+  });
+});
