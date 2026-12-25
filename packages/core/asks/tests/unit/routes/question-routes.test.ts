@@ -62,6 +62,26 @@ describe('GET /v1/questions', () => {
     expect(await w.titles({ ferret: 'f2' })).toEqual([]);
   });
 
+  it('leaves out the small agenda of a sign-in whose own question is drawn, and keeps the one that is said nowhere else', async () => {
+    const w = await world();
+    const accounts = w.half.asksV2For('accounts');
+    const raise = async (kind: 'task' | 'notice', title: string) => {
+      const key = `accounts.test:${kind}`;
+      const id = await accounts.raise(
+        { kind, title, why: `Why ${title}.`, urgency: 2, about: { kind: 'ferret', ref: 'f1' }, raisedBy: 'daemon' },
+        { requestId: `raise-${kind}`, raiseKey: key },
+      );
+      await accounts.oneOff?.({ key, title, premise: `Why ${title}.`, context: '', after: 'It closes by itself.' });
+      return id;
+    };
+    const approval = await raise('task', 'a sign-in to approve');
+    await raise('notice', 'a prompt on the phone');
+    expect(await w.titles()).toEqual(['a prompt on the phone']);
+    // Once the question itself is gone, what is left of it is said again rather than lost.
+    await accounts.close(approval, { reason: 'withdrawn' }, { requestId: 'close-it' });
+    expect((await w.titles()).toSorted()).toEqual(['a prompt on the phone', 'a sign-in to approve']);
+  });
+
   it('a machine that cannot say whose a task is still answers', async () => {
     const w = await world(async () => {
       throw new Error('tasks are not there');

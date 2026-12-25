@@ -1,6 +1,7 @@
 /**
  * ONE QUESTION THAT IS AN AGENDA OBJECT, AND HOW TO ANSWER IT, drawn by the core while Agenda is off: the yes to a plan, a result to read. The
- * reason it is asked stands open, the rest (a whole plan) is folded. A choice takes the owner's words with it, and a risky yes counts only with
+ * reason it is asked and what a yes brings (it can spend money, it changes stored data) stand open, the rest (a whole plan) is folded; a result to
+ * read is never folded. A choice takes the owner's words with it, and a risky yes counts only with
  * its word typed. It holds no copy: the list reads again after an answer and the card goes with it.
  */
 import { WorkProse } from '@ferretry/app';
@@ -28,7 +29,10 @@ export function QuestionCard({ question, answer, onTask = false }: QuestionCardP
   const [typed, setTyped] = useState('');
   const headingId = useId();
   const since = sinceLabel(question.at, new Date());
-  const rest = [agenda.whereWeAre, agenda.context].filter(text => text.trim() !== '').join('\n\n');
+  const { whereWeAre } = agenda;
+  const now = whereWeAre.trim() === agenda.premise.trim() ? '' : whereWeAre.trim();
+  const rest = agenda.context.trim();
+  const isToRead = action.type === 'got-it';
 
   const send = (key: string, reply: QuestionReply): void => {
     setBusy(key);
@@ -60,22 +64,23 @@ export function QuestionCard({ question, answer, onTask = false }: QuestionCardP
       data-question-kind={action.type}
     >
       <header className="min-w-0 text-cell text-muted">
-        <span className="font-semibold text-fg-soft">
-          {action.type === 'got-it' ? 'For you to read' : 'Question for you'}
-        </span>
+        <span className="font-semibold text-fg-soft">{isToRead ? 'For you to read' : 'Question for you'}</span>
         {since === '' ? null : <time dateTime={question.at}> · {since}</time>}
       </header>
       <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
         {agenda.title}
       </h3>
       <WorkProse docKey={`question:${id}:why`} text={agenda.premise} />
+      {now === '' ? null : <WorkProse docKey={`question:${id}:now`} text={now} />}
       {onTask || agenda.links.tasks.length === 0 ? null : (
         <WorkProse
           docKey={`question:${id}:tasks`}
           text={`About ${agenda.links.tasks.map(task => `&${task}`).join(', ')}`}
         />
       )}
-      {rest === '' ? null : (
+      {rest === '' ? null : isToRead ? (
+        <WorkProse docKey={`question:${id}:rest`} text={rest} />
+      ) : (
         <details className="min-w-0">
           <summary className="min-h-[44px] cursor-pointer content-center text-cell font-semibold text-fg-soft">
             Read all of it

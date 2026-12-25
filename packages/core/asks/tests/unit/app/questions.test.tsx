@@ -119,6 +119,36 @@ describe('what a task asks, with Agenda off', () => {
     expect([shown(root).length, root.querySelectorAll('[data-ask]').length]).toEqual([0, 1]);
   });
 
+  it('says what a yes brings outside the fold, and a result word for word with no fold at all', async () => {
+    const w = await board();
+    const id = await w.ask('Approve the plan', 'F12', PLAN);
+    const { call } = w.client;
+    const money = 'Before you say yes: It can spend money.';
+    w.client.call = (async (route, init) => {
+      const got = await call(route, init);
+      if (route !== 'GET /v1/questions') return got;
+      const { questions, more } = got as unknown as OpenQuestions;
+      const said = (each: OpenQuestions['questions'][number]) =>
+        each.read.id === id ? money : each.read.agenda.premise;
+      const withWords = questions.map(each => ({
+        ...each,
+        read: { ...each.read, agenda: { ...each.read.agenda, whereWeAre: said(each) } },
+      }));
+      return { more, questions: withWords };
+    }) as typeof call;
+    const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.textContent).toContain(money);
+    expect(must(root.querySelector('details'), 'the fold').textContent).not.toContain(money);
+    await mounted?.unmount();
+
+    await w.ask('Done: the delivery day', 'F13', { type: 'got-it' });
+    const result = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F13" />);
+    expect(result.querySelector('details')).toBeNull();
+    expect(result.textContent).toContain('The whole plan, word for word.');
+    // Words that only say the reason again are not drawn twice.
+    expect(result.textContent?.split('Why: Done: the delivery day.')).toHaveLength(2);
+  });
+
   it('stands on the page of its task alone, and draws nothing where the task asks nothing', async () => {
     const w = await board();
     await w.ask('About twelve', 'F12', PLAN);
