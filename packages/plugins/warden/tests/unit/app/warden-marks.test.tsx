@@ -276,6 +276,7 @@ describe('the card with switches and the button', () => {
     readonly view?: WardenConfigView;
     readonly jevState?: 'set' | 'missing' | 'not_named';
     readonly expose?: (set: (next: (config: WardenConfig) => WardenConfig) => void) => void;
+    readonly noFillIn?: boolean;
   }) {
     const [base, setBase] = useState(props.view ?? view());
     const [draft, setDraft] = useState(base.config);
@@ -303,8 +304,17 @@ describe('the card with switches and the button', () => {
         setBase(view(draft));
       },
     };
-    return <WardenConfigCard {...shared} />;
+    return <WardenConfigCard {...shared} fillIn={props.noFillIn !== true} />;
   }
+
+  it('offers no "Fill in the recommended values" by default: its list is the paid looks, which wait for the one stop', () => {
+    const renderer = render(<Harness saves={[]} noFillIn />);
+    expect(text(renderer)).not.toContain('Fill in the recommended values');
+    expect(text(renderer)).not.toContain('Recommended values');
+    // the login switches are still there
+    expect(text(renderer)).toContain('Logins ferrets may move between by themselves');
+    run(() => renderer.unmount());
+  });
 
   it('draws one switch per login by name, as the machine has them, and a Save with nothing changed stays off', () => {
     const renderer = render(<Harness saves={[]} />);

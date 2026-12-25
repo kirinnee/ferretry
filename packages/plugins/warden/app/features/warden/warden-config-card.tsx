@@ -89,6 +89,12 @@ export interface WardenConfigCardProps {
   readonly marks?: readonly LoginMark[];
   readonly markOn?: ReadonlySet<string>;
   readonly onMarkChange?: (id: string, next: boolean) => void;
+  /**
+   * Offers the button "Fill in the recommended values". OFF unless asked: today its whole list is the paid looks (the AI
+   * investigation, its effort, Jev), and no question about those is put to the owner until ONE stop holds for every ask to Jev.
+   * The login switches and every setting a person changes by hand are not affected.
+   */
+  readonly fillIn?: boolean;
   /** `marks`: the login marks this Save also changes; the settings patch and the marks go in ONE save. */
   readonly onSave: (patch: WardenConfigPatch, marks?: WardenAutoMoveLogins) => void;
 }
@@ -126,6 +132,7 @@ export function WardenConfigCard({
   marks,
   markOn,
   onMarkChange,
+  fillIn = false,
   onSave,
 }: WardenConfigCardProps) {
   const errors = wardenFormErrors(draft);
@@ -180,7 +187,7 @@ export function WardenConfigCard({
           {...(onNavigate === undefined ? {} : { onNavigate })}
           {...(onUseStoredKey === undefined ? {} : { onUseStoredKey })}
           namingKey={namingKey}
-          recommended
+          recommended={fillIn}
           savedConfig={view.config}
           {...(marks === undefined ? {} : { marks })}
           {...(markOn === undefined ? {} : { markOn })}
