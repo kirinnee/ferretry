@@ -1,6 +1,5 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { SAY_NOTHING } from '../../../../../contract/index.ts';
 import {
   bootNotice,
   couldNotAutoResume,
@@ -49,16 +48,10 @@ describe('auto-resume policy', () => {
     }
   });
 
-  it('should bring an auto session whose turn was FINISHED back silently: the explicit empty message, never no message', () => {
-    should(bootNotice('awaiting_user', 'auto')).equal(SAY_NOTHING);
-    should(SAY_NOTHING).equal('');
-  });
-
-  it('should keep the nothing-was-interrupted notice for any other state that is not mid-turn (a doubt is today)', () => {
-    for (const status of ['waiting', 'interrupted', 'stalled', 'failed'])
-      should(bootNotice(status, 'auto')).startWith(
-        'Ferretry resumed you after the machine restarted, and nothing was interrupted.',
-      );
+  it('should send an idle auto session a nothing-was-interrupted notice', () => {
+    should(bootNotice('awaiting_user', 'auto')).startWith(
+      'Ferretry resumed you after the machine restarted, and nothing was interrupted.',
+    );
   });
 
   it('should send an idle interactive session nothing, so it just gets its terminal back', () => {

@@ -16,6 +16,7 @@ import type { DraftEdit, DraftEditResult, DraftSlot, DraftSnapshot } from './wir
 import type { KeepRequest, KeepResult, LinkListing, LinkPreview, LinkQuery } from './wire-link.ts';
 import type {
   MessagesTailOptions,
+  OpenWork,
   PendingToolUse,
   OwnerWords,
   OwnerWordsOptions,
@@ -79,6 +80,15 @@ export interface ConversationApi extends MailboxApi {
    * ferret is answered too (by turn, for an `exec_command` call; `pendingToolUseIn`); a protocol ferret is not read from here.
    */
   pendingToolUse?(ferret: FerretId): Promise<PendingToolUse | undefined>;
+  /**
+   * Whether the ferret, at rest, still has work of its OWN open that a restart would kill (a command it left running in the
+   * background with no end reported, a helper agent, a monitor, a timer, any tool whose shape is not known to leave nothing
+   * behind), read from its own transcript. `'none'` ONLY when the transcript proves it: it was read whole, the newest event is the
+   * ferret's own answer (not a limit or error line, not somebody else's message) and every tool it called is known and answered;
+   * everything else, and a transcript that cannot be read, is `'open'` or `undefined`. Optional (additive); an absent member
+   * means the caller cannot know and keeps what it did before.
+   */
+  openWork?(ferret: FerretId): Promise<OpenWork | undefined>;
   /**
    * What the owner said to the ferret, turn by turn, as far as the records say who wrote each. Strict refuses when a
    * record cannot be read (`unreadable`), where the default answers with what it could.

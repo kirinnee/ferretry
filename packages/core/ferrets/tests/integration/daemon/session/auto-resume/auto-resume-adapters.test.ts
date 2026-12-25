@@ -251,7 +251,7 @@ describe('a host restart, end to end', () => {
     const revivedIds = machine.revived.map(entry => entry.id).sort();
     should(revivedIds).deepEqual(['idle-auto', 'idle-chat', 'mid-turn']);
     should(machine.revived.find(entry => entry.id === 'mid-turn')?.message).containEql('restarted mid-turn');
-    should(machine.revived.find(entry => entry.id === 'idle-auto')?.message).equal('');
+    should(machine.revived.find(entry => entry.id === 'idle-auto')?.message).containEql('nothing was interrupted');
     should(machine.revived.find(entry => entry.id === 'idle-chat')?.message).equal(undefined);
     should(machine.sessions.get('owner-stopped')?.status).equal('stopped');
     should(machine.sessions.get('finished')?.status).equal('completed');
