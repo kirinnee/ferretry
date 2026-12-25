@@ -339,6 +339,27 @@ function headingOf(
 }
 
 /**
+ * What a ferret can say on `fy agenda add` that the item cannot show yet: the steps, the questions, what happens if nobody answers and
+ * by when, and the detail have no place in a v2 ask. Each is refused in one plain sentence that says where to write it instead, so that
+ * nothing a ferret wrote vanishes while the command says it worked.
+ */
+function unshownRefusal(request: Extract<AgendaActionRequest, { action: 'add' }>): string | null {
+  const sentences = [
+    request.steps === undefined
+      ? undefined
+      : '--step is not shown yet: write the steps into --where-file or --body-file',
+    request.questions === undefined
+      ? undefined
+      : '--question is not shown yet: write the question into --resolve, or into --where-file or --body-file',
+    request.impact === undefined && request.urgency === undefined
+      ? undefined
+      : '--impact and --urgency are not shown yet: write them into --why, or into --where-file',
+    request.detail === undefined ? undefined : '--detail is not shown yet: write it into --body-file',
+  ].filter((sentence): sentence is string => sentence !== undefined);
+  return sentences.length === 0 ? null : `${sentences.join('; ')}`;
+}
+
+/**
  * The links given beside the text (`--link`) that no part the page always draws open, AS TEXT, holds already: where things stand, why, and
  * what the owner is asked to do. A title, a recommendation and an answer are plain words (an address in them is no link), a notice's ask is
  * not drawn, and the background and the ferret's further tabs may be folded: a link that stands only there is listed.
@@ -688,6 +709,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       const refused = await subFerretRefusal(ctx.subFerrets, caller, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
+    const unshown = unshownRefusal(request);
+    if (unshown !== null) throw new NoEffectError(400, unshown, 'not_shown');
     const kind = kindOf(request);
     const focused = caller === undefined ? null : await ctx.focus.focusOf(ferret).catch(() => null);
     const task = request.task?.id ?? focused?.id;
