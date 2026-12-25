@@ -12,6 +12,7 @@ import {
   STORED_ROLE,
 } from '../../../contract/index.ts';
 import type { RoleRecord, RoundMeta } from '../round-store.ts';
+import { smallNotes } from './result-notes.ts';
 
 /** What other plugins know of one ferret: Ferrets' model, the start line's wait and Usage's figures. Every part may be missing. */
 export interface SeatKnown {
@@ -109,7 +110,6 @@ export const projectLoopRead = (facts: LoopReadFacts): LoopRead => {
       .map(({ role, seat }) => seatRead(role, seat, facts));
     return { n: meta.n, state: meta.state, head: meta.headSha, seats, decided };
   });
-  const last = weighings.at(-1)?.weighing;
-  const notes = last === undefined ? [] : last.places.flatMap(place => (place.place === 'note' ? [place.line] : []));
+  const notes = smallNotes(book, run.generation);
   return { task: facts.task, run: { state: run.state, reason: run.reason, of: facts.of }, rounds, notes };
 };
