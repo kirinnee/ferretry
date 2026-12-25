@@ -211,7 +211,174 @@ await step('old kind: a one-off', async () => {
   ids.oneoff = `${String(r.status)} ${r.text.slice(0, 200)}`;
 });
 
-say('# fill stage 1 (topics and items) done; stopping to read what the old build wrote');
+// ─── the dismissed item, retried by the ferret the item belongs to ───────────────────────────────────────────────
+await step('T1: a dismissed item (retry)', async () => {
+  const tried: string[] = [];
+  for (const ferret of ['host', 'lead1']) {
+    const r = await call(d, 'POST', `/v1/ferrets/${ferret}/agenda`, { action: 'dismiss', id: ids['T1.dismissed'] });
+    tried.push(`${ferret}:${String(r.status)} ${r.text.slice(0, 120)}`);
+    if (r.status === 200) {
+      ids['T1.dismissed.reply'] = tried.join(' | ');
+      return;
+    }
+  }
+  throw new Error(tried.join(' | '));
+});
+
+// ─── tasks (Board): the REAL path to the owner's word `own` on T1 ────────────────────────────────────────────────
+const CLEAR = {
+  kind: 'make',
+  size: 'small',
+  clarity: {
+    answers: {
+      doneCheckable: true,
+      placeKnown: true,
+      approachKnown: true,
+      inputsReachable: true,
+      noBlockingUnknowns: true,
+      easyToUndo: true,
+    },
+    goalUnclear: false,
+  },
+  assumptions: [],
+  discovery: null,
+  risk: { level: 'low', tags: [] },
+  emergency: false,
+};
+const REQUIRED = [
+  'Goal',
+  'Done when',
+  'Approach',
+  'Decisions',
+  'Risks',
+  'Checks',
+  'Out of scope',
+  'Open questions',
+  'Plan',
+];
+const topicRefOf = async (id: string): Promise<{ ferret: string; id: string }> => {
+  const list = need(await call(d, 'GET', '/v1/topics?limit=50'), 'list topics');
+  const row = (list.topics ?? list.rows ?? []).find((t: { id: string }) => t.id === id);
+  ids[`${id}.row`] = JSON.stringify(row).slice(0, 300);
+  return { ferret: String(row?.ferret ?? 'host'), id };
+};
+const makeTask = async (key: string, title: string, extra: Record<string, unknown> = {}) => {
+  const made = need(
+    await call(d, 'POST', '/v1/board/tasks', {
+      kind: 'feature',
+      title,
+      assignee: 'lead1',
+      ask: { text: `${title} (made up).`, source: 'owner' },
+      ...extra,
+    }),
+    `task ${key}`,
+  );
+  ids[key] = made.task.id;
+  return made.task.id as string;
+};
+const toSpec = async (id: string): Promise<void> => {
+  const t = await call(d, 'POST', `/v1/board/tasks/${id}/triage`, { triage: CLEAR });
+  if (t.status !== 200) throw new Error(`triage ${id}: ${String(t.status)} ${t.text.slice(0, 400)}`);
+  const s = await call(d, 'POST', `/v1/board/tasks/${id}/stage`, { stage: 'spec' });
+  if (s.status !== 200) throw new Error(`stage ${id}: ${String(s.status)} ${s.text.slice(0, 400)}`);
+};
+const SPEC = (names: readonly string[]): string =>
+  [
+    '# Spec',
+    ...names.flatMap(n => [`## ${n}`, n === 'Decisions' ? '- as it was [rule]' : 'said', '']),
+    '## Fits with the open work',
+    '- nothing fits: made up',
+    '',
+  ].join('\n');
+const writeSpec = async (id: string): Promise<void> => {
+  // the required sections are named by the daemon in its refusal when ours is short: take them from there
+  let names: readonly string[] = REQUIRED;
+  for (let tries = 0; tries < 3; tries += 1) {
+    const w = await call(d, 'PUT', `/v1/board/tasks/${id}/spec`, { markdown: SPEC(names) });
+    if (w.status === 200) return;
+    ids[`${id}.specrefusal`] = w.text.slice(0, 500);
+    const found = [...w.text.matchAll(/"([A-Z][A-Za-z ]+)"|`([A-Z][A-Za-z ]+)`|## ([A-Z][A-Za-z ]+)/gu)].map(
+      m => m[1] ?? m[2] ?? m[3] ?? '',
+    );
+    if (found.length === 0) throw new Error(`spec ${id}: ${String(w.status)} ${w.text.slice(0, 500)}`);
+    names = [...new Set([...names, ...found])];
+  }
+  throw new Error(`spec ${id}: never accepted: ${String(ids[`${id}.specrefusal`])}`);
+};
+const t1ref = await topicRefOf(String(ids.T1));
+await step('T1: two tasks, two plans, the owner says yes to both', async () => {
+  for (const n of [1, 2]) {
+    const id = await makeTask(`T1.task${String(n)}`, `Shed job ${String(n)}`, { topic: t1ref });
+    await toSpec(id);
+    await writeSpec(id);
+  }
+  for (const n of [1, 2]) {
+    const a = await call(d, 'POST', `/v1/board/tasks/${ids[`T1.task${String(n)}`]}/spec/approve`, {});
+    if (a.status !== 200) throw new Error(`approve ${String(n)}: ${String(a.status)} ${a.text.slice(0, 400)}`);
+  }
+});
+await step('T1: the owner answers the topic question: own (the real path)', async () => {
+  const list = need(await call(d, 'GET', `/v1/agendas?topic=${String(ids.T1)}&limit=100`), 'list agendas of T1');
+  const rows = (list.agendas ?? []) as { id: string; title: string }[];
+  ids['T1.agendas'] = JSON.stringify(rows.map(r => `${r.id}:${r.title}`)).slice(0, 600);
+  let asked: { id: string; etag: string } | undefined;
+  for (const row of rows) {
+    const read = need(await call(d, 'GET', `/v1/agendas/${row.id}`), `read ${row.id}`);
+    const options = read.agenda?.rounds?.at(-1)?.action?.options ?? [];
+    if (options.some((o: { id: string }) => o.id === 'own') && options.some((o: { id: string }) => o.id === 'ask'))
+      asked = { id: row.id, etag: read.etag };
+  }
+  if (asked === undefined) throw new Error(`no autonomy question among ${String(ids['T1.agendas'])}`);
+  ids['T1.question'] = asked.id;
+  need(
+    await call(d, 'POST', `/v1/agendas/${asked.id}/answer`, {
+      etag: asked.etag,
+      reply: { type: 'choice', choice: 'own' },
+    }),
+    'answer own',
+  );
+  for (let i = 0; i < 40; i += 1) {
+    const read = need(await call(d, 'GET', `/v1/topics/${String(ids.T1)}`), 'read T1');
+    if ((read.topic ?? {}).autonomy === 'own') return;
+    await Bun.sleep(500);
+  }
+  throw new Error('Board never applied the word (T1 still has no autonomy after 20 s)');
+});
+await step('T1: a child task on one of its tasks', async () => {
+  const id = await makeTask('T1.child', 'Shed job 1, sub-job', { parent: { id: String(ids['T1.task1']) } });
+  ids['T1.child.id'] = id;
+});
+await step('no topic: a task with a plan written (the approvals topic gets a plan waiting)', async () => {
+  const id = await makeTask('N1', 'Tidy the tool list');
+  await toSpec(id);
+  await writeSpec(id);
+});
+await step('no topic: a task whose plan is not written yet', async () => {
+  const id = await makeTask('N2', 'Label the paint tins');
+  await toSpec(id);
+});
+await step('a Request on a topic of its own', async () => {
+  const r = await call(d, 'POST', '/v1/agendas', {
+    agenda: {
+      title: 'Enter the 6-digit code the shed shop sent',
+      premise: 'A made-up sign-in is waiting for a code.',
+      context: '',
+      whereWeAre: 'The made-up shop asked for a code.',
+      rounds: [{ action: { type: 'got-it' }, after: 'The code goes to the prompt it was raised for, once.' }],
+    },
+    request: {
+      place: 'request',
+      cause: 'code',
+      login: 'shedshop',
+      default: 'wait-for-reset',
+      problemKey: 'signin:shedshop.example:ana',
+      expiresAt: new Date(Date.now() + 14 * 24 * 3600_000).toISOString(),
+    },
+  });
+  ids.request = `${String(r.status)} ${r.text.slice(0, 300)}`;
+  if (r.status !== 200) throw new Error(ids.request as string);
+});
+say('# fill done; stopping to read what the old build wrote');
 const seconds = await d.stop();
 say(`# daemon stood ${String(seconds)} s`);
 await writeFile(join(OUT, 'fill-ids.json'), JSON.stringify(ids, null, 2));
