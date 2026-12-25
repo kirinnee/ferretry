@@ -32,11 +32,27 @@ const world = async (ferretsOf?: (task: string) => Promise<readonly string[]>) =
       },
       { requestId: `r-${task}`, raiseKey: `board.test:${task}` },
     )) as AskId;
+  const two = async (title: string, tasks: string[]) =>
+    await asks.raiseAgenda?.(
+      {
+        agenda: {
+          title,
+          topic,
+          premise: `Why ${title}.`,
+          context: '',
+          whereWeAre: 'It waits.',
+          rounds: [{ action: { type: 'got-it' }, after: 'It is put away.' }],
+          links: { tasks, artifacts: [] },
+        },
+        urgency: 1,
+      },
+      { requestId: `r-${title}`, raiseKey: `board.test:${title}` },
+    );
   const list = async (query: Record<string, string> = {}, standing?: Parameters<typeof half.call>[3]) =>
     await half.call('GET /v1/questions', {}, undefined, standing, undefined, query);
   const titles = async (query?: Record<string, string>) =>
     (await list(query)).json<OpenQuestions>().questions.map(each => each.read.agenda.title);
-  return { half, asks, ask, list, titles };
+  return { half, asks, ask, two, list, titles };
 };
 
 describe('GET /v1/questions', () => {
@@ -146,5 +162,9 @@ describe('GET /v1/questions', () => {
     expect(Object.keys(body.questions[0] ?? {}).toSorted()).toEqual(['id', 'tasks', 'title']);
     expect(JSON.stringify(body)).not.toContain('Why the plan');
     expect(JSON.stringify(body)).not.toContain('rounds');
+    // An item on two tasks names only the one that is its own.
+    await w.two('both', ['F12', 'F13']);
+    const two = (await w.list({ ferret: 'f1' }, ferretStanding('f1' as never))).json<FerretQuestions>();
+    expect(two.questions.find(each => each.title === 'both')?.tasks).toEqual(['F12']);
   });
 });
