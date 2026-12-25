@@ -1,7 +1,8 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
-import { LOOPS_STORE, LoopsWatchStartedV1 } from '../contract/index.ts';
+import { TaskWorkStarted } from '@ferretry/plugin-board/contract';
+import { LOOPS_STORE } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { createLoopsApi } from './lib/api.ts';
 import { buildDefinitions } from './lib/definitions/wiring.ts';
@@ -49,7 +50,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         ferrets: needs.ferrets,
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
-        started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
+        started: task => kernel.events.publish(TaskWorkStarted, { task }),
         changed: () => kickItems(),
         decisions: () => uses.decisions.current(),
         board: () => uses.board.current(),

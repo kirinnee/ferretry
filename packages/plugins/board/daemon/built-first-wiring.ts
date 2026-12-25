@@ -69,7 +69,7 @@ export interface BuiltFirstNeeds {
   /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
     readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder' | 'raisedSince'>;
-    readonly topicOf: (task: Task) => Promise<string>;
+    readonly topicOf: (task: Task) => Promise<string | undefined>;
     readonly rounds: (task: Task) => Promise<RoundsHere>;
     readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };
@@ -80,6 +80,7 @@ export interface BuiltFirstNeeds {
   readonly repairer?: () => ResultRepairTaker | undefined;
   /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
+  readonly deaf?: ResultNeeds['deaf'];
   readonly warn: (message: string) => void;
 }
 
@@ -243,9 +244,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
   /** The other end of a job: the one item that tells the owner it is finished. */
   const results = resultWiring({
     ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, warn: needs.warn },
-    tell: async (ferret, text, key, about) => {
-      await needs.tell(ferret, text, key, about);
-    },
+    tell: needs.tell,
+    ...(needs.deaf === undefined ? {} : { deaf: needs.deaf }),
     now: () => needs.kernel.clock.nowMs(),
     standing: needs.standing,
     find: needs.asks,

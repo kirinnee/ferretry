@@ -50,6 +50,8 @@ export interface ItemPartsProps {
   readonly onAsk?: ((label: string, text: string) => void) | undefined;
   /** One page of the topic, drawn whole (`TopicTabBody`). */
   readonly renderTopicTab: (topicTab: string) => ReactNode;
+  /** Said once under the tab strip of an item that has a page of a topic, whichever tab is open (topics are switched off: that page is hidden). */
+  readonly topicNotice?: ReactNode;
   /** The title of a topic page, for the tab; absent: the page's id. */
   readonly topicTabTitle?: ((topicTab: string) => string | undefined) | undefined;
 }
@@ -115,6 +117,7 @@ export function ItemParts(props: ItemPartsProps) {
     wordsStay,
     onAsk,
     renderTopicTab,
+    topicNotice,
     topicTabTitle,
   } = props;
   const page = itemPageOf(read);
@@ -189,6 +192,7 @@ export function ItemParts(props: ItemPartsProps) {
           ))}
         </div>
       )}
+      {tabs.some(each => each.kind === 'topic') ? topicNotice : null}
       <div
         className="fy-item__panel"
         id={`${base}-panel`}

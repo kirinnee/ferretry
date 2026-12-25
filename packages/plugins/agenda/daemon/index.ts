@@ -196,6 +196,7 @@ export default implementDaemon(manifest, {
             : undefined;
         },
         enabled: () => config().agendaNudge,
+        topicsLive: () => kernel.plugins.inventory().some(plugin => plugin.id === 'topics' && plugin.on),
         subject: async ferret => {
           const summary = await ferrets.get(ferret as FerretId);
           if (summary === undefined || summary.state === 'stopped') return undefined;

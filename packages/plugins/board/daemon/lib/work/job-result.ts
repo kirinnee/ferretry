@@ -55,10 +55,93 @@ export const isTiny = (task: Pick<Task, 'work'>): boolean => task.work.triage?.s
 
 /** How much of the ferret's words stands on the item: a last line can be a whole report, which stays in the chat. */
 const MAX_WORDS = 1_200;
+/** What stands where a block of code was left out of a long text: nothing is left out silently. */
+const CODE_LEFT_OUT = 'Code left out here.';
+/** The line that says a text was cut: a cut at the end of a sentence looks like the whole of it. */
+const SHORTENED = 'Shortened. Its full words are longer.';
+
+/** The words that warn of something for certain: they are taken first, and from the END of the text (a ferret warns last). */
+const STRONG =
+  /\b(?:warning|warns?|warned|careful|caution|beware|caveat|cannot|can['\u2019]t|couldn['\u2019]t|didn['\u2019]t|doesn['\u2019]t|don['\u2019]t|isn['\u2019]t|wasn['\u2019]t|weren['\u2019]t|haven['\u2019]t|hasn['\u2019]t|won['\u2019]t|never|not|unable|fail(?:s|ed|ing)?|skipped|untested|unchecked|deleted|lost|danger|risk)\b/iu;
+/** The words that often warn: only taken when the strong ones leave room. */
+const WEAK = /\b(?:no|only|must|except|known)\b/iu;
+
+/** The end of a sentence: a full stop, a question or an exclamation mark, and then a space or the end. */
+const SENTENCE_END = /(?:[.!?](?=\s|$)|(?=\n))/gu;
+
+const sentenceCut = (text: string, limit: number): string => {
+  const head = text.slice(0, limit);
+  let end = -1;
+  for (const match of head.matchAll(SENTENCE_END)) end = match[0] === '' ? (match.index ?? 0) : (match.index ?? 0) + 1;
+  return end > limit / 3 ? head.slice(0, end) : clipAtWord(text, limit);
+};
+
+/** One warning sentence that is too long: the part around its warning word, never its first characters alone. */
+const around = (sentence: string, limit: number): string => {
+  if (sentence.length <= limit) return sentence;
+  const at = (STRONG.exec(sentence) ?? WEAK.exec(sentence))?.index ?? 0;
+  const from = Math.max(0, at - Math.floor(limit / 3));
+  const piece = sentence.slice(from, from + limit);
+  return `${from > 0 ? '… ' : ''}${piece.trim()}${from + limit < sentence.length ? ' …' : ''}`;
+};
+
+/** The closed blocks of code: a line that warns stays as an ordinary line, the rest becomes one line that says code was left out. An unclosed block is left as it is. */
+const withoutCode = (text: string): string =>
+  text.replace(/```[^\n]*\n([\s\S]*?)```[ \t]*\n?/gu, (_block, inside: string) => {
+    const kept = inside
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line !== '' && STRONG.test(line));
+    return [CODE_LEFT_OUT, ...kept].join('\n') + '\n';
+  });
+
+/**
+ * The ferret's own words as the owner reads them. A text that fits goes on as it was written (the page draws it as Markdown). A text that does not is
+ * cut at the end of a sentence, its code blocks left out with a line that says so, the sentences that warn of something (the strong words first, and
+ * from the END) kept under it as a list, and one line that says it was cut. No mark is taken out of a name or a path.
+ */
+export const plainWords = (words: string, max: number = MAX_WORDS): string => {
+  const text = words.trim();
+  if (text.length <= max) return text;
+  const whole = withoutCode(text).trim();
+  // It fits once its code is left out: all of it stands, and the line that says code was left out says enough.
+  if (whole.length <= max) return whole;
+  const room = Math.floor(max * 0.6);
+  const head = sentenceCut(whole, room).trim();
+  const rest = whole.slice(head.length);
+  const sentences = rest
+    .split(/\n+|(?<=[.!?])\s+/u)
+    .map(sentence => sentence.trim().replace(/^[-*]\s+/u, ''))
+    .filter(sentence => sentence !== '' && sentence !== CODE_LEFT_OUT);
+  const pick = (pattern: RegExp, taken: readonly string[]): string[] => {
+    const found = sentences.filter(sentence => pattern.test(sentence) && !taken.includes(sentence));
+    return found.slice(-4);
+  };
+  const strong = pick(STRONG, []);
+  const weak = strong.length >= 4 ? [] : pick(WEAK, strong);
+  const chosen = new Set([...strong, ...weak.slice(-(4 - strong.length))]);
+  // Filled from the LAST warning backwards (a ferret warns last), then put back in the order of the text.
+  const kept: string[] = [];
+  let used = head.length + SHORTENED.length + 4;
+  for (const sentence of sentences.filter(each => chosen.has(each)).toReversed()) {
+    const piece = around(sentence, 300);
+    if (used + piece.length + 4 > max) continue;
+    kept.unshift(piece);
+    used += piece.length + 4;
+  }
+  // A block of code left out beyond the head is said once, so the hole is never silent.
+  const codeSaid = rest.includes(CODE_LEFT_OUT) ? ['', CODE_LEFT_OUT] : [];
+  return [
+    head,
+    ...codeSaid,
+    ...(kept.length === 0 ? [] : ['', ...kept.map(piece => `- ${piece}`)]),
+    '',
+    SHORTENED,
+  ].join('\n');
+};
+
 /** The small notes the item lists: the rest are counted, and the press repairs every one of them all the same. */
 const MAX_NOTES_SHOWN = 15;
-
-const clipped = (words: string): string => (words.length > MAX_WORDS ? clipAtWord(words, MAX_WORDS) : words);
 
 /** The first line: what happened, and never a review that did not take place. */
 const premiseOf = (record: ResultRecord): string => {
@@ -76,8 +159,10 @@ const premiseOf = (record: ResultRecord): string => {
 
 /** What the owner reads under the title. */
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => {
-  const said =
-    record.words === '' ? '' : record.byLoop ? clipped(record.words) : `${record.by} says: ${clipped(record.words)}`;
+  const words = plainWords(record.words);
+  // A text with lines goes after an empty line, or its first mark (a heading, a list) would not be one.
+  const from = `${record.by} says:${record.words.includes('\n') ? '\n\n' : ' '}`;
+  const said = words === '' ? '' : record.byLoop ? words : `${from}${words}`;
   // Only the count: the names of the checks are commands and files, and they stay on the task.
   const count = record.checks.length;
   const checks = count === 0 ? '' : `Its ${count === 1 ? 'check' : `${String(count)} checks`} passed.`;
@@ -154,12 +239,17 @@ export const resultEntry = (id: TaskId, finish: Finish): string => `${RESULT}${i
 export const passEntry = (id: TaskId, at: number): string => `${RESULT}${id}:${String(at)}`;
 /** Every result item of the task: what the loop handed in and what the finish raised. */
 export const resultPrefix = (id: TaskId): string => `${RESULT}${id}:`;
-/** The task and the time of the pass an item is about; `undefined` when the entry is another's. */
+/** The task and the time of the pass or the finish an item TELLS; `undefined` for another's entry, and for an item that only says an answer was not heard. */
 export const parsePassEntry = (entry: string): { readonly task: TaskId; readonly at: number } | undefined => {
   const found = /^result:([A-Za-z0-9]+):([0-9]+)$/u.exec(entry);
   return found === null ? undefined : { task: found[1] as TaskId, at: Number(found[2]) };
 };
-export const parseResultEntry = (entry: string): TaskId | undefined => parsePassEntry(entry)?.task;
+/** The item that comes back when an answer to a result reached nobody; one per answer. */
+export const unheardEntry = (id: TaskId, finish: Finish | undefined, answerId: string): string =>
+  `${finish === undefined ? `${RESULT}${id}:0` : resultEntry(id, finish)}:${answerId.replace(/[^A-Za-z0-9]/gu, '').slice(0, 40)}`;
+/** The task any item about a result is about, the ones that say an answer was not heard too. */
+export const parseResultEntry = (entry: string): TaskId | undefined =>
+  /^result:([A-Za-z0-9]+):[0-9]+(?::[A-Za-z0-9]*)?$/u.exec(entry)?.[1] as TaskId | undefined;
 
 /** What the ferret said last: with its done, else in the chat (`last`), else as the reason of its move. */
 export const closingWords = (task: Pick<Task, 'history'>, finish: Finish, last: string | undefined): string => {

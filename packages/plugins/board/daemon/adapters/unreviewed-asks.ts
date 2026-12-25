@@ -20,8 +20,8 @@ interface Press {
 /** An item about work nobody else has looked at: what it says, and its presses (with one alone it is a plain Got it). */
 export interface UnreviewedItem {
   readonly task: Pick<Task, 'id' | 'title'>;
-  /** The topic it is raised on (an ask id). */
-  readonly topic: string;
+  /** The topic it is raised on (an ask id); none while topics are off. */
+  readonly topic: string | undefined;
   /** What the item is about, before the task's own title: "Small change done". */
   readonly about: string;
   readonly premise: string;
@@ -51,7 +51,7 @@ export class UnreviewedAsks {
       {
         agenda: {
           title: `${item.about}: ${clipAtWord(item.task.title, NOTICE_TITLE_LENGTH - item.about.length - 2)}`,
-          topic: AskIdSchema.parse(item.topic),
+          ...(item.topic === undefined ? {} : { topic: AskIdSchema.parse(item.topic) }),
           premise: item.premise,
           context: item.context,
           whereWeAre: item.whereWeAre,
@@ -89,12 +89,14 @@ export class UnreviewedAsks {
     return settled ? 'answered' : 'again';
   }
 
-  /** Whether an item whose entry starts with `prefix` was raised at or after `since` (an instant), whatever became of it. */
-  async raisedSince(prefix: string, since: string): Promise<boolean> {
+  /** Whether an item whose entry starts with `prefix`, and that `counts`, was raised at or after `since` (an instant), whatever became of it. */
+  async raisedSince(prefix: string, since: string, counts: (entry: string) => boolean): Promise<boolean> {
     const from = Date.parse(since);
-    for (const row of await allRows(this.asks, { keyPrefix: boardKeyOf(prefix), state: [...ASK_STATES] }))
-      if (Date.parse(row.at) >= from && entryOfKey((await this.asks.show(row.id))?.raiseKey ?? '').startsWith(prefix))
-        return true;
+    for (const row of await allRows(this.asks, { keyPrefix: boardKeyOf(prefix), state: [...ASK_STATES] })) {
+      if (Date.parse(row.at) < from) continue;
+      const entry = entryOfKey((await this.asks.show(row.id))?.raiseKey ?? '');
+      if (entry.startsWith(prefix) && counts(entry)) return true;
+    }
     return false;
   }
 

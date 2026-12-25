@@ -44,8 +44,12 @@ const rig = (repair?: ResultRepairTaker['repair']) => {
     /** By its key, as the mailbox keeps one message for one key. */
     told: new Map<string, string>(),
     deaf: false,
+    /** Its ferret is stopped and does not start: nobody reads what is sent. */
+    stopped: false,
     /** Who repairs now: a test takes it away, as when Loops is switched off. */
     repairs: repair,
+    /** None while topics are off. */
+    topic: 'topic' as string | undefined,
   };
   const needs = {
     store: { workAt: async () => [], get: async () => job },
@@ -59,10 +63,12 @@ const rig = (repair?: ResultRepairTaker['repair']) => {
       state: async () => 'none',
       raisedSince: async () => false,
     },
-    topicOf: async () => 'topic',
+    topicOf: async () => seen.topic,
     tell: async (ferret: string, text: string, key: string) => {
       if (seen.deaf) throw new Error('the mailbox is shut');
+      if (seen.stopped) return 'stopped';
       seen.told.set(key, `${ferret}: ${text}`);
+      return undefined;
     },
     warn: (message: string) => void seen.warned.push(message),
     note: async (_task: TaskId, text: string, requestId: string) => void seen.noted.push({ text, requestId }),
@@ -81,6 +87,16 @@ describe('the result item of a loop, as the board wires it', () => {
       ['got-it'],
     ]);
     should(seen.items[0]?.item).match({ recommended: 'got-it', about: 'Done' });
+  });
+
+  it('should raise it with the same two presses and no topic while topics are off', async () => {
+    const { seen, wiring } = rig(async () => ({ kind: 'started', ferret: 'fixer' }));
+    seen.topic = undefined;
+    await wiring.handIn(ID, PASS);
+    const item = seen.items[0]?.item as { topic?: string; presses: { id: string }[] };
+    should(seen.items).have.length(1);
+    should(item.topic).equal(undefined);
+    should(item.presses.map(press => press.id)).eql(['got-it', 'repair-all']);
   });
 
   it('should list the notes and offer "Got it" alone while nobody here repairs them', async () => {
@@ -147,6 +163,32 @@ describe('the result item of a loop, as the board wires it', () => {
     should(await deaf.wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
     should(deaf.seen.warned[0]).containEql('could not be told');
     should(deaf.seen.noted[0]?.text).not.containEql('was asked');
+  });
+
+  it('should come back on one item when nobody took the press and its ferret is stopped too', async () => {
+    const { seen, wiring } = rig();
+    seen.stopped = true;
+    should(await wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
+    should(seen.items).have.length(1);
+    should(seen.items[0]?.item).containEql({ about: 'Not heard', context: 'You pressed: Repair them all' });
+    should(seen.items[0]?.item.after).containEql('ask it there to repair the small notes');
+    should(seen.noted[0]?.text).not.containEql('was asked');
+    // That item only wants to be read: its Got it is taken, and it has no press to repair.
+    const entry = seen.items[0]?.entry ?? '';
+    should(await wiring.apply(entry, choose('got-it'), false)).equal('applied');
+    for (const committed of [false, true])
+      should(await wiring.apply(entry, choose('repair-all'), committed)).match({ kind: 'final' });
+  });
+
+  it('should tell the owner nothing of the words of another ferret that reached nobody: they were not theirs', async () => {
+    const { seen, wiring } = rig();
+    seen.stopped = true;
+    const reply = (by: string) => ({ answerId: 'a2', by, answer: { effect: 'reply', text: 'Looks fine.' } }) as never;
+    should(await wiring.apply('result:F1:5000', reply('nova'), true)).equal('applied');
+    should(seen.items).be.empty();
+    should(seen.warned[0]).containEql('the words of another ferret');
+    should(await wiring.apply('result:F1:5000', reply('host'), true)).equal('applied');
+    should(seen.items[0]?.item).containEql({ about: 'Not heard', context: 'You wrote: Looks fine.' });
   });
 
   it('should stay short enough to be sent, with what to do first, however long the reason is', async () => {

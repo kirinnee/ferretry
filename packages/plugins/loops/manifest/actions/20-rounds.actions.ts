@@ -1,4 +1,5 @@
 /** The round store and the loop: a make task's rounds, their routes and the `fy round` verbs, and the hooks Board declares for them. */
+import { LaunchParts } from '@ferretry/core-ferrets/contract';
 import { Course, LoopNowSources, ResultRepair, RoundRoles, WorkDispatch } from '@ferretry/plugin-board/contract';
 import { manifestFragment, route, verb } from '@ferretry/kernel/manifest';
 import { configure, configured, READ, reviewed, STORED, TEXT, use } from '../shared.ts';
@@ -199,6 +200,7 @@ export default manifestFragment({
       { hook: WorkDispatch },
       { hook: LoopNowSources },
       { hook: ResultRepair },
+      { hook: LaunchParts },
     ],
   },
 });

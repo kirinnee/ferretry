@@ -127,6 +127,33 @@ describe('the cap of living loop ferrets', () => {
     expect((await r.told()).some(text => text.includes('at its limit'))).toBe(false);
   });
 
+  it('should refuse only the start whose count failed: the others get their turn, and it is tried again at the next look', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.task = facts({ size: 'large', risk: 'high' });
+    });
+    await r.tick();
+    await act(r, {});
+    const { ceiling } = r.fakes;
+    let asked = 0;
+    Object.defineProperty(r.fakes, 'ceiling', {
+      get: () => {
+        asked += 1;
+        if (asked === 1) throw new Error('the settings cannot be read');
+        return ceiling;
+      },
+    });
+
+    await r.tick();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const slots = r.fakes.live('review:').map(each => each.slot);
+    r.fakes.advance(15_000);
+    await r.tick();
+
+    expect(slots).toHaveLength(5);
+    expect(slots).not.toContain('review:1:1');
+    expect(r.fakes.live('review:')).toHaveLength(6);
+  });
+
   describe('a start that never answers', () => {
     /** The first reviewer's start hangs for ever; the tick that asked for it is left running. */
     const hanging = async (ceiling?: { machine: number; project: number }) => {

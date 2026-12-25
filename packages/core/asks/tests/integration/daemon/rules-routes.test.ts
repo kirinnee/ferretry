@@ -81,7 +81,7 @@ const world = (
       route: string,
       request?: { params?: Record<string, string>; query?: Record<string, string>; body?: unknown },
     ): Promise<unknown> => {
-      if (route === 'GET /v1/topics') return { rows: [] };
+      if (route === 'GET /v1/agendas') return { agendas: [], topics: [] };
       if (route === 'GET /v1/ferrets/:ferretId/agenda') throw new Error('no old board in this rig');
       const [method, template] = route.split(' ') as [string, string];
       const response = await call(

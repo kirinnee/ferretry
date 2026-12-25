@@ -10,6 +10,7 @@ import {
 import {
   closingWords,
   finishOf,
+  plainWords,
   isHisJob,
   type OwnItem,
   parsePassEntry,
@@ -122,6 +123,102 @@ describe('the words', () => {
       context: 'Nova says: Its checks ran: 3 of 3 passed.',
     });
     should(JSON.stringify(resultWords(record))).not.match(/review|nobody|looked/iu);
+  });
+  it('should put a short text on the card exactly as written: code, names, lists and all', () => {
+    const words = [
+      '## Done',
+      'Run `__init__.py` and `src/**/*.ts`:',
+      '```sh',
+      'bun test',
+      '```',
+      '- one',
+      '- two',
+    ].join('\n');
+    should(plainWords(words)).eql(words);
+    const record: ResultRecord = { task: job(), by: 'Nova', words, reviewed: false, ...PLAIN };
+    should(resultWords(record).context).eql('Nova says:\n\n' + words);
+    // What a loop hands in is nobody's own word: the same text, without a name before it.
+    should(resultWords({ ...record, byLoop: true }).context).eql(words);
+  });
+  it('should cut a long text at a sentence, keep its true warnings from the END, and say it was cut', () => {
+    const steps = Array.from(
+      { length: 30 },
+      (_, at) => 'Step ' + String(at) + ': there was no change, only a rename of the card.',
+    ).join(' ');
+    const words =
+      steps +
+      '\n' +
+      '```\nconst x = 1;\n```\nWarning: real mail was never sent.\nThe old rows are deleted and cannot come back.';
+    const shown = plainWords(words, 600);
+    should(shown.length).be.belowOrEqual(600);
+    should(shown).containEql('Warning: real mail was never sent.');
+    should(shown).containEql('The old rows are deleted and cannot come back.');
+    should(shown).containEql('Shortened. Its full words are longer.');
+    should(shown.split('\n')[0]?.endsWith('.')).be.true();
+    should(shown).not.containEql('const x');
+  });
+  it('should show a long paragraph with its warning last once, not its beginning twice, and keep couldn\u2019t and cannot', () => {
+    const lead = 'The card shows the time in the corner now. ';
+    const words =
+      lead.repeat(60) +
+      'I couldn\u2019t check the real mail. This cannot run on the old box. I did not test the phone.';
+    const shown = plainWords(words, 500);
+    should(shown.split('The card shows the time in the corner now.').length - 1).be.below(14);
+    should(shown).containEql('I couldn\u2019t check the real mail.');
+    should(shown).containEql('This cannot run on the old box.');
+    should(shown).containEql('I did not test the phone.');
+    should(shown).match(/\n- I couldn\u2019t/u);
+  });
+  it('should keep a line that warns inside a block of code, say where code was left out, and never eat what follows an unclosed block', () => {
+    const filler = 'A plain sentence of the report. '.repeat(50);
+    const closed = plainWords(
+      filler + '\n```\nWARNING: 3 rows were deleted and cannot come back\nrm -rf x\n```\nBye.',
+      500,
+    );
+    should(closed).containEql('Code left out here.');
+    should(closed).containEql('WARNING: 3 rows were deleted and cannot come back');
+    should(closed).not.containEql('rm -rf');
+    const open = plainWords(filler + '\n```\nnever closed\nThe real mail was never sent.', 500);
+    should(open).containEql('The real mail was never sent.');
+  });
+  it('should keep the LAST warning when the room is short, and show them in the order of the text', () => {
+    const lead = 'The card shows the time in the corner now. '.repeat(70);
+    const long = (word: string): string => `${word} ${'x'.repeat(100)} and it cannot be undone.`;
+    const words = `${lead}\n${long('First')}\n${long('Second')}\n${long('Third')}\nThe old rows are deleted and cannot come back.\nI did not test real mail.`;
+    const shown = plainWords(words, 700);
+    should(shown.length).be.belowOrEqual(700);
+    should(shown).containEql('I did not test real mail.');
+    should(shown).containEql('The old rows are deleted and cannot come back.');
+    should(shown.indexOf('The old rows')).be.below(shown.indexOf('I did not test real mail.'));
+  });
+  it('should cut a long list without full stops at a line, show all of a text that fits once its code is left out, and put no second mark on a list warning', () => {
+    const list = Array.from({ length: 80 }, (_, at) => `- changed part ${String(at)} of the card`).join('\n');
+    const shown = plainWords(list, 400);
+    should(shown.split('\n')[0]).match(/^- changed part \d+ of the card$/u);
+    should(shown).not.match(/- changed part \d+ of th$/mu);
+    const fits = 'Intro line.\n' + '```' + '\n' + 'const x = 1;\n'.repeat(40) + '```' + '\nBye.';
+    should(plainWords(fits, 200)).eql('Intro line.\nCode left out here.\nBye.');
+    const warned = plainWords(list + '\n- Real mail was not sent', 400);
+    should(warned).containEql('\n- Real mail was not sent');
+    should(warned).not.containEql('- - Real mail');
+  });
+  it('should show the part around the warning word of a long warning sentence, not its first characters', () => {
+    const lead = 'A plain sentence of the report. '.repeat(60);
+    const warning = `${'Word '.repeat(60)}but the old rows cannot come back ${'after '.repeat(60)}end.`;
+    const shown = plainWords(`${lead}\n${warning}`, 900);
+    should(shown).containEql('cannot come back');
+    should(shown).containEql('… ');
+    should(shown.length).be.belowOrEqual(900);
+    // A long sentence whose only mark is a weak word is cut around it too; one with no mark at all is cut at its start.
+    const weak = plainWords(`${lead}\n${'Word '.repeat(80)}only a rename ${'after '.repeat(80)}end.`, 900);
+    should(weak).containEql('only a rename');
+  });
+  it('should leave a name or a path as it is in a long text, and cut nothing in a word', () => {
+    const words = 'See __init__.py and src/**/*.ts. ' + 'Plain words of the report go on. '.repeat(60);
+    const shown = plainWords(words, 400);
+    should(shown).containEql('__init__.py');
+    should(shown).containEql('src/**/*.ts');
+    should(shown.split('\n')[0]?.endsWith('.')).be.true();
   });
   it('should say, when the owner asked for a loop and none could run, why, and not only that it finished without one', () => {
     const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false, ...PLAIN };
@@ -289,7 +386,11 @@ const rig = (task: Task | undefined = job()) => {
         if (world.noteFails) throw new Error('the task is gone');
         world.noted.push({ text, requestId });
       },
-      tell: async (_task, text) => void world.told.push(text),
+      tell: async (_task, text) => {
+        world.told.push(text);
+        return undefined;
+      },
+      unheard: async () => undefined,
       warn: message => void world.warned.push(message),
     });
   return { world, service: make(), make };
@@ -355,6 +456,16 @@ describe('a result whose change is not committed', () => {
     service.moved(ID);
     await service.tidy();
     should(world.facts).eql([]);
+  });
+  it('should ask on the item that names this job although an item without a name of another job offers the commit', async () => {
+    const named = own({ id: 'A23', tasks: ['F1'], at: T(4), open: true });
+    const other = own({ id: 'A24', tasks: [], at: T(8), open: true, offersCommit: true });
+    should((await told([named, other])).world.facts.map(fact => fact.item)).eql(['A23']);
+  });
+  it('should ask on the item that names this job, not on a newer open small one of the same file', async () => {
+    const named = own({ id: 'A23', tasks: ['F1'], at: T(4), open: false });
+    const other = own({ id: 'A24', tasks: [], at: T(8), open: true });
+    should((await told([other, named])).world.facts.map(fact => fact.item)).eql(['A23']);
   });
   it('should reach its ferret when he presses Commit it, with what he wrote', async () => {
     const { world, service } = rig();

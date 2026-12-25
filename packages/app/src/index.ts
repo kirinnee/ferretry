@@ -241,6 +241,7 @@ export {
   useAppHook,
   useCompiledPlugins,
   useDeviceSync,
+  usePluginOff,
   usePluginOffered,
 } from './shell/app-hooks.ts';
 /** @public `fy setting` (docs/chat-settings.md): a plugin binds the settings it declares, and Conversation's card reads them. */
@@ -431,6 +432,10 @@ export {
 } from './prose/table-view-preference.ts';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
+export { type ChangeBlock, type ChangeSegment, changeSegments } from './prose/change-segments.ts';
+export { ChangesSince } from './prose/changes-since.tsx';
+export { type ChangeReads, changeReads, type DocumentVersions } from './prose/document-versions.ts';
+export { type LiveRead, useLiveRead } from './shared/use-live-read.ts';
 export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
 export {
   browserHeightStorage,

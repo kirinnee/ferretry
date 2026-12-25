@@ -125,6 +125,8 @@ export interface SeatStart {
 export interface SeatStop {
   /** `limit`: its login ran out, it goes on when the login may start. `other`: somebody or something else ended it, the round is unfinished. `unread`: the cause could not be read. */
   readonly by: 'limit' | 'other' | 'unread';
+  /** The owner pressed Stop on this ferret: a person may think that the whole loop has stopped with it. */
+  readonly byOwner?: true;
   /** One plain sentence for the lead. */
   readonly why: string;
   /** When it ended. */

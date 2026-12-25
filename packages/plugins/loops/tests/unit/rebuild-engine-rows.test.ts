@@ -67,7 +67,9 @@ describe('a round whose build is gone from its row', () => {
 
       await r.tick();
 
-      expect(await r.told()).toContain('Round 1 was not finished: the build is not there any more.');
+      expect(await r.told()).toContain(
+        'Round 1 was not finished: the build is not there any more. Round 2 begins by itself with a new builder.',
+      );
       expect(await r.rounds.round('F12', 1)).toMatchObject({ state: 'closed', missed: true });
       expect((await r.round())?.n).toBe(2);
     },

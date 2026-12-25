@@ -9,6 +9,7 @@ import { type ReactNode, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList } from '../../hooks/use-ask-list.ts';
 import { useTopicFacts, useTopicSeen } from '../../hooks/use-places.ts';
+import { useTopicsOff } from '../../hooks/use-topics-off.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import {
@@ -21,7 +22,7 @@ import {
   requestsOf,
   TOPICS_QUERY,
 } from '../../lib/places.ts';
-import { openRequest } from '../../shell.ts';
+import { openRequest, usePluginOff } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
 import { InboxPlace } from './inbox-place.tsx';
@@ -43,17 +44,29 @@ export interface PlacesPageProps {
   readonly onOpenCard: (id: string) => void;
 }
 
-export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard }: PlacesPageProps) {
+const NO_ROWS: readonly AskRow[] = [];
+
+export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onOpenCard }: PlacesPageProps) {
   const daemon = runtime.connection.daemonId;
+  const topicsOff = useTopicsOff(daemon);
+  const tasksOff = usePluginOff(daemon, 'board');
+  // An old link to a place that is not there is the Inbox, like any place the address does not know.
+  const place = topicsOff && asked === 'topics' ? 'inbox' : asked;
   const open = useAskList(runtime, OPEN_QUERY);
   // The topics only add chips and counts: they are read once the first screen has its rows (or at once when they ARE the screen).
   const firstScreenDrawn = open.list.next !== undefined && !open.list.held;
-  const topics = useAskList(runtime, TOPICS_QUERY, { names: false, enabled: place === 'topics' || firstScreenDrawn });
+  const topics = useAskList(runtime, TOPICS_QUERY, {
+    names: false,
+    enabled: !topicsOff && (place === 'topics' || firstScreenDrawn),
+  });
+  // What was read before they were switched off is not shown any more.
+  const topicList = topicsOff ? NO_ROWS : topics.list.rows;
   const { snapshot: facts, drop } = useTopicFacts(
     runtime.client,
-    topics.list.rows,
+    topicList,
     open.list.rows,
-    topics.list.failed || (topics.list.next !== undefined && !topics.list.held),
+    topicsOff || topics.list.failed || (topics.list.next !== undefined && !topics.list.held),
+    topicsOff,
   );
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');
@@ -70,7 +83,7 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
     setDeckNote(null);
     setDeck({ rows, place: from, filter: filter === 'updates' ? 'updates' : 'needs' });
   };
-  const topicRows = new Map<string, AskRow>(topics.list.rows.map(row => [row.id, row]));
+  const topicRows = new Map<string, AskRow>(topicList.map(row => [row.id, row]));
   const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
   // The counts are the page's one read of the open asks: past its walk (more pages behind it) they are floors, and say so.
   const cut = typeof open.list.next === 'string';
@@ -89,7 +102,9 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
     <PlaceSearch
       client={runtime.client}
       onOpen={openHit}
-      topics={topics.list.rows.map(row => ({ id: row.id, title: row.title }))}
+      tasksOff={tasksOff}
+      topics={topicList.map(row => ({ id: row.id, title: row.title }))}
+      topicsOff={topicsOff}
     >
       {body}
     </PlaceSearch>
@@ -105,7 +120,9 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
         </header>
       )}
       {banner}
-      {deck !== null ? null : <PlacesNav counts={counts} cut={cut} onPlace={onPlace} place={place} />}
+      {deck !== null ? null : (
+        <PlacesNav counts={counts} cut={cut} onPlace={onPlace} place={place} topicsOff={topicsOff} />
+      )}
       {deckNote === null || deck !== null ? null : (
         <p className="fy-asks__status" data-deck-note="" role="status">
           {deckNote}
@@ -152,6 +169,7 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
               onOpen={(ask, ferret) => onOpen({ id: ask }, ferret)}
               onOpenCard={onOpenCard}
               runtime={runtime}
+              topicsOff={topicsOff}
             />,
           )
         : null}

@@ -19,6 +19,14 @@ export const CardMoved = defineEvent(
   z.strictObject({ task: CardIdSchema, from: WorkLaneIdSchema, to: WorkLaneIdSchema }),
 );
 export const BoardChanged = defineEvent('board.changed', BoardChangedSchema);
+/**
+ * Something outside the Board began to work on a task by itself (any plugin may publish it, once its start is stored). The Board brings the
+ * task's topic back if it was archived, and knows nothing about who it was; an id it does not hold wakes nothing.
+ */
+export const TaskWorkStarted = defineEvent(
+  'board.task-work-started',
+  z.strictObject({ task: z.string().min(1).max(64) }),
+);
 
 /**
  * What the Board still asks of whoever runs a task's rounds, for the words about a review (the hook `board.round-roles`; Loops provides it).

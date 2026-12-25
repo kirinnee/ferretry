@@ -252,6 +252,43 @@ describe('a builder anything else stopped', () => {
     expect(r.fakes.seated.filter(each => each.round === 1)).toHaveLength(1);
   });
 
+  it('should say that the loop goes on, and wake the lead with the way to end it only when the OWNER stopped it', async () => {
+    const said = async (byOwner: boolean) => {
+      const r = await rebuildRig();
+      await r.tick();
+      stopBuilder(r, { by: 'other', why: 'somebody stopped it', ...(byOwner ? { byOwner: true as const } : {}) });
+      await r.tick();
+      return (await r.outbox()).filter(entry => entry.kind === 'missed').map(entry => entry.message);
+    };
+
+    const [stopped, ...more] = await said(true);
+    expect(more).toEqual([]);
+    expect(stopped).toMatchObject({ wake: true });
+    expect(stopped?.type === 'text' ? stopped.text : '').toMatch(
+      /^Round 1 was not finished: .*is kept under `refs\/ferretry\/loops\/F12\/g1`\. Round 2 begins by itself with a new builder\. If the owner meant the whole loop, end it: `fy round stop F12`\.$/u,
+    );
+    const [other] = await said(false);
+    expect(other).toMatchObject({ wake: false });
+    expect(other?.type === 'text' ? other.text : '').toMatch(/ Round 2 begins by itself with a new builder\.$/u);
+  });
+
+  it('should promise no next round when the owner stops the second builder: two unfinished rounds end the loop', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    stopBuilder(r, { by: 'other', why: 'the owner stopped it', byOwner: true });
+    for (let look = 0; look < 6 && (await r.round())?.n === 1; look += 1) {
+      await r.tick();
+      r.fakes.advance(15_000);
+    }
+    await r.tick();
+    stopBuilder(r, { by: 'other', why: 'the owner stopped it', byOwner: true });
+    await r.tick();
+    await r.tick();
+
+    expect((await r.run())?.state).toBe('tripped');
+    expect((await r.told()).filter(text => text.includes('begins by itself'))).toHaveLength(1);
+  });
+
   it('should be looked at again for ten minutes while its end cannot be read, then count as stopped by something else', async () => {
     const r = await rebuildRig();
     await r.tick();
