@@ -58,16 +58,16 @@ export function findKeysBesideWords(document: unknown, min: number = KEY_MIN_LEN
   return [...found.values()];
 }
 
-/** A text one of whose lines a write would be refused for: the line (1-based, when one can be named) and the NAME beside it. */
+/** A text one of whose lines a write would be refused for: the line (1-based) and the NAME beside it. */
 export interface RefusedTextLine {
-  readonly line?: number;
+  readonly line: number;
   readonly name?: string;
 }
 
 /**
  * Whether a person's own text (their rules, a CLAUDE.md) would be refused whole when it is written into a config file as a
  * `text`: any of the three write rules (a secret in a flag, a raw secret, a key beside its word) finding something in it, or
- * a line of its raw text that looks like a secret. Answers the FIRST such line and the NAME beside it, never the value, so an
+ * a line of its raw text that looks like a secret, line by line. Answers the FIRST such line and the NAME beside it, never the value, so an
  * import can leave the text out with one sentence and bring the rest. `undefined` when the text would be written.
  */
 export function refusedTextLine(text: string): RefusedTextLine | undefined {
@@ -83,10 +83,5 @@ export function refusedTextLine(text: string): RefusedTextLine | undefined {
     )
       return { line: index + 1 };
   }
-  const whole = { text };
-  const wholeLine = rawTextSecretLine(text);
-  if (wholeLine !== undefined) return { line: wholeLine };
-  if (findFlagSecrets(whole).length > 0 || findRawSecrets(whole).length > 0 || findKeysBesideWords(whole).length > 0)
-    return {};
   return undefined;
 }

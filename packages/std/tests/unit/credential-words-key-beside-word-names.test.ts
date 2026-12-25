@@ -144,6 +144,10 @@ describe('the text of a person own rules at an import', () => {
     expect(JSON.stringify(found)).not.toContain(KEY);
   });
 
+  test('a line an older rule refuses is named by its line too, with no name', () => {
+    expect(refusedTextLine(rules('# Rules', `run srv --api-key ${KEY}`))).toEqual({ line: 2 });
+  });
+
   test('a Windows line ending does not move the line', () => {
     expect(refusedTextLine(`one\r\ntwo\r\nACME_SERVICE_TOKEN=${KEY}\r\n`)).toEqual({
       line: 3,

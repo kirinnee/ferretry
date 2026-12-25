@@ -884,11 +884,8 @@ export interface Candidate {
  * Why a person's instructions were left out whole: one line looks like a key beside its name. Says the file, the line and the
  * name (never the value), and that the ferrets run WITHOUT these rules until the line is taken out.
  */
-const instructionsRefused = (
-  file: string,
-  refused: { readonly line?: number; readonly name?: string },
-): LeftBehind => ({
-  what: refused.line === undefined ? file : `${file}, line ${String(refused.line)}`,
+const instructionsRefused = (file: string, refused: { readonly line: number; readonly name?: string }): LeftBehind => ({
+  what: `${file}, line ${String(refused.line)}`,
   why: `${refused.name === undefined ? 'A line looks like a key or a secret' : `A line looks like a key beside the name “${refused.name}”`}, so the whole file was left out. Your ferrets run WITHOUT these rules until the line is taken out (or the key is stored with \`fy secret set NAME\` and written as \${secret:NAME}); then import again.`,
 });
 

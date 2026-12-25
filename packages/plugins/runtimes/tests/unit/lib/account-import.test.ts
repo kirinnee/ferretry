@@ -1290,6 +1290,18 @@ describe('instructions with one line a write rule refuses', () => {
     should(JSON.stringify(plan)).not.containEql(KEY);
   });
 
+  it('should say a key or a secret, with no name, for a line an older rule refuses', () => {
+    const bad = rules('# Rules', `run srv --api-key ${KEY}`);
+    const plan = planImport([claude({ instructions: text('/h/.claude/CLAUDE.md', bad) }), codex()], {
+      kits: IMPORT_KITS,
+      digest,
+      starters: TEST_STARTERS,
+    });
+    const note = plan.notes.find(item => item.text.includes('CLAUDE.md, line 2'));
+    should(note?.text).containEql('A line looks like a key or a secret').and.containEql('WITHOUT these rules');
+    should(JSON.stringify(plan)).not.containEql(KEY);
+  });
+
   it('should import a text whose lines are only ordinary words, hotkeys and cache keys', () => {
     const fine = rules('# Rules', 'cache-key: node-modules-v2', 'hotkey: Ctrl+Shift+K', 'token: Sha256Digest');
     const plan = planImport([claude({ instructions: text('/h/.claude/CLAUDE.md', fine) }), codex()], {
