@@ -1,7 +1,7 @@
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { describe, expect, test } from 'bun:test';
 import type { Needer } from '@ferretry/kernel/manifest';
-import { testHost } from '@ferretry/kernel/testing';
+import { owner, standInAdmission, testHost } from '@ferretry/kernel/testing';
 import { emptyVault } from '../support/fake-vault.ts';
 import {
   LoginChangeError,
@@ -122,7 +122,7 @@ const caller = (refuse: 'fleet' | 'secrets' | undefined = undefined): LoginEnvCa
 const plain = (block: Record<string, string>) => Object.entries(block).map(([name, value]) => ({ name, value }));
 
 describe('the Logins port that takes an imported harness environment', () => {
-  test('writes plain text and a minted reference to the login file in effect, keeps what is there, and writes no raw secret', async () => {
+  test('holds an address for the owner, writes nothing of it while it waits, refuses a second import in the meantime, and writes no raw secret', async () => {
     const host = await testHost({
       plugins: [daemon],
       fakes: { gate: new FakeGate(), vault: emptyVault() },
@@ -138,13 +138,17 @@ describe('the Logins port that takes an imported harness environment', () => {
         minted: [{ name: 'GH_TOKEN', secretName: 'GH_TOKEN' }],
       } as const;
       const first = await api.import(base);
-      expect(first).toMatchObject({ outcome: 'written', added: ['ANTHROPIC_BASE_URL'], kept: [] });
-      expect(first.outcome === 'written' ? first.skipped.map(entry => entry.name) : []).toEqual([
+      // An address the key would be sent to is a loosening: it waits for the owner (4860), and says where the key would go.
+      expect(first).toMatchObject({ outcome: 'held', added: ['ANTHROPIC_BASE_URL'], kept: [] });
+      expect(first.outcome === 'held' ? first.skipped.map(entry => entry.name) : []).toEqual([
         'CLAUDE_CONFIG_DIR',
         'GH_TOKEN',
       ]);
-      // The second import reads the file the first one wrote: it is already there.
-      expect(await api.import(base)).toMatchObject({ outcome: 'unchanged', kept: ['ANTHROPIC_BASE_URL'] });
+      expect(first.outcome === 'held' ? first.sentences.join(' ') : '').toContain('gateway.example.test');
+      // While it waits the file in effect has no address, so the second import is NOT "already there": it is refused until the first is settled.
+      const second = await api.import(base);
+      expect(second.outcome).toBe('refused');
+      expect(second.outcome === 'refused' ? second.reason : '').toContain('waiting for the owner to confirm');
       const raw = await api.import({
         ...base,
         plain: plain({ OPENAI_API_KEY: 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789' }),
@@ -156,6 +160,54 @@ describe('the Logins port that takes an imported harness environment', () => {
         outcome: 'refused',
         reason: 'the login team is not a claude-code login',
       });
+    } finally {
+      await host.stop();
+    }
+  });
+
+  test('after the owner’s yes the address is in effect, and one more import finds it already there', async () => {
+    // The owner's own yes at the write (Gate's judge lets a loosening into effect), as the setup import runs when the owner is at the machine.
+    const host = await testHost({
+      plugins: [daemon],
+      gate: { ...standInAdmission(() => owner()), judgeConfigWrite: () => 'apply' as const },
+      fakes: { gate: new FakeGate(), vault: emptyVault() },
+      config: files,
+    });
+    try {
+      const api = host.provided(LoginEnvImportPort, RUNTIMES);
+      const base = {
+        caller: caller(),
+        login: 'work',
+        harness: 'claude-code',
+        plain: plain({ ANTHROPIC_BASE_URL: 'https://gateway.example.test' }),
+        minted: [],
+      } as const;
+
+      expect(await api.import(base)).toMatchObject({ outcome: 'written', added: ['ANTHROPIC_BASE_URL'], kept: [] });
+      expect(await api.import(base)).toMatchObject({ outcome: 'unchanged', kept: ['ANTHROPIC_BASE_URL'] });
+    } finally {
+      await host.stop();
+    }
+  });
+
+  test('twin: a variable that is no address is still written at once, and the second import finds it already there', async () => {
+    const host = await testHost({
+      plugins: [daemon],
+      fakes: { gate: new FakeGate(), vault: emptyVault() },
+      config: files,
+    });
+    try {
+      const api = host.provided(LoginEnvImportPort, RUNTIMES);
+      const base = {
+        caller: caller(),
+        login: 'work',
+        harness: 'claude-code',
+        plain: plain({ ANTHROPIC_MODEL: 'model-one.example', CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1' }),
+        minted: [],
+      } as const;
+
+      expect(await api.import(base)).toMatchObject({ outcome: 'written', kept: [] });
+      expect(await api.import(base)).toMatchObject({ outcome: 'unchanged' });
     } finally {
       await host.stop();
     }
