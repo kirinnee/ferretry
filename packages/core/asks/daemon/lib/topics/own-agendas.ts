@@ -69,7 +69,7 @@ interface OwnTopics {
   readonly topics: readonly TopicRead[];
   /** Topics that were found but whose read failed: named, never allowed to take the others with them. */
   readonly unread: readonly { readonly id: AskId; readonly title: string }[];
-  /** More topics exist than were read (the list is longer than the cap or than the pages walked). */
+  /** The ferret has more own topics than are read (more than the cap): the walk of the list stops as soon as that is known. */
   readonly more: boolean;
 }
 
