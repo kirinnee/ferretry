@@ -1,4 +1,5 @@
 import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../contract/index.ts';
+import type { CourseRead } from '../../daemon/lib/work/course.ts';
 import {
   actorOf,
   type BoardCaller,
@@ -74,6 +75,8 @@ export const workWorld = (
     readonly answeringNow?: true;
     /** Asking about the same version of a plan again fails with this message. */
     readonly askedAnewFails?: string;
+    /** Whoever takes part in a task beside its own ferret (`board.course`); absent: nobody. */
+    readonly course?: Pick<CourseRead, 'hold'>;
     /** Loops is switched off, so no rounds can run; absent: it is live. */
     readonly loopsOff?: true;
   } = {},
@@ -100,6 +103,7 @@ export const workWorld = (
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
     reviews,
+    ...(options.course === undefined ? {} : { course: options.course }),
     rounds: roundRuns,
     ...(options.loops === undefined
       ? {}

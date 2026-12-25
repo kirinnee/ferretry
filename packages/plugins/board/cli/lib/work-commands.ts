@@ -216,7 +216,10 @@ const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, bin
     discovery === null &&
     performance === undefined &&
     made.length === 0;
-  return `Change no file yet. The plan comes first; the answer to it says whether the owner's yes is needed.${again ? `\nIf it is only minutes of work, triage it again as tiny: \`${binary} task triage ${card.id} --kind make --size tiny --risk low\`` : ''}\n`;
+  // The plan is written NOW, in this very turn, with the whole commands: a ferret told only "the plan comes first" ended its turn with nothing written.
+  const file = `/tmp/plan-${card.id}.md`;
+  const now = `Write the plan now, in this same turn: \`${binary} task stage ${card.id} spec --reason "the plan comes before the code"\`, then \`${binary} task spec --template make > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on and build it now.`;
+  return `Change no file yet. ${now}${again ? `\nOr, if it is only minutes of work, triage it again as tiny and do it: \`${binary} task triage ${card.id} --kind make --size tiny --risk low\`` : ''}\n`;
 };
 
 export interface WorkDeps {
