@@ -3,12 +3,13 @@
  * here and not in `wiring.ts`, which a feature does not grow: `wiring.ts` makes the reader and the reason, calls this once and hands
  * it the ferrets' moves, dones and the owner's answers.
  */
-import { type ApplyingAnswer, AskIdSchema, type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, AskIdSchema, type AsksApiV2, clipAtWord, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import {
   type BoardProjectId,
   formatTaskRef,
+  MAX_TASK_NOTE_LENGTH,
   type RoundRolesSource,
   type Task,
   type TaskId,
@@ -73,7 +74,8 @@ const WHY: Readonly<Record<NoRoundsWhy, string>> = {
   'empty-part': 'no commit was found for its own part of the plan',
 };
 
-const asCode = (name: string): string => `\`${name}\``;
+/** How an item names its task: by its title, on one line (the item's own title may have cut it short). */
+export const inWords = (task: Pick<Task, 'title'>): string => `“${clipAtWord(task.title, 100)}”`;
 
 /** The owner reads the risk of what nobody checked; a low one is not worth a line. */
 const riskWords = (task: Task): string => {
@@ -83,24 +85,41 @@ const riskWords = (task: Task): string => {
     : `Risk by its triage: ${[risk.level, ...risk.tags].join(', ')}.`;
 };
 
-/** What git says of the change, for the owner: the size as it is, and whose hands it cannot know. */
+/**
+ * What git says of the change, for the owner: the size as it is, and whose hands it cannot know. Counts only: the names of the files and
+ * the commits are on the task ({@link changeNote}), one press away.
+ */
 const changeWords = (change: RealChange): string => {
   if (change.kind !== 'read') return change.kind === 'unread' ? `What changed cannot be read: ${change.why}.` : '';
   const lines = change.files.reduce((sum, file) => sum + file.lines, 0);
-  const commits = change.commits.map(shortSha).map(asCode);
   return [
-    ...(commits.length === 0
+    ...(change.commits.length === 0
       ? ['No commit was made in its folder since the task began.']
       : [
-          `Committed in its folder since the task began: ${plural(lines, 'line')} in ${plural(change.files.length, 'file')} (${named(change.files.map(file => asCode(file.path)))}), ${commits.length === 1 ? 'commit' : 'commits'} ${named(commits)}.`,
+          `Committed in its folder since the task began: ${plural(lines, 'line')} in ${plural(change.files.length, 'file')}. The names are on the task.`,
         ]),
     ...(change.uncommitted.length === 0
       ? []
-      : [`Changed there and not committed, perhaps by somebody else: ${named(change.uncommitted.map(asCode))}.`]),
+      : [`Changed there and not committed, perhaps by somebody else: ${plural(change.uncommitted.length, 'file')}.`]),
     ...(change.others.length === 0
       ? []
-      : [`Other commits made there: ${named(change.others.map(shortSha).map(asCode))}.`]),
+      : [`Not linked to the task, but made there too: ${plural(change.others.length, 'commit')}.`]),
   ].join('\n');
+};
+
+/** The names behind {@link changeWords}, for the task's history, cut to what a note holds; `undefined` when there are none. */
+const changeNote = (change: RealChange): string | undefined => {
+  if (change.kind !== 'read') return undefined;
+  const parts = [
+    ['files', change.files.map(file => file.path)],
+    ['commits', change.commits.map(shortSha)],
+    ['not committed', change.uncommitted],
+    ['other commits', change.others.map(shortSha)],
+  ] as const;
+  const said = parts.flatMap(([what, names]) => (names.length === 0 ? [] : [`${what}: ${named(names)}`]));
+  return said.length === 0
+    ? undefined
+    : `what the owner is asked about: ${said.join('; ')}`.slice(0, MAX_TASK_NOTE_LENGTH);
 };
 
 export interface UnreviewedNeeds {
@@ -142,23 +161,30 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
 
   const items: NoReviewItems = {
     raise: async (entry, task, why, change) => {
-      const ref = formatTaskRef(task);
       const again = asksAgainWords(parseNoReviewEntry(entry)?.at ?? '').replace('the owner', 'you');
       const found = change.kind === 'read' ? change.commits : [];
       const lost = task.links.commits.filter(commit => !found.some(sha => sha.startsWith(commit)));
       const linked =
-        lost.length === 0 ? '' : `Linked to it, but not found in its folder: ${named(lost.map(shortSha).map(asCode))}.`;
+        lost.length === 0 ? '' : `Linked to it, but not found in its folder: ${plural(lost.length, 'commit')}.`;
+      const names = changeNote(change);
+      // The names are an extra: a note that cannot be written never keeps the question from the owner.
+      if (names !== undefined)
+        await needs
+          .note(task.id, names, `board.names.${entry}`)
+          .catch((error: unknown) =>
+            needs.warn(`the names of what changed are not in the history of ${formatTaskRef(task)}: ${String(error)}`),
+          );
       await asks.raise(entry, {
         task,
         topic: await topicOf(task),
         about: 'Built, not reviewed',
-        premise: `Its ferret says ${ref} is built; nobody else has looked. No review can run here: ${WHY[why]}.`,
-        context: [`Task: ${ref}`, changeWords(change), linked, riskWords(task), HOW_TO_GET_REVIEWS[why]]
+        premise: `Its ferret says it is built; nobody else has looked. No review can run here: ${WHY[why]}.`,
+        context: [changeWords(change), linked, riskWords(task), HOW_TO_GET_REVIEWS[why]]
           .filter(line => line !== '')
           .join('\n')
           // As a list: the page runs plain lines together.
           .replaceAll(/^/gmu, '- '),
-        whereWeAre: `${ref} waits at work until you accept it, or until a review can run.`,
+        whereWeAre: `${inWords(task)} waits at work until you accept it, or until a review can run.`,
         presses: [
           { id: ACCEPT, label: 'Accept without a review', detail: 'It counts as built on your word.' },
           why === 'no-plan'
