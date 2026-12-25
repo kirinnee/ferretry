@@ -28,6 +28,7 @@ import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
 import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
+import type { LoadWait } from '../lib/load-wait.ts';
 import { ownerHoldReason } from '../lib/owner-hold.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
@@ -116,6 +117,8 @@ export function scalars(data: Readonly<Record<string, unknown>>): Record<string,
 }
 
 export interface WardenBindings {
+  /** The core's boot hand-over answers (the idle-alone rule reads which ferrets were brought back at this start). */
+  bootRecovery: StateBootRecovery;
   mcpOutdated: () => Promise<readonly { ferret: string; servers: string[] }[]>;
   takeSample: (target: { readonly id: string }) => Promise<LivenessSample>;
   liveness: WardenLivenessMonitor;
@@ -151,6 +154,8 @@ export interface WardenBindings {
   stopLadder: StopLadderService;
   strayLogins: WardenStrayLogins;
   syncMachineReading: () => Promise<void>;
+  /** Whether a busy computer holds the optional work now, and since when (`load-wait.ts`). */
+  loadWait: () => LoadWait | undefined;
   /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
   outage: OutageGate;
   /**
@@ -193,6 +198,7 @@ export function createWardenShared(host: WardenHost) {
   });
   const configStore = new ConfigWardenConfigStore(kernel.config);
   const bootRecovery = new StateBootRecovery(kernel.state, kernel.clock);
+  late.bootRecovery = bootRecovery;
   let bootId: string | undefined;
   void Promise.resolve(ferrets.bootId?.())
     .then(id => {

@@ -1,3 +1,4 @@
+import { milliseconds } from '@ferretry/std';
 import { MovePreflightRefusal } from '../lib/move-retry.ts';
 import { isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
@@ -160,6 +161,17 @@ function register({
         sessionId,
         (await ferrets.get(sessionId as FerretId).catch(() => undefined))?.state === 'stopped',
       ),
+    // A ferret the owner drives is moved near its limit only while nobody types in its box (the runner's own look; it presses nothing).
+    // The number of a target, asked of Logins only just before a near-limit move (it reads the free usage number, at most once a minute each).
+    after: (delayMs, action) => kernel.clock.after(milliseconds(delayMs), action),
+    refreshNumbers: async loginIds => {
+      await host.logins?.()?.observeForMove?.(loginIds);
+    },
+    drivenQuiet: async sessionId => {
+      const seen = await (await ferrets.harness?.(sessionId as FerretId))?.observe?.().catch(() => undefined);
+      if (seen?.ok !== true) return 'its screen could not be read';
+      return seen.value.typing === true ? 'someone is typing in it' : undefined;
+    },
     // The agent's own background jobs the move's safety check POSITIVELY identifies as background work (a job Ferretry
     // keeps rides the move and is not listed). ADVISORY: a port that is absent or a read that fails throws, and the mover
     // then journals it and goes on to the move, whose own unforced gate stays the final authority.
@@ -180,7 +192,7 @@ function register({
           origin: WARDEN_SWEEP_ORIGIN,
           actor: 'warden',
           movedBy: 'warden',
-          note: request.note,
+          ...(request.note === undefined ? {} : { note: request.note }),
           expectedAgent: request.from,
           // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
           model: request.keep.model,

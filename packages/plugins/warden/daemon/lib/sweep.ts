@@ -261,6 +261,8 @@ import { scannedAfter, sweptField } from './scanned.ts';
 import { changedFields, type WardenSaveOptions } from './save-options.ts';
 import { secondLook } from './second-look.ts';
 import { DEFAULT_TICK_SECONDS, type HostLoad, loadFactor } from './sus.ts';
+import { type IdleAloneRow, seedOverdueFromIdleAlone } from './idle-alone.ts';
+import { runIdleAlone, type WardenIdleAlonePort } from './idle-alone-run.ts';
 import { instantMs } from './time.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
 import {
@@ -395,6 +397,8 @@ export interface WardenStateStore {
 
 export interface WardenConfigStore {
   read(): Promise<unknown>;
+  /** The sentence to show while the settings file cannot be read and the Warden runs with everything off; `undefined` otherwise. */
+  unread?(): string | undefined;
   /**
    * Persist `config` — the settings in effect with the owner's `patch` applied. The patch travels too, so only
    * the changed keys are written. While the file holds an edit the owner has not confirmed yet, the store REFUSES
@@ -630,6 +634,8 @@ export interface WardenSweepPorts {
   readonly exchanges?: WardenExchangeReader;
   /** Ferrets stuck on an unsent message of ours. Absent: none is looked for. */
   readonly stuckInput?: WardenStuckInputPort;
+  /** A ferret that works alone and stopped without saying done (`idle-alone.ts`). Absent: none is looked for. */
+  readonly idleAlone?: WardenIdleAlonePort;
   /** The existing fix for the screen behind a stuck queue, tried once per episode (`inbox-fix.ts`). Absent: none. */
   readonly inboxFix?: WardenInboxFix;
   /** Ferrets whose messages wait in Ferretry's queue far past due. Absent: none is looked for. */
@@ -780,6 +786,18 @@ export class WardenSweepService {
   private readonly ports: WardenSweepPorts;
   /** Why the machine item was last refused, until it lands again: said once, not on every sweep that repeats it. */
   private orphanItemRefusal: string | undefined;
+  /** When this daemon began to look: a turn that ended before it is the resting fleet's, never an episode (`idle-alone.ts`). */
+  private readonly watchSinceMs: number;
+  private idleRows: readonly IdleAloneRow[] = [];
+  private idleHeldForLoad = false;
+  private idleHeldForHour = false;
+  /** Whether this daemon start came after a computer restart, decided at the first idle-alone look. */
+  private readonly idleRestart: { decided: boolean; atMs?: number | undefined } = { decided: false };
+
+  /** The ferrets stuck NOW with no lead to tell, as rows of the one "Stuck work" item (empty until a sweep has looked). */
+  idleAloneRows(): readonly IdleAloneRow[] {
+    return this.idleRows;
+  }
 
   constructor(
     ports: WardenSweepPorts,
@@ -788,6 +806,7 @@ export class WardenSweepService {
   ) {
     // Every state write carries the daily rollup, so no call site has to remember to fold it.
     this.ports = { ...ports, state: this.countingBlessings(withDailyRollup(ports.state, ports.nowMs)) };
+    this.watchSinceMs = ports.nowMs();
   }
 
   /**
@@ -820,10 +839,15 @@ export class WardenSweepService {
   async view(): Promise<WardenConfigView> {
     const stored = await this.storedConfig();
     const resolved = await this.resolveLogin(stored.config);
+    const unread = this.ports.config.unread?.();
     return {
       config: stored.config,
       accounts: [...resolved.accounts],
-      warnings: [...stored.warnings, ...wardenConfigWarnings(stored.config, resolved)],
+      warnings: [
+        ...(unread === undefined ? [] : [unread]),
+        ...stored.warnings,
+        ...wardenConfigWarnings(stored.config, resolved),
+      ],
       login: resolved.login,
     };
   }
@@ -1373,10 +1397,35 @@ export class WardenSweepService {
             at,
             force: options.force,
           });
+    // A ferret that works alone and stopped without saying done: ONE push, then the way up (`idle-alone.ts`). It goes first, so the
+    // overdue nudge of the same silence is not typed a second time.
+    const idled = await runIdleAlone({
+      idleAlone: this.ports.idleAlone,
+      sends: this.ports.exchanges?.sends,
+      nudge: async (ferret, message) => await this.ports.remedies.nudge(ferret, message),
+      journal: (type, data) => this.ports.journal.record(type, data),
+      fleet,
+      state: told,
+      enabled: options.force || config.enabled,
+      mayNudge: config.mayActAlone.nudge,
+      overdue: new Set(overdue.anomalies.map(anomaly => anomaly.sessionId)),
+      watchSinceMs: this.watchSinceMs,
+      cli: this.settings.clientName,
+      at,
+      down: this.down,
+      stretch: loadFactor(this.ports.fleet.hostLoad?.()),
+      heldForLoad: this.idleHeldForLoad,
+      heldForHour: this.idleHeldForHour,
+      lastRows: this.idleRows,
+      restartLatch: this.idleRestart,
+    });
+    this.idleRows = idled.rows;
+    this.idleHeldForLoad = idled.heldForLoad;
+    this.idleHeldForHour = idled.heldForHour;
     const overdueTold = await this.escalateOverdue({
       ...overdue,
       fleet,
-      state: told,
+      state: seedOverdueFromIdleAlone(idled.state, overdue.exchanges),
       config,
       at,
       force: options.force,

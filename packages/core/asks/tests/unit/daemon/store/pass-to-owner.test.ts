@@ -263,6 +263,22 @@ describe('only the one item types into a ferret', () => {
   });
 });
 
+describe('Not needed, with a note', () => {
+  test('what the owner wrote beside "Not needed" is typed into the ferret, with the one line that nothing more is needed', async () => {
+    const rig = await fresh();
+    const first = await rig.service().passToOwner('tess', 'May I?', LABEL);
+    await rig
+      .service()
+      .view('agenda')
+      .close(first.ref, { reason: 'dismissed', note: ' Not now, ask me on Monday. ' }, { requestId: 'c1', ...OWNER });
+    const queued = await rig.db().read<{ payload: string }>('SELECT payload FROM outbox LIMIT 10');
+    const rows = queued.ok ? queued.value.map(row => JSON.parse(row.payload) as { ferret: string; text: string }) : [];
+    expect(rows.map(row => row.ferret)).toEqual(['tess']);
+    expect(rows[0]?.text).toContain('no answer is needed');
+    expect(rows[0]?.text).toContain('Not now, ask me on Monday.');
+  });
+});
+
 describe('what the ferret wrote is quoted', () => {
   test('every line of its words starts with "> ", so nothing it writes reads as Ferretry\'s own word; a blank line stays a bare ">"', () => {
     expect(passQuoted(' one\ntwo\n\nthree ')).toBe('> one  \n> two  \n>\n> three');
