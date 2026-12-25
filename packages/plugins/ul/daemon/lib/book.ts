@@ -18,10 +18,14 @@ export class TooManyWordsError extends Error {
 
 const keyOf = (name: string): string => name.trim().toLowerCase();
 
-/** The words after a change: a word keeps its place when its meaning changes, and a new one goes last. */
+/** The words after a change: a word goes by any of its names, keeps its place when its meaning changes, and a new one goes last. */
 export function changed(words: readonly Word[], { set, remove }: WordsChange): readonly Word[] {
   const gone = new Set(remove.map(keyOf));
-  const next = new Map(words.filter(word => !gone.has(keyOf(word.term))).map(word => [keyOf(word.term), word]));
+  const next = new Map(
+    words
+      .filter(word => ![word.term, ...(word.aliases ?? [])].some(name => gone.has(keyOf(name))))
+      .map(word => [keyOf(word.term), word]),
+  );
   for (const word of set) next.set(keyOf(word.term), word);
   if (next.size > MAX_SPACE_WORDS) throw new TooManyWordsError();
   return [...next.values()];

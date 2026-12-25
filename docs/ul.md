@@ -6,7 +6,7 @@ told about words, and no page knows the difference.
 
 ## A word
 
-`{ term, aliases?, meaning, from }`: at most 60 letters for a name, 8 other names, 400 letters for the meaning. A plural a reader would write
+`{ term, aliases?, meaning, from }`: at most 80 letters for a name, 8 other names, 400 letters for the meaning. A plural a reader would write
 is added to the other names when the words are read, because a page marks whole words only.
 
 ## Where a word lives

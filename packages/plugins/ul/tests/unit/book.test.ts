@@ -18,6 +18,8 @@ describe('the words of one place', () => {
       { term: 'nas', meaning: 'New' },
       { term: 'tap', meaning: 'Water' },
     ]);
+    // Any of its names takes a word off.
+    expect(changed([{ ...NAS, aliases: ['home disk'] }, BED], { set: [], remove: ['Home disk'] })).toEqual([BED]);
   });
 
   test('more words than a place holds are refused whole', () => {
@@ -58,7 +60,7 @@ describe('the words of one place', () => {
     await book.change({ kind: 'item', id: 'A1' }, { set: [BED], remove: [] });
     expect((await book.words({ kind: 'item', id: 'A1' })).map(word => word.term)).toEqual(['bed']);
     expect(await book.words({ kind: 'topic', id: 'A1' })).toEqual([]);
-    await book.keep('A2', [NAS, { term: 'x'.repeat(61), meaning: 'Too long to draw' }]);
+    await book.keep('A2', [NAS, { term: 'x'.repeat(81), meaning: 'Too long to draw' }]);
     await book.keep('A3', []);
     expect((await book.words({ kind: 'item', id: 'A2' })).map(word => word.term)).toEqual(['NAS']);
     expect(kept.has('item-A3')).toBe(false);
