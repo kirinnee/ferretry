@@ -20,14 +20,14 @@ import {
   shellQuote,
 } from '../../lib/app-server/launch.ts';
 import {
-  APPLY_PATCH_SHIMS,
-  PANE_PATH_FOLDER_NAME,
-  applyPatchShim,
-  panePathFolder,
-  panePathLaunchPrefix,
-  panePathLines,
-  shimRefusal,
-} from '../../lib/pane-path.ts';
+  START_FILE_NAMES,
+  START_FILES_FOLDER_NAME,
+  startFilePrefix,
+  startFileLines,
+  startFiles,
+  startFilesFolder,
+  startFilesRefusal,
+} from '../../lib/start-files.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
 import { providerFlags, recordedProviderFlags } from '../../lib/provider-flags.ts';
 import { removeSnapshotFolder } from '../../lib/snapshot-folder.ts';
@@ -38,7 +38,7 @@ import {
   omittedMcpNames,
   settingsDocument,
   settingsFlags,
-  settingsNamePath,
+  settingsNameStartFiles,
   settingsForLaunch,
 } from '../../lib/settings.ts';
 import type { CodexLaunchSettingsRecord, HarnessConfig, SettingsItem } from '../../../contract/index.ts';
@@ -87,6 +87,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     locate,
     probe,
     permissionModeNow,
+    startFilesNow,
     hooksNow,
     rollouts,
     uncommitted,
@@ -96,65 +97,50 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     options,
   } = context;
   /**
-   * Whether this launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`), and ONE log line that says which and
-   * why not. Only where ANOTHER `fy` lies in a usual place (file looks), never over a PATH the chosen settings name, and only when the
-   * two small `apply_patch` files could be written into the ferret's home; anything else leaves the launch byte for byte as it was.
-   * What only the pane knows (a PATH that cannot be one TOML literal) is said by the pane.
+   * Whether this launch hands Ferretry's own shell start files over (`lib/start-files.ts`), and ONE log line that says which and why
+   * not. Always, unless the switch is off, the chosen settings name `ZDOTDIR`, `BASH_ENV` or the whole `shell_environment_policy.set`,
+   * the launch has no folder of Ferretry's own to put first, or the four files could not be written whole into the ferret's own home
+   * and read back right. Anything else than "all four right" hands over NOTHING: the launch is then plain Codex, byte for byte, and
+   * never a refused start. Written at EVERY launch (a start, a resume, a revive), so a file somebody damaged is made again.
    */
-  const pinsPath = async (
-    spec: LaunchSpec,
-    executable: string,
-    items: ReadonlyMap<string, SettingsItem>,
-    permissionMode: HarnessConfig['permissionMode'],
-  ): Promise<boolean> => {
-    if (options.anotherFy === undefined) return false;
-    // A look that fails (it rejects, or throws at once) must never refuse a start: it means "not pinned", said once.
-    let place: string | undefined;
-    try {
-      place = await options.anotherFy.where();
-    } catch (error) {
-      kernel.log.info(
-        `Codex ferret PATH NOT pinned: the look for another fy failed (${error instanceof Error ? error.message : 'unknown'})`,
-        { ferret: spec.ferret },
-      );
-      return false;
-    }
-    if (place === undefined) {
-      kernel.log.debug('Codex ferret PATH not pinned: no other fy in a usual place', { ferret: spec.ferret });
-      return false;
-    }
-    const why = async (): Promise<string | undefined> => {
-      if (settingsNamePath(items)) return 'the chosen settings name shell_environment_policy.set.PATH';
-      // Codex looks for its sandbox helper (bwrap) on the PATH of the COMMAND; a wrapper adds its own folder AFTER the PATH was read here,
-      // so a pinned PATH can hide it. Full access has no sandbox; a program with its own bwrap beside it does not need the PATH.
-      if (permissionMode !== 'skip' && (await options.bwrapBeside?.(executable)) !== true)
-        return 'this ferret is sandboxed and no bwrap lies beside the Codex program (codex-resources/bwrap): a pinned PATH could hide the sandbox helper';
-      const refusal = shimRefusal(panePathFolder(spec.home), executable);
-      if (refusal !== undefined) return refusal;
-      try {
-        const home = await ensureHome(spec);
-        const folder = home.resolve(PANE_PATH_FOLDER_NAME);
-        if (!folder.ok) return `the folder for the shims could not be placed: ${folder.error}`;
-        await home.makeDirectory(folder.value, { mode: 0o700 });
-        for (const name of APPLY_PATCH_SHIMS) {
-          const file = home.resolve(`${PANE_PATH_FOLDER_NAME}/${name}`);
-          if (!file.ok) return `the shim ${name} could not be placed: ${file.error}`;
-          await home.writeText(file.value, applyPatchShim(executable), { mode: 0o755 });
-        }
-        return undefined;
-      } catch (error) {
-        return `the shims could not be written (${error instanceof Error ? error.message : 'unknown'})`;
-      }
+  const handsStartFiles = async (spec: LaunchSpec, items: ReadonlyMap<string, SettingsItem>): Promise<boolean> => {
+    const said = (why: string | undefined): boolean => {
+      if (why === undefined)
+        kernel.log.debug("Codex ferret starts with Ferretry's own shell start files", { ferret: spec.ferret });
+      else kernel.log.info(`Codex ferret starts as plain Codex: ${why}`, { ferret: spec.ferret });
+      return why === undefined;
     };
-    const reason = await why();
-    if (reason === undefined)
-      kernel.log.info('Codex ferret PATH pinned: another fy lies in a usual place', { ferret: spec.ferret, place });
-    else
-      kernel.log.info(`Codex ferret PATH NOT pinned although another fy lies in a usual place: ${reason}`, {
-        ferret: spec.ferret,
-        place,
-      });
-    return reason === undefined;
+    if (!startFilesNow()) return said('the startFiles switch in config/harness-codex.yaml is off');
+    if (settingsNameStartFiles(items))
+      return said(
+        'the chosen settings name ZDOTDIR, BASH_ENV, the whole shell_environment_policy.set, or filter names with include_only or filters.include',
+      );
+    const own = [...new Set(spec.parts.flatMap(part => (part.kind === 'pane-env' ? (part.pathPrepend ?? []) : [])))];
+    const refusal = startFilesRefusal(own, startFilesFolder(spec.home));
+    if (refusal !== undefined) return said(refusal);
+    try {
+      const home = await ensureHome(spec);
+      const folder = home.resolve(START_FILES_FOLDER_NAME);
+      if (!folder.ok) return said(`the folder for the start files could not be placed: ${folder.error}`);
+      const found = await home.lstat(folder.value);
+      if (found !== undefined && found.kind !== 'directory')
+        return said('something else than a folder stands where the start files go');
+      await home.makeDirectory(folder.value, { mode: 0o700 });
+      const texts = startFiles({ own: own.join(':'), dir: startFilesFolder(spec.home) });
+      const files = [];
+      for (const name of START_FILE_NAMES) {
+        const file = home.resolve(`${START_FILES_FOLDER_NAME}/${name}`);
+        if (!file.ok) return said(`the start file ${name} could not be placed: ${file.error}`);
+        files.push({ name, path: file.value, text: texts[name] ?? '' });
+      }
+      for (const file of files) await home.publish(file.path, new TextEncoder().encode(file.text), { mode: 0o600 });
+      for (const file of files)
+        if ((await home.readText(file.path)) !== file.text)
+          return said(`the start file ${file.name} reads back different from what was written`);
+      return said(undefined);
+    } catch (error) {
+      return said(`the start files could not be written (${error instanceof Error ? error.message : 'unknown'})`);
+    }
   };
 
   /**
@@ -250,7 +236,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       /* unknown capability: omit the optional hook overlay */
     }
     const provider = providerAdds(login, spec, items);
-    const pinPath = await pinsPath(spec, executable, items, permissionMode);
+    const handed = await handsStartFiles(spec, items);
     const compactAt = spec.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
@@ -291,9 +277,11 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       'env',
       `CODEX_HOME=${spec.home}`,
       `CODEX_SQLITE_HOME=${sqliteHome}`,
+      // Without it bash takes the sandbox's socket on its input for a remote login, reads .bashrc again at every command and never reads our file.
+      ...(handed ? ['SHLVL=1'] : []),
       // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
       ...pinnedLaunchPrefix(executable),
-      ...(pinPath && workspace === undefined ? panePathLaunchPrefix(spec.home) : []),
+      ...(handed && workspace === undefined ? startFilePrefix(startFilesFolder(spec.home)) : []),
       ...(workspace === undefined
         ? argv
         : await paneScriptWords(
@@ -303,7 +291,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
               serverArgv: argv,
               home: spec.home,
               serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
-              ...(pinPath ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home))) } : {}),
+              ...(handed ? { startFiles: startFileLines(shellQuote(startFilesFolder(spec.home))) } : {}),
             }),
             why =>
               kernel.log.warn(

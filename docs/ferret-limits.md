@@ -443,14 +443,12 @@ signal. A program in the ferret's own `tmux new -d` may sit outside the slice an
 Claude, on a computer where `claude` comes through a Nix wrapper that puts another `procps` first, or in a project whose direnv puts
 its own first, a new shell (`bash -c`, a script file, `bun`/`make` tasks, `xargs`, `timeout`) takes OURS, because the hook puts our
 folder first on `PATH`; `command pkill` and `env pkill` look on `PATH`, so they take OURS too; only a path (`/usr/bin/pkill`)
-takes the one it names. Codex: the pane's `PATH` carries ours only where the launch pins it; elsewhere a person's own shell file that
-rebuilds `PATH` wins. For the terminals and jobs a ferret opens (a login shell), the functions above hold with bash behind a profile
+takes the one it names. Codex: every command is a new shell, and four small start files of ours (handed over through Codex's own `shell_environment_policy.set`, written whole into the ferret's own home at each launch, never into the person's) read the person's own start file first and then put ours in front, so a person's file that rebuilds `PATH` no longer wins. For the terminals and jobs a ferret opens (a login shell), the functions above hold with bash behind a profile
 that rebuilds `PATH`. **Still open, and said so:** in a terminal or job an agent opens, a program that looks on `PATH`, or starts
 `pkill` itself, behind a rebuilt `PATH`, in bash too (`command pkill`, `env pkill`, `xargs`, `timeout`: a function is not seen by
 them); zsh as the login shell on Debian (zsh ignores the variable and its start file rebuilds `PATH`); `sh -c` and a script with
 `#!/bin/sh` there (dash does not read the variable); under Claude, `bash -l` behind a start file that rebuilds `PATH`, `nix develop
--c` and `direnv exec` (they build a `PATH` of their own below the hook); Codex when a person's start file puts another folder with a
-`pkill` first; a person's own function or alias called `pkill` (theirs wins, rightly); a terminal opened before the daemon had the
+-c` and `direnv exec` (they build a `PATH` of their own below the hook); a person's own function or alias called `pkill` (theirs wins, rightly); a terminal opened before the daemon had the
 folder keeps what it has. An agent a person starts by hand with a runtime's command in their own terminal is refused `pkill` and
 `killall` there, because the runtime's own settings keep the ban and that agent is not a ferret, so it has no Ferretry `pkill` to use.
 
@@ -458,16 +456,29 @@ folder keeps what it has. An agent a person starts by hand with a runtime's comm
 
 **What is ours and what is not, behind another `procps` (a Nix wrapper's, a project's through direnv, or a person's start file).**
 
-| the call                                                             | Claude, zsh or bash tool shell | Codex, when a start file or a helper puts another `pkill` first |
-| -------------------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------- |
-| `pkill` typed                                                        | ours (function)                | **the real one**                                                |
-| `bash -c "pkill …"`, a `#!/bin/bash` or `#!/usr/bin/env bash` script | ours (`PATH`)                  | **the real one**                                                |
-| a `#!/bin/sh` script, `sh -c`, a `bun` or `make` task                | ours (`PATH`)                  | **the real one**                                                |
-| `cd other-project && …` in the same command                          | ours (zsh follows the `cd`)    | **the real one**                                                |
-| the person's own function or alias `pkill`                           | theirs wins, rightly           | theirs                                                          |
+| the call                                                             | Claude, zsh or bash tool shell | Codex, zsh or bash, with the start files (`startFiles` on) |
+| -------------------------------------------------------------------- | ------------------------------ | ---------------------------------------------------------- |
+| `pkill` typed                                                        | ours (function)                | ours (start files)                                         |
+| `bash -c "pkill …"`, a `#!/bin/bash` or `#!/usr/bin/env bash` script | ours (`PATH`)                  | ours (start files)                                         |
+| a `#!/bin/sh` script, `sh -c`, a `bun` or `make` task                | ours (`PATH`)                  | ours (start files)                                         |
+| `cd other-project && …` in the same command                          | ours (zsh follows the `cd`)    | ours (start files)                                         |
+| the person's own function or alias `pkill`                           | theirs wins, rightly           | theirs wins, rightly                                       |
 
 Still the real one, not a Claude tool shell: `bash -l` behind a start file that rebuilds `PATH`, `nix develop -c`, `direnv exec`.
-Codex stays open: it has no session file to write to, and its login shell reads the person's start files after ours.
+Codex is **not** open any more: its shell reads our start files, which read the person's own first and put ours in front. The switch is `startFiles` in `config/harness-codex.yaml` (default `true`; off = plain Codex from the next start; an agent turning it off is held for the owner). A file of ours that cannot be written whole or read back right means plain Codex and one log line, never a refused start; a person's own start files are only read, never written. What the start files do **not** cover, said so:
+
+1. A `#!/bin/zsh` script, or a new interactive zsh, when `.zshenv` puts another folder first without a mark of its own.
+2. The model asks for `/bin/sh` by name: `PATH` as the start files leave it, our names visible in that one command.
+3. `BASH_ENV` set inside `.bashrc` or `.bash_profile`: with a snapshot Codex leaves every name of the policy's `set` out of it, so the person's value is written down nowhere we can read; without one bash reads whatever `BASH_ENV` says after `.bash_profile`, and the person's line has replaced ours by then. Their bash SCRIPTS inside a Codex command do not read that file; the same line set before Ferretry starts works.
+4. `PATH` made read-only, `set -o posix`, `emulate sh` or `unsetopt rcs` in a person's file: the command runs as in plain Codex.
+5. `nix develop -c`, `direnv exec` and a helper inside the command build their own `PATH` after ours.
+6. Codex's own network proxy with hidden keys: zsh does not read ours (from the source only).
+7. A person's start file that calls `exec` or `exit` ends the command, with and without us.
+8. Project tools (a devshell): the earlier pin kept the WHOLE pane `PATH` in front where it was active; now only Ferretry's own folders stand first, and a person's start file can stand before a devshell's tools, as it does today wherever the pin was not active. Accepted: the order of a person's own tools is theirs.
+9. Settings with `shell_environment_policy.inherit: core` or `none`: Codex drops `SHLVL`, so in a sandbox bash reads `.bashrc` last again and ours is not first. From the source, not run.
+10. Settings that name `ZDOTDIR`, `BASH_ENV` or the whole `set`, or a non-empty `include_only` or `filters.include` (Codex applies it after `set`): nothing is handed over, one log line says which, and the ferret is plain Codex.
+
+macOS: not measured (`/etc/zprofile` rebuilds `PATH`, and bash is 3.2 there).
 
 **Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as
 the doctor shows (ours first under Claude, also behind a Nix wrapper or direnv; where a start file or a program builds `PATH` from

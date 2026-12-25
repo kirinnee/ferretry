@@ -1207,6 +1207,13 @@ with `approval_policy=never` and `sandbox_mode=danger-full-access`); a file that
 rewrites an explicit value. The permission hold therefore judges explicit values: `auto` turned into `skip`, or `auto`
 with the key removed (which reads as `skip`), is held; no value turned into `auto` asks more and is not held.
 
+`harness-codex.yaml` also takes `startFiles` (default `true`): whether a Codex ferret's commands start with Ferretry's own shell start
+files, so Ferretry's `pkill`, `killall` and `fy` stand before any other on their `PATH` (docs/ferret-limits.md). `false` writes and
+hands over nothing and Codex starts as plain Codex. It counts from a ferret's **next start** (new, resume, revive, Restart CLI);
+a running ferret keeps what it started with. Turning it **off** (`true` to `false`) is a loosening: an agent's edit is **held**
+for the owner ("agents may now find another pkill before Ferretry's in a Codex ferret (startFiles turned off)") and the owner's
+own edit is not. Turning it on, or removing the key (which reads as `true`), is never held. A broken file keeps its last good value.
+
 Neither file has a question-tool setting (owner !A527, again 2026-11-17): no ferret has the harness's question tool,
 so none stops on a form only the pane shows and each asks through the agenda. A file that names `questionTool` is a
 broken file (unknown key), so its last good version stays in effect.

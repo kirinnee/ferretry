@@ -192,23 +192,40 @@ function withoutToolsServer(document: Record<string, unknown>): Record<string, u
   return Object.keys(others).length === 0 ? rest : { ...rest, mcp_servers: others };
 }
 
+const isEmptyList = (value: unknown): boolean => Array.isArray(value) && value.length === 0;
+
 /**
- * Whether the chosen settings name the PATH Codex's commands get (`shell_environment_policy.set.PATH`, as a document key or a
- * kept `-c` flag, or the whole `set` table by a flag): then it is the person's, and a launch pins nothing over it.
+ * Whether the chosen settings name what Ferretry's start files are handed over by: `shell_environment_policy.set.ZDOTDIR` or
+ * `.BASH_ENV`, as a document key or a kept `-c` flag, or the whole `set` table or the whole policy by a flag. Then it is the person's,
+ * and a launch hands nothing over. It is also true for a non-empty `include_only`, or the newer spelling, a non-empty `include` inside the policy's `filters`: Codex builds a command's environment as inherit,
+ * default excludes, `exclude`, `set`, `include_only` (`populate_env` in codex-rs/protocol/src/shell_environment.rs, Codex 0.170.0; measured with the real Codex in the SIT file), so
+ * only `include_only` runs AFTER `set` and could drop some of our names and keep others. `exclude` runs before `set` and can never touch
+ * ours, so a harmless `exclude` keeps the files. A `set.PATH` is NOT such a name: theirs stays, and our folders stand in front of it.
  */
-export function settingsNamePath(items: ReadonlyMap<string, SettingsItem>): boolean {
+export function settingsNameStartFiles(items: ReadonlyMap<string, SettingsItem>): boolean {
   const policy = settingsDocument(items).shell_environment_policy;
   const set = isPlainObject(policy) ? policy.set : undefined;
-  if (isPlainObject(set) && 'PATH' in set) return true;
+  if (isPlainObject(set) && ('ZDOTDIR' in set || 'BASH_ENV' in set)) return true;
   if (set !== undefined && !isPlainObject(set)) return true;
+  if (isPlainObject(policy)) {
+    const filters = isPlainObject(policy.filters) ? policy.filters : {};
+    for (const list of [policy.include_only, filters.include])
+      if (list !== undefined && !isEmptyList(list)) return true;
+  }
   return launchFlagsKept(settingsFlags(items)).some(flag => {
     const assignment = flag.startsWith('-c') ? flag.slice(2) : flag.startsWith('--config=') ? flag.slice(9) : '';
     const key = assignment
       .slice(0, Math.max(0, assignment.indexOf('=')))
       .trim()
       .replace(/["'\s]/gu, '');
-    return ['shell_environment_policy', 'shell_environment_policy.set', 'shell_environment_policy.set.PATH'].includes(
-      key,
-    );
+    return [
+      'shell_environment_policy',
+      'shell_environment_policy.set',
+      'shell_environment_policy.set.ZDOTDIR',
+      'shell_environment_policy.set.BASH_ENV',
+      'shell_environment_policy.include_only',
+      'shell_environment_policy.filters',
+      'shell_environment_policy.filters.include',
+    ].includes(key);
   });
 }

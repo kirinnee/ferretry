@@ -66,9 +66,9 @@ describe('the parts of one run', () => {
     expect(sitReason(['docs/a.md'])).toBeUndefined();
   });
 
-  test('every test file under tests/sit asks for SIT, whatever its name (GitHub caught pane-path-snapshot.test.ts on 2026-12-23)', () => {
+  test('every test file under tests/sit asks for SIT, whatever its name (GitHub caught pane-path-snapshot.test.ts on 2026-12-23, now start-files.test.ts)', () => {
     const base = { alone: ['typecheck'], full: ['a-deadcode', 'a-deadcode-production'], preflightArgs: [] };
-    const file = 'packages/plugins/codex/tests/sit/pane-path-snapshot.test.ts';
+    const file = 'packages/plugins/codex/tests/sit/start-files.test.ts';
     expect(isSitFile(file)).toBe(true);
     expect(sitReason([file])).toBe(file);
     const asked = planParts({ ...base, changed: [file], forceSit: false }).find(p => p.id === 'sit');

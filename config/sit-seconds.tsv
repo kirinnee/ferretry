@@ -48,9 +48,9 @@
 6.6	packages/plugins/runtimes/tests/sit/fresh-machine-first-run.sit.test.ts
 13.6	packages/plugins/tidy/tests/sit/worktrees.sit.test.ts
 3.4	packages/plugins/writing/tests/sit/writing.sit.test.ts
-# Six files that had NO row until train 24 (each weighed the table mean, 6 s). pane-path-snapshot: 2.2 s, GitHub run 51437007957 (24j), group line to group line.
+# Six files that had NO row until train 24 (each weighed the table mean, 6 s). start-files (was pane-path-snapshot): 2.2 s, GitHub run 51437007957 (24j), group line to group line.
 # The other five are the sum of their cases on a test server in train D2 (own cgroup, runs d2a / d2b) and are small: the first GitHub round replaces them.
-2.2	packages/plugins/codex/tests/sit/pane-path-snapshot.test.ts
+2.2	packages/plugins/codex/tests/sit/start-files.test.ts
 2.4	packages/plugins/codex/tests/sit/compact-at.test.ts
 4.9	packages/plugins/runtimes/tests/sit/copy-setup.sit.test.ts
 3.1	packages/plugins/runtimes/tests/sit/ferret-with-shell.sit.test.ts

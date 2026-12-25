@@ -36,7 +36,6 @@ import { CodexProtocolConnections } from './adapters/protocol-threads.ts';
 import { appServerSocketPath } from './lib/app-server/launch.ts';
 import { CODEX_DIALOG_RULES } from './dialog-rules.ts';
 import { HostCodexFacts } from './adapters/facts.ts';
-import { AnotherFy } from './adapters/another-fy.ts';
 import { HostPrograms } from './adapters/host-programs.ts';
 import { NpmCodexLatest } from './adapters/npm-latest.ts';
 import { packageRunner } from './adapters/package-run.ts';
@@ -346,15 +345,6 @@ export default implementDaemon(manifest, {
     const harness = codexHarness({
       kernel,
       uncommitted,
-      // Where another `fy` lies in a usual place, a launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`).
-      // Built at the look, not at boot: the client's name is read from the identity then.
-      anotherFy: {
-        where: async () => await new AnotherFy(host, kernel.identity.binaries.client, kernel.clock).where(),
-      },
-      bwrapBeside: executable =>
-        executable.endsWith('/bin/codex')
-          ? host.runnable(`${executable.slice(0, -'/bin/codex'.length)}/codex-resources/bwrap`)
-          : Promise.resolve(false),
       protocol: {
         threads: protocolThreads,
         liveReplies: () => liveRepliesOn(kernel),
@@ -421,6 +411,8 @@ export default implementDaemon(manifest, {
         return home === '' ? undefined : `${home}/.codex`;
       },
       hostHistory: hostHistoryOn,
+      // The switch for Ferretry's own shell start files: the last good value of config/harness-codex.yaml, read at each launch.
+      startFilesOn: () => paths().startFiles,
       update: { view, start, settled: () => service.settled() },
     });
 

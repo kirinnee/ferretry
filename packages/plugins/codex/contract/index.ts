@@ -280,10 +280,20 @@ export const harnessHostHistoryLoosens: Loosens<HarnessConfig> = (before, after)
     ? ['agents now let Ferretry read your own Codex conversations on this computer (hostHistory turned on)']
     : [];
 
-/** What an agent's edit of this file is HELD for: a looser permission mode, history turned back on, or any change of where the program is. */
+/**
+ * Turning Ferretry's own shell start files OFF is a loosening: a Codex ferret could then find another \`pkill\` or \`fy\` before
+ * Ferretry's. \`after\` is the parsed file, so a removed \`startFiles\` line reads as \`true\` (on) and is never held. Turning it on is a narrowing.
+ */
+export const harnessStartFilesLoosens: Loosens<HarnessConfig> = (before, after) =>
+  (before?.startFiles ?? true) && !after.startFiles
+    ? ["agents may now find another pkill before Ferretry's in a Codex ferret (startFiles turned off)"]
+    : [];
+
+/** What an agent's edit of this file is HELD for: a looser permission mode, history turned back on, start files turned off, or any change of where the program is. */
 const harnessConfigHeld: Loosens<HarnessConfig> = (before, after) => [
   ...harnessConfigLoosens(before, after),
   ...harnessHostHistoryLoosens(before, after),
+  ...harnessStartFilesLoosens(before, after),
   ...harnessPathsChange(before, after),
 ];
 

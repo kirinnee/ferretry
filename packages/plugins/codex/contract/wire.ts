@@ -182,6 +182,12 @@ export const HarnessConfigSchema = z.strictObject({
    * Ferretry's own and are not affected.
    */
   hostHistory: z.boolean().default(true),
+  /**
+   * Whether a Codex ferret's commands start with Ferretry's own shell start files, so Ferretry's \`pkill\`, \`killall\` and \`fy\` stand
+   * before any other on their \`PATH\`. \`false\`: nothing is written or handed over and Codex starts as plain Codex. It counts from a
+   * ferret's next start (new, resume, revive, Restart CLI); a running ferret keeps what it started with.
+   */
+  startFiles: z.boolean().default(true),
 });
 export type HarnessConfig = z.infer<typeof HarnessConfigSchema>;
 

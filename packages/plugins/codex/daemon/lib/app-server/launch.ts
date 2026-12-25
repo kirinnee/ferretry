@@ -12,7 +12,7 @@
  * nothing in the script text is built from anything else. The wait for the socket is bounded: when the server never
  * opens it, the pane says so and ends, and a launch is refused instead of hanging for ever.
  */
-import { PANE_PATH_WORDS } from '../pane-path.ts';
+import { START_FILE_WORDS } from '../start-files.ts';
 
 /** The folder, inside the ferret's own home, the server's socket and log live in (mode 0700). */
 const APP_SERVER_FOLDER = 'fy';
@@ -134,12 +134,12 @@ export function protocolPaneScript(input: {
   readonly serverArgv?: readonly string[];
   /** Configuration the SERVER alone takes (`-c key=value` pairs), after the ones the TUI argv carries. */
   readonly serverOverrides?: readonly string[];
-  /** The `sh` lines of `panePathLines` (already quoted), put before the server starts: its commands then run with the pane's PATH pinned. Absent: nothing. */
-  readonly panePath?: readonly string[];
+  /** The `sh` lines of `startFileLines` (already quoted), put before the server starts: its commands then start with Ferretry's own shell start files. Absent: nothing. */
+  readonly startFiles?: readonly string[];
   /** How many looks for the socket, one {@link APP_SERVER_WAIT_STEP_SECONDS} apart. Absent: {@link APP_SERVER_WAIT_LOOKS}. */
   readonly looks?: number;
 }): string {
-  const { argv, home, serverArgv = argv, serverOverrides = [], looks = APP_SERVER_WAIT_LOOKS, panePath = [] } = input;
+  const { argv, home, serverArgv = argv, serverOverrides = [], looks = APP_SERVER_WAIT_LOOKS, startFiles = [] } = input;
   const executable = argv[0] as string;
   const socket = appServerSocketPath(home);
   const folder = `${home}/${APP_SERVER_FOLDER}`;
@@ -151,7 +151,7 @@ export function protocolPaneScript(input: {
     // The pane's terminal, kept for the TUI. POSIX gives a background command /dev/null as stdin before its own redirections, so
     // `<&0` there hands dash's /dev/null back (bash keeps the terminal) and Codex ends: "stdin is not a terminal".
     'exec 3<&0',
-    ...panePath,
+    ...startFiles,
     `mkdir -p ${q(folder)} && chmod 700 ${q(folder)} || exit 1`,
     // Probe through Codex itself. EOF closes a successful proxy; a bounded probe that hangs is treated as live.
     `if [ -S ${q(socket)} ]; then`,
@@ -173,7 +173,7 @@ export function protocolPaneScript(input: {
       '--listen',
       q(remoteAddress(socket)),
       ...[...configOverrides(serverArgv), ...serverOverrides].map(q),
-      ...(panePath.length === 0 ? [] : [PANE_PATH_WORDS]),
+      ...(startFiles.length === 0 ? [] : [START_FILE_WORDS]),
       `</dev/null 3<&- >>${q(`${folder}/${APP_SERVER_LOG}`)} 2>&1 &`,
     ].join(' '),
     'fy_app=$!',

@@ -78,10 +78,11 @@ export interface CodexHarnessOptions {
   readonly fastVerified?: (model: string | undefined) => Promise<boolean>;
   /** The `fy` Ferretry's tools server runs as in every launch (default `fy`, found on the ferret's PATH). */
   readonly fyCommand?: string;
-  /** Whether ANOTHER `fy` lies in a usual place besides the pane's own: only then a launch pins the pane's PATH over Codex's shell snapshot (`lib/pane-path.ts`). Absent or unsure: no. */
-  readonly anotherFy?: { where(): Promise<string | undefined> };
-  /** Whether the Codex program has its own bubblewrap beside it (`codex-resources/bwrap`): proved by a file look. Absent: no. */
-  readonly bwrapBeside?: (executable: string) => Promise<boolean>;
+  /**
+   * Whether a launch hands Ferretry's own shell start files over (`startFiles` in config/harness-codex.yaml, default true), asked at
+   * every launch. Absent: on. A launch counts it off when the answer cannot be read.
+   */
+  readonly startFilesOn?: () => boolean;
   /**
    * The channel a launch on this runtime runs on, read FRESH at every start, resume and revive (`resolveChannel`, decision D1):
    * `protocol` runs an app-server in the pane with the TUI joined to it. Absent, or an answer that fails or is not one of the
@@ -125,6 +126,8 @@ export interface HarnessContext {
   readonly settingsNow: (runtime: string | undefined) => Promise<ReadonlyMap<string, SettingsItem>>;
   /** Whether the owner's own `~/.codex` history may be read now: asked live, an unreadable setting counts as off. */
   readonly hostHistoryNow: () => boolean;
+  /** Whether a launch hands the start files over (the switch), asked at the launch. */
+  readonly startFilesNow: () => boolean;
   /**
    * The hooks items (`config/codex/hooks/`) the runtime's profile selects, now, in the profile's layer order (the order
    * Runtimes merges their handlers into its `hooks.json`, so a reorder is a change): what it would render.
@@ -170,6 +173,13 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
       const item = all.get(name);
       return item === undefined ? [] : [[name, item] as const];
     });
+  };
+  const startFilesNow = (): boolean => {
+    try {
+      return options.startFilesOn?.() ?? true;
+    } catch {
+      return false;
+    }
   };
   const hostHistoryNow = (): boolean => {
     try {
@@ -285,6 +295,7 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     settingsNow,
     hooksNow,
     hostHistoryNow,
+    startFilesNow,
     rollouts,
     uncommitted: options.uncommitted ?? new Set<string>(),
     say,

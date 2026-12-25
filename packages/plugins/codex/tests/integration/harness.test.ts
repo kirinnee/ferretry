@@ -42,6 +42,9 @@ const FOLDER = '/work/project' as FencedPath;
 /** Every text a launch of this file wrote, by path: what the command of a protocol launch only names. */
 const onDisk = new Map<string, string>();
 
+/** What a test does to the ferret's home: the Nth `publish` fails, a file reads back different, the folder's name is a link. */
+const hurt = { published: 0, publishFailsAt: 0, readsBack: false, link: false };
+
 /** A ferret's home that remembers what was written into it, and which folders were made private. */
 function fakeRoots() {
   const written = new Map<string, string>();
@@ -51,8 +54,17 @@ function fakeRoots() {
     resolve: (relative: string) =>
       ok((relative.startsWith('/') ? relative : relative === '' ? HOME : `${HOME}/${relative}`) as FencedPath),
     list: async () => [],
-    lstat: async (path: FencedPath) => (written.has(path) ? { kind: 'file' } : undefined),
+    lstat: async (path: FencedPath) =>
+      hurt.link && path.endsWith('/fy-start') ? { kind: 'symlink' } : written.has(path) ? { kind: 'file' } : undefined,
     makeDirectory: async () => undefined,
+    publish: async (path: FencedPath, bytes: Uint8Array) => {
+      hurt.published += 1;
+      if (hurt.publishFailsAt === hurt.published) throw new Error('disk full');
+      const text = new TextDecoder().decode(bytes);
+      written.set(path, hurt.readsBack ? `${text}x` : text);
+      onDisk.set(path, text);
+    },
+    readText: async (path: FencedPath) => written.get(path) ?? '',
     entries: async () => [],
     stat: async () => undefined,
     writeText: async (path: FencedPath, text: string) => {
@@ -113,10 +125,8 @@ const harnessOver = (
   }),
   /** Whether the owner said yes to Ferretry's own report hooks (absent: the harness holds no answer, as in production). */
   signalHooksTrusted?: () => boolean,
-  /** Whether another `fy` lies in a usual place (absent: the harness holds no answer, as in production before the look). */
-  anotherFy?: { where(): Promise<string | undefined> },
-  /** Whether the program has its own bwrap beside it (absent: no). */
-  bwrapBeside?: (executable: string) => Promise<boolean>,
+  /** Whether the `startFiles` switch is on (absent: the harness holds no answer, so on, as in production without the file). */
+  startFilesOn?: () => boolean,
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -126,8 +136,7 @@ const harnessOver = (
     ...(fyCommand === undefined ? {} : { fyCommand }),
     ...(channel === undefined ? {} : { channel }),
     ...(signalHooksTrusted === undefined ? {} : { signalHooksTrusted }),
-    ...(anotherFy === undefined ? {} : { anotherFy }),
-    ...(bwrapBeside === undefined ? {} : { bwrapBeside }),
+    ...(startFilesOn === undefined ? {} : { startFilesOn }),
     kernel: {
       roots,
       state: {
@@ -1203,146 +1212,149 @@ describe('the Codex harness: the channel a launch runs on', () => {
   });
 });
 
-describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () => {
-  const ANOTHER = { where: async () => '~/.local/bin' };
-  const NONE = { where: async () => undefined };
-  const SHIM_FOLDER = `${HOME}/fy-path`;
+describe("the Codex harness: Ferretry's own shell start files", () => {
+  const OWN = '/state/agent-homes/own-kill';
+  const OWN_PART = { kind: 'pane-env', plugin: 'ferrets', env: {}, pathPrepend: [OWN] };
+  const START = `${HOME}/fy-start`;
+  const NAMES = ['.zshenv', '.zprofile', '.zlogin', 'bash-env'];
   type Items = ReadonlyMap<string, unknown>;
 
   const launchOf = async (
     channel: 'typed' | 'protocol',
-    anotherFy: { where(): Promise<string | undefined> } | undefined,
-    items?: Items,
-    resume = false,
-    location: Parameters<typeof harnessOver>[0] = LOCATED,
-    permission: 'auto' | 'skip' = 'skip',
-    beside = false,
+    options: {
+      items?: Items;
+      resume?: boolean;
+      parts?: readonly unknown[];
+      on?: () => boolean;
+      hurting?: Partial<typeof hurt>;
+      location?: Parameters<typeof harnessOver>[0];
+    } = {},
   ) => {
+    Object.assign(hurt, { published: 0, publishFailsAt: 0, readsBack: false, link: false }, options.hurting ?? {});
     const { harness, written } = harnessOver(
-      location,
-      permission,
+      options.location ?? LOCATED,
+      'skip',
       undefined,
-      items,
+      options.items,
       undefined,
       undefined,
       async () => channel,
       undefined,
       undefined,
-      anotherFy,
-      async () => beside,
+      options.on,
     );
     const run = fakeRunner();
-    const started = resume
-      ? await harness.resume(specOf(), run.runner, ENV, 'thread-1')
-      : await harness.start(specOf(), run.runner, ENV);
+    const spec = specOf({ parts: (options.parts ?? [OWN_PART]) as never });
+    const started = options.resume
+      ? await harness.resume(spec, run.runner, ENV, 'thread-1')
+      : await harness.start(spec, run.runner, ENV);
     should(started.ok).be.true();
     const command = run.seen[0]?.spec.command ?? [];
     return { command, text: saidBy(command), written };
   };
-  const shimsOf = (written: Map<string, string>) => [...written.keys()].filter(path => path.startsWith(SHIM_FOLDER));
-
-  // Two ways a look fails: it rejects (an async function), or it throws at once, before any promise exists (a plain function:
-  // the daemon's own look read `kernel.identity.binaries` that way). Both must leave the launch the plain one.
-  const BROKEN_LOOKS: Record<string, { where(): Promise<string | undefined> }> = {
-    rejects: {
-      where: async (): Promise<string | undefined> => {
-        throw new Error('no identity');
-      },
-    },
-    'throws at once': {
-      where: (): Promise<string | undefined> => {
-        throw new Error('no identity');
-      },
-    },
-  };
-  for (const [how, broken] of Object.entries(BROKEN_LOOKS))
-    it(`a look for another fy that ${how} never refuses a start: the launch is the plain one`, async () => {
-      for (const channel of ['typed', 'protocol'] as const) {
-        const plain = await launchOf(channel, NONE);
-        const failed = await launchOf(channel, broken);
-        should(failed.text).equal(plain.text);
-        should(shimsOf(failed.written)).eql([]);
-      }
-    });
+  const filesOf = (written: Map<string, string>) =>
+    [...written.keys()].filter(path => path.startsWith(START)).toSorted();
 
   for (const resume of [false, true])
     for (const channel of ['typed', 'protocol'] as const) {
       const what = `a ${channel} ${resume ? 'resume' : 'start'}`;
 
-      it(`${what} where another fy lies pins the pane's PATH, once, and writes the two apply_patch files for the program it starts`, async () => {
-        const { command, written } = await launchOf(channel, ANOTHER, undefined, resume);
-        const pinned = (channel === 'typed' || resume ? command : [scriptOf(command)]).join('\n');
-        should(pinned).containEql(SHIM_FOLDER);
-        // One place where the value is read, one place where it is handed on.
-        should(pinned.split('shell_environment_policy.set.PATH=').length - 1).equal(1);
+      it(`${what} writes the four files into the ferret's home and hands them over once, at the END, with SHLVL=1 after CODEX_SQLITE_HOME`, async () => {
+        const { command, written } = await launchOf(channel, { resume });
+        should(filesOf(written)).eql(NAMES.map(name => `${START}/${name}`).toSorted());
+        should(command.slice(0, 4)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`, 'SHLVL=1']);
+        const text = (channel === 'typed' || resume ? command : [scriptOf(command)]).join('\n');
+        should(text.split('${fy_s1:+-c "$fy_s1"}').length - 1).equal(1);
         if (channel === 'typed' || resume) {
-          // A resume always runs the typed launch: the pin is the prefix, between the environment words and the program.
-          should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`]);
-          should(command.slice(3, 5)).eql(['sh', '-c']);
-          should(command.slice(6, 8)).eql(['fy-codex', SHIM_FOLDER]);
-          should(command[8]).equal('/opt/bin/codex');
+          // A resume always runs the typed launch: the prefix stands between the environment words and the program.
+          should(command.slice(4, 6)).eql(['sh', '-c']);
+          should(command.slice(7, 9)).eql(['fy-codex', START]);
+          should(command[9]).equal('/opt/bin/codex');
         } else {
-          should(scriptOf(command)).containEql('${fy_pp:+-c "$fy_pp"}');
+          should(scriptOf(command)).containEql(`fy_sd='${START}'`);
         }
-        should(shimsOf(written).toSorted()).eql([`${SHIM_FOLDER}/apply_patch`, `${SHIM_FOLDER}/applypatch`]);
-        for (const path of shimsOf(written)) {
-          should(written.get(path)).containEql('exec \'/opt/bin/codex\' --codex-run-as-apply-patch "$p"');
-        }
+        // C9: every path that is written lies in the ferret's own home.
+        for (const path of written.keys()) should(path.startsWith(`${HOME}/`)).be.true();
+        // The files are the texts of start-files.ts for exactly this launch's folders.
+        should(written.get(`${START}/.zshenv`)).containEql(`'${OWN}'`);
       });
 
-      it(`${what} where no other fy lies is byte for byte the launch there was, and writes nothing`, async () => {
-        const plain = await launchOf(channel, undefined, undefined, resume);
-        const none = await launchOf(channel, NONE, undefined, resume);
-        should(none.text).equal(plain.text);
-        should(shimsOf(none.written)).eql([]);
-        should(plain.text).not.containEql('fy-path');
+      it(`${what} with the switch off is byte for byte the plain launch, and writes nothing; on again it is handed over`, async () => {
+        const plain = await launchOf(channel, { resume, parts: [] });
+        const off = await launchOf(channel, { resume, on: () => false });
+        should(off.text).equal(plain.text);
+        should(filesOf(off.written)).eql([]);
+        const on = await launchOf(channel, { resume, on: () => true });
+        should(on.text).not.equal(plain.text);
+        should(filesOf(on.written)).have.length(4);
+        // A switch that cannot be read counts as off.
+        const broken = await launchOf(channel, {
+          resume,
+          on: () => {
+            throw new Error('unreadable');
+          },
+        });
+        should(broken.text).equal(plain.text);
       });
 
-      it(`${what} leaves a PATH the chosen settings name to the person, as a document key or as a flag`, async () => {
-        const plain = await launchOf(channel, undefined, undefined, resume);
-        const named: readonly (readonly [string, Items])[] = [
-          [
-            'key',
-            new Map([['own', { settings: { shell_environment_policy: { set: { PATH: '/mine/bin:/usr/bin' } } } }]]),
-          ],
-          [
-            'flag',
-            new Map([['own', { settings: {}, flags: ['-c', 'shell_environment_policy.set.PATH="/mine/bin"'] }]]),
-          ],
-          ['whole table', new Map([['own', { settings: {}, flags: ['-c', 'shell_environment_policy.set={A="1"}'] }]])],
+      it(`${what} with no folder of ours to put first is byte for byte the plain launch`, async () => {
+        const none = await launchOf(channel, { resume, parts: [] });
+        const noPath = await launchOf(channel, { resume, parts: [{ kind: 'pane-env', plugin: 'ferrets', env: {} }] });
+        should(noPath.text).equal(none.text);
+        should(filesOf(none.written)).eql([]);
+        should(none.text).not.containEql('fy-start');
+        should(none.text).not.containEql('SHLVL');
+      });
+
+      // a file that cannot be written whole never keeps a ferret from starting: plain Codex, one log line.
+      for (const failsAt of [1, 2, 3, 4])
+        it(`${what}: the write of file ${failsAt} fails (disk full): plain launch byte for byte, the start is fine`, async () => {
+          const plain = await launchOf(channel, { resume, parts: [] });
+          const hurtOne = await launchOf(channel, { resume, hurting: { publishFailsAt: failsAt } });
+          should(hurtOne.text).equal(plain.text);
+        });
+
+      it(`${what}: a file that reads back different, or a folder name that is a link: plain launch byte for byte`, async () => {
+        const plain = await launchOf(channel, { resume, parts: [] });
+        should((await launchOf(channel, { resume, hurting: { readsBack: true } })).text).equal(plain.text);
+        should((await launchOf(channel, { resume, hurting: { link: true } })).text).equal(plain.text);
+      });
+
+      it(`${what}: settings that name ZDOTDIR, BASH_ENV or the whole set hand nothing over; a person's own PATH does not stop it`, async () => {
+        const plain = await launchOf(channel, { resume, parts: [] });
+        const named: readonly Items[] = [
+          new Map([['own', { settings: { shell_environment_policy: { set: { ZDOTDIR: '/mine' } } } }]]),
+          new Map([['own', { settings: { shell_environment_policy: { set: { BASH_ENV: '/mine/env' } } } }]]),
+          new Map([['own', { settings: {}, flags: ['-c', 'shell_environment_policy.set.ZDOTDIR="/mine"'] }]]),
+          new Map([['own', { settings: {}, flags: ['-c', 'shell_environment_policy.set={A="1"}'] }]]),
         ];
-        for (const [, items] of named) {
-          const pinned = await launchOf(channel, ANOTHER, items, resume);
-          should(pinned.text).not.containEql('fy-path');
-          should(pinned.text).not.containEql('fy_pp');
-          should(shimsOf(pinned.written)).eql([]);
+        for (const items of named) {
+          const got = await launchOf(channel, { resume, items });
+          should(got.text).not.containEql('fy-start');
+          should(filesOf(got.written)).eql([]);
         }
-        should(plain.text).not.containEql('fy-path');
-      });
-
-      it(`${what} where the Codex program is not one plain path is not pinned, and says so by leaving the launch as it was`, async () => {
-        const odd = { ...LOCATED, path: 'codex' };
-        const plain = await launchOf(channel, undefined, undefined, resume, odd);
-        const pinned = await launchOf(channel, ANOTHER, undefined, resume, odd);
-        should(pinned.text).equal(plain.text);
-        should(shimsOf(pinned.written)).eql([]);
-      });
-
-      it(`${what} of a sandboxed ferret is pinned only when a bwrap lies beside the program, else the launch is as it was`, async () => {
-        const plain = await launchOf(channel, undefined, undefined, resume, LOCATED, 'auto');
-        const none = await launchOf(channel, ANOTHER, undefined, resume, LOCATED, 'auto', false);
-        should(none.text).equal(plain.text);
-        should(shimsOf(none.written)).eql([]);
-        const pinned = await launchOf(channel, ANOTHER, undefined, resume, LOCATED, 'auto', true);
-        should(pinned.text).containEql(SHIM_FOLDER);
-        should(shimsOf(pinned.written)).have.length(2);
-      });
-
-      it(`${what} keeps the person's other shell_environment_policy.set values: only PATH is ever named`, async () => {
-        const items = new Map([['own', { settings: { shell_environment_policy: { set: { FOO: 'bar' } } } }]]);
-        const pinned = (await launchOf(channel, ANOTHER, items, resume)).text;
-        should(pinned).containEql(SHIM_FOLDER);
-        should(pinned).not.containEql('shell_environment_policy.set.FOO');
+        const withPath = await launchOf(channel, {
+          resume,
+          items: new Map([['own', { settings: { shell_environment_policy: { set: { PATH: '/mine/bin' } } } }]]),
+        });
+        should(withPath.text).containEql('fy-start');
+        should(filesOf(withPath.written)).have.length(4);
+        should(plain.text).not.containEql('fy-start');
       });
     }
+
+  it('the folders in front are every pane-env folder of the launch, in order, each once, joined with a colon', async () => {
+    const { written } = await launchOf('typed', {
+      parts: [
+        { kind: 'pane-env', plugin: 'a', env: {}, pathPrepend: ['/one', '/two'] },
+        { kind: 'pane-env', plugin: 'b', env: {}, pathPrepend: ['/two', '/three'] },
+      ],
+    });
+    should(written.get(`${START}/.zshenv`)).containEql("'/one:/two:/three'");
+  });
+
+  it('an old fy-path folder of an earlier launch is left alone and nothing reads it', async () => {
+    const { written } = await launchOf('typed');
+    should([...written.keys()].some(path => path.includes('fy-path'))).be.false();
+  });
 });
