@@ -50,6 +50,7 @@ export default {
       fleet: fleetNow,
       extra: async () => await stuckRowSourcesOf(kernel).rows(),
       enabled: async () => (await currentConfig()).enabled,
+      mayNudge: async () => (await currentConfig()).mayActAlone.nudge,
       offline: async () => await late.outage.offlineNow(),
       read: async () => await store.read(),
       write: async memory => await store.write(memory),

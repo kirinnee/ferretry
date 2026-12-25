@@ -26,6 +26,8 @@ export interface StuckSweepPorts {
   readonly extra?: () => Promise<readonly StuckRow[]>;
   /** Whether the Warden is on. */
   readonly enabled: () => Promise<boolean>;
+  /** Whether the owner lets the Warden type to a ferret alone (`mayActAlone.nudge`): when not, a lead is not told, and the thing goes to the item at its time. */
+  readonly mayNudge: () => Promise<boolean>;
   /** The internet is down: nothing is told, listed or remembered. */
   readonly offline: () => Promise<boolean>;
   readonly read: () => Promise<StuckMemory | undefined>;
@@ -60,22 +62,33 @@ export class StuckWorkSweep {
     const ports = this.ports;
     if (await ports.offline()) return;
     // Anything that cannot be read proves nothing: the look is skipped whole, so nothing is forgotten or told on a guess.
-    const [tasks, items, fleet, memory, enabled, extra] = await Promise.all([
+    const [tasks, items, fleet, memory, enabled, mayNudge, extra] = await Promise.all([
       ports.staleTasks(),
       ports.resting(),
       ports.fleet(),
       ports.read(),
       ports.enabled(),
+      ports.mayNudge(),
       ports.extra?.() ?? [],
     ]);
     const now = ports.now();
     // A remembered task the board no longer calls stale is not forgotten for that: its card may only have woken for a reminder.
     const stale = new Set(tasks.map(task => `task:${task.id}`));
     const asked = Object.entries(memory?.things ?? {}).flatMap(([key, seen]) =>
-      key.startsWith('task:') && !stale.has(key) ? [{ key, since: seen.since, lane: seen.lane }] : [],
+      key.startsWith('task:') && !stale.has(key) ? [{ key, since: seen.since }] : [],
     );
     const held = asked.length === 0 ? [] : await ports.unmoved(asked);
-    const plan = planStuckWork({ tasks, held, items, fleet, memory, now, enabled, clientName: ports.clientName });
+    const plan = planStuckWork({
+      tasks,
+      held,
+      items,
+      fleet,
+      memory,
+      now,
+      enabled,
+      mayNudge,
+      clientName: ports.clientName,
+    });
     const before = memory?.things ?? {};
     const things = { ...plan.memory.things };
     // Other watchers' rows are listed beside ours and carried in the memory while they stay, so a row is news once, not at every look.

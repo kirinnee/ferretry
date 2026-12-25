@@ -5,11 +5,18 @@ import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { StuckWorkSweep, type StuckSweepPorts } from '../../daemon/lib/stuck-sweep.ts';
 import type { StuckItem } from '../../daemon/lib/stuck-item.ts';
 import type { RestingItem, StuckMemory } from '../../daemon/lib/stuck-work.ts';
-import { taskView } from './board-fixtures.ts';
+import { taskView as baseTaskView } from './board-fixtures.ts';
 import { session } from './sweep-harness.ts';
 
 const T0 = Date.parse('2026-07-31T00:00:00.000Z');
 const at = (minutes: number): string => new Date(T0 + minutes * 60_000).toISOString();
+
+/** Every fixture card was made long before the Warden first looked: its only event is old. */
+const oldHistory = [
+  { seq: 1, at: at(-600), actor: { kind: 'ferret', ferret: 'lead' }, type: 'created', laneId: 'doing' },
+] as never;
+const taskView = (stored: Parameters<typeof baseTaskView>[0] = {}, derived: Parameters<typeof baseTaskView>[1] = {}) =>
+  baseTaskView({ history: oldHistory, ...stored }, derived);
 
 const withParent = (id: string, parent: string, status: 'running' | 'stopped' = 'running') => {
   const base = session({ id, status });
@@ -45,6 +52,7 @@ const rig = (over: Partial<StuckSweepPorts> & { tasks?: TaskView[]; restingItems
     unmoved: async () => [],
     fleet: async () => [withParent('worker', 'lead'), session({ id: 'lead', status: 'running' })],
     enabled: async () => true,
+    mayNudge: async () => true,
     offline: async () => false,
     read: async () => state.stored,
     write: async memory => {
@@ -377,8 +385,8 @@ describe('a remembered card the board stopped calling stale', () => {
     subject.stored = {
       firstLook: at(0),
       things: {
-        'task:F1': { since: at(0), lane: 'doing' },
-        'task:F2': { since: at(0), lane: 'doing' },
+        'task:F1': { since: at(0) },
+        'task:F2': { since: at(0) },
         'idle:x': { since: at(0) },
       },
     };
@@ -397,7 +405,7 @@ describe('a remembered card the board stopped calling stale', () => {
     const subject = rig({ tasks: [], unmoved: async () => [quiet] });
     subject.stored = {
       firstLook: at(0),
-      things: { 'task:F2': { since: at(0), lane: 'doing', lead: at(60), listed: at(DUE) } },
+      things: { 'task:F2': { since: at(0), lead: at(60), listed: at(DUE) } },
     };
     subject.clock = DUE + 10;
 
@@ -417,7 +425,7 @@ describe('a remembered card the board stopped calling stale', () => {
         throw new Error('the board is down');
       },
     });
-    subject.stored = { firstLook: at(0), things: { 'task:F2': { since: at(0), lane: 'doing' } } };
+    subject.stored = { firstLook: at(0), things: { 'task:F2': { since: at(0) } } };
 
     // Act
     await subject.sweep.look();
