@@ -1036,6 +1036,74 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       );
   });
 
+  test('a plan that is built by its merge is told to open the pull request, and starts no rounds', async () => {
+    const task = id(377);
+    const set = await rigged([{ id: task, askedBy: 'person', owner: 'lead-377' }], { rounds: true });
+    const fits = '## Fits with the open work\n\n- nothing fits: another place, with words of its own\n';
+    const plan = roundsSpec().replace(FORM['Built check'] as string, 'merged green');
+    await set.wiring.service.write(task, { markdown: `${plan}\n${fits}` }, OWNER);
+    // Beside Approve stands what is true: nobody checks it but its merge, and no stop of rounds is named.
+    const agenda = await set.agendaOf('board.spec:F377:v1');
+    const item = JSON.stringify((await topics.readAgenda(agenda as never, { existing: false }))?.agenda);
+    expect(item).toContain(
+      'Work starts. No other ferret checks it. It is done when it is merged and the tests are green.',
+    );
+    expect(item).not.toMatch(/another ferret checks|Rounds stop after/u);
+    await set.reply(agenda, 'approve');
+    await set.drain();
+    const [told] = await toldAbout(task);
+    expect(told?.text).toBe(
+      'The owner approved the spec of &F377 (version 1): now build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.',
+    );
+  });
+
+  test('the owner’s words turn the loop answer while the plan waits: the item is asked anew with the new line, and only one is open', async () => {
+    for (const [task, first, then] of [
+      [id(375), 'no', 'yes'],
+      [id(376), 'yes', 'no'],
+    ] as const) {
+      const loops = new MemoryLoopDecisions('on');
+      loops.rows.set(task, { loop: first, why: 'easy to see', by: 'ferret', at: NOW });
+      const set = await rigged([{ id: task, askedBy: 'person', owner: `lead-${task.slice(1)}` }], {
+        rounds: true,
+        loops,
+      });
+      const fits = '## Fits with the open work\n\n- nothing fits: another place, with words of its own\n';
+      await set.wiring.service.write(task, { markdown: `${roundsSpec()}\n${fits}` }, OWNER);
+      const old = await set.agendaOf(`board.spec:${task}:v1`);
+      const turn = async (loop: 'yes' | 'no', words: string) =>
+        await set.wiring.service.turnLoop(task, OWNER, async () => {
+          loops.rows.set(task, { loop, why: 'said so', by: 'owner', words, at: NOW });
+        });
+      await turn(then, 'turn it round');
+
+      const open = await set.view.find({ keyPrefix: `board.spec:${task}:v1`, state: ['open'] });
+      expect(open.rows).toHaveLength(1);
+      const anew = open.rows[0]?.id as string;
+      expect(anew).not.toBe(old);
+      const read = await topics.readAgenda(anew as never, { existing: false });
+      expect(read?.agenda.whereWeAre).toContain(`Loop: ${then}. You said: "turn it round".`);
+      expect(read?.agenda.whereWeAre).not.toContain(`Loop: ${first}.`);
+      const says = JSON.stringify(read?.agenda.rounds.at(-1));
+      expect(says.includes('No other ferret checks it')).toBe(then === 'no');
+      expect(says.includes('another ferret checks it')).toBe(then === 'yes');
+      expect(await set.wiring.service.approvalState(task, OWNER)).toMatchObject({
+        agenda: anew,
+        state: 'waiting-owner',
+      });
+      // The old one takes no yes any more.
+      await expect(set.reply(old, 'approve')).rejects.toThrow();
+      await set.drain();
+      expect(await set.wiring.service.approvalState(task, OWNER)).toMatchObject({ state: 'waiting-owner' });
+      // The yes to the new one is the yes to the plan, and the lead is told what it says.
+      await set.reply(anew, 'approve');
+      await set.drain();
+      expect(await set.wiring.service.approvalState(task, OWNER)).toMatchObject({ state: 'approved' });
+      expect((await toldAbout(task))[0]?.text.includes('with no loop')).toBe(then === 'no');
+      expect((await set.view.find({ keyPrefix: `board.spec:${task}:v1`, state: ['open'] })).rows).toEqual([]);
+    }
+  });
+
   test('the question shows the way by its page, starts nothing and does not come back after "Got it"; a second stop is a new one', async () => {
     const task = id(320);
     const set = await raised(task, 'lead-320', { ferret: BY_WARDEN as never });

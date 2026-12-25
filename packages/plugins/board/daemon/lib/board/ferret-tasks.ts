@@ -32,6 +32,7 @@ import {
   MAX_TASK_BRIEF_LENGTH,
   type TaskMessage,
   type TaskRef,
+  tinyAndClear,
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
 import type { BoardSwitchReader } from '../projects/board-switch.ts';
@@ -657,7 +658,8 @@ export class FerretTasks {
         `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${asked?.words ?? words}`,
         `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${asked?.key ?? standingKey(standing)}`,
         // As `stillInNew`: the done itself ended it, so the next step starts it again. Where the owner is asked instead, it waits for him.
-        { task: task.id, start: asked?.key === undefined },
+        // A tiny, clear task is no case for the owner (nothing is asked): its ferret ended with its done, so the next step starts it.
+        { task: task.id, start: asked?.key === undefined || tinyAndClear(task.work.triage) },
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);
