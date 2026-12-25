@@ -32,7 +32,7 @@ import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
 import type { WardenReviveConfig } from './protocol.ts';
 import { type CutCommand, cutCommandNote } from './cut-command.ts';
 import { focusTaskBrief, type WardenFocusTask } from './focus-task.ts';
-import { type ReviveStreak, reviveStep } from './revive-backoff.ts';
+import { type ReviveStep, type ReviveStreak, reviveStep } from './revive-backoff.ts';
 import { instantMs, pacificOf } from './time.ts';
 import { fleetWaves } from './fleet-waves.ts';
 
@@ -73,6 +73,7 @@ export type ReviveRefusal =
   | 'stopped'
   | 'breaker_open'
   | 'too_old'
+  | 'held_too_long'
   | 'parent_stopped'
   | 'hourly_cap'
   | `refused:${string}`;
@@ -232,6 +233,10 @@ export interface ReviveSubject {
   readonly login?: string;
   /** Its cause record was read cleanly and holds no stop for this death: nobody asked for it, so it is a crash (lifecycle case 15). */
   readonly unrecorded?: true;
+  /** What the Warden wrote down of this death's waiting: busy time and time nobody looked (see `ReviveState.held`). */
+  readonly busyMs?: number;
+  readonly awayMs?: number;
+  readonly offMs?: number;
 }
 
 /** A session as the planner sees the fleet: enough to walk ancestry. */
@@ -289,6 +294,22 @@ export interface ReviveState {
   readonly offSince?: string;
   /** When the switch was last turned on after being off: a death before this is not revived. Absent: never seen off. */
   readonly armedAt?: string;
+  /**
+   * Time a death spent waiting that is NOT its age, by `<id>@<finishedAt>`: `busy` is the computer awake with starts held (at most
+   * `HELD_BUSY_CAP_MS`), `gap` is nobody looking, the daemon down or the machine asleep (at most `AWAY_CAP_MS`); `gapOver` says
+   * the gap ran past its cap. Two sums, so a night asleep never eats the busy allowance.
+   */
+  readonly held?: Readonly<Record<string, HeldTime>>;
+  /** When the Warden last looked at the fleet for deaths: a longer silence than two of its own passes is a gap. */
+  readonly lastPassAt?: string;
+}
+
+export interface HeldTime {
+  /** Of `gap`, the part spent with the internet down while the daemon was up (so the word names the real reason). */
+  readonly off?: number;
+  readonly busy?: number;
+  readonly gap?: number;
+  readonly gapOver?: true;
 }
 
 export const EMPTY_REVIVE_STATE: ReviveState = { sessions: {}, batches: [], refused: {} };
@@ -298,6 +319,20 @@ export const REVIVE_BATCH_LIMIT = 10;
 
 /** A death this soon after a revive is the revive not taking. */
 const REVIVE_QUICK_DEATH_MS = 2 * 60_000;
+
+/**
+ * A wave that died again only says the revives did not take when it did so this soon after the wave was brought back: a
+ * death hours later is a new event (a crash, or the computer restarting), not the revive failing. Longer than
+ * {@link REVIVE_QUICK_DEATH_MS}, which counts every cause.
+ */
+const REVIVE_WAVE_DEATH_MS = 10 * 60_000;
+
+/**
+ * Whether a computer restart within {@link REVIVE_QUICK_DEATH_MS} of a revival counts as a quick death. Owner-side decision
+ * (dominik and brent, Dec 24): it does, so ferrets that take the computer down right after they are brought back cannot do
+ * it for ever. The one place to turn it off.
+ */
+const QUICK_RULE_COUNTS_RESTART = true;
 
 /** This many quick deaths at once open the breaker; a single ferret's are the backoff's (`revive-backoff.ts`). */
 const QUICK_DEATHS_TO_OPEN = 2;
@@ -310,6 +345,12 @@ const MINUTE_MS = 60_000;
 
 /** A ferret is revived at most this many times in any rolling hour; the next death inside it is left dead. */
 export const REVIVE_HOURLY_CAP = 3;
+/** A ferret waits at most this long for a busy computer (time awake with starts held) before it is left, and the lead told. */
+export const HELD_BUSY_CAP_MS = 120 * MINUTE_MS;
+/** Time nobody looked (daemon down, machine asleep) is taken off a death's age up to this much; beyond it the death is too old. */
+export const AWAY_CAP_MS = 12 * 60 * MINUTE_MS;
+/** A death held this long by the busy computer is said once: its lead and Recent actions. */
+export const BUSY_WORD_AFTER_MS = MINUTE_MS;
 export const REVIVE_CAP_WINDOW_MS = 60 * MINUTE_MS;
 
 /** The revives of one ferret that still count toward the hourly cap at `nowMs`, oldest first. */
@@ -338,9 +379,11 @@ export function cascadeMembers(subjects: readonly ReviveSubject[]): ReadonlySet<
 /**
  * Whether the circuit breaker must open, and why.
  *
- * Two signs the revives are not taking: a revived session died again within {@link REVIVE_QUICK_DEATH_MS}, or
- * more than half of one wave died again. Either is read from `subjects` — the deaths seen now — against what
- * was recorded when each was revived, so it needs no event of its own.
+ * Two signs the revives are not taking: a revived session died again within {@link REVIVE_QUICK_DEATH_MS} (whatever
+ * ended it, a computer restart included), or more than half of one wave died again within {@link REVIVE_WAVE_DEATH_MS}
+ * of its revival (a computer restart never counts here: it ends every ferret at once and says nothing about the
+ * revive). Either is read from `subjects` — the deaths seen now — against what was recorded when each was revived, so it
+ * needs no event of its own.
  */
 export function breakerVerdict(
   state: ReviveState,
@@ -360,39 +403,57 @@ export function breakerVerdict(
     return revivedMs === undefined || diedMs === undefined || diedMs <= revivedMs ? undefined : diedMs - revivedMs;
   };
   // One ferret dying again quickly is the backoff's and the move's to handle (`revive-backoff.ts`); two or more is a storm.
-  const quick = subjects.filter(subject => (diedAgain(subject) ?? Infinity) <= REVIVE_QUICK_DEATH_MS);
+  const quick = subjects.filter(
+    subject =>
+      (QUICK_RULE_COUNTS_RESTART || !byRestart(subject)) && (diedAgain(subject) ?? Infinity) <= REVIVE_QUICK_DEATH_MS,
+  );
   if (quick.length >= QUICK_DEATHS_TO_OPEN)
     return open(`${quick.length} sessions died again within 2 minutes of being revived`);
   for (const batch of state.batches) {
     // A wave of one is one ferret: its dying again is the backoff's, not a storm.
     if (batch.ids.length < QUICK_DEATHS_TO_OPEN) continue;
-    const again = diedAgainOf(batch, subjects);
+    const again = diedAgainOf(batch, subjects, nowMs);
     if (again.length * 2 > batch.ids.length)
       return open(`${again.length} of the ${batch.ids.length} sessions revived together died again`);
   }
   return undefined;
 }
 
-/** The members of `batch` that died after it was revived: the ones remembered from earlier sweeps and the ones seen now. */
-function diedAgainOf(batch: ReviveBatchRecord, subjects: readonly ReviveSubject[]): readonly string[] {
+/** A death the computer restart caused, or the boot recovery took over: it says nothing about whether a revive took. */
+export const byRestart = (subject: ReviveSubject): boolean =>
+  subject.cause.kind === 'reboot' || subject.recovery !== undefined;
+
+/**
+ * The members of `batch` that died within {@link REVIVE_WAVE_DEATH_MS} after it was revived, a computer restart's deaths left
+ * out: the ones remembered from earlier sweeps and the ones seen now. What an older build remembered (it counted restarts
+ * and had no time limit) is trusted only while the wave is still young enough for a sweep to have seen it, so a stored
+ * wave that was written before cannot open the brake after an update.
+ */
+function diedAgainOf(batch: ReviveBatchRecord, subjects: readonly ReviveSubject[], nowMs: number): readonly string[] {
   const batchMs = instantMs(batch.at);
+  if (batchMs === undefined) return [];
   const seen = subjects.flatMap(subject => {
     const diedMs = instantMs(subject.diedAt);
-    return batchMs !== undefined && diedMs !== undefined && diedMs > batchMs && batch.ids.includes(subject.id)
+    return diedMs !== undefined &&
+      diedMs > batchMs &&
+      diedMs - batchMs <= REVIVE_WAVE_DEATH_MS &&
+      !byRestart(subject) &&
+      batch.ids.includes(subject.id)
       ? [subject.id]
       : [];
   });
-  return [...new Set([...(batch.again ?? []).filter(id => batch.ids.includes(id)), ...seen])];
+  const remembered = nowMs - batchMs <= 2 * REVIVE_WAVE_DEATH_MS ? (batch.again ?? []) : [];
+  return [...new Set([...remembered.filter(id => batch.ids.includes(id)), ...seen])];
 }
 
 /**
  * Remember, on each wave, which of its members were seen dying again (every death seen now, handled or not), so the breaker counts
  * the WHOLE wave even when its members die across several sweeps. Pure: the waves come back with the new facts and nothing else.
  */
-export function noteDiedAgain(state: ReviveState, subjects: readonly ReviveSubject[]): ReviveState {
+export function noteDiedAgain(state: ReviveState, subjects: readonly ReviveSubject[], nowMs: number): ReviveState {
   let changed = false;
   const batches = state.batches.map(batch => {
-    const again = diedAgainOf(batch, subjects);
+    const again = diedAgainOf(batch, subjects, nowMs);
     if (again.length === (batch.again ?? []).length) return batch;
     changed = true;
     return { ...batch, again };
@@ -468,21 +529,28 @@ export function planRevives(
     const record = state.sessions[subject.id];
     const diedMs = instantMs(subject.diedAt) ?? 0;
     const why: ReviveRefusal | undefined =
-      subject.cause.kind !== 'reboot' && nowMs - diedMs > config.windowMinutes * MINUTE_MS
-        ? 'too_old'
-        : breakerOpen
-          ? 'breaker_open'
-          : ancestorStopped(subject.id, byId)
-            ? 'parent_stopped'
-            : revivesInCapWindow(record, nowMs).length >= REVIVE_HOURLY_CAP
-              ? 'hourly_cap'
-              : undefined;
+      subject.cause.kind !== 'reboot' && (subject.busyMs ?? 0) >= HELD_BUSY_CAP_MS
+        ? 'held_too_long'
+        : subject.cause.kind !== 'reboot' &&
+            nowMs - diedMs - (subject.busyMs ?? 0) - (subject.awayMs ?? 0) > config.windowMinutes * MINUTE_MS
+          ? 'too_old'
+          : breakerOpen
+            ? 'breaker_open'
+            : ancestorStopped(subject.id, byId)
+              ? 'parent_stopped'
+              : revivesInCapWindow(record, nowMs).length >= REVIVE_HOURLY_CAP
+                ? 'hourly_cap'
+                : undefined;
     if (why !== undefined) {
       refused.push({ subject, why });
       continue;
     }
-    // Allowed so far: how long it waits first (10 s, 20 s, 40 s … 5 min), and whether this is the death that moves it.
-    const step = reviveStep(record, subject.login, diedMs, nowMs);
+    // Allowed so far: how long it waits first (10 s, 20 s, 40 s … 5 min), and whether this is the death that moves it. A death
+    // by a computer restart is no crash of the ferret's: it is always started again at once, as the first of a streak, and
+    // the revive after it is not added to the streak (`revive-service.ts`), so three quick restarts never propose a move.
+    const step: ReviveStep = byRestart(subject)
+      ? { kind: 'revive', crash: 1 }
+      : reviveStep(record, subject.login, diedMs, nowMs);
     if (step.kind === 'wait') deferred.push({ subject, dueAt: new Date(step.dueMs).toISOString() });
     else {
       accepted.push(subject);
