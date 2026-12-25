@@ -4,6 +4,8 @@ export interface LocalUpdateHealth {
   readonly protocol: number;
   readonly version: string;
   readonly pid: number;
+  /** How many stores it refused; absent from a build that does not say. */
+  readonly refusedStores?: number | undefined;
 }
 /** The result of one external command. */
 export interface CommandOutcome {
