@@ -26,6 +26,7 @@ import {
   TopicsLive,
   type AskRef,
   type RequestMeta,
+  type StandingTopicInput,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
 import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
@@ -313,7 +314,10 @@ export default implementDaemon(manifest, {
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
-          standingTopic: input => topics.standingTopic(needer.id, input),
+          // ABSENT while the Topics plugin is not live (asked at each call): Board then asks its question with no topic, never on one nobody can open.
+          get standingTopic() {
+            return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
+          },
           raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),

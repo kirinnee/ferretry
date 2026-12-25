@@ -75,7 +75,8 @@ export async function nearTopics(ctx: TopicsContext, by: string): Promise<readon
 
 /**
  * What a new topic or agenda of `by` may repeat. Topics: its own open ones. Agendas: the open ferret-made agendas of ANY ferret on the topic
- * (the topic is in the query, so nothing is cut before the topic is looked at). A plugin's or the machine's agenda is never compared.
+ * (the topic is in the query, so nothing is cut before the topic is looked at); with no topic, its own open ones on every topic and on none.
+ * A plugin's or the machine's agenda is never compared.
  */
 export async function nearOpen(
   ctx: TopicsContext,
@@ -96,7 +97,7 @@ export async function nearOpen(
   const { store } = ctx.deps;
   const rows: readonly Row[] =
     kind === 'agenda' && topic === undefined
-      ? // A new topic with its first item: every topic of this ferret, the same joins (an item is told from an old agenda, a Request is never compared).
+      ? // A new topic with its first item, or an item with no topic: every topic of this ferret, the same joins (an item is told from an old agenda, a Request is never compared).
         await store.rows<Row>({ sql: `${base} AND a.raiser = ? ORDER BY a.id DESC LIMIT 50`, params: [by] })
       : kind === 'agenda'
         ? [

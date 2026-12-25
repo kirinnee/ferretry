@@ -33,6 +33,7 @@ import {
 } from './statements.ts';
 import { MAX_MESSAGE, reused, noDocument, mark, numberOf, type Who, type CreateOptions } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
+import { type NewObjectWrite, writeAs } from './no-topic.ts';
 
 /** The topic an agenda is written on: one of the two objects, or an old item (which is a topic under its own id). */
 export async function topicRowOf(ctx: TopicsContext, ref: string): Promise<AskDb> {
@@ -42,8 +43,8 @@ export async function topicRowOf(ctx: TopicsContext, ref: string): Promise<AskDb
 }
 
 /** Refuses a write that would weigh more than one may once stored (nothing is committed that a read could not carry back). */
-export function fitsOrRefuse(ctx: TopicsContext, write: ObjectWrite): void {
-  const problem = sizeProblem(write, ctx.deps.clock.now());
+export function fitsOrRefuse(ctx: TopicsContext, write: NewObjectWrite): void {
+  const problem = sizeProblem(writeAs(write, 0), ctx.deps.clock.now());
   if (problem !== undefined) throw new AskRefusedError(problem, 'too_large');
 }
 
@@ -80,7 +81,7 @@ export async function createdOf(
   by: string,
   requestId: string,
   digest: string,
-  write: ObjectWrite,
+  write: NewObjectWrite,
   who: Who,
   options: CreateOptions = {},
 ): Promise<{ readonly id: AskId; readonly etag: string }> {
@@ -105,7 +106,7 @@ export async function createdOf(
 async function insertObjectOf(
   ctx: TopicsContext,
   request: { readonly caller: string; readonly requestId: string; readonly digest: string },
-  write: ObjectWrite,
+  write: NewObjectWrite,
   who: Who,
   options: CreateOptions,
 ): Promise<{ id: AskId; etag: string } | undefined> {
@@ -126,7 +127,7 @@ async function insertObjectOf(
   const statements: Statement[] = [
     ...insertObject({
       id,
-      write,
+      write: writeAs(write, id),
       raiser: request.caller,
       ...who,
       at,
