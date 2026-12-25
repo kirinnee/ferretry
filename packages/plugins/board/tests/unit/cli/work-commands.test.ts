@@ -135,6 +135,11 @@ describe('WorkController.triage', () => {
     // Assert
     should(output.lines[0]).containEql('&F7 triaged — tiny, low risk and clear: it is at work');
     should(output.lines[0]).not.containEql('next: spec');
+    should(output.lines[0]).containEql('then put the result on ONE item');
+    should(output.lines[0]).containEql('agenda add --file f');
+    should(output.lines[0]).not.containEql('hand it on');
+    should(output.lines[0]).containEql('It lies in the folder, not committed');
+    should(output.lines[0]).containEql('Commit it');
   });
 
   it('should send loop or no loop with its one line why, and his own words only when they were given', async () => {

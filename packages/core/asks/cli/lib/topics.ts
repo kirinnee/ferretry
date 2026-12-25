@@ -194,8 +194,7 @@ export class TopicsController {
       cursor = page.next;
     }
     const lines: string[] = [];
-    if (mine.length === 0)
-      lines.push('Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)');
+    if (mine.length === 0) lines.push('Yours: none. (A topic is made with `fy topic new --file t.yaml`.)');
     else {
       lines.push('Yours:');
       for (const topic of mine) {
