@@ -14,6 +14,7 @@ import {
 } from '@ferretry/kernel/contract';
 import type { Word } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { hooksItemAgentHeld } from './agent-hold.ts';
 import { configDef } from './config-def.ts';
 import {
   DiscoverySchema,
@@ -29,6 +30,7 @@ import { settingsAddressSentences } from './address-facts.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
 
 export * from './wire.ts';
+export { hooksItemAgentHeld } from './agent-hold.ts';
 export { launchFlagsKept } from './launch-flags.ts';
 
 /** The harness key and plugin id. */
@@ -275,7 +277,12 @@ export const CLAUDE_CODE_SETTINGS = configDef(
   }),
 );
 
-/** `config/claude-code/hooks/<name>.yaml`. */
+/**
+ * `config/claude-code/hooks/<name>.yaml`. `loosens: neverLoosens` keeps the OWNER's own ways in as they are (the Harness page,
+ * `fy harness claude-code hooks add`: a passkey on each would be a new prompt). A hook is a command run in every ferret that
+ * names it, so an AGENT's add or change, and a text that reached the disk unacknowledged, is HELD for the owner
+ * (`heldForAgents`: `hooksItemAgentHeld`), as a Codex hook is. Taking hooks away waits too (a hook can be a guard).
+ */
 export const CLAUDE_CODE_HOOKS = configDef(
   defineConfig({
     collection: 'claude-code/hooks',
@@ -283,6 +290,7 @@ export const CLAUDE_CODE_HOOKS = configDef(
     schema: HooksItemSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    heldForAgents: hooksItemAgentHeld,
   }),
 );
 

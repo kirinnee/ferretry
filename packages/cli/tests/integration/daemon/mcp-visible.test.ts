@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import type { DaemonRegistry } from '../../../../../scripts/test/two-release/releases.ts';
 import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
+import { confirmProgram } from '../support/confirm-program.ts';
 
 let registry: DaemonRegistry;
 let daemon: StartedDaemon | undefined;
@@ -84,6 +85,8 @@ describe('MCP servers an owner wrote into config/ are visible with no config wri
       version: '5.0.0',
       seed: async home => await write(home, OWNER_CONFIG),
     });
+    // The rig boots once on an empty home before it seeds, so the seeded server file waits for the owner.
+    await confirmProgram(daemon, 'mcp/acme.yaml');
 
     // The once-after-start publish is a job: it finishes a moment after the listener is up.
     const listed = await until(
@@ -99,6 +102,7 @@ describe('MCP servers an owner wrote into config/ are visible with no config wri
     expect(namesOf(await inventory(daemon))).not.toContain('acme');
 
     await write(daemon.home, OWNER_CONFIG);
+    await confirmProgram(daemon, 'mcp/acme.yaml');
 
     const listed = await until(
       async () => await inventory(daemon as StartedDaemon),
@@ -124,6 +128,7 @@ describe('a component file an owner adds late still wakes the publication (v4 re
 
     // No runtime, profile or login file is touched: the one missing component arrives.
     await write(daemon.home, { 'mcp/acme.yaml': acme });
+    await confirmProgram(daemon, 'mcp/acme.yaml');
 
     const listed = await until(
       async () => await inventory(daemon as StartedDaemon),
