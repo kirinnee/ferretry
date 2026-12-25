@@ -532,6 +532,9 @@ export type PaneHold = HeldAt | 'absent' | 'unknown';
 
 export function paneHoldOf(visible: string, cursor: ComposerCursor, text: string, paste: boolean): PaneHold {
   if (tallTailEndsPayload(visible, text)) return 'composer';
+  // A folded box that is not exactly ours (a person's word beside it, a width we did not count) holds SOMETHING: it is never
+  // "absent", and only `absent` may lead to typing the payload again.
+  if (readTallBox(visible) !== undefined) return 'unknown';
   const composer = readComposer(visible, cursor);
   if (composer !== undefined && composer.placeholder !== true) {
     // Under Codex's `Waiting for startup` line the drawn text is held by the HARNESS, which has taken it and

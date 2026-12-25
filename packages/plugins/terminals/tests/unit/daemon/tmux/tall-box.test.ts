@@ -45,22 +45,22 @@ const frameOf = (visible: string): DeliveryFrame =>
 
 describe('rowsOf counts the rows a text takes at a width', () => {
   it('should count one row per short line', () => {
-    should(rowsOf('one\ntwo\nthree', 80)).equal(3);
+    should(rowsOf('one\ntwo\nthree', 80)).have.length(3);
   });
 
   it('should wrap greedily at word breaks inside the margin of 4', () => {
     const word = 'a'.repeat(36);
-    should(rowsOf(`${word} ${word}`, 80)).equal(1); // 36 + 1 + 36 = 73 fits 76
-    should(rowsOf(`${word} ${word} ${word}`, 80)).equal(2); // 36 + 1 + 36 = 73, then 73 + 37 > 76
-    should(rowsOf(`${'a'.repeat(40)} ${'b'.repeat(40)}`, 80)).equal(2); // 81 > 76
+    should(rowsOf(`${word} ${word}`, 80)).have.length(1); // 36 + 1 + 36 = 73 fits 76
+    should(rowsOf(`${word} ${word} ${word}`, 80)).have.length(2); // 36 + 1 + 36 = 73, then 73 + 37 > 76
+    should(rowsOf(`${'a'.repeat(40)} ${'b'.repeat(40)}`, 80)).have.length(2); // 81 > 76
   });
 
   it('should cut a word longer than a row', () => {
-    should(rowsOf('x'.repeat(160), 80)).equal(3); // 76 + 76 + 8
+    should(rowsOf('x'.repeat(160), 80)).have.length(3); // 76 + 76 + 8
   });
 
   it('should count an empty line as a row', () => {
-    should(rowsOf('a\n\nb', 80)).equal(3);
+    should(rowsOf('a\n\nb', 80)).have.length(3);
   });
 });
 
@@ -260,7 +260,7 @@ describe('a folded box at other widths', () => {
       const text = Array.from({ length: 4 }, () => PARAGRAPH).join(' ');
       const rows = wrapped(text.split(' '), columns - 4);
       should(rows.length).be.above(5);
-      should(rowsOf(text, columns)).equal(rows.length);
+      should(rowsOf(text, columns)).have.length(rows.length);
       const hidden = 2;
       should(tallTailEndsPayload(box(columns, hidden, rows.slice(hidden)), text)).equal(true);
     });

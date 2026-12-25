@@ -243,8 +243,10 @@ export function classifySubmit(frame: DeliveryFrame, text: string, evidence: Lan
  * asked solely while the payload has not yet been seen to leave.
  */
 function stillComposed(frame: DeliveryFrame, text: string, evidence: LandingEvidence): boolean {
-  // A box folded into `↑ N more` still shows the end of the text: while that is the end of exactly this payload it stands there.
-  if (readTallBox(frame.visible) !== undefined) return tallTailEndsPayload(frame.visible, text);
+  // A box folded into `↑ N more` still holds a draft, whoever's words are in it: ours with a person's word after it, or a
+  // pane that changed its width, is not "delivered" — the text stands there. No second Enter follows from this: `submit`
+  // asks `composerHoldsOtherText` again before every Enter, and stops as "not confirmed" on words that are not ours.
+  if (readTallBox(frame.visible) !== undefined) return true;
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (composer === undefined || composer.placeholder === undefined)
     return frame.screen === undefined && composerHolds(frame.visible, text, evidence);

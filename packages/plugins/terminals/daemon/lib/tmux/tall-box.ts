@@ -9,8 +9,9 @@
  * What such a box DOES show is the end of the draft. It is proof of a payload only when
  *  - what stands between the box's two rules is the end of exactly this payload, whole, with nothing after it,
  *  - that tail is long enough to be nobody else's,
- *  - the rows hidden above plus the rows shown are exactly the rows THIS payload takes at the box's width (a person's
- *    words typed first would add hidden words, and a row count that is not ours proves nothing), and
+ *  - the rows hidden above plus the rows shown are exactly the rows THIS payload takes at the box's width, and each shown
+ *    row is the row ours takes there: words typed in FRONT of ours move the breaks, so they usually fail this. Two or three
+ *    letters ("hi ", "ok ") typed in the moment between the empty box and our typing can still pass; no screen shows that, and
  *  - the box is not scrolled up (`↓ N more` under it): then it shows the middle of the draft, not its end.
  */
 
@@ -50,7 +51,9 @@ export function readTallBox(visible: string): TallBox | undefined {
     for (let row = index + 1; row < lines.length; row += 1) {
       const line = lines[row] as string;
       if (RULE.test(line)) {
-        if (rows.length === 0) return undefined;
+        // Only the LAST box counts: another flush rule below this closing one means the folded rule was higher up, with
+        // an ordinary box under it (a line of the conversation that looks like a fold must not make that ferret "occupied").
+        if (rows.length === 0 || lines.slice(row + 1).some(below => RULE.test(below))) return undefined;
         return {
           text: rows.map(shown => shown.trim()).join('\n'),
           shownRows: rows.length,
@@ -66,27 +69,30 @@ export function readTallBox(visible: string): TallBox | undefined {
   return undefined;
 }
 
-/** The rows `text` takes at `columns`: every line wrapped greedily at word breaks; a word longer than a row is cut. */
-export function rowsOf(text: string, columns: number): number {
+/**
+ * The rows `text` takes at `columns`, one string each: every line wrapped greedily at word breaks, a word longer than a
+ * row cut, the spaces in front of a line counted into its first row's width.
+ */
+export function rowsOf(text: string, columns: number): readonly string[] {
   const width = Math.max(1, columns - TEXT_MARGIN);
-  let rows = 0;
+  const rows: string[] = [];
   for (const line of text.replaceAll('\r\n', '\n').split('\n')) {
-    let used = 0;
-    let taken = 1;
+    let row = ' '.repeat(Math.min(width - 1, /^ */u.exec(line)?.[0].length ?? 0));
     for (const word of line.split(/\s+/u).filter(part => part.length > 0)) {
-      let rest = [...word];
-      if (used > 0 && used + 1 + rest.length <= width) {
-        used += 1 + rest.length;
+      const glue = row.trim() === '' ? '' : ' ';
+      if ([...row].length + glue.length + [...word].length <= width) {
+        row += glue + word;
         continue;
       }
-      if (used > 0) taken += 1;
+      if (row.trim() !== '') rows.push(row);
+      let rest = [...word];
       while (rest.length > width) {
-        taken += 1;
+        rows.push(rest.slice(0, width).join(''));
         rest = rest.slice(width);
       }
-      used = rest.length;
+      row = rest.join('');
     }
-    rows += taken;
+    rows.push(row);
   }
   return rows;
 }
@@ -104,5 +110,11 @@ export function tallTailEndsPayload(visible: string, text: string): boolean {
   const shown = squeeze(box.text);
   const wanted = squeeze(text);
   if (shown.length < TALL_TAIL_MIN_CHARS || wanted.length <= shown.length || !wanted.endsWith(shown)) return false;
-  return box.hiddenRows + box.shownRows === rowsOf(text, box.columns);
+  // The rows themselves, not only their number: a few words typed in FRONT of ours usually leave the count as it was (the
+  // last row has room) and move every break, so each shown row must be the row ours takes at that place. Two or three
+  // letters ("hi ", "ok ") that move no break can still pass; no screen can tell them apart from our own typing.
+  const ours = rowsOf(text, box.columns);
+  if (box.hiddenRows + box.shownRows !== ours.length) return false;
+  const tail = ours.slice(box.hiddenRows);
+  return box.text.split('\n').every((row, at) => squeeze(row) === squeeze(tail[at] ?? ''));
 }
