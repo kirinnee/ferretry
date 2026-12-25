@@ -5,8 +5,9 @@
  * while it is drawn (R686), and a new network drops the peer-to-peer paths (R685).
  */
 import { describe, expect, test } from 'bun:test';
-import type { ConnectPorts, PairedDaemon } from '@ferretry/app';
+import { type ConnectPorts, DaemonCallError, type PairedDaemon } from '@ferretry/app';
 import { noteClientDaemon, render, run, runAsync } from '@ferretry/app/testing';
+import { UNLOCK_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import { buildConnect, buildConnectionsApp, carrierWriteBackView } from '../../../app/index.ts';
@@ -131,10 +132,13 @@ const OUTAGE = { failures: [], daemonAbsent: true, relaysNeverOpened: false } as
 const settle = () => runAsync(async () => void (await new Promise(resolve => setTimeout(resolve, 5))));
 
 describe('the background view and the clients the router asks through', () => {
-  test('R636 the router is handed this machine’s client for as long as the view is mounted', async () => {
+  test('R636 the router keeps this machine’s client while the view is unmounted, until the pairing ends', async () => {
     const list = storedList([DIRECT]);
-    const { connect } = connectWith(list);
-    const fake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] } });
+    const { connect, caches } = connectWith(list);
+    const fake = fakeClient({
+      'GET /v1/carriers': { carriers: [DIRECT] },
+      'GET /v1/tunnel': new DaemonCallError(401, UNLOCK_REQUIRED_CODE, 'confirm it is you'),
+    });
     const View = carrierWriteBackView(
       () => connect.carrierSets,
       () => connect,
@@ -146,7 +150,18 @@ describe('the background view and the clients the router asks through', () => {
     expect(connect.introducers.request(DAEMON)).toBeDefined();
     run(() => mounted.unmount());
 
+    // The shell unmounts it while the plugin list cannot be read: a refusal for the lock must still be heard then.
+    const kept = connect.introducers.request(DAEMON);
+    expect((await kept?.('/v1/tunnel'))?.status).toBe(401);
+    expect(connect.introducers.lock(DAEMON).held()).toBe(true);
+    render(createElement(View, { daemon: DAEMON, client: fake.client }));
+    await settle();
+    expect(connect.introducers.lock(DAEMON).held()).toBe(true);
+
+    for (const cache of caches) cache.clearDaemon(DAEMON);
     expect(connect.introducers.request(DAEMON)).toBeUndefined();
+    expect(connect.introducers.lock(DAEMON).held()).toBe(false);
+    await expect(kept?.('/v1/tunnel')).rejects.toThrow('paired again');
   });
 
   test('R635 a refresh that names no tunnel while one is kept asks the machine, which forgets a tunnel that is off', async () => {
