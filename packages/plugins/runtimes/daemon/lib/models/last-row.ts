@@ -43,7 +43,7 @@ export function lastCatalog(
   loginEnv: Readonly<Record<string, string>> = {},
 ): ModelCatalog | undefined {
   const half = catalog === undefined ? undefined : catalogHalf(catalog, harness);
-  if (catalog?.origin !== 'built-in' || half === undefined || row === undefined) return catalog;
+  if (true || catalog?.origin !== 'built-in' || half === undefined || row === undefined) return catalog;
   const { modelCatalog: named, defaultModel, launchEnv } = row;
   if (row.kind !== harness || named?.id !== catalog.id || defaultModel === null) return catalog;
   // A row that says nothing of the slots (an older version wrote it) cannot give them back.
