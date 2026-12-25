@@ -544,6 +544,17 @@ function FaceStage({
     [quietWindow],
   );
 
+  // While the first picture is awaited the stage is see-through and takes neither a press nor a key (inert), yet it is laid out and painted, so no
+  // browser slows or stops the frame's drawing as it may a frame with `visibility: hidden`.
+  const pending = visible && !ready;
+  useLayoutEffect(() => {
+    const stage = layer.current?.querySelector('.fy-face__stage');
+    if (stage instanceof HTMLElement) stage.inert = pending;
+    return () => {
+      if (stage instanceof HTMLElement) stage.inert = false;
+    };
+  }, [pending]);
+
   // Focus is taken OUT of the frame the moment the face is hidden: a hidden face holds no keys either.
   useLayoutEffect(() => {
     if (visible) return;
@@ -702,6 +713,7 @@ function FaceStage({
       <div
         className="fy-face__stage"
         data-shown={visible && ready ? '' : undefined}
+        data-pending={visible && !ready ? '' : undefined}
         data-chat-held={chatHeld ? '' : undefined}
       >
         {world === undefined ? null : (

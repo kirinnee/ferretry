@@ -178,11 +178,15 @@ describe('a face the person chose', () => {
     const root = must(layer(page)?.parentElement, 'the frame root');
     const below = (): HTMLElement[] => [...root.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child !== layer(page));
     expect(page.querySelector('.fy-face__stage[data-shown]')).toBeNull();
+    // See-through and untouchable, but laid out and painted (opacity, not visibility: a hidden frame may not be drawn by a browser).
+    expect(page.querySelector<HTMLElement>('.fy-face__stage[data-pending]')?.inert).toBe(true);
     expect(seen.props?.shown).toBe(true); // it may draw meanwhile: it is told it is shown
     expect(below().some(child => child.inert)).toBe(false);
     expect(document.querySelector('[data-fy-face-cover]')).toBeNull();
     await interact(() => seen.props?.onReady?.());
     expect(page.querySelector('.fy-face__stage[data-shown]')).not.toBeNull();
+    expect(page.querySelector('.fy-face__stage[data-pending]')).toBeNull();
+    expect(page.querySelector<HTMLElement>('.fy-face__stage')?.inert).toBe(false);
     expect(below().some(child => child.inert)).toBe(true);
     expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).not.toBeNull();
     await pass(ARM_MS + 200);
