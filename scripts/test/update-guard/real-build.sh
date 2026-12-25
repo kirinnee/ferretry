@@ -21,9 +21,6 @@ sed -i -e "s#^export const DAEMON_RELEASE_KEYS: readonly string\[\] = \[\];#expo
 # the daemon may only call the hosts its manifest names: the loopback feed host is added to that list (nothing else changes)
 sed -i -e "s#network: \['api.github.com', 'github.com', 'objects.githubusercontent.com'\]#network: ['api.github.com', 'github.com', 'objects.githubusercontent.com', '127.0.0.1']#" packages/plugins/updates/manifest.ts
 grep -q "'127.0.0.1'\]" packages/plugins/updates/manifest.ts
-# the app's Update button launches `fy update --run` with no --yes and stdin ignored, so the client refuses off a terminal (a base fault, reported, NOT cured here): the throwaway build adds --yes to that one launch line
-sed -i -e "s#Object.freeze(\['update', '--run'\])#Object.freeze(['update', '--run', '--yes'])#" packages/core/kernel/host/adapters/update-host.ts
-grep -q "'--run', '--yes'" packages/core/kernel/host/adapters/update-host.ts
 git diff -- packages > "$R/throwaway-feed-key.patch"
 echo "---- patch (feed address + key) ----"; cat "$R/throwaway-feed-key.patch"
 git diff --stat -- . ':!packages/plugins/updates/contract/release.ts' ':!packages/plugins/updates/contract/keys.ts' | tail -3

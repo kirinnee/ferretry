@@ -363,8 +363,8 @@ it does not require a still-existing old Caskroom executable.
 ## Applying an update
 
 `fy update` is the one implementation. The app's **Update** button asks the daemon, which
-starts `fy update --run --to <version> --report <file>` (the `fy` beside the daemon
-executable; `<file>` is the path Updates declares for its `report` state file) as a detached process and answers at once. Both service managers let that process
+starts `fy update --run --yes --to <version> --report <file>` (the `fy` beside the daemon
+executable; `--yes`, because the person already said yes in the app and the process has no terminal to ask at; `<file>` is the path Updates declares for its `report` state file) as a detached process and answers at once. Both service managers let that process
 survive the daemon's own restart: the systemd unit uses `KillMode=process` and the launchd agent
 `AbandonProcessGroup`, for the same reason the session panes do.
 
