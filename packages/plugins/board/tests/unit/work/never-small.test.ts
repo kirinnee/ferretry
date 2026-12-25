@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { lineNeverSmall, pathNeverSmall } from '../../../daemon/lib/work/never-small.ts';
+import { lineNeverSmall, pathNeverSmall, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
 
 describe('which words mean sign-in, money, stored data or going live', () => {
   it('should know the files by the words of their path', () => {
@@ -72,5 +72,54 @@ describe('which words mean sign-in, money, stored data or going live', () => {
       'const found = PATTERN.exec(text);',
     ];
     for (const line of ordinary) should(lineNeverSmall(line)).be.false(line);
+  });
+
+  it('should find money in a line of a plan: an amount or a word for it, never the cost of a look-up or what a code span says', () => {
+    for (const line of [
+      'It is 5 dollars a month.',
+      'It costs 5 a month.',
+      'A price per seat.',
+      'We send an invoice.',
+      'We pay per seat.',
+      'The fee is 3 percent.',
+      'It needs a paid plan.',
+      'A monthly subscription, and cancel the subscription in one click.',
+      '€ 7',
+    ])
+      should(speaksOfMoney(line)).be.true(line);
+    for (const line of [
+      'The cost of a lookup is one read.',
+      'Each token is read once.',
+      'The shell gets `$1`.',
+      'Each subscription gets one event.',
+      'It costs 2 more lines of code.',
+      'The build costs 3 minutes.',
+      'The method is in charge of the list.',
+      'We pay attention to the order.',
+    ])
+      should(speaksOfMoney(line)).be.false(line);
+  });
+
+  it('should read a line of 64 KB at once, whatever is in it', () => {
+    const size = 65_536;
+    const shapes = [
+      '1',
+      '1.',
+      '1 ',
+      ' ',
+      '`',
+      '` a',
+      'cost ',
+      'costs about ',
+      '$ ',
+      'pric ',
+      'cancel ',
+      'in charg ',
+      'a',
+    ];
+    const started = process.hrtime.bigint();
+    for (const shape of shapes) should(speaksOfMoney(shape.repeat(size / shape.length))).be.false(shape);
+    // 13 lines take about 20 ms; a pattern that runs away takes seconds for one.
+    should(Number(process.hrtime.bigint() - started) / 1e6).be.below(2_000);
   });
 });
