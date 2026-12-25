@@ -397,7 +397,15 @@ describe('every command Loops shows runs against a real daemon', () => {
   }, 90_000);
 
   test('task loop: a task decided to go without a loop is not put on rounds until its holder turns that round', async () => {
-    const no = await fy(['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'], 'lead');
+    const say = async () => await fy(['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'], 'lead');
+    let no = await say();
+    // Just after a start the Board does not know the runs yet and says so: the ferret asks again, as told.
+    for (
+      const until = Date.now() + 40_000;
+      no.err.includes('ask again in a minute') && Date.now() < until;
+      no = await say()
+    )
+      await Bun.sleep(1_000);
     expect(no.code, `${no.err}${no.out}`).toBe(0);
     const refused = await fy(words(filled('roundStart', ids.round)).slice(1), 'lead');
     expect(refused.code).toBe(1);
@@ -430,6 +438,19 @@ describe('every command Loops shows runs against a real daemon', () => {
   // on the started round and must be refused with a sentence naming the issue (exit 1), never a usage error.
   test('round rule: the lead rules on an issue (syntax proved, success not)', async () => {
     await type('roundRule', ids.round, { refusal: /iss-1|issue/iu });
+  }, 90_000);
+
+  // The Board's own line (its `fy task loop`), so not in this table: typed here because its command is Loops'.
+  test('round stop: "no loop" while rounds run names the command that ends them, and it does', async () => {
+    const no = await fy(
+      ['task', 'loop', ids.round, 'no', '--why', 'he said so', '--said', 'no loop for this one'],
+      'lead',
+    );
+    expect(no.code, `${no.err}${no.out}`).toBe(0);
+    const end = /`(fy round stop [^`]+)`/u.exec(no.out)?.[1] ?? '';
+    expect(end, no.out).toBe(`fy round stop ${ids.round}`);
+    const stopped = await fy(words(end).slice(1), 'lead');
+    expect(stopped.code, `${stopped.err}${stopped.out}`).toBe(0);
   }, 90_000);
 
   test('loop halt --clear: the owner halts every loop with the real verb, then lifts it', async () => {

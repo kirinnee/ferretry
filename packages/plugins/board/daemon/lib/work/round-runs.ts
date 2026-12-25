@@ -11,6 +11,8 @@ import type { TaskId } from '../../../contract/index.ts';
 export class RoundRuns {
   private tasks: ReadonlySet<TaskId> = new Set();
   private told = false;
+  /** Every task a run was seen on since the boot: an ended run is gone from the set, but it did run. */
+  private readonly seen = new Set<TaskId>();
 
   /** `loopsOn`: whether Loops is live (the board's own `rounds` port); without it the Board takes it as live. */
   constructor(private readonly loopsOn: () => boolean = () => true) {}
@@ -18,6 +20,11 @@ export class RoundRuns {
   /** Whether a run is on `id`: only while Loops is live (switched off, the set is no longer true, so nothing reads Doing by it). */
   has(id: TaskId): boolean {
     return this.loopsOn() && this.tasks.has(id);
+  }
+
+  /** Whether a run was on `id` at any time since the boot (a run that ended before it is not remembered here). */
+  ran(id: TaskId): boolean {
+    return this.seen.has(id);
   }
 
   /** True while Loops is live and has not yet said which runs there are since the boot. */
@@ -30,6 +37,7 @@ export class RoundRuns {
     const after = new Set(next);
     const changed = [...this.tasks, ...after].filter(id => this.tasks.has(id) !== after.has(id));
     this.tasks = after;
+    for (const id of after) this.seen.add(id);
     this.told = true;
     return [...new Set(changed)];
   }
