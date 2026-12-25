@@ -194,16 +194,16 @@ describe('signal help', () => {
     await h.stop();
   });
 
-  test('R-0371 an automode ferret that asks a human has nobody to answer, so it fails loudly and is stopped', async () => {
+  test('R-0371 an automode ferret that asks a human is turned away and lives on: nothing is recorded, nothing is stopped', async () => {
     const h = await running();
     const id = await started(h, { mode: 'auto', prompt: 'do the work' });
     const answer = await say(h, id, { kind: 'help', message: 'which database?' });
-    expect(answer.json<FerretSummary>().state).toBe('stopped');
-    expect(history(h, id).map(event => event.type)).toEqual([
-      'interaction.question',
-      'session.stopped',
-      'session.protocol_violation',
-    ]);
+    expect(answer.status).toBe(409);
+    expect(history(h, id).map(event => event.type)).not.toContain('session.stopped');
+    expect(history(h, id).map(event => event.type)).not.toContain('interaction.question');
+    expect(history(h, id).map(event => event.type)).not.toContain('session.protocol_violation');
+    expect((await summary(h, id)).finishedAt).toBeUndefined();
+    expect((await summary(h, id)).cause).toBeUndefined();
     await h.stop();
   });
 });
@@ -302,33 +302,6 @@ describe('signal done tells `ferret.done` once per launch', () => {
       expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(0);
       expect(heard).toEqual([]);
       expect(await h.provided(FerretsPort).summary(ferretId(id))).toBeUndefined();
-    } finally {
-      await h.stop();
-    }
-  });
-
-  test.each([
-    ['straight after', false, false],
-    ['after a restart of the daemon', true, false],
-    ['sent at the same time', false, true],
-  ])('an automode help that failed the launch is never certified by a done %s', async (_when, restart, together) => {
-    const { heard, plugin } = doneListener();
-    let h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
-    try {
-      const id = await started(h, { mode: 'auto', prompt: 'do the work' });
-      const help = { kind: 'help', message: 'which database?' };
-      const done = { kind: 'done', message: 'late completion' };
-      if (together) await Promise.all([say(h, id, help, id), say(h, id, done, id)]);
-      else {
-        await say(h, id, help, id);
-        if (restart) h = await h.restart();
-        expect((await say(h, id, done, id)).status).toBe(200);
-      }
-      await settle();
-      expect((await summary(h, id)).finishedAt).toBeUndefined();
-      expect((await summary(h, id)).cause).toEqual({ kind: 'stopped' });
-      expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(0);
-      expect(heard).toEqual([]);
     } finally {
       await h.stop();
     }

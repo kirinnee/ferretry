@@ -106,6 +106,7 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
     };
     await new StartSessionController(api, presenter, environment, BINARY).execute({
       mode,
+      ...(insideFerret ? {} : { byPerson: true }),
       ...(on(invocation, 'teammate-fallback') ? { teammateFallback: true } : {}),
       ...(title === undefined ? {} : { title }),
       ...(label === undefined ? {} : { label }),

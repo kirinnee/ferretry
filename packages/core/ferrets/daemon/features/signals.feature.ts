@@ -72,12 +72,21 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       await service.stop(ferret, 'now', reason, { kind: end }, { kind: 'ferret', id: ferret }),
   };
   const signalRepository = new FerretSignalRepository(signalHost);
+  // Asks' rule for whether a ferret may ask a person itself, and Ferretry's own pass-on of a question nobody live above can take. Both
+  // are optional members of the port: Asks that lacks them answers a ferret that works alone with a plain sentence.
+  const asks = f.needs.asks;
+  const ownerReach = asks.ownerReach?.bind(asks);
+  const passToOwner = asks.passToOwner?.bind(asks);
   const signalService = new SessionSignalService({
     repository: signalRepository,
     artifacts: new FerretSignalArtifacts(signalHost),
     terminal: new FerretSignalTerminal(signalHost),
     serial: new KeyedSerialExecutor(),
     clock: { now: () => kernel.clock.now() },
+    ...(ownerReach === undefined ? {} : { ownerReach: async id => await ownerReach(String(id)) }),
+    ...(passToOwner === undefined
+      ? {}
+      : { passToOwner: async (id, question) => await passToOwner(String(id), question) }),
     // Once per launch (the service tells only a NEW completion): Board and any other taker hear `ferret.done`.
     completed: (id, message) =>
       f.hooks.observe(FerretDone, { ferret: id as unknown as FerretId, ...(message === undefined ? {} : { message }) }),

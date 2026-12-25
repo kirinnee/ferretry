@@ -25,7 +25,34 @@ export interface SessionSignalPorts {
    * record already holds. It never fails the signal, which is already recorded.
    */
   readonly completed?: (id: SessionId, message: string | undefined) => void;
+  /**
+   * May this ferret ask a person itself (Asks' owner-reach rule)? Asked for a ferret that works alone, so its `help` is turned
+   * away with the rule's own sentence instead of ending it. Absent: Asks does not answer it, and the sentence is a plain one.
+   */
+  readonly ownerReach?: (id: SessionId) => Promise<SignalOwnerReach>;
+  /**
+   * Ferretry's own ONE item for a ferret with nobody live above it, carrying the ferret's question in words (Asks' `passToOwner`).
+   * Throws a sentence when it cannot take the question (an earlier one is still waiting): the ferret reads that sentence.
+   */
+  readonly passToOwner?: (id: SessionId, question: string) => Promise<unknown>;
 }
+
+/** What the owner-reach rule answers to a signal: allowed, or the one sentence the ferret reads (and whether a lead stands above it). */
+type SignalOwnerReach =
+  | { readonly allowed: true }
+  | {
+      readonly allowed: false;
+      readonly sentence: string;
+      readonly lead?: string | undefined;
+      /** The ferret could not be read: it is refused with the sentence and Ferretry raises nothing. */
+      readonly unreadable?: boolean | undefined;
+    };
+
+/** What a ferret that works alone reads when Asks gave no sentence of its own. */
+const WORKS_ALONE_SENTENCE =
+  'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send <your lead> "…"';
+const TRY_AGAIN_SENTENCE =
+  "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly.";
 
 /** What the session said about itself. `until`, `condition` and `peer` only mean anything on a wait. */
 export interface SessionSignalRequest {
@@ -196,28 +223,39 @@ export class SessionSignalService {
     return done;
   }
 
-  /** Records a question, and in automode fails the session for having had to ask one. */
+  /**
+   * Records a question and leaves the session waiting for a person. A ferret that works alone (mode `auto`) has no person at its keyboard:
+   * it is TURNED AWAY with the owner-reach rule's sentence and lives on, because a question is not a crime and an ended ferret loses its
+   * work. With nobody live above it, Ferretry itself raises the one item that carries the question first.
+   */
   private async help(target: SignalTarget, message: string | undefined): Promise<SignalTarget> {
     if (message === undefined || message.trim() === '') throw new SignalRefused('help requires a question');
+    if (target.mode === 'auto') await this.turnAwayIfAlone(target, message);
     await this.ports.artifacts.raiseQuestion(target.id, message);
-    if (target.mode !== 'auto')
-      return await this.ports.repository.transition(target.id, {
-        event: 'interaction.help',
-        status: 'waiting',
-        health: 'waiting',
-        reason: message,
-        promptReady: true,
-      });
-    await this.ports.terminal.snapshot(target.id);
-    await this.ports.terminal.stop(target.id, 'automode help protocol violation', 'stopped');
     return await this.ports.repository.transition(target.id, {
-      event: 'session.protocol_violation',
-      status: 'failed',
-      health: 'crashed',
-      reason: 'automode teammate requested user input',
-      finishedAt: this.ports.clock.now(),
-      promptReady: false,
+      event: 'interaction.help',
+      status: 'waiting',
+      health: 'waiting',
+      reason: message,
+      promptReady: true,
     });
+  }
+
+  /** Lets an auto ferret on only when the rule allows it to ask a person itself; otherwise throws the sentence it reads. */
+  private async turnAwayIfAlone(target: SignalTarget, question: string): Promise<void> {
+    if (this.ports.ownerReach === undefined) throw new SignalRefused(WORKS_ALONE_SENTENCE);
+    const reach = await this.ports.ownerReach(target.id).catch(() => undefined);
+    if (reach === undefined) throw new SignalRefused(TRY_AGAIN_SENTENCE);
+    if (reach.allowed) return;
+    // Nobody live above it can pass the question on: Ferretry raises its ONE item, then tells the ferret so (the sentence).
+    if (reach.lead === undefined && reach.unreadable !== true && this.ports.passToOwner !== undefined) {
+      try {
+        await this.ports.passToOwner(target.id, question);
+      } catch (error) {
+        throw new SignalRefused(error instanceof Error ? error.message : String(error));
+      }
+    }
+    throw new SignalRefused(reach.sentence);
   }
 
   /** Enters a declared wait, having first established that the wait can end. */

@@ -3,7 +3,7 @@ import should from 'should';
 import type { ClockPort, SerialExecutor } from '../../../../../daemon/lib/ports.ts';
 import { parseSessionId, type SessionId } from '../../../../../daemon/lib/session-id.ts';
 import { InvalidDeadlineRefused } from '../../../../../daemon/lib/session/signal/policy.ts';
-import { SessionSignalService } from '../../../../../daemon/lib/session/signal/service.ts';
+import { SessionSignalService, type SessionSignalPorts } from '../../../../../daemon/lib/session/signal/service.ts';
 import {
   SignalRefused,
   UnknownPeerRefused,
@@ -146,8 +146,9 @@ function parts(
   current: SignalTarget = target(),
   peers: Readonly<Record<string, SignalTarget>> = {},
   instant = NOW,
+  extra: Partial<SessionSignalPorts> = {},
 ): Parts {
-  return build(current, peers, instant);
+  return build(current, peers, instant, extra);
 }
 
 /** The same wiring over a storage that holds no such session, which a default argument cannot express. */
@@ -159,6 +160,7 @@ function build(
   current: SignalTarget | undefined,
   peers: Readonly<Record<string, SignalTarget>>,
   instant: string,
+  extra: Partial<SessionSignalPorts> = {},
 ): Parts {
   const repository = new FakeRepository(current, peers);
   const artifacts = new FakeArtifacts();
@@ -173,6 +175,7 @@ function build(
       serial,
       clock: clockAt(instant),
       completed: (id, message) => void completed.push({ id, message }),
+      ...extra,
     }),
     repository,
     artifacts,
@@ -316,30 +319,112 @@ describe('a session signalling that it is done', () => {
 });
 
 describe('a session signalling that it needs a human', () => {
-  it('should record the question and fail an automode teammate for having asked', async () => {
-    // The asymmetry is the point: an automode teammate has nobody watching, so a question is an agent
-    // that has stopped and will never be answered. `waiting` exists for the legitimate case.
-    // Arrange
-    const { service, repository, artifacts, terminal } = parts();
+  describe('an automode teammate, which has nobody at its keyboard', () => {
+    // owner, Dec 25: a ferret that works alone is TURNED AWAY with the owner-reach sentence and lives on: a question is not a
+    // crime, and ending the ferret threw its work away. Nothing is recorded, no pane is touched, no state moves.
+    const SENTENCE =
+      'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send ada "…"';
+    const untouched = (p: Parts): void => {
+      should(p.artifacts.questions).be.empty();
+      should(p.terminal.calls).be.empty();
+      should(p.repository.transitions).be.empty();
+    };
 
-    // Act
-    const result = await service.signal({ id: ID, kind: 'help', message: 'which branch?' });
+    it("should turn away an automode teammate that has a lead, with the rule's sentence, and leave it alive", async () => {
+      const passed: string[] = [];
+      const p = parts(target(), {}, NOW, {
+        ownerReach: async () => ({ allowed: false, sentence: SENTENCE, lead: 'ada' }),
+        passToOwner: async (_id, question) => void passed.push(question),
+      });
 
-    // Assert
-    should(artifacts.questions).deepEqual(['which branch?']);
-    should(terminal.calls).deepEqual(['snapshot', 'stop']);
-    should(terminal.reasons).deepEqual(['automode help protocol violation']);
-    should(repository.transitions).deepEqual([
-      {
-        event: 'session.protocol_violation',
-        status: 'failed',
-        health: 'crashed',
-        reason: 'automode teammate requested user input',
-        finishedAt: NOW,
-        promptReady: false,
-      },
-    ]);
-    should(result.status).equal('failed');
+      const refusal = await p.service
+        .signal({ id: ID, kind: 'help', message: 'which branch?' })
+        .catch((error: unknown) => error);
+
+      should(refusal).be.instanceof(SignalRefused);
+      should((refusal as Error).message).equal(SENTENCE);
+      should(passed).be.empty();
+      untouched(p);
+    });
+
+    it('should have Ferretry pass the question on first when nobody live is above, then turn the ferret away', async () => {
+      const passed: string[] = [];
+      const p = parts(target(), {}, NOW, {
+        ownerReach: async () => ({ allowed: false, sentence: 'Ferretry has passed it on.' }),
+        passToOwner: async (_id, question) => void passed.push(question),
+      });
+
+      const refusal = await p.service
+        .signal({ id: ID, kind: 'help', message: 'which branch?' })
+        .catch((error: unknown) => error);
+
+      should(refusal).be.instanceof(SignalRefused);
+      should((refusal as Error).message).equal('Ferretry has passed it on.');
+      should(passed).deepEqual(['which branch?']);
+      untouched(p);
+    });
+
+    it("should read the pass-on's own sentence when it cannot take the question", async () => {
+      const p = parts(target(), {}, NOW, {
+        ownerReach: async () => ({ allowed: false, sentence: 'Ferretry has passed it on.' }),
+        passToOwner: async () => {
+          throw new Error('your earlier question is still waiting: wait for the answer');
+        },
+      });
+
+      const refusal = await p.service
+        .signal({ id: ID, kind: 'help', message: 'which branch?' })
+        .catch((error: unknown) => error);
+
+      should(refusal).be.instanceof(SignalRefused);
+      should((refusal as Error).message).equal('your earlier question is still waiting: wait for the answer');
+      untouched(p);
+    });
+
+    it('should raise nothing when the ferret itself could not be read, and still turn it away', async () => {
+      const passed: string[] = [];
+      const p = parts(target(), {}, NOW, {
+        ownerReach: async () => ({ allowed: false, sentence: 'Who you are cannot be read.', unreadable: true }),
+        passToOwner: async (_id, question) => void passed.push(question),
+      });
+
+      const refusal = await p.service
+        .signal({ id: ID, kind: 'help', message: 'which branch?' })
+        .catch((error: unknown) => error);
+
+      should(refusal).be.instanceof(SignalRefused);
+      should((refusal as Error).message).equal('Who you are cannot be read.');
+      should(passed).be.empty();
+      untouched(p);
+    });
+
+    it('should refuse, never end and never allow, when the rule cannot be read', async () => {
+      const p = parts(target(), {}, NOW, {
+        ownerReach: async () => {
+          throw new Error('asks is away');
+        },
+      });
+
+      const refusal = await p.service
+        .signal({ id: ID, kind: 'help', message: 'which branch?' })
+        .catch((error: unknown) => error);
+
+      should(refusal).be.instanceof(SignalRefused);
+      should((refusal as Error).message).containEql('try again shortly');
+      untouched(p);
+    });
+
+    it('should still turn it away, with a plain sentence, when no rule is wired', async () => {
+      const p = parts();
+
+      const refusal = await p.service
+        .signal({ id: ID, kind: 'help', message: 'which branch?' })
+        .catch((error: unknown) => error);
+
+      should(refusal).be.instanceof(SignalRefused);
+      should((refusal as Error).message).containEql('You work by yourself');
+      untouched(p);
+    });
   });
 
   it('should leave an interactive session waiting at its prompt with the question as the reason', async () => {
