@@ -63,6 +63,55 @@ const REPLY = [
   'The session cookie was written after the redirect, so the page never saw it.',
   'I moved the write before the redirect, and the tests pass now.',
 ];
+/** More replies of the same shape (first word alone, then three lines of four to fourteen words), for a speed measured on different
+ * sentences instead of repeats of one: `FY_VOICE_BARGE_SETS=n` (default 1: only the reply above) plays the first n of REPLY plus these. */
+const MORE_REPLIES = [
+  [
+    'Welcome!',
+    'I read the build log and the failure is a missing import.',
+    'The file moved last week, and two other files still point at the old place.',
+    'I fixed all three paths and the build passes on my side.',
+  ],
+  [
+    'Welcome!',
+    'The migration ran cleanly and added the new column.',
+    'Every old row keeps its value, and the new column starts empty.',
+    'Nothing needs to be done by you before the next release.',
+  ],
+  [
+    'Welcome!',
+    'I checked the memory use of the worker over ten minutes.',
+    'It grows slowly while the queue is full and drops when the queue empties.',
+    'That looks normal to me, so I did not change anything.',
+  ],
+  [
+    'Welcome!',
+    'Your question has two parts, and the first part is easy.',
+    'The setting lives in the config file, one line near the top.',
+    'The second part needs a decision from you, so I stopped there.',
+  ],
+  [
+    'Welcome!',
+    'The tests that failed all use the same helper.',
+    'The helper builds a date from the local clock, which is why they fail at night.',
+    'I gave it a fixed time, and now they pass at any hour.',
+  ],
+  [
+    'Welcome!',
+    'I compared the two versions of the page side by side.',
+    'The only real difference is the spacing under the heading and one colour.',
+    'I kept the newer spacing and put the older colour back.',
+  ],
+  [
+    'Welcome!',
+    'The server answered slowly because the cache was cold.',
+    'After the first request the answers came back in a fraction of a second.',
+    'I added a warm-up step so the first visitor is not the slow one.',
+  ],
+] as const;
+const SET_COUNT = Math.max(1, Math.min(1 + MORE_REPLIES.length, Number(process.env.FY_VOICE_BARGE_SETS ?? '1')));
+/** The replies in play: set 0 is the reply above; `FY_VOICE_BARGE_SETS` adds more. */
+const REPLIES: readonly (readonly string[])[] = [REPLY, ...MORE_REPLIES].slice(0, SET_COUNT);
 /** What the person says over the reply, and how many seconds after its first sound: a stop word (also cutting in early, 1 s: before
  * the canceller has found the delay; 2.5 s: just after), and words of their own, none of them a reply word, at base's bar. */
 const PEOPLE = [
@@ -77,6 +126,8 @@ const PERSON_GAIN = Number(process.env.FY_VOICE_BARGE_PERSON_GAIN ?? '0.5');
 type Person = (typeof PEOPLE)[number];
 /** How many times each case runs (`FY_VOICE_BARGE_RUNS`, default 1): a run's outcome varies with real-time scheduling. */
 const RUNS = Math.max(1, Number(process.env.FY_VOICE_BARGE_RUNS ?? '1'));
+/** The speed of the reply's voice (`replyVoice.speed`; `FY_REPLY_SPEED`, default 1.0). The person's own lines are always made at 1.0. */
+const REPLY_SPEED = Number(process.env.FY_REPLY_SPEED ?? '1');
 const repeat = <T>(cases: readonly T[]): T[] => cases.flatMap(each => Array.from({ length: RUNS }, () => each));
 
 const realClock = {
@@ -132,8 +183,9 @@ interface Run {
 describe.skipIf(!ASKED)('the reply heard back through the real canceller and the real recogniser', () => {
   let speech: SpeechEngine;
   let reply: ReplyVoiceEngine;
+  let speed = REPLY_SPEED;
   /** Each line's samples, 16 kHz. */
-  let lines: Float32Array[] = [];
+  let lines: Float32Array[][] = [];
   const voices = new Map<string, Float32Array>();
 
   beforeAll(async () => {
@@ -154,6 +206,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
       clock: { after: () => () => undefined },
       machine: () => 'this box',
       start: () => nativeHost('reply') as ReplyThread,
+      speed: () => speed,
       log,
       catalog: REPLY_FILES,
     });
@@ -163,7 +216,13 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
       expect((await engine.view()).state).toBe('ready');
     }
     lines = [];
-    for (const line of REPLY) lines.push((await reply.speak(line)).samples);
+    speed = REPLY_SPEED;
+    for (const text of REPLIES) {
+      const made: Float32Array[] = [];
+      for (const line of text) made.push((await reply.speak(line)).samples);
+      lines.push(made);
+    }
+    speed = 1;
     for (const each of PEOPLE)
       if (!voices.has(each.text)) voices.set(each.text, (await reply.speak(each.text)).samples);
     await reply.unload();
@@ -173,7 +232,8 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
     await speech.unload();
   });
 
-  async function play(gain: number, person?: Person): Promise<Run> {
+  async function play(gain: number, person?: Person, set = 0): Promise<Run> {
+    const text = REPLIES[set] as readonly string[];
     const effects: string[] = [];
     let sentUnits = 0;
     const sent: string[] = [];
@@ -190,7 +250,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
     const starts: number[] = [];
     const parts: Float32Array[] = [];
     let length = 0;
-    for (const line of lines) {
+    for (const line of lines[set] as Float32Array[]) {
       starts.push(length);
       parts.push(line, gap);
       length += line.length + gap.length;
@@ -315,7 +375,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
         }
         if (!armed() || paused) continue;
         if (nextLine < starts.length && position >= (starts[nextLine] as number)) {
-          wiring.spoken(REPLY[nextLine] as string);
+          wiring.spoken(text[nextLine] as string);
           nextLine += 1;
         }
         played[index] = audio[position] as number;
@@ -372,7 +432,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
       escS,
     };
     console.log(
-      `gain ${gain}${person === undefined ? '' : ` + "${person.text}" at ${person.atS} s`}: stops ${run.stops}, Escs ${run.escs}, pauses ${run.pauses}`,
+      `gain ${gain}, reply ${set}${person === undefined ? '' : ` + "${person.text}" at ${person.atS} s`}: stops ${run.stops}, Escs ${run.escs}, pauses ${run.pauses}`,
       JSON.stringify({
         selfStops,
         selfEscs,
@@ -390,10 +450,10 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
     return run;
   }
 
-  test.each(repeat([0.3, 0.6]))(
-    'cold onset, the reply alone (+30 ms, gain %p): its own words never stop it or Esc the work beyond the old rule',
-    async gain => {
-      const run = await play(gain);
+  test.each(repeat([0.3, 0.6].flatMap(gain => REPLIES.map((_, set) => ({ gain, set })))))(
+    'cold onset, the reply alone (+30 ms, gain $gain, reply $set): its own words never stop it or Esc the work beyond the old rule',
+    async ({ gain, set }) => {
+      const run = await play(gain, undefined, set);
       expect(run.beyondBase).toEqual([]);
     },
     300_000,

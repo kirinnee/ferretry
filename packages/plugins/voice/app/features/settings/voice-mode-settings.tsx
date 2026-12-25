@@ -12,8 +12,10 @@ import { AlertTriangle, Check, Download, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
+import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { PauseRow } from './pause-row.tsx';
+import { ReplySpeedRow } from './reply-speed-row.tsx';
 import { ShortWordsRow } from './short-words-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
@@ -107,6 +109,7 @@ function VoiceModePanel({
   onRecheck,
   onChoose,
 }: VoiceModePanelProps) {
+  const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   const percent = view.sizeBytes === 0 ? 0 : Math.min(100, Math.round((view.doneBytes / view.sizeBytes) * 100));
   const memory = speechMemory(view);
   return (
@@ -240,6 +243,12 @@ function VoiceModePanel({
         createClient={createClient}
         speechReady={view.state === 'ready'}
         hear={hear}
+      />
+      <ReplySpeedRow
+        client={client}
+        elevenlabs={source.lastInEffect === 'elevenlabs'}
+        slowEngine={reply.view?.runtime?.kind === 'wasm'}
+        onDevice={device.settings.replyOnPhone}
       />
       <PauseRow />
       <ShortWordsRow client={client} />

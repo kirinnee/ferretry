@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_VOICE_CLEANUP_PROMPTS,
   DEFAULT_VOICE_CONFIG,
+  REPLY_SPEED_MAX,
+  REPLY_SPEED_MIN,
   SpeedupProviderSchema,
   SpeedupsViewSchema,
   VOICE_CONFIG,
@@ -32,6 +34,28 @@ describe('voice.yaml', () => {
   test('holds no key: a key-shaped field is refused', () => {
     expect(VoiceConfigSchema.safeParse({ postProcessing: { provider: 'groq', apiKey: 'gsk_x' } }).success).toBe(false);
     expect(DEFAULT_VOICE_CLEANUP_PROMPTS.fix.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the computer's voice speed in voice.yaml", () => {
+  const speedOf = (speed: unknown) => VoiceConfigSchema.safeParse({ replyVoice: { speed } });
+
+  test('absent is 1.0 exactly as today: an old file loads unchanged and the default has no key', () => {
+    expect(VoiceConfigSchema.parse({ replyVoice: { provider: 'kokoro' } }).replyVoice.speed).toBeUndefined();
+    expect(DEFAULT_VOICE_CONFIG.replyVoice.speed).toBeUndefined();
+  });
+
+  test('0.8 to 2.0 in steps of 0.1 is taken, nothing else', () => {
+    for (const good of [0.8, 0.9, 1, 1.1, 1.3, 1.5, 1.9, 2]) expect(speedOf(good).success).toBe(true);
+    for (const bad of [0.7, 0.79, 0.85, 1.05, 2.1, 3, 0, -1, Number.NaN, '1.2', null])
+      expect(speedOf(bad).success).toBe(false);
+    expect([REPLY_SPEED_MIN, REPLY_SPEED_MAX]).toEqual([0.8, 2]);
+  });
+
+  test('a speed is not a loosening: it spends and sends nothing', () => {
+    const after = VoiceConfigSchema.parse({ replyVoice: { speed: 1.5 } });
+    expect(voiceLoosens(DEFAULT_VOICE_CONFIG, after)).toEqual([]);
+    expect(voiceLoosens(after, DEFAULT_VOICE_CONFIG)).toEqual([]);
   });
 });
 

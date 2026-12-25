@@ -425,13 +425,22 @@ Kept in this browser under its own key, `fy-live-voice-v1` (`lib/voice-chat/live
 capped (a voice id is at most 200 characters), a bad field falls back by itself, a payload from another version is discarded, and
 refused storage keeps the choice in memory and says so. Nothing in it is a secret and no reply text is stored.
 
-| Setting           | Choices                                              | Default                  |
-| ----------------- | ---------------------------------------------------- | ------------------------ |
-| Auto-read replies | On / Off                                             | **Off**                  |
-| Voice             | the device's voices, or "Best voice for this device" | Best voice               |
-| Speed             | 0.8× – 2.0×                                          | 1.1×                     |
-| Longest reading   | 30 seconds · 1 · 2 · 5 minutes · No limit            | 1 minute                 |
-| What to read      | Last message of the turn · Every message             | Last message of the turn |
+| Setting                           | Choices                                              | Default                  |
+| --------------------------------- | ---------------------------------------------------- | ------------------------ |
+| Auto-read replies                 | On / Off                                             | **Off**                  |
+| Voice                             | the device's voices, or "Best voice for this device" | Best voice               |
+| This device's voice (was "Speed") | 0.8× – 2.0×                                          | 1.1×                     |
+| Longest reading                   | 30 seconds · 1 · 2 · 5 minutes · No limit            | 1 minute                 |
+| What to read                      | Last message of the turn · Every message             | Last message of the turn |
+
+**The computer's voice has its own speed** (Settings › Voice › Voice mode › "Computer's voice", `replyVoice.speed` in `voice.yaml`: 0.8 to 2.0 in steps of 0.1 in the file, **offered as 0.8 to 1.2** by the slider for now, absent = 1.0 =
+the voice exactly as before). The two lines never share a value: "This device's voice" (the table above, kept in this browser, its saved value unchanged by the rename) is the
+device's own voice; "Computer's voice" is Kokoro on the machine. The daemon reads it at each line (`ReplyEngineParts.speed`), so a change is heard from the next sentence in a
+call that is open, a sentence already made finishes at its old speed, and nothing is cut. It reaches the model as Kokoro's own `speed` input (sherpa-onnx `generate({ speed })`: the
+predicted sound lengths are divided by it, so the pitch stays; not a resample). The install's own proof line is always spoken at 1.0 (its "× the time it lasts" is the voice's, not
+the setting's). **ElevenLabs is not covered** (its voice is spoken at its own pace; the row says so while it is the voice in use). **Downgrade**: a `voice.yaml` that carries
+`replyVoice.speed` is refused by a daemon from before this key (the file is strict), which then keeps its last good version; set the speed back to Normal (the key is deleted) before
+going back to an older build.
 
 The voice is chosen from a **picker** (`features/settings/voice-picker.tsx`), not a native `<select>`: a closed select shows one line and cuts what
 does not fit, and the words that matter most are the voice's name and who gets the text. The button shows the voice in use — its name, then a
