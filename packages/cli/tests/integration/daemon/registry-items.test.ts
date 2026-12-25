@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import type { DaemonRegistry } from '../../../../../scripts/test/two-release/releases.ts';
 import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
+import { confirmProgram } from '../support/confirm-program.ts';
 
 let registry: DaemonRegistry;
 let daemon: StartedDaemon | undefined;
@@ -97,6 +98,8 @@ async function boot(): Promise<{ started: StartedDaemon; root: string }> {
     seed: async home => await write(home, OWNER_CONFIG),
   });
   daemon = started;
+  // The rig boots once on an empty home before it seeds: the seeded MCP server file waits for the owner, who confirms it as at the machine.
+  await confirmProgram(started, 'mcp/acme.yaml');
   ok(
     await call(started, 'POST', '/v1/projects', { kind: 'existing-folder', path: root }),
     'registering the project',

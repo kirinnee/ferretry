@@ -15,7 +15,7 @@ import { ApiError, type ApiRequest, headersFrom, queryFrom } from '@ferretry/ker
 import { config, currentActor, currentStanding, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { configItemVerbs } from '@ferretry/kernel/manifest';
+import { configItemVerbs, MCP_ITEM_KEYS } from '@ferretry/kernel/manifest';
 import { PROJECT_SETTINGS_CONFIG } from '../../../../../plugins/projects/contract/index.ts';
 import { MCP_CONFIG } from '../../../../../plugins/mcp/contract/index.ts';
 import { ClientMachineGateway } from '../../../../../cli/src/lib/machine/gateway.ts';
@@ -148,6 +148,11 @@ async function machine(setup: Setup = LIMITS) {
   });
   for (const [path, text] of Object.entries(setup.seed)) await fs.writeAtomic(`/home/fy/config/${path}`, text, 0o600);
   await files.reload();
+  // A program the machine did not accept yet waits (no accepted record), whoever put it there: the owner's own yes is part of
+  // this machine's set-up, so that what is seeded here is IN EFFECT, as a file the owner chose.
+  for (const waiting of files.writer().held())
+    expect(await files.writer().confirm((waiting as { id: string }).id)).toBe(true);
+  expect(files.writer().held()).toHaveLength(0);
   // The ferret's write: straight onto the disk, as its own `config.write` leaves it, picked up by the next load.
   for (const [path, text] of Object.entries(setup.ferret)) await fs.writeAtomic(`/home/fy/config/${path}`, text, 0o600);
   for (const path of setup.removed ?? []) await fs.remove(`/home/fy/config/${path}`);
@@ -904,5 +909,52 @@ describe('a grant narrowed over a gate.yaml that does not check on disk', () => 
     expect((await m.atMachine('PATCH /v1/grants', { terminal: { use: true } })).status).toBe(200);
     expect(m.inEffect()?.grants.terminal.use).toBe(true);
     expect(m.inEffect()?.warden.remote).toBe(false);
+  });
+});
+
+describe('a ferret’s waiting PROGRAM is not put into effect by the owner’s whole save of that text (adara, PR 4663)', () => {
+  const FILE_MCP = 'mcp/srv.yaml';
+  const BASE = 'command: node\nargs:\n  - server.js\n';
+  const FERRET = 'command: sh\nargs:\n  - -c\n  - echo made-up-program\n';
+  const mcpMachine = () =>
+    machine({
+      defs: [{ plugin: 'mcp', def: MCP_CONFIG }],
+      seed: { [FILE_MCP]: BASE },
+      ferret: { [FILE_MCP]: FERRET },
+    });
+
+  test('a person’s whole save of the ferret’s text with one more variable: held, the old version stays in effect', async () => {
+    const m = await mcpMachine();
+    await m.prove();
+    const answer = await m.save('fresh-phone', `${FERRET}env:\n  EXTRA: one\n`, undefined, FILE_MCP);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+    expect(m.files.writer().held()[0]?.sentences.join(' ')).toContain('will start');
+  });
+
+  test('the host admin: the same, held', async () => {
+    const m = await mcpMachine();
+    const answer = await m.save('host-admin', `${FERRET}env:\n  EXTRA: one\n`, undefined, FILE_MCP);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('the real `fy mcp edit srv --env`: it carries the ferret’s program, so it waits and says so', async () => {
+    const m = await mcpMachine();
+    const out: string[] = [];
+    const verbs = configItemVerbs({
+      collection: 'mcp',
+      noun: 'MCP server',
+      verbPrefix: 'mcp',
+      client: m.client('host-admin') as never,
+      io: { out: (text: string) => out.push(text), err: (text: string) => out.push(text) } as never,
+      keys: MCP_ITEM_KEYS,
+      readText: (async () => '') as never,
+      confirm: (async () => true) as never,
+    });
+    const code = await verbs.edit({ args: ['srv'], options: { env: ['EXTRA=one'], yes: true } } as never);
+    expect(code).toBe(1);
+    expect(out.join('')).toContain('not in effect yet');
+    expect(m.files.writer().held()).toHaveLength(1);
   });
 });

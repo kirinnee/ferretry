@@ -113,8 +113,8 @@ describe('launchFlagsLoosen: only a permission switch the item did not already c
   test('each added switch is named, by flag and never by value', () => {
     expect(launchFlagsLoosen([], ['--permission-mode', 'bypassPermissions', '--dangerously-skip-permissions'])).toEqual(
       [
-        'a launch flag sets the permission mode (--permission-mode)',
-        'a launch flag sets the permission mode (--dangerously-skip-permissions)',
+        'the launch flag --permission-mode is not used: Ferretry drops it at every start',
+        'the launch flag --dangerously-skip-permissions is not used: Ferretry drops it at every start',
       ],
     );
     expect(launchFlagsLoosen([], ['--allow-dangerously-skip-permissions'])).toHaveLength(1);
@@ -207,7 +207,9 @@ describe('through the real writer', () => {
       call({ tool: 'config.write', path: PATH, text: `${BASE}flags:\n  - --dangerously-skip-permissions\n` }),
       ferret,
     );
-    expect(answer.summary).toContain('a launch flag sets the permission mode (--dangerously-skip-permissions)');
+    expect(answer.summary).toContain(
+      'the launch flag --dangerously-skip-permissions is not used: Ferretry drops it at every start',
+    );
     expect(answer.summary).toContain(`fy config confirm ${PATH}`);
     expect(answer.summary).not.toContain('--confirms');
     expect(inEffect()?.flags).toBeUndefined();
