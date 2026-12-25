@@ -100,13 +100,14 @@ async function scenario(kind: Kind): Promise<void> {
       adapters: realAdapters(home, () => {}, { binary: 'fy' }),
     });
     // The live relay stays off in every test home (the environment variable alone is lost by a restart).
-    await mkdir(`${home}/config`, { recursive: true });
-    writeFileSync(`${home}/config/connections.yaml`, 'carriers:\n  - kind: relay\n    source: discovery\n    enabled: false\n');
     const daemonPath = `${USER_HOME}/.nix-profile/bin/fyd`;
     const host = new FakeHost(daemonPath, '1.2.3', true);
     const lifecycle = new RealLifecycle(host, daemonPath, options);
     if (!(await lifecycle.start('1.2.3'))) throw new Error('the first daemon would not start');
     await lifecycle.stopCurrent();
+    // the home exists now (its marker is written); every later start keeps the live relay off
+    await mkdir(`${home}/config`, { recursive: true });
+    writeFileSync(`${home}/config/connections.yaml`, "carriers:\n  - kind: relay\n    source: discovery\n    enabled: false\n");
     await mkdir(`${home}/state/notes`, { recursive: true });
     writeFileSync(`${home}/state/notes/mine.json`, '{"format":1,"keep":"me"}', { mode: 0o600 });
     writeFileSync(`${home}/state/notes/other.json`, '{"name":"no format"}', { mode: 0o600 });
