@@ -27,6 +27,7 @@ beforeAll(async () => {
       ask: { text: title, source: 'chat' },
       projectId: 'unfiled',
       assignee: 'nova',
+      visibility: 'public',
     });
     say(`task ${made.status} ${made.status >= 300 ? made.text.slice(0, 200) : ''}`);
   }
