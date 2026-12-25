@@ -142,6 +142,9 @@ const SETTLE_STEPS = 10;
  */
 const SENT = 'sent';
 const SENT_LOOKS_BEFORE_HANDBACK = 2;
+/** What a question seen gone only after its hand-back is told as: only what is known (a person may have answered in between). */
+const LATE_NOTE = (answer: 'Yes' | 'No'): string =>
+  `The Warden sent ${answer}; the question was still there and went away later. Who ended it is not known.`;
 const KEY_SENT_NOTE = 'Left for you: the key was sent and the question is still on screen.';
 const sentEntry = (
   episode: string,
@@ -150,7 +153,9 @@ const sentEntry = (
   by: string | undefined,
   looks: number,
   absent = 0,
-): readonly string[] => [episode, SENT, safe ? 'yes' : 'no', kind, by ?? '', String(looks), String(absent)];
+  /** The moment this question was first answered: the hint's key holds it, so the same words asked again later are a NEW hint. */
+  seenAt = '',
+): readonly string[] => [episode, SENT, safe ? 'yes' : 'no', kind, by ?? '', String(looks), String(absent), seenAt];
 const byOf = (text: string | undefined): 'jev' | 'owner' | undefined =>
   text === 'jev' || text === 'owner' ? text : undefined;
 
@@ -220,14 +225,22 @@ export interface CommandPromptPorts {
    * guard, a hold, a closed refusal); `true` when the key was typed OR MAY HAVE BEEN (a rejected write, an unconfirmed one): it is never sent again.
    */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
-  /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
-  nudge(sessionId: string, text: string): void;
+  /**
+   * Says a message to the ferret as its next turn, through the verified send. Never awaited, never fails the look. `key` names ONE hint
+   * (the question's episode): the same key is the same message however often it is asked, so a hint is never said twice.
+   */
+  nudge(sessionId: string, text: string, key?: string): void;
   /** A managed work folder's named trash hint, once for these exact command bytes; all other cases keep today's hint. */
   deleteHint?(sessionId: string, command: string | undefined): Promise<string | undefined>;
   sleep(ms: number): Promise<void>;
   /** What can be proved of an interactive ferret's screen (`interactive-gate.ts`). Absent: nothing can, so it is never pressed. */
   screenState?(sessionId: string): Promise<ScreenState>;
   nowMs(): number;
+  /**
+   * Whether the ferret is still alive (`false`: stopped or ended, `undefined`: not known). A question seen gone from a ferret that is no
+   * longer alive went WITH the ferret: nobody knows whether our key arrived, so it is told only as far as it is known, never as declined.
+   */
+  alive?(sessionId: string): Promise<boolean | undefined>;
   /**
    * The two ends of the Warden's No (3 in a row, 10 in 60 minutes), kept across restarts. Absent: no end, as before the ends existed.
    * What is counted: a No sent by the command step, a Yes sent by it, and a person's answer to a question it left standing.
@@ -615,18 +628,34 @@ export class WardenCommandPrompts {
             byOf(entry[4]),
             Number(entry[5] ?? '0'),
             absent,
+            entry[7],
           );
         else {
-          this.rowFor(sessionId, entry[2] === 'yes', entry[3] ?? 'other', byOf(entry[4]));
-          // The hint a LATE No owed (the receipt says `no`): now, and only now that nothing stands.
-          if (gone && entry[2] === 'no' && !((await this.ports.offlineNow?.().catch(() => false)) === true))
-            this.ports.nudge(sessionId, refusalNudge((entry[3] ?? 'other') as RefusalKind));
+          // A question gone because the FERRET is gone (a person stopped it, it ended): the key may never have arrived.
+          const ferretGone = gone && (await this.ports.alive?.(sessionId).catch(() => undefined)) === false;
+          this.rowFor(sessionId, entry[2] === 'yes', entry[3] ?? 'other', byOf(entry[4]), ferretGone);
+          // The hint a LATE No owed (the receipt says `no`): now, and only now that nothing stands (and nobody is there to hear it).
+          if (
+            gone &&
+            !ferretGone &&
+            entry[2] === 'no' &&
+            !((await this.ports.offlineNow?.().catch(() => false)) === true)
+          )
+            this.ports.nudge(
+              sessionId,
+              refusalNudge((entry[3] ?? 'other') as RefusalKind),
+              `hint-${entry[0]}-${entry[7] ?? ''}`,
+            );
         }
       }
       // A question left standing that is gone now was answered by a person (or the ferret ended): the Warden's No count starts from 0.
-      for (const [sessionId, entry] of Object.entries(memory))
-        if (entry[1] === OWNERS && !unreadable.includes(sessionId) && next[sessionId]?.[0] !== entry[0])
-          await this.ports.ends?.answered(sessionId);
+      for (const [sessionId, entry] of Object.entries(memory)) {
+        if (entry[1] !== OWNERS || unreadable.includes(sessionId) || next[sessionId]?.[0] === entry[0]) continue;
+        // A handed-back question of OUR key (Yes or No): its row is told now, late; it is not a person's answer, so the No count stays.
+        if (entry[2] === 'yes' || entry[2] === 'no')
+          this.rowFor(sessionId, entry[2] === 'yes', entry[3] ?? 'other', byOf(entry[4]), true);
+        else await this.ports.ends?.answered(sessionId);
+      }
       for (const [sessionId, entry] of Object.entries(memory)) {
         if (seen.has(sessionId) || entry[1] !== 'failed' || entry[0] === undefined) continue;
         if (unreadable.includes(sessionId)) next[sessionId] = entry;
@@ -820,7 +849,17 @@ export class WardenCommandPrompts {
   }
 
   /** The ordinary Activity row and journal line of a question that was answered (written once, when the screen has moved on). */
-  private rowFor(sessionId: string, safe: boolean, kind: string, by: 'jev' | 'owner' | undefined): void {
+  /** `hinted`: whether the hint was handed to the send: the row says "told the ferret" only then. */
+  private rowFor(
+    sessionId: string,
+    safe: boolean,
+    kind: string,
+    by: 'jev' | 'owner' | undefined,
+    late = false,
+    hinted = true,
+  ): void {
+    // A key we sent whose question was seen gone only AFTER it had been handed back: the log says only what is KNOWN. A person may have
+    // answered in between (even the other way), so it never says the Warden declined or approved it. No hint follows.
     this.ports.acted(
       sessionId,
       safe ? 'approve_command' : 'refuse_command',
@@ -828,11 +867,24 @@ export class WardenCommandPrompts {
       safe
         ? by === 'owner'
           ? 'Pressed Yes once on the exact command the owner allowed.'
-          : 'Pressed Yes on a command prompt: a command allowed by the local rules.'
-        : `Declined a command prompt (${kind}) and told the ferret how to send it again.`,
+          : late
+            ? LATE_NOTE('Yes')
+            : 'Pressed Yes on a command prompt: a command allowed by the local rules.'
+        : late
+          ? LATE_NOTE('No')
+          : hinted
+            ? `Declined a command prompt (${kind}) and told the ferret how to send it again.`
+            : `Declined a command prompt (${kind}). The ferret was not told: it is not running, or the computer is offline.`,
       by,
     );
-    this.ports.record(safe ? 'fleet.warden_command_approved' : 'fleet.warden_command_refused', { sessionId, kind });
+    this.ports.record(
+      late
+        ? 'fleet.warden_command_key_sent_late'
+        : safe
+          ? 'fleet.warden_command_approved'
+          : 'fleet.warden_command_refused',
+      { sessionId, kind },
+    );
   }
 
   /** A question our ONE key was sent for and that is still up: only watched, never a second key; handed back after a few looks. */
@@ -845,10 +897,11 @@ export class WardenCommandPrompts {
     const looks = Number(kept[5] ?? '0') + 1;
     if (looks >= SENT_LOOKS_BEFORE_HANDBACK) {
       this.ports.acted(sessionId, 'refuse_command', 'held', KEY_SENT_NOTE, byOf(kept[4]));
-      next[sessionId] = [episode, OWNERS];
+      // The answer we sent stays in the entry, so a question later seen gone is told as OUR key's, not as a person's.
+      next[sessionId] = [episode, OWNERS, kept[2] ?? '-', kept[3] ?? 'other', kept[4] ?? '-'];
       return { tell: true, pressed: 0 };
     }
-    next[sessionId] = sentEntry(episode, kept[2] === 'yes', kept[3] ?? 'other', byOf(kept[4]), looks);
+    next[sessionId] = sentEntry(episode, kept[2] === 'yes', kept[3] ?? 'other', byOf(kept[4]), looks, 0, kept[7]);
     return { tell: false, pressed: 0 };
   }
 
@@ -916,7 +969,10 @@ export class WardenCommandPrompts {
     // WRITE-AHEAD: the receipt of the key is on disk BEFORE the key, so a daemon that dies between the key and the next look presses no
     // second one, and a receipt that cannot be written means no key at all. Anything but a key that was written takes it back.
     const before = await this.ports.memory.read().catch(() => undefined);
-    const receipt = sentEntry(episode, judged.safe, judged.safe ? 'safe' : judged.kind, judged.by, 0);
+    // The episode is a digest WITHOUT the moment, so the same command asked again an hour later is the same episode: the moment is
+    // kept in the receipt and in the hint's key, or the ledger would drop the second hint as a repeat and the ferret would stand idle.
+    const seenAt = String(this.ports.nowMs());
+    const receipt = sentEntry(episode, judged.safe, judged.safe ? 'safe' : judged.kind, judged.by, 0, 0, seenAt);
     if (
       before === undefined ||
       !(await this.ports.memory.write({ ...before, [sessionId]: receipt }).then(
@@ -962,8 +1018,9 @@ export class WardenCommandPrompts {
     }
     // `late`: the key is out and the screen has not moved on yet. It is kept in the receipt of this question, so no second key is ever
     // typed for it (not at the next look, not after a restart); the ordinary row is written when the question is seen gone.
-    if (result === 'late') next[sessionId] = sentEntry(episode, judged.safe, kind, judged.by, 0);
+    if (result === 'late') next[sessionId] = sentEntry(episode, judged.safe, kind, judged.by, 0, 0, seenAt);
     else delete next[sessionId];
+    let hinted = true;
     if (!judged.safe) {
       // With a LATE No NOTHING is typed: the dangerous question may still stand, and text typed into an open dialog could be taken as a
       // Yes. The hint is owed (the receipt says `no`) and goes out only when the question is seen gone and no other one stands.
@@ -972,15 +1029,19 @@ export class WardenCommandPrompts {
           judged.kind === 'delete'
             ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
             : undefined;
-        if (!((await this.ports.offlineNow?.().catch(() => false)) === true))
-          this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+        // A ferret that is gone (stopped by a person, ended) hears nothing, and neither does an offline computer: the row then does not say
+        // the ferret was told.
+        hinted =
+          !((await this.ports.offlineNow?.().catch(() => false)) === true) &&
+          (await this.ports.alive?.(sessionId).catch(() => undefined)) !== false;
+        if (hinted) this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind), `hint-${episode}-${seenAt}`);
       }
       if (offerable)
         await this.ports.overrule
           ?.remember(sessionId, read, hidden, generation)
           .catch(() => this.ports.record('fleet.warden_overrule_unavailable', { sessionId }));
     }
-    if (result === 'sent') this.rowFor(sessionId, judged.safe, kind, judged.by);
+    if (result === 'sent') this.rowFor(sessionId, judged.safe, kind, judged.by, false, hinted);
     // What the two ends count: this No, this Yes of the Warden's, or a person's own Yes (the owner's allowance answers the question).
     if (!judged.safe) await this.ports.ends?.declined(sessionId, read.launch ?? 'unknown', this.ports.nowMs());
     else if (judged.by === 'owner') await this.ports.ends?.answered(sessionId);

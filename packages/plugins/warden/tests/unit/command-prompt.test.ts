@@ -173,6 +173,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   const tried: FormKey[] = [];
   const conditional: string[] = [];
   const nudges: { sessionId: string; text: string }[] = [];
+  const nudgeKeys: (string | undefined)[] = [];
   const acts: { action: string; outcome: string; detail: string; by?: string }[] = [];
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
   const currentFrame = (): ClearFrame | undefined => {
@@ -230,7 +231,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       if (!setup.stuck) setup.gone = true;
       return true;
     },
-    nudge: (sessionId, text) => {
+    nudge: (sessionId, text, key) => {
+      nudgeKeys.push(key);
       nudges.push({ sessionId, text });
     },
     fingerprint,
@@ -261,6 +263,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     keys,
     conditional,
     nudges,
+    nudgeKeys,
     acts,
     events,
     memory: () => memory,
@@ -2849,6 +2852,162 @@ describe('a LATE No types nothing while the dangerous question may still stand',
     await second.prompts.handle([]);
     should(second.nudges).have.length(1);
     should(second.tried).eql([]);
+  });
+});
+
+describe('a hint is said through the verified send under ONE key per question', () => {
+  it('an immediate No names its hint by the question\u2019s episode', async () => {
+    const run = stand({ command: 'rm -rf x' });
+    await run.prompts.handle([watched()]);
+    should(run.nudges).have.length(1);
+    should(run.nudgeKeys).have.length(1);
+    should(run.nudgeKeys[0]).match(/^hint-.+/u);
+  });
+
+  it('a LATE No names its owed hint the same way, once the question is gone', async () => {
+    const run = stand({ stuck: true, command: 'rm -rf x' });
+    await run.prompts.handle([watched()]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(run.nudgeKeys).have.length(1);
+    should(run.nudgeKeys[0]).match(/^hint-.+/u);
+  });
+});
+
+describe('a question handed back after our key is later seen gone: the log says so, once', () => {
+  const lateRows = (run: ReturnType<typeof stand>) =>
+    run.acts.filter(each => /went away later/u.test(String(each.detail ?? '')));
+
+  it('a late No: one row "Declined … seen late", no hint, and the No count is not reset', async () => {
+    const run = stand({ stuck: true, command: 'rm -rf x' });
+    for (let at = 0; at < 4; at += 1) await run.prompts.handle([watched()]);
+    should(lateRows(run)).have.length(0);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(lateRows(run)).have.length(1);
+    should(lateRows(run)[0]?.action).equal('refuse_command');
+    should(lateRows(run)[0]?.outcome).equal('done');
+    should(run.nudges).eql([]);
+  });
+
+  it('a late Yes: one row "Pressed Yes … seen gone late"', async () => {
+    const run = stand({ stuck: true, command: 'ls' });
+    for (let at = 0; at < 4; at += 1) await run.prompts.handle([watched()]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(lateRows(run)).have.length(1);
+    should(lateRows(run)[0]?.action).equal('approve_command');
+  });
+
+  it('the same after a restart between the handback and the sighting', async () => {
+    const store = (() => {
+      let kept: Record<string, readonly string[]> = {};
+      return {
+        read: async () => kept,
+        write: async (next: Record<string, readonly string[]>) => {
+          kept = next;
+        },
+      };
+    })();
+    const first = stand({ stuck: true, command: 'rm -rf x' }, { memory: store });
+    for (let at = 0; at < 4; at += 1) await first.prompts.handle([watched()]);
+    const second = stand({ gone: true, command: 'rm -rf x' }, { memory: store });
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    should(lateRows(second)).have.length(1);
+  });
+});
+
+describe('the hint key holds the moment: the same command refused again later is a NEW hint', () => {
+  it('the same command asked again an hour later has the same episode but another moment: another key, so its hint is said again', async () => {
+    const first = stand({ command: 'rm -rf x' });
+    await first.prompts.handle([watched()]);
+    const later = stand({ command: 'rm -rf x', now: first.setup.now + 3_600_000 });
+    await later.prompts.handle([watched()]);
+    should(first.nudgeKeys).have.length(1);
+    should(later.nudgeKeys).have.length(1);
+    should(later.nudgeKeys[0]).not.equal(first.nudgeKeys[0]);
+  });
+
+  it('a late No keeps ITS moment in the receipt: the owed hint carries the key of when the question was first answered, also after a restart', async () => {
+    const store = (() => {
+      let kept: Record<string, readonly string[]> = {};
+      return {
+        read: async () => kept,
+        write: async (next: Record<string, readonly string[]>) => {
+          kept = next;
+        },
+      };
+    })();
+    const first = stand({ stuck: true, command: 'rm -rf x' }, { memory: store });
+    const answeredAt = first.setup.now;
+    await first.prompts.handle([watched()]);
+    first.setup.now += 60_000;
+    const second = stand({ gone: true, command: 'rm -rf x', now: first.setup.now }, { memory: store });
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    should(second.nudgeKeys).have.length(1);
+    should(second.nudgeKeys[0]).match(new RegExp(`-${answeredAt}$`, 'u'));
+  });
+});
+
+describe('a key sent while the ferret goes away with its question: told only as far as it is known', () => {
+  const gonePair = async (extra: Record<string, unknown>, command: string) => {
+    const run = stand({ stuck: true, command }, extra as never);
+    await run.prompts.handle([watched()]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    return run;
+  };
+
+  it('the ferret is stopped when the question is seen gone: the late line, never "Declined", and no hint', async () => {
+    const run = await gonePair({ alive: async () => false }, 'rm -rf x');
+    should(run.acts.filter(each => /went away later/u.test(each.detail))).have.length(1);
+    should(run.acts.filter(each => /^Declined/u.test(each.detail))).have.length(0);
+    should(run.events.filter(each => each.type === 'fleet.warden_command_refused')).have.length(0);
+    should(run.nudges).eql([]);
+  });
+
+  it('the ferret is alive: the ordinary row and the one hint, as before', async () => {
+    const run = await gonePair({ alive: async () => true }, 'rm -rf x');
+    should(run.acts.filter(each => /^Declined/u.test(each.detail))).have.length(1);
+    should(run.nudges).have.length(1);
+  });
+
+  it('its state is not known: the ordinary row, as before', async () => {
+    const run = await gonePair({ alive: async () => undefined }, 'rm -rf x');
+    should(run.acts.filter(each => /^Declined/u.test(each.detail))).have.length(1);
+  });
+
+  it('a Yes sent to a ferret that went away is told the same way', async () => {
+    const run = await gonePair({ alive: async () => false }, 'ls');
+    should(run.acts.filter(each => /went away later/u.test(each.detail))).have.length(1);
+    should(run.acts.filter(each => /^Pressed Yes/u.test(each.detail))).have.length(0);
+  });
+});
+
+describe('the Declined row says the ferret was told only when a hint was handed to the send', () => {
+  it('a stopped ferret: the row says it was not told, and no hint is handed over', async () => {
+    const run = stand({ command: 'rm -rf x' }, { alive: async () => false } as never);
+    await run.prompts.handle([watched()]);
+    should(run.nudges).eql([]);
+    should(run.acts.filter(each => /^Declined/u.test(each.detail))).have.length(1);
+    should(run.acts[0]?.detail).not.match(/told the ferret/u);
+    should(run.acts[0]?.detail).match(/was not told/u);
+  });
+
+  it('a running ferret: the hint is handed over and the row says so', async () => {
+    const run = stand({ command: 'rm -rf x' }, { alive: async () => true } as never);
+    await run.prompts.handle([watched()]);
+    should(run.nudges).have.length(1);
+    should(run.acts[0]?.detail).match(/told the ferret how to send it again/u);
   });
 });
 

@@ -7,7 +7,9 @@ import { episodeFingerprint, StateMachineMembers } from '../adapters/index.ts';
 import { agendaDialogNotices, dialogWait } from '../dialogs.ts';
 import { watchableDialogs } from '../login-ended-dialog.ts';
 import { ferretCommandPrompt } from '../command-prompt.ts';
-import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';
+import { dialogRuleSource, ferretClearPane, type SayHint } from '../dialog-clear.ts';
+import { hintSay } from '../hint-say.ts';
+import { isTerminalStatus } from '../lib/types.ts';
 import { ferretScreenState, unreadOf } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
@@ -113,7 +115,10 @@ function register({
       .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
       .catch(error => kernel.log.info('fleet.warden_dialog_dismiss_unlisted', { reason: String(error).slice(0, 200) }));
   };
-  const pane = ferretClearPane(ferrets, mayNudge);
+  // The hint after a decline goes through Conversation's verified send as the Warden (never as the owner or a ferret): its ledger drops a
+  // repeat of one `sendId`, a busy ferret's hint is ONE queued message, and a dead ferret's is refused and forgotten.
+  const sayHint: SayHint = hintSay(conversation, fleetNow);
+  const pane = ferretClearPane(ferrets, mayNudge, sayHint);
   const mechanical = new MechanicalPrompts({
     offlineNow,
     offlineKnown,
@@ -138,7 +143,8 @@ function register({
       builtIn: dialogRules.isBuiltIn,
       screenState: screenStateOf,
       nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
-      ...ferretClearPane(ferrets, mayNudge),
+      ...ferretClearPane(ferrets, mayNudge, sayHint),
+      nowMs,
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
       memory: new StateMachineMembers(kernel.state, ref),
       record: (type, data) => kernel.log.info(type, data),
@@ -181,9 +187,13 @@ function register({
     },
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
-    ...ferretClearPane(ferrets, mayNudge),
+    ...ferretClearPane(ferrets, mayNudge, sayHint),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
+    alive: async id => {
+      const session = (await fleetNow()).find(each => each.config.id === id);
+      return session === undefined ? undefined : !isTerminalStatus(session.state.status);
+    },
     fingerprint,
     deleteHint: async (sessionId, command) => await trashHints.hint(sessionId, command),
     ends: new DeclineEnds(new StateMachineMembers(kernel.state, DECLINE_ENDS_REF)),
