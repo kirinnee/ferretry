@@ -55,6 +55,7 @@ import {
   DEFAULT_ROUND_CAP,
   evaluateBreaker,
   readMakeSpec,
+  smallNotesOf,
   stepBackLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
@@ -95,6 +96,7 @@ import {
   headMovedLine,
   reviewerPrompt,
 } from './prompts.ts';
+import { withOwnerWords } from './owner-words.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
 import type { RunStore } from './run-store.ts';
 
@@ -553,7 +555,11 @@ export class RoundRunner {
       message.unverified === 0
         ? ''
         : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
-    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}`;
+    const smallNotes =
+      (message.small ?? 0) === 0
+        ? ''
+        : ` ${String(message.small)} small note(s) were written down and not fixed (they do not block; the owner can have them repaired in one go): read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
+    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}${smallNotes}`;
   }
 
   // ── opening a round and starting its roles ──────────────────────────────────────────────────────────────────────────────
@@ -671,14 +677,10 @@ export class RoundRunner {
     const made = await make();
     if (made === undefined) return;
     const intent = {
-      slot: seat.slot,
-      visit: seat.visit,
-      role: seat.role,
-      requestId: made.requestId,
-      runtime: made.runtime,
+      ...seat,
+      ...made,
       title: `${seat.role} · ${run.task} round ${String(round.n)}`,
-      prompt: made.prompt,
-      baseSha: made.baseSha,
+      prompt: withOwnerWords(made.prompt, seat, run.task, await this.deps.board.words(run.task)),
     };
     if (!(await this.deps.ledger.intend(epochOf(step), intent, this.deps.nowMs()))) return;
     const { prompt, ...seated } = intent;
@@ -797,6 +799,8 @@ export class RoundRunner {
     const moved = await this.checkpoint(step, head, visit + 1);
     if (moved === undefined) return;
     const { open } = await this.ledgerOf(run, step.facts);
+    const words = await this.deps.board.words(run.task);
+    const text = withOwnerWords(headMovedLine(run.task, head, open), { role: 'reviewer' }, run.task, words);
     const wakes: OutboxEntry[] = [];
     for (const role of await this.deps.rounds.roles(run.task, round.n))
       if (role.role === 'reviewer' && (await this.deps.ferrets.standing(role.ferret)) === 'live')
@@ -806,7 +810,7 @@ export class RoundRunner {
           kind: `moved:${role.ferret}`,
           terminal: false,
           recipient: role.ferret,
-          message: { type: 'text', text: headMovedLine(run.task, head, open), note: false, wake: true },
+          message: { type: 'text', text, note: false, wake: true },
         });
     const landed = await this.write(
       step,
@@ -1031,8 +1035,9 @@ export class RoundRunner {
     if (!after.ok) return await this.headUnreadable(step, checkpoint.visit, after.error);
     if (headWaitReason(after.value, head) !== undefined) return;
     const unverified = (judgement.round?.verify ?? []).length;
+    const small = smallNotesOf(ledger.rounds).length;
     const { outcome } = judgement;
-    if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified);
+    if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified, small);
     if (outcome.outcome === 'stop') return await this.tripped(step, checkpoint.visit, outcome.reason);
     // The 3rd CHANGES verdict in different code paths: a design review instead of the next fix round (the breaker, read first, did not trip).
     // The open-needs snapshot is stored with the move, in the same transaction.
@@ -1191,7 +1196,7 @@ export class RoundRunner {
 
   // ── how a round ends ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async passed(step: Step, visit: number, head: string, unverified: number): Promise<void> {
+  private async passed(step: Step, visit: number, head: string, unverified: number, small: number): Promise<void> {
     const epoch = epochOf(step);
     // The guard, then the ONE transaction: the run's pass, the round's close and the outbox row that tells it (the Board's move
     // included, which is made from the outbox, after the spec is read once more).
@@ -1212,6 +1217,7 @@ export class RoundRunner {
             sha: head,
             spec: step.digest,
             unverified,
+            ...(small === 0 ? {} : { small }),
             ...passPull(step.facts.prs, step.run.config, head),
           },
         },
