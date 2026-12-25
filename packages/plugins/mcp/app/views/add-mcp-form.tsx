@@ -17,6 +17,7 @@
  *
  * Nothing here decides what is allowed: the contract's refusal rule runs as the person types, and the daemon runs it again.
  */
+import { useReportUnsaved } from '@ferretry/app';
 import { Button, cn, Loading, useChangeAuthority } from '@ferretry/app/ui';
 import { CheckCircle2, Plus, RotateCw } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -118,6 +119,10 @@ export function AddMcpForm({
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [added, setAdded] = useState<SessionMcpAdded | SessionMcpMachineAdded | null>(null);
+  // Any typed word is lost with the form, so leaving the page asks first; once the server is added nothing is left to lose.
+  useReportUnsaved(
+    added === null && [draft.name, draft.command, draft.url, draft.env].some(words => words.trim() !== ''),
+  );
   // The request key a project draft's address answered with a sign-in challenge for (read through the machine preview).
   const [signsInKey, setSignsInKey] = useState<string | null>(null);
   const live = useRef('');
