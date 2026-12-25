@@ -600,12 +600,19 @@ export class WardenLivenessMonitor {
               nudge: false,
               track: { ...judged.track, nudgedAt: watch.nudge?.at ?? watch.at },
             };
-      // A driven ferret is told only while its turn is WORKING and its screen was READ: at its prompt (the owner pressed Escape) or on a
-      // question nobody is silent, and a ferret without a screen (an ACP runner) has no clock and no program to see, so a long tool call
-      // there is no silence. Its mark is dropped, so a notice already told closes at the next look.
-      const unseen =
-        drivenWatched && (target.turnState !== 'working' || (taken.paneHash === undefined && taken.pane === undefined));
-      const settled = unseen ? withoutFrozen(settledBy) : settledBy;
+      // A driven ferret is told only while its turn is WORKING and its screen was READ. At its prompt (the owner pressed Escape) or on a
+      // question nobody is silent: the mark is dropped, so a notice already told closes at the next look. A look that read no screen (an ACP
+      // runner has none, a failed sample on a busy computer is `{}`) is no verdict either way: it sets no NEW mark and keeps an old one, so the
+      // same hang is never closed and told again under a new instant.
+      const notWorking = drivenWatched && target.turnState !== 'working';
+      const noScreen = drivenWatched && !notWorking && taken.paneHash === undefined && taken.pane === undefined;
+      const settled = notWorking
+        ? withoutFrozen(settledBy)
+        : noScreen
+          ? before === undefined
+            ? withoutFrozen(settledBy)
+            : { ...settledBy, nudge: false, frozen: false, track: before }
+          : settledBy;
       if (settled.track !== step.track) this.tracks.set(target.id, settled.track);
       // A nudge that was never delivered, or whose delivery a life sign has since ended, is not one step 3 may follow.
       if (settled.track.nudgedAt === undefined) {

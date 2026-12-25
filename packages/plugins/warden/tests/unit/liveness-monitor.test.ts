@@ -243,6 +243,32 @@ describe('the liveness monitor', () => {
         should(monitor.frozenAt('chat')).be.undefined();
       });
 
+    it('should keep an old mark through a look that read no screen: the same hang is never closed and told again under a new instant', async () => {
+      // Arrange: a hang told after fifteen minutes; then ONE look whose sample failed ({}), then the same silence again
+      let tick = 0;
+      let failAt = -1;
+      const { monitor, advance } = subject({
+        targets: () => [driven()],
+        sample: () => {
+          tick += 1;
+          return tick === failAt ? {} : { paneHash: 'same', transcriptHash: 'same', model: {} };
+        },
+      });
+      monitor.arm();
+      const first = await run(monitor, advance, 20);
+      const mark = monitor.frozenAt('chat');
+      should(first.filter(entry => entry.endsWith(':frozen'))).have.length(1);
+      should(mark).not.be.undefined();
+
+      // Act
+      failAt = tick + 1;
+      const after = await run(monitor, advance, 20);
+
+      // Assert: the same mark, and no second frozen verdict
+      should(monitor.frozenAt('chat')).equal(mark);
+      should(after.filter(entry => entry.endsWith(':frozen'))).deepEqual([]);
+    });
+
     it('should say nothing of a ferret without a screen: a model line and no pane for thirty minutes is no verdict', async () => {
       // Arrange: an ACP runner: no terminal text and no hash, only a model line (a tool call that runs for a long time)
       const { monitor, advance } = subject({
