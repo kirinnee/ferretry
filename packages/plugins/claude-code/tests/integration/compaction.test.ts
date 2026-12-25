@@ -414,7 +414,7 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
         should(cleared).containEql(
           'It may be done already, in part or whole: look at your branch, PR and messages first.',
         );
-        should(cleared).containEql('if you have a lead, tell your lead that your context was cleared.');
+        should(cleared).containEql('anywhere. If you have a lead, tell your lead that your context was cleared.');
         should(cleared).not.containEql('ask whoever');
         should(cleared).containEql('short messages sent before it are not listed anywhere');
         const compacted = (await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: id, FY_HOME: home, PATH: path })).out;

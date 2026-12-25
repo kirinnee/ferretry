@@ -44,7 +44,7 @@ const assignmentItem = (cause: ContextLoss): string =>
 /** The owed-messages item. After a `/clear` the transcript is the NEW conversation, so the long messages sent since are named as files. */
 const owedItem = (cause: ContextLoss): string =>
   cause === 'clear'
-    ? `Messages you still owe a reply to: the long ones sent to you are files, \`${FOLDER}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}\` and any later turn, and \`${FOLDER}/${FERRET_CHANNEL_FOLDER}/queued-*.md\` (list them, read the newest first); \`fy transcript %s --tail\` shows only what came after the clear, and short messages sent before it are not listed anywhere, if you have a lead, tell your lead that your context was cleared. Answer with \`fy reply <id> <text>\`.`
+    ? `Messages you still owe a reply to: the long ones sent to you are files, \`${FOLDER}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}\` and any later turn, and \`${FOLDER}/${FERRET_CHANNEL_FOLDER}/queued-*.md\` if that folder exists (list them, read the newest first); \`fy transcript %s --tail\` shows only what came after the clear, and short messages sent before it are not listed anywhere. If you have a lead, tell your lead that your context was cleared. Answer with \`fy reply <id> <text>\`.`
     : 'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.';
 
 /**
