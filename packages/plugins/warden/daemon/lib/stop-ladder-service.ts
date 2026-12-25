@@ -16,7 +16,6 @@ import {
   needsOwnerWords,
   pluginName,
   STOP_OWNER_CARD_LOOKS,
-  STOP_REACHES_OWNER_WITHIN_MS,
   STOP_STEP_MS,
   stopQuestion,
   StopSchema,
@@ -69,6 +68,8 @@ export interface StopLadderPorts {
   ownerList(stops: readonly OwnerListedStop[]): Promise<void>;
   /** Whether the raise key of a plugin's own card is open: `undefined` when it cannot be read. */
   cardOpen(key: string): Promise<boolean | undefined>;
+  /** Whether the internet is known to be down now (a failed send then is nobody's fault). Absent: not. */
+  offline?(): boolean;
   /** Where the owner's ONE item stands (raised, and still open?). THROWS when it cannot be read. */
   ownerItem?(): Promise<{ readonly raised: boolean; readonly open: boolean }>;
   /** The plain item under a plugin's own card key, when the card did not appear. */
@@ -95,10 +96,8 @@ export type StopCaller = { readonly kind: 'owner' } | { readonly kind: 'ferret';
 
 export class StopLadderService {
   private chain: Promise<unknown> = Promise.resolve();
-  /** When a parent first could not be asked (held, or no confirmed delivery): after one step he is passed over like one who did not answer. */
+  /** When a parent first could not be asked (held, or no confirmed delivery): after one step it is written into the stop that he was asked. */
   private readonly unaskable = new Map<string, number>();
-  /** Parents given up for want of a way to ask them, until the hard end of the stops they were given up for. */
-  private readonly gaveUp = new Map<string, number>();
 
   constructor(private readonly ports: StopLadderPorts) {}
 
@@ -254,8 +253,10 @@ export class StopLadderService {
       nowMs,
       lineOf: point => (fleet === undefined ? undefined : parentLine(point, fleet)),
       ferretsNow: point => (fleet === undefined ? 'mixed' : ferretsNow(point, fleet)),
-      gaveUp: id => nowMs - (this.gaveUp.get(id) ?? -Infinity) < STOP_REACHES_OWNER_WITHIN_MS,
     });
+    // A failed send counts only while a question to that parent is still wanted (a point that closed another way leaves no memory of it).
+    const wantedParents = new Set(plan.questions.map(question => question.parent.id));
+    for (const [id, since] of this.unaskable) if (!wantedParents.has(id) || nowMs - since > 2 * STOP_STEP_MS) this.unaskable.delete(id);
     if (plan.memory !== memory) memory = await this.put(plan.memory, nowMs);
     else memory = plan.memory;
     for (const question of plan.questions) {
@@ -272,15 +273,24 @@ export class StopLadderService {
           message: error instanceof Error ? error.message : String(error),
         });
         // A person-driven ferret that cannot be written to is gone past at once: the owner's item must not wait a step for it.
-        const since = this.unaskable.get(question.parent.id) ?? this.ports.nowMs();
-        this.unaskable.set(question.parent.id, since);
-        // One who cannot be asked (held, or no confirmed delivery) holds the way up for one step, not for the 30 minutes.
         if (question.parent.person === true) {
           memory = markPassedOver(memory, question);
           await this.ports.memory.write(memory).catch(() => undefined);
-        } else if (this.ports.nowMs() - since >= STOP_STEP_MS) {
+        } else if (this.ports.offline?.() === true) {
+          // No internet is nobody's fault: the time does not count.
           this.unaskable.delete(question.parent.id);
-          this.gaveUp.set(question.parent.id, this.ports.nowMs());
+        } else {
+          const since = this.unaskable.get(question.parent.id) ?? this.ports.nowMs();
+          this.unaskable.set(question.parent.id, since);
+          // One who could not be asked for a whole step (held, or no confirmed delivery) is written into THESE stops as asked at that
+          // time: his step is over, the next one up is asked, his late answer still counts. Finished work keeps trying.
+          if (this.ports.nowMs() - since >= STOP_STEP_MS) {
+            const numbers = question.numbers.filter(
+              number => Object.values(memory.points).find(point => point.number === number)?.stop.finished !== true,
+            );
+            this.unaskable.delete(question.parent.id);
+            if (numbers.length > 0) memory = await this.put(markAsked(memory, { ...question, numbers }, since), nowMs);
+          }
         }
       }
     }
