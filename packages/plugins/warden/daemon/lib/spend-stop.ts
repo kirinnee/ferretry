@@ -28,6 +28,17 @@ export interface SpendStopDeps {
   readonly write: (costUsd: number) => Promise<void>;
 }
 
+/**
+ * What to book for a judgement that came back: its own cost, and NOTHING when the call was never sent (no key, refused before the send:
+ * no `costUsd`). The estimate stands only when the call THREW (`provider_error` with no cost), which `settle(undefined)` books.
+ */
+export function costToBook(judgement: {
+  readonly costUsd?: number;
+  readonly failure?: { readonly code: string };
+}): number | undefined {
+  return judgement.costUsd ?? (judgement.failure?.code === 'provider_error' ? undefined : 0);
+}
+
 export class SpendStop implements DecisionSpend {
   #pending = 0;
   #inflight = 0;

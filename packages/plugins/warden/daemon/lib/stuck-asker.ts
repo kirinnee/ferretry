@@ -10,7 +10,7 @@ import { parseStoredWardenConfig } from './config.ts';
 import { judgeAskChars } from './jev.ts';
 import { jevHeldBy } from './jev-memory.ts';
 import type { DecisionSpend } from './decisions.ts';
-import type { SpendStopDay } from './spend-stop.ts';
+import { costToBook, type SpendStopDay } from './spend-stop.ts';
 import { parseWardenRuntimeState } from './state.ts';
 import { STUCK_QUESTION, type StuckLook, type StuckVerdict, stuckSnapshot, stuckVerdict } from './stuck-judge.ts';
 import type { WardenSweepPorts } from './sweep.ts';
@@ -125,7 +125,7 @@ export class WardenStuckAsker {
         }),
       );
     // Booked at once in the one stop, where every lane sees it; the stored day takes it when the sweep's section is free.
-    ticket.settle(judgement.costUsd);
+    ticket.settle(costToBook(judgement));
     const verdict = stuckVerdict(judgement, config.guard.threshold);
     this.ports.journal.record('fleet.warden_stuck_asked', {
       sessionId: look.sessionId,

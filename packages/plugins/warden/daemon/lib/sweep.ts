@@ -90,6 +90,7 @@ import {
 } from './protocol.ts';
 import { displayAgentName } from './foreign.ts';
 import type { DecisionSpend } from './decisions.ts';
+import { costToBook } from './spend-stop.ts';
 import { type JevJudgement, type JevQuestionSet, judgeAskChars, type TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
@@ -2089,7 +2090,7 @@ export class WardenSweepService {
     )
       return { state: await this.noteCapSkip(state, anomaly, config, investigating, nowMs) };
     const asked = await this.judge(config, request);
-    ticket?.settle(asked === undefined ? 0 : asked.costUsd);
+    ticket?.settle(asked === undefined ? 0 : costToBook(asked));
     // The provider was never called: nothing is recorded (no failure, no backoff, no spend) and the flag is asked again later.
     if (asked === undefined) return { state, offline: true };
     const judgement: JevJudgement = asked;
