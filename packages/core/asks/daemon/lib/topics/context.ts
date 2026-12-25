@@ -23,8 +23,11 @@ export interface TopicsServiceDeps {
     (key: 'loops'): WatchActivitySource | 'unavailable';
   };
   /**
-   * Whether the Topics plugin is on, asked at EACH call (a failed plugin counts as off). Absent means on, as before the plugin existed.
-   * The one fact the writes read: with topics off an item is written with its own id as topic, nothing is archived, no topic is woken.
+   * Whether the Topics plugin is on, asked at EACH call (a failed plugin counts as off). ABSENT MEANS ON, as before the plugin existed:
+   * so `topicsLive?.()` is `undefined` there, and `undefined` is NOT off. Ask {@link topicsOff}, never `!topicsLive?.()`.
+   * While off: an item written with no topic takes its own id as topic, nothing is archived and the reconcile job stops. An item written
+   * onto a topic still opens that topic again (`wakeTopic`, the last statement of its transaction) and `touch` stays on, so a topic never
+   * comes back archived with an open item on it.
    */
   readonly topicsLive?: () => boolean;
 }
@@ -34,6 +37,9 @@ export interface TopicsContext {
   readonly creates: KeyedQueue;
   readonly receipts: InMemoryReceipts<unknown>;
 }
+
+/** The one test for "topics are off": ONLY an answer of `false`. No answer (absent) is on. Every part asks this, never `!topicsLive?.()`. */
+export const topicsOff = (ctx: TopicsContext): boolean => ctx.deps.topicsLive?.() === false;
 
 /** The arguments of a part of the service after its context: what the service's own method takes. */
 export type Rest<Part> = Part extends (ctx: TopicsContext, ...rest: infer Args) => unknown ? Args : never;
