@@ -149,6 +149,16 @@ describe('what a ferret wrote that a v2 ask has no field for is written into the
     expect(item?.context).toContain(`12. Step 11: ${'x'.repeat(300)}`);
   });
 
+  test('a why or an instruction with no room even for the sentence that points to the background is refused, saying which to shorten', async () => {
+    const why = await add({ why: 'w'.repeat(2040), detail: 'd'.repeat(3000) });
+    expect(why.response.status).toBe(400);
+    expect((jsonBody(why.response) as { error: string }).error).toContain('leave no room for one more sentence');
+    expect((jsonBody(why.response) as { error: string }).error).toContain('shorten --why');
+    const how = await add({ howToResolve: 'r'.repeat(2040), steps: ['one'.repeat(100), 'two'.repeat(100)] });
+    expect(how.response.status).toBe(400);
+    expect((jsonBody(how.response) as { error: string }).error).toContain('shorten --resolve');
+  });
+
   test('more than the background can hold is refused with the count, nothing is cut', async () => {
     const { response } = await add({ detail: 'x'.repeat(65_000) });
     expect(response.status).toBe(400);

@@ -1,0 +1,1 @@
+**Tasks and topics.** Work that has a task: its state and the owner's exact words stand on the task. Work without one: on the topic. Ask once per topic, before work other than Discovery: run on its own, or ask for every experiment?

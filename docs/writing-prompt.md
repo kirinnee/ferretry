@@ -47,7 +47,7 @@ ferret, so it is a plugin's own file (as `lessons.yaml` is), owned by the `writi
   - **Cost.** A message to a live ferret that is not mid-turn starts a turn, so a change in effect wakes every idle live
     ferret on the machine once. Conversation offers no "with its next turn" delivery yet.
 - **Board and Asks** ship the line "follow the writing prompt" (`plugins/board/instructions/*.md`,
-  `core/asks/instructions/asks.md`); this plugin ships the prompt itself, so a style change is made once.
+  `core/asks/instructions/writing.md`); this plugin ships the prompt itself, so a style change is made once.
 - **`fy writing`** prints the current prompt from the daemon. A running ferret reads it there when it is told the prompt
   changed (above), and Board and Asks tell it to follow what it prints.
 

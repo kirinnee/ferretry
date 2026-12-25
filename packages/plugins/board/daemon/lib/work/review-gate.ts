@@ -15,6 +15,9 @@ export type NoRoundsWhy = 'no-plan' | 'one-runtime' | 'no-git' | 'empty-part';
 /** The ONE question the board asks of whoever knows the runtimes and the folder: why can no review run for this task? `undefined` = nothing known against it (never guessed: rounds are possible). */
 export type WhyNoRounds = (task: TaskId) => Promise<NoRoundsWhy | undefined>;
 
+/** `unseen`: it is one of the four and no loop looks at it, so only the owner ends it (`unseen.ts`). */
+export type AskedWhy = NoRoundsWhy | 'unseen';
+
 export const NO_ROUNDS_REASON: Readonly<Record<NoRoundsWhy, string>> = {
   'no-plan': 'it has no plan with the owner’s yes, so there is nothing to review it against',
   'one-runtime': 'only one runtime is set up, and a reviewer may not be the builder’s',
@@ -26,7 +29,7 @@ export const NO_ROUNDS_REASON: Readonly<Record<NoRoundsWhy, string>> = {
 export type ReviewStanding =
   | { readonly kind: 'passed'; readonly specVersion: number }
   /** No pass. `noRounds` is set only when it is KNOWN that no review can run here (never guessed: unknown means rounds are possible). */
-  | { readonly kind: 'none'; readonly noRounds?: NoRoundsWhy }
+  | { readonly kind: 'none'; readonly noRounds?: AskedWhy }
   /** The task's plan is built by the merge of its pull requests (`Built check: merged green`): rounds do not read such a plan. `merged` = a pull request is merged and none is open (`mergedAll`). `noLoop` = it was also decided that no loop builds it, so the pages say nothing of a review. */
   | { readonly kind: 'merge-built'; readonly merged: boolean; readonly noLoop?: true }
   /** Loops is switched off: there are no rounds to wait for, so nothing is held back (today's way). */
@@ -51,6 +54,11 @@ const mergeBuildsWords = (id: string): string =>
 const noRoundsWords = (id: string, why: NoRoundsWhy): string =>
   `nobody else has looked at &${id} yet and no review can run here: ${NO_ROUNDS_REASON[why]}. The owner gets an item to accept it without a review: raise none`;
 
+/** One of the four, and nobody else has looked: no word of a loop here, there is none. */
+const unseenWords = (id: string): string =>
+  `nobody else has looked at &${id} yet, so only the owner finishes it. The owner gets an item to accept it: raise none`;
+const isUnseen = (standing: ReviewStanding): boolean => standing.kind === 'none' && standing.noRounds === 'unseen';
+
 /** Whether this task is one a ferret must not build alone: a make task at work that rounds build (`needsRounds`: every make task but a quick one). */
 const heldAtWork = (task: Task): boolean => task.work.stage === 'work' && needsRounds(task);
 
@@ -60,11 +68,14 @@ const passedFor = (task: Task, standing: ReviewStanding): boolean =>
 
 /** The sentence that refuses a ferret's move of `task` to `to`, or `null` when the move is not held back by this rule. */
 export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStanding): string | null => {
+  // Every kind and every way to the end: an act (a deletion, going live) is never built, it is done.
+  if (isUnseen(standing))
+    return task.work.stage === 'work' && (to === 'built' || to === 'done') ? unseenWords(task.id) : null;
   if (to !== 'built' || !heldAtWork(task) || standing.kind === 'off' || standing.kind === 'no-loop') return null;
   if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
-  if (standing.kind === 'none' && standing.noRounds !== undefined)
+  if (standing.kind === 'none' && standing.noRounds !== undefined && standing.noRounds !== 'unseen')
     return tinyAndClear(task.work.triage) ? null : noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
@@ -78,11 +89,12 @@ const needsNoReviewWords = (id: string): string =>
 
 /** What a done said by a ferret leaves unsaid on `task` at work (it moves nothing), or `null` when the rule does not apply. */
 export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): string | null => {
+  if (isUnseen(standing)) return task.work.stage === 'work' ? unseenWords(task.id) : null;
   if (!heldAtWork(task) || standing.kind === 'off' || standing.kind === 'no-loop') return null;
   if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
-  if (standing.kind === 'none' && standing.noRounds !== undefined)
+  if (standing.kind === 'none' && standing.noRounds !== undefined && standing.noRounds !== 'unseen')
     return tinyAndClear(task.work.triage) ? needsNoReviewWords(task.id) : noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };

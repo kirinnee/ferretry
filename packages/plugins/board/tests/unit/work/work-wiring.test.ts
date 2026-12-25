@@ -23,7 +23,7 @@ const world = (tasks: readonly Task[], over: Partial<WorkPlannerNeeds> = {}) => 
     config: () => BoardConfigSchema.parse({}),
     usage: () => undefined,
     projects: () => undefined,
-    roundRoles: () => [],
+    course: () => [],
     zone: 'UTC',
     ...over,
   };
@@ -63,15 +63,15 @@ test('wiring counts each task’s live round ferrets once, from the roster it ha
     {
       config: () => CAP5,
       ferrets: { list: async () => ['x', 'y', 'z'].map(id => ({ id })) as never },
-      roundRoles: () => [
+      course: () => [
         {
-          liveRoles: async roster => {
+          workers: async roster => {
             rosters.push(roster);
             // z twice (one ferret is one role), 'gone' is not in the roster
             return [...rows('F1', 'x', 'y', 'x'), ...rows('F1', 'gone')];
           },
         },
-        { liveRoles: async () => rows('F1', 'z') },
+        { workers: async () => rows('F1', 'z') },
       ],
     },
   );
@@ -88,7 +88,7 @@ test.each([
 ])('capacity is unknown when %s: nothing is planned, never a weight of one', async (_name, answer, why) => {
   const r = world([named('F1'), named('F2')], {
     ferrets: { list: async () => [{ id: 'a' }] as never },
-    roundRoles: () => [{ liveRoles: answer }],
+    course: () => [{ workers: answer }],
   });
   const report = await r.job.preview();
   expect(report.plan).toBeNull();
@@ -153,7 +153,7 @@ test('a round ferret of a task the board does not list holds its slot in the pro
     config: () => CAP5,
     ferrets: { list: async () => ['x', 'y', 'z', 'w', 'v'].map(id => ({ id })) as never },
     // F9 is no task of this board (closed, archived or gone): its five round ferrets still occupy five slots
-    roundRoles: () => [{ liveRoles: async () => rows('F9', 'x', 'y', 'z', 'w', 'v') }],
+    course: () => [{ workers: async () => rows('F9', 'x', 'y', 'z', 'w', 'v') }],
   });
   const report = await r.job.preview();
   expect(report.problem).toBeUndefined();
@@ -165,7 +165,7 @@ test('the same ferret named by two sources and by an assignment is ONE slot, in 
   const r = world([{ ...named('F1'), assignee: 'x' }, named('F2')], {
     config: () => BoardConfigSchema.parse({ work: { capacity: { defaultProject: { maxRunning: 2 } } } }),
     ferrets: { list: async () => [{ id: 'x' }] as never },
-    roundRoles: () => [{ liveRoles: async () => rows('F1', 'x') }, { liveRoles: async () => rows('F9', 'x') }],
+    course: () => [{ workers: async () => rows('F1', 'x') }, { workers: async () => rows('F9', 'x') }],
   });
   const report = await r.job.preview();
   expect(report.plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
