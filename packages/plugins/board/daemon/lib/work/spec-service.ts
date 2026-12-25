@@ -60,7 +60,7 @@ import type { BoardWrite, WriteStamp } from '../board/ports.ts';
 import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
-import { type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
+import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
 import { asksMergedGreen } from './github-moves.ts';
 import {
@@ -180,6 +180,8 @@ type Actor = Task['createdBy'];
 type Decided = {
   readonly approver: 'owner' | 'lead' | 'none';
   readonly reasons: readonly { readonly code: string; readonly text: string }[];
+  /** The reasons that would stand if the plan held no new decision: what a new decision hides (`takesHisPress`). */
+  readonly besidesNew: readonly { readonly code: string }[];
   readonly topic: AskRef | undefined;
   readonly autonomy: Autonomy | undefined;
 };
@@ -270,9 +272,10 @@ export class SpecService {
         rounds.changes.length === 0 && rounds.after === ''
           ? wrote
           : withEvent(wrote, { type: 'note', text: roundsNote(rounds.changes, rounds.after).slice(0, 2000) }, context);
-      if (press !== undefined && takesHisPress(written, version, decided.reasons, press)) {
-        const said = withEvent(written, { type: 'note', text: pressNote(press) }, context);
-        return await this.approved(said, { ...decided, reasons: [pressReason(held, press)] }, 'owner', context);
+      if (press !== undefined && takesHisPress(written, version, decided.besidesNew, press)) {
+        const told = decidedOnTheWay(written);
+        const said = withEvent(written, { type: 'note', text: pressNote(press, told) }, context);
+        return await this.approved(said, { ...decided, reasons: [pressReason(held, press, told)] }, 'owner', context);
       }
       return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided, context);
     });
@@ -720,23 +723,23 @@ export class SpecService {
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
     const word = topic !== undefined && isStandingTopic(topic) ? 'ask' : fields?.autonomy;
-    const result = whoApproves(
-      approvalInputOf(
-        {
-          kind: work.kind,
-          subject: 'spec',
-          idea: ideaOf(task, markdown, fields),
-          autonomy: word ?? 'ask',
-          riskTags: work.triage?.risk.tags ?? [],
-          // A bound is crossed when its discovery ended at it, or a replacement moved it: both are recorded with the work.
-          crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
-          // The task a triage made to mitigate an emergency (E2 records it): only what is hard to undo comes to the owner.
-          mitigation: work.origin?.kind === 'mitigation',
-        },
-        markdown,
-      ),
+    const input = approvalInputOf(
+      {
+        kind: work.kind,
+        subject: 'spec',
+        idea: ideaOf(task, markdown, fields),
+        autonomy: word ?? 'ask',
+        riskTags: work.triage?.risk.tags ?? [],
+        // A bound is crossed when its discovery ended at it, or a replacement moved it: both are recorded with the work.
+        crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
+        // The task a triage made to mitigate an emergency (E2 records it): only what is hard to undo comes to the owner.
+        mitigation: work.origin?.kind === 'mitigation',
+      },
+      markdown,
     );
-    return { approver: result.approver, reasons: result.reasons, topic, autonomy: word };
+    const result = whoApproves(input);
+    const besidesNew = whoApproves({ ...input, decisions: input.decisions.filter(each => each !== 'new') }).reasons;
+    return { approver: result.approver, reasons: result.reasons, besidesNew, topic, autonomy: word };
   }
 
   /**

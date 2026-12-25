@@ -73,6 +73,7 @@ packages/core/vault/tests/unit/daemon/saved-logins-reach.test.ts
 packages/core/vault/tests/unit/daemon/secrets/read-scope.test.ts
 packages/core/vault/tests/unit/daemon/secrets/scopes.test.ts
 packages/plugins/accounts/tests/unit/git-view/git-view.test.ts
+packages/plugins/board/tests/unit/one-task-name.test.ts
 packages/plugins/claude-code/tests/unit/harness/compaction.test.ts
 packages/plugins/claude-code/tests/unit/project-settings.test.ts
 packages/plugins/codex/tests/unit/harness-home.test.ts

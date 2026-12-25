@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { sha256Hex } from '../snapshot/sha256.ts';
-import { checkNoticeWords } from './notice-words.ts';
+import { agendaTexts, checkItemWords, checkNoticeWords } from './notice-words.ts';
 import {
   actorOf,
   type AskVerb,
@@ -74,7 +74,7 @@ import {
   type AskTarget,
 } from '../v2/index.ts';
 
-export { checkNoticeWords, noticeWordFaults } from './notice-words.ts';
+export { agendaTexts, checkItemWords, checkNoticeWords, itemWordFaults, noticeWordFaults } from './notice-words.ts';
 
 const NOW = '2026-12-08T12:00:00.000Z';
 
@@ -1420,7 +1420,8 @@ export { actorOf, isOwner };
 /**
  * A view with the agenda port a build with topics has. The stub keeps no topics, so an agenda is ONE `choice` ask under its raise key,
  * made once per key, whose options are the agenda's option IDS (so an owner's reply names an option by id, as a real agenda's does).
- * Opt-in: a view without it behaves as a build with no topics.
+ * Opt-in: a view without it behaves as a build with no topics. Every agenda raised through it must be in the owner's words
+ * ({@link checkItemWords}): nothing the program raises about a task names an id, a command or a path.
  */
 export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
   new Proxy(view, {
@@ -1430,9 +1431,11 @@ export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
           const { agenda } = AgendaCreateSchema.parse(input);
           const action = agenda.rounds[0]?.action;
           const task = agenda.links.tasks[0];
+          checkItemWords(agendaTexts(agenda));
           return (await target.raise(
             {
-              kind: 'choice',
+              // A plain Got it has no options, so it is a notice here: a choice without any is refused.
+              kind: action?.type === 'got-it' ? 'notice' : 'choice',
               title: agenda.title,
               why: agenda.premise,
               context: agenda.context,

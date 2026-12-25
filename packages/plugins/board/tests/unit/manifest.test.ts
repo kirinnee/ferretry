@@ -105,11 +105,12 @@ describe('board manifest', () => {
     ]);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
   });
-  test('state files are the cards database, the boards, the sweep, the answers cursor, the review marks, the watch and the planning skill, all format 1', () => {
+  test('state files are the cards database, the boards, the sweep, the lines for stopped ferrets, the answers cursor, the review marks, the watch and the planning skill, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
       ['board.sqlite', 1],
       ['boards/*.json', 1],
       ['sweep.json', 1],
+      ['held-lines.json', 1],
       ['answers.json', 1],
       ['reviews.json', 1],
       ['github.json', 1],
