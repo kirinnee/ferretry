@@ -1626,6 +1626,9 @@ async function bootLocked(
           elapsedSeconds: seconds(boot?.bootElapsedMs ?? 0),
         },
         eventLoop: loop.view(),
+        // A number only, never a name: how many stored files this start found damaged and left as they were. The updater
+        // reads it to judge a new build: more than the old one had means it did not come up whole.
+        refusedStores: [...records.values()].reduce((sum, record) => sum + record.damage.length, 0),
       };
     },
   };
