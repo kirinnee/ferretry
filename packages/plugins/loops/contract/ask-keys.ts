@@ -20,6 +20,10 @@ export const HELD_ASK_PREFIX = 'loops.held:';
 /** The key the stopped-loop item had before the owner's buttons moved onto it; closed (superseded) and never raised again. */
 export const OLD_TRIP_ASK_PREFIX = 'loops.trip:';
 export const MONEY_ASK_PREFIX = 'loops.money:';
+/** `loops.leadgone:<task>:g<generation>`: the rounds ended because the ferret that led the task no longer exists; asks nothing. */
+export const LEAD_GONE_ASK_PREFIX = 'loops.leadgone:';
+export const leadGoneAskKey = (task: string, generation: number): string =>
+  `${LEAD_GONE_ASK_PREFIX}${task}:g${String(generation)}`;
 
 export const watchAskKey = (task: string, digest: string, time = 1): string =>
   `${WATCH_ASK_PREFIX}${task}:${digest}${time > 1 ? `:${String(time)}` : ''}`;

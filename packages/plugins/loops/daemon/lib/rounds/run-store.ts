@@ -68,6 +68,17 @@ export class RunStore {
     return rows.map(rowOf);
   }
 
+  /** The runs the runner ended because their lead no longer exists, the newest end first (bounded): the owner is told about each. */
+  async leadGone(limit = MAX_TRIPPED): Promise<readonly RoundRunRow[]> {
+    const rows = unwrap(
+      await this.db.page<Stored>(
+        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'stopped' AND reason LIKE 'the lead % no longer exists' ORDER BY ended_at DESC LIMIT ?`,
+        [limit],
+      ),
+    );
+    return rows.map(rowOf);
+  }
+
   /**
    * Starts a run, or restarts a FINISHED one. An active run is left alone (the statement matches nothing and `started` is
    * false), so two starts of one task never make two drivers. The same request id answers the first answer.

@@ -25,11 +25,16 @@ import {
   heldAskKey,
   HELD_ASK_PREFIX,
   loopsAskCardOf,
+  LEAD_GONE_ASK_PREFIX,
+  leadGoneAskKey,
   OLD_TRIP_ASK_PREFIX,
   WATCH_ASK_PREFIX,
   watchAskKey,
 } from '../../../contract/index.ts';
 import {
+  leadGoneContext,
+  leadGoneTitle,
+  leadGoneWhy,
   heldClosedMessages,
   heldItemContext,
   heldItemTitle,
@@ -88,6 +93,8 @@ export interface ItemsDeps {
   readonly runs: {
     /** The tripped runs, newest first (bounded). */
     tripped(): Promise<readonly TrippedRun[]>;
+    /** The runs that ended because their lead no longer exists, newest first (bounded). */
+    leadGone?(): Promise<readonly TrippedRun[]>;
     leadOf(task: string): Promise<string | undefined>;
   };
   readonly board: { hold(task: string): Promise<HoldFacts | undefined> };
@@ -146,6 +153,7 @@ export class OwnerItems {
     await this.each('old items could not be closed', 'old', () => this.closeOld(asks));
     await this.each('the watch items could not be looked at', 'watches', () => this.watchItems(asks));
     await this.each('the stopped-loop items could not be looked at', 'held', () => this.heldItems(asks));
+    await this.each('the lead-gone items could not be looked at', 'lead-gone', () => this.leadGoneItems(asks));
   }
 
   // ── a generic answer is refused ─────────────────────────────────────────────────────────────────────────────────────────
@@ -356,6 +364,42 @@ export class OwnerItems {
         await this.close(asks, row, { reason: 'withdrawn' }, 'closed-held');
       });
     }
+  }
+
+  // ── a lead that no longer exists ────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * A run the runner ended because its lead is gone told nobody (its only message goes to the lead that is gone), so the owner is told
+   * once per run: a notice that asks nothing and says what helps. It closes when the run is no longer ended that way (given to another
+   * ferret and started again).
+   */
+  private async leadGoneItems(asks: ItemsAsks): Promise<void> {
+    const gone = (await this.deps.runs.leadGone?.()) ?? [];
+    const standing = new Set(gone.map(run => leadGoneAskKey(run.task, run.generation)));
+    for (const run of gone)
+      await this.each('a lead-gone item could not be raised', run.task, async () => {
+        const key = leadGoneAskKey(run.task, run.generation);
+        if ((await this.known(asks, key)) !== 'none') return;
+        const board = await this.deps.board.hold(run.task);
+        await asks.raise(
+          {
+            kind: 'notice',
+            title: leadGoneTitle(run.task, board?.title),
+            why: leadGoneWhy(),
+            context: leadGoneContext(run.task),
+            urgency: 2,
+            about: { kind: 'task', ref: run.task },
+            raisedBy: 'daemon',
+          } satisfies RaiseInput,
+          { requestId: requestIdOf('raise', key), raiseKey: key },
+        );
+      });
+    for (const row of await this.openRows(asks, LEAD_GONE_ASK_PREFIX))
+      await this.each('a lead-gone item could not be settled', row.id, async () => {
+        const full = await asks.show(row.id);
+        if (full?.raiseKey === undefined || standing.has(full.raiseKey)) return;
+        await this.close(asks, row, { reason: 'withdrawn' }, 'closed-lead-gone');
+      });
   }
 
   // ── shared ──────────────────────────────────────────────────────────────────────────────────────────────────────────────

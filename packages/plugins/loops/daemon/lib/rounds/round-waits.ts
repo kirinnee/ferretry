@@ -30,6 +30,8 @@ export interface WaitRow {
 
 const MIN = 60_000;
 const LOOK = 15_000;
+/** A refusal that waiting never clears is missed after this much observed time (a harness being updated is "not installed" for a moment). */
+export const CERTAIN_REFUSAL_MS = 2 * MIN;
 const SPEND = /until (?:spend is known|that is settled)/iu;
 const RESERVE = /set aside for/iu;
 const CEILING = /limit of live loop ferrets/iu;
@@ -147,7 +149,7 @@ export const ROUND_WAITS = {
     words: /could not start/iu,
     wakes: 'nothing: the same refusal comes again',
     withinLooks: 1,
-    end: { afterMs: 3 * LOOK, becomes: 'missed' },
+    end: { afterMs: CERTAIN_REFUSAL_MS, becomes: 'missed' },
     proof: 'runner',
   },
   'launch-burnt': {
@@ -214,6 +216,15 @@ export const ROUND_WAITS = {
     words: /too little to start the next ferret|set aside/iu,
     wakes: 'the owner’s choice',
     withinLooks: 0,
+    end: { afterMs: 0, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'lead-gone': {
+    where: 'stop',
+    told: 'owner',
+    words: /ferret that led this task is gone/iu,
+    wakes: 'the owner gives the task to another ferret',
+    withinLooks: 1,
     end: { afterMs: 0, becomes: 'stop+item' },
     proof: 'runner',
   },
