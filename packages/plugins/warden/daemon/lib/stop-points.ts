@@ -280,9 +280,15 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
     if (waiting.state !== 'needs-owner' || waiting.stop.kind !== 'stopped') continue;
     if (waiting.stop.finished === true || waiting.stop.ownerCard !== undefined) continue;
     const now = look.ferretsNow(waiting);
-    // At the owner a ferret that runs for two looks has gone on again, seen stopped before or not (a ferret with no lead reaches the owner
-    // in the same look it was first read, or was already up by then).
-    if (now === 'running' && look.runningSteady?.(waiting) !== false)
+    // At the owner a ferret that runs for two looks has gone on again. One never SEEN stopped counts only after a whole step: the Warden's
+    // own stops write the point BEFORE the act, and a polite stop takes 10 to 20 s to land, so a ferret that still runs a few looks later
+    // may be about to be stopped; after ten minutes no act can still be under way.
+    const stopAt = instantMs(waiting.stop.at) ?? instantMs(waiting.openedAt) ?? nowMs;
+    if (
+      now === 'running' &&
+      (waiting.sawStopped === true || nowMs - stopAt >= STOP_STEP_MS) &&
+      look.runningSteady?.(waiting) !== false
+    )
       next = withPoint(next, { ...waiting, state: 'settled', settled: 'it runs again', closedAt: nowIso(nowMs) });
     else if (now === 'stopped' && waiting.sawStopped !== true) next = withPoint(next, { ...waiting, sawStopped: true });
   }
@@ -299,7 +305,8 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
     } else if (point.stop.kind === 'stopped') {
       const now = look.ferretsNow(point);
       // Starting or moving the ferret again IS taking it over, but only once it was seen stopped (the act may still be under way).
-      if (now === 'running' && point.sawStopped === true && look.runningSteady?.(point) !== false) {
+      // A point that is already past its hard end (a file kept from before an update stepped back and forward) was not under way any more.
+      if (now === 'running' && (point.sawStopped === true || stopIsLate(stopAt, nowMs)) && look.runningSteady?.(point) !== false) {
         next = withPoint(next, { ...point, state: 'settled', settled: 'it runs again', closedAt: nowIso(nowMs) });
         continue;
       }
@@ -538,11 +545,17 @@ export function ackStops(memory: StopsMemory, ack: StopAck, who: StopAnswerer, n
       // A ferret never reaches the owner itself: it passes the stop UP (its step is over), and the program raises the item when no one is left.
       const passedUp = { words: ack.words, ...(ack.amountUsd === undefined ? {} : { amountUsd: ack.amountUsd }) };
       const mine = point.asked.findIndex(each => each.ferret === who.id);
+      const last = point.asked.at(-1);
+      // One above the last asked ends that step; one who is neither asked nor above it (the stop's own lead, late) gets an entry of its own
+      // BEFORE the last one, so the step of the one still asked is not cut short.
+      const aside = mine < 0 && last !== undefined && !who.isAbove(last.ferret);
       const index = mine >= 0 ? mine : point.asked.length - 1;
-      const asked =
-        index >= 0
+      const own = { ferret: who.id as StopAsked['ferret'], name: who.name, at: nowIso(nowMs), passedUp };
+      const asked = aside
+        ? [...point.asked.slice(0, -1), own, last]
+        : index >= 0
           ? point.asked.map((each, at) => (at === index ? { ...each, passedUp } : each))
-          : [{ ferret: who.id as StopAsked['ferret'], name: who.name, at: nowIso(nowMs), passedUp }];
+          : [own];
       next = withPoint(next, { ...point, asked });
       passedUpNumbers.push(number);
     } else {

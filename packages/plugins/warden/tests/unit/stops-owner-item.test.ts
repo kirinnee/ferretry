@@ -113,6 +113,44 @@ describe("the owner's one item over the real agenda", () => {
   const lines = async (r: ReturnType<typeof rig>) =>
     JSON.stringify((await r.items()).filter(row => row.state === 'open'));
 
+  test('a polite stop that is slow to land does not close its own point: running for a few looks, then stopped, still on the item', async () => {
+    const r = rig();
+    r.state.fleet = [ferretAt('bob', 'running')];
+    await r.service.report(stopOf('one', 'bob'));
+    for (const seconds of [10, 20, 30]) {
+      r.state.now = T0 + seconds * 1000;
+      await r.service.tick();
+    }
+    r.state.fleet = [ferretAt('bob', 'stopped')];
+    r.state.now = T0 + 40_000;
+    await r.service.tick();
+    expect(await r.agenda.raiseKeyOpen(ITEM)).toBe(true);
+    expect(parseStopsMemory(r.state.memory).points['one']).toMatchObject({ state: 'needs-owner', sawStopped: true });
+  });
+  test('the LAST waiting stop closing by itself (a limit that ended) closes the owner item too', async () => {
+    const r = rig();
+    await r.service.report(
+      StopSchema.parse({
+        key: 'limit',
+        kind: 'paused',
+        by: 'warden',
+        at: new Date(T0).toISOString(),
+        ferrets: [],
+        subject: 'A loop',
+        sentence: 'the loop stands still on a usage limit.',
+        canDo: ['wait for the limit to end'],
+      }),
+    );
+    r.state.now = T0 + MIN;
+    await r.service.tick();
+    expect(await r.agenda.raiseKeyOpen(ITEM)).toBe(true);
+    await r.service.settle('limit', 'the limit ended');
+    r.state.now = T0 + 2 * MIN;
+    await r.service.tick();
+    expect(await r.agenda.raiseKeyOpen(ITEM)).toBe(false);
+    expect(parseStopsMemory(r.state.memory).points['limit']).toMatchObject({ state: 'settled' });
+    expect(parseStopsMemory(r.state.memory).points['limit']?.listed).toBeUndefined();
+  });
   test('a computer restart, one ferret without a lead, then fy resume: the line and the item go', async () => {
     const r = rig();
     r.state.fleet = [ferretAt('bob', 'stopped')];
