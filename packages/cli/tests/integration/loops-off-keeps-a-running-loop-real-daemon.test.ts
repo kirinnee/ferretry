@@ -35,10 +35,13 @@ const SPEC = [
 
 let daemon: RealDaemon;
 let folder: string;
+/** The task on a running loop, as the home from before the update holds it. */
+let id: string;
 beforeAll(async () => {
   daemon = await bootRealDaemon([{ id: LEAD, mode: 'auto' }], TWO_RUNTIMES, { workOn: LOOPS_ON, restartable: true });
   // A round runs in its lead's own work folder: the one beside the daemon's home.
   folder = dirname(daemon.home);
+  id = await onALoop();
 });
 afterAll(async () => await daemon?.dispose());
 
@@ -75,22 +78,21 @@ const runState = async (id: string): Promise<unknown> =>
 const onALoop = async (): Promise<string> => {
   const flags = ['--kind', 'feature', '--ask', 'Please sort the ledger.', '--ask-source', 'https://example.test/pine'];
   const made = await ran('owner', 'task', 'new', 'Pine ledger', ...flags, '--assignee', LEAD, '--json');
-  const { id } = (made.json as { task: { id: string } }).task;
+  const task = (made.json as { task: { id: string } }).task.id;
   const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes'];
-  await ran(LEAD, 'task', 'triage', id, ...triage, '--loop-why', 'a wrong order is hard to see');
-  await ran('owner', 'task', 'stage', id, 'spec', '--reason', 'triaged');
+  await ran(LEAD, 'task', 'triage', task, ...triage, '--loop-why', 'a wrong order is hard to see');
+  await ran('owner', 'task', 'stage', task, 'spec', '--reason', 'triaged');
   const spec = join(folder, 'spec.md');
   await writeFile(spec, SPEC);
-  await ran('owner', 'task', 'spec', id, '--file', spec);
-  await ran('owner', 'task', 'approve', id);
+  await ran('owner', 'task', 'spec', task, '--file', spec);
+  await ran('owner', 'task', 'approve', task);
   const roles = ['--builder', 'build', '--reviewer', 'check', '--lead', LEAD];
-  await ran(LEAD, 'round', 'start', id, '--folder', folder, ...roles);
-  return id;
+  await ran(LEAD, 'round', 'start', task, '--folder', folder, ...roles);
+  return task;
 };
 
 describe('Loops starts off', () => {
   it('after an update a home that never said yes has it off, and a running loop is all there when it is switched on', async () => {
-    const id = await onALoop();
     expect(await runState(id)).toBe('active');
 
     await restartWith('work: on\n');
