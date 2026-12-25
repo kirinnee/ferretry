@@ -680,10 +680,12 @@ export class DaemonClient {
     }
     if (generation === this.#generation && answer !== undefined) {
       if (this.#need(answer)?.kind === 'unlock') this.#lockedAnswer = answer;
-      else if (answer.status < 400 && this.#lockedAnswer !== undefined) {
+      else if (answer.status < 400 && (this.#lockedAnswer !== undefined || this.#unasked?.kind === 'unlock')) {
         this.#lockedAnswer = undefined;
         this.#backoff.clear();
         if (this.#unasked?.kind === 'unlock') this.#setUnasked(undefined);
+        // The lock is over with no confirm told here (the first passkey after pairing), and nothing dials a feed the lock refused.
+        this.#ensureEvents();
       }
     }
     return { generation, answer, need: answer === undefined ? undefined : this.#need(answer) };
@@ -1365,6 +1367,7 @@ export class DaemonClient {
     this.#clearFeedTimers();
     const dial = ++this.#feedDial;
     this.#feedDialledAt = this.#clock();
+    const generation = this.#generation;
     const current = (): boolean => dial === this.#feedDial;
     const deadline = this.#feedOpenDeadlineMs ?? this.#bootstrapDeadline();
     this.#stopEvents = this.#transport.events(
@@ -1381,7 +1384,7 @@ export class DaemonClient {
         if (!parsed.success) return;
         for (const listener of subscription.listeners) listener(parsed.data);
       },
-      (_reason, code) => {
+      (_reason, code, refusal) => {
         if (!current()) return;
         this.#stopEvents = undefined;
         this.#clearFeedTimers();
@@ -1389,13 +1392,20 @@ export class DaemonClient {
         // The daemon ends the live feed with `4403` the moment it removes this device. A page that only LISTENS (the setup
         // rail holding the machine's page) sends no request that would meet the refusal, so the feed's own close says it.
         if (code === DEVICE_REFUSED_CLOSE_CODE) this.#refuse();
-        else this.#planFeedRedial();
+        else {
+          // A locked machine refuses its feed, and a page that only LISTENS (Settings on a phone) meets the lock nowhere
+          // else: without this it reads "Offline" and offers no Unlock. A refusal of a dial from before the confirm is old news.
+          if (refusal !== undefined && generation === this.#generation) this.streamLocked(refusal);
+          this.#planFeedRedial();
+        }
       },
       () => {
         if (!current()) return;
         this.#feedFailures = 0;
         this.#clearFeedTimers();
         this.#setFeedLive(true);
+        // A machine that wants its unlock refuses the feed, so an open one says the unlock was given elsewhere (another tab).
+        if (this.#unasked?.kind === 'unlock') this.noteConfirmed();
       },
     );
     // A dial that neither opens nor closes (a socket left half-open on a throttled link) is a failed dial, not a wait.

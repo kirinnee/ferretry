@@ -57,6 +57,8 @@ export type Inventory =
       readonly placesTaken?: true;
       /** The daemon has no plugin list at all: `404 unknown_route` on `GET /v1/plugins` (a Ferretry 4 daemon). */
       readonly listAbsent?: true;
+      /** The machine answered with a list that names nothing: it cannot say what this device may use (`gate.yaml` waits for the owner). */
+      readonly empty?: true;
     };
 
 /**
@@ -185,6 +187,10 @@ export function parseInventory(body: unknown): Inventory {
   if (envelope.data.protocol !== PROTOCOL) return { kind: 'protocol-mismatch', daemonProtocol: envelope.data.protocol };
   const parsed = InventoryBodySchema.safeParse(body);
   if (!parsed.success) return damaged(`does not fit at ${parsed.error.issues.slice(0, 3).map(issueText).join(', ')}`);
+  // A running daemon always lists its core. An EMPTY list is Gate's answer to a caller it cannot place (`admission.ts`
+  // `project`), so it says nothing about any build: read as one, it became "same build, but disagree, a bug to report".
+  if (parsed.data.plugins.length === 0)
+    return { kind: 'unreadable', cause: 'this machine sent an empty plugin list', empty: true };
   const entries = new Map<string, InventoryEntry>();
   for (const plugin of parsed.data.plugins) {
     // A duplicate id is a damaged inventory: refusing it is safer than picking one.

@@ -73,12 +73,12 @@ export interface DaemonTransport {
   request(request: TransportRequest): Promise<TransportAnswer>;
   /**
    * Opens the daemon's event stream; every event is handed over raw. `onOpen` fires when the daemon accepted the
-   * stream (the feed is live from there to `onClose`, whose `code` is the close code the stream ended with, as a
-   * socket's). Returns a cancel.
+   * stream (the feed is live from there to `onClose`, whose `code` is the close code the stream ended with and whose
+   * `refusal` is the daemon's answer when it refused the stream, both as a socket's). Returns a cancel.
    */
   events(
     listener: (event: RawEvent) => void,
-    onClose: (reason: string, code?: number) => void,
+    onClose: (reason: string, code?: number, refusal?: { readonly status: number; readonly body: unknown }) => void,
     onOpen?: () => void,
   ): () => void;
   /** Opens one socket route (`GET /v1/.../stream`). */
