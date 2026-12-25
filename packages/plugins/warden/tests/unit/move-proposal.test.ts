@@ -70,6 +70,9 @@ describe('the words of a move proposal', () => {
     should(words.howToResolve).containEql('Approve to move all of them, each once.');
     should(words.howToResolve).containEql('Reject to leave them all on claude-a-wrapper until it is signed in again.');
     should(proposalWords(ended, 'Planner', 'x', undefined, 1).why).containEql('1 ferret stands on it.');
+    should((proposalWords(ended, 'Planner', 'x', 'no fresh usage reading').details ?? []).join('\n')).containEql(
+      'has no fresh usage reading, so the Warden needs your approval',
+    );
     should(proposalWords(ended, 'Planner', 'x').why).containEql('Ferrets stand on it.');
     should(proposedLine(ended, 'claude-a-wrapper ended')).containEql(
       'ONE question for every ferret on claude-a-wrapper',
