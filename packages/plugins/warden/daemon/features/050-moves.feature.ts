@@ -144,10 +144,11 @@ function register({
     // A ferret Ferrets itself reports as STOPPED (a crashed one, a third death in a row) has no screen a person can hold, so its
     // missing prompt is not read as one; a ferret that cannot be read, or that is live, keeps every check (side terminals, its own
     // screen, the owner's hold) and an unreadable screen holds it.
-    ownerHold: async sessionId =>
+    ownerHold: async (sessionId, kind) =>
       await ladderHeld(
         sessionId,
         (await ferrets.get(sessionId as FerretId).catch(() => undefined))?.state === 'stopped',
+        kind,
       ),
     // The agent's own background jobs the move's safety check POSITIVELY identifies as background work (a job Ferretry
     // keeps rides the move and is not listed). ADVISORY: a port that is absent or a read that fails throws, and the mover
