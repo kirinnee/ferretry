@@ -5,6 +5,7 @@ import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AccessPort } from './contract/others.ts';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
+import { TopicPagesPort } from '@ferretry/plugin-topics/contract';
 import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 
 /**
@@ -43,7 +44,8 @@ export default definePlugin({
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional; lead ruling 2026-11-07): Off, nothing asks Agenda for the composer's `!` menu.
   // Connections (optional): the Inbox reads the device's link mode (`linkModePort`) to read the roll-up only on a slow link.
-  uses: { access: AccessPort, conversation: ConversationPort, connections: ConnectionsPort },
+  // Topics (optional): this half draws two tabs of a topic's page and shows a topic's page inside an item; off, neither is there.
+  uses: { access: AccessPort, conversation: ConversationPort, connections: ConnectionsPort, topics: TopicPagesPort },
   provides: { agenda: AgendaPort },
 
   actions,

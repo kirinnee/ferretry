@@ -31,8 +31,6 @@ export const AUDIT_LIST = 'GET /v1/audit';
 /** One search over every task and agenda item (Conversation's; the index is Asks' and Board's own). */
 export const WORK_SEARCH = 'GET /v1/search';
 
-/** The version a topic's last whole write replaced (Asks'): what the "What changed" control compares the topic with. */
-export const TOPIC_PREVIOUS = 'GET /v1/topics/:id/previous';
 /** The version an agenda's last whole write replaced (Asks'). */
 export const AGENDA_PREVIOUS = 'GET /v1/agendas/:id/previous';
 

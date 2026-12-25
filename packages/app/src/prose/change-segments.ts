@@ -1,23 +1,27 @@
 /**
- * HOW A CHANGE IS DRAWN: the blocks of one part (Asks' `diffBlocks`) grouped into what a reader sees. Runs of blocks both versions share
+ * HOW A CHANGE IS DRAWN: the blocks of one part, compared, grouped into what a reader sees. Runs of blocks both versions share
  * collapse into one line that counts them; each run of blocks that moved is ONE group, the old blocks on the left and the new on the
- * right (stacked on a phone), so a rewritten paragraph sits beside the paragraph it replaced.
+ * right (stacked on a phone), so a rewritten paragraph sits beside the paragraph it replaced. The compare itself is the caller's
+ * (Asks' `diffBlocks`): the shell holds no diff engine.
  */
 
-import { type DiffBlock, diffBlocks } from '@ferretry/core-asks/contract/v2';
+export interface ChangeBlock {
+  readonly kind: 'same' | 'removed' | 'added';
+  readonly text: string;
+}
 
-export type Segment =
+export type ChangeSegment =
   | { readonly kind: 'same'; readonly blocks: number }
   | { readonly kind: 'moved'; readonly removed: readonly string[]; readonly added: readonly string[] };
 
-export const segmentsOf = (before: string | undefined, after: string | undefined): readonly Segment[] => {
-  const out: Segment[] = [];
+export const changeSegments = (blocks: readonly ChangeBlock[]): readonly ChangeSegment[] => {
+  const out: ChangeSegment[] = [];
   let moved: { removed: string[]; added: string[] } | undefined;
   const flush = (): void => {
     if (moved !== undefined) out.push({ kind: 'moved', ...moved });
     moved = undefined;
   };
-  for (const block of diffBlocks(before ?? '', after ?? '') as readonly DiffBlock[]) {
+  for (const block of blocks) {
     if (block.kind === 'same') {
       flush();
       const last = out.at(-1);
