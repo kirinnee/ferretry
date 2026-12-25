@@ -1076,6 +1076,83 @@ export class AsksService {
     return woken;
   }
 
+  /**
+   * What the item says about its answer's delivery (the three lines the drainer's hooks write). Each is ONE message of the item's own, in the item's
+   * own history: whether it stands is read from the messages (the requests table is swept after seven days, so a request id alone cannot be trusted).
+   */
+  static waitsLine = (ferret: string): string => `${ferret} is stopped, so your answer waits. It arrives when ${ferret} runs again.`;
+  static goneLine = (ferret: string): string => `${ferret} is gone, so your answer did not arrive.`;
+  static arrivedLine = (ferret: string): string => `${ferret} has your answer now.`;
+
+  /** The ask and the messages of the item that came AFTER this answer (`deliver:<answerId>`); `undefined` for an effect with no act (a `tell`, a notice). */
+  async #afterAnswer(effectId: string): Promise<{ askId: number; texts: readonly string[] } | undefined> {
+    const prefix = 'deliver:';
+    if (!effectId.startsWith(prefix)) return undefined;
+    const { store } = this.#deps;
+    const act = await store.one<{ ask_id: number; at: string }>({
+      sql: 'SELECT ask_id, at FROM ask_acts WHERE answer_id = ? LIMIT 1',
+      params: [effectId.slice(prefix.length)],
+    });
+    if (act === undefined) return undefined;
+    const rows = await store.rows<{ text: string }>({
+      sql: 'SELECT text FROM ask_messages WHERE ask_id = ? AND at >= ? ORDER BY seq LIMIT 500',
+      params: [act.ask_id, act.at],
+    });
+    return { askId: act.ask_id, texts: rows.map(row => row.text) };
+  }
+
+  /** Writes ONE message on the item, once per request id; the item's own change is published when it was really written. */
+  async #sayOnItem(askId: number, requestId: string, text: string): Promise<void> {
+    const { store, clock } = this.#deps;
+    const done = await this.#single(askId, async () =>
+      unwrap(
+        await store.commit({
+          request: { caller: 'self', requestId, digest: digestOf('say-on-item', requestId), result: '{}' },
+          statements: [insertMessage(askId, 'asks', clipText(text, MAX_MESSAGE), clock.now())],
+          changes: [mark(askId)],
+        }),
+      ),
+    );
+    if (!done.replayed) this.#deps.publish.changed({ ask: idText(askId) });
+  }
+
+  /**
+   * The owner's answer can never reach its ferret, which is gone for good: the item says so, in one message of its own. Only an
+   * answer (`deliver:<answerId>`) has an item; a `tell` has none, and this does nothing for it. Said once per answer (the request
+   * id is the effect's), so a retry of the drainer after a failed `complete` adds no second line.
+   */
+  async answerNeverArrived(effectId: string, ferret: string): Promise<void> {
+    const after = await this.#afterAnswer(effectId);
+    if (after === undefined) return;
+    if (after.texts.includes(AsksService.goneLine(ferret))) return;
+    await this.#sayOnItem(after.askId, `never-arrived:${effectId}`, AsksService.goneLine(ferret));
+  }
+
+  /**
+   * The answer waits because its ferret is stopped: the item says so at the FIRST refusal of that kind. The item's own messages are read first
+   * (a restart tells again, and the requests table is swept after seven days): a waits line already standing after this answer writes nothing.
+   */
+  async answerWaits(effectId: string, ferret: string): Promise<void> {
+    const after = await this.#afterAnswer(effectId);
+    if (after === undefined) return;
+    if (after.texts.includes(AsksService.waitsLine(ferret))) return;
+    await this.#sayOnItem(after.askId, `waits:${effectId}`, AsksService.waitsLine(ferret));
+  }
+
+  /**
+   * The answer was delivered. Only an answer that WAITED says so (a waits line stands after it): `<ferret> has your answer now.`, once, and never
+   * after the "gone" line or a line of its own already standing. An ordinary answer (no waits line) writes NOTHING.
+   */
+  async answerArrived(effectId: string, ferret: string): Promise<void> {
+    const after = await this.#afterAnswer(effectId);
+    if (after === undefined) return;
+    const waited = after.texts.lastIndexOf(AsksService.waitsLine(ferret));
+    if (waited < 0) return;
+    const later = after.texts.slice(waited + 1);
+    if (later.includes(AsksService.goneLine(ferret)) || later.includes(AsksService.arrivedLine(ferret))) return;
+    await this.#sayOnItem(after.askId, `arrived:${effectId}`, AsksService.arrivedLine(ferret));
+  }
+
   // ─── the act machinery ────────────────────────────────────────────────────────────────────────────────────────
 
   /** Runs `act` once per `(actor, requestId)`: concurrent copies share one run, a different payload is a conflict. */
