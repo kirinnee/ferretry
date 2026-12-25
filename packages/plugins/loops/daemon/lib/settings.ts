@@ -17,7 +17,7 @@ import {
 import type { Authority } from './authority.ts';
 import type { LoopCaller } from './caller.ts';
 
-type Settings = Pick<ConfigPort, 'file' | 'collection' | 'etag' | 'fileState' | 'write'>;
+type Settings = Pick<ConfigPort, 'file' | 'collection' | 'etag' | 'fileState' | 'writeAsOwner'>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -80,7 +80,8 @@ export class LoopSettings {
     const changed = Object.fromEntries(
       Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before.settings[key])),
     );
-    const outcome = await this.config.write(def, name, { patch: changed }, { ifMatch });
+    // The person's own save: one that loosens asks for the passkey before it writes. A ferret's is held, as before.
+    const outcome = await this.config.writeAsOwner(def, name, { patch: changed }, { ifMatch });
     if (outcome.kind === 'conflict')
       throw new ApiError(409, 'the settings file changed since it was read; nothing was saved', 'conflict');
     if (outcome.kind === 'refused') {

@@ -1,5 +1,12 @@
+import { isFerretCall, openLooseningAct } from '@ferretry/core-gate/contract';
 import { ApiError } from '@ferretry/kernel/contract';
-import { implementDaemon, serveEndpoints, type ToolHandler, type ToolResult } from '@ferretry/kernel/manifest';
+import {
+  implementDaemon,
+  rawAnswer,
+  serveEndpoints,
+  type ToolHandler,
+  type ToolResult,
+} from '@ferretry/kernel/manifest';
 import {
   SEARCH_DEFAULT_RESULTS,
   SEARCH_PROVIDERS,
@@ -87,7 +94,17 @@ export default implementDaemon(manifest, {
       SearchEndpoints,
       {
         view: async () => await service.view(),
-        setup: async ({ body }) => await service.setup(body),
+        setup: async ({ call, body }) => {
+          // The passkey is asked for before anything is written, and one covers the key named and the cap raised.
+          const act =
+            service.loosens(body) && !isFerretCall(call) ? openLooseningAct(call, 'set up web search') : undefined;
+          if (act !== undefined && 'refused' in act) return rawAnswer(act.refused);
+          try {
+            return await service.setup(body);
+          } finally {
+            act?.end();
+          }
+        },
         test: async ({ body }) => {
           const result = await service.test(body.provider);
           if (result === undefined) throw new ApiError(409, SEARCH_MESSAGES.not_set, 'not_set');

@@ -152,6 +152,16 @@ that is not there). Three rules, in order:
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
    effect alone, and the held edit, changed, stays held.
 
+   **A person's own save asks for the passkey BEFORE it writes.** Where `writeAsOwner` finds that the person's change loosens and
+   Gate would let this device confirm it with a passkey, nothing is written and the answer is Gate's own
+   `403 grant_step_up_required` (`loosen-config`), the one `POST /v1/config/confirm` gives. The app shows its passkey prompt and
+   sends the same save again, which is then in effect; what somebody else left waiting still waits. A save that only tightens asks
+   nothing. Without a passkey nothing is saved and nothing waits: the sentence names the way at the computer
+   (`fy config show <file>`, then `fy config write <file>`). A ferret, a job, a device without the grant and somebody at the
+   machine are answered as before. A save that names a secret (web search's keys, the Warden's) goes through `writeAsCaller`, so its
+   route claims the one passkey before it writes. The kernel claims both kinds of save as the person's
+   ([agenda.md](agenda.md)); a plugin's plain `write` neither asks nor is claimed.
+
    **A patch of a file that does NOT CHECK on disk is made to both versions too.**
    Something may have written a loosening straight onto the disk with a mistake beside it. Nothing is listed as held then,
    and a patch that replaces the mistake would put that loosening into effect.
