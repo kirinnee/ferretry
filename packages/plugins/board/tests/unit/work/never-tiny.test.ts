@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { requiredSections, type Task, type TaskId, type TriageRecord } from '../../../contract/index.ts';
-import type { LoopAnswer } from '../../../contract/loops-file.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { neverTinyIn, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
 import { planFirst } from '../../../daemon/lib/work/never-tiny.ts';
@@ -237,61 +236,53 @@ const wish = (over: Partial<Task> = {}): Task =>
     ask: { text: 'My guests have to type their code again every day. Once a month would be enough.', source: 'owner' },
     ...over,
   });
-const yes: LoopAnswer = { answer: 'yes', why: 'it lets people in' };
-const no: LoopAnswer = { answer: 'no', why: 'one line' };
 
 const triaged = async (
   record: Partial<TriageRecord>,
-  loop: LoopAnswer | undefined,
   task: Task = wish(),
-  mode: 'on' | 'off' = 'on',
   caller: typeof LEAD | typeof OWNER = LEAD,
 ) => {
-  const loops = new MemoryLoopDecisions(mode);
-  const world = workWorld([task], { loops });
-  const request = { triage: triage(record), ...(loop === undefined ? {} : { loop }) };
-  const refused = await world.work.triage(F8, request, caller).then(
+  const world = workWorld([task]);
+  const refused = await world.work.triage(F8, { triage: triage(record) }, caller).then(
     () => undefined,
     (error: unknown) => {
       if (error instanceof BoardError) return error;
       throw error;
     },
   );
-  return { refused, loops, stored: world.store.cards.get(F8) };
+  return { refused, stored: world.store.cards.get(F8) };
 };
 const low = { level: 'low', tags: [] } as TriageRecord['risk'];
 const medium = { level: 'medium', tags: [] } as TriageRecord['risk'];
 
-describe('a ferret does not call such a task tiny, low risk or without a loop', () => {
+describe('a ferret does not call such a task tiny or low risk', () => {
   test('tiny and low is refused in one sentence with the command to run, and nothing is written', async () => {
-    const { refused, loops, stored } = await triaged({ size: 'tiny', risk: low }, no);
+    const { refused, stored } = await triaged({ size: 'tiny', risk: low });
 
     expect(refused?.message).toBe(
-      `&F8 is about the sign-in ("type their code"), which always gets a plan first and a second look: run \`fy task triage F8 --kind make --size small --risk medium --loop yes --loop-why "<one line>"\` and write the plan (ask nothing yourself: the Board asks the owner when the plan needs a yes). Only the owner's own words change that: "no loop" is \`--loop no --loop-said "<those words>"\`, "just do it" is, after this triage, \`fy task stage F8 work --reason 'the owner said: "<those words>"'\`.`,
+      `&F8 is about the sign-in ("type their code"), which always gets a plan first: run \`fy task triage F8 --kind make --size small --risk medium\` and write the plan (ask nothing yourself: the Board asks the owner when the plan needs a yes). Only the owner's own words change that: "just do it" is, after this triage, \`fy task stage F8 work --reason 'the owner said: "<those words>"'\`.`,
     );
     expect(stored?.work.stage).toBe('triage');
     expect(stored?.work.triage).toBeUndefined();
-    expect(loops.rows.size).toBe(0);
   });
 
   test('the command it names is taken, and the task waits for its plan', async () => {
-    const { refused, loops, stored } = await triaged({ size: 'small', risk: medium }, yes);
+    const { refused, stored } = await triaged({ size: 'small', risk: medium });
 
     expect(refused).toBeUndefined();
-    expect(loops.rows.get('F8')?.loop).toBe('yes');
     expect(stored?.work.triage?.quick).toBeUndefined();
   });
 
   test('only what is too low is raised: the size and the risk the ferret gave stay in the command', async () => {
-    expect((await triaged({ size: 'large', risk: low }, yes)).refused?.message).toContain('--size large --risk medium');
+    expect((await triaged({ size: 'large', risk: low })).refused?.message).toContain('--size large --risk medium');
     const high = { level: 'high', tags: [] } as TriageRecord['risk'];
-    expect((await triaged({ size: 'tiny', risk: high }, yes)).refused?.message).toContain('--size small --risk high');
+    expect((await triaged({ size: 'tiny', risk: high })).refused?.message).toContain('--size small --risk high');
   });
 
   test('a new title in the same triage hides nothing, is read too, and stays in the command', async () => {
     const rename = async (task: Task, title: string) => {
-      const world = workWorld([task], { loops: new MemoryLoopDecisions('on') });
-      const request = { triage: triage({ size: 'tiny', risk: low }), loop: no, title };
+      const world = workWorld([task]);
+      const request = { triage: triage({ size: 'tiny', risk: low }), title };
       return await world.work.triage(F8, request, LEAD).then(
         () => undefined,
         (error: unknown) => (error instanceof BoardError ? error.message : String(error)),
@@ -299,22 +290,13 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
     };
     const its = { text: 'Tidy up.', source: 'session:lead' };
     const gone = wish({ title: 'Delete the old accounts', ask: its, askedBy: 'agent' });
-    expect(await rename(gone, 'Tidy the garden')).toContain('--loop-why "<one line>" --title "<your title>"`');
+    expect(await rename(gone, 'Tidy the garden')).toContain('--risk medium --title "<your title>"`');
     const vague = wish({ title: 'Tidy the garden', ask: its, askedBy: 'agent' });
     expect(await rename(vague, 'Delete the old accounts')).toContain('is about deleting something');
     expect(await rename(vague, 'Sort the old accounts')).toBeUndefined();
   });
 
-  test('while Loops is off the command asks for no loop answer', async () => {
-    // Nothing can review there, so its no is no way round a review.
-    expect((await triaged({ size: 'small', risk: medium }, no, wish(), 'off')).refused).toBeUndefined();
-    const { refused } = await triaged({ size: 'tiny', risk: low }, undefined, wish(), 'off');
-    expect(refused?.message).toContain('which always gets a plan first: run `fy task triage F8');
-    expect(refused?.message).toContain('--risk medium` and write the plan');
-    expect(refused?.message).not.toContain('loop');
-  });
-
-  test('while Loops is off each of the four still gets a plan and the owner’s yes, and no word promises a second look', async () => {
+  test('each of the four gets a plan and the owner’s yes, and no word promises a second look', async () => {
     const asks = {
       'the sign-in': 'Please keep people signed in for a month.',
       money: 'Raise the price of the small plan from 5 to 6 dollars.',
@@ -349,42 +331,14 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
     }
   });
 
-  test('its own "no loop" is refused, at the triage and later', async () => {
-    const { refused, loops } = await triaged({ size: 'small', risk: medium }, no);
-    expect(refused?.message).toContain(
-      '&F8 is about the sign-in ("type their code"), which always gets a second look: answer loop yes',
-    );
-    expect(loops.rows.size).toBe(0);
-
-    const later = new MemoryLoopDecisions('on');
-    later.rows.set('F8', { loop: 'yes', why: 'it hurts', by: 'ferret', at: NOW });
-    const world = workWorld([wish({ work: { kind: 'make', stage: 'spec', triage: triage({ risk: medium }) } })], {
-      loops: later,
-    });
-    await expect(world.work.triage(F8, { loop: no }, LEAD)).rejects.toThrow('which always gets a second look');
-    expect(later.rows.get('F8')?.loop).toBe('yes');
-  });
-
-  test('the owner’s own no loop wins: brought by the ferret, or said before', async () => {
-    const { refused, loops } = await triaged({ size: 'small', risk: medium }, { ...no, said: 'no loop' });
-    expect(refused).toBeUndefined();
-    expect(loops.rows.get('F8')).toMatchObject({ loop: 'no', by: 'owner', words: 'no loop' });
-
-    const before = new MemoryLoopDecisions('on');
-    before.rows.set('F8', { loop: 'no', why: 'so said', by: 'owner', words: 'no loop', at: NOW });
-    const world = workWorld([wish()], { loops: before });
-    await world.work.triage(F8, { triage: triage({ risk: medium }), loop: no }, LEAD);
-    expect(before.rows.get('F8')).toMatchObject({ loop: 'no', words: 'no loop' });
-  });
-
   test('the owner sizes their own task as they like', async () => {
-    const { refused, stored } = await triaged({ size: 'tiny', risk: low }, no, wish(), 'on', OWNER);
+    const { refused, stored } = await triaged({ size: 'tiny', risk: low }, wish(), OWNER);
     expect(refused).toBeUndefined();
     expect(stored?.work.stage).toBe('work');
   });
 
   test('an emergency is not held up: the harm is stopped first', async () => {
-    expect((await triaged({ emergency: true, risk: low }, yes)).refused).toBeUndefined();
+    expect((await triaged({ emergency: true, risk: low })).refused).toBeUndefined();
     const stop = {
       kind: 'act',
       stage: 'triage',
@@ -392,36 +346,34 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
       origin: { kind: 'mitigation', of: 'F7' as TaskId },
     } as const;
     const first = wish({ title: 'Mitigate: Login is down', work: stop });
-    expect((await triaged({ kind: 'act', risk: low }, undefined, first)).refused).toBeUndefined();
+    expect((await triaged({ kind: 'act', risk: low }, first)).refused).toBeUndefined();
   });
 
-  test('an act is held to it too, with a command that asks for no loop', async () => {
+  test('an act is held to it too, with its command', async () => {
     const shop = wish({ title: 'Put the shop live tonight', ask: { text: 'Tonight, please.', source: 'owner' } });
-    const { refused, stored } = await triaged({ kind: 'act', size: 'tiny', risk: low }, undefined, shop);
+    const { refused, stored } = await triaged({ kind: 'act', size: 'tiny', risk: low }, shop);
     expect(refused?.message).toStartWith(
       '&F8 is about going live ("Put the shop live"), which always gets a plan first: run `fy task triage F8 --kind act --size small --risk medium` and write the plan',
     );
     expect(stored?.work.stage).toBe('triage');
-    expect((await triaged({ kind: 'act', risk: medium }, undefined, shop)).refused).toBeUndefined();
+    expect((await triaged({ kind: 'act', risk: medium }, shop)).refused).toBeUndefined();
     const rename = wish({ title: 'Rename my folder', ask: { text: 'Call it garden.', source: 'owner' } });
-    expect((await triaged({ kind: 'act', size: 'tiny', risk: low }, undefined, rename)).stored?.work.stage).toBe(
-      'work',
-    );
+    expect((await triaged({ kind: 'act', size: 'tiny', risk: low }, rename)).stored?.work.stage).toBe('work');
   });
 
   test('a harmless wish stays tiny, and so does a question', async () => {
     const typo = wish({ title: 'Say tomatoes', ask: { text: 'It says tomatos. Please fix it.', source: 'owner' } });
-    expect((await triaged({ size: 'tiny', risk: low }, no, typo)).stored?.work.stage).toBe('work');
+    expect((await triaged({ size: 'tiny', risk: low }, typo)).stored?.work.stage).toBe('work');
     const look = wish({ work: { kind: 'find-out', stage: 'triage' } });
-    expect((await triaged({ kind: 'find-out', size: 'tiny', risk: low }, undefined, look)).refused).toBeUndefined();
+    expect((await triaged({ kind: 'find-out', size: 'tiny', risk: low }, look)).refused).toBeUndefined();
   });
 
   test('a brief one ferret wrote for another is not read, the title is', async () => {
     const ask = { text: 'Build the list. Never print a password.', source: 'session:lead' };
     const list = wish({ title: 'The list of birds', ask, askedBy: 'agent' });
-    expect((await triaged({ size: 'tiny', risk: low }, no, list)).refused).toBeUndefined();
+    expect((await triaged({ size: 'tiny', risk: low }, list)).refused).toBeUndefined();
     const titled = wish({ title: 'Passkey once a day', ask, askedBy: 'agent' });
-    expect((await triaged({ size: 'tiny', risk: low }, no, titled)).refused?.message).toContain('("Passkey")');
+    expect((await triaged({ size: 'tiny', risk: low }, titled)).refused?.message).toContain('("Passkey")');
   });
 });
 
