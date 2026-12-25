@@ -51,6 +51,8 @@ const seen = {
 function FrameDouble(props: FaceFrameProps) {
   seen.props = props;
   seen.renders += 1;
+  // A stage that draws for ever never lets a test end: stop it with a number the old code passes within a second.
+  if (seen.renders > 5_000) throw new Error('the stage drew more than 5000 times: it draws for ever');
   useState(() => {
     seen.mounts += 1;
     seen.markAtMount.push(window.localStorage.getItem(STARTING_KEY) !== null);
@@ -194,7 +196,7 @@ describe('with no face chosen', () => {
     await pass(10_000);
     process.stderr.write(`LOOP draws in 10 s: ${seen.renders - before}\n`);
     // THE GUARD that stays: a look on and nothing changing is a few draws in 10 s, never hundreds (the old feed said the same rows at every draw: no end).
-    expect(seen.renders - before).toBeLessThanOrEqual(20);
+    expect(seen.renders - before).toBeLessThanOrEqual(3); // measured: 1 on the fixed code (a server run, Dec 25); the old code never ends
   }, 30_000);
 
   test('an open chat that WRITES for 10 s (the feed saying the same rows) does not make the stage draw again and again', async () => {
@@ -211,7 +213,7 @@ describe('with no face chosen', () => {
     }
     process.stderr.write(`LOOP draws in 10 s while the chat writes: ${seen.renders - before}\n`);
     expect(chatWrite).toBeDefined();
-    expect(seen.renders - before).toBeLessThanOrEqual(20);
+    expect(seen.renders - before).toBeLessThanOrEqual(3); // measured: 1 on the fixed code (a server run, Dec 25); the old code never ends
   }, 30_000);
 
   test('the feed panel (and with it the hook of the first minute, which asks every 5 s) is not mounted', async () => {
