@@ -10606,6 +10606,198 @@ async function s98t(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S98U THE EMPTY INBOX NEVER SAYS 'ALL DONE' WHILE A FERRET HAS JUST ASKED (kyson, PR 4809) ────────────────────────────────────────
+async function s98u(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S98U',
+    'LOOKED AT: Inbox/Agenda while a real permission question has just been asked: the sentence, the item, answered in the terminal, the machine away',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const p = w.desk;
+      const ph = w.phone;
+      if ((process.env.MW_REAL_CLAUDE ?? '') === '') {
+        api.broken('needs MW_REAL_CLAUDE (the real program)');
+        return;
+      }
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+      let etag = '';
+      try {
+        etag = (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+      } catch {
+        etag = '';
+      }
+      await rig.api(m, 'PUT', '/v1/config/file', {
+        path: 'harness-claude-code.yaml',
+        text: 'permissionMode: auto\n',
+        etag,
+      });
+      await rig.api(m, 'POST', '/v1/config/confirm', {});
+      mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+      writeFileSync(
+        join(PROJECT, '.claude', 'settings.json'),
+        JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }),
+      );
+      await go(p, m, 'settings/warden/warden', 4500);
+      for (const want of [false, true]) {
+        const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+        if ((await sw.isChecked().catch(() => undefined)) !== want)
+          await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(600);
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3500);
+      }
+      const id = await newFerret(rig, m, 'Stand Sky', 'Wait for my next message.');
+      await sleep(6000);
+      const t0 = Date.now();
+      await rig.sayAs(m, id, 'PERMIT: echo S98 >> permit-s98.txt ## Write one line to the demo file', 'owner');
+      const secs = (t: number): string => String(Math.round((Date.now() - t) / 100) / 10);
+      const agenda = async (page: Phone, pause = 1200): Promise<string> => {
+        await go(page, m, 'agenda', pause);
+        return flat(await bodyText(page));
+      };
+      const sentence = (t: string): string => {
+        const at = t.search(/all done|nothing needs|checking|just asked|asking|waiting for/iu);
+        return at < 0 ? t.slice(0, 160) : t.slice(Math.max(0, at - 30), at + 150);
+      };
+      // 1) the Inbox/Agenda text within 5 s after the question, at 390 and 1280: what does it say instead of 'All done. Nothing needs an answer.'
+      let first390 = '';
+      for (let i = 0; i < 6; i += 1) {
+        const t = await agenda(ph, 600);
+        if (i === 0 || sentence(t) !== first390)
+          row(`1-390-t+${secs(t0)}s`, `${sentence(t)} | 'All done' shown: ${String(/all done/iu.test(t))}`);
+        first390 = sentence(t);
+        const t2 = await agenda(p, 600);
+        if (i === 0 || i === 5)
+          row(`1-1280-t+${secs(t0)}s`, `${sentence(t2)} | 'All done' shown: ${String(/all done/iu.test(t2))}`);
+        await sleep(500);
+      }
+      api.picture(await rig.shot(ph, 'S98U-1-first-w390'));
+      api.picture(await rig.shot(p, 'S98U-1-first-w1280'));
+      // 2) the item itself, after about 60 s: at which second does the line 'waiting for permission' appear?
+      let itemAt = '';
+      for (let i = 0; i < 40 && itemAt === ''; i += 1) {
+        const t = await agenda(ph, 1500);
+        if (/waiting for permission/iu.test(t)) itemAt = secs(t0);
+        else await sleep(2500);
+      }
+      row(
+        '2-item',
+        itemAt === ''
+          ? 'NOT SEEN: no line waiting for permission within about 150 s'
+          : `the item 'waiting for permission' showed at second ${itemAt} after the question`,
+      );
+      api.picture(await rig.shot(ph, 'S98U-2-item-w390'));
+      api.picture(
+        await rig.shot(
+          await (async () => {
+            await agenda(p, 1500);
+            return p;
+          })(),
+          'S98U-2-item-w1280',
+        ),
+      );
+      // 3) answer in the terminal: Enter into the ferret's pane; 'All done' back within 5 s?
+      let target: { sock: string; pane: string } | undefined;
+      for (const sock of spawnSync(
+        'find',
+        [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+        { encoding: 'utf8' },
+      )
+        .stdout.split('\n')
+        .filter(l => l !== '')) {
+        for (const line of spawnSync(
+          'tmux',
+          ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+          { encoding: 'utf8' },
+        ).stdout.split('\n')) {
+          const [pane, pid] = line.split(' ');
+          if (pane === undefined || pid === undefined) continue;
+          try {
+            if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+              target = { sock, pane };
+          } catch {
+            /* not ours */
+          }
+        }
+      }
+      if (target === undefined) {
+        row('3-enter', 'NOT RUN: the ferret pane was not found');
+      } else {
+        const t1 = Date.now();
+        spawnSync('tmux', ['-S', target.sock, 'send-keys', '-t', target.pane, 'Enter'], { encoding: 'utf8' });
+        let back = '';
+        for (let i = 0; i < 12 && back === ''; i += 1) {
+          const t = await agenda(ph, 700);
+          if (/all done/iu.test(t) && !/waiting for permission/iu.test(t)) back = secs(t1);
+        }
+        row(
+          '3-answered',
+          back === ''
+            ? "NOT SEEN: 'All done' did not come back within about 15 s of the Enter"
+            : `'All done' back at second ${back} after the Enter in the terminal`,
+        );
+        api.picture(await rig.shot(ph, 'S98U-3-answered-w390'));
+        api.picture(
+          await rig.shot(
+            await (async () => {
+              await agenda(p, 1200);
+              return p;
+            })(),
+            'S98U-3-answered-w1280',
+          ),
+        );
+      }
+      // 4) machine away: a second question, the daemon stopped (this rig's own, by its pid), the Agenda text at +5 and +20 s, then started again
+      const id2 = await newFerret(rig, m, 'Stand Away', 'Wait for my next message.');
+      await sleep(4000);
+      await rig.sayAs(m, id2, 'PERMIT: echo S98 >> permit-s98b.txt ## Write one line to the demo file', 'owner');
+      await sleep(12000);
+      await agenda(ph, 800);
+      const pid = m.child.pid;
+      if (pid === undefined) {
+        row('4-away', 'NOT RUN: the daemon pid is unknown');
+      } else {
+        const t2 = Date.now();
+        process.kill(pid, 'SIGTERM');
+        for (let i = 0; i < 100 && m.child.exitCode === null; i += 1) await sleep(200);
+        row('4-away', `this rig's daemon (pid ${String(pid)}) stopped after ${secs(t2)} s`);
+        for (const at of [5, 20]) {
+          while (Date.now() - t2 < at * 1000) await sleep(300);
+          const body = flat(await bodyText(ph));
+          row(
+            `4-away-t+${String(at)}s`,
+            `Agenda text (page left open): ${sentence(body)} | 'All done' shown: ${String(/all done/iu.test(body))} | 'Checking' shown: ${String(/checking/iu.test(body))}`,
+          );
+          if (at === 5) api.picture(await rig.shot(ph, 'S98U-4-away-w390'));
+        }
+        api.picture(await rig.shot(p, 'S98U-4-away-w1280'));
+        const t3 = Date.now();
+        await rig.restartMachine(m);
+        let righted = '';
+        for (let i = 0; i < 45 && righted === ''; i += 1) {
+          await sleep(2000);
+          const body = flat(await bodyText(ph));
+          if (/waiting for permission/iu.test(body) || /all done/iu.test(body))
+            righted = `${secs(t3)} s after the start: ${sentence(body)}`;
+        }
+        row(
+          '4-back',
+          righted === ''
+            ? 'NOT SEEN: the page did not right itself within about 90 s of the start'
+            : `the page righted itself ${righted}`,
+        );
+        api.picture(await rig.shot(ph, 'S98U-4-back-w390'));
+      }
+    },
+  );
+}
+
 // ── S99 THE PICTURE VIEWER LOADS ONLY WHEN A PICTURE IS ON SCREEN (PR 4771, geoffery; ROW-4771.md) ───────────────────────────────────
 async function s99(rig: Rig, w: World): Promise<void> {
   await rig.step(
@@ -12624,6 +12816,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S97')) await s97(rig, w);
     if (only?.includes('S98')) await s98(rig, w);
     if (only?.includes('S98T')) await s98t(rig, w);
+    if (only?.includes('S98U')) await s98u(rig, w);
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
@@ -12698,6 +12891,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S97')) await s97(rig, w);
     if (only?.includes('S98')) await s98(rig, w);
     if (only?.includes('S98T')) await s98t(rig, w);
+    if (only?.includes('S98U')) await s98u(rig, w);
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
