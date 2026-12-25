@@ -127,6 +127,33 @@ describe('B: step 3', () => {
       judge('3', three({ helperCount: 3, helpers: [h(1), h(2), h(3), { k: 4, offsetMs: 8000, seen: false }] })),
       /3 of the 4 helpers/,
     ));
+  it('helpers the start line holds for LOAD are NOT MEASURED, not red and not green', () => {
+    const v = judge(
+      '3',
+      three({
+        helpers: [
+          h(1),
+          h(2),
+          { ...h(3), bothAnswered: false, firstTyped: 0, messageTyped: 0, stateAtEnd: 'starting', waitingFor: 'load' },
+          h(4),
+        ],
+      }),
+    );
+    expect(v.notRun).toMatch(/NOT MEASURED.*1 helper/);
+    expect(v.pass).toBe(false);
+  });
+  it('a helper that waits for load but still answered everything is green', () =>
+    green(judge('3', three({ helpers: [h(1), h(2), h(3), { ...h(4), waitingFor: 'load' }] }))));
+  it('a helper held in the start line for another reason is still a failure', () =>
+    red(
+      judge(
+        '3',
+        three({
+          helpers: [h(1), h(2), h(3), { ...h(4), bothAnswered: false, stateAtEnd: 'starting', waitingFor: 'slot' }],
+        }),
+      ),
+      /not both answered/,
+    ));
   it('a helper held in the start line is a failure', () =>
     red(
       judge('3', three({ helpers: [h(1), h(2), h(3), { ...h(4), bothAnswered: false, stateAtEnd: 'starting' }] })),

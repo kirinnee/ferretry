@@ -5,6 +5,8 @@
  * must stand in the program's own transcript). All four helpers must exist, be sent to, and be answered, or the step is not green.
  * Fault it would have caught: a message to a fresh helper lost ("no live agent to type into").
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   type Ctx,
   type Facts,
@@ -23,6 +25,18 @@ import {
 } from '../ctx.ts';
 
 const OFFSETS_MS = [0, 2000, 5000, 8000] as const;
+
+/** What the daemon's start line says a ferret waits for ("load" = the machine's own pressure rule holds it), or '' when it says nothing. */
+const waitingFor = (ctx: Ctx, id: string): string => {
+  try {
+    const raw = JSON.parse(
+      readFileSync(join(ctx.world.fyHome, 'state', 'ferrets', id, 'start-queue.json'), 'utf8'),
+    ) as { waitingFor?: unknown };
+    return typeof raw.waitingFor === 'string' ? raw.waitingFor : '';
+  } catch {
+    return '';
+  }
+};
 
 export const s3: StepDef = {
   id: '3',
@@ -116,6 +130,7 @@ export const s3: StepDef = {
           answeredAt(ctx, h.id, msg) >= answeredAt(ctx, h.id, first) &&
           answeredAt(ctx, h.id, msg) > (s?.at ?? 0),
         stateAtEnd: await knownStateOf(ctx, h.id),
+        waitingFor: waitingFor(ctx, h.id),
         modelRequests: ctx.model.of(h.id).length,
         sentToAnsweredMs: both ? answeredAt(ctx, h.id, msg) - (s?.at ?? 0) : -1,
       });

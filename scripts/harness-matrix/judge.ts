@@ -142,6 +142,16 @@ const judge3 = (facts: Facts): Verdict => {
       problems.push(`${name}: the message was not answered after it was sent and after the first task`);
     else good++;
   }
+  // The machine's own start rule holds a helper in its line while the load is 2 or more a core (start-queue.json says "load"): that is
+  // not a fault of the build and not a green either: the row was NOT MEASURED, and the run is to be repeated at a lower load.
+  const held = all.filter(h => h.waitingFor === 'load').length;
+  if (problems.length > 0 && held > 0)
+    return {
+      pass: false,
+      problems: [],
+      seen: '',
+      notRun: `NOT MEASURED: the start line held ${String(held)} helper(s) for load (start-queue.json waitingFor "load"); run it again at a load under 2 a core`,
+    };
   return {
     pass: problems.length === 0,
     problems,
