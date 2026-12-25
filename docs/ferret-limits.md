@@ -372,7 +372,8 @@ look at the `PATH` they would see without us; a `PATH` anyone changed since is n
 inside another `chpwd` function (a name on `funcstack` is in `chpwd_functions`: the helper runs `cd` in a subshell to ask direnv, and
 would otherwise cache our `PATH`); a ferret's own `cd`, also in `( cd )`, `$( cd )`, a function of its own or an `eval`, is acted on.
 That sign needs zsh's `zsh/parameter` module, tried silently; where it cannot load, they act as if they had no sign, and the helper may
-reload more often (the first-order case, the rest holds). Each is there once however often the
+reload more often (the first-order case, the rest holds). A helper that is the function `chpwd` itself, not an entry in `chpwd_functions`, runs before
+ours and may reload more often. Each is there once however often the
 file is read. A function is not inherited by a new shell, so without this a
 `bash -c`, a script or a `bun`/`make` task would find a person's own `procps` first (a Nix wrapper's, or a project's through direnv).
 The order is a fact about Claude, not something we arrange: it writes one file per start hook and reads them in order, the person's

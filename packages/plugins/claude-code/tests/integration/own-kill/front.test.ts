@@ -305,6 +305,52 @@ for (const shell of shells) {
       }
     });
 
+    test.skipIf(shell !== 'zsh')(
+      'under ksh_arrays a person’s own chpwd functions all stay, in order, however often the file is read',
+      () => {
+        const w = world();
+        const options = join(w.dir, 'options.sh');
+        writeFileSync(options, 'setopt ksh_arrays\n');
+        const own = join(w.dir, 'own-fns.sh');
+        writeFileSync(own, "_mine1() { :; }; _mine2() { :; }; eval 'chpwd_functions+=(_mine1 _mine2)'\n");
+        const file = hook(w, 'env.sh', '');
+        for (const reads of [[file], [file, file]]) {
+          const out = run(shell, w, [options, own, ...reads], 'print -r -- "${chpwd_functions[*]}"').out;
+          expect(out.at(-1)).toBe('_fy_own_back _mine1 _mine2 _fy_own_front');
+        }
+      },
+    );
+
+    test.skipIf(shell !== 'zsh')(
+      'a ferret’s own IFS (a comma) does not make the helper’s cd look like the ferret’s',
+      () => {
+        const rows: number[][] = [];
+        for (const withUs of [false, true]) {
+          const w = world();
+          const file = join(w.dir, 'env.sh');
+          if (withUs) hook(w, 'env.sh', HELPER);
+          else writeFileSync(file, HELPER);
+          const ifs = join(w.dir, 'ifs.sh');
+          writeFileSync(ifs, "IFS=','\n");
+          run(shell, w, [ifs, file], 'true'); // a warm start in project A
+          run(shell, w, [ifs, file], `cd ${JSON.stringify(w.b)} && true`); // and B's cache filled once
+          writeFileSync(w.count, '');
+          const row: number[] = [];
+          for (let i = 0; i < 3; i += 1) {
+            run(
+              shell,
+              w,
+              [ifs, file],
+              `cd ${JSON.stringify(w.b)} && cd ${JSON.stringify(w.a)} && cd ${JSON.stringify(w.b)} && true`,
+            );
+            row.push(reloads(w));
+          }
+          rows.push(row);
+        }
+        expect(JSON.stringify({ withUs: rows[1] })).toBe(JSON.stringify({ withUs: rows[0] }));
+      },
+    );
+
     test('a PATH that anyone changed since is never touched by the giving back', () => {
       const w = world();
       const file = hook(w, 'env.sh', '');

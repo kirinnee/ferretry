@@ -141,9 +141,9 @@ const conversationHook = () => ({ type: 'command', command: claudeConversationCo
  * person's, and on resume). So at the start ours runs after a person's direnv helper; at a `cd` (zsh) our `_fy_own_back` runs before
  * the person's functions and `_fy_own_front` after them. Both stand back when the `cd` comes from INSIDE another chpwd function (a name
  * in `funcstack` is in `chpwd_functions`: a helper that runs `cd` in a subshell to ask direnv would otherwise see our `PATH` there and
- * cache it); a ferret's own `cd`, also in `( cd )`, `$( cd )` and a function of its own, is acted on. So the helper looks at the `PATH` it would see without us and reloads
- * exactly as often as without us (counted, also leaving a project for a folder with no `.envrc` and back). A helper that adds itself to
- * `chpwd_functions` AFTER this file was read comes after `_fy_own_front`; then it sees our `PATH` and may reload more often. If ours
+ * cache it); a ferret's own `cd`, also in `( cd )`, `$( cd )` and a function of its own, is acted on. So the helper looks at the
+ * `PATH` it would see without us and reloads exactly as often as without us (counted, also leaving a project for a folder with no
+ * `.envrc` and back). A helper that adds itself to `chpwd_functions` AFTER this file was read comes after `_fy_own_front`; then it sees our `PATH` and may reload more often. If ours
  * ever came first, only a `cd` into another direnv project falls back to what it was before; nothing breaks.
  *
  * The hook prints nothing, never fails a start, does nothing without `CLAUDE_ENV_FILE` and the folder our launch part named
@@ -154,7 +154,7 @@ const conversationHook = () => ({ type: 'command', command: claudeConversationCo
 const FRONT_FUNCTION = [
   ': "${_fy_own_was=}" "${_fy_own_set=}"',
   '_fy_own_inner() {',
-  '  local _fy_n',
+  '  local _fy_n IFS=" "',
   '  [ -n "${ZSH_VERSION-}" ] || return 1',
   '  zmodload zsh/parameter 2>/dev/null || return 1',
   '  for _fy_n in "${funcstack[@]-}"; do',
@@ -185,7 +185,7 @@ const FRONT_FUNCTION = [
   '  return 0',
   '}',
   '_fy_own_front',
-  `if [ -n "\${ZSH_VERSION-}" ]; then eval 'typeset -ga chpwd_functions; if (( \${+chpwd_functions} )); then chpwd_functions=(_fy_own_back "\${(@)\${(@)chpwd_functions:#_fy_own_back}:#_fy_own_front}" _fy_own_front); else chpwd_functions=(_fy_own_back _fy_own_front); fi'; fi`,
+  `if [ -n "\${ZSH_VERSION-}" ]; then eval 'typeset -ga chpwd_functions; if (( \${+chpwd_functions} )); then chpwd_functions=(_fy_own_back "\${(@)\${(@)chpwd_functions[@]:#_fy_own_back}:#_fy_own_front}" _fy_own_front); else chpwd_functions=(_fy_own_back _fy_own_front); fi'; fi`,
 ];
 /** The end word of the heredoc that carries {@link FRONT_FUNCTION} inside the hook text. */
 const FRONT_END = 'FY_OWN_KILL_END';
