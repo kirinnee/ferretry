@@ -9,6 +9,7 @@ import {
   BoardProjectIdSchema,
   CardMoved,
   CardMoving,
+  Course,
   LoopNowSources,
   RoundRoles,
   WorkDispatch,
@@ -109,6 +110,7 @@ export default implementDaemon(manifest, {
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
       product: 'ferretry',
       roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
@@ -178,8 +180,7 @@ export default implementDaemon(manifest, {
         config: () => kernel.config.file(defs.config),
         usage: () => ctx.uses.usage.current(),
         projects: () => ctx.uses.projects.current(),
-        // Loops (the round runner) contributes the live round ferrets through Board's own hook `board.round-roles`; Board never imports it.
-        roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+        course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       },
       {
@@ -232,7 +233,7 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now() as string,
     });
     const join = workJoinRead({
-      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
       standing: (caller, task) => world.service.standing(caller, task),
       store: world.store,
       projects: world.projectBoards,

@@ -1,0 +1,110 @@
+import { Database } from 'bun:sqlite';
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
+
+/**
+ * LOOPS STARTS OFF, AND A LOOP THAT WAS RUNNING LOSES NOTHING, on a real daemon with the real `fy`: a home that says no word of Loops (`work: on`
+ * alone, as a home from before the switch does) has it off after a restart; every row Loops keeps stays as it is; and once the owner says
+ * yes the loop is active again. A file of its own: it starts the daemon four times, and a test file may take 30 s.
+ */
+
+setDefaultTimeout(180_000);
+
+const LEAD = 'fx-lead';
+const LOOPS_ON = 'work: on\nplugins:\n  loops: on\n';
+/** Rounds need somebody else to review: two runtimes, none of them ever launched here. */
+const TWO_RUNTIMES = {
+  'config/logins/test.yaml': 'harness: claude-code\nstore: ferretry\n',
+  'config/profiles/plain.yaml': 'contents: []\n',
+  'config/runtimes/build.yaml': 'login: test\nprofile: plain\n',
+  'config/runtimes/check.yaml': 'login: test\nprofile: plain\n',
+};
+const SPEC = [
+  '# Make spec',
+  '## Goal\n\nSort the pine ledger.',
+  '## Done when\n\n- G1: the ledger is sorted',
+  '## Built check\n\n- run: true (proves G1)',
+  '## Fits with the open work\n\nnothing fits: a ledger of its own',
+  '## Approach\n\nSort the ledger by hand.',
+  '## Decisions\n\n- Keep the old order in a copy.',
+  '## Not doing\n\n- Any rewrite of the ledger format.',
+  '## Risk\n\n- Low: the copy is kept.\n',
+].join('\n\n');
+
+let daemon: RealDaemon;
+let folder: string;
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'fy-loops-off-'));
+  daemon = await bootRealDaemon([{ id: LEAD, mode: 'auto' }], TWO_RUNTIMES, { workOn: LOOPS_ON, restartable: true });
+});
+afterAll(async () => {
+  await daemon?.dispose();
+  if (folder !== undefined) await rm(folder, { recursive: true, force: true });
+});
+
+const ran = async (who: string, ...args: string[]) => {
+  const done = await daemon.fy(who, args);
+  expect(done.code, `fy ${args.join(' ')} (as ${who}): ${done.err}${done.out}`).toBe(0);
+  return done;
+};
+
+/** The owner writes `plugins.yaml`, and the daemon starts again on it: the plugins are chosen at boot. */
+const restartWith = async (text: string): Promise<void> => {
+  const put = await daemon.call('PUT', '/v1/config/file', { path: 'plugins.yaml', text });
+  expect(put.status, put.text).toBe(200);
+  await ran('owner', 'daemon', 'restart');
+};
+
+/** Every row Loops keeps, table by table. */
+const loopRows = (): Record<string, unknown[]> => {
+  const db = new Database(join(daemon.home, 'state/loops/loops.sqlite'));
+  try {
+    const tables = db
+      .query("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+      .all() as { name: string }[];
+    return Object.fromEntries(tables.map(({ name }) => [name, db.query(`SELECT * FROM "${name}"`).all()]));
+  } finally {
+    db.close();
+  }
+};
+
+const runState = async (id: string): Promise<unknown> =>
+  ((await ran('owner', 'round', 'status', id, '--json')).json as { state?: unknown }).state;
+
+/** A task with its plan approved, on a loop. */
+const onALoop = async (): Promise<string> => {
+  const flags = ['--kind', 'feature', '--ask', 'Please sort the ledger.', '--ask-source', 'https://example.test/pine'];
+  const made = await ran('owner', 'task', 'new', 'Pine ledger', ...flags, '--assignee', LEAD, '--json');
+  const { id } = (made.json as { task: { id: string } }).task;
+  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes'];
+  await ran(LEAD, 'task', 'triage', id, ...triage, '--loop-why', 'a wrong order is hard to see');
+  await ran('owner', 'task', 'stage', id, 'spec', '--reason', 'triaged');
+  const spec = join(folder, 'spec.md');
+  await writeFile(spec, SPEC);
+  await ran('owner', 'task', 'spec', id, '--file', spec);
+  await ran('owner', 'task', 'approve', id);
+  const roles = ['--builder', 'build', '--reviewer', 'check', '--lead', LEAD];
+  await ran(LEAD, 'round', 'start', id, '--folder', folder, ...roles);
+  return id;
+};
+
+describe('Loops starts off', () => {
+  it('after an update a home that never said yes has it off, and a running loop is all there when it is switched on', async () => {
+    const id = await onALoop();
+    expect(await runState(id)).toBe('active');
+
+    await restartWith('work: on\n');
+    const before = loopRows();
+    expect(JSON.stringify(before)).toContain(id);
+    const off = await daemon.fy('owner', ['round', 'status', id]);
+    expect(off.code).not.toBe(0);
+    expect(`${off.err}${off.out}`).toContain('Loops is turned off');
+    expect(loopRows()).toEqual(before);
+
+    await restartWith(LOOPS_ON);
+    expect(await runState(id)).toBe('active');
+  });
+});

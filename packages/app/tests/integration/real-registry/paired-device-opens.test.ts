@@ -129,10 +129,17 @@ describe('narrowing still narrows', () => {
       // The expectation is written out here, NOT computed with the daemon's own extractor (`inventorySurfacesOf`): a test
       // that asks the same function the daemon asks passes whatever that function drops (a preload that removed all eleven
       // Projects surfaces still passed). A full device sees every package except the ones named in DELIBERATELY_HIDDEN.
+      // One that starts off (its manifest says so) is listed and reads off: this owner turned on Work and nothing else.
+      const startsOff = (entry: SurfaceEntry): boolean => entry.manifest.startsOff === true;
       for (const entry of surfaces)
-        expect(fullStandings.get(entry.id)).toEqual(
-          DELIBERATELY_HIDDEN.has(entry.id) ? { state: 'blocked', reason: 'missing' } : { state: 'allowed' },
-        );
+        expect({ id: entry.id, ...fullStandings.get(entry.id) }).toEqual({
+          id: entry.id,
+          ...(DELIBERATELY_HIDDEN.has(entry.id)
+            ? { state: 'blocked', reason: 'missing' }
+            : startsOff(entry)
+              ? { state: 'blocked', reason: 'off' }
+              : { state: 'allowed' }),
+        });
       // The one deliberate exclusion, proved from the raw manifest (not the extractor): OpenCode's app half is empty, so it
       // declares no route, socket or tool and the daemon has nothing to show a device. Everything else declares something.
       for (const entry of surfaces) {
@@ -148,7 +155,7 @@ describe('narrowing still narrows', () => {
       expect(fullStandings.get('opencode')).toEqual({ state: 'blocked', reason: 'missing' });
       expect(fullStandings.get('projects')).toEqual({ state: 'allowed' });
       for (const id of CORE_IDS) expect(limitedStandings.get(id)).toEqual({ state: 'allowed' });
-      const hidden = surfaces.filter(entry => limitedStandings.get(entry.id)?.state === 'blocked');
+      const hidden = surfaces.filter(entry => !startsOff(entry) && limitedStandings.get(entry.id)?.state === 'blocked');
       expect(hidden.length).toBeGreaterThan(0);
       for (const entry of hidden)
         expect(limitedStandings.get(entry.id)).toEqual({ state: 'blocked', reason: 'missing' });

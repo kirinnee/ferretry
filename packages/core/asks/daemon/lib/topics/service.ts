@@ -1,10 +1,11 @@
-import { InMemoryReceipts } from '../../../contract/v2/index.ts';
+import { type AgendaRaise, InMemoryReceipts, type RaiseMeta } from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
-import type { Rest, TopicsContext, TopicsServiceDeps } from './context.ts';
+import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
 import * as itemWrites from './item-writes.ts';
 import * as lifecycle from './lifecycle.ts';
+import * as ownAgendaParts from './own-agendas.ts';
 import * as reads from './reads.ts';
 import * as topicWrites from './topic-writes.ts';
 
@@ -27,6 +28,11 @@ export class TopicsService {
     this.#ctx = { deps, creates: new KeyedQueue(), receipts: new InMemoryReceipts<unknown>() };
   }
 
+  /** Whether topics are off, asked at each call: a Request is then made with no topic. */
+  topicsOff(): boolean {
+    return topicsOff(this.#ctx);
+  }
+
   createTopic(...args: Rest<typeof topicWrites.createTopic>) {
     return topicWrites.createTopic(this.#ctx, ...args);
   }
@@ -39,6 +45,10 @@ export class TopicsService {
     return topicWrites.nearOpen(this.#ctx, ...args);
   }
 
+  ownAgendas(...args: Rest<typeof ownAgendaParts.ownAgendas>) {
+    return ownAgendaParts.ownAgendas(this.#ctx, ...args);
+  }
+
   replaceTopic(...args: Rest<typeof topicWrites.replaceTopic>) {
     return topicWrites.replaceTopic(this.#ctx, ...args);
   }
@@ -47,8 +57,9 @@ export class TopicsService {
     return agendaWrites.createAgenda(this.#ctx, ...args);
   }
 
-  raiseAgenda(...args: Rest<typeof agendaWrites.raiseAgenda>) {
-    return agendaWrites.raiseAgenda(this.#ctx, ...args);
+  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta) {
+    // Through this class's own `createAgenda`, as before the cut: a case that wraps it sees this raise.
+    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args));
   }
 
   oneOff(...args: Rest<typeof agendaWrites.oneOff>) {

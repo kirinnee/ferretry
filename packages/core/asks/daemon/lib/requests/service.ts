@@ -48,6 +48,7 @@ import { idNumber, idText } from '../store/rows.ts';
 import { insertAct, insertMessage, moveAsk } from '../store/statements.ts';
 import { pendingRefusal } from '../agenda-answers.ts';
 import { type TopicsService, whoOf } from '../topics/service.ts';
+import { NAME_THE_AGENDAS_TOPIC, requireNoneAllowed, topicOf } from '../topics/no-topic.ts';
 import { type ObjectDb, planObject } from '../topics/statements.ts';
 import {
   planDueRequests,
@@ -65,7 +66,7 @@ import {
 
 export interface RequestsServiceDeps {
   readonly store: AsksStorePort;
-  readonly topics: Pick<TopicsService, 'createTopic' | 'createAgenda'>;
+  readonly topics: Pick<TopicsService, 'createTopic' | 'createAgenda' | 'topicsOff'>;
   /** The asks service's own queue (one act at a time per ask) and its `close`: the exactly-once path a Request ends by. */
   readonly asks: Pick<AsksService, 'exclusive' | 'settleOverdue'>;
   readonly lineage: AskLineage;
@@ -132,7 +133,7 @@ export class RequestsService {
     return await this.#keyed(parsed.request.problemKey, () => this.#createLocked(caller, parsed, meta, raiseKey));
   }
 
-  /** What a fixed daemon part raises: the agenda and its Request fields in one call, on its topic or a small one of its own. */
+  /** What a fixed daemon part raises: the agenda and its Request fields in one call, on its topic or a small one of its own (on none while topics are off). */
   async raise(caller: string, input: RequestRaiseInput, meta: RequestMeta): Promise<RequestRaised> {
     const parsed = RequestRaiseSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -155,19 +156,29 @@ export class RequestsService {
         : undefined;
     if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
     return await this.#keyed(parsed.request.problemKey, async () => {
-      const topic =
-        parsed.topic ??
-        (receipt === undefined ? undefined : await this.#topicOfReceipt(receipt.result)) ??
-        (await this.#topicOf(caller, parsed, requestId));
+      const topic = parsed.topic ?? (await this.#topicFor(caller, parsed, requestId, receipt?.result));
       const agenda = this.#agendaOf(parsed, topic);
       return (await this.#createLocked(caller, agenda, meta, parsed.raiseKey, parsed.waiting)) as RequestRaised;
     });
   }
 
-  /** The topic a raise lands on: the open Request's own when the problem is already raised, else a small one made for it (D19). */
-  async #topicOf(caller: string, raise: RequestRaise, requestId: string): Promise<AskId> {
-    const found = await this.#joinable(raise.request.problemKey, 'part');
-    if (found?.topic_id != null) return idText(found.topic_id);
+  /**
+   * The topic a raise that names none lands on: the one the stamped raise answered with is on (so a replay never makes a topic of its own), or the
+   * open Request's when the problem is already raised, else a small one made for it (D19). `undefined` is NO topic: that Request is on none, or
+   * topics are off. The topic is part of the words a repeat is compared by, so a Request made while topics were off is found by the same raise
+   * after they are on, and the other way round.
+   */
+  async #topicFor(
+    caller: string,
+    raise: RequestRaise,
+    requestId: string,
+    stamped: string | undefined,
+  ): Promise<AskId | undefined> {
+    const found =
+      (stamped === undefined ? undefined : await this.#stampedRequest(stamped)) ??
+      (await this.#joinable(raise.request.problemKey, 'part'));
+    if (found?.topic_id != null) return topicOf(found);
+    if (this.deps.topics.topicsOff()) return undefined;
     const made = await this.deps.topics.createTopic(
       caller,
       {
@@ -179,18 +190,17 @@ export class RequestsService {
     return made.id;
   }
 
-  /** The topic the Request a stamped raise answered with lives on, so a replay never makes a topic of its own: `undefined` when it names none. */
-  async #topicOfReceipt(result: string): Promise<AskId | undefined> {
+  /** The Request a stamped raise answered with, as it is stored: `undefined` when it names none, or it is gone. */
+  async #stampedRequest(result: string): Promise<ObjectDb | undefined> {
     const { id } = JSON.parse(result) as Partial<RequestRaised>;
-    const row = id === undefined ? undefined : await this.deps.store.one<ObjectDb>(planObject(idNumber(id)));
-    return row?.topic_id == null ? undefined : idText(row.topic_id);
+    return id === undefined ? undefined : await this.deps.store.one<ObjectDb>(planObject(idNumber(id)));
   }
 
-  #agendaOf(raise: RequestRaise, topic: AskId): AgendaCreate {
+  #agendaOf(raise: RequestRaise, topic: AskId | undefined): AgendaCreate {
     return AgendaCreateSchema.parse({
       agenda: {
         title: raise.title,
-        topic,
+        ...(topic === undefined ? {} : { topic }),
         premise: raise.premise,
         context: raise.context,
         whereWeAre: raise.premise,
@@ -223,6 +233,9 @@ export class RequestsService {
     const who = whoOf(by, caller);
     const refused = raiserProblem(request.place, who, caller);
     if (refused !== undefined) throw new AskForbiddenError(refused);
+    // A raise a new Request would be refused for (no topic named while topics are on) joins none either.
+    if (parsed.agenda.topic === undefined)
+      requireNoneAllowed(this.deps.topics.topicsOff(), who, NAME_THE_AGENDAS_TOPIC);
     // How the expiry is spelled is decided BEFORE a join too: a raise that would be refused as a new Request never adds a waiter to one.
     const written = expiryOf(request, who.raisedBy === 'agent' ? 'ferret' : 'part');
     if ('problem' in written) throw new AskRefusedError(written.problem, 'invalid');

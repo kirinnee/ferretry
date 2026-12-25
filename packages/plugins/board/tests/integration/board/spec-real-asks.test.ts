@@ -714,7 +714,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(await toldAbout(id(61))).toEqual([
       expect.objectContaining({
         ferret: 'lead-61',
-        text: 'The owner approved the spec of &F61 (version 1): go on with it.',
+        text: `The owner approved the spec of &F61 (version 1): go on with it. When it is built and checked, finish it with \`fy task stage F61 built --reason "<what you checked>"\`.`,
       }),
     ]);
   });
@@ -1019,11 +1019,11 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       return lines[0]?.text ?? '';
     };
     expect(await lineOf(id(370), decided(id(370), 'no'))).toBe(
-      'The owner approved the spec of &F370 (version 1), with no loop: now build it yourself, run its checks and report.',
+      `The owner approved the spec of &F370 (version 1), with no loop: now build it yourself, run its checks, then finish it with \`fy task stage F370 built --reason "<what you checked>"\` and report.`,
     );
     const waits = await lineOf(id(371), decided(id(371), 'no'), [id(372)]);
     expect(waits).toStartWith(
-      'The owner approved the spec of &F371 (version 1), with no loop: it still waits for &F372. When it is free, build it yourself, run its checks and report.',
+      `The owner approved the spec of &F371 (version 1), with no loop: it still waits for &F372. When it is free, build it yourself, run its checks, then finish it with \`fy task stage F371 built --reason "<what you checked>"\` and report.`,
     );
     expect(waits).not.toContain('round');
     // "Loop: yes", and a decision that cannot be read: the order is as before.
@@ -1145,7 +1145,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     set.options.ferret = 'running';
     await set.lead.look();
     expect((await toldAbout(task)).map(line => line.text)).toEqual([
-      'The owner approved the spec of &F322 (version 1): go on with it.',
+      `The owner approved the spec of &F322 (version 1): go on with it. When it is built and checked, finish it with \`fy task stage F322 built --reason "<what you checked>"\`.`,
     ]);
   });
 
@@ -1256,7 +1256,9 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await wiring.service.approve(id(70), { version: 9 }, OWNER).catch(() => undefined);
     const told = await toldAbout(id(70));
     expect(told).toHaveLength(1);
-    expect(told[0]?.text).toBe('The owner approved the spec of &F70 (version 1): go on with it.');
+    expect(told[0]?.text).toBe(
+      `The owner approved the spec of &F70 (version 1): go on with it. When it is built and checked, finish it with \`fy task stage F70 built --reason "<what you checked>"\`.`,
+    );
   });
 
   /** EVERYTHING Asks was told to deliver, unfiltered: to whom, and the exact words. */
@@ -1279,7 +1281,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     {
       choice: 'approve',
       first: 81,
-      text: 'The owner approved the spec of &F81 (version 1): go on with it.',
+      text: `The owner approved the spec of &F81 (version 1): go on with it. When it is built and checked, finish it with \`fy task stage F81 built --reason "<what you checked>"\`.`,
       words: undefined,
     },
     {
@@ -1328,7 +1330,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await set.drain();
     expect(set.world.store.cards.get(id(75))?.work?.stage).toBe('spec');
     expect((await toldAbout(id(75))).map(line => line.text)).toEqual([
-      'The owner approved the spec of &F75 (version 1): it still waits for &F76; go on when it is free.',
+      `The owner approved the spec of &F75 (version 1): it still waits for &F76; go on when it is free. When it is built and checked, finish it with \`fy task stage F75 built --reason "<what you checked>"\`.`,
     ]);
   });
 
@@ -1338,7 +1340,9 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(await toldAbout(id(77))).toEqual([]);
     expect(notes).toHaveLength(1);
     expect(notes[0]?.text).toContain('could not tell lead-77');
-    expect(notes[0]?.text).toContain('The owner approved the spec of &F77 (version 1): go on with it.');
+    expect(notes[0]?.text).toContain(
+      `The owner approved the spec of &F77 (version 1): go on with it. When it is built and checked, finish it with \`fy task stage F77 built --reason "<what you checked>"\`.`,
+    );
   });
 
   test('a lead’s own yes is not the owner’s word: nobody is told "the owner approved"', async () => {

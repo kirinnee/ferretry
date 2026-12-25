@@ -141,13 +141,13 @@ export interface AsksApiV2 {
   /**
    * A one-off request's own small topic and its agenda (a code, a sign-in, a full disk), made once per `key` (a repeat answers the same
    * two ids). The agenda is found again by `find({ key: oneOffKey(key) })` and closed with `close` when the request ends.
-   * Absent on a build with no topics.
+   * While topics are off it makes the agenda alone, with no topic.
    */
   oneOff?(input: OneOffInput): Promise<OneOffRef>;
   /**
    * ONLY a fixed daemon part (Warden, the board, logins, detected prompts, held changes, health checks) raises a Request: an agenda that
    * blocks work, with its expiry and default (never an implicit yes). One per problem: a raise with the key an open Request holds JOINS it
-   * (`joined`; `covered` when a yes already given covers the late joiner). Any other caller is refused. Absent on a build with no topics.
+   * (`joined`; `covered` when a yes already given covers the late joiner). Any other caller is refused. While topics are off it has no topic.
    */
   raiseRequest?(input: RequestRaiseInput, meta: RequestMeta): Promise<RequestRaised>;
   /** A Request ends because its cause did (a reset, a signed-in-elsewhere): closed by its raiser with the reason written on it. */
@@ -162,14 +162,16 @@ export interface AsksApiV2 {
     { readonly push: true } | { readonly push: false; readonly reason: 'ended' | 'capped'; readonly again?: string }
   >;
   /**
-   * A STANDING topic (a project's owner approvals): made once per `key`, the same topic back on every later call. Absent on a build with no topics.
+   * A STANDING topic (a project's owner approvals): made once per `key`, the same topic back on every later call. ABSENT while topics are off
+   * (asked at each call): the caller then raises with no topic.
    */
-  standingTopic?(input: StandingTopicInput): Promise<AskId>;
+  standingTopic?: ((input: StandingTopicInput) => Promise<AskId>) | undefined;
   /**
    * An AGENDA on a topic (a question for the owner with its options, linked to the tasks it is about), raised ONCE per `meta.raiseKey`:
    * a second raise under the same key answers the agenda the first made, so the same question is never asked twice. The owner's reply
    * reaches this caller's `apply` and `answers` like any ask's. `tabs` hold the long words (a whole plan) as pages of the item, and its
-   * `context` is then what the item needs from the owner. Absent on a build with no topics.
+   * `context` is then what the item needs from the owner. An agenda that names no topic has none, whether topics are on or off: a plugin's
+   * question is never refused for it.
    */
   raiseAgenda?(agenda: AgendaRaise, meta: RaiseMeta): Promise<AskId>;
   /**

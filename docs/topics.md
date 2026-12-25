@@ -61,6 +61,11 @@ applied again by a queued act: that act is refused 409 and the landing commits f
 
 - Names its **topic**; has a **premise**, **context** and **whereWeAre** (Durian Markdown), **links** (tasks `F12`, artifacts: spec, plan, result)
   and a thread of **rounds** `{action, after}`. The current action is the last round's, so it is stored once.
+- **With the Topics plugin off an item is on no topic.** It is stored under its OWN id (`topic_id` = the item's id, never empty: an older build
+  refuses a rewrite of an empty one), so every read still answers a `topic` and `topic === id` means "none". No topic is made: a file that says
+  `newTopic` is taken without it, a Request and a one-off are the item alone. A topic that exists keeps its link when an item names it, and an
+  item written on an archived one still opens it. Nothing moves when topics are switched; a request sent again after the switch finds what it made. While
+  topics are on, a ferret's or the owner's new item names one, as before; a daemon part's question is taken without.
 - The **action** is always present: `got-it`, `later` (today's snooze), `choice` `{options[{id,label,detail}], recommended, why}` or `form` `{fields}`.
   A choice without options and a recommendation is refused.
 - Written WHOLE (`PUT /v1/agendas/:id`). Earlier rounds are history and cannot change. While the last round waits it is rewritten in
@@ -243,7 +248,7 @@ and stores a `page` key beside it. The shape, the ticks rules and the going-back
 `POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `GET /v1/topics/:id/previous`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `PUT /v1/agendas/:id/ticks`, `GET /v1/agendas/:id/previous`, `POST /v1/agendas/:id/answer`; Requests: `GET /v1/requests`, `POST /v1/agendas/:id/promote`, `POST /v1/requests/:id/end`.
 `fy topic new|show|put|ls` and `fy topic agenda new|show|put|ls|answer` (a file, YAML or JSON; `show --yaml` prints the file `put` takes back).
 Inside a ferret (`FY_SESSION_ID` set) `fy topic ls` prints `Yours:` — each of its own open topics with the items open on it, `id  [action]  title` — then the newest 20 topics that are not its own as `id  title` and `N more that are not yours`; with none of its own it says so and how to make one (`fy topic new --file t.yaml`). At the owner's terminal it prints every open topic, one `id  title` a line. The CLI reads every page of the list and the open items with the routes above; no route, schema or stored shape changed.
-A ferret is told how to make and rewrite a topic by the Asks instruction (`instructions/asks.md`, "Topics") and, after a compaction, to read its topics again (`compaction-text.ts`).
+A ferret is told how to make and rewrite a topic by the Asks instruction (`instructions/topics.md`, and `agenda-topics.md` for an item's topic) and, after a compaction, to read its topics again (`compaction-text.ts`).
 The start text also tells a ferret that the owner reads only the agenda (every answer and question is an item), to split a message into its wishes, and to write a topic's `premise` and `context` as one-line headers: for a ferret's own write the program holds that at 160 characters ([agenda.md](agenda.md#headers-are-one-short-line)).
 `fy request ls` lists the open Requests, soonest expiry first; `fy request end <id> --reason reset|signed-in-elsewhere|resolved|cleared` ends one whose cause ended (the route's rules decide who may).
 

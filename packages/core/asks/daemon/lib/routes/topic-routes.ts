@@ -28,6 +28,7 @@ import {
   isOwner,
   requireOwner,
 } from '../../../contract/v2/index.ts';
+import { ferretOf } from '@ferretry/core-gate/contract';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
@@ -154,6 +155,14 @@ export function topicRoutes(
     }),
     'GET /v1/agendas': guarded(async call => {
       const topic = queryValue(call.request, 'topic');
+      // `?ferret=<id>` instead of a topic: the open items that ferret raised, each with its topic. A ferret reads only its own.
+      const ferret = queryValue(call.request, 'ferret');
+      if (topic === undefined && ferret !== undefined) {
+        const caller = ferretOf(call);
+        if (caller !== undefined && caller !== ferret)
+          throw new NoEffectError(403, 'a ferret reads only its own items', 'forbidden');
+        return jsonResponse({ agendas: await service.ownAgendas(ferret) });
+      }
       if (topic === undefined) throw new NoEffectError(400, 'name the topic: ?topic=A12', 'invalid');
       const parsed = AskIdSchema.safeParse(topic);
       if (!parsed.success) throw new NoEffectError(400, 'the topic is not an ask id', 'invalid');
