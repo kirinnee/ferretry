@@ -74,8 +74,8 @@ const FORMED: Readonly<Record<string, string>> = {
   '## Fits with the open work': 'nothing fits: a badge of its own',
 };
 
-/** The spec a task needs to leave spec: the kind's own template written as the spec, then the owner's yes (which moves the task to work). */
-const approved = async (id: string): Promise<void> => {
+/** The kind's own template written as the task's plan, by `who`. */
+const planned = async (id: string, who = 'owner'): Promise<void> => {
   const kind = (await shown(id)).work?.kind ?? 'make';
   const template = await daemon.fy('owner', ['task', 'spec', '--template', kind]);
   expect(template.code, template.err).toBe(0);
@@ -88,8 +88,13 @@ const approved = async (id: string): Promise<void> => {
       .flatMap(line => (line.startsWith('## ') ? [line, FORMED[line] ?? 'said', ''] : [line]))
       .join('\n'),
   );
-  const written = await daemon.fy('owner', ['task', 'spec', id, '--file', file]);
+  const written = await daemon.fy(who, ['task', 'spec', id, '--file', file]);
   expect(written.code, written.err).toBe(0);
+};
+
+/** The spec a task needs to leave spec, then the owner's yes (which moves the task to work). */
+const approved = async (id: string): Promise<void> => {
+  await planned(id);
   const said = await daemon.fy('owner', ['task', 'approve', id]);
   expect(said.code, said.err).toBe(0);
   should((await shown(id)).work?.stage).equal('work');
@@ -133,6 +138,39 @@ describe('fy task triage and fy task stage', () => {
     expect(tiny.code, tiny.err).toBe(0);
     should(tiny.out).containEql(`&${id} triaged — tiny, low risk and clear: it is at work`);
     should((await shown(id)).work).containEql({ kind: 'make', stage: 'work' });
+  });
+
+  it('should let a ferret call a colour tiny, and hold it to a plan for the sign-in, with one item that says why', async () => {
+    const TINY = ['--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'no', '--loop-why', 'one line'];
+    const lamp = await newTask('Porch colour', 'Make the porch lamp blue.', 'the owner');
+    const begun = await daemon.fy('f1', ['task', 'triage', lamp, ...TINY]);
+    expect(begun.code, begun.err).toBe(0);
+    should((await shown(lamp)).work?.stage).equal('work');
+
+    const id = await newTask('Garden guests', 'Keep my guests signed in for a month.', 'the owner');
+    const refused = await daemon.fy('f1', ['task', 'triage', id, ...TINY]);
+    expect(refused.code).not.toBe(0);
+    should(refused.err).containEql(
+      `&${id} is about the sign-in ("signed in"), which always gets a plan first and a second look`,
+    );
+    should((await shown(id)).work?.stage).equal('triage');
+
+    // The command as it is printed, with its one line filled in.
+    const said = /run `fy ([^`]+) --loop-why "<one line>"`/u.exec(refused.err)?.[1] ?? '';
+    const taken = await daemon.fy('f1', [...said.split(' '), '--loop-why', 'it lets people in']);
+    expect(taken.code, taken.err).toBe(0);
+    const moved = await daemon.fy('f1', ['task', 'stage', id, 'spec', '--reason', 'triaged']);
+    expect(moved.code, moved.err).toBe(0);
+    await planned(id, 'f1');
+    should((await shown(id)).work?.stage).equal('spec');
+
+    const items = await daemon.fy('owner', ['agenda', 'ls', '--ferret', 'f1']);
+    const ours = items.out.split('\n').filter(line => line.includes('Approve the plan'));
+    expect(ours, items.out).toHaveLength(1);
+    const item = await daemon.fy('owner', ['agenda', 'show', /A\d+/u.exec(ours[0] ?? '')?.[0] ?? '']);
+    should(item.out).containEql(
+      'This is about the sign-in, so I show you the plan first, and another ferret checks it.',
+    );
   });
 
   it('should refuse what the rules refuse, in a sentence with its code, and leave the task where it was', async () => {

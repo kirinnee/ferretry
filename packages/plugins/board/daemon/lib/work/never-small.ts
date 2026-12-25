@@ -226,6 +226,87 @@ const MONEY_AMOUNT =
 const MONEY_WORDS =
   /\b(?:pric(?:e|es|ed|ing)|(?<!\bin )charg(?:e|es|ed|ing)|pay(?:s|ing|ments?)?(?! attention)|paid|fees?|billing|invoices?|dollars?|euros?|(?:monthly|yearly|annual|cancel(?:s|led|ling)?(?: \w+)?) subscriptions?|subscriptions? (?:fee|plan|price|per|a (?:month|year)))\b/iu;
 
+/** What a wish speaks of, as a sentence names it. The owner: "Yes, only these four". */
+export type NeverTiny = 'the sign-in' | 'money' | 'deleting something' | 'going live';
+
+/** A part of a page: "the login page", "the payment button", "delete the notes column" change how it looks or reads. */
+const PART = '(?:column|button|heading|tab|icon|page|title|field|menu)s?\\b';
+/** Behind one of these a word is a name and no deed: "the log in the sidebar", "the plus sign in the toolbar", "the last deploy". */
+const NAMED = '(?<!\\b(?:the|a|an|this|that|its|my|your|each|every|last|next|no|plus|minus) )';
+/** Money in a wish: a word for it. An amount is {@link MONEY_AMOUNT}. */
+const PAID =
+  'refunds?|payments?|invoices?|billing|paid|discounts?|(?:monthly|yearly|annual) subscriptions?|subscriptions? (?:fee|plan|price)s?';
+/** What is kept, as the end of "delete …": "delete the button" takes nothing away that is kept. */
+const KEPT =
+  '\\b(?: [\\w-]+){0,3} (?:entries|rows|records|data|users|accounts|notes|messages|photos|history|everything|files)\\b';
+/** Only from what is shown: "remove the notes column", "remove the history from the menu". */
+const ONLY_SHOWN = `(?! ${PART}| from (?:the|this|my) (?:[\\w-]+ )?${PART})`;
+/** "When I delete notes, the list jumps" tells what happens; it asks for no deleting. */
+const TOLD = '(?<!\\b(?:when|if|after|before|while|once) (?:i|you|we|they) )';
+
+/**
+ * WHAT A WISH ASKS TO BE DONE, for the triage. The words above are made for files and code: held against wishes they named 11 of 40
+ * harmless ones ("the session list is too narrow"), so a wish is read for the DEED. Words in quotes are a text on a page and say nothing.
+ * ONLY the owner's four stand here, and in doubt a wish is none of them: a deed it does not know stays as small as its ferret says. Every
+ * pattern is bounded, because a wish may be 64 KB long.
+ */
+const NEVER_TINY: readonly { readonly what: NeverTiny; readonly deeds: readonly RegExp[] }[] = [
+  {
+    what: 'the sign-in',
+    deeds: [
+      /\b(?:signed|logged) (?:in|out)\b/iu,
+      new RegExp(
+        `${NAMED}\\b(?:sign(?:s|ing)? (?:in|out|up)|log(?:s|ging)? (?:in|out))\\b(?! (?:the|a|an|its|this|that|${PART})\\b)`,
+        'iu',
+      ),
+      new RegExp(
+        `\\b(?:(?:sign|log)-(?:in|out|on|up)|log(?:in|out)s?|signin|passwords?|passkeys?|passcodes?|credentials?|two-factor)\\b(?! ${PART})`,
+        'iu',
+      ),
+      /\b(?:typ(?:e|es|ing)|enter(?:s|ing)?|ask(?:s|ed)? for) (?:their|your|my) codes?\b/iu,
+    ],
+  },
+  {
+    what: 'money',
+    deeds: [
+      MONEY_AMOUNT,
+      new RegExp(`\\b(?:${PAID})\\b(?! ${PART})`, 'iu'),
+      /\bcharg(?:e|es|ed|ing) (?:the |a |their |each |every )?(?:cards?|customers?|people|users?|guests?|members?|buyers?)\b/iu,
+    ],
+  },
+  {
+    what: 'deleting something',
+    deeds: [
+      new RegExp(`${TOLD}\\b(?:delet|eras|wip|purg|remov)(?:e|es|ed|ing)${KEPT}${ONLY_SHOWN}`, 'iu'),
+      new RegExp(`${TOLD}\\bthrow(?:s|ing)? away${KEPT}${ONLY_SHOWN}`, 'iu'),
+    ],
+  },
+  {
+    what: 'going live',
+    deeds: [
+      new RegExp(
+        `${NAMED}\\bdeploy(?:s|ed|ing)?\\b(?! ${PART})|\\bgo(?:es|ing)? live\\b|\\b(?:in)?to production\\b`,
+        'iu',
+      ),
+      /\b(?:put|bring|get)\b[^.!?\n]{0,40}\b(?:online|live)\b(?= ?(?:[.!?,]|$|for |now|to|when|as |and |on ))/iu,
+      /(?:^|[.!?,] ?|\b(?:please|then|and) )(?:publish (?:it|this|the|a|my|version|v?\d)|release (?:the |a |this )?(?:new |next )?(?:version|v?\d))\b/iu,
+    ],
+  },
+];
+
+const QUOTED = /"[^"\n]{0,200}"|“[^“”\n]{0,200}”|„[^„“”\n]{0,200}[“”]|`[^`\n]{0,200}`/gu;
+
+/** The first deed of a wish that is never tiny, with the words that say it; `undefined` when none is known. */
+export const neverTinyIn = (wish: string): { readonly what: NeverTiny; readonly words: string } | undefined => {
+  const said = wish.replace(QUOTED, ' ');
+  for (const { what, deeds } of NEVER_TINY)
+    for (const deed of deeds) {
+      const words = deed.exec(said)?.[0];
+      if (words !== undefined) return { what, words: words.replace(/^[.!?, ]+/u, '') };
+    }
+  return undefined;
+};
+
 /** Whether a line of a plan speaks of money, code spans (`$1`) left out: read in EVERY part of it, where the other words would say too much. */
 export const speaksOfMoney = (line: string): boolean => {
   const said = line.replace(/`[^`\n]*`/gu, ' ');
