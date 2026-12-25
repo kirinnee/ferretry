@@ -4,16 +4,21 @@
  * breaker trip stalls it under a hold a free slot or a new round start does not clear.
  */
 import { describe, expect, test } from 'bun:test';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { LoopRunMembershipSchema } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { workSpecOf } from '../../../board/contract/index.ts';
 import { boardTask, NOW } from '../../../board/tests/support/board.ts';
 import { roundWork, workWorld } from '../../../board/tests/support/work.ts';
 import { triage } from '../../../board/tests/unit/work/fixtures.ts';
 import { heldAskKey, loopsAskCardOf } from '../../contract/index.ts';
+import { moneyItems } from '../../daemon/lib/items/money-items.ts';
 import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { tripKey } from '../../daemon/lib/rounds/breaker.ts';
 import { judgePassedOn } from '../../daemon/lib/rounds/judged.ts';
+import { moneyRecovery } from '../../daemon/lib/rounds/money-recovery.ts';
 import { itemsRig } from '../support/items-rig.ts';
+import { moneyWorld } from '../support/money-world.ts';
 import { HEAD_A, HEAD_B, HEAD_C, SPEC } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
@@ -23,8 +28,9 @@ type Setup = (
   adapter: ReturnType<typeof boardAdapter>,
 ) => void;
 
-async function composed(over: object = {}, setup?: Setup) {
-  const task = boardTask({
+/** A task at work under an approved spec, led by `fy-lead`: F12 unless told otherwise. */
+const taskAtWork = (over: object = {}) =>
+  boardTask({
     id: 'F12',
     owner: 'fy-lead',
     assignee: 'fy-lead',
@@ -36,7 +42,10 @@ async function composed(over: object = {}, setup?: Setup) {
     },
     ...over,
   });
-  const world = workWorld([task]);
+
+/** The real Board over these tasks, as Loops reaches it. */
+function boardOver(tasks: Parameters<typeof workWorld>[0]) {
+  const world = workWorld(tasks);
   const port = {
     card: async (id: string) => (await world.board.card(id as never)).card,
     act: async (ferret: string, id: string, action: never) => ({
@@ -45,7 +54,11 @@ async function composed(over: object = {}, setup?: Setup) {
     }),
     work: roundWork(world),
   };
-  const adapter = boardAdapter(() => port as never);
+  return { world, adapter: boardAdapter(() => port as never) };
+}
+
+async function composed(over: object = {}, setup?: Setup) {
+  const { world, adapter } = boardOver([taskAtWork(over)]);
   const run = await rig(CONFIG, fakes => {
     fakes.board = adapter;
     setup?.(fakes, world, adapter);
@@ -255,5 +268,94 @@ describe('the judge records the pass; a Board move does not', () => {
     const judged = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
     expect(await judged('F12', HEAD_A)).toBe(true);
     expect(await judged('F12', HEAD_B)).toBe(false);
+  });
+});
+
+/** A loop at work on `id`, with one ferret that has spent $3.10 of the $3.00 of its run: the real money watch and runner over the real Board. */
+async function overItsLimit(id: string, kind: string) {
+  const { world, adapter: board } = boardOver([taskAtWork(), taskAtWork({ id, kind })]);
+  const w = await moneyWorld();
+  // The runner and the money watch hold this object: from here on it is the real Board that answers them.
+  Object.assign(w.r.fakes.board, board);
+  w.deps.facts = async (task: string) => await board.facts(task);
+  const at = w.r.fakes.now;
+  await w.r.runs.start('fy-lead', 'start-2', { task: id, project: 'unfiled', lead: 'fy-lead', config: CONFIG, at });
+  const run = await w.r.runs.get(id);
+  if (run === undefined) throw new Error('no run');
+  await w.add('builder', 0.5);
+  const seat = w.records.get('builder');
+  const spend = w.spends.get('builder');
+  if (seat === undefined || spend === undefined || !('cost' in spend)) throw new Error('no ferret');
+  w.records.set('b12', {
+    ...seat,
+    id: 'b12' as never,
+    loopRun: LoopRunMembershipSchema.parse({ task: id, generation: run.generation }),
+  });
+  w.spends.set('b12', { ...spend, cost: { usdMicros: 3_100_000, unpricedCalls: 0 } });
+  await w.store.admit({
+    id: 'b12',
+    task: id,
+    generation: run.generation,
+    project: run.project,
+    startedAt: at,
+    endedAt: null,
+    live: true,
+  });
+  return { w, world, board, run };
+}
+
+describe.each([
+  ['F13', 'feature'],
+  ['B12', 'bug'],
+  ['I12', 'infra'],
+  ['C7', 'chore'],
+] as const)('the money limit of one run, on %s (%s)', (id, kind) => {
+  test('at $3.10 of $3.00: stopped, held on the Board, one money item, a card with Go on, and Go on works', async () => {
+    const { w, world, board, run } = await overItsLimit(id, kind);
+    await w.money.tick();
+    await w.r.ticks(1);
+    await w.money.tick();
+
+    expect(w.stopped).toEqual(['b12']);
+    const [stop, ...more] = await w.store.stops();
+    if (stop === undefined) throw new Error('no stop');
+    expect(more).toHaveLength(0);
+    expect(stop.runs.map(each => each.task)).toEqual([id]);
+    expect((await w.r.runs.get(id))?.state).toBe('tripped');
+    const held = await board.hold(id);
+    expect(held?.stage).toBe('stalled');
+    expect(held?.hold?.ask).toStartWith(`loops.trip:${id}:g${String(run.generation)}:`);
+
+    // The money item, through the check of ids and words of the real Asks.
+    const asks = new StubAsksV2Store().view('loops');
+    const refused: string[] = [];
+    await moneyItems({
+      asks: () => asks,
+      displayZone: () => 'America/Los_Angeles',
+      recoveryPending: async () => true,
+      warn: (_what, detail) => void refused.push(detail.error ?? ''),
+    }).reconcile([stop]);
+    expect(refused).toEqual([]);
+    expect((await asks.find({ state: ['open'] })).rows).toHaveLength(1);
+
+    // The stopped-loop item, with its buttons.
+    const r = itemsRig();
+    r.world.tripped = [{ task: id, generation: run.generation, lead: 'fy-lead' }];
+    r.world.leads.set(id, 'fy-lead');
+    if (held !== undefined) r.world.holds.set(id, held);
+    await r.items.reconcile();
+    const round = Number(held?.hold?.ask.split(':').at(-1));
+    expect(r.raised.map(each => each.key)).toEqual([heldAskKey(id, run.generation, round)]);
+    expect(loopsAskCardOf(r.raised[0]?.key)).toMatchObject({ kind: 'held', task: id, hold: held?.hold?.ask });
+
+    // The card behind the money item offers Go on; pressing it releases the money hold, and the Board takes the owner's answer.
+    const recovery = moneyRecovery({ money: w.money, store: w.store, runs: w.r.runs, ferrets: w.ferrets, board });
+    const shown = (await recovery.read(stop.key)).runs[0];
+    expect(shown).toMatchObject({ task: id, state: 'held', continuation: { kind: 'hold', ask: held?.hold?.ask } });
+    expect(shown?.money?.allowAvailable).toBe(true);
+    await w.money.allow(id, await w.money.snapshot(id));
+    expect((await w.store.run(id, run.generation))?.stopKey).toBeNull();
+    await world.work.hold(id as never, { ask: held?.hold?.ask ?? '', choice: 'more-rounds' }, { kind: 'owner' });
+    expect((await board.hold(id))?.stage).toBe('work');
   });
 });

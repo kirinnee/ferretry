@@ -12,7 +12,6 @@
 import {
   type ApplyingAnswer,
   type AsksApiV2,
-  AskConflictError,
   AskForbiddenError,
   AskIdSchema,
   isOwner,
@@ -37,7 +36,10 @@ import {
   type SpecEffects,
   type SpecTold,
 } from './lib/work/spec-service.ts';
+import type { LeadLines } from './lib/work/lead-lines.ts';
+import { roundsByHand, startsItsRounds } from './lib/work/rounds-by-hand.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
+import type { TellLead } from './tell-lead.ts';
 
 /** What applying one answer came to, in the words `wiring.ts`'s apply hook speaks. */
 export type SpecApplied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
@@ -53,10 +55,15 @@ export interface SpecWiringPorts {
   readonly asks: Pick<
     AsksApiV2,
     'raiseAgenda' | 'find' | 'close' | 'topicFields' | 'setTopicAutonomy' | 'standingTopic'
-  > &
-    Partial<Pick<AsksApiV2, 'tell'>>;
+  >;
+  /** Sends a line to the task's ferret, as the owner; absent when Asks cannot. */
+  readonly tell: TellLead | undefined;
+  /** Whether a line may be sent now: one to a stopped ferret may have to wait. */
+  readonly lines: Pick<LeadLines, 'judge'>;
   /** Whether the board itself starts approved work (`work.dispatch` is on): the lead is then not asked to do what a helper is started for. */
   readonly dispatching?: () => boolean;
+  /** Whether Loops is on, so that a task can have rounds at all. */
+  readonly rounds?: () => boolean;
   /** A note on a task by the board, once per `requestId`: where the owner's word is written when no lead can be told. */
   readonly note?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   /** A project's name, for the title of its standing approvals topic (its id when none is known). */
@@ -78,7 +85,7 @@ const sendIdOf = (told: SpecTold): string => {
 };
 
 /** What the task's lead is told, in one or two plain sentences. */
-const leadLine = (told: SpecTold, boardStarts: boolean): string => {
+const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean): string => {
   const ref = formatTaskRef({ id: told.task.id });
   const plan = `the spec of ${ref} (version ${String(told.version)})`;
   if (told.verb === 'approve') {
@@ -90,6 +97,11 @@ const leadLine = (told: SpecTold, boardStarts: boolean): string => {
       return blocked
         ? `The owner approved ${plan}: it still waits for ${waiting}, and the board starts it when it is free.`
         : `The owner approved ${plan}: the board starts it.`;
+    // "Go on with it" was read as "build it yourself": the ferret that starts the rounds is told that step.
+    if (rounds && startsItsRounds(told.task))
+      return blocked
+        ? `The owner approved ${plan}: it still waits for ${waiting}. When it is free, ${roundsByHand(told.task)}`
+        : `The owner approved ${plan}: now ${roundsByHand(told.task)}`;
     return blocked
       ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`
       : `The owner approved ${plan}: go on with it.`;
@@ -104,14 +116,15 @@ const leadLine = (told: SpecTold, boardStarts: boolean): string => {
 export function specWiring(wiring: SpecWiringPorts) {
   /**
    * The owner's word on a plan reaches the task's LEAD once, through Asks' own `tell` (its outbox: one row per send id, kept across restarts,
-   * sent until it is taken, a sleeping or ended ferret included). It is written before the answers feed moves its cursor past the answer, and a
+   * sent until it is taken). A line there speaks as the owner and starts a stopped ferret, so `lines` says first whether it may be sent now. It is written before the answers feed moves its cursor past the answer, and a
    * replay of the same answer is the same send id, so it is never twice and, once the write is done, never none. A lead that cannot be named,
    * or an Asks that cannot tell, is never silent: the word is noted on the task, where the page already says to write the lead a line.
    */
   const told = async (event: SpecTold): Promise<void> => {
-    const line = leadLine(event, wiring.dispatching?.() === true);
+    const boardStarts = wiring.dispatching?.() === true;
+    const line = leadLine(event, boardStarts, wiring.rounds?.() === true);
     const lead = event.task.owner;
-    const tell = wiring.asks.tell;
+    const { tell } = wiring;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {
       await wiring.note?.(
         event.task.id,
@@ -124,11 +137,9 @@ export function specWiring(wiring: SpecWiringPorts) {
       return;
     }
     try {
-      await tell(lead, line, sendIdOf(event));
+      if ((await wiring.lines.judge({ ...event, line, boardStarts, sendId: sendIdOf(event) })) === 'tell')
+        await tell(lead, line, sendIdOf(event));
     } catch (error) {
-      // The same send id with other words (another lead, the dispatch switch turned between the first try and a replay) is refused by Asks for
-      // good, and it means the line is ALREADY stored: that is told, not "try again" (which would hold every answer of the owner's behind it).
-      if (error instanceof AskConflictError) return;
       const why = error instanceof Error ? error.message : String(error);
       // An answer of the owner's comes through the feed: it is not finished until the lead is told, and the feed tries it again. A yes typed at
       // the machine is written and cannot be asked again (a second one is "approved already"): the word is noted on the task instead.
