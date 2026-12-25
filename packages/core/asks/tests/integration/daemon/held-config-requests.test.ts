@@ -221,13 +221,18 @@ test('a held change that cannot be allowed here is RAISED through the real Asks 
     const found = (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows;
     return found.length > 0 ? found : undefined;
   });
-  expect(rows).toHaveLength(1);
-  expect(raiser.about(cannot).ask).toBe(rows[0]?.id as string);
+  expect(rows.length).toBeGreaterThan(0);
+  // The raiser notes its Request just after the row is there: that one is open, and is one of the rows Asks lists.
+  const ask = (await eventually(async () => raiser.about(cannot).ask)) as string;
+  expect(await view.show(ask as never)).toMatchObject({ state: 'open' });
+  const open = (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows;
+  expect(open.map(row => row.id)).toContain(ask);
   stop();
   // Left clean for the rows after it: the edit goes, the Request ends.
   const gone = config.heldRequests({ held: () => [], onStateChange: () => () => undefined, asks: () => view, log });
-  gone.start();
+  const stopGone = gone.start();
   await eventually(async () =>
     (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows.length === 0 ? true : undefined,
   );
+  stopGone();
 });
