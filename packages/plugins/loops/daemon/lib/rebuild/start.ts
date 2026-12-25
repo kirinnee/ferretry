@@ -135,6 +135,13 @@ const afterThePush = (plan: Pick<ReadPlan, 'goals' | 'checks' | 'onGitHub'>): st
   return ` Must be green on GitHub after the push: ${plan.onGitHub.map(check => check.name).join(', ')}.${goals}`;
 };
 
+/** Twelve letters are enough for git, and the 28 saved leave room for what GitHub still has to show. */
+const pickOf = (sha: string): string => `\`git cherry-pick ${sha.slice(0, 12)}\``;
+
+/** Where a pass of this loop lives, read at any later time: never on the lead's own branch by itself, and always kept under its own ref. */
+export const besideWords = (sha: string): string =>
+  `Beside your branch, not on it, until you take it: ${pickOf(sha)}.`;
+
 /**
  * What the lead is told of a pass: THE commit, where it stands and what is still theirs to do. `undefined`: not a pass of this loop.
  * The task's note keeps all of it; the message is cut at 300 letters (`forLead`), so what the lead must DO stands first.
@@ -152,8 +159,7 @@ export const passWords =
     );
     const facts = await deps.board.facts(entry.task);
     const plan = facts === undefined ? undefined : planOf(facts);
-    // Twelve letters are enough for git, and the 28 saved leave room for what GitHub still has to show.
-    const pick = `\`git cherry-pick ${sha.slice(0, 12)}\``;
+    const pick = pickOf(sha);
     const [take, where] = !landed.ok
       ? [
           pick,

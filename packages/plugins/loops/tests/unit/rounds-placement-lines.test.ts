@@ -79,6 +79,23 @@ describe('the wiring answers where a PASSED run lives, and nothing for any other
     }
   });
 
+  test('a passed run of the REBUILD loop is never said to be on the branch of the lead: its commit is not there until the lead takes it', async () => {
+    const wiring = await wire();
+    const passed = {
+      state: 'passed',
+      lead: 'fy-lead',
+      config: { folder: '/work/lead', branch: 'cache-warmup-reader', loop: 'rebuild' },
+    } as never;
+    const spy = spyOn(RunStore.prototype, 'get').mockResolvedValue(passed);
+    try {
+      expect(await wiring.placed('F12', SHA)).toBe(
+        'Beside your branch, not on it, until you take it: `git cherry-pick 3c9d7e5a1b2f`.',
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('a passed run of which nothing is known (the branch it was given is "main", the Board is off) says nothing', async () => {
     const wiring = await wire();
     const spy = spyOn(RunStore.prototype, 'get').mockResolvedValue(run('passed', 'main'));

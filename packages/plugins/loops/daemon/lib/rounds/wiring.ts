@@ -45,6 +45,7 @@ import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
 import type { LoopReadService } from '../rebuild/loop-read-service.ts';
 import { buildLoopRead } from '../rebuild/loop-read-wiring.ts';
+import { besideWords } from '../rebuild/start.ts';
 import { todaysStandstills } from '../rebuild/todays-standstills.ts';
 import { type RebuildWiring, buildRebuild } from '../rebuild/wiring.ts';
 import type { UsageApi } from '@ferretry/plugin-usage/contract';
@@ -233,7 +234,9 @@ export function buildRounds(input: {
     waitsFor: rebuild.waitsFor,
   });
   const placed = async (task: string, sha: string): Promise<string | undefined> => {
-    if ((await runs.get(task))?.state !== 'passed') return undefined;
+    const run = await runs.get(task);
+    if (run?.state !== 'passed') return undefined;
+    if (rebuild.elsewhere.owns(run)) return besideWords(sha);
     const words = placementWords(await readPlacement({ runs, board, git }, task, sha, false));
     return words === '' ? undefined : words;
   };
