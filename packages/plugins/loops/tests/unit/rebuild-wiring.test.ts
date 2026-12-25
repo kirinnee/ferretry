@@ -84,7 +84,10 @@ describe('the loop as it is wired', () => {
     run('F1', 'own');
     run('F2');
 
-    const limits = (await wiring.rebuild.now.all()).map(each => [each.task, 'of' in each.now ? each.now.of : undefined]);
+    const limits = (await wiring.rebuild.now.all()).map(each => [
+      each.task,
+      'of' in each.now ? each.now.of : undefined,
+    ]);
 
     expect(Object.fromEntries(limits)).toEqual({ F1: 3, F2: 5 });
   });

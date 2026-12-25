@@ -37,7 +37,11 @@ describe('the database could not be opened', () => {
 
   test('the daemon as the host builds it opens the kernel worker; a read answers 200 with an empty page', async () => {
     const gate = new StandInAdmission(() => ownerStanding());
-    const host = await testHost({ plugins: [loopsDaemonAsBuilt], gate, fakes: { ferrets: new FakeFerrets(), board: {} } });
+    const host = await testHost({
+      plugins: [loopsDaemonAsBuilt],
+      gate,
+      fakes: { ferrets: new FakeFerrets(), board: {} },
+    });
     const answer = await host.request('GET', '/v1/loops', {});
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.body as string)).toEqual({ rows: [], nextCursor: null, halted: null });
