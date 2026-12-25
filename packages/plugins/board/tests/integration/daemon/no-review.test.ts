@@ -144,6 +144,22 @@ describe('a task no review can run for', () => {
     await w.host.stop();
   });
 
+  test('a yes does not cover a commit made after the question: the item stays, and the next one names the new commit', async () => {
+    const w = await world();
+    await w.build();
+    w.head.sha = 'b'.repeat(40);
+    await expect(w.press('accept', 'click-1')).rejects.toThrow('have not been shown all of the work');
+    expect((await w.task())?.work?.stage).toBe('work');
+    expect(w.items().map(item => item.state)).toEqual(['open']);
+    await w.build();
+    expect(w.items().filter(item => item.state === 'open')).toHaveLength(1);
+    await w.press('accept', 'click-2');
+    const built = await w.task();
+    expect(built?.work?.stage).toBe('built');
+    expect(JSON.stringify(built?.history)).toContain('at bbbbbbbbbb');
+    await w.host.stop();
+  });
+
   test('with a second runtime there is no item, only the ordinary next step', async () => {
     const w = await world();
     w.machine.oneRuntime = false;

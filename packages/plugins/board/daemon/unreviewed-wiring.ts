@@ -72,6 +72,14 @@ const WHY: Readonly<Record<NoRoundsWhy, string>> = {
 
 const asCode = (name: string): string => `\`${name}\``;
 
+/** The owner reads the risk of what nobody checked; a low one is not worth a line. */
+const riskWords = (task: Task): string => {
+  const risk = task.work.triage?.risk;
+  return risk === undefined || risk.level === 'low'
+    ? ''
+    : `Risk by its triage: ${[risk.level, ...risk.tags].join(', ')}.`;
+};
+
 /** What git says of the change, for the owner: the size as it is, and whose hands it cannot know. */
 const changeWords = (change: RealChange): string => {
   if (change.kind !== 'read') return change.kind === 'unread' ? `What changed cannot be read: ${change.why}.` : '';
@@ -142,7 +150,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
         topic: await topicOf(task),
         about: 'Built, not reviewed',
         premise: `Its ferret says ${ref} is built; nobody else has looked. No review can run here: ${WHY[why]}.`,
-        context: [`Task: ${ref}`, changeWords(change), linked, HOW_TO_GET_REVIEWS[why]]
+        context: [`Task: ${ref}`, changeWords(change), linked, riskWords(task), HOW_TO_GET_REVIEWS[why]]
           .filter(line => line !== '')
           .join('\n'),
         whereWeAre: `${ref} waits at work until you accept it, or until a review can run.`,
@@ -170,6 +178,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
       change: needs.change,
       oneRuntime: async () => await needs.roundRoles()[0]?.oneRuntime?.(),
     }),
+    change: needs.change,
     otherwiseRefused: needs.otherwiseRefused,
     items,
     moveAsOwner: async (id, request, requestId) => await needs.move(id, request, { kind: 'owner' }, requestId),

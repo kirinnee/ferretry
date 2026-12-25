@@ -38,6 +38,7 @@ const rig = (task: Partial<Task> = {}) => {
       | undefined,
     standing: { kind: 'none' } as ReviewStanding,
     here: none('one-runtime'),
+    committed: committed(SHA),
     looks: 0,
     otherwise: undefined as Error | undefined,
     raiseFails: false,
@@ -58,6 +59,7 @@ const rig = (task: Partial<Task> = {}) => {
       world.looks += 1;
       return world.here;
     },
+    change: async () => world.committed,
     otherwiseRefused: async () => world.otherwise,
     items: {
       raise: async (entry, _task, why) => {
@@ -326,6 +328,32 @@ describe('no review can run here: what the owner’s press does', () => {
     should(await other.service.answered({ ...CASE, version: 2 }, ACCEPT, 'an1', false)).have.property('kind', 'gone');
     should(await other.service.answered({ ...CASE, version: 2 }, LEAVE_OPEN, 'an1', true)).equal('applied');
     should([...other.world.moves, ...other.world.told]).be.empty();
+  });
+
+  it('should not take a yes for commits its item never showed, and have its ferret ask again', async () => {
+    const { world, service } = rig();
+    for (const change of [committed(SHA, LATER), committed(LATER), committed()]) {
+      world.committed = change;
+      const refused = await service.answered(CASE, ACCEPT, 'an1', false);
+      should(refused).have.property('kind', 'final');
+      should(refused).have.property('refused').which.containEql('you have not been shown all of the work');
+    }
+    should(world.moves).be.empty();
+    // One line for each state of the work, however often he presses.
+    await service.answered(CASE, ACCEPT, 'an2', false);
+    should(world.told).have.length(3);
+    should(world.told[0]?.text).containEql('Say built again (`fy task stage F1 built`)');
+
+    world.committed = { kind: 'later', why: 'git took too long' };
+    should(await service.answered(CASE, ACCEPT, 'an1', false))
+      .have.property('refused')
+      .which.containEql('press again in a moment');
+    // What nobody can read any more (the folder is gone) does not take his choice away: the reason names what he was shown.
+    world.committed = NO_GIT;
+    should(await service.answered(CASE, ACCEPT, 'an1', false)).equal('applied');
+    // Leave it open holds whatever came in between.
+    world.committed = committed(SHA, LATER);
+    should(await service.answered(CASE, LEAVE_OPEN, 'an1', false)).equal('applied');
   });
 
   it('should keep the item while anything else holds the task back, and say what', async () => {

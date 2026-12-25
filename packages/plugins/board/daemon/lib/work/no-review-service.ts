@@ -42,12 +42,15 @@ const ofTask = (id: TaskId): string => `${NO_REVIEW}${id}:`;
 const NO_COMMIT = 'none';
 const NO_LOG = 'unread';
 
-/** `no-review:<task>:v<plan version>:<reason>:<newest commit>`: one case, one item. */
-export const noReviewEntry = (task: Pick<Task, 'id' | 'work'>, why: NoRoundsWhy, change: RealChange): string => {
-  const newest = change.kind === 'read' ? change.commits.at(-1) : undefined;
-  const at = newest === undefined ? (change.kind === 'read' ? NO_COMMIT : NO_LOG) : shortSha(newest);
-  return `${ofTask(task.id)}v${String(versionOf(task))}:${why}:${at}`;
+const newestOf = (change: RealChange): string => {
+  if (change.kind !== 'read') return NO_LOG;
+  const newest = change.commits.at(-1);
+  return newest === undefined ? NO_COMMIT : shortSha(newest);
 };
+
+/** `no-review:<task>:v<plan version>:<reason>:<newest commit>`: one case, one item. */
+export const noReviewEntry = (task: Pick<Task, 'id' | 'work'>, why: NoRoundsWhy, change: RealChange): string =>
+  `${ofTask(task.id)}v${String(versionOf(task))}:${why}:${newestOf(change)}`;
 /** The same case, when its item ended with no answer that settles it, is asked under the next number. */
 const again = (entry: string, time: number): string => (time === 0 ? entry : `${entry}:${String(time + 1)}`);
 const MAX_AGAIN = 20;
@@ -98,6 +101,8 @@ export interface NoReviewPorts {
   readonly standing: (task: Task) => Promise<ReviewStanding>;
   /** Whether a review can run for the task: one look at its folder and the machine's runtimes. */
   readonly rounds: (task: Task) => Promise<RoundsHere>;
+  /** What was committed for the task by now: a yes counts only for what its item showed. */
+  readonly change: (task: Task) => Promise<RealChange>;
   /** Why the move to built would be refused with a passed review too (it waits on another task, say); `undefined` when only the review is missing. */
   readonly otherwiseRefused: (task: Task) => Promise<Error | undefined>;
   readonly items: NoReviewItems;
@@ -132,17 +137,29 @@ export class NoReviewService {
    * this very case already, the ferret reads that instead. Answers whether this was a case for the owner.
    */
   async beforeRefusal(id: TaskId): Promise<boolean> {
-    this.open.delete(id);
+    let why: NoRoundsWhy | undefined;
+    try {
+      why = await this.askedAbout(id);
+      return why !== undefined;
+    } finally {
+      // In one step, at the end: a done that arrives beside a move never finds the reason taken away while the item is there.
+      if (why === undefined) this.open.delete(id);
+      else this.open.set(id, why);
+    }
+  }
+
+  /** The reason in the item the owner has about the task now, raised here if need be; `undefined` when it is no case for him. */
+  private async askedAbout(id: TaskId): Promise<NoRoundsWhy | undefined> {
     const task = await this.ports.get(id);
-    if (task === undefined) return false;
+    if (task === undefined) return undefined;
     const standing = await this.ports.standing(task);
     // A pass, a gate that does not hold this task, or a file nobody can read: no question for the owner.
-    if (standing.kind !== 'none' || reviewRefusal(task, 'built', standing) === null) return false;
+    if (standing.kind !== 'none' || reviewRefusal(task, 'built', standing) === null) return undefined;
     const here = await this.ports.rounds(task);
     if (here.kind === 'possible') {
       // An item that cannot be closed now is closed by `tidy`: it is no reason to hide the ordinary next step.
       await this.closeUnder(ofTask(id), REVIEW_POSSIBLE).catch((error: unknown) => this.ports.warn(said(error)));
-      return false;
+      return undefined;
     }
     if (here.kind === 'unknown') return await this.unknown(task, here);
     const { why, change } = here;
@@ -170,21 +187,18 @@ export class NoReviewService {
         'blocked-by',
         `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why]}), and the owner has answered that already: it stays at work. Raise no item; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}`,
       );
-    this.open.set(id, why);
-    return true;
+    return why;
   }
 
   /**
    * Nobody can say whether a review can run. An item the owner has already still counts. Otherwise the ferret reads that it is not
    * known, never the ordinary next step: that one has it take back its commits, and nobody does that on a guess.
    */
-  private async unknown(task: Task, here: Extract<RoundsHere, { kind: 'unknown' }>): Promise<true> {
+  private async unknown(task: Task, here: Extract<RoundsHere, { kind: 'unknown' }>): Promise<NoRoundsWhy> {
     try {
       for (const item of await this.ports.items.openUnder(ofTask(task.id))) {
         const parsed = parseNoReviewEntry(item.entry);
-        if (parsed?.version !== versionOf(task)) continue;
-        this.open.set(task.id, parsed.why);
-        return true;
+        if (parsed?.version === versionOf(task)) return parsed.why;
       }
     } catch (error) {
       throw this.notNow(task, 'whether a review can run for it cannot be read right now', error);
@@ -257,7 +271,7 @@ export class NoReviewService {
       // Said before the press is recorded, so the item stays and can be pressed again when that is over.
       const other = await this.ports.otherwiseRefused(task);
       return other === undefined
-        ? 'applied'
+        ? await this.asItWasShown(task, asked)
         : { refused: `${ref} cannot be built yet, so press again later: ${other.message}`, kind: 'final' };
     }
     if (waiting) {
@@ -294,6 +308,30 @@ export class NoReviewService {
       `The owner leaves ${formatTaskRef(task)} open: it stays at work. Raise no item about it. Later ${asksAgainWords(asked.at)}; once a review can run here, start its rounds.`,
       `no-review-${answerId}`,
     );
+  }
+
+  /** His yes is for the commit the item named: work made after it was never shown to him, so its ferret has to ask with the newer one. */
+  private async asItWasShown(task: Task, asked: NoReviewCase): Promise<ItemApplied> {
+    const change = await this.ports.change(task);
+    if (change.kind === 'later')
+      return {
+        refused: `what was committed cannot be read right now (${change.why}): press again in a moment`,
+        kind: 'final',
+      };
+    const newest = newestOf(change);
+    if (newest === asked.at || newest === NO_LOG) return 'applied';
+    const ref = formatTaskRef(task);
+    await this.ports
+      .tell(
+        task,
+        `The owner wanted to accept ${ref} without a review, but its commits changed after the question was asked, so that yes does not count. Say built again (\`fy task stage ${task.id} built\`): the owner is asked about the work as it is now.`,
+        `no-review-${task.id}-newer-than-${asked.at}-${newest}`,
+      )
+      .catch((error: unknown) => this.ports.warn(said(error)));
+    return {
+      refused: `the commits of ${ref} changed after this question was asked, so you have not been shown all of the work. Its ferret is told to ask you again`,
+      kind: 'final',
+    };
   }
 
   /** The owner wrote something instead of pressing: his words reach the task's lead, and the case may be asked again. */
