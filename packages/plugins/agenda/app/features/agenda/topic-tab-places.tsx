@@ -36,6 +36,8 @@ export interface TopicTabPlaceProps {
 /** One tab: its words, the badge beside them (nothing when there is none) and what its panel draws. */
 export interface TopicTabPlace {
   readonly label: string;
+  /** The plugin the tab belongs to: where the machine says it is switched off there is no such tab. */
+  readonly plugin?: 'board' | 'loops';
   readonly badge?: (props: TopicTabPlaceProps) => ReactNode;
   readonly Body: (props: TopicTabPlaceProps) => ReactNode;
 }
@@ -99,6 +101,7 @@ export const TOPIC_TAB_PLACES: Readonly<Record<TopicTabId, TopicTabPlace>> = {
   now: { label: TOPIC_TAB_LABEL.now, Body: NowBody },
   tasks: {
     label: TOPIC_TAB_LABEL.tasks,
+    plugin: 'board',
     Body: ({ daemon, id }) => (
       <SlotTab
         daemon={daemon}
@@ -133,6 +136,7 @@ export const TOPIC_TAB_PLACES: Readonly<Record<TopicTabId, TopicTabPlace>> = {
   },
   watches: {
     label: TOPIC_TAB_LABEL.watches,
+    plugin: 'loops',
     Body: ({ daemon, id }) => (
       <SlotTab daemon={daemon} empty="No watch is running on this topic." slot={AGENDA_TOPIC_WATCHES_SLOT} topic={id} />
     ),

@@ -35,18 +35,21 @@ Nothing is stored twice: every place reads what the daemon already holds.
 
 | Place    | Shows                                                                        | Reads                                                           |
 | -------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Requests | Open agendas that stop work, most urgent first, then the one waiting longest | the page's one open read                                        |
+| Requests | What the machine marks as a Request, most urgent first, then longest waiting | the page's one open read                                        |
 | Inbox    | Every other open agenda, under Needs an answer, Updates, Later and Done      | the same open read; Done reads the closed list when chosen      |
 | Topics   | The topics you follow, the agendas open on each, a dot when the page changed | the topic list, then one read per topic (at most 50, 4 at once) |
 | Log      | Closed agendas, archived topics and the security log, newest first           | the closed list, the archived topics, `GET /v1/audit`           |
 
 - **Requests.** A row opens the ONE Requests modal the shell owns (`openRequest`); the app draws no second modal and the row has
   no button of its own. A Request the modal does not take (anything but a secure entry) opens its own page. A row is a Request
-  when it is open, on your turn, and either a secure entry or interrupt-now (urgency 3). The fields that will say so outright
-  (expiry, default, place) are not stored yet: `lib/places.ts` is the one file that changes when they are.
+  when it is open, on your turn, and carries `request`: the machine marks a row it raised itself as an approval, a code or password, a
+  sign-in (a login that ended is always one), a command to allow or a held setting. The one table is
+  `packages/core/asks/contract/v2/request-rows.ts` (kind, or raiser and raise key); a ferret's words, a `request` block it wrote or its
+  urgency never make one. `own` is the Request, `twin` the small agenda or topic made beside it, shown only when the Request itself is
+  gone. A list asks for `requests=only` or `requests=none`. Nothing is stored for it.
   **Declared gap:** the modal lists only the kinds registered with it (today the vault input), and no agenda Request kind exists
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
-  an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
+  an agenda Request until the modal lists them.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
   Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. The approval of a
   repository's commands says **Review** and opens the page that shows them: it is never approved unseen. **One rule decides it**
@@ -70,6 +73,11 @@ Nothing is stored twice: every place reads what the daemon already holds.
   say `n+` (and `99+` past 99), never an exact-looking number.
 - **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
   own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
+  With the Topics plugin switched off there is no such place: no tab, no chip on a row, no topic filter and no archived topics in the Log; an
+  old link to a topic says that topics are switched off, and an item with a page of a topic says so once above its answer, whichever tab is
+  open, in Sort quickly too; the Inbox row of such an item says Open, never a one-tap answer. Nothing is deleted.
+  With the Board switched off the search box names no task, has no kind filter and asks for none. Only a
+  machine that SAYS the plugin is off counts: an older machine that does not know it keeps its topics (`usePluginOff`).
 - **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
   is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is a
   source too: what happened to tasks, newest first, read through the board's project-wide history read (`GET /v1/board/history`).
@@ -1086,7 +1094,7 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
   a single long paragraph) warn on a put the same way; they never block it.
 - **Tabs are edited in the document:** add, remove, reorder or rename one by editing the `tabs` list; the list written is the list kept.
 - **Retry is safe:** a put is applied once per request id.
-- **`topic agenda new` and `topic agenda put`** carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
+- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: both names are Agenda’s; `fy agenda doc` is the one that is left when Topics is off and `fy topic` is gone) carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
 - **Merge** is two steps, no verb: `fy agenda done <from> --reason "merged into ^A<to>"` closes the duplicate (the reason shows in its
   history and it reads as withdrawn), then `put` the target with what the duplicate held.
 - **Splitting** a topic is `add` for the new item and `put` for the old one.

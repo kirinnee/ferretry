@@ -614,7 +614,7 @@ describe('the checks a ferret meets (checks on)', () => {
     const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: todo(topic.id) }, { strict: true });
     expect(near.status).toBe(400);
     expect(jsonBody(near).error).toContain('fy agenda show');
-    expect(jsonBody(near).error).not.toContain('fy topic agenda');
+    expect(jsonBody(near).error).not.toContain('fy agenda doc');
     const passed = await send(
       'POST',
       '/v1/agendas',
@@ -720,7 +720,7 @@ describe('the sentences follow the door that was used (read 3)', () => {
     expect(near.status).toBe(400);
     expect(jsonBody(near).error).toContain('add the item file again');
     expect(jsonBody(near).error).not.toContain('topic new');
-    expect(jsonBody(near).error).not.toContain('topic agenda new');
+    expect(jsonBody(near).error).not.toContain('agenda doc new');
   });
 });
 
@@ -784,9 +784,9 @@ describe('read 3, the two parts meeting', () => {
     const refused = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
     expect(refused.status).toBe(400);
     expect(jsonBody(refused).error).toContain('This looks like');
-    // an item with a page is shown and put with the item verbs, never `fy topic agenda`
+    // an item with a page is shown and put with the item verbs, never `fy agenda doc`
     expect(jsonBody(refused).error).toContain('fy agenda show');
-    expect(jsonBody(refused).error).not.toContain('fy topic agenda');
+    expect(jsonBody(refused).error).not.toContain('fy agenda doc');
     const topics = jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] };
     expect(topics.rows.filter(row => row.title === 'Quarry gates')).toHaveLength(0);
     const passed = await send(

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import {
@@ -14,6 +15,7 @@ import { agendaAll } from '../../../cli/lib/all.ts';
 import { snapshotOf } from '../../../daemon/lib/routes/project.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
+import { topicRouteDecls } from '../../topic-route-decls.ts';
 import manifest from '../../../manifest.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 
@@ -24,6 +26,9 @@ import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
  */
 let rig: AsksRig;
 let handlers: Record<string, RouteHandler>;
+/** The same store with the Topics plugin off (`topicsLive` says false): what a ferret's page gets then. */
+let offHandlers: Record<string, RouteHandler>;
+let topicsOffNow = false;
 
 beforeAll(async () => {
   rig = await asksRig();
@@ -35,6 +40,15 @@ beforeAll(async () => {
     activity: () => 'unavailable',
   });
   handlers = topicRoutes(topics) as unknown as Record<string, RouteHandler>;
+  const off = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: () => new Date().toISOString() },
+    publish: { changed: () => undefined },
+    activity: () => 'unavailable',
+    topicsLive: () => false,
+  });
+  offHandlers = topicRoutes(off) as unknown as Record<string, RouteHandler>;
 });
 afterAll(async () => await rig.dispose());
 
@@ -62,7 +76,10 @@ const call = async (
   body?: unknown,
   query: Record<string, string> = {},
 ): Promise<ApiResponse> => {
-  const declared = (manifest.actions?.routes ?? []).filter(route => handlers[route.key] !== undefined);
+  const active = topicsOffNow ? offHandlers : handlers;
+  const declared = [...(manifest.actions?.routes ?? []), ...topicRouteDecls].filter(
+    route => active[route.key] !== undefined,
+  );
   const table = new RouteTable(declared);
   const request: ApiRequest = {
     method,
@@ -83,7 +100,7 @@ const call = async (
   });
   if (decision.outcome === 'refused') return decision.response;
   try {
-    return await (handlers[found.route.key] as RouteHandler)({ request, params: found.params, ...standing });
+    return await (active[found.route.key] as RouteHandler)({ request, params: found.params, ...standing });
   } catch (error) {
     if (error instanceof ApiError) return errorResponse(error.status, error.message, error.code, error.extra);
     throw error;
@@ -387,5 +404,138 @@ describe('fy agenda all over the real routes', () => {
     };
     expect(Object.keys(after.page?.ticks?.done ?? {}).sort()).toEqual(['posts', 'rails']);
     // done --result on an object is the Topics service's own door: finish-agenda.test.ts runs it over the same routes' store.
+  });
+
+  test('a FERRET reads its own open items with their topics, never another ferret’s, and the page goes on when the topic list says off', async () => {
+    const lead = ferretStanding(LEAD);
+    const mine = await call('GET', '/v1/agendas', lead, undefined, { ferret: LEAD });
+    expect(mine.status).toBe(200);
+    const own = (
+      json(mine) as { agendas: { id: string; state: string; waiting: string; at: string; topic?: string }[] }
+    ).agendas;
+    expect(own.length).toBeGreaterThanOrEqual(9);
+    expect(own.every(item => item.topic !== undefined && item.at !== '')).toBe(true);
+    // another ferret's id is refused for a ferret; the owner may read any
+    expect((await call('GET', '/v1/agendas', lead, undefined, { ferret: OTHER })).status).toBe(403);
+    expect((await call('GET', '/v1/agendas', ferretStanding(OTHER), undefined, { ferret: LEAD })).status).toBe(403);
+    const others = (
+      json(await call('GET', '/v1/agendas', OWNER, undefined, { ferret: OTHER })) as { agendas: { title: string }[] }
+    ).agendas;
+    expect(others.map(item => item.title)).toEqual(['Foreign question']);
+    // with no topic and no ferret it is the refusal it always was
+    expect((await call('GET', '/v1/agendas', lead)).status).toBe(400);
+
+    // topics off (the plugin says so): the answer has no topics, and the page still lists every open item of the lead and says so
+    topicsOffNow = true;
+    let page: string;
+    try {
+      page = await agendaAll(clientFor(lead), {
+        ferret: LEAD,
+        helper: false,
+        nowMs: Date.now(),
+        signal: new AbortController().signal,
+      });
+    } finally {
+      topicsOffNow = false;
+    }
+    expect(page).toContain('Open items (topics are off, so none is shown with its topic):');
+    expect(page).toContain('Topics are off on this machine');
+    expect(page).toContain('Release day');
+    expect(page).not.toContain('Foreign question');
+    // the item the owner answered while the lead was busy (state answered, no close reason) is given with his words
+    expect(page).toContain('that he answered, newest first (your turn):');
+    expect(page).toMatch(/his answer: .*yes/u);
+    expect(own.some(item => item.state === 'answered')).toBe(true);
+
+    // a Got it he pressed is answered but is not "your turn": it is left out of the answered list, a real answer stays
+    const gotIt = json(
+      await call('POST', '/v1/agendas', lead, {
+        agenda: {
+          title: 'The shed is painted',
+          topic: own[0]?.topic,
+          premise: 'Told for the record.',
+          whereWeAre: 'Done.',
+          rounds: [{ action: { type: 'got-it' }, after: 'Nothing is asked of you.' }],
+          links: { tasks: [], artifacts: [] },
+        },
+        newItem: { reason: 'a different question from the others' },
+      }),
+    ) as { id: string };
+    const read = json(await call('GET', `/v1/agendas/${gotIt.id}`, lead)) as { etag: string };
+    const pressed = await call('POST', `/v1/agendas/${gotIt.id}/answer`, OWNER, {
+      etag: read.etag,
+      reply: { type: 'got-it' },
+    });
+    expect([pressed.status, pressed.status === 200 ? '' : pressed.body]).toEqual([200, '']);
+    const afterPress = (
+      json(await call('GET', '/v1/agendas', lead, undefined, { ferret: LEAD })) as {
+        agendas: { id: string; state: string }[];
+      }
+    ).agendas;
+    expect(afterPress.find(item => item.id === gotIt.id)).toBeUndefined();
+    expect(afterPress.filter(item => item.state === 'answered').length).toBeGreaterThanOrEqual(1);
+
+    // a Request is an item too, and the list marks it (a Request row is written beside the lead's first open item)
+    const first = own.find(item => item.state === 'open') as { id: string };
+    const raw = new Database(rig.path);
+    raw.exec('PRAGMA busy_timeout = 5000');
+    raw
+      .prepare(
+        "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, '{}', 'request', '2999-01-01T00:00:00.000Z', 'p-1')",
+      )
+      .run(Number(first.id.slice(1)));
+    raw.close();
+    const again = (
+      json(await call('GET', '/v1/agendas', lead, undefined, { ferret: LEAD })) as {
+        agendas: { id: string; request?: true }[];
+      }
+    ).agendas;
+    expect(again.find(item => item.id === first.id)?.request).toBe(true);
+  });
+
+  test('the topics come in the same answer: a quiet topic stays, an item somebody else raised on the ferret’s topic stays, a ferret reads only its own, topics off leaves them out', async () => {
+    const lead = ferretStanding(LEAD);
+    const quiet = json(
+      await call('POST', '/v1/topics', lead, { topic: topicBody('Silent harbour', 'Nothing is open here.') }),
+    ) as { id: string };
+    const answerOf = async (standing: CallStanding = lead) =>
+      json(await call('GET', '/v1/agendas', standing, undefined, { ferret: LEAD })) as {
+        topics?: { id: string; topic: { title: string }; agendas: { id: string; title: string }[] }[];
+        topicsOff?: boolean;
+      };
+    // 1. a quiet topic with no open item is in the answer, and on the page
+    const on = await answerOf();
+    expect(on.topicsOff).toBeUndefined();
+    expect(on.topics?.find(each => each.id === quiet.id)?.agendas).toEqual([]);
+    // 2. what somebody else (the owner, as the Board does) raised on the ferret's topic is in that topic's read
+    const target = on.topics?.find(each => each.topic.title === 'Release plan') as { id: string };
+    const theirs = await call('POST', '/v1/agendas', OWNER, {
+      agenda: agendaBody(target.id, 'Approve the plan for the night work'),
+      newItem: { reason: 'raised by the owner on the lead’s topic' },
+    });
+    expect([theirs.status, theirs.status === 200 ? '' : theirs.body]).toEqual([200, '']);
+    const after = await answerOf();
+    expect(after.topics?.find(each => each.id === target.id)?.agendas.map(each => each.title)).toContain(
+      'Approve the plan for the night work',
+    );
+    const page = await agendaAll(clientFor(lead), {
+      ferret: LEAD,
+      helper: false,
+      nowMs: Date.now(),
+      signal: new AbortController().signal,
+    });
+    expect(page).toContain('Silent harbour');
+    expect(page).toContain('Approve the plan for the night work');
+    // 3. a ferret reads only its own: the other ferret, naming the lead, is refused
+    expect((await call('GET', '/v1/agendas', ferretStanding(OTHER), undefined, { ferret: LEAD })).status).toBe(403);
+    // 4. topics off: no topics in the answer, and it says why
+    topicsOffNow = true;
+    try {
+      const off = await answerOf();
+      expect(off.topics).toBeUndefined();
+      expect(off.topicsOff).toBe(true);
+    } finally {
+      topicsOffNow = false;
+    }
   });
 });
