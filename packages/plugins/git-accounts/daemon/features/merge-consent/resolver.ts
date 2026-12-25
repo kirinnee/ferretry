@@ -84,6 +84,8 @@ export interface MergeTarget {
   readonly number: number;
   readonly title: string;
   readonly headSha: string;
+  /** The branch it goes into; absent when GitHub's answer named none (then nothing proves the merge). */
+  readonly base?: string | undefined;
   readonly ferret: string;
 }
 
@@ -362,7 +364,7 @@ export class MergeConsent {
       sentence:
         proof.loopsOff === true
           ? `No ferret merges this pull request: ${proof.why}. Ask the owner to merge it on GitHub.`
-          : `The judge has not passed this commit, so no ferret merges it, whoever says yes: ${proof.why}. Run the rounds on this head, or ask the owner to merge it on GitHub.`,
+          : `The judge has not passed this commit, so no ferret merges it, whoever says yes: ${proof.why}. Look at its checks on GitHub first; run the rounds again only for a commit they did not pass, or ask the owner to merge it on GitHub.`,
     };
   }
 

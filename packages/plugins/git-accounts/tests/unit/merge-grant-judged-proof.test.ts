@@ -61,7 +61,7 @@ async function composed() {
   const run = await rig(undefined, fakes => {
     fakes.board = boardAdapter(() => port as never);
   });
-  const judgePassed = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
+  const judgePassed = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger, ci: run.fakes.ci });
   const proof = async () =>
     await reviewProof(
       mergeGrantFacts({ board: () => port as never, loops: () => ({ judgePassed }), asks: () => undefined }),
@@ -70,6 +70,7 @@ async function composed() {
         number: 12,
         repo: 'o/r',
         headSha: HEAD_A,
+        base: 'main',
       },
     );
   return { run, world, proof };

@@ -243,7 +243,7 @@ describe('the judge records the pass; a Board move does not', () => {
     await run.ticks(2);
 
     expect((await run.run())?.state).toBe('completed');
-    const judged = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
+    const judged = judgePassedOn({ ...run, board: run.fakes.board, ci: run.fakes.ci });
     expect(await judged('F12', HEAD_A)).toBe(false);
   });
 
@@ -253,7 +253,7 @@ describe('the judge records the pass; a Board move does not', () => {
     await review(run, await toReviewing(run, HEAD_A), 1, HEAD_A, 'ready');
     await run.ticks(4);
 
-    const judged = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
+    const judged = judgePassedOn({ ...run, board: run.fakes.board, ci: run.fakes.ci });
     expect(await judged('F12', HEAD_A)).toBe(true);
     expect(await judged('F12', HEAD_B)).toBe(false);
   });
