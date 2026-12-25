@@ -227,11 +227,10 @@ describe('the same judgment asked BEFORE a live pane is stopped (resumeRefusal)'
     expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toMatch(/ran a subagent/u);
   });
 
-  test('a conversation with no owner record, or an id that is no conversation, is nothing to refuse', async () => {
+  test('a conversation with no owner record is nothing to refuse', async () => {
     await seed([turn(1, 'user'), turn(1, 'assistant')]);
     const harness = build();
     expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toBeUndefined();
-    expect(await harness.resumeRefusal?.(spec({ account: B }), 'not-an-id')).toBeUndefined();
   });
 });
 

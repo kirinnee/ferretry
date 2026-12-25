@@ -589,18 +589,23 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
       await h.stop();
     });
 
-    test('a harness with no such question moves as before, and a fresh conversation is never judged', async () => {
+    test('a fresh conversation is never judged, and a harness with no such question moves as before', async () => {
       const { h, harness, id } = await boot({});
       let asks = 0;
-      expect((await move(h, id, {})).status).toBe(200);
       harness.resumeRefusal = async () => {
         asks += 1;
         return SUBAGENT;
       };
       // Start fresh is the person's own choice: there is no conversation to carry, so nothing is asked.
-      expect((await move(h, id, { agent: MAIN, conversation: 'fresh' })).status).toBe(200);
+      expect((await move(h, id, { conversation: 'fresh' })).status).toBe(200);
       expect(asks).toBe(0);
       await h.stop();
+
+      // A harness that has no such question at all (Codex, the others) is moved as it always was.
+      const plain = await boot({});
+      expect(plain.harness.resumeRefusal).toBeUndefined();
+      expect((await move(plain.h, plain.id, {})).status).toBe(200);
+      await plain.h.stop();
     });
   });
 
