@@ -9,6 +9,7 @@ import {
   FY_RENDER_BLOCK_NAME,
   type FyRenderHostData,
 } from './fy-render-data.ts';
+import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';
 import { HYPERMEDIA_SLOTS, HypermediaCode } from './slots.tsx';
@@ -53,6 +54,7 @@ export function synthesizedFence(body: string): MarkdownAstFenceNode {
 
 /** The code a not-a-block fence is drawn as: this message's own code, so its colours and references match every other fence. */
 function PlainFence({ body }: { readonly body: string }) {
+  useKeepDrawn(true);
   return <HypermediaCode lang={FY_RENDER_BLOCK_NAME} meta="" text={body} />;
 }
 
