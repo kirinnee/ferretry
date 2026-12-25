@@ -12868,6 +12868,30 @@ async function s110(rig: Rig, w: World): Promise<void> {
       api.seen(
         `warden.yaml (nudge alone on) written: ${String(wst)}; in effect: ${flat((await rig.api(m, 'GET', '/v1/warden/config')).text).slice(0, 240)}`,
       );
+      // The helpers' own Bash calls (fy new, fy send) raise a question that nobody answers in this walk (the Warden only answers a safe list):
+      // every 3 s a person's Enter goes into any pane that shows the question. (Only the walk's own ferrets exist in this machine.)
+      let presserOn = true;
+      let pressed = 0;
+      void (async () => {
+        while (presserOn) {
+          try {
+            for (const fe of await rig.ferrets(m)) {
+              const pa = paneAddrOf(m, fe.id);
+              if (pa === undefined) continue;
+              const text = spawnSync('tmux', ['-S', pa.sock, 'capture-pane', '-p', '-t', pa.target, '-S', '-40'], {
+                encoding: 'utf8',
+              }).stdout;
+              if (/Do you want to proceed|❯ 1\. Yes/u.test(text)) {
+                spawnSync('tmux', ['-S', pa.sock, 'send-keys', '-t', pa.target, 'Enter']);
+                pressed += 1;
+              }
+            }
+          } catch {
+            /* a look that failed is tried again */
+          }
+          await sleep(3000);
+        }
+      })();
       await sleep(20_000);
       const lead = await newFerret(rig, m, 'IdleLead', 'SAY: lead standing by');
       await rig.waitFor('the lead is listed', async () => (await rig.ferrets(m)).some(f => f.id === lead), 60_000);
@@ -12996,6 +13020,10 @@ async function s110(rig: Rig, w: World): Promise<void> {
           api.seen(`+${String(minute)} min warden idle-alone log lines: ${String(lines.length)}`);
         }
       }
+      presserOn = false;
+      api.seen(
+        `my Enter went into a question pane ${String(pressed)} time(s) (the helpers' own fy new / fy send calls)`,
+      );
       for (const l of logLines().slice(0, 16)) api.seen(`  ${l}`);
       for (const [key, h] of Object.entries(made)) {
         const chat = flat((await rig.api(m, 'GET', `/v1/${chatPath(h.id)}`)).text);
