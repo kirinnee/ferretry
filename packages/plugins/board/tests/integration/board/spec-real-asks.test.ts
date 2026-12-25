@@ -20,7 +20,8 @@ import {
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
-import { hisPressFor } from '../../../daemon/lib/work/his-press.ts';
+import { hisPressFor, takesHisPress } from '../../../daemon/lib/work/his-press.ts';
+import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, PROJECT } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
@@ -1024,5 +1025,90 @@ describe('his answers on the agenda, as Asks stored them', () => {
       words: 'yes, build it',
       option: 'An option for underscores. Dash stays the default.',
     });
+  });
+
+  test('W37 as walked', async () => {
+    const wish = {
+      newTopic: 'Green badge BuildB',
+      title: 'Make the badge green?',
+      type: 'choice',
+      about: 'You asked: can it make the badge green?',
+      where: 'The badge on the card is red. I can make it green by changing one colour value in one file.',
+      need: 'Press Build it, or No.',
+      tabs: 'not-needed',
+      options: [
+        {
+          label: 'Build it',
+          detail: 'I will change the colour of the badge in one file. Nothing else on the card changes.',
+        },
+        { label: 'No', detail: 'Leave the badge as it is.' },
+      ],
+      recommended: 'Build it',
+      why: 'It is a small change that is easy to put right.',
+      after: 'Build it starts the work. No leaves the badge as it is.',
+    };
+    const made = await topics.createItem('asks', { item: wish } as never, metaOf('w37'), { near: false });
+    const read = await topics.readAgenda(made.id, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      made.id,
+      { etag: read?.etag, reply: { type: 'choice', choice: 'build-it' } } as never,
+      metaOf('host'),
+    );
+    const markdown =
+      '# Make spec\n\n## Goal\nMake the badge on the card green.\n\n## Done when\nG1: the badge is green. Check: open the card.\n\n## Approach\nChange one colour value.\n\n## Decisions\nNone. (rule)\n\n## Not doing\nAnything else.\n\n## Risk\nSmall: one colour.\n\n## Repos\nwalk\n\n## Built check\ngit log shows the change.\n\n## Proven check\nnone\n\n## Rollback\ngit revert.\n';
+    const base = workTask({ stage: 'spec' }, { owner: 'w37' });
+    const work = {
+      kind: 'make',
+      stage: 'spec',
+      triage: {
+        kind: 'make',
+        size: 'small',
+        clarity: {
+          answers: {
+            doneCheckable: true,
+            placeKnown: true,
+            approachKnown: true,
+            inputsReachable: true,
+            noBlockingUnknowns: true,
+            easyToUndo: true,
+          },
+          goalUnclear: false,
+        },
+        assumptions: [],
+        discovery: null,
+        risk: { level: 'low', tags: [] },
+        emergency: false,
+      },
+      discovery: { outcome: null, assumptions: [] },
+    };
+    const task = { ...base, createdAt: '2026-01-01T00:00:00.000Z', parent: null, work } as unknown as Task;
+    const written = {
+      ...task,
+      work: { ...work, topic: { ferret: 'board', id: 'A3' }, spec: { version: 1, bytes: 341, markdown } },
+    } as unknown as Task;
+    const presses = await new OwnerAnswers(readingView()).presses('w37', task);
+    const press = hisPressFor(task, presses, [task], 'w37');
+    const after = new Date(Date.parse(press?.at ?? '') + 1000).toISOString();
+    const ledger = (sends: unknown[]) =>
+      new ConversationLedger(() => ({ sends: async () => ({ sends }), ownerWords: async () => ({}) }) as never);
+    const notice = {
+      sendId: 'deliver:an_0af0',
+      acceptedAt: after,
+      message: 'The owner answered ^A2',
+      senderKind: 'human',
+    };
+    const run = { sendId: 'b6ab4fbe-add2', acceptedAt: after, message: 'RUN: fy task spec F1', senderKind: 'human' };
+    const id = 'my2jry2e-6937bc1f';
+    console.log(
+      'W37',
+      JSON.stringify({
+        presses: presses.length,
+        pressFor: press?.words,
+        takes: press && takesHisPress(written, 1, [{ code: 'owner-idea' }], press),
+        afterNotice: await ledger([notice]).wroteSince(id, press?.at ?? ''),
+        afterRun: await ledger([notice, run]).wroteSince(id, press?.at ?? ''),
+      }),
+    );
   });
 });
