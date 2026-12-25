@@ -308,7 +308,19 @@ export class WardenReviveService {
     await this.tellEnded(found.ended);
     // Every death seen (handled or not) is remembered on its wave, so a wave whose members die across several sweeps still counts whole.
     const breakerDeaths = found.subjects.filter(subject => state.refused[`breaker:${deathKey(subject)}`] === undefined);
-    state = noteDiedAgain(state, breakerDeaths, nowMs);
+    if (state.breaker === undefined) state = noteDiedAgain(state, breakerDeaths, nowMs);
+    else if (breakerDeaths.length > 0) {
+      // A death first seen while the brake is OPEN is seen: marked, kept, and never counted, so the same deaths cannot open the brake
+      // again the moment it closes (two restarts in two minutes hand the ferrets over a few seconds apart).
+      state = {
+        ...state,
+        refused: {
+          ...state.refused,
+          ...Object.fromEntries(breakerDeaths.map(subject => [`breaker:${deathKey(subject)}`, at])),
+        },
+      };
+      await persist(state, []);
+    }
     const fresh = found.subjects.filter(
       subject => subject.cause.kind === 'reboot' || state.refused[deathKey(subject)] === undefined,
     );
