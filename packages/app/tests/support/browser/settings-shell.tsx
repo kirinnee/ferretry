@@ -271,8 +271,11 @@ export function WithRegisteredSurfaces({
   daemon?: string;
   blocked?: readonly string[];
 }) {
+  const surfaces = none ? [] : generated.surfaces;
   const runtime = {
-    surfaces: none ? [] : generated.surfaces,
+    surfaces,
+    // As the shell lists them: what the machine turned off is not listed (`usePluginOffered` asks).
+    listedSurfaces: () => surfaces.filter(entry => !blocked.includes(entry.id)),
     standing: (_daemon: string, id: string) =>
       blocked.includes(id) ? { state: 'blocked', reason: 'off' } : { state: 'allowed' },
     // No plugin's app hook is provided here: a surface that reads one (Board's, for the agenda) is drawn without it.
