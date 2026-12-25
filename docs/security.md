@@ -292,6 +292,7 @@ Said plainly, because "zero trust" sounds like more than it is:
 - **Anything inside an unlock.** While a machine is unlocked for a device, that device — and any code
   running in the app on it — has full access there, with no more prompts, until the unlock ends. Closing
   the page does **not** end it. Only adding a device still asks. This is the price of "unlock once".
+- **The copy made before an update** is a second place your chats and settings lie (never your sign-ins, keys or tokens), readable only by you; see [the copy made before an update](security/update-copy.md).
 - **A hacked machine.** Everything ends on the machine. Malware running as your user can read the
   daemon's state, its token file and its secrets.
 - **Code running inside the app.** It can _use_ every machine's key (never copy it) and raise passkey

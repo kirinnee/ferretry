@@ -18,6 +18,7 @@ import { PlainProgress } from '../../lib/update/progress.ts';
 import type { DaemonUpdaterDeps } from '../../lib/update/updater.ts';
 import { executable } from '../daemon/executable.ts';
 import { ServingSchema } from '../daemon/health.ts';
+import { HomeWayBack } from './way-back.ts';
 import { portProblem } from '../daemon/port-free.ts';
 import { readDaemonRunDocument, readHomePort, readRestartFacts } from '../daemon/run-file.ts';
 import { FileDaemonLifecycleLock } from '../daemon/lifecycle-lock.ts';
@@ -222,6 +223,7 @@ export function buildUpdateMachine(
       clientName,
       daemonName,
       progress: new PlainProgress(line => io.err(`${line}\n`)),
+      wayBack: new HomeWayBack(),
     },
     exitCode: () => code,
   };

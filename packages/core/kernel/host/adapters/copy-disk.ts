@@ -133,6 +133,13 @@ export function nodeCopyDisk(): CopyDisk {
     async exists(path) {
       return (await lstat(path).catch(() => undefined)) !== undefined;
     },
+    async kind(path) {
+      const info = await lstat(path).catch(() => undefined);
+      if (info === undefined) return 'missing';
+      if (info.isSymbolicLink()) return 'link';
+      if (info.isDirectory()) return 'directory';
+      return info.isFile() ? 'file' : 'other';
+    },
     async readText(path, maxBytes) {
       const info = await lstat(path).catch(() => undefined);
       if (info === undefined || !info.isFile() || info.size > maxBytes) return undefined;
