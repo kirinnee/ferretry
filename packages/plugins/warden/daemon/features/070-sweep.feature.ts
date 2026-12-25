@@ -63,6 +63,7 @@ function register({
   readonly late: Pick<
     WardenBindings,
     | 'investigationsHeld'
+    | 'jevHeld'
     | 'selfWatch'
     | 'facts'
     | 'stuckPorts'
@@ -98,6 +99,7 @@ function register({
   };
   const ports: WardenSweepPorts = {
     investigationsHeld: late.investigationsHeld,
+    jevHeld: late.jevHeld,
     orphans: {
       // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
       // them (a standing raise): the same item while the list changes, nothing written when it is the same,
