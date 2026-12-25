@@ -493,6 +493,7 @@ describe('the result of a pass', () => {
 
     expect((await r.run())?.state).toBe('passed');
     expect((await r.told()).filter(text => text.includes('the loop passes without it'))).toHaveLength(1);
+    expect((await r.told()).filter(text => text.includes('the result item could not be shown'))).toEqual([expect.stringContaining('the Board is damaged')]);
   });
 });
 

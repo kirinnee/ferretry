@@ -628,6 +628,8 @@ export class RebuildEngine {
       // It passed all the same: the words of the pass name where the commit is kept (`start.ts`).
       this.deps.warn('the passed commit could not be put on its branch', { task: run.task, error: landed.error });
     }
+    const told = { round: round.n, visit: round.visit, terminal: true, recipient: run.lead } as const;
+    const missing: OutboxEntry[] = [];
     try {
       await this.deps.results.passed(run, sha);
     } catch (error) {
@@ -635,16 +637,12 @@ export class RebuildEngine {
         return await this.trouble(step, 'the result for the owner', String(error), 'the loop passes without it');
       // A build that passed is never turned into a stop because its result could not be shown.
       this.deps.warn('the result of a passed loop could not be handed in', { task: run.task, error: String(error) });
+      const text = `The loop passed, but the result item could not be shown to the owner (${String(error)}): tell them yourself.`;
+      missing.push({ ...told, kind: 'no-result', message: { type: 'text', text, note: true, wake: true } });
     }
     await this.deps.ledger.decide(run, epochOf(step), { state: 'passed', reason: `passed on ${sha}`, at: this.deps.nowMs() }, [
-      {
-        round: round.n,
-        visit: round.visit,
-        kind: 'pass',
-        terminal: true,
-        recipient: run.lead,
-        message: { type: 'pass', sha, spec: plan.digest, unverified: 0, pr: null },
-      },
+      { ...told, kind: 'pass', message: { type: 'pass', sha, spec: plan.digest, unverified: 0, pr: null } },
+      ...missing,
     ]);
     await this.clear();
     this.deps.changed(run.task);
