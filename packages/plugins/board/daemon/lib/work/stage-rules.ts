@@ -37,6 +37,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
+import { type ReviewStanding, reviewRefusal } from './review-gate.ts';
 import { hasProvenCheck } from './spec-facts.ts';
 
 /** A refusal: the board's own code and the sentence the caller reads, saying what to do instead. */
@@ -233,6 +234,8 @@ export const stagedWork = (
   holds: Holds = NO_HOLDS,
   /** The owner's disposition is in (the owner moves it): a held task may go back to a phase. */
   lifted = false,
+  /** What the mark file says of the task, handed in for a FERRET's move only (the owner, the rounds, a merge and a quick task hand none). */
+  review?: ReviewStanding,
 ): BoardResult<StageChange, WorkRefusal> => {
   const work = task.work;
   if (work === undefined) return refuse(`&${task.id} has not been triaged: write its triage first (fy task triage)`);
@@ -281,6 +284,8 @@ export const stagedWork = (
   const moved = moveTo(from, request.stage, context);
   if (!moved.ok) return refuse(`${moved.error.reason} (${moved.error.code})`);
   const to = moved.value;
+  const unreviewed = review === undefined ? null : reviewRefusal(task, to, review);
+  if (unreviewed !== null) return refuse(unreviewed, 'blocked-by');
   // The yes is the gate out of spec: a task reaches plans or work only with an approved spec (`fy task approve`, or the rule that says it needs none).
   if (from === 'spec' && (to === 'plans' || to === 'work') && work.spec?.approved === undefined)
     return refuse(
