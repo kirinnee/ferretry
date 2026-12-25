@@ -417,6 +417,8 @@ export interface ReadyForRounds {
   /** The text to store: the plan in the form. */
   readonly markdown: string;
   readonly changes: readonly string[];
+  /** A sentence of its own for the history: what `fy round start` will need (empty when nothing). */
+  readonly after?: string;
   /** Why the rounds still could not read it (every fault at once, with the lines to copy), or `undefined` when they can. */
   readonly refusal: string | undefined;
 }
@@ -441,13 +443,17 @@ export interface ReadyOptions {
 
 /** What a `check:` line needs and the project cannot give: the rounds read it from CI, which only a GitHub repository has. */
 export const CI_CHECK_WITHOUT_REPOSITORY =
-  'a `check:` line names a CI check, and this project has no GitHub repository, so no CI runs for it. An independent review is done by the rounds: leave that line out. For a test you can run, write `- run: <command> (proves G1)`';
+  "a `check:` line names a CI check, and the Board finds no GitHub repository for this project's folder (its origin names none, or it could not be read now), so no CI runs for it. An independent review is done by the rounds: leave that line out. For a test you can run, write `- run: <command> (proves G1)`";
 
-/** The checks of the plan that name a CI check (a `check:` line), by name. */
-const ciChecksOf = (markdown: string): readonly string[] => {
-  const read = readMakeSpec(markdown);
-  return read.ok ? read.value.checks.flatMap(check => (check.kind === 'check' ? [check.name] : [])) : [];
-};
+/** The CI checks a plan names (its `check:` lines), read from the section itself, whatever else is wrong with the plan. */
+export const ciChecksOf = (markdown: string): readonly string[] =>
+  (specSectionLocated(markdown, 'Built check') ?? []).flatMap(line => {
+    if (line.kind !== 'item' || !line.top || line.commented) return [];
+    const found = CHECK_LINE.exec(line.body.replace(BOX, '').trim());
+    return found?.[1]?.toLowerCase() === 'check' && found[2] !== undefined
+      ? [found[2].replace(/\s*\(\s*proves[^)]*\)\s*$/iu, '')]
+      : [];
+  });
 
 /** A make plan put in the form, and what is still wrong with it after that. */
 export const readyForRounds = (markdown: string, options: ReadyOptions = {}): ReadyForRounds => {
@@ -459,13 +465,11 @@ export const readyForRounds = (markdown: string, options: ReadyOptions = {}): Re
     ci.length > 0 && options.repository === null ? [CI_CHECK_WITHOUT_REPOSITORY] : [],
   );
   if (refusal === undefined) {
-    const start =
+    const after =
       ci.length > 0 && typeof options.repository === 'string'
-        ? [
-            `the plan names CI checks (${ci.join(', ')}): \`fy round start\` needs --repo ${options.repository} and --branch <the branch they run on>`,
-          ]
-        : [];
-    return { ...shaped, changes: [...shaped.changes, ...start], refusal: undefined };
+        ? `The plan names CI checks (${ci.join(', ')}): \`fy round start\` needs --repo ${options.repository} and --branch <the branch they run on>.`
+        : '';
+    return { ...shaped, after, refusal: undefined };
   }
   // With a CI check the project cannot run, the lines to copy would carry that check back: no block, the answer names the line to change.
   const block = ci.length > 0 && options.repository === null ? undefined : copyBlock(markdown);

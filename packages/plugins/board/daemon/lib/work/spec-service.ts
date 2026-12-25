@@ -43,6 +43,7 @@ import {
   specPhaseFacts,
   supersede as planSupersede,
   triageDepth,
+  ciChecksOf,
   readyForRounds,
   validateSpec,
   whoApproves,
@@ -204,8 +205,10 @@ const nodeOf = (root: Task, task: Task): TreeNode => ({
 });
 
 /** The task's note when the Board put the plan in the form: what it did, so the lead knows what the owner is asked to approve. */
-const roundsNote = (changes: readonly string[]): string =>
-  `the board put the spec in the form the rounds read: ${changes.join('; ')}`;
+const roundsNote = (changes: readonly string[], after = ''): string =>
+  [changes.length === 0 ? '' : `the board put the spec in the form the rounds read: ${changes.join('; ')}.`, after]
+    .filter(part => part !== '')
+    .join(' ');
 
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
@@ -251,9 +254,9 @@ export class SpecService {
         context,
       );
       const written =
-        rounds.changes.length === 0
+        rounds.changes.length === 0 && rounds.after === ''
           ? wrote
-          : withEvent(wrote, { type: 'note', text: roundsNote(rounds.changes).slice(0, 2000) }, context);
+          : withEvent(wrote, { type: 'note', text: roundsNote(rounds.changes, rounds.after).slice(0, 2000) }, context);
       return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided, context);
     });
     // A newer version replaces the question about the older one: the owner is asked about the spec that stands.
@@ -386,7 +389,7 @@ export class SpecService {
       // Only text written now is put in the form: a plan kept as it was (a change of mind with words only) is not read again.
       const rounds =
         request.markdown === undefined
-          ? { markdown: old.markdown ?? '', changes: [] as readonly string[] }
+          ? { markdown: old.markdown ?? '', changes: [] as readonly string[], after: '' }
           : await this.shapedForRounds(held, work, request.markdown);
       const text = rounds.markdown;
       await this.requireNoLoop(held);
@@ -427,7 +430,7 @@ export class SpecService {
         listed.length === 0
           ? 'no unfinished child'
           : `re-triage (keep, move or drop): ${listed.map(each => formatTaskRef({ id: each })).join(', ')}`,
-        rounds.changes.length === 0 ? '' : roundsNote(rounds.changes),
+        roundsNote(rounds.changes, rounds.after),
       ]
         .filter(part => part !== '')
         .join('; ');
@@ -652,18 +655,16 @@ export class SpecService {
     held: Task,
     work: WorkBlock,
     markdown: string,
-  ): Promise<{ readonly markdown: string; readonly changes: readonly string[] }> {
+  ): Promise<{ readonly markdown: string; readonly changes: readonly string[]; readonly after: string }> {
     const rounds = this.effects.rounds;
     if (rounds?.inUse() !== true || work.kind !== 'make' || work.triage?.quick === true)
-      return { markdown, changes: [] };
-    if (asksMergedGreen(markdown)) return { markdown, changes: [] };
+      return { markdown, changes: [], after: '' };
+    if (asksMergedGreen(markdown)) return { markdown, changes: [], after: '' };
     // Where CI could run is asked of the project only when the plan names a CI check: nothing else needs the answer.
-    const repository = /^\s*(?:[-*+]\s+)?check\s*:/imu.test(markdown)
-      ? await rounds.repositoryOf(held.projectId)
-      : undefined;
+    const repository = ciChecksOf(markdown).length > 0 ? await rounds.repositoryOf(held.projectId) : undefined;
     const ready = readyForRounds(markdown, { repository });
     if (ready.refusal !== undefined) throw new BoardError('invalid', ready.refusal);
-    return { markdown: ready.markdown, changes: ready.changes };
+    return { markdown: ready.markdown, changes: ready.changes, after: ready.after ?? '' };
   }
 
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */

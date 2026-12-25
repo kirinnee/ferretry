@@ -146,6 +146,35 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
     should(world.raised.approvals).have.length(0);
   });
 
+  it('should say the CI sentence and give no block to copy when a prose goal and a check: line are both wrong', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)], { roundsInUse: true, repository: null });
+    const written = spec(record, {
+      'Done when': '- G1: a name in use\nBefore it reaches main, a reviewer must pass it.\n- G2: it is reviewed',
+      'Built check': '- run: bun test packages/x (proves G1)\n- check: independent review (proves G2)',
+    });
+
+    const refused = await refusal(world.spec.write(F1, { markdown: written }, LEAD));
+
+    should(refused.message).containEql('no GitHub repository');
+    should(refused.message).containEql('a `Done when` line is not a goal');
+    // The lines to copy would carry the check: line back, so none are given.
+    should(refused.message).not.containEql('Copy these two sections');
+  });
+
+  it('should ask for the repository of a numbered check: line too', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)], { roundsInUse: true, repository: null });
+    const refused = await refusal(
+      world.spec.write(
+        F1,
+        { markdown: spec(record, { 'Done when': '- G1: a', 'Built check': '1. check: lint (proves G1)' }) },
+        LEAD,
+      ),
+    );
+    should(refused.message).containEql('no GitHub repository');
+  });
+
   it('should tell the lead what start will need when the project has a GitHub repository, and store the plan', async () => {
     const record = triage();
     const world = workWorld([atSpec(record)], { roundsInUse: true, repository: 'pebble/garden' });
@@ -162,6 +191,8 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
 
     should(stored(world).work?.spec?.markdown).containEql('- check: lint (proves G1)');
     should(JSON.stringify(stored(world).history)).containEql('--repo pebble/garden');
+    // A sentence of its own, after the form's.
+    should(JSON.stringify(stored(world).history)).containEql('The plan names CI checks (lint)');
   });
 
   it('should refuse a CI check of a plan whose task has no project repository, but leave a plan of run lines alone', async () => {
