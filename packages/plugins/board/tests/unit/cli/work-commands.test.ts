@@ -133,7 +133,7 @@ describe('WorkController.triage', () => {
       return output.lines.join('\n');
     };
     const plan =
-      'Change no file yet. Write the plan now, in this same turn: `fy task stage F7 spec --reason "the plan comes before the code"`, then `fy task spec --template make > /tmp/plan-F7.md`, fill that file in, then `fy task spec F7 --file /tmp/plan-F7.md`. The Board puts it before the owner; the answer to it says whether the owner\'s yes is needed.\n';
+      'Change no file yet. Write the plan now, in this same turn: `fy task stage F7 spec --reason "the plan comes before the code"`, then `fy task spec --template make > /tmp/plan-F7.md`, fill that file in, then `fy task spec F7 --file /tmp/plan-F7.md`. If it needs the owner\'s yes, the Board asks for it by itself. The answer to the last command says which: approved means go on and build it now.\n';
     const again =
       'Or, if it is only minutes of work, triage it again as tiny and do it: `fy task triage F7 --kind make --size tiny --risk low`\n';
     const next = '&F7 triaged — next: spec. Move it with `fy task stage F7 <stage>`';
