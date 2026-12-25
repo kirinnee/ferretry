@@ -12776,6 +12776,16 @@ async function s109(rig: Rig, w: World): Promise<void> {
         // a second look is refused while the first is still being looked at: ask again every 20 s until it is taken (up to 12 min)
         let inv = await rig.api(m, 'POST', '/v1/warden/investigate', { ferret: id, note: `walk look ${String(k)}` });
         if (k === 1) lastText = inv.text;
+        // mode cap: a queued first look is asked again until its investigator has really started (its id is in the answer)
+        if (mode === 'cap' && k === 1)
+          for (let q = 0; q < 45 && !/"warden":"/u.test(inv.text); q += 1) {
+            await sleep(20_000);
+            inv = await rig.api(m, 'POST', '/v1/warden/investigate', { ferret: id, note: 'walk look 1 (again)' });
+            lastText = inv.text;
+            api.seen(
+              `look 1 asked again (${String(q + 1)}): HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 160)}`,
+            );
+          }
         api.seen(`look ${String(k)} asked: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 220)}`);
         // the made-up investigator never ends its work by itself: after its sidecar is there, the walk stops that investigator (a ferret of this test home) as a person would, so that the next look can be taken
         if (k === 2) {
