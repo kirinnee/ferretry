@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { LeasedEffect, WorkerDb } from '@ferretry/kernel/worker-db';
 import { err, ok } from '@ferretry/std';
-import { AskFerretGoneError, AskNotTypedError } from '../../../../contract/v2/index.ts';
+import { AskFerretGoneError, AskFerretStoppedError, AskNotTypedError } from '../../../../contract/v2/index.ts';
 import { GONE_LOOKS, LEASE_MS, OutboxDrainer, retryAfterMs, WARN_EVERY_MS } from '../../../../daemon/lib/drainer.ts';
 import type { AsksStorePort as AsksStore } from '../../../../daemon/lib/store/ports.ts';
 
@@ -386,5 +386,67 @@ describe('a waiting answer starts a ferret only in its first tries; a refusal in
       now += 60_000;
     }
     expect(calls).toEqual([]);
+  });
+});
+
+describe('M2: the item says the answer waits, at the FIRST refusal that says the ferret is stopped, once per effect', () => {
+  const run = async (
+    payload: string,
+    errors: (look: number) => Error,
+    drains: number,
+    waits?: (effectId: string) => Promise<void>,
+  ) => {
+    const told: string[] = [];
+    const warned: string[] = [];
+    let look = 0;
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: [{ ...effect(1, 1), payload }], dead: 0 } }),
+      complete: async () => ({ ok: true as const, value: null }),
+      release: async () => ({ ok: true as const, value: { dead: false, deadTotal: 0 } }),
+    };
+    const one = new OutboxDrainer({
+      store: { db } as unknown as AsksStore,
+      nowMs: () => 1_000,
+      warn: message => void warned.push(message),
+      delivery: () => ({
+        send: async () => {
+          look += 1;
+          throw errors(look);
+        },
+      }),
+      waits: async ({ effectId, ferret }) => {
+        await (waits?.(effectId) ?? Promise.resolve());
+        told.push(`${effectId}|${ferret}`);
+      },
+    });
+    for (let n = 0; n < drains; n += 1) await one.drain();
+    return { told, warned };
+  };
+  const payload = JSON.stringify({ ferret: 'f1', text: 'x' });
+
+  test('the first stopped refusal tells the item; twelve more tell nothing', async () => {
+    const { told } = await run(payload, () => new AskFerretStoppedError('the ferret is stopped'), 13);
+    expect(told).toEqual(['deliver:an_1|f1']);
+  });
+
+  test('another refusal (not stopped) never tells the item; a held notice never does either', async () => {
+    expect((await run(payload, () => new Error('boom'), 3)).told).toEqual([]);
+    const held = JSON.stringify({ ferret: 'f1', text: 'x', hold: true });
+    expect((await run(held, () => new AskFerretStoppedError('stopped'), 3)).told).toEqual([]);
+  });
+
+  test('when telling the item fails, it is warned and the next stopped refusal tells again', async () => {
+    let calls = 0;
+    const { told, warned } = await run(
+      payload,
+      () => new AskFerretStoppedError('stopped'),
+      3,
+      async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('database busy');
+      },
+    );
+    expect(told).toEqual(['deliver:an_1|f1']);
+    expect(warned.some(message => message.includes('asks: deliver:an_1 could not be marked as waiting'))).toBe(true);
   });
 });

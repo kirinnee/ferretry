@@ -1,6 +1,7 @@
 import {
   type AskDelivery,
   AskFerretGoneError,
+  AskFerretStoppedError,
   AskNotTypedError,
   type AskReceipt,
   type AskSendOptions,
@@ -18,6 +19,7 @@ export interface FerretLook {
 }
 
 const STOPPED_WAITS = 'the ferret is stopped, so the answer waits until it runs';
+const NOT_KNOWN = 'session not found: no such ferret';
 
 /** The send path's answer for a ferret it has no record of (`send-refusals.ts`: `not_found`). */
 const GONE_CODE = 'not_found';
@@ -43,16 +45,25 @@ export function askDeliveryOf(
     send: async (ferret, message, sendId, options?: AskSendOptions) => {
       if (options?.mayStart === false) {
         // A waiting answer never STARTS a ferret: each try is the owner's own message, which the send path takes as "start it". A stopped (or
-        // ended) ferret is a plain refusal here, the send path untouched; "unknown" goes on to the send, which can only say not_found.
-        const look = await ferretState?.(ferret).catch((): FerretLook => ({ state: 'stopped' }));
-        if ((look?.state ?? 'stopped') === 'stopped') throw new Error(STOPPED_WAITS);
+        // ended) ferret is a plain refusal here, the send path untouched; "unknown" never goes to the send (see below).
+        const look = await ferretState?.(ferret).catch((): undefined => undefined);
+        // No look (no reader, or it failed) is NOT "stopped": nobody knows, so the item must not say so. A plain refusal; nothing is sent.
+        if (look === undefined) throw new Error('the ferret could not be looked up, so the answer waits');
+        const state = look.state;
+        if (state === 'stopped') throw new AskFerretStoppedError(STOPPED_WAITS);
+        if (state === 'unknown') {
+          // Never the send path for a ferret nobody knows: right after a daemon start the ferrets are still loading, and a moment later the send
+          // would find the stopped ferret and START it. A whole roster that does not hold it says "gone" (the drainer asks three times); else wait.
+          if ((await rosterComplete?.().catch(() => false)) === true) throw new AskFerretGoneError(NOT_KNOWN);
+          throw new Error('the ferret is not known yet (the ferrets are still loading), so the answer waits');
+        }
       } else if (options?.answeredAt !== undefined) {
         // A try that may start the ferret still does not when somebody stopped it AFTER the answer: a stop stays stopped. A ferret stopped before
         // the answer is the one the answer meant to wake. (A start that failed set the time anew: that ends the tries too, the careful side.)
         const look = await ferretState?.(ferret).catch((): undefined => undefined);
         const answered = Date.parse(options.answeredAt);
         const stoppedAt = look?.since === undefined ? Number.NaN : Date.parse(look.since);
-        if (look?.state === 'stopped' && stoppedAt > answered) throw new Error(STOPPED_WAITS);
+        if (look?.state === 'stopped' && stoppedAt > answered) throw new AskFerretStoppedError(STOPPED_WAITS);
       }
       const sent = await api.send(ferret as never, { kind: 'owner' }, { message, sendId });
       if (sent.ok) return;

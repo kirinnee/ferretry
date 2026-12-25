@@ -1,5 +1,10 @@
 import type { LeasedEffect } from '@ferretry/kernel/worker-db';
-import { type AskDelivery, AskFerretGoneError, AskNotTypedError } from '../../contract/v2/index.ts';
+import {
+  type AskDelivery,
+  AskFerretGoneError,
+  AskFerretStoppedError,
+  AskNotTypedError,
+} from '../../contract/v2/index.ts';
 import { START_TRIES } from './store/outbox-tries.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
 
@@ -14,6 +19,17 @@ export interface DrainerDeps {
    * leaves the row where it was, so the sentence is never lost. Absent: the row is ended with the warning only.
    */
   readonly gone?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
+  /**
+   * Told ONCE per effect (in memory: a restart tells again, so it must be idempotent), at the FIRST refusal that says the ferret is stopped and this try
+   * may not start it ({@link AskFerretStoppedError}): the item says "<ferret> is stopped, so your answer waits". A throw is warned and the next such refusal
+   * tells again. Never for a held notice (it has no item).
+   */
+  readonly waits?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
+  /**
+   * Told after an answer was DELIVERED (the row completed), for an answer that is not a held notice: the item says "<ferret> has your answer now." when it had said
+   * the answer waits. The service decides from the item's own messages (an ordinary answer writes nothing). A throw is warned with the effect id and never blocks the complete.
+   */
+  readonly arrived?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
 }
 
 /** How long a claimed effect is this drainer's: past it, another claim may take the effect (a crash mid-send). */
@@ -68,6 +84,8 @@ export class OutboxDrainer {
   readonly #goneLooks = new Map<string, { readonly looks: number; readonly since: number }>();
   /** When each effect last warned (in memory): the first failure warns, then at most one a day. */
   readonly #warnedAt = new Map<string, number>();
+  /** The effects whose item was told that the answer waits (in memory). */
+  readonly #waitsTold = new Set<string>();
 
   constructor(private readonly deps: DrainerDeps) {}
 
@@ -113,6 +131,7 @@ export class OutboxDrainer {
         // Any other refusal says the ferret is there: the looks that said "gone" were not in a row.
         this.#goneLooks.delete(effect.effectId);
       }
+      if (error instanceof AskFerretStoppedError && !target.hold) await this.#waits(effect, target);
       if (
         !(error instanceof AskNotTypedError) &&
         !(error instanceof AskFerretGoneError) &&
@@ -124,7 +143,9 @@ export class OutboxDrainer {
     }
     this.#goneLooks.delete(effect.effectId);
     this.#warnedAt.delete(effect.effectId);
+    this.#waitsTold.delete(effect.effectId);
     const completed = await store.db.complete(effect.effectId, effect.attempts);
+    if (completed.ok && !target.hold) await this.#arrived(effect, target);
     // `lease-lost`: another holder owns it now and its send carries the same id, so nothing more to do here.
     return completed.ok;
   }
@@ -148,8 +169,30 @@ export class OutboxDrainer {
     warn(`asks: ${effect.effectId} was ended: its ferret is gone (${error.message})`);
     this.#goneLooks.delete(effect.effectId);
     this.#warnedAt.delete(effect.effectId);
+    this.#waitsTold.delete(effect.effectId);
     await store.db.complete(effect.effectId, effect.attempts);
     return true;
+  }
+
+  /** The answer was delivered: the item may say so (it does only when it had said the answer waits). Never blocks the row. */
+  async #arrived(effect: LeasedEffect, target: Delivered): Promise<void> {
+    if (this.deps.arrived === undefined) return;
+    try {
+      await this.deps.arrived({ effectId: effect.effectId, ferret: target.ferret });
+    } catch (failure) {
+      this.deps.warn(`asks: ${effect.effectId} could not be marked as arrived: ${String(failure)}`);
+    }
+  }
+
+  /** The first refusal "the ferret is stopped": the item says the answer waits, once. */
+  async #waits(effect: LeasedEffect, target: Delivered): Promise<void> {
+    if (this.#waitsTold.has(effect.effectId) || this.deps.waits === undefined) return;
+    try {
+      await this.deps.waits({ effectId: effect.effectId, ferret: target.ferret });
+      this.#waitsTold.add(effect.effectId);
+    } catch (failure) {
+      this.deps.warn(`asks: ${effect.effectId} could not be marked as waiting: ${String(failure)}`);
+    }
   }
 
   /** When the owner gave this answer (the act's own time), or `undefined` for an effect with no act (a `tell`) or a read that failed. */

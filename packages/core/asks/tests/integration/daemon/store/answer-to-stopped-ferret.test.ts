@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
-import { AskFerretGoneError, type AskRef, type AskSendOptions } from '../../../../contract/v2/index.ts';
+import {
+  AskFerretGoneError,
+  AskFerretStoppedError,
+  type AskRef,
+  type AskSendOptions,
+} from '../../../../contract/v2/index.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { REVIVE_WINDOW_MS, START_TRIES } from '../../../../daemon/lib/store/outbox-tries.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -30,7 +35,14 @@ async function world() {
     warn: message => void warned.push(message),
   });
   rigs.push(rig);
-  const state = { stopped: true, gone: false, calls: 0, resumes: 0, kirinStoppedAt: undefined as number | undefined };
+  const state = {
+    stopped: true,
+    gone: false,
+    calls: 0,
+    resumes: 0,
+    waits: [] as string[],
+    kirinStoppedAt: undefined as number | undefined,
+  };
   const typed: string[] = [];
   const delivery = {
     send: async (_ferret: string, _text: string, sendId: string, options?: AskSendOptions): Promise<void> => {
@@ -42,8 +54,9 @@ async function world() {
           state.kirinStoppedAt !== undefined &&
           options?.answeredAt !== undefined &&
           state.kirinStoppedAt > Date.parse(options.answeredAt);
-        if (options?.mayStart === false) throw new Error('the ferret is stopped, so the answer waits until it runs');
-        if (stoppedAfter) throw new Error('the ferret is stopped, so the answer waits until it runs');
+        if (options?.mayStart === false)
+          throw new AskFerretStoppedError('the ferret is stopped, so the answer waits until it runs');
+        if (stoppedAfter) throw new AskFerretStoppedError('the ferret is stopped, so the answer waits until it runs');
         state.resumes += 1; // the send path takes the owner's message as "start it"
         throw new Error(REFUSAL);
       }
@@ -59,6 +72,7 @@ async function world() {
     nowMs: () => t,
     warn: message => void warned.push(message),
     delivery: () => delivery,
+    waits: async ({ effectId, ferret }) => void state.waits.push(`${effectId}|${ferret}`),
     gone: async ({ effectId, ferret }) => await rig.service().answerNeverArrived(effectId, ferret),
   });
   const drain = async (): Promise<number> => await drainer.drain();
@@ -298,6 +312,8 @@ test('M1b: Kirin stops the ferret after the answer: not even the first tries sta
   await w.passes(30 * MINUTE, 30_000);
   expect(w.state.resumes).toBe(0);
   expect(w.state.calls).toBeGreaterThan(5);
+  // The item was told ONCE that the answer waits, at the first refusal, not at the eleventh try.
+  expect(w.state.waits).toHaveLength(1);
   expect(w.typed).toEqual([]);
   expect((await w.outbox())[0]?.state).toBe('pending');
   w.state.stopped = false;

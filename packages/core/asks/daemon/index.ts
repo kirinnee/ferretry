@@ -137,6 +137,15 @@ export default implementDaemon(manifest, {
       clock: { now },
       publish: { changed: payload => v2.changed(payload) },
     });
+    /** The ferret's CALL NAME for a sentence on an item, never its session id: no name (Ferrets off, a throw, the id back, empty) = `undefined`, and the sentence says "The ferret". */
+    const callName = async (ferret: string): Promise<string | undefined> => {
+      try {
+        const name = await context.subFerrets.addressOf(ferret);
+        return name === '' || name === ferret ? undefined : name;
+      } catch {
+        return undefined;
+      }
+    };
     const drainer = new OutboxDrainer({
       store,
       delivery: () => {
@@ -146,7 +155,10 @@ export default implementDaemon(manifest, {
       nowMs: () => clock.nowMs(),
       warn,
       // A ferret that is gone for good: the item says its answer did not arrive, then the row ends (never before).
-      gone: async ({ effectId, ferret }) => await v2.answerNeverArrived(effectId, ferret),
+      gone: async ({ effectId, ferret }) => await v2.answerNeverArrived(effectId, await callName(ferret)),
+      // The item says its answer waits (a stopped ferret) at the first such refusal, and that it arrived when it did.
+      waits: async ({ effectId, ferret }) => await v2.answerWaits(effectId, await callName(ferret)),
+      arrived: async ({ effectId, ferret }) => await v2.answerArrived(effectId, await callName(ferret)),
     });
     // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
     kernel.jobs.add({

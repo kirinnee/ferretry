@@ -24,6 +24,14 @@ export class AskFerretGoneError extends Error {
 }
 
 /**
+ * Thrown by a delivery when the ferret is STOPPED and this try may not start it (a later try of a waiting answer, or a ferret somebody stopped after the
+ * answer): the answer waits, is retried, and the item says so at the first such refusal. Nobody compares its text.
+ */
+export class AskFerretStoppedError extends Error {
+  override readonly name = 'AskFerretStoppedError';
+}
+
+/**
  * How one try may go. `mayStart: false` (a later try of a waiting answer): a ferret that is stopped is a plain refusal and NOTHING is sent,
  * so a waiting answer never starts a ferret that somebody stopped; a running ferret gets the message once. Absent = today's: it may start it.
  */

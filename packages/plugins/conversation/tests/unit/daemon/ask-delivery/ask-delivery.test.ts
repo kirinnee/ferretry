@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AskFerretGoneError, AskNotTypedError } from '@ferretry/core-asks/contract/v2';
+import { AskFerretGoneError, AskFerretStoppedError, AskNotTypedError } from '@ferretry/core-asks/contract/v2';
 import { err, ok } from '@ferretry/std';
 import { askDeliveryOf } from '../../../../daemon/delivery/adapters/ask-delivery.ts';
 
@@ -86,7 +86,7 @@ describe('a waiting answer never starts a ferret (mayStart: false)', () => {
   test('a stopped ferret is a plain refusal and the send path is not touched at all', async () => {
     const { api, sent } = apiOf();
     const failed = askDeliveryOf(api, async () => true, states('stopped')).send(FERRET, 'x', 's', { mayStart: false });
-    await expect(failed).rejects.toThrow('the ferret is stopped');
+    await expect(failed).rejects.toBeInstanceOf(AskFerretStoppedError);
     await failed.catch((e: unknown) => {
       expect(e).not.toBeInstanceOf(AskNotTypedError);
       expect(e).not.toBeInstanceOf(AskFerretGoneError);
@@ -94,24 +94,37 @@ describe('a waiting answer never starts a ferret (mayStart: false)', () => {
     expect(sent).toEqual([]);
   });
 
-  test('a running ferret gets the message once; an unknown one goes on to the send (which can only say not_found: a gone ferret is still found)', async () => {
-    for (const state of ['running', 'unknown'] as const) {
-      const { api, sent } = apiOf();
-      await askDeliveryOf(api, async () => true, states(state)).send(FERRET, 'x', 's', { mayStart: false });
-      expect(sent).toHaveLength(1);
-    }
-    const { api } = apiOf({ send: async () => err({ code: 'not_found', message: 'session not found' }) });
+  test('a running ferret gets the message once', async () => {
+    const { api, sent } = apiOf();
+    await askDeliveryOf(api, async () => true, states('running')).send(FERRET, 'x', 's', { mayStart: false });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('an UNKNOWN ferret (the ferrets are still loading) never goes to the send path: a whole roster says gone, else the answer waits as a plain refusal', async () => {
+    const { api, sent } = apiOf();
     await expect(
       askDeliveryOf(api, async () => true, states('unknown')).send(FERRET, 'x', 's', { mayStart: false }),
     ).rejects.toBeInstanceOf(AskFerretGoneError);
+    for (const roster of [undefined, async () => false, async () => Promise.reject(new Error('unreadable'))]) {
+      const failed = askDeliveryOf(api, roster, states('unknown')).send(FERRET, 'x', 's', { mayStart: false });
+      await expect(failed).rejects.toThrow('still loading');
+      await failed.catch((e: unknown) => {
+        expect(e).not.toBeInstanceOf(AskFerretGoneError);
+        expect(e).not.toBeInstanceOf(AskFerretStoppedError);
+      });
+    }
+    expect(sent).toEqual([]);
   });
 
-  test('no state reader, or one that throws, is "stopped": an unwired host never starts a ferret by a waiting answer', async () => {
-    for (const reader of [undefined, async () => Promise.reject(new Error('unreadable'))]) {
+  test('no look (no reader, a reader that rejects, one that gives nothing) is NOT "stopped": a plain refusal, nothing sent, the item never says "stopped"', async () => {
+    for (const reader of [undefined, async () => Promise.reject(new Error('unreadable')), async () => undefined]) {
       const { api, sent } = apiOf();
-      await expect(
-        askDeliveryOf(api, async () => true, reader as never).send(FERRET, 'x', 's', { mayStart: false }),
-      ).rejects.toThrow('stopped');
+      const failed = askDeliveryOf(api, async () => true, reader as never).send(FERRET, 'x', 's', { mayStart: false });
+      await expect(failed).rejects.toThrow('could not be looked up');
+      await failed.catch((e: unknown) => {
+        expect(e).not.toBeInstanceOf(AskFerretStoppedError);
+        expect(e).not.toBeInstanceOf(AskFerretGoneError);
+      });
       expect(sent).toEqual([]);
     }
   });
@@ -120,7 +133,9 @@ describe('a waiting answer never starts a ferret (mayStart: false)', () => {
     const answeredAt = '2026-12-24T12:00:00.000Z';
     const { api, sent } = apiOf();
     const after = askDeliveryOf(api, async () => true, states('stopped', '2026-12-24T12:00:05.000Z'));
-    await expect(after.send(FERRET, 'x', 's', { mayStart: true, answeredAt })).rejects.toThrow('the ferret is stopped');
+    await expect(after.send(FERRET, 'x', 's', { mayStart: true, answeredAt })).rejects.toBeInstanceOf(
+      AskFerretStoppedError,
+    );
     expect(sent).toEqual([]);
     const before = askDeliveryOf(api, async () => true, states('stopped', '2026-12-24T11:59:00.000Z'));
     await before.send(FERRET, 'x', 's', { mayStart: true, answeredAt });

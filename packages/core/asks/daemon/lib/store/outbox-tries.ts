@@ -9,8 +9,8 @@ export const OUTBOX_TRIES: number = Number.MAX_SAFE_INTEGER;
 /**
  * Only the first tries of an answer may START its ferret (as today: ten tries, about twenty minutes): each try is the owner's own message, and an
  * owner's message to a stopped ferret starts it. A later try (and a revived answer) waits for the ferret to run by another way: it never starts it,
- * so a ferret Kirin stopped by hand, or took out of a run, days after the answer stays stopped. (That stop, or that removal, cannot be read cheaply
- * here; the ten tries are the limit of the right to start.)
+ * so a ferret Kirin stopped by hand, or took out of a run, days after the answer stays stopped. A stop by hand AFTER the answer is read (Conversation compares the ferret's `stateAt` with the answer's time) and ends the right at once; a member taken
+ * out of its run after the answer cannot be read cheaply, so for the ten tries (about twenty minutes) it can still be started.
  */
 export const START_TRIES = 10;
 
