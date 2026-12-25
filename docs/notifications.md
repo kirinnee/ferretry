@@ -33,6 +33,8 @@ verbatim; `fy` is the binary name):
 
 ## When the phone buzzes
 
+A ferret that works by itself sends no push of its own ([agenda.md](agenda.md#who-may-reach-the-owner)).
+
 Only these five. Everything else — a new item while the ferret works, an edit, a change of whose turn it
 is, a notice without `--ping`, the owner's own moves — moves the Inbox badge and nothing more.
 

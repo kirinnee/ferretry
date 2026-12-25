@@ -82,6 +82,22 @@ describe('the tool schemas’ limits', () => {
     should(property('account_propose', 'identity').pattern).equal(IDENTITY_KEY_PATTERN.source);
   });
 
+  it('should let a lead name its helper on terminal_request_input and browser_request_input, as the daemon half takes it', () => {
+    // Without this a lead can never use section 1: an agent sees only what the MCP list shows.
+    for (const tool of ['terminal_request_input', 'browser_request_input']) {
+      const helper = property(tool, 'helper');
+      should(helper.type).equal('string');
+      should(helper.minLength).equal(1);
+      should(helper.maxLength).equal(128);
+      should(helper.description).containEql('Leads only');
+    }
+    // No other tool offers it: a helper's place is asked for by the two input tools only.
+    const offering = MCP_TOOLS.filter(
+      tool => 'helper' in ((tool.inputSchema.properties as object | undefined) ?? {}),
+    ).map(tool => tool.name);
+    should(offering.sort()).eql(['browser_request_input', 'terminal_request_input']);
+  });
+
   it('should cite the input card with core-asks’ attention sigil, never the shell-mode `!`', () => {
     const wait = MCP_TOOLS.find(candidate => candidate.name === 'input_wait');
     const request = MCP_TOOLS.find(candidate => candidate.name === 'terminal_request_input');
