@@ -62,6 +62,7 @@ describe('what the buzz says and where a tap opens', () => {
       tag: 'agenda-f1:A7',
       title: 'Pick a colour',
       body: 'Pick a colour',
+      kind: 'agenda',
       url: '/ferrets/f1/chat?ask=A7',
     });
   });
@@ -100,6 +101,7 @@ describe('what the buzz says and where a tap opens', () => {
       tag: 'agenda-:A7',
       title: 'Approve the plan: Garden badge',
       body: 'Approve the plan: Garden badge',
+      kind: 'agenda',
       url: '/agenda?ask=A7',
     });
     expect(plan({ ferret: 'f1', agendaOn: false }).url).toBe('/ferrets/f1/chat?ask=A7');

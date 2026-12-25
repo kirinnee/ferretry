@@ -55,6 +55,9 @@ started, so an update never sends a message about old ones (one raised in the la
 closed one, so it has its own message: the first one no longer leads to a button. Declared gaps: it comes also while the app is open; with
 the Agenda off nothing takes the line off another device once it is answered.
 
+Every one of these carries the key `agenda`, so a device with **Needs you** switched off shows none of their words, only its one quiet line (a
+push that shows nothing costs the subscription). A Request carries the key `request`, which no switch hides; quiet hours and a muted machine do.
+
 An input always counts as inside the window (row 2), so it pushes once the moment it is raised, unless it is
 **quiet** (below). An
 **approve-on-phone input** ([input requests](input-requests.md#approve-on-your-phone)) is the one input that pushes

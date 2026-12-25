@@ -22,6 +22,8 @@ export const REQUEST_PUSH_TITLE = 'A ferret needs your approval';
 export const REQUEST_PUSH_BODY = 'Tap to open it in Ferretry.';
 /** The filter key a Request's push carries: the worker never groups it and keeps it on screen until it is acted on. */
 export const REQUEST_PUSH_KIND = 'request';
+/** The filter key every other ask's push carries: the switch "Needs you" of a device hides it. A push with no key is hidden by no switch. */
+export const AGENDA_PUSH_KIND = 'agenda';
 
 /** The raise-key prefixes a Request is raised under: the Vault's input cards and every Accounts approval card. */
 const REQUEST_KEY_PREFIXES = ['vault.input:', 'accounts.'] as const;
@@ -107,8 +109,8 @@ export interface BuzzWords {
   readonly title: string;
   readonly body: string;
   readonly url: string;
-  /** What the push is about, for the device's filter and the worker's rules: only a Request sets it. */
-  readonly kind?: typeof REQUEST_PUSH_KIND;
+  /** What the push is about, for the device's filter and the worker's rules: a Request, or anything else of the agenda. */
+  readonly kind: typeof REQUEST_PUSH_KIND | typeof AGENDA_PUSH_KIND;
   /** Names the ONE event the buzz is about (never the `tag`, which a later event of the same ferret shares); absent: never skipped as a twin. */
   readonly eventKey?: string;
 }
