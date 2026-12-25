@@ -339,12 +339,12 @@ export class TopicsController {
       throw new Error('--new needs --reason "<why this is a different question>"');
     if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
     if (document === null || typeof document !== 'object' || !('type' in document))
-      throw new Error(
-        `${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it) and \`topic: A12\` or \`newTopic: "<title>"\`: ${ITEM_HELP}`,
-      );
+      throw new Error(`${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it): ${ITEM_HELP}`);
     const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
     const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
-    this.io.success(`item ${made.id ?? ''} created on ${made.topic ?? 'its topic'} (${made.etag ?? ''})`);
+    // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
+    const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${made.topic}` : '';
+    this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
   }
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
