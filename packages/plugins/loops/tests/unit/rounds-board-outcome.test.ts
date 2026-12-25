@@ -222,7 +222,7 @@ describe('the judge records the pass; a Board move does not', () => {
     );
     expect(await stage()).toBe('built');
     await run.end('completed', 'F12 was moved to built without this loop');
-    const judged = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
+    const judged = judgePassedOn({ ...run, board: run.fakes.board, ci: run.fakes.ci });
     expect(await judged('F12', HEAD_A)).toBe(false);
   });
 
@@ -231,7 +231,7 @@ describe('the judge records the pass; a Board move does not', () => {
     await toReviewing(run, HEAD_A);
     await run.pass(HEAD_A);
 
-    const judged = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
+    const judged = judgePassedOn({ ...run, board: run.fakes.board, ci: run.fakes.ci });
     expect(await judged('F12', HEAD_A)).toBe(true);
     expect(await judged('F12', HEAD_B)).toBe(false);
   });

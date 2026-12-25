@@ -10,7 +10,7 @@ import { triage } from '../../../board/tests/unit/work/fixtures.ts';
 import { boardAdapter } from '../../../loops/daemon/lib/rounds/adapters.ts';
 import { judgePassedOn } from '../../../loops/daemon/lib/rounds/judged.ts';
 import { HEAD_A, SPEC } from '../../../loops/tests/support/rounds-facts.ts';
-import { review, rig, toReviewing } from '../../../loops/tests/support/rounds-rig.ts';
+import { CONFIG, review, rig, toReviewing } from '../../../loops/tests/support/rounds-rig.ts';
 import { mergeGrantFacts } from '../../daemon/lib/merge-grant/facts.ts';
 import { reviewProof } from '../../daemon/lib/merge-grant/review-proof.ts';
 
@@ -58,10 +58,10 @@ async function composed() {
     }),
     work: roundWork(world),
   };
-  const run = await rig(undefined, fakes => {
+  const run = await rig({ ...CONFIG, loop: 'rebuild' }, fakes => {
     fakes.board = boardAdapter(() => port as never);
   });
-  const judgePassed = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
+  const judgePassed = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger, ci: run.fakes.ci });
   const proof = async () =>
     await reviewProof(
       mergeGrantFacts({ board: () => port as never, loops: () => ({ judgePassed }), asks: () => undefined }),
@@ -70,13 +70,19 @@ async function composed() {
         number: 12,
         repo: 'o/r',
         headSha: HEAD_A,
+        base: 'main',
       },
     );
   return { run, world, proof };
 }
 
 describe("the merge proof is the judge's pass and nothing else", () => {
-  test('a judged pass on this head is proof', async () => {
+  const lint = (status: 'pass' | 'fail' | 'pending') => ({
+    kind: 'read' as const,
+    checks: [{ name: 'lint', sha: HEAD_A, status }],
+  });
+
+  test('a judged pass on this head is proof once the plan’s check is green on GitHub: not before it reports, never when it is red', async () => {
     const { run, proof } = await composed();
     await review(run, await toReviewing(run, HEAD_A), 1, HEAD_A, 'ready');
     expect(await proof()).toMatchObject({ passed: false });
@@ -84,6 +90,13 @@ describe("the merge proof is the judge's pass and nothing else", () => {
     await run.look(2);
 
     expect((await run.run())?.state).toBe('passed');
+    // GitHub sees the commit only when the lead pushes it: nothing has reported yet.
+    expect(await proof()).toMatchObject({ passed: false });
+    run.fakes.checks = lint('pending');
+    expect(await proof()).toMatchObject({ passed: false });
+    run.fakes.checks = lint('fail');
+    expect(await proof()).toMatchObject({ passed: false });
+    run.fakes.checks = lint('pass');
     expect(await proof()).toEqual({ passed: true });
   });
 

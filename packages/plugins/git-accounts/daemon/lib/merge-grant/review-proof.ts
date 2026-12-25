@@ -2,7 +2,7 @@
  * DID THE JUDGE PASS WHAT IS BEING MERGED (D18: "the judge's pass on the current head still gates every merge"). This is
  * PROOF, not consent: it is asked of every ferret merge, whoever says yes, and no yes replaces it. It holds only when:
  * - every task on this machine can be read, and at least one open task links the pull request (under the spec that stands);
- * - the judge passed EVERY one of those tasks on exactly the head being merged.
+ * - the judge passed EVERY one of those tasks on exactly the head being merged, and GitHub's checks on it are green.
  */
 import { prUrlParts } from '@ferretry/plugin-board/contract';
 import type { GrantTask, MergeGrantFacts } from './port.ts';
@@ -13,6 +13,8 @@ export interface GrantRequest {
   readonly repo: string;
   readonly number: number;
   readonly headSha: string;
+  /** The branch it goes into, as GitHub names it now. Unknown: no proof. */
+  readonly base?: string | undefined;
 }
 
 export type ReviewProof =
@@ -55,13 +57,13 @@ async function prove(facts: MergeGrantFacts, request: GrantRequest): Promise<Rev
   const linked = await linkedTasks(facts, request);
   if (linked.tasks === undefined) return { passed: false, why: linked.why, ...off };
   for (const task of linked.tasks)
-    if (!(await facts.judgePassed(task.id, request.headSha)))
+    if (!(await facts.judgePassed(task.id, request.headSha, { repo: request.repo, base: request.base })))
       return {
         passed: false,
         why:
           off.loopsOff === true
             ? 'only the owner merges on this machine'
-            : `the rounds have not passed ${task.id} on this commit`,
+            : `the rounds have not passed ${task.id} on this commit, or a check on GitHub is not green on it`,
         ...off,
       };
   return { passed: true };

@@ -13,6 +13,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { RuntimeHere } from './round-roles-source.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
@@ -35,6 +36,7 @@ import type {
   CommandSnapshot,
   RoleStanding,
   RoundBoard,
+  RoundCi,
   RoundCommands,
   RoundFerrets,
   RoundGit,
@@ -518,3 +520,10 @@ export function commandsAdapter(host: HostDeps): RoundCommands {
     },
   };
 }
+
+// ── GitHub's checks ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export const ciAdapter = (pulls: () => PullsApi | undefined): RoundCi => ({
+  checksOn: async (project, repo, sha) => await present('Pulls', pulls()).checksOn(project, repo, sha),
+  required: async (project, repo, branch) => await present('Pulls', pulls()).requiredChecks(project, repo, branch),
+});

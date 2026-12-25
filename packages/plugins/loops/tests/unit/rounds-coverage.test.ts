@@ -4,6 +4,7 @@ import { ok } from '@ferretry/std';
 import { readMakeSpec } from '../../contract/index.ts';
 import {
   boardAdapter,
+  ciAdapter,
   commandsAdapter,
   ferretsAdapter,
   limitsAdapter,
@@ -179,6 +180,18 @@ describe('the adapters over the plugins', () => {
     expect(await completing.leadStanding('z')).toBe('gone');
     await adapter.stop('a', 'why');
     expect(stops[0]).toEqual(['a', 'polite', 'why']);
+  });
+
+  test('the CI adapter asks Pulls, and a Pulls that is off is no answer', async () => {
+    const pulls = {
+      checksOn: async () => ({ kind: 'read', checks: [] }),
+      requiredChecks: async () => ({ kind: 'unprotected' }),
+    };
+    const repo = { owner: 'o', name: 'r' };
+    const ci = ciAdapter(() => pulls as never);
+    expect(await ci.checksOn('p', repo, HEAD_A)).toEqual({ kind: 'read', checks: [] });
+    expect(await ci.required('p', repo, 'b')).toEqual({ kind: 'unprotected' });
+    await expect(ciAdapter(() => undefined).required('p', repo, 'b')).rejects.toThrow('Pulls is not running');
   });
 
   test('the wake adapter and the limits adapter ask the plugin behind them', async () => {

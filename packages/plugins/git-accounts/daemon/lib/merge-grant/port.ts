@@ -3,6 +3,8 @@
  * every fact is read at the moment it is used. A read that cannot be made rejects or answers `undefined`, and both are "no grant".
  */
 
+import type { JudgedPull } from '@ferretry/plugin-loops/contract';
+
 /** A task as far as a merge grant looks at it. */
 export interface GrantTask {
   readonly id: string;
@@ -29,8 +31,8 @@ export interface MergeGrantFacts {
   task(id: string): Promise<GrantTask | undefined>;
   /** The owner's word on the topic (Asks). Only `own` grants anything. */
   autonomy(topic: string): Promise<'own' | 'ask' | undefined>;
-  /** Whether the judge passed the task on exactly this commit (Loops). */
-  judgePassed(task: string, head: string): Promise<boolean>;
+  /** Whether the judge passed the task on exactly this commit, and GitHub's checks are green on it in this pull request (Loops). */
+  judgePassed(task: string, head: string, pull: JudgedPull): Promise<boolean>;
   /** Loops is off, so nothing here passes a commit: the refusal stands and says no word of rounds. Absent: it is on. */
   loopsOff?(): boolean;
 }

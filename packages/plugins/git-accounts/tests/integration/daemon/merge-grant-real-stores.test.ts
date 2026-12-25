@@ -57,6 +57,7 @@ const target = (extra: Partial<MergeTarget> = {}): MergeTarget => ({
   project: PROJECT,
   account: 'github-1' as never,
   repo: 'o/r',
+  base: 'main',
   number: 12,
   title: 'Refuse a blank name',
   headSha: HEAD_A,
@@ -259,7 +260,7 @@ async function stack() {
 describe('a ferret’s merge, decided over the real Board, Asks, Loops and state stores', () => {
   test('the judge’s pass, then the topic’s word or the owner’s yes; a helper, an old grant and a moved head never', async () => {
     const made = await stack();
-    const loops = await roundsRig(CONFIG, fakes => {
+    const loops = await roundsRig({ ...CONFIG, loop: 'rebuild' }, fakes => {
       fakes.board = boardAdapter(() => made.api);
     });
     const asks = made.asksView('git-accounts');
@@ -291,6 +292,7 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
           rounds: loops.rounds,
           board: boardAdapter(() => made.api),
           ledger: loops.ledger,
+          ci: loops.fakes.ci,
         }),
       }),
       api: async () => ({ status: 404, body: {}, headers: {} }),
@@ -311,6 +313,13 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     await review(loops, reviewer, 1, HEAD_A, 'ready');
     expect(await loops.pass(HEAD_A)).toBe(true);
     await loops.look(2);
+    // Passed here, but GitHub has reported nothing on the commit yet, then red: no merge, and the owner is not asked for one.
+    for (const status of [undefined, 'fail'] as const) {
+      loops.fakes.checks = { kind: 'read', checks: status === undefined ? [] : [{ name: 'lint', sha: HEAD_A, status }] };
+      expect(await consent.decide(target())).toMatchObject({ allowed: false, reason: 'unreviewed' });
+    }
+    expect(await mergeQuestions()).toEqual([]);
+    loops.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
     expect((await loops.run())?.state).toBe('passed');
 
     // A record the old per-session grant left on disk, and a topic with no word: the owner is asked.

@@ -1,5 +1,6 @@
 import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
+import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 import { type BreakerReason, OWNER_CHOICES, type RoundRole, type RoundRunConfig } from '../../contract/index.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { SeatStore } from '../../daemon/lib/rebuild/seat-store.ts';
@@ -7,6 +8,7 @@ import { Ledger, type OutboxEntry } from '../../daemon/lib/rounds/ledger.ts';
 import type {
   RoleStanding,
   RoundBoard,
+  RoundCi,
   RoundFerrets,
   RoundGit,
   RoundLimits,
@@ -126,6 +128,10 @@ export class Fakes {
   };
   /** The timers a look waits by; a test fires them by hand. */
   timers = new Set<() => void>();
+  /** What GitHub says of the commit about to be merged; nothing has reported unless a test says so. */
+  checks: ChecksRead = { kind: 'read', checks: [] };
+  required: RequiredChecks = { kind: 'unprotected' };
+  ci: RoundCi = { checksOn: async () => this.checks, required: async () => this.required };
   git: RoundGit = { head: async () => this.head };
   wake: RoundWake = {
     send: async (ferret, sendId, message) => {

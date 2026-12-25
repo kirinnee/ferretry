@@ -3,6 +3,7 @@ import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { AgendaPort } from '@ferretry/plugin-agenda/contract';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
@@ -48,6 +49,7 @@ export default definePlugin({
     agenda: AgendaPort,
     conversation: ConversationPort,
     placement: PlacementPort,
+    pulls: PullsPort,
     runtimes: RuntimesPort,
     decisions: DecisionPort,
     usage: UsagePort,

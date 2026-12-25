@@ -246,6 +246,7 @@ async function whole(isTold = false) {
       board: { current: () => board as never },
       placement: { current: () => placement as never },
       asks: off,
+      pulls: off,
       runtimes: off,
       usage: off,
       conversation: {

@@ -132,6 +132,7 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
         asks: { current: asks },
         conversation: off,
         placement: off,
+        pulls: off,
         runtimes: off,
         usage: off,
       },

@@ -8,6 +8,7 @@ import type { Result } from '@ferretry/std';
 import type { MovedBy } from '../items/texts.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { OwnerWords } from './owner-words.ts';
+import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
 /** One live pull request of a task. */
 export interface TaskPr {
@@ -144,6 +145,16 @@ export interface RoundGit {
     folder: string,
     sha: string,
   ): Promise<{ readonly pushed?: boolean; readonly mainHas?: boolean }>;
+}
+
+/** GitHub's own checks, asked when a passed commit is about to be merged. */
+export interface RoundCi {
+  checksOn(project: string, repo: { readonly owner: string; readonly name: string }, sha: string): Promise<ChecksRead>;
+  required(
+    project: string,
+    repo: { readonly owner: string; readonly name: string },
+    branch: string,
+  ): Promise<RequiredChecks>;
 }
 
 /** A checkout of ONE commit that commands run in, and its removal. */
