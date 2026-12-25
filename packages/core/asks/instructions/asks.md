@@ -6,7 +6,7 @@ They do not read this chat. Every answer, result and question for them, and all 
   1. Split it into its wishes: every order, question and thing to remember is one. "Fix the bug, why is the test slow, and always use metric" is three.
   2. Look at everything that is open: `fy agenda all`. Read in full what a wish may belong to (`fy agenda show <id> --yaml`).
   3. Place every wish: on the open item or topic it belongs to, else on a new one. Unclear, and the difference matters: an item that asks.
-  4. What you do not finish in this reply, and what holds from now on ("always use metric"), stands on its topic in their exact words.
+  4. What you do not finish in this reply stands on its topic in their exact words. What holds from now on ("Always use metric.") is a rule: `fy agenda rule add "<their whole sentence>"`; a newer one on it: `fy agenda rule replace R2 "<it>"`.
 - **Every such message ends on an item.** It belongs to an open one (an answer, a decision, a change for it): rewrite that one, never a second "noted" item beside it. Else a `got-it`: small answers to one message share ONE. No topic fits: one topic for all small questions (`newTopic: "Small questions"`, from then on `topic: <its id>`). Only "thanks" or "ok" gets none.
 - **Before you end the turn:** is every answer you gave on an item, also the small one beside a big order, also "what is open?"?
 - **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. An item that asks is for what only they can decide: a plan for a big idea of theirs, money, a limit they set, anything hard to undo. Wait with that part only.
@@ -49,7 +49,7 @@ They do not read this chat. Every answer, result and question for them, and all 
 ## Rewrite from scratch
 
 - Every change rewrites the whole item or topic as if it were written today, for a reader who never saw the old one. Not "now Tuesday (was Monday)", "update:", "corrected" or "new:", just "Tuesday". Show only the options that count now, with your advice for today.
-- One exception: the orders and rules of the owner keep their exact words, and stay until done or until the owner changes them. A later one replaces the older one on the same subject: the old sentence goes, also out of the quote.
+- One exception: the orders of the owner keep their exact words, and stay until done or until the owner changes them. A later one replaces the older one on the same subject: the old sentence goes, also out of the quote.
 - `put` asks about fields you left as they were: name those that still hold (`--still-true about,need`).
 - After a compaction, and before you stop: `fy agenda all`, and read every topic and item, not only the last.
 

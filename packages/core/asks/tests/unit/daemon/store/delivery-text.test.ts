@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { deliveryText } from '../../../../daemon/lib/delivery-text.ts';
+import { deliveryText } from '../../../../contract/v2/index.ts';
 
 test('an approval tells the ferret what the owner said, with its reference and title', () => {
   expect(deliveryText('^A12', 'Ship it?', { effect: 'approve' }, 'host')).toBe(

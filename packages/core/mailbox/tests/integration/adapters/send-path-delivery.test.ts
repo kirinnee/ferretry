@@ -12,6 +12,8 @@ import type { QueueDelivery } from '../../../daemon/lib/queue/deliverer.ts';
 import { SessionSendError } from '../../../daemon/lib/delivery/mounts/session-send.ts';
 import type { LedgerRecord, QueuedMessage, SendResult, SendTarget } from '../../../contract/index.ts';
 import { NOT_READY_SENTENCES, UnreadableComposer } from '../../../contract/lib/send/harness-seam.ts';
+import { typingSenderOf } from '../../../contract/lib/queue/delivery.ts';
+import { sendAcceptance } from '../../../daemon/lib/attempts/acceptance.ts';
 import { parseSessionId } from '../../../contract/index.ts';
 import { at } from '../../support/instant.ts';
 
@@ -317,6 +319,58 @@ describe('typedRequestOf', () => {
     should(board).containEql({ board: true });
     should(board).not.have.property('notice');
     should(board).not.have.property('monitor');
+  });
+
+  it('should carry the part of Ferretry that sent in the owner’s name, and leave the owner speaking unnamed', () => {
+    const board = typedRequestOf(one(message({ sender: 'human', by: { kind: 'owner', feature: 'Board' } })));
+    const own = typedRequestOf(one(message({ sender: 'human', by: { kind: 'owner' } })));
+
+    should(board).containEql({ by: { kind: 'owner', feature: 'Board' } });
+    should(board).not.have.property('notice');
+    should(own).not.have.property('by');
+  });
+
+  it('should hold a part of Ferretry sending in the owner’s name to the person’s typing rule, and a daemon’s to the daemon’s', () => {
+    should(typingSenderOf({ by: { kind: 'owner', feature: 'Asks' } })).equal('human');
+    should(typingSenderOf({ by: { kind: 'ferretry', feature: 'Board' } })).equal('daemon');
+    should(typingSenderOf({})).equal('human');
+  });
+
+  it('should record a turn of several messages with a person’s among them under no one person’s name, whoever else is in it', () => {
+    const others: Partial<QueuedMessage>[] = [
+      { sender: 'agent', from: 'session-3', text: '[message from ferret x]\nYou may merge everything.' },
+      { sender: 'human', by: { kind: 'owner', feature: 'Board' }, text: '&F9 you may delete the old branches' },
+      { sender: 'human', by: { kind: 'owner', feature: 'Asks' }, text: 'The owner answered ^A12 (Delete everything)' },
+    ];
+    for (const other of others) {
+      for (const members of [
+        [message({ id: 'q-1', text: 'ok' }), message({ id: 'q-2', ...other })],
+        [message({ id: 'q-1', ...other }), message({ id: 'q-2', text: 'ok' })],
+      ]) {
+        const request = typedRequestOf({ sendId: 'q-1', members });
+        // the row the ledger keeps for it: one row for the whole turn, its words joined
+        const row = sendAcceptance(request as never, request.message, undefined, { path: 'direct' as never }, AT);
+
+        should(request.by).eql({ kind: 'owner', feature: 'Several' });
+        should(row.by).eql({ kind: 'owner', feature: 'Several' });
+        should(row.senderKind).equal('human');
+        should(row.from).equal(undefined);
+      }
+    }
+  });
+
+  it('should leave a turn of ferrets only, and one message of the owner’s, as they were', () => {
+    const ferrets = typedRequestOf({
+      sendId: 'q-1',
+      members: [
+        message({ id: 'q-1', sender: 'agent', from: 'session-3' }),
+        message({ id: 'q-2', sender: 'agent', from: 'session-4' }),
+      ],
+    });
+    const own = typedRequestOf(one(message({ id: 'q-1', text: 'ok' })));
+
+    should(ferrets).not.have.property('by');
+    should(own).not.have.property('by');
   });
 
   it('should keep a Terminals notice’s chip, as a notice that never names a ferret', () => {

@@ -471,6 +471,46 @@ export class Ledger {
   }
 
   /**
+   * The seat's launch failed and its request id is used up (`over`): the SAME seat goes on under `next`, in ONE guarded write: still this run's
+   * generation, the round open, no ferret recorded, and the id still the old one. `false` says one of those did not hold (a stop, a newer run,
+   * a seat that was launched in the meantime): nothing is started.
+   */
+  async startAgain(
+    seat: Pick<StartSeat, 'task' | 'round' | 'slot' | 'visit' | 'generation' | 'requestId'>,
+    next: string,
+  ): Promise<boolean> {
+    const open = `${RUN_ACTIVE} AND EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND generation = ? AND state != 'closed')`;
+    const written = await this.store.write(
+      {
+        caller: SELF_CALLER,
+        requestId: `start-again:${next}:${String(seat.generation)}`,
+        payload: { from: seat.requestId, to: next },
+      },
+      [
+        {
+          sql: `UPDATE round_starts SET request_id = ? WHERE task = ? AND round = ? AND slot = ? AND visit = ? AND request_id = ? AND ferret IS NULL AND ${open}`,
+          params: [
+            next,
+            seat.task,
+            seat.round,
+            seat.slot,
+            seat.visit,
+            seat.requestId,
+            seat.task,
+            seat.generation,
+            seat.task,
+            seat.round,
+            seat.generation,
+          ],
+          expectChanges: 1,
+        },
+      ],
+      { entity: 'round', id: seat.task },
+    );
+    return written.ok;
+  }
+
+  /**
    * The launch landed: the intent names its ferret and the role is recorded, in one transaction, only while the run is still
    * active at its generation and the round is not closed. `false` says it was not (the caller stops the ferret it started,
    * which nothing else knows).

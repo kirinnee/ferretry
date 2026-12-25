@@ -112,12 +112,13 @@ interface StartedRole {
 
 /**
  * Why a start was refused. A plain sentence may clear by waiting; `certain` cannot (no such harness, a model that cannot be served, the
- * folder, the state home); `over` is a request id that a launch which FAILED used up, so it answers the same for ever.
+ * folder, the state home); `over` is a request id that a launch which FAILED used up, so it answers the same for ever. `launch` is the
+ * launch's OWN sentence, said when the failure is told at its first answer (the stock sentence of a replayed answer says only that it is over).
  */
 export type StartRefusal =
   | string
   | { readonly certain: true; readonly sentence: string }
-  | { readonly over: true; readonly sentence: string }
+  | { readonly over: true; readonly sentence: string; readonly launch?: string }
   | { readonly sentence: string };
 
 export interface RoundFerrets {
