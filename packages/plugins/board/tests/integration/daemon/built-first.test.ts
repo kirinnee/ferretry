@@ -6,7 +6,7 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { queuedMessageInstruction } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
-import { RoundRoles } from '../../../contract/index.ts';
+import { requiredSections, RoundRoles, triageDepth } from '../../../contract/index.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -364,6 +364,27 @@ describe('the owner’s own "just do it, no plan"', () => {
       headers: as('ferret:f1'),
     });
     expect(back.status).toBe(200);
+    await w.host.stop();
+  });
+
+  test('a written plan that still waited for his yes asks nothing more once he let it begin', async () => {
+    const record = triage();
+    const w = await world({ stage: 'spec', triage: record });
+    const markdown = requiredSections(record.kind, triageDepth(record))
+      .map(name => `## ${name}\n\n${name === 'Decisions' ? '- as it was [rule]' : 'said'}\n`)
+      .join('\n');
+    const sent = await w.host.request('PUT', `/v1/board/tasks/${w.id}/spec`, {
+      body: { markdown: `# Spec\n\n${markdown}` },
+      headers: as('ferret:f1'),
+    });
+    expect(`${String(sent.status)} ${sent.body}`).toStartWith('200');
+    const asked = () => w.everyAsk().find(ask => ask.raiseKey === `board.spec:${w.id}:v1`)?.state;
+    expect(asked()).toBe('open');
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    expect((await begin(w, 'not his words, no plan')).status).toBe(409);
+    expect(asked()).toBe('open');
+    expect((await begin(w)).status).toBe(200);
+    expect(asked()).not.toBe('open');
     await w.host.stop();
   });
 

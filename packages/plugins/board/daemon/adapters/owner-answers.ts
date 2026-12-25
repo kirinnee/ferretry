@@ -1,0 +1,92 @@
+import {
+  type AgendaRead,
+  type AskFull,
+  AnswerInputSchema,
+  type AsksApiV2,
+  isOwner,
+} from '@ferretry/core-asks/contract/v2';
+import type { Task } from '../../contract/index.ts';
+
+type Asks = Pick<AsksApiV2, 'find' | 'show' | 'child' | 'readAgenda'>;
+type Item = AskFull['id'];
+
+/** The newest items of a ferret, and of a task, that are looked at. */
+const MAX_ITEMS = 200;
+
+/** What the item is about has to be this task: its links, else the task it stands on, else the topic it lies on. */
+const isAbout = (task: Task, about: AskFull['about'], agenda: AgendaRead | undefined): boolean => {
+  const named = [...(agenda?.agenda.links.tasks ?? []), ...(about.kind === 'task' ? [about.ref] : [])];
+  if (named.length > 0) return named.includes(task.id);
+  // An older item is its own topic: it names none.
+  if (agenda === undefined || agenda.topic === agenda.id) return true;
+  return agenda.topic === task.work.topic?.id;
+};
+
+const valuesOf = (values: Readonly<Record<string, string | readonly string[]>> | undefined): readonly string[] =>
+  Object.values(values ?? {}).flat();
+
+/**
+ * WHAT THE OWNER WROTE ON HIS AGENDA (docs/board.md "The owner says: no plan"), from the answers Asks STORED, never from a message
+ * that says so: that message carries the item's title and questions, and those are a ferret's words.
+ *
+ * Three things are his: a text he typed, a form field he filled, and the LABEL of the option he pressed. An option's id is the ferret's
+ * word and nobody showed it to him, so it never counts; a lead that answers for its helper is not the owner.
+ */
+export class OwnerAnswers {
+  constructor(private readonly asks: Asks) {}
+
+  /** His words since `task` was made, on the items of this ferret and of this task, where the item names no other task or topic. */
+  async to(ferret: string, task: Task): Promise<readonly string[]> {
+    const pages = await Promise.all(
+      [`ferret:${ferret}` as const, `task:${task.id}` as const].map(
+        async scope =>
+          await this.asks.find({
+            in: scope,
+            state: ['open', 'answered', 'dismissed', 'archived'],
+            sort: '-at',
+            limit: MAX_ITEMS,
+          }),
+      ),
+    );
+    const ids = new Set(pages.flatMap(page => page.rows.map(row => row.id)));
+    const found: string[] = [];
+    for (const id of ids) found.push(...(await this.wordsOn(id, task)));
+    return found;
+  }
+
+  private async wordsOn(id: Item, task: Task): Promise<readonly string[]> {
+    const [ask, agenda] = await Promise.all([this.asks.show(id), this.asks.readAgenda?.(id)]);
+    if (ask === undefined || !isAbout(task, ask.about, agenda)) return [];
+    const since = Date.parse(task.createdAt);
+    const his = (by: string | undefined, at: string | undefined): boolean =>
+      by !== undefined && isOwner(by) && Date.parse(at ?? '') >= since;
+
+    const rounds = agenda?.agenda.rounds ?? [];
+    const options = rounds.flatMap(round => (round.action.type === 'choice' ? round.action.options : []));
+    const replied = rounds.flatMap(({ action, reply }) => {
+      if (reply === undefined || !his(reply.by, reply.at)) return [];
+      const pressed =
+        action.type === 'choice' ? action.options.find(option => option.id === reply.answer.choice)?.label : undefined;
+      return [...(pressed === undefined ? [] : [pressed]), ...valuesOf(reply.answer.values)];
+    });
+    // An item from before the agenda had rounds: its form's values stand in its one answer.
+    const old =
+      agenda === undefined && his(ask.answeredBy, ask.closedAt) ? AnswerInputSchema.safeParse(ask.answer) : undefined;
+    // What he typed is a line of the item's talk, with his name and the time. A press is one too: with the option's id on an agenda.
+    const typed = (await this.talk(id)).filter(
+      line => his(line.who, line.at) && !options.some(option => option.id === line.text),
+    );
+    return [...replied, ...(old?.success === true ? valuesOf(old.data.values) : []), ...typed.map(line => line.text)];
+  }
+
+  private async talk(id: Item) {
+    const lines = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.asks.child(id, 'messages', cursor === undefined ? {} : { cursor });
+      lines.push(...page.rows);
+      cursor = page.next ?? undefined;
+    } while (cursor !== undefined);
+    return lines;
+  }
+}
