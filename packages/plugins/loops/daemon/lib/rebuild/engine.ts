@@ -38,6 +38,7 @@ import type { RoundRecord, RoundStore } from '../round-store.ts';
 import { reviewPlanOf } from '../rounds/assess.ts';
 import { type Checkpoint, runCheckpoint } from '../rounds/checkpoint.ts';
 import type { Epoch, Ledger, OutboxEntry } from '../rounds/ledger.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoundBoard, RoundCommands, RoundGit, RoundLimits, TaskFacts } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 import type { BookStore } from './book-store.ts';
@@ -48,6 +49,7 @@ import type {
   LeadFolder,
   LoopChoice,
   LoopFerrets,
+  LoopParts,
   LoopResults,
   SeatFacts,
   SeatWords,
@@ -76,6 +78,7 @@ export interface EngineDeps {
   readonly tries: Tries;
   readonly words: SeatWords;
   readonly results: LoopResults;
+  readonly family: LoopParts['family'];
   readonly settings: (project: string) => RebuildSettings;
   /** A run changed: whoever shows where it stands reads it afresh. */
   readonly changed: (task: string) => void;
@@ -638,7 +641,9 @@ export class RebuildEngine {
         recipient: run.lead,
         message: { type: 'pass', sha, spec: plan.digest, unverified: 0, pr: null },
       },
+      ...(await this.helpersLine(run, { round: round.n, visit: round.visit })),
     ]);
+    await this.deps.family.look();
     await this.clear();
     this.deps.changed(run.task);
     return 'on';
@@ -908,10 +913,28 @@ export class RebuildEngine {
     entry: OutboxEntry,
   ): Promise<Went> {
     const epoch = step === undefined ? undefined : epochOf(step);
-    await this.deps.ledger.decide(run, epoch, { ...outcome, at: this.deps.nowMs() }, [entry]);
+    await this.deps.ledger.decide(run, epoch, { ...outcome, at: this.deps.nowMs() }, [
+      entry,
+      ...(await this.helpersLine(run, entry)),
+    ]);
+    await this.deps.family.look();
     await this.clear();
     this.deps.changed(run.task);
     return 'on';
+  }
+
+  /** Which helpers stop with the run, told in the same write as its end. Nobody to stop: no line. */
+  private async helpersLine(
+    run: RoundRunRow,
+    { round, visit }: Pick<OutboxEntry, 'round' | 'visit'>,
+  ): Promise<readonly OutboxEntry[]> {
+    const helpers = await this.deps.family.helpersOf(run);
+    if (helpers.length === 0) return [];
+    const named = helpers.map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`)).join(', ');
+    const text = `The loop is over, so the ferrets its workers started stop too: ${named}. What they wrote in the loop’s own folder is kept with the build; a folder of their own stays. To go on with one, start it with \`${SHOWN_COMMANDS.ferretResume()}\`: one that only gets a message is stopped again.`;
+    return [
+      { round, visit, kind: 'helpers', terminal: true, recipient: run.lead, message: { type: 'text', text, note: true, wake: true } },
+    ];
   }
 
   /** The lead's or the owner's stop. The lead who asked is not woken about it. */
@@ -932,7 +955,7 @@ export class RebuildEngine {
   }
 
   /**
-   * Every ferret of a finished round, and the helpers it started, is asked to stop and then forgotten. The rows say who is left, so a
+   * Every ferret a finished round of a running loop left, and the helpers it started, is asked to stop and then forgotten. The rows say who is left, so a
    * restart finds them. The lead is no seat and is never touched. Answers whether everybody did.
    */
   private async stopLeft(only?: string): Promise<boolean> {
