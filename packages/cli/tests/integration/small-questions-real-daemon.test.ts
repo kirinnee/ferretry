@@ -17,7 +17,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 setDefaultTimeout(180_000);
 
 const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/agenda.md');
-const WITH_TOPICS = join(import.meta.dir, '../../../core/asks/instructions/agenda-topics.md');
+const WITH_TOPICS = join(import.meta.dir, '../../../plugins/topics/instructions/agenda-topics.md');
 
 let daemon: RealDaemon;
 let scratch: string;
