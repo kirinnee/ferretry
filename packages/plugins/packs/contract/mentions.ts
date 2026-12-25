@@ -253,6 +253,13 @@ const NEEDS_YES =
 const LEAD =
   /^\s*:?\s*(?:(?:before|for|on|with|using|use|you|we|i|start|starting|take|taking|pick|picking|run|running|try|trying|switch\s+to|go\s+to|move\s+to|want\s+to|need\s+to|plan\s+to|wish\s+to|decide\s+to|to|if|ever|the|any|an?)\s+)*/iu;
 const leadLength = (words: string): number => LEAD.exec(words)?.[0].length ?? 0;
+/** A bare "use X" right after the words, with a name already before them, is a new permission and leads to nothing: "kite-4 only with my yes use nova-6". */
+/** The turned order: "Before you use X, ask me" holds X for the owner's yes. The words that start it, and what ends it. */
+const BEFORE_USING =
+  /(?<![\p{L}\p{N}-])before\s+(?:(?:you|we|i)\s+)?(?:use|using|start|starting|take|taking|pick|picking|run|running|try|trying|switching\s+to|switch\s+to)\s+/giu;
+const ASK_AFTER =
+  /(?<![\p{L}\p{N}-])(?:ask\s+me|check\s+with\s+me|i\s+(?:want\s+to\s+)?say\s+yes|get\s+my\s+(?:yes|approval|ok|okay|permission)|wait\s+for\s+my\s+(?:yes|approval|ok|okay|permission))(?![\p{L}\p{N}-])/iu;
+const BARE_PERMISSION = /^\s*(?:use|take|try|pick|run|start|switch\s+to)\s/iu;
 const PERMISSION = /(?<![\p{L}\p{N}-])(?:then|but|instead|prefer|take|try|use)(?![\p{L}\p{N}-])/giu;
 /** An effort that the negation is about, and nothing more of the word: `never max`, `not at high`, `never at max or low`. */
 const EFFORT_NEGATED =
@@ -609,13 +616,24 @@ function readBans(
       }
     };
     let here2: ReturnType<typeof elementsOf> | undefined;
+    // "Before you use X, ask me.": the names between the words and the asking are held for the owner's yes.
+    for (const turned of clauseText.matchAll(BEFORE_USING)) {
+      const begin = clauseStart + (turned.index ?? 0) + turned[0].length;
+      const asking = ASK_AFTER.exec(text.slice(begin, clauseEnd));
+      if (asking === null) continue;
+      here2 ??= elementsOf(clauseStart, clauseEnd);
+      const named = here2.filter(element => element.start >= begin && element.end <= begin + asking.index);
+      if (named.length > 0) tieAhead(named);
+    }
     for (const condition of clauseText.matchAll(NEEDS_YES)) {
       const from = clauseStart + (condition.index ?? 0);
       const to = from + condition[0].length;
       here2 ??= elementsOf(clauseStart, clauseEnd);
       const before = here2.filter(element => element.end <= from);
       // Where permission is given again, the list that follows ends (the words that only lead to the name, "you use", "before taking", are no permission).
-      const scanFrom = to + leadLength(text.slice(to, clauseEnd));
+      const bare =
+        condition.groups?.ahead === undefined && before.length > 0 && BARE_PERMISSION.test(text.slice(to, clauseEnd));
+      const scanFrom = bare ? to : to + leadLength(text.slice(to, clauseEnd));
       const stop = (() => {
         for (const permission of text.slice(scanFrom, clauseEnd).matchAll(PERMISSION))
           return scanFrom + (permission.index ?? 0);
@@ -623,7 +641,7 @@ function readBans(
       })();
       const after = here2.filter(element => element.start >= to && element.end <= stop);
       const between = after[0] === undefined ? '' : text.slice(to, after[0].start);
-      const leads = after[0] !== undefined && leadLength(between) === between.length;
+      const leads = !bare && after[0] !== undefined && leadLength(between) === between.length;
       if (condition.groups?.ahead !== undefined || leads) {
         if (after.length > 0) {
           tieAhead(after);
