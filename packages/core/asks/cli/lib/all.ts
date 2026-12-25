@@ -44,6 +44,8 @@ const OLD_ITEMS = 12;
 const OLD_ANSWERED = 5;
 /** Items on no topic listed. */
 const NO_TOPIC_ITEMS = 12;
+/** Answered items on no topic listed (the same cap as the list that gives them). */
+const OWN_ANSWERED = 20;
 /** Kept back from the budget for the footer lines (about 1,100 bytes when every one appears, and the ids of unread topics). */
 const FOOTER_BYTES = 1_300;
 /** The ids of unread topics named in the footer. */
@@ -298,6 +300,12 @@ interface OwnItem {
   readonly waiting: string;
   readonly at: string;
   readonly topic?: string;
+  /** Open, or answered by him and not yet dealt with by the ferret (then `at` is when he answered). */
+  readonly state: 'open' | 'answered';
+  /** A Request: the question that blocks the ferret. */
+  readonly request?: boolean;
+  /** His answer in words, read from the item itself (an answered one only). */
+  said?: string;
 }
 
 /**
@@ -316,8 +324,14 @@ async function readOwnItems(
     };
     const found: OwnItem[] = [];
     for (const row of read.agendas ?? [])
-      if (typeof row.id === 'string' && typeof row.title === 'string' && row.state === 'open')
+      if (
+        typeof row.id === 'string' &&
+        typeof row.title === 'string' &&
+        (row.state === 'open' || row.state === 'answered')
+      )
         found.push({
+          state: row.state,
+          ...(row.request === true ? { request: true } : {}),
           id: row.id,
           title: row.title,
           waiting: typeof row.waiting === 'string' ? row.waiting : 'owner',
@@ -480,7 +494,19 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const onTopics = new Set(topics.flatMap(view => view.items.map(item => item.id)));
   const candidates = (own ?? []).filter(item => !onTopics.has(item.id));
   // With topics off every open item is listed; else only one that stands on no topic (the list says which topic each is on).
-  const noTopic = topicsFailure !== undefined ? candidates : candidates.filter(item => item.topic === undefined);
+  const listed = topicsFailure !== undefined ? candidates : candidates.filter(item => item.topic === undefined);
+  const noTopic = listed.filter(item => item.state === 'open');
+  // What he answered and the ferret has not dealt with, newest first: his words are read from each item (a late or failed read leaves them out).
+  const answeredNoTopic = listed.filter(item => item.state === 'answered').slice(0, OWN_ANSWERED);
+  await pool(
+    answeredNoTopic,
+    async (item): Promise<void> => {
+      const read = (await client.call('GET /v1/agendas/:id', { params: { id: item.id }, signal })) as AgendaReadShape;
+      const reply = read.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
+      if (reply !== undefined) item.said = sayAnswer(reply.answer);
+    },
+    aborted,
+  );
 
   // 3. the old-kind board: items on no topic, notices, and what he answered.
   const snapshot = await Promise.race([board, aborted.then(() => undefined)]);
@@ -513,7 +539,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     lines.push(...block);
     return true;
   };
-  const owed = topics.reduce((sum, view) => sum + view.answered, 0);
+  const owed = topics.reduce((sum, view) => sum + view.answered, 0) + answeredNoTopic.length;
   const gotItsTotal = topics.reduce((sum, view) => sum + view.gotIts, 0);
   const itemsTotal = topics.reduce((sum, view) => sum + view.open, 0);
   const partial = unreadIds.length > 0 || listIncomplete;
@@ -599,6 +625,14 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     if (index >= OLD_ITEMS || !fit(block)) oldHidden += 1;
   }
 
+  let answeredHidden = 0;
+  if (answeredNoTopic.length > 0) fit(['Items on no topic that he answered, newest first (your turn):']);
+  for (const item of answeredNoTopic) {
+    const block = [
+      `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · answered ${stamp(item.at, nowMs)}${item.said === undefined || item.said === '' ? '' : ` · his answer: ${item.said}`}`,
+    ];
+    if (!fit(block)) answeredHidden += 1;
+  }
   let noTopicHidden = 0;
   if (noTopic.length > 0) fit(['Open items on no topic:']);
   for (const [index, item] of noTopic.entries()) {
@@ -608,7 +642,9 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         : item.waiting === 'snoozed'
           ? 'put on Later by him'
           : 'asked, no answer yet';
-    const block = [`  ${item.id}  ${plain(item.title, 100)}  · ${turn} · since ${stamp(item.at, nowMs)}`];
+    const block = [
+      `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · ${turn} · since ${stamp(item.at, nowMs)}`,
+    ];
     if (index >= NO_TOPIC_ITEMS || !fit(block)) noTopicHidden += 1;
   }
 
@@ -618,6 +654,10 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       topicsAreOff(topicsFailure)
         ? 'Topics are off on this machine: your items stand alone, none is on a topic.'
         : 'Your topics could not be read: run `fy agenda all` again.',
+    );
+  if (answeredHidden > 0)
+    notes.push(
+      `Not shown: ${plural(answeredHidden, 'answered item')} on no topic (the page holds at most ${ALL_MAX_BYTES / 1024} KB).`,
     );
   if (noTopicHidden > 0)
     notes.push(
