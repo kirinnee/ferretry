@@ -232,6 +232,9 @@ describe('the fleet sweep prompt', () => {
     // Assert
     should(actual).containEql('## Move candidates');
     should(actual).containEql('claude-auto-b');
+    // Only logins the owner marked are listed, and an empty list says why (so the investigator reports it and moves nothing).
+    should(actual).containEql('Only logins the owner marked as allowed for automatic moves are listed');
+    should(actual).containEql('no login is allowed to take it');
   });
 
   it('should omit the move section entirely when none were computed', () => {

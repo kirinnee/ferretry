@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
@@ -580,31 +580,63 @@ describe('the commands a lead is offered', () => {
     .join('\n');
 
   it('should name no verb that is gone in the other words it gives', () => {
-    for (const gone of [
-      'fy move',
-      '} move ',
-      'credential signin',
-      'stop cascade',
-      '} snapshot',
-      '} events ',
-      'task move ',
-    ])
+    for (const gone of ['fy move', '} move ', 'credential signin', 'stop cascade', '} snapshot', '} events ', 'task move '])
       should(otherWords).not.containEql(gone);
   });
 
   it('should name the verbs that exist, and the CLI declares each of them', () => {
-    for (const named of ['ferret move', 'login signin', '} logs ', '} status ', 'task stage'])
-      should(otherWords).containEql(named);
+    for (const named of ['ferret move', 'login signin', '} logs ', '} status ', 'task stage']) should(otherWords).containEql(named);
     should(otherWords).containEql('stop ${id} -r');
-    for (const verb of ['ferret move <id>', 'stop [ferret]', 'login signin'])
-      should(source).containEql(`verb('${verb}`);
+    for (const verb of ['ferret move <id>', 'stop [ferret]', 'login signin']) should(source).containEql(`verb('${verb}`);
     // `logs` and `status` are the investigator's first steps; `task stage` is the lane move of a lead that was started again.
-    const others = declared(
-      'plugins/conversation/manifest/actions',
-      'core/ferrets/manifest/actions',
-      'plugins/board/manifest.ts',
-    );
+    const others = declared('plugins/conversation/manifest/actions', 'core/ferrets/manifest/actions', 'plugins/board/manifest.ts');
     for (const verb of ['logs', 'status [id]', 'task stage']) should(others).containEql(`verb('${verb}`);
+  });
+
+  // EVERY command any Warden text names must be a verb the CLI declares (the first one or two words after `fy` / `${cli}`). Read from the
+  // sources, so a new text cannot name a command that does not exist. It cannot see WHETHER THE READER MAY RUN IT (a ferret may not sign a login in).
+  it('should name only verbs that a manifest declares, in every text of the Warden', () => {
+    const declaredVerbs = new Set<string>();
+    const manifestFiles: string[] = [];
+    for (const group of ['core', 'plugins'])
+      for (const pack of readdirSync(join(packages, group))) {
+        // Only a pack's own `manifest.ts` and the files under its `manifest/` folder: never a walk of the whole pack (its node_modules links back into
+        // the workspace, and a recursive read of that is endless).
+        const root = join(packages, group, pack);
+        const folder = join(root, 'manifest');
+        const files = [
+          ...(existsSync(join(root, 'manifest.ts')) ? [join(root, 'manifest.ts')] : []),
+          ...(existsSync(folder)
+            ? readdirSync(folder, { recursive: true, encoding: 'utf8' })
+                .filter(name => name.endsWith('.ts'))
+                .map(name => join(folder, name))
+            : []),
+        ];
+        manifestFiles.push(...files);
+        for (const file of files)
+          for (const [, verbText] of readFileSync(file, 'utf8').matchAll(/verb\('([^']+)'/gu)) {
+            // The words before the first argument (`signal <kind>` is `signal`; `ferret move <id>` is `ferret move`), and their first two.
+            const argAt = (verbText ?? '').split(' ').findIndex(word => word.startsWith('<') || word.startsWith('['));
+            const words = (verbText ?? '').split(' ').slice(0, argAt < 0 ? undefined : argAt);
+            declaredVerbs.add(words.join(' '));
+            declaredVerbs.add(words.slice(0, 2).join(' '));
+          }
+      }
+    // A walk that goes round (a link back into the workspace) or reads a pack whole would show here as a list that is far too long or holds
+    // node_modules: the row goes red on that, rather than running without end.
+    should(manifestFiles.some(file => file.includes('node_modules'))).equal(false);
+    should(manifestFiles.length).be.within(1, 400);
+    const lib = join(packages, 'plugins/warden/daemon/lib');
+    const unknown: string[] = [];
+    for (const name of readdirSync(lib).filter(file => file.endsWith('.ts'))) {
+      const text = readFileSync(join(lib, name), 'utf8');
+      for (const [, first, second] of text.matchAll(/`(?:fy|\$\{cli\}) ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/gu)) {
+        const two = second === undefined ? undefined : `${first} ${second}`;
+        const ok = (two !== undefined && declaredVerbs.has(two)) || (first !== undefined && declaredVerbs.has(first));
+        if (!ok) unknown.push(`${name}: fy ${two ?? first}`);
+      }
+    }
+    should(unknown).eql([]);
   });
 
   it('should only offer flags that the move verb declares', () => {
