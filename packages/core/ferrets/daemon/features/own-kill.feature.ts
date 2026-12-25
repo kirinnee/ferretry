@@ -1,6 +1,6 @@
 import { parseDaemonStamp } from '../lib/own-kill/daemon-stamp.ts';
 import { ownKillDoctor } from '../lib/own-kill/doctor.ts';
-import { OWN_KILL_NAMES, ownKillLaunchParts } from '../lib/own-kill/parts.ts';
+import { ownKillLaunchParts } from '../lib/own-kill/parts.ts';
 import type { FerretsFeature } from './types.ts';
 
 const FOLDER = 'own-kill';
@@ -25,8 +25,8 @@ export default {
         await root.makeDirectory(base.value, { mode: 0o700 });
         return (await root.checkPrivateChain(base.value)).ok;
       },
-      present: async () => {
-        for (const name of OWN_KILL_NAMES) {
+      present: async names => {
+        for (const name of names) {
           const found = at(name);
           if (!found.ok) return false;
           const stat = await root.lstat(found.value);
@@ -38,6 +38,14 @@ export default {
         const found = at(name);
         if (!found.ok) throw new Error('the folder cannot name that file');
         await root.publish(found.value, new TextEncoder().encode(text), { mode });
+      },
+      clientName: () => f.kernel.identity.binaries.client,
+      clientProgram: async () => {
+        try {
+          return await f.kernel.hostFacts.launchedClient();
+        } catch {
+          return undefined;
+        }
       },
       daemonPath: () => {
         try {

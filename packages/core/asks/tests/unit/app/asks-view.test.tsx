@@ -100,9 +100,16 @@ describe("a ferret's own asks, above its composer", () => {
     expect(kinds.sort()).toEqual(['f1/A1:choice', 'f1/A2:reply', 'f1/A3:permission']);
     expect(root.textContent).not.toContain('Another ferret asks');
     expect(
-      w.calls.filter(call => call.route.startsWith('GET /v1/ferrets/:ferretId')).map(call => call.params?.ferretId),
+      w.calls
+        .filter(call => call.route.startsWith('GET /v1/ferrets/:ferretId') && !call.route.endsWith('/agenda-rules'))
+        .map(call => call.params?.ferretId),
     ).toEqual(['f1']);
-    expect(w.calls.every(call => call.route === 'GET /v1/ferrets/:ferretId/agenda' && call.quiet === true)).toBe(true);
+    // The panel also reads the ferret's rules (`…/agenda-rules`, quiet; the test daemon refuses it, so nothing is drawn): the agenda reads are the rest.
+    expect(
+      w.calls
+        .filter(call => call.route.endsWith('/agenda'))
+        .every(call => call.route === 'GET /v1/ferrets/:ferretId/agenda' && call.quiet === true),
+    ).toBe(true);
   });
 
   it('sends a tapped option as a multiple-choice answer the ferret reads back', async () => {
@@ -229,7 +236,8 @@ describe("a ferret's own asks, above its composer", () => {
 
     // Assert
     expect(mounted.container.querySelector('[data-ferret-asks]')).toBeNull();
-    expect(w.calls).toEqual([]);
+    // The ferret's rules are read with Agenda on or off (they are not asks); nothing else is.
+    expect(w.calls.filter(call => !call.route.endsWith('/agenda-rules'))).toEqual([]);
 
     await mounted.unmount();
     mounted = await mount(

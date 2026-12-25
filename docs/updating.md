@@ -187,15 +187,17 @@ Without a copy there is no safe way back. Keep your folder as it is and install 
 To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon again. The Get started page shows the same line:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/7501aaf593e53264df862d04027cfa384eaded67/scripts/release/nix-update.sh) update v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) update v5
 ```
 
-It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.
+It asks nothing. Ferrets go on running. It first gets the new version, then stops Ferretry, copies and starts it again. Nothing new = nothing stopped.
+
+Ferretry is away while the copy is made: some seconds with a small folder, 1 to 2 minutes with 30 GB, longer on a slow disk. Each copy, also the one on the way back, is as big as the folder. The line starts it only when twice that is free, and it never deletes an older copy.
 
 To go back to the copy the update made, the same script with `back`:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/7501aaf593e53264df862d04027cfa384eaded67/scripts/release/nix-update.sh) back v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) back v5
 ```
 
 It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.

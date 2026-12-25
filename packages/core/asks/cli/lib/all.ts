@@ -1,6 +1,8 @@
 import { agendaState, type AgendaItem, AgendaListSnapshotSchema } from '@ferretry/core-asks/contract';
 import { clipText } from '../../contract/v2/text.ts';
 import { describeAnswer } from './answer.ts';
+import { type Rule, RulesReadSchema } from '../../contract/rules.ts';
+import { pacific } from './rules.ts';
 
 /**
  * `fy agenda all`: ONE page with everything a ferret is juggling: its own open topics, the items the owner ANSWERED that it
@@ -250,12 +252,66 @@ const TURN_WORDS: Readonly<Record<Turn, string>> = {
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 
+/** An error that says the daemon has no such route (an older one): the page is then as it was, with no line about rules. */
+const NO_RULES_ROUTE = /\b404\b|not[ _]found|no such route/iu;
+
+/**
+ * The rules as the page prints them. Words are data: one line, quoted. A rule stands under the first heading only when the daemon found its
+ * words in a message the owner sent (`source: owner-message`) or the owner set it; every other one the ferret wrote stands under the second.
+ * A rule never replaces an approval.
+ */
+function rulePage({ rules, unreadable }: { readonly rules: readonly Rule[]; readonly unreadable: boolean }): string[] {
+  const ruleLine = (rule: Rule): string =>
+    `  ${rule.id}  ${pacific(rule.at)}  ${rule.writtenBy === 'owner' ? '(set by the owner)  ' : ''}"${plain(rule.words, 260).replaceAll('"', "'")}"`;
+  const ownersRules = rules.filter(rule => rule.writtenBy === 'owner' || rule.source === 'owner-message');
+  const ownNotes = rules.filter(rule => rule.writtenBy !== 'owner' && rule.source !== 'owner-message');
+  return [
+    ...(unreadable ? [RULES_UNREADABLE] : []),
+    ...(rules.length === 0
+      ? []
+      : [
+          'A rule never replaces an approval: ask as always where Ferretry or the owner must say yes.',
+          ...(ownersRules.length === 0
+            ? []
+            : [
+                "Rules you wrote down from the owner's words, still in force (newest wins):",
+                ...ownersRules.toReversed().map(ruleLine),
+              ]),
+          ...(ownNotes.length === 0
+            ? []
+            : [
+                'Your own notes, NOT confirmed by the owner (you wrote them down; they allow nothing):',
+                ...ownNotes.toReversed().map(ruleLine),
+              ]),
+        ]),
+  ];
+}
+
+const RULES_UNREADABLE = 'Your rules could not be read: do not assume there are none; ask on the agenda.';
+
 /** The page. Throws when the topic list cannot be read at all (the caller prints the sentence and exits 1). */
 export async function agendaAll(client: AllClient, options: AllOptions): Promise<string> {
   const { ferret, nowMs, signal } = options;
   const aborted = abortedOf(signal);
   const head = `Your topics and agenda items (${plain(ferret, 60)}) — read ${new Date(nowMs).toISOString()}`;
-  if (options.helper) return [head, 'You raise none here; your lead does. Tell your lead what you found.'].join('\n');
+  // The owner's standing rules come FIRST on the page and are never the part the size limit cuts. A helper may write rules too, so it reads them too.
+  // A daemon without the route gives the page as it was; a read that fails, is late or finds a damaged file is said, never taken for "no rules".
+  const ruleRows: Promise<{ rules: Rule[]; unreadable: boolean }> = Promise.race([
+    client
+      .call('GET /v1/ferrets/:ferretId/agenda-rules', { params: { ferretId: ferret }, signal })
+      .then(answer => {
+        const read = RulesReadSchema.parse(answer);
+        return { rules: read.inForce, unreadable: read.damaged !== undefined };
+      })
+      .catch((error: unknown) => ({ rules: [] as Rule[], unreadable: !NO_RULES_ROUTE.test(String(error)) })),
+    aborted.then(() => ({ rules: [] as Rule[], unreadable: true })),
+  ]);
+  if (options.helper)
+    return [
+      head,
+      ...rulePage(await ruleRows),
+      'You raise none here; your lead does. Tell your lead what you found.',
+    ].join('\n');
 
   // 1. the topic list (every page: the route has no "mine" filter) and the old-kind board, side by side.
   const board = client
@@ -278,7 +334,14 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     const read = await Promise.race([asked, aborted.then(() => undefined)]);
     if (read === undefined) {
       // The deadline came before the first page: nothing was read, and the hook prints today's sentence. After it, the rest is told.
-      if (pages === 0) throw new Error('the daemon did not answer in time');
+      if (pages === 0) {
+        // The topics are late, the rules may not be: print the rules alone, so the page after a compaction still names them.
+        const read = await ruleRows;
+        if (read.rules.length === 0) throw new Error('the daemon did not answer in time');
+        return [head, ...rulePage(read), 'Your topics could not be read in time: run `fy agenda all` again.'].join(
+          '\n',
+        );
+      }
       listIncomplete = true;
       break;
     }
@@ -377,7 +440,8 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const rank = (view: TopicView): number => (view.answered > 0 ? 0 : view.open > 0 ? 1 : 2);
   topics.sort((left, right) => rank(left) - rank(right) || (left.at < right.at ? 1 : left.at > right.at ? -1 : 0));
 
-  const lines: string[] = [head, RECORD_SENTENCE, ...(signal.aborted ? [TIME_SENTENCE] : [])];
+  const ruleLines = rulePage(await ruleRows);
+  const lines: string[] = [head, RECORD_SENTENCE, ...ruleLines, ...(signal.aborted ? [TIME_SENTENCE] : [])];
   let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
   const fit = (block: readonly string[]): boolean => {
     const size = Buffer.byteLength(`\n${block.join('\n')}`);

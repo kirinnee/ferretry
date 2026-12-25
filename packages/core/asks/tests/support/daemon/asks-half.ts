@@ -25,13 +25,14 @@ import {
 } from '@ferretry/kernel/testing';
 import type { AgendaFerretsContext } from '../../../contract/index.ts';
 import asksDaemon from '../../../daemon/index.ts';
+import { AsksRulesFile } from '../../../contract/rules.ts';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
 import manifest from '../../../manifest.ts';
 import { vaultLikeRedaction } from './vault-like-scope.ts';
 
 /** Asks' kernel state port over a real home folder, as the daemon opens it (`<home>/state/asks/`): the one database. */
 const asksStateAt = (home: string) =>
-  state.createStatePort({ home, pluginId: 'asks', files: [AsksDbFile], fs: state.createNodeHostFs() });
+  state.createStatePort({ home, pluginId: 'asks', files: [AsksDbFile, AsksRulesFile], fs: state.createNodeHostFs() });
 
 const FERRET_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 

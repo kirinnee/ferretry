@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loopSteps } from './support/board-steps.ts';
+import { loopSteps, noWordOfLoops } from './support/board-steps.ts';
 import { bootRealDaemon } from './support/real-daemon.ts';
 
 /**
@@ -22,7 +22,7 @@ afterAll(async () => {
 });
 
 describe('the Loops words of the Board instruction, Loops off, with the real CLI and a real daemon', () => {
-  it('the Loops commands say it is off', async () => {
+  it('the Loops commands say it is off, and nothing else says a word of it', async () => {
     const daemon = await bootRealDaemon(
       [{ id: 'fx-lead', mode: 'auto' }],
       {},
@@ -30,6 +30,7 @@ describe('the Loops words of the Board instruction, Loops off, with the real CLI
     );
     try {
       console.log((await loopSteps(daemon, false, scratch)).join('\n\n'));
+      await noWordOfLoops(daemon, scratch);
     } finally {
       await daemon.dispose();
     }

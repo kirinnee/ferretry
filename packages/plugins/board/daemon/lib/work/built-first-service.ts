@@ -225,13 +225,16 @@ export class BuiltFirstService {
     const ref = formatTaskRef(task);
     const lead = task.assignee ?? task.owner;
     const key = `built-first-${answerId}`;
+    const off = (await this.ports.standing(task)).kind === 'off';
     if (choice === LEAVE_OPEN) {
-      await this.ports.note(task.id, 'the owner leaves it as it is: nobody else has looked at it', `board.${key}`);
+      const seen = off ? 'it has no plan' : 'nobody else has looked at it';
+      await this.ports.note(task.id, `the owner leaves it as it is: ${seen}`, `board.${key}`);
       const words = `The owner leaves ${ref} as it is. Raise no item about it.`;
       await this.ports.tell(lead, words, key, { task: task.id, start: false });
       return 'applied';
     }
-    await this.ports.note(task.id, 'the owner wants somebody else to look at it', `board.${key}`);
+    const wants = off ? 'a plan first' : 'somebody else to look at it';
+    await this.ports.note(task.id, `the owner wants ${wants}`, `board.${key}`);
     // Its yes came meanwhile, or its rounds did: then the ordinary way is on already.
     if (builtFirstOf(task) !== asked.kind) return 'applied';
     const who = await this.ports.ferret(lead);
@@ -239,7 +242,7 @@ export class BuiltFirstService {
     if (facts !== undefined)
       await this.ports.tell(
         lead,
-        `The owner wants somebody else to look at ${ref}. Keep what you wrote, and do this now:\n${builtFirstSteps(asked.kind, task, facts)}`,
+        `The owner wants ${off ? `a plan of ${ref} first` : `somebody else to look at ${ref}`}. Keep what you wrote, and do this now:\n${builtFirstSteps(asked.kind, task, facts)}`,
         key,
         { task: task.id, start: true },
       );
@@ -249,12 +252,13 @@ export class BuiltFirstService {
   /** The owner wrote instead of pressing: his words reach the task's lead. */
   async wrote(id: TaskId, words: string, answerId: string): Promise<void> {
     const task = await this.ports.get(id);
-    if (task !== undefined)
-      await this.ports.tell(
-        task.assignee ?? task.owner,
-        `The owner wrote about ${formatTaskRef(task)}, which nobody else has looked at: ${words}`,
-        `built-first-${answerId}`,
-        { task: task.id, start: true },
-      );
+    if (task === undefined) return;
+    const off = (await this.ports.standing(task)).kind === 'off';
+    await this.ports.tell(
+      task.assignee ?? task.owner,
+      `The owner wrote about ${formatTaskRef(task)}${off ? '' : ', which nobody else has looked at'}: ${words}`,
+      `built-first-${answerId}`,
+      { task: task.id, start: true },
+    );
   }
 }

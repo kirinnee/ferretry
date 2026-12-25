@@ -481,8 +481,8 @@ function link(
 }
 
 /**
- * `--link`: a bare target, `label=target`, or `label=target=meaning` (the meaning is the plain words the item view's
- * terms-and-references table shows). The label is read only when it looks like one: a word or two, never a URL or a path,
+ * `--link`: a bare target, `label=target`, or `label=target=meaning` (the meaning is the plain words the item
+ * shows beside it). The label is read only when it looks like one: a word or two, never a URL or a path,
  * so a bare target that carries an `=` of its own (`https://host/page?a=b`) stays a target. The meaning starts at the
  * last `=` whose tail is a sentence (an address never holds a space), skipping an `=` inside the meaning when the
  * target before the first `=` holds none. With no sentence, the first `=` opens the meaning unless it plausibly belongs

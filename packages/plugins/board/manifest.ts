@@ -680,7 +680,10 @@ export default definePlugin({
           },
           { flag: '--kind <kind>', help: 'one of find-out | make | act | watch' },
           { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
-          { flag: '--risk <level>', help: 'one of low | medium | high; risk outranks size' },
+          {
+            flag: '--risk <level>',
+            help: 'one of low | medium | high; risk outranks size; the sign-in, money, deleting and going live are never low',
+          },
           {
             flag: '--tag <tag>',
             help: 'a risk tag: data | security | money | prod | contract | hard-to-undo | multi-repo (repeatable) (default: [])',
@@ -712,11 +715,13 @@ export default definePlugin({
           },
           { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
           {
+            withPlugin: 'loops',
             flag: '--loop <yes|no>',
             help: 'a make task: does a mistake here hurt? yes = rounds build and review it; no = you build it, run its checks and report',
           },
-          { flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
+          { withPlugin: 'loops', flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
           {
+            withPlugin: 'loops',
             flag: '--loop-said <text>',
             help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
           },
@@ -727,6 +732,7 @@ export default definePlugin({
         ],
       }),
       verb('task loop', {
+        withPlugin: 'loops',
         summary:
           'loop or no loop for a make task that is past triage: yes = rounds build it, no = its ferret builds it and reports',
         args: [
@@ -772,6 +778,9 @@ export default definePlugin({
           {
             flag: '--template <kind>',
             help: 'print the spec template of a kind (find-out | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
+            withPlugin: 'loops',
+            helpWithout:
+              'print the spec template of a kind (find-out | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
           },
           { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],
@@ -1143,7 +1152,9 @@ export default definePlugin({
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
   // Board off (the `work` switch) a ferret is told nothing of tasks. The roles are exclusive, so one id serves both.
   instructions: [
-    { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
+    // One text with Loops and one without (docs/board.md § Loops switched off); a test holds them equal but for the loop's own words.
+    { id: 'board', text: 'instructions/board.md', when: { role: 'lead', withPlugin: 'loops' } },
+    { id: 'board', text: 'instructions/board-no-loops.md', when: { role: 'lead', withoutPlugin: 'loops' } },
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],
   doctor: ['board-store'],

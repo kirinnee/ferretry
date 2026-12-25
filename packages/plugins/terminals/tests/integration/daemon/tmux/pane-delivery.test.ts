@@ -121,6 +121,29 @@ describe('tmux pane delivery — readiness', () => {
     should(server.calls.some(call => call[0] === 'send-keys')).be.false();
   });
 
+  it("should name Claude's auto-mode notice (a full page with one answer) as what keeps the pane from being ready, and type nothing", async () => {
+    // Arrange — the page Claude Code 2.1.353 draws for a login that is not Anthropic's own; the person's Enter is its only way on.
+    const frame = await readFile(
+      join(import.meta.dir, '../../../fixtures/harness-dialogs/claude-2.1.353-auto-mode-notice-80.txt'),
+      'utf8',
+    );
+    const server = new (class extends FakeTmuxServer {
+      override async execute(argv: readonly string[], stdin?: string) {
+        return argv[0] === 'capture-pane' ? { code: 0, stdout: frame, stderr: '' } : await super.execute(argv, stdin);
+      }
+    })();
+    const { subject } = delivery(server, { readinessAttempts: 2 });
+
+    // Act / Assert — the wait says what it waits for, in the dialog's own first sentence, and no key or text went in
+    await should(subject.waitReady(SESSION)).be.rejectedWith(
+      /Harness dialog — We're changing auto mode to no longer charge for classifier requests in Claude Code\./u,
+    );
+    should(await subject.waitReady(SESSION).catch((error: unknown) => error))
+      .be.instanceof(PaneNotReadyError)
+      .and.match({ why: 'dialog' });
+    should(server.calls.some(call => call[0] === 'send-keys')).be.false();
+  });
+
   it('should walk the resume menu to the configured row rather than pressing Enter on the default', async () => {
     // Arrange — Claude Code's large-session gate, cursor on row 1.
     const server = new FakeTmuxServer();

@@ -78,6 +78,8 @@ import {
   requireOwnerOrRaiser,
   WARDEN_RAISER,
   doneStepsOf,
+  deliveryText,
+  type StepsNote,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
@@ -138,7 +140,6 @@ import {
   sameReply,
 } from './agenda-answers.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
-import { deliveryText, type StepsNote } from './delivery-text.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
 export interface AsksServiceDeps {
@@ -347,7 +348,7 @@ export class AsksService {
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
     return this.#deps.tellers.has(caller)
-      ? { ...api, tell: (ferret, text, sendId) => this.tell(caller, ferret, text, sendId) }
+      ? { ...api, tell: (ferret, text, sendId, options) => this.tell(caller, ferret, text, sendId, options) }
       : api;
   }
 
@@ -1021,7 +1022,13 @@ export class AsksService {
     return found;
   }
 
-  async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {
+  async tell(
+    caller: string,
+    ferret: string,
+    text: string,
+    sendId: string,
+    options?: { readonly hold?: true },
+  ): Promise<'queued' | 'known'> {
     const digest = digestOf('tell', [ferret, text]);
     const done = unwrap(
       await this.#deps.store.commit({
@@ -1032,7 +1039,12 @@ export class AsksService {
           {
             effectId: `tell:${caller}:${sendId}`,
             kind: 'deliver',
-            payload: JSON.stringify({ ferret, text, at: this.#deps.clock.now() }),
+            payload: JSON.stringify({
+              ferret,
+              text,
+              at: this.#deps.clock.now(),
+              ...(options?.hold === true ? { hold: true } : {}),
+            }),
           },
         ],
       }),

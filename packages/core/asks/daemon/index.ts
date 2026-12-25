@@ -20,6 +20,8 @@ import {
   AskArchivedV2,
   AsksChangedV2,
   AsksDbFile,
+  OWNER_WORDS_KEY,
+  OwnerWordsReads,
   TopicActivity,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
@@ -29,6 +31,9 @@ import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
+import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
+import { RulesService } from './lib/rules/service.ts';
+import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
@@ -250,6 +255,45 @@ export default implementDaemon(manifest, {
           context.subFerrets,
         ),
         ...requestRoutes(requests),
+        ...ruleRoutes(
+          new RulesService({
+            state: kernel.state,
+            now,
+            warn,
+            // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
+            holdsSecret: async (words: string) =>
+              await kernel.redaction.read(async scope => scope.text(words) !== words),
+            // What the owner said to a ferret: their typed chat messages (Conversation, read late so it turned on or off later is followed) and
+            // what they typed in an answer on one of its items (Asks' own store). Either read failing throws: nothing is then confirmed.
+            ownerSaid: () => {
+              const found = hooks.provider(OwnerWordsReads, OWNER_WORDS_KEY);
+              const asked = ownerAnswerReadsOf(v2.view('asks'));
+              return async (ferret: string) => [
+                ...(found === 'unavailable' ? [] : await found.said(ferret)),
+                ...(await ownerTypedAnswers(ferret, asked)),
+              ];
+            },
+            notices: {
+              // A notice about a rule is not an act of the owner's: it never starts a stopped ferret (it is typed once the ferret runs).
+              toFerret: async (ferret, text, sendId) =>
+                void (await v2.tell('asks', ferret, text, sendId, { hold: true })),
+              toOwner: async notice =>
+                void (await v2.raise(
+                  'asks',
+                  {
+                    kind: 'notice',
+                    title: notice.title,
+                    why: notice.body,
+                    howToResolve: 'Read it in the agenda; opening it clears it.',
+                    urgency: 1,
+                    about: { kind: 'ferret', ref: notice.ferret },
+                    raisedBy: 'daemon',
+                  },
+                  { requestId: `rule-notice:${notice.key}` },
+                )),
+            },
+          }),
+        ),
       },
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
