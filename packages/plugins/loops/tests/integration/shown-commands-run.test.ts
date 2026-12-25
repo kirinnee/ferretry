@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { startOnFreePort } from '../../../../core/kernel/testing/free-port.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 import { SHOWN_COMMANDS, SHOWN_FOR, type ShownCommand } from '../../contract/shown-commands.ts';
 
@@ -144,11 +145,11 @@ async function plant(): Promise<void> {
   }
 }
 
-async function boot(): Promise<void> {
+/** Another program can take the picked port before fyd binds it: then once more on a fresh one. Any other failure is red at once. */
+const boot = (): Promise<void> => startOnFreePort(bootOn);
+
+async function bootOn(port: number): Promise<void> {
   logs = '';
-  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
-  const port = probe.port;
-  await probe.stop(true);
   env = {
     PATH: process.env.PATH ?? '',
     HOME: path.join(temp, 'user-home'),
@@ -178,11 +179,13 @@ async function boot(): Promise<void> {
       if (/\bfyd \S+ ready \(/u.test(logs)) ready = true;
     }
   };
-  void pump(started.stdout as ReadableStream<Uint8Array>);
-  void pump(started.stderr as ReadableStream<Uint8Array>);
+  const said = [pump(started.stdout as ReadableStream<Uint8Array>), pump(started.stderr as ReadableStream<Uint8Array>)];
   const until = Date.now() + 90_000;
   while (!ready && Date.now() < until) {
-    if (started.exitCode !== null) throw new Error(`fyd exited early:\n${logs.slice(-3000)}`);
+    if (started.exitCode !== null) {
+      await Promise.allSettled(said); // its last words say whether the port was taken
+      throw new Error(`fyd exited early:\n${logs.slice(-3000)}`);
+    }
     await Bun.sleep(200);
   }
   if (!ready) throw new Error(`fyd never became ready:\n${logs.slice(-3000)}`);
