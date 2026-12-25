@@ -53,7 +53,8 @@ describe('the front page reads launchQueue', () => {
     launch(`${ORIGIN}/d/d1/ferrets/f1/chat?ask=A3`);
     launch(`${ORIGIN}/settings`);
     launch(`${ORIGIN}/app/`);
-    expect(replaced).toEqual(['/d/d1/ferrets/f1/chat?ask=A3', '/settings', '/app/']);
+    launch(`${ORIGIN}/shared#v1;code=x`);
+    expect(replaced).toEqual(['/d/d1/ferrets/f1/chat?ask=A3', '/settings', '/app/', '/shared#v1;code=x']);
   });
 
   test('a foreign origin, javascript:, data:, a relative or broken string, and no address open nothing', () => {
@@ -101,6 +102,22 @@ describe('the front page reads launchQueue', () => {
         },
       }),
     ).toEqual([]);
+  });
+});
+
+describe('the places it forwards to', () => {
+  test('are exactly the first segments of the app’s `/app/ 200` lines in public/_redirects (a new page cannot be forgotten)', () => {
+    const redirects = readFileSync(join(import.meta.dir, '../../public/_redirects'), 'utf8');
+    const served = new Set(
+      redirects
+        .split('\n')
+        .map(line => line.trim().split(/\s+/u))
+        .filter(([pattern, target, status]) => pattern?.startsWith('/') && target === '/app/' && status === '200')
+        .map(([pattern]) => (pattern ?? '').split('/')[1] ?? ''),
+    );
+    const listed = /var PLACES = \[([^\]]*)\]/u.exec(source)?.[1] ?? '';
+    const places = new Set([...listed.matchAll(/'([^']+)'/gu)].map(match => match[1] ?? ''));
+    expect([...places].sort()).toEqual([...served].sort());
   });
 });
 

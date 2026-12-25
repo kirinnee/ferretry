@@ -30,7 +30,9 @@ export interface LaunchOpen {
   readonly hash: string;
   /**
    * The browser's OWN repeat: the link that STARTED this document, queued once more by Chrome in the first moments of its
-   * life (it names the address the page was opened with). Never a person's tap: a tap after that always opens.
+   * life (it names the address the page was opened with). Never a person's tap after that: a tap always opens. KNOWN LIMIT:
+   * only path and query are compared (the fragment is a live key and is never kept), so in those first 3 seconds a DIFFERENT
+   * code for the same page is taken for the repeat too.
    */
   readonly repeat?: true;
 }

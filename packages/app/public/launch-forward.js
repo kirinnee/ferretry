@@ -10,7 +10,8 @@
 
    WHAT IT DOES. For each launch, in the order Chrome keeps them (the plain start of the app comes first, the link after
    it), it goes to the address ONLY when it is an address of THIS origin whose first path segment is one the app's front door
-   opens (PLACES: the link screens `arrival.js` knows, `/app/`, a machine's `/d/…` and `/settings`): never the front page
+   opens (PLACES: the link screens, `/app/`, a machine's `/d/…` and `/settings`; a test pins the list to the `/app/ 200` lines of
+   `public/_redirects`, so a new page cannot be forgotten): never the front page
    itself (`/`, with or without a query: a launch of `/` must not loop), never another origin,
    never `javascript:` or `data:` (their origin is opaque, so it never equals ours), never anything that is not an address.
    `location.replace`, so Back does not return to a page that only forwards. The latest link wins (a later replace
@@ -20,7 +21,7 @@
    Classic and ES5-shaped (like arrival.js) because nothing transpiles it. */
 
 (function () {
-  var PLACES = ['pair', 'join', 'get', 'registry', 'app', 'd', 'settings'];
+  var PLACES = ['pair', 'join', 'get', 'registry', 'shared', 'app', 'd', 'settings']; // = the `/app/ 200` lines of public/_redirects
   try {
     var queue = window.launchQueue;
     if (!queue || typeof queue.setConsumer !== 'function') return;
