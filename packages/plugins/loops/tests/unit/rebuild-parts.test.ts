@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { RootHandle } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
+import { LoopNowSchema } from '@ferretry/plugin-board/contract';
 import { err, ok } from '@ferretry/std';
 import { DEFAULT_REBUILD, EMPTY_BOOK, type RoundRunConfig } from '../../contract/index.ts';
 import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
@@ -478,7 +479,8 @@ describe('what the Board shows', () => {
     if (how === 'deadline') r.fakes.task = facts({ deadlineMs: 1 });
     await r.tick();
 
-    expect((await r.now.all())[0]?.now).toEqual(now as never);
+    const [row] = await r.now.all();
+    expect(LoopNowSchema.parse(row).now).toEqual(now as never);
   });
 });
 
