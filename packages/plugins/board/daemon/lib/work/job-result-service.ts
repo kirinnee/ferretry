@@ -21,6 +21,9 @@ import {
   tellsResult,
 } from './job-result.ts';
 
+/** What the task says of a press that started no ferret yet, before the reason. */
+const NOT_STARTED = { waits: 'waits and starts by itself', nothing: 'did nothing', refused: 'could not start' } as const;
+
 export interface ResultPorts {
   readonly get: (id: TaskId) => Promise<Task | undefined>;
   /** Every task that is finished; read once after a start, for what ended just before it. */
@@ -160,12 +163,12 @@ export class ResultService {
 
   /**
    * The owner pressed "Repair them all" on the item of the pass made at `at`: ONE ferret repairs every note. Asked again it starts
-   * nothing: the repairer's request is the pass's own. A press that came to nothing says why on the task, once per answer.
+   * nothing: the repairer's request is the pass's own. A press that started none yet says why on the task, once per answer.
    */
   async repair(id: TaskId, at: number, answerId: string): Promise<RepairPressed> {
     const pressed = await this.ports.repair(id, at);
     if (pressed.kind === 'started') return pressed;
-    const said = `"Repair them all" ${pressed.kind === 'nothing' ? 'did nothing' : 'could not start'}: ${pressed.why}`;
+    const said = `"Repair them all" ${NOT_STARTED[pressed.kind]}: ${pressed.why}`;
     await this.ports.note(id, said, `repair-${answerId}`).catch((error: unknown) => {
       this.ports.warn(`the answer to a press on ${id} could not be written: ${String(error)}`);
     });
