@@ -304,6 +304,15 @@ export class WardenLivenessMonitor {
     else if (sendId !== undefined) this.receipts.set(sessionId, sendId);
   }
 
+  /**
+   * Whether the monitor holds a track of the ferret, that is: a look of it has been folded. A ferret that waits on its owner is
+   * looked at only every Nth look, so a ferret whose turn ended just now has none until its first look; nothing about it is
+   * proved fresh before (`freshLife`).
+   */
+  hasTrack(sessionId: string): boolean {
+    return this.tracks.has(sessionId);
+  }
+
   /** Whether a launch of the ferret was announced after `ms`: an act planned before it is for a ferret that is gone. */
   launchedSince(sessionId: string, ms: number): boolean {
     return (this.lastLaunch.get(sessionId) ?? Number.NEGATIVE_INFINITY) > ms;

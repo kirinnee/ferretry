@@ -92,6 +92,7 @@ function register({
         state: found.state,
         endedAt: prompt?.turnState === 'your-turn' ? instantMs(prompt.turnStateAt) : undefined,
         held: held !== undefined || lastHold !== undefined,
+        watched: late.liveness.hasTrack(id),
         question,
         waiting: found.waiting !== undefined || prompt?.permissionRequest !== undefined || prompt?.dialog !== undefined,
         working: found.working !== undefined && (instantMs(found.working.until) ?? Infinity) > nowMs(),

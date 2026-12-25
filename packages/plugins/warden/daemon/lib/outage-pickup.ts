@@ -42,6 +42,12 @@ export interface PickupReading {
   readonly state: string;
   readonly endedAt?: number;
   readonly held: boolean | undefined;
+  /**
+   * Whether the liveness monitor has looked at the ferret at all. A ferret it has not looked at yet is refused by the ladder's
+   * fresh look ("it has not been watched yet") without a send, so it is not a candidate yet: no attempt is spent on it and no
+   * pending record is left behind. Absent: not judged.
+   */
+  readonly watched?: boolean;
   readonly question: boolean | undefined;
   readonly idle: boolean | undefined;
   readonly waiting: boolean;
@@ -65,6 +71,7 @@ export const cutTurn = (cut: Cut, reading: PickupReading | undefined): reading i
   reading !== undefined &&
   reading.launch !== undefined &&
   reading.mode === 'auto' &&
+  reading.watched !== false &&
   reading.state === 'idle' &&
   !reading.finished &&
   !reading.waiting &&
