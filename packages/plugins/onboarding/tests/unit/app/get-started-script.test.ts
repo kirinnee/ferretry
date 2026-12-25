@@ -90,7 +90,7 @@ describe('the page script', () => {
     (document.querySelector('#panel-brew .copy') as HTMLElement).click();
     await Promise.resolve();
     expect(copied).toEqual([
-      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask ferretry@5\nfy onboard',
+      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask kirinnee/ferretry/ferretry@5\nfy onboard',
     ]);
   });
 
@@ -112,7 +112,7 @@ describe('the stamped page', () => {
 
   it('gives a release build the 5.x cask and the versioned installer', () => {
     const lines = commands(page);
-    expect(lines).toContain('brew install --cask ferretry@5');
+    expect(lines).toContain('brew install --cask kirinnee/ferretry/ferretry@5');
     expect(lines.some(line => line.includes('releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash'))).toBe(true);
   });
 
@@ -188,7 +188,7 @@ describe('the stamped page', () => {
   it('copies EXACTLY these install commands from a release build, each once and none doubled', () => {
     expect(installing(page)).toEqual([
       'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
-      'brew install --cask ferretry@5',
+      'brew install --cask kirinnee/ferretry/ferretry@5',
       'nix profile install github:kirinnee/ferretry',
       'inputs.ferretry.url = &quot;github:kirinnee/ferretry&quot;;',
       'home.packages = [ inputs.ferretry.packages.${pkgs.stdenv.hostPlatform.system}.default ];',
@@ -367,7 +367,7 @@ describe('the stamped page', () => {
     for (const html of [page, stampGetStarted(source, '5.0.0', undefined)]) {
       for (const line of commands(html)) {
         expect(line).not.toContain('releases/latest');
-        expect(line).not.toMatch(/brew install --cask ferretry$/u);
+        expect(line).not.toMatch(/brew install --cask (\S+\/)?ferretry$/u);
       }
     }
   });

@@ -8,6 +8,7 @@ import {
   isPrereleaseVersion,
   isUpdateAvailable,
   knownLatestRelease,
+  majorOfVersion,
   planUpdate,
   UPDATE_CHECK_INTERVAL_MS,
   type UpdateCheck,
@@ -305,9 +306,20 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
 
   async #loadedCheck(): Promise<UpdateCheck> {
     if (this.#check === undefined) {
-      this.#check = (await this.#options.documents.readLatest()) ?? { state: 'never' };
+      const stored = (await this.#options.documents.readLatest()) ?? { state: 'never' };
+      this.#check = this.#ofAnEarlierMajor(stored) ? { state: 'never' } : stored;
     }
     return this.#check;
+  }
+
+  /**
+   * An older build that ran on this folder may have stored a release of ITS major (4.x beside a 5.x daemon). This daemon asks only
+   * for its own major, so that answer is not "the newest release": it is forgotten, and the next look asks again.
+   */
+  #ofAnEarlierMajor(check: UpdateCheck): boolean {
+    const known = knownLatestRelease(check);
+    const [stored, running] = [majorOfVersion(known?.version ?? ''), majorOfVersion(this.#options.current)];
+    return stored !== undefined && running !== undefined && stored < running;
   }
 
   /** Asks for the latest release when the last answer is older than the interval; one ask at a time. */
