@@ -107,9 +107,7 @@ const places = async (says: Says, place: Place) => {
 const tabs = (root: ParentNode) =>
   [...root.querySelectorAll('[data-places-nav] [data-place]')].map(each => each.getAttribute('data-place'));
 const topicReads = (world: ReturnType<typeof placesWorld>) =>
-  calledOn(world, 'GET /v1/topics/:id').length +
-  world.daemon.asked.filter(each => (each.init as { query?: { type?: string } } | undefined)?.query?.type === 'topic')
-    .length;
+  calledOn(world, 'GET /v1/topics/:id').length + world.daemon.asked.filter(each => each.query?.type === 'topic').length;
 
 describe('the places while topics are off', () => {
   it('has no Topics tab, no chip and no topic word, reads no topic, and an old link to the place is the Inbox', async () => {
