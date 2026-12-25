@@ -283,6 +283,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'form',
     'heldAt',
     'innerAgents',
+    'interrupt',
     'observe',
     'processIdentity',
     'queue',

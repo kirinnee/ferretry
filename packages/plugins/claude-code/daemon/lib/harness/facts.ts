@@ -6,6 +6,9 @@ import { SKILLS_FOLDER, type HarnessFacts } from '@ferretry/core-ferrets/contrac
  */
 export const CLAUDE_CODE_FACTS: HarnessFacts = {
   displayName: 'Claude Code',
+  // Its launch holds the tools that start agents back for a loop member (proven against a made-up model), and its transcript grows per call.
+  agentsInside: 'held',
+  spendLive: true,
   instructionFile: 'CLAUDE.md',
   skillsDir: SKILLS_FOLDER,
   mcp: { format: 'json', file: 'mcp.json' },

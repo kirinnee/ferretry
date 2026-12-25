@@ -81,7 +81,7 @@ test('a look at the agent files that fails or takes too long is UNKNOWN, never "
   w.inner.set('builder', { files: 0, unreadable: true });
   const held = await w.money.check(w.run, true);
   expect(held.kind).toBe('refuse');
-  expect(held.kind === 'refuse' ? held.sentence : '').toContain('agent files could not be read in time');
+  expect(held.kind === 'refuse' ? held.sentence : '').toContain('agent files could not be read');
 });
 
 test('a ferret that ENDS a minute after its agents began is not stored as whole: it stays a floor and the run stops in the agents words', async () => {

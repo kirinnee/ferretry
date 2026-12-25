@@ -308,6 +308,19 @@ export type TranscriptFormatId = string;
  * cannot drift from what the harness writes.
  */
 export interface HarnessFacts {
+  /**
+   * Whether an agent of this harness can start agents of its own INSIDE it, where a loop run's money cannot see what they spend.
+   * `held`: it can, and its launch holds them back (Claude Code, Codex: switched off and proven against a made-up model). `none`:
+   * it has no tool that starts agents. NOT SAID = it cannot be held back or seen: a member of a loop run is refused on it before
+   * anything is launched, so a new harness is safe by default. Outside loops this changes nothing.
+   */
+  readonly agentsInside?: 'held' | 'none';
+  /**
+   * Its spend is written WHILE it works (a record per model call), so a limit sees it as it grows. A harness that writes it only when
+   * a whole prompt ends shows $0 for as long as the prompt runs, and Usage may keep a late report as a fresh one. NOT SAID = a member of
+   * a loop run is refused on it before anything is launched, like `agentsInside`.
+   */
+  readonly spendLive?: true;
   /** Ferrets derives this from `Harness.autoLaunchRefusal`; absent when the harness offers no Auto admission check. */
   readonly checksAutoLaunch?: true;
   /** What a person reads: "Claude Code", "Codex". */

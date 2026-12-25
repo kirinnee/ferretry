@@ -1203,6 +1203,12 @@ export class FerretsService
     });
   }
 
+  /** The harness and the name a person knows its runtime by, for the refusal of a harness that is no loop member. */
+  private harnessOf(ferret: FerretId): { readonly key: HarnessKey; readonly label: string } | undefined {
+    const record = this.registry.get(ferret);
+    return record === undefined ? undefined : { key: record.harness, label: record.runtime ?? record.harness };
+  }
+
   /**
    * Whether the ferret is a member of a run of THIS machine now (the registry's read, fresher than a record handed in), a damaged
    * mark included (read as a member: the safe side). A mark written on ANOTHER home (a ferret moved here) is no run of this machine's:
@@ -1264,6 +1270,7 @@ export class FerretsService
     by: 'start' | 'resume',
     intent?: string,
     unreadable = false,
+    harness?: { readonly key: HarnessKey; readonly label: string },
   ) {
     if (unreadable)
       return {
@@ -1273,6 +1280,17 @@ export class FerretsService
       };
     if (run !== undefined && this.ports.after === undefined)
       return { allow: false as const, sentence: 'Loops could not check this run’s money: the clock is unavailable.' };
+    // A harness that can neither be held back nor seen is no member: refused before anything is launched, from the one door all
+    // three ways in pass (a round's start, the runner's next seat, a member's own `fy new`). A mark of another home is not asked.
+    if (
+      run !== undefined &&
+      harness !== undefined &&
+      (run.home === undefined || run.home === this.ports.loopStamp?.home)
+    ) {
+      const refused = this.harnessCannotBeMember(harness);
+      if (refused !== undefined)
+        return { allow: false as const, sentence: refused, refusal: { kind: 'needs-yes' as const } };
+    }
     const answer = await loopAdmission({
       ferret,
       ...(run === undefined ? {} : { run }),
@@ -1286,11 +1304,35 @@ export class FerretsService
     return answer;
   }
 
+  /**
+   * One sentence when this harness is no member of a loop run, `undefined` when it may be: its registration says `held` or `none`
+   * (`HarnessFacts.agentsInside`) AND that its spend is written while it works (`spendLive`); not said means it cannot be held back or seen,
+   * or its figure comes too late. A harness this daemon does not have is not judged
+   * here (the launch refuses it for its own reason).
+   */
+  private harnessCannotBeMember(harness: { readonly key: HarnessKey; readonly label: string }): string | undefined {
+    const found = this.ports.harness(harness.key);
+    if (found === undefined) return undefined;
+    const usable = this.ports
+      .harnessKeys()
+      .flatMap(key => {
+        const each = this.ports.harness(key);
+        return each?.facts.agentsInside === 'held' && each.facts.spendLive === true ? [each.facts.displayName] : [];
+      })
+      .join(' or ');
+    const choose = usable === '' ? '' : ` Choose a ${usable} runtime.`;
+    if (found.facts.agentsInside === undefined)
+      return `${harness.label} cannot be used in a loop yet: it can start agents of its own, and we cannot see what they spend.${choose}`;
+    if (found.facts.spendLive !== true)
+      return `${harness.label} cannot be used in a loop yet: it says what it spent only at the end of a task step, so a limit would see it too late.${choose}`;
+    return undefined;
+  }
+
   /** The one money question of a waiting member of a run, asked before it leaves the line: `stays` only for a refusal the door itself marks `passes: true`; `undefined` for an ordinary start. */
   private async askBeforeLeaving(ferret: FerretId): Promise<LoopStartAnswer | 'stays' | undefined> {
     const stamp = await this.refreshLoopStamp(ferret);
     if (stamp.run === undefined || stamp.unreadable) return undefined;
-    const answer = await this.loopMayStart(ferret, stamp.run, 'start');
+    const answer = await this.loopMayStart(ferret, stamp.run, 'start', undefined, false, this.harnessOf(ferret));
     return !answer.allow && answer.refusal?.passes === true ? 'stays' : answer;
   }
 
@@ -1608,7 +1650,11 @@ export class FerretsService
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
         const money =
-          admission.released?.money ?? (await this.loopMayStart(id, loopRun, 'start', admission.loopIntent));
+          admission.released?.money ??
+          (await this.loopMayStart(id, loopRun, 'start', admission.loopIntent, false, {
+            key: harnessKey,
+            label: runtimeName ?? harnessKey,
+          }));
         if (!money.allow)
           return err({
             code: 'refused',
@@ -2124,7 +2170,14 @@ export class FerretsService
     const stamp = await this.refreshLoopStamp(ferret);
     const beforeMoney = this.registry.get(ferret);
     if (beforeMoney === undefined) return failed('refused', `no ferret ${ferret}`);
-    const money = await this.loopMayStart(ferret, stamp.run, 'resume', undefined, stamp.unreadable);
+    const money = await this.loopMayStart(
+      ferret,
+      stamp.run,
+      'resume',
+      undefined,
+      stamp.unreadable,
+      this.harnessOf(ferret),
+    );
     if (!money.allow)
       return err({
         code: 'refused',

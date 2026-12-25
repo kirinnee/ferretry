@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
-import { PERSON_ORIGIN, type FerretRecord } from '../../../../contract/index.ts';
+import { PERSON_ORIGIN, type FerretRecord, type HarnessFacts } from '../../../../contract/index.ts';
 import {
+  FAKE_HARNESS_FACTS,
   FakeHarness,
   FakeRunner,
   emptyChildEnvironment,
@@ -21,7 +22,7 @@ import { NO_ASKS } from '../../../support/no-asks.ts';
  */
 const run = { task: 'F12', generation: 1, home: 'this-home' };
 
-function launching(options: { readonly member: boolean; readonly markHome?: string }) {
+function launching(options: { readonly member: boolean; readonly markHome?: string; readonly facts?: HarnessFacts }) {
   const id = ferretId('wren');
   const record: FerretRecord = {
     format: 1,
@@ -38,7 +39,7 @@ function launching(options: { readonly member: boolean; readonly markHome?: stri
     ...(options.member ? { loopRun: options.markHome === undefined ? run : { ...run, home: options.markHome } } : {}),
   };
   const registry = new FerretRegistry([record]);
-  const harness = new FakeHarness();
+  const harness = new FakeHarness('claude-code', '/home/agent-homes', options.facts);
   const ports: FerretsPorts = {
     now: () => T0,
     newId: () => id,
@@ -105,5 +106,40 @@ describe('a loop member is launched without the tools that start agents', () => 
       true,
     );
     expect(f.harness.launched.map(spec => spec.holdAgents)).toEqual([true, undefined]);
+  });
+
+  const SAID: HarnessFacts = { ...FAKE_HARNESS_FACTS };
+  const { agentsInside: _a, spendLive: _l, ...SILENT } = FAKE_HARNESS_FACTS;
+
+  test('a harness that does not say what its agents do is refused as a member BEFORE anything is launched, in one sentence', async () => {
+    const f = launching({ member: true, facts: SILENT });
+    const answer = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+    expect(answer.ok).toBe(false);
+    expect(JSON.stringify(answer)).toContain(
+      'cannot be used in a loop yet: it can start agents of its own, and we cannot see what they spend.',
+    );
+    expect(f.harness.launched).toHaveLength(0);
+  });
+
+  test('a harness whose spend is written only at the end of a step is refused too, in its own sentence', async () => {
+    const { spendLive: _l2, ...late } = SAID;
+    const f = launching({ member: true, facts: { ...late, agentsInside: 'none' } });
+    const answer = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+    expect(answer.ok).toBe(false);
+    expect(JSON.stringify(answer)).toContain(
+      'it says what it spent only at the end of a task step, so a limit would see it too late.',
+    );
+    expect(f.harness.launched).toHaveLength(0);
+  });
+
+  test('the lead (no mark) and an ordinary ferret on such a harness start as before', async () => {
+    const f = launching({ member: false, facts: SILENT });
+    expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
+    expect(f.harness.launched).toHaveLength(1);
+  });
+
+  test('a harness that says held and live is a member', async () => {
+    const f = launching({ member: true, facts: SAID });
+    expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
   });
 });

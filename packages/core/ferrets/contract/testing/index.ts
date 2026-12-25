@@ -560,6 +560,8 @@ export function runnerConformance(name: string, make: () => RunnerSubject | Prom
 
 /** What the fake harnesses say about themselves: shaped like a real harness's, naming no real harness's file. */
 export const FAKE_HARNESS_FACTS: HarnessFacts = {
+  agentsInside: 'held',
+  spendLive: true,
   displayName: 'Fake harness',
   instructionFile: 'INSTRUCTIONS.md',
   skillsDir: 'skills',

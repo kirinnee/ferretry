@@ -24,8 +24,7 @@ export interface MoneySource {
 }
 
 /** The one reason a member's spend is unknown because of its own agents; the stop sentence names the ferret (`money-words.ts`). */
-const INNER_AGENTS_UNREAD =
-  'Its agent files could not be read in time, so whether it started agents of its own is not known.';
+const INNER_AGENTS_UNREAD = 'Its agent files could not be read, so whether it started agents of its own is not known.';
 const INNER_AGENTS_UNKNOWN = 'It started agents of its own, and we cannot see what they spent.';
 
 const figures = (spend: SessionSpend | undefined): Pick<MoneySession, 'usdMicros' | 'unknown'> => {
