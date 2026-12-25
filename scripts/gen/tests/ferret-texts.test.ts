@@ -1,7 +1,7 @@
 /**
- * THE WORDS A LEAD FERRET READS, IN EVERY COMBINATION of the plugins agenda, board (tasks) and loops: put together by the
+ * THE WORDS A LEAD FERRET READS, IN EVERY COMBINATION of the plugins agenda, board (tasks), topics and loops: put together by the
  * kernel's own `buildSnapshot` from the REAL manifests and files, as `fyd` does at its boot. Loops needs tasks, so it is only
- * tried with them. Topics cannot be switched off yet, so their text is in every combination.
+ * tried with them.
  * What is held: no text speaks of a plugin that is off, nothing stands twice, and all of it stays short.
  */
 import { describe, expect, test } from 'bun:test';
@@ -28,7 +28,7 @@ const WORK_PARTS = [
 /** What all of them together were on 25 Dec 2026, before the texts were cut by plugin. A new rule folds an old one first. */
 const LIMIT = 10_118;
 
-const COMBINATIONS = [
+const WITHOUT_TOPICS = [
   { on: ['agenda', 'board', 'loops'] },
   { on: ['agenda', 'board'] },
   { on: ['board', 'loops'] },
@@ -36,12 +36,18 @@ const COMBINATIONS = [
   { on: ['board'] },
   { on: [] },
 ] as const satisfies readonly { readonly on: readonly string[] }[];
+const COMBINATIONS: readonly { readonly on: readonly string[] }[] = WITHOUT_TOPICS.flatMap(({ on }) => [
+  { on: [...on, 'topics'] },
+  { on },
+]);
+const SWITCHED = ['agenda', 'board', 'loops', 'topics'] as const;
 
 /** Words that belong to one plugin; none may stand in a text while it is off. */
-const WORDS: Readonly<Record<'agenda' | 'board' | 'loops', RegExp>> = {
+const WORDS: Readonly<Record<(typeof SWITCHED)[number], RegExp>> = {
   agenda: /\bagenda\b|\b(?:an|the|its|open|one) items?\b|got-it/iu,
   board: /\btasks?\b|&F<n>|\bfy board\b|\btriage\b|\bspec\b/iu,
   loops: /\bloops?\b|\brounds\b|\bwatch(?:es)?\b(?!-style)|\bfy (?:round|watch|loop)\b/iu,
+  topics: /\btopics?\b|\bnewTopic\b/iu,
 };
 
 describe('the texts a lead ferret reads', async () => {
@@ -52,19 +58,25 @@ describe('the texts a lead ferret reads', async () => {
     buildSnapshot(
       model.loaded
         .map(each => each.manifest)
-        .filter(({ id }) => !['agenda', 'board', 'loops'].includes(id) || on.includes(id)),
+        .filter(({ id }) => !(SWITCHED as readonly string[]).includes(id) || on.includes(id)),
       [],
       textOf,
     ).instructions.filter(({ when }) => when.role !== 'helper');
 
   for (const { on } of COMBINATIONS) {
-    const name = on.length === 0 ? 'none of the three' : on.join(' + ');
-    const off = (['agenda', 'board', 'loops'] as const).filter(id => !(on as readonly string[]).includes(id));
+    const name = on.length === 0 ? 'none of them' : on.join(' + ');
+    const off = SWITCHED.filter(id => !on.includes(id));
 
     test(`${name}: no text speaks of what is off`, () => {
       for (const part of partsWith(on))
         for (const id of off)
           expect([part.plugin, part.id, WORDS[id].exec(part.text)?.[0]]).toEqual([part.plugin, part.id, undefined]);
+    });
+
+    // The owner, 25 Dec 2026: "when agenda goes on, convert all notifications to agenda".
+    test(`${name}: a notice is taught only while the agenda is off`, () => {
+      const taught = partsWith(on).filter(part => part.text.includes('fy notify'));
+      expect(taught.map(part => part.id)).toEqual((on as readonly string[]).includes('agenda') ? [] : ['notify']);
     });
 
     test(`${name}: each part and each line stands once, and the whole is at most ${String(LIMIT)} characters`, () => {
@@ -80,9 +92,7 @@ describe('the texts a lead ferret reads', async () => {
     test(`${name}: exactly one text says where the owner reads`, () => {
       const where = partsWith(on).filter(part => /^## The owner reads /mu.test(part.text));
       expect(where.map(part => part.text.split('\n')[0])).toEqual([
-        (on as readonly string[]).includes('agenda')
-          ? '## The owner reads only the agenda'
-          : '## The owner reads this chat',
+        on.includes('agenda') ? '## The owner reads only the agenda' : '## The owner reads this chat',
       ]);
     });
   }

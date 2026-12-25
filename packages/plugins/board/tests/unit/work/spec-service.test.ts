@@ -1511,7 +1511,7 @@ describe('a task not started from a topic is put on its project’s one standing
 
     should(stored(world, F1).work?.topic).eql({ ferret: 'board', id: 'A900' });
     should(stored(world, F2).work?.topic).eql({ ferret: 'board', id: 'A900' });
-    should(world.raised.approvals.map(each => [each.task.id, each.topic.id])).deepEqual([
+    should(world.raised.approvals.map(each => [each.task.id, each.topic?.id])).deepEqual([
       ['F1', 'A900'],
       ['F2', 'A900'],
     ]);
@@ -1544,6 +1544,60 @@ describe('a task not started from a topic is put on its project’s one standing
     should(
       stored(none, F1).history.some(event => event.type === 'note' && /no topic could be made/u.test(event.text)),
     ).be.true();
+  });
+});
+
+describe('with topics switched off (docs/board.md "Topics off")', () => {
+  const OFF = { topicsOff: true } as const;
+  const bare = (record: TriageRecord, over: Partial<Task> = {}): Task => atSpec(record, over, { topic: undefined });
+  const notes = (world: ReturnType<typeof workWorld>): readonly unknown[] =>
+    stored(world, F1).history.filter(event => event.type === 'note');
+
+  it('should ask for the owner’s yes on no topic, put the task on none, and take his yes', async () => {
+    const record = triage();
+    const world = workWorld([bare(record)], { ...OFF, standingTopics: true });
+
+    const written = await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+
+    should(written.approval.state).equal('waiting-owner');
+    should(world.raised.approvals.map(each => [each.task.id, each.topic])).deepEqual([['F1', undefined]]);
+    should(stored(world, F1).work?.topic).equal(undefined);
+    should(notes(world)).deepEqual([]);
+    await world.spec.approve(F1, { version: 1 }, { kind: 'owner' });
+    should(stored(world, F1).work?.stage).equal('work');
+  });
+
+  it('should keep a task on the topic it has, and ask there', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, {}, { topic: TOPIC })], OFF);
+    await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(world.raised.approvals.map(each => each.topic)).deepEqual([TOPIC]);
+    should(stored(world, F1).work?.topic).eql(TOPIC);
+  });
+
+  it('should bring a ferret’s own idea to him whatever word the topic had, and name no topic for a reason', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, { askedBy: 'agent' }, { topic: TOPIC })], {
+      ...OFF,
+      topics: { A7: { autonomy: 'own', pinned: [] } },
+    });
+    const { approval } = await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(approval.state).equal('waiting-owner');
+    should(approval.reasons).deepEqual([
+      { code: 'topic-asks', text: 'a ferret’s own idea: its plan comes to the owner' },
+    ]);
+  });
+
+  it('should not ask how the topic runs after the second yes, when topics are off or the topic cannot be read', async () => {
+    const record = triage();
+    const at = (over: Partial<Task> = {}) => atSpec(record, over, { spec: stored1(spec(record)), topic: TOPIC });
+    for (const options of [{ ...OFF, topics: { A7: { autonomy: undefined, pinned: [] } } }, {}]) {
+      const world = workWorld([at(), at({ id: F2 })], options);
+      await world.spec.approve(F1, { version: 1 }, { kind: 'owner' });
+      await world.spec.approve(F2, { version: 1 }, { kind: 'owner' });
+      should(stored(world, F2).work?.stage).equal('work');
+      should(world.raised.autonomy).have.length(0);
+    }
   });
 });
 

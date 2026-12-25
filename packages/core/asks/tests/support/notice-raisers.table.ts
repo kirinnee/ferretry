@@ -256,6 +256,8 @@ export const NOT_RAISERS: Readonly<Record<string, string>> = {
   [`${P}core/asks/daemon/lib/service.ts`]: 'Asks itself: it takes a raise; the raising part’s tests check the words',
   [`${P}core/asks/daemon/lib/topics/service.ts`]:
     'Asks itself: it takes a raise; the raising part’s tests check the words',
+  [`${P}core/asks/daemon/lib/topics/service-parts.ts`]:
+    'Asks itself: a part of the topics service (the writer’s kind); it takes a raise, the raising part’s tests check the words',
   [`${P}plugins/agenda/daemon/lib/board-wire.ts`]: 'reads `raisedBy` of a row to draw it; raises nothing',
 };
 

@@ -450,7 +450,7 @@ describe('no review can run here: what the owner’s press does', () => {
     world.committed = { kind: 'later', why: 'git took too long' };
     should(await service.answered(CASE, ACCEPT, 'an1', false))
       .have.property('refused')
-      .which.containEql('press again in a moment');
+      .which.containEql('Press again to accept it without that look');
     // What nobody can read any more (the folder is gone) does not take his choice away: the reason names what he was shown.
     world.committed = NO_GIT;
     should(await service.answered(CASE, ACCEPT, 'an1', false)).equal('applied');
@@ -521,12 +521,63 @@ describe('one of the four, and nobody else has looked: the owner’s alone to fi
     const unread = await refusalOf(slow.service.beforeRefusal(id));
     should(unread).be.instanceof(BoardUnavailableError);
     should(unread.message).containEql('what was changed for it cannot be read right now');
+    // Not for ever: the second time in a row the owner gets the item all the same, once.
+    should(await slow.service.beforeRefusal(id)).be.true();
+    should(await slow.service.beforeRefusal(id)).be.true();
+    should(slow.world.raised.map(each => each.entry)).deepEqual([ENTRY.replace(/[^:]+$/u, 'unread')]);
+    should(slow.world.warned[0]).containEql('git took too long');
+    // And he can answer it while git still does not.
+    should(await slow.service.answered({ ...SEEN, at: 'unread' }, ACCEPT, 'an1', false)).equal('applied');
     const down = four();
     down.world.raiseFails = true;
     const failed = await refusalOf(down.service.beforeRefusal(id));
     should(failed).be.instanceof(BoardUnavailableError);
     should(failed.message).containEql('nobody else has looked at it yet');
     await should(down.service.askedInstead(id)).be.rejectedWith(BoardUnavailableError);
+  });
+
+  it('should take his yes at the second press when git stopped answering after he was asked', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    should(await service.answered(SEEN, ACCEPT, 'an1', false)).containEql({ kind: 'final' });
+    should(await service.answered(SEEN, ACCEPT, 'an2', false)).equal('applied');
+    should(await service.answered(SEEN, ACCEPT, 'an2', true)).equal('applied');
+    should(JSON.stringify(world.moves)).containEql('newer commits were not looked for');
+    world.task = four().world.task;
+    // Once it answers again, the next silence is a first one.
+    world.committed = committed(SHA);
+    should(await service.answered(SEEN, ACCEPT, 'an3', false)).equal('applied');
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    should(await service.answered(SEEN, ACCEPT, 'an4', false)).containEql({ kind: 'final' });
+  });
+
+  it('should keep the one item that names the commit while git is silent, and count his press apart', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    await service.beforeRefusal(id).should.be.rejectedWith(/git took too long/u);
+    // The ferret's silent look is not his: his first press still says that newer commits cannot be looked for.
+    should(await service.answered(SEEN, ACCEPT, 'an1', false)).containEql({ kind: 'final' });
+    should(await service.beforeRefusal(id)).be.true();
+    world.committed = committed(SHA);
+    await service.beforeRefusal(id);
+    should(world.raised.map(each => each.entry)).deepEqual([ENTRY]);
+    should(world.closed).deepEqual([]);
+  });
+
+  it('should ask him nothing twice when git is silent and nobody can say whether he has the item: say it again, then ask', async () => {
+    const { world, service } = four();
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    await refusalOf(service.beforeRefusal(id));
+    world.openFails = true;
+    const refused = await refusalOf(service.beforeRefusal(id));
+    should(refused).be.instanceof(BoardUnavailableError);
+    should(refused.message).containEql('the owner could not be asked about it');
+    should(world.raised).be.empty();
+    world.openFails = false;
+    should(await service.beforeRefusal(id)).be.true();
+    should(world.raised).have.length(1);
   });
 
   it('should keep the owner’s item open on "Leave it open", and say it to the task and its ferret once', async () => {

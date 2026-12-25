@@ -28,50 +28,99 @@ interface Item {
   answer?: { effect: string; choice?: string; text?: string; values?: Record<string, string | string[]> };
 }
 
+/** An open item of the ferret as the item list gives it; `topic` is the topic it stands on (left out when it stands on none). */
+interface Own {
+  id: string;
+  title: string;
+  waiting?: 'owner' | 'ferret' | 'snoozed';
+  topic?: string;
+  /** He answered it and the ferret has not closed it (his words are `said`). */
+  answered?: { said: string };
+  request?: boolean;
+}
+
+/** What a topic read gives, as the core route returns it for a ferret's own open topic. */
+const topicRead = (topic: Fake['topics'][number]) => ({
+  topic: {
+    title: topic.title,
+    premise: 'a premise',
+    context: '',
+    tabs: [
+      { id: 'status', title: 'Status', type: 'markdown', body: `# Status\n\n${topic.first ?? 'On track.'}\nmore` },
+    ],
+  },
+  agendas: topic.items.map(item => ({
+    id: item.id,
+    title: item.title,
+    // As the daemon says it: an answered item is state 'answered' (waiting on the ferret) with a closing time.
+    state: item.waiting === 'ferret' ? 'answered' : 'open',
+    waiting: item.waiting,
+    action: item.action ?? 'choice',
+    urgency: 1,
+    at: '2026-12-20T09:00:00.000Z',
+    ...(item.waiting === 'ferret' ? { closedAt: '2026-12-23T21:30:00.000Z' } : {}),
+    ...(item.closeReason === undefined ? {} : { closeReason: item.closeReason }),
+  })),
+  updatedAt: topic.at,
+});
+
 function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
+  extra: { own?: Own[]; topicsOff?: boolean } = {},
+  /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
+  questions?: { id: string; title: string; tasks: string[] }[],
 ): { client: AllClient; calls: string[] } {
   const calls: string[] = [];
   const client: AllClient = {
     call: async (route, request) => {
       calls.push(route);
-      if (route === 'GET /v1/ferrets/:ferretId/agenda') return board;
-      if (route === 'GET /v1/topics')
+      if (route === 'GET /v1/questions' && questions !== undefined)
         return {
-          rows: topics.map(topic => ({ id: topic.id, title: topic.title, state: 'open', raiser: topic.from ?? ME })),
+          questions: questions.map(each => ({ id: each.id, title: each.title, tasks: each.tasks })),
+          more: false,
         };
-      if (route === 'GET /v1/topics/:id') {
-        const topic = topics.find(each => each.id === request?.params?.id);
+      if (route === 'GET /v1/agendas') {
+        if (request?.query?.ferret !== ME) throw new Error(`unexpected ${route}`);
         return {
-          topic: {
-            title: topic?.title,
-            premise: 'a premise',
-            context: '',
-            tabs: [
+          ...(extra.topicsOff === true
+            ? { topicsOff: true }
+            : {
+                topics: topics
+                  .filter(topic => (topic.from ?? ME) === ME)
+                  .map(topic => ({ id: topic.id, ...topicRead(topic) })),
+              }),
+          agendas: (extra.own ?? []).map(item => ({
+            id: item.id,
+            title: item.title,
+            state: item.answered === undefined ? 'open' : 'answered',
+            waiting: item.answered === undefined ? (item.waiting ?? 'owner') : 'ferret',
+            at: item.answered === undefined ? '2026-12-20T09:00:00.000Z' : '2026-12-23T21:30:00.000Z',
+            ...(item.topic === undefined ? {} : { topic: item.topic }),
+            ...(item.request === true ? { request: true } : {}),
+          })),
+        };
+      }
+      const answeredOwn =
+        route === 'GET /v1/agendas/:id'
+          ? extra.own?.find(each => each.id === request?.params?.id && each.answered)
+          : undefined;
+      if (answeredOwn?.answered !== undefined)
+        return {
+          agenda: {
+            title: answeredOwn.title,
+            premise: 'Pick one.',
+            rounds: [
               {
-                id: 'status',
-                title: 'Status',
-                type: 'markdown',
-                body: `# Status\n\n${topic?.first ?? 'On track.'}\nmore`,
+                reply: {
+                  at: '2026-12-23T21:30:00.000Z',
+                  answer: { effect: 'choice', choice: answeredOwn.answered.said },
+                },
               },
             ],
           },
-          agendas: (topic?.items ?? []).map(item => ({
-            id: item.id,
-            title: item.title,
-            // As the daemon says it: an answered item is state 'answered' (waiting on the ferret) with a closing time.
-            state: item.waiting === 'ferret' ? 'answered' : 'open',
-            waiting: item.waiting,
-            action: item.action ?? 'choice',
-            urgency: 1,
-            at: '2026-12-20T09:00:00.000Z',
-            ...(item.waiting === 'ferret' ? { closedAt: '2026-12-23T21:30:00.000Z' } : {}),
-            ...(item.closeReason === undefined ? {} : { closeReason: item.closeReason }),
-          })),
-          updatedAt: topic?.at,
         };
-      }
+      if (route === 'GET /v1/ferrets/:ferretId/agenda') return board;
       if (route === 'GET /v1/agendas/:id') {
         const item = topics.flatMap(topic => topic.items).find(each => each.id === request?.params?.id);
         return {
@@ -214,6 +263,74 @@ describe('fy agenda all', () => {
     expect(both.indexOf('A9  approve')).toBeGreaterThan(both.indexOf('Old-kind items (no topic):'));
   });
 
+  test('a question the owner was asked about the ferret’s task stands on the page, once, with nothing to press', async () => {
+    const { client, calls } = world([], snapshot([], { sessionId: ME }), {}, [
+      { id: 'A5', title: 'Approve the plan: show the time first', tasks: ['F7'] },
+    ]);
+    const page = await agendaAll(client, options());
+    expect(calls).toContain('GET /v1/questions');
+    expect(page).toContain(
+      'The Board has asked the owner: Approve the plan: show the time first (your task &F7). Raise nothing for it.',
+    );
+    expect(page.split('Approve the plan: show the time first')).toHaveLength(2);
+  });
+
+  test('the questions are asked only after the first read of the page has come back, never beside it', async () => {
+    const { client, calls } = world([], snapshot([], { sessionId: ME }), {}, [
+      { id: 'A5', title: 'a plan', tasks: ['F7'] },
+    ]);
+    // The first read (the ferret's own items and topics) is held open: the questions must NOT have been asked while it is.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(done => {
+      release = done;
+    });
+    const held: AllClient = {
+      call: async (route, request) => {
+        if (route === 'GET /v1/agendas') await gate;
+        return await client.call(route, request);
+      },
+    };
+    const page = agendaAll(held, options());
+    await new Promise(done => setTimeout(done, 25));
+    expect(calls).not.toContain('GET /v1/questions');
+    release();
+    const shown = await page;
+    expect(calls.filter(route => route === 'GET /v1/questions')).toHaveLength(1);
+    expect(shown).toContain('The Board has asked the owner: a plan (your task &F7). Raise nothing for it.');
+  });
+
+  test('without such a question, with a daemon that has no such route, or with one that names no task, the page is as it was', async () => {
+    const none = await agendaAll(world([], snapshot([], { sessionId: ME }), {}, []).client, options());
+    const noRoute = await agendaAll(world([], snapshot([], { sessionId: ME })).client, options());
+    const noTask = await agendaAll(
+      world([], snapshot([], { sessionId: ME }), {}, [{ id: 'A7', title: 'on no task', tasks: [] }]).client,
+      options(),
+    );
+    for (const page of [none, noRoute, noTask]) expect(page).not.toContain('The Board has asked the owner');
+    expect(noRoute).toBe(none);
+  });
+
+  test('more questions than fit are counted, and an item already listed under a topic is not told twice', async () => {
+    const many = Array.from({ length: 8 }, (_, index) => ({ id: `A${60 + index}`, title: `q${index}`, tasks: ['F7'] }));
+    const page = await agendaAll(world([], snapshot([], { sessionId: ME }), {}, many).client, options());
+    expect(page.match(/The Board has asked the owner/gu)).toHaveLength(5);
+    expect(page).toContain('…and 3 more the owner was asked about your tasks.');
+    const topic = world(
+      [
+        {
+          id: 'A1',
+          title: 'A topic',
+          at: '2026-12-23T21:00:00.000Z',
+          items: [{ id: 'A9', title: 'listed', waiting: 'owner' }],
+        },
+      ],
+      snapshot([], { sessionId: ME }),
+      {},
+      [{ id: 'A9', title: 'listed', tasks: ['F7'] }],
+    );
+    expect(await agendaAll(topic.client, options())).not.toContain('The Board has asked the owner');
+  });
+
   test('lists only the ferret’s own topics', async () => {
     const { client } = world([
       ...SIX,
@@ -253,7 +370,7 @@ describe('fy agenda all', () => {
   test('the page ends on where the answer goes, last, with and without topics; a helper’s page does not carry it', async () => {
     const last = (page: string): string => page.trimEnd().split('\n').at(-1) ?? '';
     const said =
-      'The owner reads only the agenda, never this chat: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.';
+      'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.';
     expect(last(await agendaAll(world(SIX).client, options()))).toBe(said);
     expect(last(await agendaAll(world([]).client, options()))).toBe(said);
     const helper = await agendaAll(world(SIX).client, options({ helper: true }));
@@ -470,13 +587,10 @@ describe('what the daemon really gives, and what is left out', () => {
   });
 
   test('older closed items are pointed to with the command that lists them', async () => {
-    const { client } = world(topic([{ id: 'A401', title: 'One', waiting: 'owner' }]));
-    const more: AllClient = {
-      call: async (route, request) => {
-        const answer = (await client.call(route, request)) as Record<string, unknown>;
-        return route === 'GET /v1/topics/:id' ? { ...answer, moreClosed: '2026-12-01T00:00:00.000Z~A12' } : answer;
-      },
-    };
+    const more = changed(topic([{ id: 'A401', title: 'One', waiting: 'owner' }]), answer => ({
+      ...answer,
+      moreClosed: '2026-12-01T00:00:00.000Z~A12',
+    }));
     const page = await agendaAll(more, options());
     expect(page).toContain('older closed items are not listed: fy topic agenda ls --topic A400 --state closed');
   });
@@ -493,15 +607,25 @@ describe('what the daemon really gives, and what is left out', () => {
     return { slow, signal: reads.signal };
   };
 
-  test('at the deadline one slow topic is named and the rest stands: "5 of 6 open topics read"', async () => {
-    const { slow, signal } = hanging((route, id) => route === 'GET /v1/topics/:id' && id === 'A103');
-    const page = await agendaAll(slow, options({ signal }));
+  test('one topic that could not be read is named and the rest stands: "5 of 6 open topics read"', async () => {
+    const { client } = world(SIX);
+    const unreadable: AllClient = {
+      call: async (route, request) => {
+        const answer = (await client.call(route, request)) as { topics?: { id: string; topic: { title: string } }[] };
+        if (route !== 'GET /v1/agendas' || answer.topics === undefined) return answer;
+        const lost = answer.topics.find(each => each.id === 'A103');
+        return {
+          ...answer,
+          topics: answer.topics.filter(each => each.id !== 'A103'),
+          topicsUnread: [{ id: 'A103', title: lost?.topic.title }],
+        };
+      },
+    };
+    const page = await agendaAll(unreadable, options());
     expect(page).toContain('5 of 6 open topics read');
     expect(page).toContain('Not read in time: 1 topic: A103.');
     expect(page).toContain('A107');
     expect(page).not.toContain('A112');
-    // The time sentence stands right under the record sentence, not at the bottom.
-    expect(page.indexOf('The time allowed for reading ran out')).toBeLessThan(page.indexOf('5 of 6'));
   });
 
   test('at the deadline one hanging item does not take its topic, or the answered item beside it, with it', async () => {
@@ -606,8 +730,10 @@ describe('what the daemon really gives, and what is left out', () => {
     const { client } = world(topics);
     return {
       call: async (route, request) => {
-        const answer = (await client.call(route, request)) as Record<string, unknown>;
-        return route === 'GET /v1/topics/:id' ? change(answer) : answer;
+        const answer = (await client.call(route, request)) as { topics?: Record<string, unknown>[] };
+        return route === 'GET /v1/agendas' && answer.topics !== undefined
+          ? { ...answer, topics: answer.topics.map(change) }
+          : answer;
       },
     };
   };
@@ -646,35 +772,29 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('his answer: done region=EU alerts=Failures/Slow builds');
   });
 
-  test('the topic list that never ends stops after its pages and says so; one that stalls after a page keeps that page', async () => {
-    const rows = [{ id: 'A901', title: 'Endless', state: 'open', raiser: ME }];
-    const endless: AllClient = {
-      call: async route => {
-        if (route === 'GET /v1/topics') return { rows, next: 'more' };
-        if (route === 'GET /v1/topics/:id')
-          return await world(topic([])).client.call(route, { params: { id: 'A400' } });
-        return snapshot([], { sessionId: ME });
+  test('a topic list that goes on past what the daemon read says so', async () => {
+    const { client } = world(SIX);
+    const more: AllClient = {
+      call: async (route, request) => {
+        const answer = (await client.call(route, request)) as Record<string, unknown>;
+        return route === 'GET /v1/agendas' ? { ...answer, topicsMore: true } : answer;
       },
     };
-    const page = await agendaAll(endless, options());
-    expect(page).toContain('of 50+ open topics read');
+    const page = await agendaAll(more, options());
+    expect(page).toContain('of 6+ open topics read');
     expect(page).toContain('The topic list goes on past what was read: `fy topic ls`.');
+  });
 
+  test('the one read of the ferret’s items and topics that never answers before the deadline is the old "no answer" error', async () => {
     const reads = new AbortController();
     setTimeout(() => reads.abort(), 20);
-    let pages = 0;
     const stalls: AllClient = {
       call: async route => {
-        if (route === 'GET /v1/topics') {
-          pages += 1;
-          return pages === 1 ? { rows: [], next: 'more' } : await new Promise(() => undefined);
-        }
+        if (route === 'GET /v1/agendas') return await new Promise(() => undefined);
         return snapshot([], { sessionId: ME });
       },
     };
-    const partial = await agendaAll(stalls, options({ signal: reads.signal }));
-    expect(partial).toContain('The topic list goes on past what was read');
-    expect(partial).toContain('The time allowed for reading ran out');
+    await expect(agendaAll(stalls, options({ signal: reads.signal }))).rejects.toThrow('did not answer in time');
   });
 
   test('old-kind items say whose turn it is: the owner replied, put on Later, asked; and more answered ones than are listed are counted', async () => {
@@ -716,6 +836,148 @@ describe('what the daemon really gives, and what is left out', () => {
   test('a helper is told it raises none: its lead does', async () => {
     const page = await agendaAll(world(SIX).client, options({ helper: true }));
     expect(page).toContain('You raise none here; your lead does.');
+  });
+});
+
+describe('items that no topic holds (topics off, or an item that stands on none)', () => {
+  const run = (topics: Fake['topics'], extra: Parameters<typeof world>[2]) =>
+    agendaAll(world(topics, undefined, extra).client, options());
+
+  test('an open item the owner replied to is said to be your turn', async () => {
+    const page = await run([], {
+      topicsOff: true,
+      own: [{ id: 'A330', title: 'The owner wrote back', waiting: 'ferret' }],
+    });
+    expect(page).toContain('the owner replied, your turn');
+  });
+
+  test('more open items on no topic than the page can hold are counted, and the answered ones are counted too', async () => {
+    const open = Array.from({ length: 40 }, (_, at) => ({
+      id: `A${300 + at}`,
+      title: `Open question number ${at} with words enough to take room on the page`,
+      ...(at === 1 ? { waiting: 'snoozed' as const } : {}),
+    }));
+    const answered = Array.from({ length: 20 }, (_, at) => ({
+      id: `A${500 + at}`,
+      title: `Answered question number ${at} with words enough to take room on the page, and then some more words`,
+      answered: { said: `the choice number ${at}` },
+    }));
+    // Thirty topics with long titles take the page's room first, so the items on no topic come after what fits.
+    const crowded = Array.from({ length: 30 }, (_, at) => ({
+      id: `A${700 + at}`,
+      title: `Crowded topic number ${at} with a title that is long enough to take room`,
+      at: `2026-12-23T1${at % 10}:00:00.000Z`,
+      items: [
+        {
+          id: `A${800 + at * 2}`,
+          title: `First question of crowded topic ${at}, in words of some length`,
+          waiting: 'owner' as const,
+        },
+        {
+          id: `A${801 + at * 2}`,
+          title: `Second question of crowded topic ${at}, in words of some length`,
+          waiting: 'owner' as const,
+        },
+      ],
+    }));
+    const page = await run(crowded, { own: [...answered, ...open] });
+    expect(page).toMatch(/Not shown: \d+ more open items on no topic/u);
+    expect(page).toMatch(/Not shown: \d+ answered items? on no topic/u);
+  });
+
+  test('with topics off the page does not fail: it lists every open item and says topics are off', async () => {
+    const page = await run([], {
+      topicsOff: true,
+      own: [
+        { id: 'A201', title: 'Which day?' },
+        { id: 'A202', title: 'Wait for me', waiting: 'snoozed' },
+      ],
+    });
+    expect(page).toContain('Open items (topics are off, so none is shown with its topic):');
+    expect(page).toContain('A201  Which day?  · asked, no answer yet');
+    expect(page).toContain('A202  Wait for me  · put on Later by him');
+    expect(page).toContain('; 2 open items.');
+    expect(page).not.toContain('2 open items on no topic');
+    expect(page).toContain('Topics are off on this machine');
+    expect(page).not.toContain('You hold no open topics or items');
+  });
+
+  test('with topics off an item he answered and the ferret has not closed is on the page with his words, counted as waiting on YOU', async () => {
+    const page = await run([], {
+      topicsOff: true,
+      own: [
+        { id: 'A401', title: 'Which day?', answered: { said: 'Friday' } },
+        { id: 'A402', title: 'Open one' },
+      ],
+    });
+    expect(page).toContain('Items that he answered, newest first (your turn):');
+    expect(page).toContain('A401  Which day?  · answered 2026-12-23 21:30Z');
+    expect(page).toContain('his answer: choice "Friday"');
+    expect(page).toContain('1 answered by him and waiting on YOU');
+    expect(page).toContain('Done with an answered item?');
+    expect(page).toContain('A402  Open one  · asked, no answer yet');
+    expect(page.indexOf('A401')).toBeLessThan(page.indexOf('A402'));
+  });
+
+  test('a Request is on the page, marked as one, with topics off and with topics on (it blocks the ferret)', async () => {
+    const off = await run([], { topicsOff: true, own: [{ id: 'A501', title: 'May I deploy?', request: true }] });
+    expect(off).toContain('A501  [Request]  May I deploy?  · asked, no answer yet');
+    const on = await run(SIX, { own: [{ id: 'A502', title: 'May I delete?', request: true }] });
+    expect(on).toContain('A502  [Request]  May I delete?');
+    expect(on).toContain('1 open item on no topic');
+  });
+
+  test('topics off and nothing to list is still a page, not a failure', async () => {
+    const page = await run([], { topicsOff: true, own: [] });
+    expect(page).toContain('Topics are off on this machine');
+    expect(page).toContain('Only what stands on the agenda is guaranteed to reach the owner');
+  });
+
+  test('topics that cannot be read for another reason, with the item list read, say so and still list the items', async () => {
+    const down = world([], undefined, { own: [{ id: 'A201', title: 'Which day?' }] });
+    const broken: AllClient = {
+      call: async (route, request) => {
+        const answer = (await down.client.call(route, request)) as Record<string, unknown>;
+        // An older daemon: the item list comes, but no topics and no word that they are off.
+        return route === 'GET /v1/agendas' ? { agendas: answer.agendas } : answer;
+      },
+    };
+    const page = await agendaAll(broken, options());
+    expect(page).toContain('A201  Which day?');
+    expect(page).toContain('Your topics could not be read');
+  });
+
+  test('with topics on, an item on no topic is listed beside the topics, an item on another topic is not', async () => {
+    const page = await run(SIX, {
+      own: [
+        { id: 'A110', title: 'Which day?' },
+        { id: 'A301', title: 'Alone' },
+        { id: 'A302', title: 'Mine, on someone else’s topic', topic: 'A999' },
+      ],
+    });
+    expect(page).toContain('Open items on no topic:');
+    expect(page).toContain('A301  Alone');
+    expect(page).not.toContain('A302');
+    expect(page.match(/A110/gu)?.length).toBe(1);
+    expect(page).toContain('1 open item on no topic');
+  });
+
+  test('with topics on and every item on a topic the page is the one it always was, and the item list adds no read of an item', async () => {
+    const before = world(SIX);
+    const withList = world(SIX, undefined, { own: [{ id: 'A110', title: 'Which day?' }] });
+    const [plainPage, listedPage] = await Promise.all([
+      agendaAll(before.client, options()),
+      agendaAll(withList.client, options()),
+    ]);
+    expect(listedPage).toBe(plainPage);
+    expect(withList.calls.filter(call => call === 'GET /v1/agendas/:id').length).toBe(
+      before.calls.filter(call => call === 'GET /v1/agendas/:id').length,
+    );
+  });
+
+  test('a daemon with no item list gives the page as it was', async () => {
+    const page = await agendaAll(world(SIX).client, options());
+    expect(page).not.toContain('on no topic');
   });
 });
 

@@ -49,6 +49,7 @@ export async function sayNowOrTakeBack(
 export function ferretRequestCoachPorts(
   host: {
     readonly offlineNow?: RequestCoachPorts['offlineNow'];
+    readonly agendaOn?: RequestCoachPorts['agendaOn'];
     readonly asks: AsksApiV2;
     readonly conversation: Pick<ConversationApi, 'transcriptEvents'>;
     readonly fleet: RequestCoachPorts['fleet'];
@@ -60,6 +61,7 @@ export function ferretRequestCoachPorts(
 ): RequestCoachPorts {
   return {
     ...(host.offlineNow === undefined ? {} : { offlineNow: host.offlineNow }),
+    ...(host.agendaOn === undefined ? {} : { agendaOn: host.agendaOn }),
     allowed: host.allowed,
     fleet: host.fleet,
     hasOpenRequest: async sessionId => await hasOpenAskOrItem(host.asks, sessionId as FerretId),
