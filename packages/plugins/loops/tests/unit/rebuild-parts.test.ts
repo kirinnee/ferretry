@@ -3,7 +3,7 @@ import type { RootHandle } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { LoopNowSchema, type ResultRepairTaker } from '@ferretry/plugin-board/contract';
 import { err, ok } from '@ferretry/std';
-import { DEFAULT_REBUILD, EMPTY_BOOK, type RoundRunConfig } from '../../contract/index.ts';
+import { EMPTY_BOOK, type RoundRunConfig } from '../../contract/index.ts';
 import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
 import { checksIn } from '../../daemon/lib/rebuild/checks.ts';
 import { loopFerrets } from '../../daemon/lib/rebuild/ferrets.ts';
