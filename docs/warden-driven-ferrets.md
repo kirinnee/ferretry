@@ -14,13 +14,14 @@ decision of 16 Dec ("only a fixed list of screens").
 date. Every place that used to read `mode === 'interactive'` asks `drivenMayRun(id, mode)`. A `later` row is a yes that is not
 built yet, so it runs for nobody driven: the table never says yes where the code says no.
 
-| Check                                                                                                                                                       | A driven ferret  |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                         | runs             |
-| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                               | runs (this page) |
-| No sign of life in the middle of a turn: SEEN and TOLD to the owner, nothing typed, pressed, started or stopped (see below)                                 | runs             |
-| Going on at a limit's reset or after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; circles and a cut internet | later            |
-| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                             | never            |
+| Check                                                                                                                                 | A driven ferret  |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again   | runs             |
+| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                         | runs (this page) |
+| No sign of life in the middle of a turn: SEEN and TOLD to the owner, nothing typed, pressed, started or stopped (see below)           | runs             |
+| Going on at a limit's reset: ONE message, a minute after the reset, only if the limit still stops the ferret (see below)              | runs             |
+| Going on after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; circles and a cut internet | later            |
+| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                       | never            |
 
 ## What every key in a driven ferret must pass
 
@@ -59,18 +60,26 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
   (`pending-tool-use.ts`, on purpose): a call that is the first model message reads as "from the pane", which the rules
   refuse. A real-daemon SIT (`driven-ferret-safe-command.sit.test.ts`) shows both modes get ONE Yes with an earlier message, and
   neither without. A question left for this or any other reason journals `fleet.warden_command_left` with the reason.
-- **Going on at a limit's reset or after a sign-in is NOT built** (both rows are `later`; the Warden types nothing there). The
-  owner said yes, and security's read of 24 Dec showed what it needs first: proof that the ferret's NEWEST TURN failed on the
-  limit or on the ended login, because a turn that ended normally also ends on the agent's own message (a question to the owner
-  would read as a yes to "go on"). Conversation's transcript port carries no turn boundary and no error, and Ferrets' own
-  reading of them (`transcriptUsageLimit`, `transcriptLoginEnded`) is not exposed to the Warden, so the proof does not exist
-  yet. The first try (commits `09f59b384f` and `64724390e5`) is reverted in this branch; `quietSinceCut` proved only that
-  nobody wrote since, which is not a cut.
-  **Seen on a real Claude (2.1.353, a made-up login at its 5-hour limit, 25 Dec walk on `d5d4f96650`):** at the reset Claude
-  itself wrote "Usage limit reset · Continuing automatically" and finished its turn alone, with nothing typed by Ferretry. So
-  a go-on at the reset must first look whether Claude already did it (a new turn since the reset); its use is an older
-  Claude, a restarted ferret or Codex. The sign-in half is built first when it comes; the reset half only once a case is
-  shown where Claude does not go on.
+- **Going on at a limit's reset (`go-on-at-reset`, `runs`).** A ferret the owner drives is a person's own terminal, so the Warden never
+  starts it and never presses a key: it sends ONE queued message (`nudgeReceipt`, so what Mailbox said of it comes back) and
+  only under all of these: the owner lets the Warden resume alone (`mayActAlone.resume`); the ferret still reads
+  `rate_limited` a minute after the true reset (Claude goes on by itself some time after a reset, often within thirty seconds but not always, with its own
+  continuation line that clears the limit, so a ferret that did is never touched); nothing holds it (a question, a person
+  typing); the internet is not down; and not for this reset before (the auto-move ledger remembers it across a restart). One
+  ferret of a login per look, the next one the look after. A ferret stopped by a limit sits at its prompt with no turn running, so
+  an ordinary queued message is not held behind anything. **A person who pressed Esc on "Continuing automatically" is not gone on for:** a real Claude
+  (2.1.353) writes that into the transcript as a system record ("Automatic continue cancelled · /rate-limit-options to wait again"), and when
+  it is the newest word of the transcript nothing is typed for this limit, ever (the reset counts as used). A later "Usage limit reached · set to
+  continue automatically" (the person waited again, or the ferret was limited anew) stands after it and the rule is as before; a cancel of an earlier
+  limit never counts. Weekly and one-model limits follow the same rule; nothing here ever
+  moves a ferret to another model. Codex without a reset time is not ours (no reset, no go-on).
+- **Going on after a sign-in is NOT built** (the row is `later`; the Warden types nothing there). The owner said yes, and what
+  it needs first is proof that the ferret's NEWEST TURN was cut by the ended login: a turn that ended normally also ends on the
+  agent's own message (a question to the owner would read as a yes to "go on"). The login's sign-in is Logins' level over EVERY
+  live ferret on it, also one sitting at its prompt; the status is rewritten on the restore; and Ferrets reads the ended-login
+  word of a transcript only as a hint. So a cut turn cannot be told from an ended one today, and a Ferrets fact for it is its
+  own piece. The first try (commits `09f59b384f` and `64724390e5`) is reverted; `quietSinceCut` proved only that nobody wrote
+  since, which is not a cut. After 5.0.
 - **No sign of life (`no-sign-of-life`, `runs`) is SEEN and TOLD, and nothing else.** The liveness monitor keeps judging a ferret the owner
   drives in the middle of a turn (never one at its prompt, on a question, or on a wait it declared) with the machine's frozen time
   (15 minutes unless the ferret's settings say another), but it never nudges it: no message, no Escape, no restart, no stop. The
@@ -80,6 +89,11 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
   person who writes every few minutes to a first turn that never answers does not keep it "alive" (seen in a real daemon run,
   where no word ever came in four hours). A rising token or elapsed counter, a program of its own and the model's lines are life, as
   for any ferret. A message into a hanging turn would be held behind it and help nobody, so it is not sent: only the line.
+  It is told only while the turn is WORKING and its screen was READ: at the prompt (the owner pressed Escape) or on a question the mark
+  is dropped, so a notice already told closes at the next look; a look that read no screen (an ACP runner has none, a failed sample is
+  `{}`) sets no new mark and keeps an old one, so one hang is one notice. A model line that could not be read is never silence. The
+  work clock is the harness's own work line (its clock followed by a dot), the last of those; static text above or below the spinner
+  never stands in for it.
 - **No line in the ferret's own chat yet.** Every key is in Activity; the chat line is its own piece, for everything the Warden
   types, driven or not.
 - **No per-ferret switch yet** ("I drive this one alone"); it needs a contract and comes with that piece.

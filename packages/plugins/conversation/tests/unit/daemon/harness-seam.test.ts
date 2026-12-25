@@ -1284,6 +1284,51 @@ describe('the typing hold is the check each delivery carries (G9)', () => {
   });
 });
 
+describe('the Warden’s one go-on message to a ferret the owner drives, through the real Mailbox half', () => {
+  const pane = (typing: boolean) =>
+    Promise.resolve(ok({ alive: true, dead: false, promptReady: true, activeWork: false, typing }));
+
+  test('a person typing: the message is KEPT with its reason, the Warden takes it back, and nothing is typed after the person stops', async () => {
+    const { host, clock, ferrets, api } = await conversation(undefined, OPEN, { mode: 'interactive' });
+    ferrets.script.observe = () => pane(true);
+
+    const sent = await api().send(F1, { kind: 'warden' }, { message: 'the limit has reset, go on', sendId: 'go-1' });
+    expect(sent).toMatchObject({ ok: true, value: { waitReason: 'typing' } });
+    expect(deliveredWithHold(ferrets)).toEqual([]);
+    const cancelled = await api().cancelSend(F1, 'go-1');
+    expect(cancelled).toMatchObject({ ok: true });
+    ferrets.script.observe = () => pane(false);
+    await passed(clock, 20_000);
+
+    expect(deliveredWithHold(ferrets)).toEqual([]);
+    await host.stop();
+  });
+
+  test('the same message, NOT taken back, is typed once after the person stops: the cancel is what stops it', async () => {
+    const { host, clock, ferrets, api } = await conversation(undefined, OPEN, { mode: 'interactive' });
+    ferrets.script.observe = () => pane(true);
+    await api().send(F1, { kind: 'warden' }, { message: 'the limit has reset, go on', sendId: 'go-2' });
+    ferrets.script.observe = () => pane(false);
+
+    await passed(clock, 20_000);
+
+    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'the limit has reset, go on' }]);
+    await host.stop();
+  });
+
+  test('a quiet pane: typed once, with no wait reason, so nothing is cancelled', async () => {
+    const { host, ferrets, api } = await conversation(undefined, OPEN, { mode: 'interactive' });
+    ferrets.script.observe = () => pane(false);
+
+    const sent = await api().send(F1, { kind: 'warden' }, { message: 'the limit has reset, go on', sendId: 'go-3' });
+
+    expect(sent.ok).toBe(true);
+    expect(sent.ok && sent.value.waitReason).toBeUndefined();
+    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'the limit has reset, go on' }]);
+    await host.stop();
+  });
+});
+
 describe('the CLI’s own send body goes: `now: false` and a label are not extras', () => {
   /** Exactly what `cli/lib/send/controller.ts` posts for `fy send f1 hi` (`now` and `label` are always set). */
   const CLI_BODY = { message: 'hello there', attachmentIds: [], now: false, label: 'action' };
