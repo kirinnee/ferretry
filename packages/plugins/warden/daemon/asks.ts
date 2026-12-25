@@ -334,6 +334,20 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
+   * Closes the open question "Move X to Y?" of a ferret whose login ENDED, because the login works again: what it asked about no longer holds.
+   * An answer already given is never touched, and a question of another trigger or another login is left as it is.
+   */
+  async withdrawMove(sessionId: string, from: string): Promise<void> {
+    const rows = await findAll(this.asks, { in: `ferret:${sessionId}`, type: ['permission'], state: ['open'] });
+    const own: { readonly id: AskId }[] = [];
+    for (const row of rows) {
+      const proposal = proposalOfKey((await this.asks.show(row.id))?.raiseKey);
+      if (proposal?.sessionId === sessionId && proposal.from === from && proposal.trigger === 'login_ended') own.push(row);
+    }
+    await this.close(own);
+  }
+
+  /**
    * Resolve exact approvals, including archived answers, for a ferret and source login. Never close an approval here.
    * Missing rows, missing answer actors and unread pages are unknown: callers must hold, never move or re-ask.
    */
