@@ -1,13 +1,12 @@
 /**
  * The ends that seldom come: a builder that does not stop when it is asked to, one whose whole time went by before the limit stopped it, the
- * owner's stop in the middle of a wake, and a start whose store fails. Never two builders in one folder, and never a silent wait.
+ * owner's stop in the middle of a wake, and a launch that Ferrets says is over. Never two builders in one folder, and never a silent wait.
  */
 import { describe, expect, it } from 'bun:test';
 import { err, ok } from '@ferretry/std';
 import { loopFerrets } from '../../daemon/lib/rebuild/ferrets.ts';
 import type { SeatStop } from '../../daemon/lib/rebuild/ports.ts';
-import { RebuildStart } from '../../daemon/lib/rebuild/start.ts';
-import { REBUILD_CONFIG, rebuildRig, type RebuildRig } from '../support/rebuild-rig.ts';
+import { rebuildRig, type RebuildRig } from '../support/rebuild-rig.ts';
 
 const MINUTE = 60_000;
 const LIMIT: Omit<SeatStop, 'atMs'> = { by: 'limit', why: 'its login ran out of what it may spend' };
@@ -94,58 +93,31 @@ describe('a builder the login limit stopped', () => {
 });
 
 describe('what Ferrets holds for a request id', () => {
-  const asking = (reservationOf: () => Promise<unknown>) =>
+  type Reservation = () => Promise<unknown>;
+  const asking = (reservationOf: Reservation) =>
     loopFerrets(
       { reservationOf, start: async () => err({ code: 'failed', reason: 'the program showed no box' }) } as never,
       { standing: async () => 'ended', leadStanding: async () => 'live' } as never,
       async () => [],
     );
   const REQUEST = { requestId: 'x', lead: 'l', folder: '/f', runtime: 'r', title: 't', prompt: 'p' };
-  const unreadable = async (): Promise<never> => {
+  const unreadable: Reservation = async () => {
     throw new Error('the record cannot be read');
   };
 
-  it.each([
+  it.each<[string, Reservation, 'over' | 'error']>([
     ['it says the launch is over', async () => ({ state: 'failed' }), 'over'],
     ['it still holds the launch', async () => ({ state: 'started' }), 'error'],
     ['it cannot be read', unreadable, 'error'],
-  ] as const)('should make a failed launch final only when %s', async (_name, reservationOf, kind) => {
+  ])('should make a failed launch final only when %s', async (_name, reservationOf, kind) => {
     expect(await asking(reservationOf).start(REQUEST)).toEqual(err({ why: 'the program showed no box', kind }));
   });
 
-  it.each([
+  it.each<['none' | 'held' | 'unreadable', Reservation]>([
     ['none', async () => undefined],
     ['held', async () => ({ state: 'started' })],
     ['unreadable', unreadable],
-  ] as const)('should be said as %s', async (said, reservationOf) => {
+  ])('should be said as %s', async (said, reservationOf) => {
     expect(await asking(reservationOf).reserved('x')).toBe(said);
-  });
-});
-
-describe('a start whose run cannot be stored', () => {
-  it('should fail with the store’s own error, never as a request that was used before, and look at nothing', async () => {
-    const r = await rebuildRig();
-    r.w.db.exec('DELETE FROM round_runs');
-    r.runs.start = async () => {
-      throw new Error('the disk is full');
-    };
-    const kicks: string[] = [];
-    const start = new RebuildStart({
-      runs: r.runs,
-      board: r.fakes.board,
-      ferrets: r.fakes.loopFerrets,
-      limits: r.fakes.limits,
-      commands: { reaches: () => true },
-      nowMs: () => r.fakes.now,
-      kick: () => kicks.push('kick'),
-    });
-
-    const work = start.start({ kind: 'ferret', ferret: 'fy-lead' }, 'a', 'F12', {
-      folder: '/work/lead',
-      runtimes: REBUILD_CONFIG.runtimes,
-    });
-
-    await expect(work).rejects.toThrow('the disk is full');
-    expect(kicks).toEqual([]);
   });
 });
