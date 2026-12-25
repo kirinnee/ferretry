@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { JsonValueSchema } from '@ferretry/std';
 import type { ObjectView } from '@ferretry/app';
-import { ConversationHistory, GONE_ROWS_MS } from '../../../../app/chat/conversation-history.ts';
+import { AHEAD_ROWS, ConversationHistory, GONE_ROWS_MS } from '../../../../app/chat/conversation-history.ts';
 import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
 
 const row = (id: string): ChatLogRow => ({
@@ -552,7 +552,8 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
   test('the new rows are drawn behind the kept ones, the "as of" mark stays, and it is asked once', async () => {
     const { history, queries, answers } = asked();
     history.accept(kept(['a', 'b']));
-    expect(queries).toEqual([{ afterId: 'b' }]);
+    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS }]);
+    expect(AHEAD_ROWS).toBe(20);
     await answers[0]?.give(page(['c', 'd']));
     expect(ids(history)).toEqual(['a', 'b', 'c', 'd']);
     expect(history.get()).toMatchObject({ status: 'stale', heldAt: 100, error: null });

@@ -68,10 +68,12 @@ describe('what is heavy goes after the first answers', () => {
       surfaces: CORE,
     });
     void stuck.readPluginList();
-    const began = performance.now();
+    // The page's own clock may stand still under a test, so the wait is read from the machine's.
+    const began = Bun.nanoseconds();
     await stuck.firstAnswers();
-    expect(performance.now() - began).toBeGreaterThan(400);
-    expect(performance.now() - began).toBeLessThan(5_000);
+    const waited = (Bun.nanoseconds() - began) / 1e6;
+    expect(waited).toBeGreaterThan(400);
+    expect(waited).toBeLessThan(5_000);
   });
 });
 

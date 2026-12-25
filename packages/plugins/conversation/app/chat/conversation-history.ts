@@ -15,6 +15,8 @@ export interface ConversationQuery {
   readonly beforeId?: string;
   readonly after?: string;
   readonly afterId?: string;
+  /** The most rows of the page; absent, the most the machine gives. */
+  readonly max?: number;
 }
 export interface ConversationAround extends ConversationPage {
   readonly hit: string;
@@ -63,6 +65,12 @@ interface Hole {
  * time, not in answers: a lost link brings none, and what this device may not read any more must not stay.
  */
 export const GONE_ROWS_MS = 5_000;
+
+/**
+ * How many rows a chat opened again asks for ahead of its live ones. Few: everything else the page reads waits behind them on the
+ * same connection, and a chat with more new rows than this gets none of them, so a full page would be paid for nothing.
+ */
+export const AHEAD_ROWS = 20;
 
 /** History lives beside the shared sync object, never in its cache or its resume version. */
 export class ConversationHistory {
@@ -275,7 +283,7 @@ export class ConversationHistory {
    * rows is asked for ONCE per opened chat, over the connection that stands first.
    *
    * Device Sync stays the truth. This only adds rows behind the kept ones, and only when they are the whole rest of the same
-   * log: more than one page, another epoch, a refusal, or an answer that comes after the live rows changes nothing here. It
+   * log: more than {@link AHEAD_ROWS}, another epoch, a refusal, or an answer that comes after the live rows changes nothing here. It
    * says nothing about the chat being current, so the "as of" mark stays; and the live rows merge over these by version.
    */
   async #askAhead(): Promise<void> {
@@ -284,7 +292,7 @@ export class ConversationHistory {
     if (newest === undefined) return;
     this.#aheadOver = true;
     const generation = this.#generation;
-    const page = await this.deps.page({ afterId: newest.id }).catch(() => undefined);
+    const page = await this.deps.page({ afterId: newest.id, max: AHEAD_ROWS }).catch(() => undefined);
     if (page === undefined || page.below === 'more' || page.rows.length === 0) return;
     if (this.#stopped || generation !== this.#generation || this.#object?.status !== 'stale') return;
     if (page.head === null || page.head.epoch !== this.#epoch) return;
