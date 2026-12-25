@@ -8,13 +8,13 @@
  * The budget and the agent controls have the same rows in their own files (`budget-field-save`, `agent-control-field-save`).
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
-import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
+import { StubAsksV2Store } from '../../../../asks/contract/testing/v2.ts';
+import { FakeSealedDocuments, FakeVault } from '../../../../vault/contract/testing/index.ts';
 import type { CallContext } from '@ferretry/kernel/contract';
 import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import type { DaemonImplementation } from '@ferretry/kernel/manifest';
 import { device, fixedClock, type TestHost, testHost } from '@ferretry/kernel/testing';
-import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeConversation } from '../../../../../plugins/conversation/contract/testing/index.ts';
 import { epochMs, instantFromEpochMs } from '@ferretry/std';
 import { FakeFerrets } from '../../../../ferrets/contract/testing/index.ts';
 import { daemonImplementations } from '../../../../kernel/src/generated/plugins.ts';
