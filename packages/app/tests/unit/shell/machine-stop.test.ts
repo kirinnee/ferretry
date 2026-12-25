@@ -3,7 +3,8 @@ import { DaemonReplacedError } from '../../../src/session/session-error.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
 import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
-import { describeStop, type StopKind, stopOf } from '../../../src/shell/machine-stop.ts';
+import { nixUpdateWithCopy } from '@ferretry/std';
+import { describeStop, nixUpdatePart, type StopKind, stopOf } from '../../../src/shell/machine-stop.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
@@ -104,6 +105,37 @@ describe('which end state a machine is in', () => {
     expect(stopOf(runtime, 'd1')).toEqual({ kind: 'unreadable', machine: 'laptop', detail: 'the carrier dropped' });
   });
 
+  for (const [how, error] of [
+    ['alone', new RelaySessionError('too many connections (4429)', RELAY_CLOSE_CODES.rendezvousBusy)],
+    [
+      'before another carrier',
+      new RelaySessionError('relay: too many connections (4429); direct: no answer (1006)', 1006),
+    ],
+  ] as const)
+    test(`a list the relay's count of dials refused (${how}) says that it passes, not to check the machine`, async () => {
+      const runtime = await runtimeOf({ plugins: () => Promise.reject(error) });
+      const facts = stopOf(runtime, 'd1');
+      if (facts === undefined) throw new Error('no stop');
+      const page = describeStop(facts);
+      expect(page.why).toContain('passes within a minute');
+      expect(page.why).not.toContain('reachable');
+      expect(page.headline).not.toContain('Too many pages');
+    });
+
+  const walked = `${'the tunnel did not answer; '.repeat(12)}relay: session limit reached (4429)`;
+  for (const said of ['session limit reached', 'the relay has no place left for this page', walked])
+    test(`a list no place was left to read (${said.slice(-40)}) says to close a page, not to check the machine`, async () => {
+      const runtime = await runtimeOf({
+        plugins: () => Promise.reject(new RelaySessionError(said, RELAY_CLOSE_CODES.rendezvousBusy)),
+      });
+      const facts = stopOf(runtime, 'd1');
+      if (facts === undefined) throw new Error('no stop');
+      const page = describeStop(facts);
+      expect(page.headline).toBe('Too many pages of laptop are open');
+      expect(page.why).toContain('Close Ferretry in another tab');
+      expect(page.why).not.toContain('reachable');
+    });
+
   test('the machine’s own "update this app" (4426) is "needs-reload", not an unreadable list with a Reload button', async () => {
     const message = 'this app speaks a version the daemon does not';
     const runtime = await runtimeOf({
@@ -173,6 +205,24 @@ describe('which end state a machine is in', () => {
       const runtime = await runtimeOf({ daemonBuild: 200, plugins: another });
       expect(stopOf(runtime, 'd1')?.kind).toBe('needs-reload');
       expect(stopOf(runtime, 'd1')).not.toHaveProperty('sameVersion');
+    });
+
+    test('an EMPTY list from the same build is a list that said nothing, never "a bug to report"', async () => {
+      const runtime = await runtimeOf({
+        plugins: () => json({ protocol: 1, plugins: [] }),
+        appBuild: 100,
+        daemonBuild: 100,
+      });
+      expect(stopOf(runtime, 'd1')).toEqual({
+        kind: 'unreadable',
+        machine: 'laptop',
+        detail: 'this machine sent an empty plugin list',
+        empty: true,
+      });
+      const page = describeStop(stopOf(runtime, 'd1') ?? { kind: 'unreadable', machine: 'laptop' });
+      expect(page.command).toBe('fy config status');
+      expect(page.why).toContain('laptop answered');
+      expect([page.headline, page.why, page.next].join(' ')).not.toContain('bug');
     });
 
     test('equal stamps are ONE build: "needs-reload" marked sameBuild, so the page never says reload or update', async () => {
@@ -293,17 +343,19 @@ describe('the words of each page', () => {
     expect(stop.why).not.toContain('newer than this app');
     expect(stop.why).toContain('Both say version 5.0.0');
     // `fy update` says "already up to date" on equal versions, so the page shows the nix profile upgrade that really moves it.
-    expect(stop.command).toBe('nix profile upgrade --refresh v5 && fy daemon restart');
+    expect(stop.command).toBe(nixUpdateWithCopy('v5'));
     expect(stop.command).not.toContain('refresh preview');
     expect(stop.command).not.toBe('fy update');
     expect(stop.why).toBe(
       'Both say version 5.0.0, so the app cannot tell which is older. Reload once. If this page comes back, update Orbstack machine.',
     );
-    expect(stop.next).toBe('Run this in a terminal on Orbstack machine:');
+    expect(stop.next).toBe(
+      'This keeps a copy of your data first. Installed with nix profile on Linux? Run this in a terminal on Orbstack machine:',
+    );
     expect(stop.primary.action).toBe('reload');
     // The name hint is small, below the command, in front of the reference line, and only beside the nix command.
     expect(stop.reference).toBe(
-      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
+      'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again) and run fy daemon restart. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
     );
   });
 
@@ -321,10 +373,12 @@ describe('the words of each page', () => {
 
   test('a machine older on the same version is told the nix upgrade, because `fy update` says it is up to date', () => {
     const older = describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' });
-    expect(older.command).toBe('nix profile upgrade --refresh v5 && fy daemon restart');
-    expect(older.next).toBe('Run this in a terminal on laptop:');
+    expect(older.command).toBe(nixUpdateWithCopy('v5'));
+    expect(older.next).toBe(
+      'This keeps a copy of your data first. Installed with nix profile on Linux? Run this in a terminal on laptop:',
+    );
     expect(older.reference).toContain(
-      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again.',
+      'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again) and run fy daemon restart.',
     );
     const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
     expect(plain.command).toBe('fy update');
@@ -354,6 +408,32 @@ describe('the words of each page', () => {
       const stop = describeStop(facts);
       expect([stop.headline, stop.why, stop.next ?? '', stop.reference].join(' ')).not.toContain('`');
     }
+  });
+
+  test('the nix update is always the one short line: the script at a fixed 40-character commit, the word update and the entry, never a bare upgrade', () => {
+    for (const stop of [
+      describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' }),
+      describeStop({ kind: 'needs-reload', machine: 'laptop', sameVersion: '5.0.0' }),
+    ]) {
+      const line = stop.command ?? '';
+      expect(line).toBe(nixUpdateWithCopy('v5'));
+      expect(line).toMatch(
+        /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/nix-update\.sh\) update v5$/u,
+      );
+      expect(line).not.toContain('nix profile upgrade');
+    }
+  });
+
+  test('an entry name the line cannot hold gives the steps in words and no ready line, never a broken page', () => {
+    for (const entry of ['-x', '', 'a b', 'v5; rm -rf ~', 'v5\n']) {
+      const part = nixUpdatePart('laptop', entry);
+      expect(part.command, entry).toBeUndefined();
+      expect(part.next).toContain('Installed with nix profile on Linux?');
+      expect(part.next).toContain('fy daemon stop');
+      expect(part.next).toContain('copy the folder');
+      expect(part.next).toContain('fy daemon restart');
+    }
+    expect(nixUpdatePart('laptop', 'v5').command).toBe(nixUpdateWithCopy('v5'));
   });
 
   test('a reference with any other cause keeps its own words', () => {
