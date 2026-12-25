@@ -162,7 +162,7 @@ import {
   type WardenJevCheckLog,
 } from './jev-checks.ts';
 import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgements, treeResponse } from './jev-tree.ts';
-import { forgetJevBefore, optionalLast, withJevBefore, withJevHandoff } from './jev-memory.ts';
+import { forgetJevBefore, jevHeldBy, noteJevBusy, optionalLast, withJevBefore, withJevHandoff } from './jev-memory.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
 import { sendToLead } from './lead-teller.ts';
@@ -590,6 +590,8 @@ export interface WardenSweepPorts {
   readonly driven?: { readonly tell: (sightings: readonly DrivenSighting[]) => Promise<void> };
   /** Host pressure pauses optional triage and starts; durable queues remain intact. */
   readonly investigationsHeld?: () => boolean;
+  /** Jev's one small question is held only for the daemon's own lateness or memory; unset = it follows `investigationsHeld`. */
+  readonly jevHeld?: () => boolean;
   readonly orphans: WardenOrphanList;
   /** The Jev guard, built for the guard settings in effect. It holds no key: see `speedups/jev.ts`. */
   readonly guard: (settings: WardenGuardConfig) => TriageGuardPort;
@@ -1852,14 +1854,15 @@ export class WardenSweepService {
     /** Jev was refused at its chokepoint (the internet is down): what it was to judge is neither settled nor handed on. */
     readonly offline: boolean;
   }> {
-    if (this.ports.investigationsHeld?.() === true) return { state, passed: [], offline: false };
+    if (jevHeldBy(this.ports))
+      return { state: noteJevBusy(state, anomalies, this.ports.journal), passed: [], offline: false };
     let next = state;
     const passed: WardenAnomaly[] = [];
     let capped = false;
     let offline = false;
     const nowMs = this.ports.nowMs();
     for (const anomaly of anomalies) {
-      if (this.ports.investigationsHeld?.() === true) break;
+      if (jevHeldBy(this.ports)) break;
       const key = passedOnKey(anomaly);
       const tried = jevActStanding(next.backoff ?? {}, anomaly, nowMs);
       if (tried?.standing === 'landing') continue;
@@ -3399,7 +3402,8 @@ export class WardenSweepService {
     readonly force: boolean;
   }): Promise<{ readonly state: WardenRuntimeState; readonly outcome: EscalationOutcome }> {
     const { config, force } = input;
-    if (this.ports.investigationsHeld?.() === true)
+    // A held start stops here, unless Jev's one small question is still allowed: it is asked first, and the investigator stays held.
+    if (this.ports.investigationsHeld?.() === true && (force || !config.layers.jev || jevHeldBy(this.ports)))
       return { state: input.state, outcome: { message: 'machine pressure holds investigations' } };
     let state = input.state;
     if (!force && !config.enabled) return { state, outcome: { message: 'the Warden is off (enabled=false)' } };
