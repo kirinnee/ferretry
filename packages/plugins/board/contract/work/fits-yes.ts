@@ -24,7 +24,7 @@ export interface YesRow {
 
 const clip = (text: string): string => {
   const flat = text.replace(/\s+/gu, ' ').trim();
-  return flat.length <= YES_TITLE_SHOWN ? flat : `${flat.slice(0, YES_TITLE_SHOWN - 1)}…`;
+  return flat.length <= YES_TITLE_SHOWN ? flat : `${flat.slice(0, YES_TITLE_SHOWN - 1).trimEnd()}…`;
 };
 
 const rowText = (row: YesRow): string => {
