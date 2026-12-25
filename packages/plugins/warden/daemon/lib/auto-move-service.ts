@@ -42,6 +42,7 @@ import {
   chooseFailoverTarget,
   EMPTY_AUTO_MOVE_MEMORY,
   endKey,
+  loginYesKey,
   loginEndedSubjects,
   movesInLastHour,
   moveTriggers,
@@ -57,6 +58,7 @@ import {
   sessionMemory,
   triedLine,
   withEnd,
+  withLoginYes,
   withoutEnd,
   withSession,
 } from './auto-move.ts';
@@ -273,6 +275,9 @@ export class WardenAutoMoveService {
         if (wake.resumed) resumed.add(subject.id);
       }
       if (opened.wave !== undefined) {
+        const closed = await this.withdrawSignedIn(opened.wave, memory);
+        if (!sameMemory(closed, memory)) await this.ports.ledger.write(closed);
+        memory = closed;
         const back = await this.restoreParked(opened.wave, config, memory, fleet, nowMs);
         if (!sameMemory(back.memory, memory)) await this.ports.ledger.write(back.memory);
         actions.push(...back.actions);
@@ -340,6 +345,31 @@ export class WardenAutoMoveService {
    * the owner's own terminal and never under something of theirs. A login that ended AGAIN since (a later sign-in) ends this
    * episode; the new one parks afresh.
    */
+  /**
+   * The ONE question for an ended login closes by itself when the login works again before the owner answered: nothing is left to move,
+   * and the same question must not stand for an hour. A question already answered (Yes made the move, No is held) is never touched.
+   */
+  private async withdrawSignedIn(wave: Wave, memory: AutoMoveMemory): Promise<AutoMoveMemory> {
+    let next = memory;
+    for (const [id, session] of Object.entries(memory.sessions)) {
+      const asked = session.proposed;
+      if (asked?.trigger !== 'login_ended' || asked.raiseKey === undefined || asked.rejected === true) continue;
+      const own = wave.facts.runtimes.find(runtime => runtimeNamed(runtime, asked.from));
+      const login = wave.facts.credentials.find(credential => credential.id === own?.credential.id);
+      if (login === undefined || login.ended !== undefined) continue;
+      try {
+        await this.ports.withdraw?.(asked.raiseKey);
+      } catch {
+        continue;
+      }
+      next = withSession(next, id, current => {
+        const { proposed: _closed, ...rest } = current;
+        return rest;
+      });
+    }
+    return next;
+  }
+
   private async restoreParked(
     wave: Wave,
     config: WardenConfig,
@@ -1030,9 +1060,17 @@ export class WardenAutoMoveService {
     // A ferret the owner was already asked about, and who said no (or has not answered), stays as they left it: the
     // marks never turn an open or rejected proposal into a move behind their back.
     // A target with no fresh usage reading is never moved to by itself either: it is proposed, with the reason.
+    // The owner's Yes to the ONE question for an ended login (answered for one of its ferrets, onto this target) holds for every ferret of
+    // the same end: each is moved, once, without a question of its own.
+    const yesTarget =
+      subject.trigger === 'login_ended'
+        ? memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, nowMs))]?.to
+        : undefined;
     const allowed =
-      proposedFrom(memory, subject) || reading !== undefined ? undefined : allowedMove(facts, subject.agent, target);
-    if (allowed === undefined) {
+      yesTarget === target.wrapper ||
+      (!(proposedFrom(memory, subject) || reading !== undefined) &&
+        allowedMove(facts, subject.agent, target) !== undefined);
+    if (!allowed) {
       // ONE question per login before anything is cut: the owner's answer holds for every ferret on it.
       if (subject.near !== undefined && nearAsked(memory, subject)) return { memory, moved: false };
       return await this.propose(subject, config, target, memory, nowMs, because, reading);
@@ -1203,12 +1241,10 @@ export class WardenAutoMoveService {
     if (proposedFrom(memory, subject)) return { memory, moved: false };
     // ONE question per source login, not one per ferret: the owner already holds one (open, or answered No) about a ferret of this
     // login, or this very look asked one. The others stay quiet where they are and are found again at the next look.
-    if (subject.trigger !== 'login_ended') {
-      const held = this.limiter.mayAsk(subject.agent)
-        ? questionAboutLogin(memory, subject, nowMs, this.lookSubjects)
-        : 'open';
-      if (held !== undefined) return await this.waitsBehind(subject, config, target, memory, nowMs, because, held);
-    }
+    const held = this.limiter.mayAsk(subject.agent)
+      ? questionAboutLogin(memory, subject, nowMs, this.lookSubjects)
+      : 'open';
+    if (held !== undefined) return await this.waitsBehind(subject, config, target, memory, nowMs, because, held);
     const proposal: MoveProposal = {
       sessionId: subject.id,
       from: subject.agent,
@@ -1244,7 +1280,7 @@ export class WardenAutoMoveService {
         'failed',
       );
     }
-    if (subject.trigger !== 'login_ended') this.limiter.asking(subject.agent);
+    this.limiter.asking(subject.agent);
     this.lookPlaced.set(target.wrapper, (this.lookPlaced.get(target.wrapper) ?? 0) + 1);
     await this.ports.proposed?.(subject.id).catch(() => undefined);
     this.ports.journal.record('fleet.warden_move_proposed', {
@@ -1367,6 +1403,11 @@ export class WardenAutoMoveService {
         const facts = await this.ports.facts();
         const own = facts.runtimes.find(runtime => runtimeNamed(runtime, proposal.from));
         if (own === undefined) return { refused: `${proposal.from} is not a login on this machine any more` };
+        if (proposal.trigger === 'login_ended') {
+          const login = facts.credentials.find(credential => credential.id === own.credential.id);
+          if (login !== undefined && login.ended === undefined)
+            return { refused: `${proposal.from} works again (it is signed in), so nothing was moved` };
+        }
         const trigger = proposal.trigger === 'verdict' ? undefined : proposal.trigger;
         const launch = await this.ports.launchOf(proposal.sessionId);
         // The owner named this login by approving it: the same readiness rules hold, the owner's target list does not.
@@ -1399,8 +1440,12 @@ export class WardenAutoMoveService {
           true,
         );
         failure = result.failure;
-        if (!sameMemory(result.memory, memory))
-          await this.ports.ledger.write(result.memory, result.action === undefined ? [] : [result.action]);
+        const settled =
+          result.moved && trigger === 'login_ended'
+            ? withLoginYes(result.memory, loginYesKey(proposal.from, proposal.episode), proposal.to, nowMs)
+            : result.memory;
+        if (!sameMemory(settled, memory))
+          await this.ports.ledger.write(settled, result.action === undefined ? [] : [result.action]);
         return result.moved ? 'moved' : { refused: result.refused ?? result.action?.detail ?? 'it was not moved' };
       } catch (error) {
         return { refused: `not moved: ${failureMessage(error)}` };
@@ -1490,7 +1535,9 @@ export class WardenAutoMoveService {
     const until =
       subject.resetAt !== undefined && subject.resetAt > nowMs ? ` until ${dayTimeOf(subject.resetAt)}` : '';
     const reason =
-      `it waits at the limit of ${subject.agent}${until}; ` +
+      (subject.trigger === 'login_ended'
+        ? `it waits where it is, ${subject.agent} needs signing in again; `
+        : `it waits at the limit of ${subject.agent}${until}; `) +
       (why === 'no'
         ? `the owner said No to moving a ferret off ${subject.agent}`
         : `the owner has a question about ${subject.agent} already`);
@@ -2007,9 +2054,12 @@ export class WardenAutoMoveService {
     const untried = choice.ready.filter(runtime => !hasFailed(failed, runtime));
     // As at a limit: a marked target with a fresh number first, so a login whose read fails never takes the ferret's place in the spread.
     const usable = usableNow(untried, wave.facts, subject.agent);
+    const yesTo = memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, nowMs))]?.to;
+    const yesTarget = untried.find(runtime => runtime.wrapper === yesTo);
     const target = hold
       ? undefined
       : (redo ??
+        yesTarget ??
         (usable.length > 0
           ? pickSpread(usable, wave.facts, wave.placed)
           : untried.length > 0
