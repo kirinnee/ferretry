@@ -17,6 +17,8 @@ export interface CornerMenuProps {
   readonly needsYou: number | undefined;
   /** A ferret just asked something and has no line yet (its first minute): said in the first page's own words, never "nothing". */
   readonly asked: boolean;
+  /** A narrow window (a phone): the button says "? need you" for the first minute; the whole sentence stands in the label and the menu. */
+  readonly narrow: boolean;
   readonly onBack: () => void;
   readonly onNormal: () => void;
   /** Deletes everything this device keeps of the face. */
@@ -88,11 +90,11 @@ export function CornerMenu(props: CornerMenuProps) {
       {/* The others who need the person: a second, small thing; it opens that list. Nothing is drawn only while the answer is "nothing waits". */}
       {props.compact ? null : waiting && props.onNeeds !== undefined ? (
         <button type="button" className="fy-face__needs" onClick={props.onNeeds}>
-          {cornerWords(props.needsYou, props.asked)}
+          {cornerWords(props.needsYou, props.asked && !props.narrow)}
         </button>
       ) : waiting ? (
         <span className="fy-face__needs" role="status">
-          {cornerWords(props.needsYou, props.asked)}
+          {cornerWords(props.needsYou, props.asked && !props.narrow)}
         </span>
       ) : null}
       <button

@@ -668,6 +668,7 @@ function FaceStage({
         compact={away || modal}
         needsYou={needsYou}
         asked={asked}
+        narrow={view.phone}
         onBack={() => setAway(false)}
         onNormal={normal}
         onRemove={remove}

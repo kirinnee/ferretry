@@ -1070,6 +1070,28 @@ describe('the corner button', () => {
       expect(corner()).toBe('3 need you');
     });
 
+    test('"yes" on a narrow window (a phone): the button says "? need you", the whole sentence is in the label and the menu; the buttons never wrap', async () => {
+      const real = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      try {
+        lookStore.choose(FACE);
+        await open();
+        await pass(300);
+        await interact(() => window.dispatchEvent(new Event('resize')));
+        await interact(() => tell({ needsYou: 0, asked: 'yes' }));
+        expect(corner()).toBe('? need you');
+        const menuButton = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the menu button');
+        expect(menuButton.getAttribute('aria-label')).toContain('A ferret just asked something');
+        await interact(() => menuButton.click());
+        expect(document.querySelector('.fy-face__menu')?.textContent).toContain('A ferret just asked something');
+      } finally {
+        if (real !== undefined) Object.defineProperty(window, 'innerWidth', real);
+        else Reflect.deleteProperty(window, 'innerWidth');
+      }
+      const css = readFileSync(new URL('../../../src/face/app/face-layer.css', import.meta.url), 'utf8');
+      expect(css).toMatch(/\.fy-face__corner-button\s*\{[^}]*white-space:\s*nowrap/);
+    });
+
     test('Asks not known yet and the hook says "no": still "? need you"', async () => {
       lookStore.choose(FACE);
       await open();

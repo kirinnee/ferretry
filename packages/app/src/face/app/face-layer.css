@@ -116,6 +116,8 @@
 .fy-face__needs,
 .fy-face__corner-button {
   min-width: 44px;
+  /* One line, always: the corner stays 44 px high and never grows over the chat's name line and Back. */
+  white-space: nowrap;
   padding: 0 var(--pad-control-x, 16px);
   min-height: 44px;
   border: 1px solid var(--border-strong, var(--border));
