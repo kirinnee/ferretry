@@ -27,6 +27,7 @@
  *
  * WHAT IT DOES NOT. Requests on the same login from another machine, or from outside Ferretry; a sub-agent's own transcript.
  */
+import { BUSY, LATE, ReadFlights } from './flights.ts';
 import { WINDOW_BUCKET_MS, WINDOW_SPAN_MS, windowFloor } from '../context/fold-state.ts';
 import { cellOf } from '../context/rolling.ts';
 import type { SessionWindows } from '../context/session-spend.ts';
@@ -139,6 +140,9 @@ interface FerretTrack {
  * dropped, and a wait is never started a second time beside one that still runs. Absent: the waits are not limited (tests of the count).
  */
 export interface MeterTiming {
+  nowMs(): number;
+  /** Said when a wait hangs and when it answers again. */
+  readonly log?: (line: string) => void;
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
   readonly waitMs: number;
 }
@@ -152,8 +156,7 @@ export const METER_WAIT_MS = 5_000;
 const NO_ANSWER = Symbol('no answer');
 
 export class SpendMeter {
-  /** The waits that are late and still running, by name. */
-  readonly #flights = new Set<string>();
+  readonly #reads: ReadFlights | undefined;
   #tracks = new Map<string, FerretTrack>();
   #nowMs = 0;
   #measured = false;
@@ -167,28 +170,18 @@ export class SpendMeter {
   constructor(
     private readonly ports: SpendMeterPorts,
     private readonly timing?: MeterTiming,
-  ) {}
+  ) {
+    this.#reads = timing === undefined ? undefined : new ReadFlights(timing, timing.log);
+  }
 
-  /** One wait within its limit, one at a time per `key`; `NO_ANSWER` when it is late, still out from an earlier refresh, or fails. */
+  /**
+   * One READ within its limit (`NO_ANSWER` when late, still out, or failed). A read out for 3 minutes is let go and asked anew (flights.ts), so one
+   * that never answers does not leave the meter blind until a restart.
+   */
   async #wait<T>(key: string, make: () => Promise<T>): Promise<T | typeof NO_ANSWER> {
-    if (this.timing === undefined) return await make().catch(() => NO_ANSWER);
-    if (this.#flights.has(key)) return NO_ANSWER;
-    this.#flights.add(key);
-    const work = make();
-    work
-      .finally(() => {
-        this.#flights.delete(key);
-      })
-      .catch(() => undefined);
-    const cancel = new AbortController();
-    try {
-      return await Promise.race([
-        work.catch((): typeof NO_ANSWER => NO_ANSWER),
-        this.timing.sleep(this.timing.waitMs, cancel.signal).then((): typeof NO_ANSWER => NO_ANSWER),
-      ]);
-    } finally {
-      cancel.abort();
-    }
+    if (this.#reads === undefined) return await make().catch(() => NO_ANSWER);
+    const answer = await this.#reads.read(key, make, this.timing?.waitMs ?? METER_WAIT_MS).catch(() => NO_ANSWER);
+    return answer === LATE || answer === BUSY ? NO_ANSWER : answer;
   }
 
   /** Whether one refresh has finished since the meter was made: before it, every amount reads low. */

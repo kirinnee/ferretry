@@ -84,7 +84,7 @@ const rig = () => {
       },
       archived: () => [],
     },
-    { sleep: clock.sleep, waitMs: METER_WAIT_MS },
+    { nowMs: () => clock.now, sleep: clock.sleep, waitMs: METER_WAIT_MS },
   );
   const logins = new Set(['office', 'home']);
   const refresh = async (): Promise<void> => {

@@ -33,6 +33,7 @@ import { instantFromEpochMs } from '@ferretry/std';
 import type { BudgetPeriod, LoginBudget, Pause } from '../../../contract/index.ts';
 import { budgetStopReason } from '../../../contract/index.ts';
 import type { SpendMeter } from './meter.ts';
+import { BUSY, LATE, ReadFlights } from './flights.ts';
 import { hardCents } from './notice.ts';
 import { staleNoticeRefs } from './notice-standing.ts';
 import {
@@ -98,6 +99,8 @@ export interface BudgetServicePorts {
   hostTimeZone(): string;
   readonly meter: SpendMeter;
   nowMs(): number;
+  /** Said once when a read of the check hangs and once when it answers again (nobody else would know). */
+  readonly log?: (line: string) => void;
   /** Wait `ms` on the kernel's clock (ended early by `signal`): the time limit of every wait. */
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
   /** Publish the fleet again, so a hold that moved reads as it is now. */
@@ -140,10 +143,7 @@ export interface BudgetServicePorts {
 const toldKey = (login: string, period: BudgetPeriod, startMs: number, hardUsd: number): string =>
   `${login}|${period}|${instantFromEpochMs(startMs)}|${String(hardCents(hardUsd))}`;
 
-/** What a late wait answers. */
-const LATE = Symbol('late');
-/** What a wait that is already running answers instead of starting a second one. */
-const BUSY = Symbol('busy');
+
 
 /**
  * The time limit of each wait inside the step, in milliseconds of the kernel's clock. A polite stop takes at most about 12 s today (5 s
@@ -211,13 +211,17 @@ export class BudgetService {
   #telling: Promise<void> | undefined;
   /** The waits that are late and still running, by name: never started a second time beside themselves. */
   readonly #flights = new Set<string>();
+  /** The waits that only READ: one out too long is let go and asked anew (a dead read must not leave the check blind). */
+  readonly #reads: ReadFlights;
   /** The ferrets a stop is still running for (a late one), with the login they run on: never stopped a second time beside it, and a login has at most a few at a time. */
   readonly #stopping = new Map<string, string>();
   /** The last configuration read: it stays while a read is late or refuses (old spend, but the limits and the clock of NOW). */
   #lastConfig: BudgetConfig | undefined;
   #running: Promise<void> | undefined;
 
-  constructor(private readonly ports: BudgetServicePorts) {}
+  constructor(private readonly ports: BudgetServicePorts) {
+    this.#reads = new ReadFlights({ nowMs: () => ports.nowMs(), sleep: (ms, signal) => ports.sleep(ms, signal) }, ports.log);
+  }
 
   /**
    * The pauses the last daemon published, read back at boot: only those whose reset is still ahead are kept, so a restart
@@ -255,7 +259,7 @@ export class BudgetService {
 
   async #tick(): Promise<void> {
     // CONFIG. A configuration that is late or refuses is not "no budgets": the LAST limits read stay (and nothing is closed on them).
-    const read = await this.#once('config', async () => await this.ports.config(), LIMITS.configMs).catch(
+    const read = await this.#reads.read('config', async () => await this.ports.config(), LIMITS.configMs).catch(
       (): typeof LATE => LATE,
     );
     const fresh = read === LATE || read === BUSY ? undefined : read;
@@ -380,7 +384,7 @@ export class BudgetService {
   /** Whether what was SPENT is known whole: measured at least once and every ferret's record read; a wait that is late or fails is "not whole". */
   async #whole(notices: NonNullable<BudgetServicePorts['notices']>): Promise<boolean> {
     if (!this.ports.meter.measured || notices.complete === undefined) return false;
-    const asked = await this.#once('notices.complete', async () => await notices.complete?.(), LIMITS.readMs).catch(
+    const asked = await this.#reads.read('notices.complete', async () => await notices.complete?.(), LIMITS.readMs).catch(
       () => false,
     );
     return asked === true;
@@ -398,7 +402,7 @@ export class BudgetService {
     standing.add(toldKey(state.id, period, over.span.startMs, over.limit.hard));
     const until = this.ports.nowMs() + LIMITS.enforceMs;
     const left = (ms: number): number => Math.max(1, Math.min(ms, until - this.ports.nowMs()));
-    const live = await this.#once(
+    const live = await this.#reads.read(
       `live:${state.id}`,
       async () => await this.ports.liveSessions(new Set(state.agents)),
       left(LIMITS.liveMs),
@@ -505,7 +509,7 @@ export class BudgetService {
   }
 
   async #tellOne(key: string, pending: PendingNotice): Promise<void> {
-    const read = await this.#once(
+    const read = await this.#reads.read(
       'told.read',
       async () => await this.ports.told.read().catch((): readonly string[] => []),
       LIMITS.readMs,
@@ -566,7 +570,7 @@ export class BudgetService {
 
   /** One answer within the limit of a read, one at a time per name; `undefined` when it is late, still out or failed. */
   async #answer<T>(key: string, work: () => Promise<T | undefined>): Promise<T | undefined> {
-    const answer = await this.#once(key, async () => await work().catch(() => undefined), LIMITS.readMs);
+    const answer = await this.#reads.read(key, async () => await work().catch(() => undefined), LIMITS.readMs);
     return answer === LATE || answer === BUSY ? undefined : answer;
   }
 
@@ -615,7 +619,7 @@ export class BudgetService {
     await this.#telling;
     // Every wait of the closing has its limit too, and one at a time: a list or a close that never answers ends THIS pass for good (the next
     // minute looks again), and never holds the telling or the hard limit (this runs outside the step).
-    const listed = await this.#once('notices.open', async () => await notices.open(), LIMITS.noticesMs);
+    const listed = await this.#reads.read('notices.open', async () => await notices.open(), LIMITS.noticesMs);
     if (listed === LATE || listed === BUSY || listed.length === 0) return;
     const open = listed;
     const whole = await this.#whole(notices);
