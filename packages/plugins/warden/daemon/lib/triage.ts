@@ -518,6 +518,12 @@ export function recordJevSpend(today: WardenTriageDay, costUsd: number, nowMs: n
   };
 }
 
+/** The decision as the day counts it when the one stop books the cost (`spend-stop.ts`): everything but the dollars, which are booked once, there. */
+export function withoutCost(decision: TriageDecision): TriageDecision {
+  const { costUsd, ...rest } = decision;
+  return costUsd === undefined ? decision : rest;
+}
+
 /** Count one act Jev carried out alone into today's counters. */
 export function recordJevAction(today: WardenTriageDay): WardenTriageDay {
   return { ...today, jevActions: (today.jevActions ?? 0) + 1 };

@@ -89,6 +89,7 @@ import {
   wardenInvestigatorSequence,
 } from './protocol.ts';
 import { displayAgentName } from './foreign.ts';
+import type { DecisionSpend } from './decisions.ts';
 import { type JevJudgement, type JevQuestionSet, judgeAskChars, type TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
@@ -302,6 +303,7 @@ import {
   type WardenTextRedactor,
   type WardenTriageEvidence,
   wardenSavings,
+  withoutCost,
   wardenSpend,
 } from './triage.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
@@ -598,6 +600,8 @@ export interface WardenSweepPorts {
   readonly orphans: WardenOrphanList;
   /** The Jev guard, built for the guard settings in effect. It holds no key: see `speedups/jev.ts`. */
   readonly guard: (settings: WardenGuardConfig) => TriageGuardPort;
+  /** The one stop for every Jev ask (`spend-stop.ts`): the big check claims its room in one step and books its cost there. Unset (a test): the stored day only. */
+  readonly spend?: DecisionSpend;
   readonly evidence: WardenTriageEvidenceReader;
   /** The vault redactor every Jev snapshot passes through before anything leaves the machine. */
   readonly redactor: WardenTextRedactor;
@@ -2074,16 +2078,18 @@ export class WardenSweepService {
     };
     // This ask's own estimate must fit the day and the hour with what is spent (the first ask is no exception to the stop): one that
     // does not is not sent, and is said once on the page like any flag Jev's cap kept from being asked.
+    const askChars = judgeAskChars(request, config.guard.model);
+    // With the one stop bound the room is claimed in ONE step (what every lane has stored or on its way counts); a day that cannot be read is closed.
+    const ticket =
+      this.ports.spend === undefined ? undefined : await this.ports.spend.claim(askChars).catch(() => undefined);
     if (
-      !jevWithinBudget(
-        today,
-        config.caps,
-        nowMs,
-        estimateAskUsd(judgeAskChars(request, config.guard.model), config.guard.usdPerMillionInputTokens),
-      )
+      this.ports.spend === undefined
+        ? !jevWithinBudget(today, config.caps, nowMs, estimateAskUsd(askChars, config.guard.usdPerMillionInputTokens))
+        : ticket === undefined
     )
       return { state: await this.noteCapSkip(state, anomaly, config, investigating, nowMs) };
     const asked = await this.judge(config, request);
+    ticket?.settle(asked === undefined ? 0 : asked.costUsd);
     // The provider was never called: nothing is recorded (no failure, no backoff, no spend) and the flag is asked again later.
     if (asked === undefined) return { state, offline: true };
     const judgement: JevJudgement = asked;
@@ -2100,7 +2106,12 @@ export class WardenSweepService {
     };
     let next: WardenRuntimeState = {
       ...state,
-      triageDay: recordGuardDecision(today, decision, outcome, nowMs),
+      triageDay: recordGuardDecision(
+        today,
+        this.ports.spend === undefined ? decision : withoutCost(decision),
+        outcome,
+        nowMs,
+      ),
       guard: guardHealthAfter(health, decision, nowMs),
     };
     this.ports.journal.record('fleet.warden_guarded', {
