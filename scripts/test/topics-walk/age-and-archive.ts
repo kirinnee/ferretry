@@ -37,11 +37,18 @@ const shift = (iso: string): string => new Date(Date.parse(iso) - 10 * 24 * 3600
       ['ask_messages', 'at', 'ask_id'],
       ['ask_objects', 'updated_at', 'ask_id'],
     ] as const) {
-      const rows = db
-        .query(`SELECT rowid AS r, "${column}" AS v FROM "${table}" WHERE "${key}" = ? AND "${column}" IS NOT NULL`)
-        .all(id) as { r: number; v: string }[];
-      for (const row of rows)
-        db.query(`UPDATE "${table}" SET "${column}" = ? WHERE rowid = ?`).run(shift(row.v), row.r);
+      const values = (
+        db
+          .query(`SELECT DISTINCT "${column}" AS v FROM "${table}" WHERE "${key}" = ? AND "${column}" IS NOT NULL`)
+          .all(id) as { v: string }[]
+      ).map(r => r.v);
+      for (const value of values)
+        db.query(`UPDATE "${table}" SET "${column}" = ? WHERE "${key}" = ? AND "${column}" = ?`).run(
+          shift(value),
+          id,
+          value,
+        );
+      const rows = values;
       say(`# dates moved: ${table}.${column} of ask ${String(id)}: ${String(rows.length)} rows`);
     }
   }

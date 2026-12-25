@@ -64,7 +64,7 @@ export const countHome = (home: string, label: string): Counts => {
         .map(row => row.name)
         .filter(table => !SWEPT.test(table));
       for (const table of tables) {
-        const rows = db.query(`SELECT * FROM "${table}" ORDER BY 1, 2`).all();
+        const rows = (db.query(`SELECT * FROM "${table}"`).all() as unknown[]).map(row => JSON.stringify(row)).sort();
         values[`${name}.${table}.rows`] = rows.length;
         values[`${name}.${table}.hash`] = sha(JSON.stringify(rows));
       }
