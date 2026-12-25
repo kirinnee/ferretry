@@ -58,15 +58,18 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--term <TERM=meaning>', help: 'spell out one piece of jargon; repeat' },
   { flag: '--recommend <decision>', help: 'your suggested decision; --recommend-why gives the reason' },
   { flag: '--impact <point>', help: 'what happens if nobody answers (repeat); --urgency says by when' },
-  { flag: '-l, --link <label=target=meaning>', help: 'a PR, file or reference worth opening; repeat' },
+  {
+    flag: '-l, --link <label=target=meaning>',
+    help: 'a link that fits in no sentence; best write it into why, the context or where we are: [what it is](address); repeat',
+  },
   { flag: '--step <markdown>', help: 'one step the human follows, in order; repeat' },
   { flag: '--body-file <path>', help: '"The full picture", a Markdown file or - for stdin' },
   { flag: '--where-file <path>', help: 'the main tab, "Where we are now", a Markdown file or - for stdin' },
   { flag: '--tab-file <name=file>', help: 'a tab of your own, its words from a Markdown file; repeat' },
   { flag: '--blocking', help: 'you are stopped until the owner answers; --will-block names what it blocks' },
   { flag: '--by <time>', help: 'when it is needed: ISO, "in 3h" or a clock time like 17:00' },
-  { flag: '--task <task>', help: 'the board task this item belongs to (F18 or &F18)' },
-  { flag: '--offer-close', help: 'give the owner a "Done · closes <task>" button' },
+  { flag: '--task <task>', help: 'the board task this item belongs to (F18 or &F18)', withPlugin: 'board' },
+  { flag: '--offer-close', help: 'not shown yet: leave it out', hidden: true, withPlugin: 'board' },
   { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
   { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
   { flag: '--stage <stage>', help: 'what it needs from the owner now: explainer, question, plan, tracker or test' },
@@ -80,16 +83,19 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
 export default manifestFragment({
   cli: [
     verb('agenda add [ask...]', {
+      withPlugin: 'agenda',
       summary: 'open an agenda for what the owner must decide or do: only when no open one fits',
       args: [{ name: 'ask', help: 'the ask, in words (or give it with --ask)', optional: true, variadic: true }],
       options: [...SESSION, ...ADD_OPTIONS],
     }),
     verb('agenda answer <id> <text...>', {
+      withPlugin: 'agenda',
       summary: 'gone: answer the owner by rewriting the item (answer: in the file, `agenda put`)',
       args: [ITEM_ID, { name: 'text', help: 'your answer to the owner, in words', variadic: true }],
       options: SESSION,
     }),
     verb('agenda show <id>', {
+      withPlugin: 'agenda',
       summary: 'print one item in full: read-only',
       args: [ITEM_ID],
       options: [
@@ -102,11 +108,13 @@ export default manifestFragment({
       ],
     }),
     verb('agenda patch <id>', {
+      withPlugin: 'agenda',
       summary: 'gone: it is now `agenda put`',
       args: [ITEM_ID],
       options: [...SESSION, { flag: '-f, --file <path>', help: 'unused' }],
     }),
     verb('agenda put <id>', {
+      withPlugin: 'agenda',
       summary:
         'write the whole open item back: the edited file `agenda show <id> --yaml` printed (words, options, tabs)',
       args: [ITEM_ID],
@@ -122,15 +130,27 @@ export default manifestFragment({
         },
       ],
     }),
-    verb('agenda ls', { summary: 'list open items, oldest first', args: [], options: SESSION }),
+    verb('agenda ls', {
+      withPlugin: 'agenda',
+      summary: 'list open items, oldest first',
+      args: [],
+      options: SESSION,
+    }),
     verb('agenda all', {
+      withPlugin: 'agenda',
       summary:
         'one page: your own open topics and the items on them (asked, and answered while you were busy), then your old-kind items',
       args: [],
       options: [],
     }),
-    verb('agenda history', { summary: 'show the resolution audit, newest first', args: [], options: SESSION }),
+    verb('agenda history', {
+      withPlugin: 'agenda',
+      summary: 'show the resolution audit, newest first',
+      args: [],
+      options: SESSION,
+    }),
     verb('agenda snooze <id>', {
+      withPlugin: 'agenda',
       summary: 'put an item away until later (owner): it leaves the list and comes back as new',
       args: [ITEM_ID],
       options: [
@@ -140,16 +160,19 @@ export default manifestFragment({
       ],
     }),
     verb('agenda unsnooze <id>', {
+      withPlugin: 'agenda',
       summary: 'bring a snoozed or replied-to item back to the list now (owner)',
       args: [ITEM_ID],
       options: SESSION,
     }),
     verb('agenda done <id>', {
+      withPlugin: 'agenda',
       summary: 'resolve an item, optionally answering its ask',
       args: [ITEM_ID],
       options: [...SESSION, ...DONE_OPTIONS],
     }),
     verb('agenda dismiss <id>', {
+      withPlugin: 'agenda',
       summary: 'dismiss an item without answering it: recorded with who dismissed it',
       args: [ITEM_ID],
       options: [...SESSION, { flag: '-n, --note <text>', help: 'a note recorded with the dismissal' }],

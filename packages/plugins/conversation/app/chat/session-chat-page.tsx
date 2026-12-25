@@ -123,6 +123,11 @@ export interface AskReply {
   readonly onDraft?: ((words: string) => void) | undefined;
   /** Bumped when a part of the ask is asked about: the chip is back, so the question names the ask. */
   readonly asked?: number | undefined;
+  /**
+   * Who gets an answer pressed on the item, for the line above a shut box: this ferret (which starts it again when it has ended) or the
+   * plugin that raised the item. Absent: it has no button to press.
+   */
+  readonly answersGoTo?: 'ferret' | 'plugin' | undefined;
 }
 
 export interface SessionChatPageProps {
@@ -644,6 +649,7 @@ export function SessionChatPage({
               ) : null}
               {shutUnderAsk ? (
                 <EndedUnderAsk
+                  answersGoTo={ask?.answersGoTo ?? 'none'}
                   daemon={daemonId}
                   ferret={ferretId}
                   finished={session.state.status === 'completed'}

@@ -59,6 +59,9 @@ describe('the Claude rules over every real Claude fixture', () => {
     'claude-2.1.327-directory-trust': null, // its only ways out trust the folder or exit the ferret
     'claude-2.1.327-api-key': null, // "Yes" uses a key, "No" leaves the ferret unsigned: a person decides
     'claude-2.1.327-bypass-warning': null, // pre-answered by a home key; "Yes, I accept" is never pressed
+    // The page speaks about billing: a person or the lead decides, so no rule ever presses its Continue (80 and 120 columns).
+    'claude-2.1.353-auto-mode-notice-80': null,
+    'claude-2.1.353-auto-mode-notice-120': null,
   };
 
   it('has a disposition for every fixture, and none is left out', () => {

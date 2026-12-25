@@ -38,11 +38,13 @@ import { check as oneFormat } from '../validate/one-format.ts';
 import { check as pins } from '../validate/pins.ts';
 import { check as privateFiles } from '../validate/private-files.ts';
 import { check as pluginGraph } from '../validate/plugin-graph.ts';
+import { check as pluginsApart } from '../validate/plugins-apart.ts';
 import { check as portsPending } from '../validate/ports-pending.ts';
 import { check as readScoped } from '../validate/read-scoped.ts';
 import { check as registriesFresh } from '../validate/registries-fresh.ts';
 import { check as securityIndex } from '../validate/security-index.ts';
 import { check as screenPaths } from '../validate/screen-paths.ts';
+import { check as startsOffClosed } from '../validate/starts-off-closed.ts';
 import { check as storeSchemas } from '../validate/store-schemas.ts';
 import { check as shellPluginRatchet } from '../validate/shell-plugin-ratchet.ts';
 import { check as shellProvides } from '../validate/shell-provides.ts';
@@ -56,6 +58,7 @@ import { generatePackage, writeFiles } from './registries.ts';
 /** Every §7.9 check, in the order the table lists them. */
 export const CHECKS: readonly Check[] = [
   contextImports,
+  pluginsApart,
   shellPluginRatchet,
   contractConsumes,
   contractGraph,
@@ -64,6 +67,7 @@ export const CHECKS: readonly Check[] = [
   shellProvides,
   coreClosed,
   chatSetClosed,
+  startsOffClosed,
   manifestMatch,
   screenPaths,
   portsPending,

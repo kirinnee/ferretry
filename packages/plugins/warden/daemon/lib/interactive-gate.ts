@@ -174,8 +174,8 @@ export const CHECKS: readonly Check[] = [
   },
   {
     id: 'no-sign-of-life',
-    driven: 'later',
-    said: 'No sign of life in the middle of a turn: nudge, Escape, restart, the end a word to the owner and never a stop (dominik, condition 1: goes live last)',
+    driven: 'runs',
+    said: `No sign of life in the middle of a turn: SEEN and TOLD to the owner, nothing typed, pressed, started or stopped (${OWNER_WORDS}; dominik, condition 1; the ferret's own work is the clock, never the owner's typing; \`liveness-monitor.ts\`, \`driven-sightings.ts\`)`,
     date: SAID,
   },
   {
@@ -271,10 +271,17 @@ export interface ScreenFacts {
  * be read. `idle` only when every fact is read and clear — the same checks the stuck ladder makes before it types Escape
  * (`ladderHeld`), plus the runner's typing reading.
  */
-export function screenState(facts: ScreenFacts): ScreenState {
+export function screenState(
+  facts: ScreenFacts,
+  /**
+   * `sideTerminalsHold: false` is the one reader that answers a safe command question: a SIDE terminal is another pane, shown or not, not a
+   * person at the ferret's own. The count must still be READ (an unread one is `unknown`); every other act keeps it as a hold.
+   */
+  options: { readonly sideTerminalsHold?: boolean } = {},
+): ScreenState {
   if (
     facts.accountsHold === true ||
-    (facts.viewers ?? 0) > 0 ||
+    (options.sideTerminalsHold !== false && (facts.viewers ?? 0) > 0) ||
     (facts.pages ?? 0) > 0 ||
     facts.watchers === undefined ||
     facts.watchers > 0

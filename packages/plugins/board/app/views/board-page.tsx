@@ -236,14 +236,17 @@ export function BoardPage({
     () =>
       unnamedProjects(
         [...kanbanModel.groups, ...closed.model.groups, ...dropped.model.groups],
-        daemonId => (projects.get(daemonId)?.projects ?? null) !== null,
+        (daemonId, projectId) => {
+          const state = projects.get(daemonId);
+          return state?.projects != null || state?.keptNames.some(kept => kept.id === projectId) === true;
+        },
       ),
     [kanbanModel, closed.model, dropped.model, projects],
   );
   const projectNames = useMemo(() => {
     const byId = new Map<string, string>([[UNFILED_PROJECT_ID, 'Unfiled'], ...unnamed]);
     for (const state of projects.values())
-      for (const project of state.projects ?? []) byId.set(project.id, project.name);
+      for (const project of state.projects ?? state.keptNames) byId.set(project.id, project.name);
     return byId;
   }, [projects, unnamed]);
   const projectName = useCallback(
@@ -493,7 +496,7 @@ export function BoardPage({
           <StaleMark
             className="py-1"
             key={machine.daemonId}
-            missing={`What changed on ${machine.machine} since then is not here yet.${unnamed.size === 0 ? '' : ' Project names are not kept on this device.'}`}
+            missing={`What changed on ${machine.machine} since then is not here yet.${unnamed.size === 0 ? '' : ' Some project names were not kept on this device.'}`}
             now={now}
             refreshed={false}
             savedAt={machine.heldAt}

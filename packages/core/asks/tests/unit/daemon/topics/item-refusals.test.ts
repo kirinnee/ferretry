@@ -241,7 +241,7 @@ describe('the old way of writing an agenda, as a ferret', () => {
       agenda: legacyAgenda(topic, 'Old way question', 'Which wall?', 'Still waiting; the paint is bought.'),
     });
     expect(put.status).toBe(400);
-    expect(textOf(put)).toContain('topic agenda put');
+    expect(textOf(put)).toContain('agenda doc put');
   });
 
   test('the same question with the same options after he answered it is refused', async () => {

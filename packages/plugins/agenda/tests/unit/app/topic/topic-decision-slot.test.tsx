@@ -5,10 +5,9 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
-import { RouterProvider } from '@ferretry/app/testing/router';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
+import { TopicPage } from '../../../support/app/topic-page-host.tsx';
 import { type AgendaDecisionSlotProps, isAgendaDecisionSlotProps } from '../../../../contract/index.ts';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
 import { openAgenda, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
@@ -21,8 +20,8 @@ afterEach(async () => {
   mounted = null;
 });
 
-/** A shell with one panel in the decision slot: it records what it is handed, and a button claims `yes` / says it is done. */
-const shellWithGate = (seen: (AgendaDecisionSlotProps & { readonly subject?: string })[]) => {
+/** The panel Board puts in the decision slot: it records what it is handed, and a button claims `yes` / says it is done. */
+const gatePanels = (seen: (AgendaDecisionSlotProps & { readonly subject?: string })[]) => {
   const gate = (props: Record<string, unknown>): ReactNode => {
     if (!isAgendaDecisionSlotProps(props)) return null;
     seen.push({ ...props, subject: props.subject as string });
@@ -40,28 +39,7 @@ const shellWithGate = (seen: (AgendaDecisionSlotProps & { readonly subject?: str
       </div>
     );
   };
-  return {
-    runtime: {
-      surfaces: [],
-      appHook: (): unknown => undefined,
-      subscribe: () => () => undefined,
-      version: () => 0,
-      titleOf: (plugin: string) => plugin,
-      blockedLine: () => undefined,
-      waiting: () => false,
-      connection: () => ({ kind: 'connected' }),
-      reach: () => ({}),
-      place: () => null,
-      half: () => ({ kind: 'ready', panels: { 'decision-action': gate } }),
-    },
-    views: { screens: new Map() },
-    routes: { href: () => undefined },
-    plan: {
-      named: () => undefined,
-      panels: (slot: string) =>
-        slot === 'agenda.decision-action' ? [{ plugin: 'board', id: 'decision-action', order: 1 }] : [],
-    },
-  } as never;
+  return { 'agenda.decision-action': [{ plugin: 'board', id: 'decision-action', view: gate }] };
 };
 
 const world = (tasks: string[]) => {
@@ -76,20 +54,16 @@ const drawWithGate = async (
   w: ReturnType<typeof topicWorld>,
   seen: (AgendaDecisionSlotProps & { readonly subject?: string })[],
 ) => {
-  mounted = await mount(
-    <ShellContext.Provider value={shellWithGate(seen)}>
-      <RouterProvider>
-        <TopicPage
-          now={Date.parse('2026-12-20T12:00:00.000Z')}
-          onBack={() => undefined}
-          runtime={w.runtime}
-          tab="decisions"
-          topic="A1"
-        />
-      </RouterProvider>
-    </ShellContext.Provider>,
+  mounted = await mountShell(
+    <TopicPage
+      now={Date.parse('2026-12-20T12:00:00.000Z')}
+      onBack={() => undefined}
+      panels={gatePanels(seen)}
+      runtime={w.runtime}
+      tab="decisions"
+      topic="A1"
+    />,
   );
-  await spin();
   return mounted.container as HTMLElement;
 };
 

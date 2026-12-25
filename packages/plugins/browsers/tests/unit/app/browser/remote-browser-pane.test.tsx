@@ -1556,33 +1556,34 @@ describe('RemoteBrowserPane text entry', () => {
     expect(socket.inputs()).toEqual([{ kind: 'insertText', text: 'かな' }]);
   });
 
-  it('focuses the mobile text seam without scrolling when a touch begins on the frame', async () => {
+  it('focuses the mobile text seam without scrolling when a finger taps the frame', async () => {
     textFocusRequests.length = 0;
     const { renderer, socket } = await mountLive();
     run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
     const surface = renderer.root.findByProps({ className: 'fy-remote-browser-input' });
     let prevented = false;
     const captured: number[] = [];
-    run(() =>
-      surface.props.onPointerDown({
-        pointerId: 7,
-        pointerType: 'touch',
-        clientX: 24,
-        clientY: 32,
-        button: 0,
-        buttons: 1,
-        altKey: false,
-        ctrlKey: false,
-        metaKey: false,
-        shiftKey: false,
-        preventDefault: () => {
-          prevented = true;
-        },
-        currentTarget: {
-          setPointerCapture: (pointerId: number) => captured.push(pointerId),
-        },
-      }),
-    );
+    const tap = {
+      pointerId: 7,
+      pointerType: 'touch',
+      clientX: 24,
+      clientY: 32,
+      button: 0,
+      buttons: 1,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      preventDefault: () => {
+        prevented = true;
+      },
+      currentTarget: {
+        setPointerCapture: (pointerId: number) => captured.push(pointerId),
+        hasPointerCapture: () => false,
+      },
+    };
+    run(() => surface.props.onPointerDown(tap));
+    run(() => surface.props.onPointerUp({ ...tap, buttons: 0 }));
     expect(textFocusRequests).toEqual([{ preventScroll: true }]);
     expect(captured).toEqual([7]);
     expect(prevented).toBe(true);

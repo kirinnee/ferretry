@@ -454,7 +454,7 @@ that Send.
 
 ## The risk is flagged, never a reason to refuse
 
-The owner can always be asked. A rogue program can print `[sudo] password for kirin:` itself, so the
+The owner can always be asked. A rogue program can print `[sudo] password for sam:` itself, so the
 input draws what the **daemon** observed (`sudo` is reading it, typing is hidden) large and what the
 **agent** wrote small, and carries a **risk flag** with one fixed sentence that says what the risk is
 (`request.risk`: a level and a reason; the sentence never contains terminal text):
@@ -702,7 +702,7 @@ the facts. The input says so and the agent's answer tells it to hand the page ov
 ## Saved logins
 
 The bridge is also a small **password manager**. A saved login is a **labelled entry**: a label the owner
-reads ("GitHub (kirinnee)"), what it is for (`match`), and its fields. The wire is
+reads ("GitHub (sam-oss)"), what it is for (`match`), and its fields. The wire is
 `packages/protocol/src/lib/login-entries.ts`; the store is the account store
 (`packages/daemon/src/lib/secrets/accounts.ts`, [secrets](secrets.md#accounts-and-sign-ins-the-store)), and
 `logins.ts` projects it as saved logins for one release.
@@ -739,7 +739,7 @@ is for (`match`, the site the work is on):
 
 - **`method`**: `password` (the default), or an identity provider — `google`, `github`, `microsoft`, `apple`,
   or `sso` with the provider's name as its button says it ("Okta"). A provider method may name the provider's own
-  saved login (`via`): Vercel signs in with Google **via** "Google (kirin@…)". The ferret then clicks "Continue
+  saved login (`via`): Vercel signs in with Google **via** "Google (sam@…)". The ferret then clicks "Continue
   with Google", and the provider's page is filled from that entry. `via` must name another entry that exists;
   renaming the provider entry moves the link, deleting it drops the link.
 - **No passkey method.** The list has none, and an `sso` name that says passkey, WebAuthn, FIDO, U2F or a
@@ -747,11 +747,11 @@ is for (`match`, the site the work is on):
   so a login that needs one is the owner's hands (`browser_ask_owner`), never a saved login.
 - **`domains`**: web hosts, exact (`app.vercel.com`, `accounts.google.com`). A pasted URL is read as its host. A
   **page** input's one-tap choice is an entry whose login domain is the page's host **exactly** — no wildcard, no
-  parent domain. A **terminal** input still matches by `match` (`sudo@kirin-box`).
+  parent domain. A **terminal** input still matches by `match` (`sudo@studio-box`).
 - **Older entries** (saved before methods) read as `password`, with their web `match` hosts as their login
   domains, and are not rewritten until edited.
 - When a sign-in a page is for goes through a provider, the owner's input says so ("Sign in with Google via
-  'Google (kirin@…)'", `InputSaved.signIn`), and **no** saved password is offered there but one the daemon matched
+  'Google (sam@…)'", `InputSaved.signIn`), and **no** saved password is offered there but one the daemon matched
   on that page: not the provider's (it is typed only on the provider's own domain), and nothing by hand either. That
   holds when a migration dropped the `via` link and left only the method, so the provider is never one tap away on
   the site that signs in through it. A provider (an account some sign-in goes `via`) is never offered by hand
@@ -780,7 +780,7 @@ it typed that login. Both are plain (not secret) and ride with the entry in the 
 `packages/protocol/src/lib/login-recipes.ts`; the policy is `packages/daemon/src/lib/secrets/login-recipes.ts`; the
 facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
 
-- **The recipe** is steps, never values: "Open app.vercel.com → Continue with Google → [[GOOGLE_KIRIN]] → wait for
+- **The recipe** is steps, never values: "Open app.vercel.com → Continue with Google → [[GOOGLE_SAM]] → wait for
   the phone approval → done when the dashboard shows". `[[ID]]` names another saved login; the ferret's hint lists
   that login too (as a `provider`), with its own recipe, one level deep. A rename rewrites `[[OLD]]` in every recipe
   (which makes every proposal against the old text stale); a delete leaves the name, which then names nothing.
@@ -938,7 +938,7 @@ input shows, in this order:
   account's own username (read-only). Into an account with no username saved, the owner's Username is kept on it, and
   the input says so before Send: "… has no username saved. This sets its username to b@… and replaces its password."
 - **Name** (new only), from the provider and the username: "Google · a@gmail.com" (`suggestedNewAccount`; a fixed
-  provider list — Google, Microsoft, an Okta tenant — else the host, `github.com · kirinnee`).
+  provider list — Google, Microsoft, an Okta tenant — else the host, `github.com · sam-oss`).
 - **More › Name in the terminal** (new only): the account's handle, the name `fy account` uses (`GOOGLE_A`), derived
   from the Name until edited and never one an account already has (`_2`, `_3`…). It is not an environment
   variable; the input never calls it a label or a handle.
@@ -1078,8 +1078,8 @@ accounts that may be picked by hand.
   better — except a one-time code (a code belongs to the sign-in it is for), any account on a page whose sign-in
   goes through a provider, and a provider account anywhere it is not matched ([above](#how-it-signs-in-and-where)).
   A hand pick keeps no facts.
-- **An account saved for ANOTHER site is a second step** (`elsewhere`, place keys only: `liftoff.okta.com`,
-  `sudo@kirin-box`; EMPTY for an account that signs in nowhere). "Choose another account" lists first ONLY the accounts
+- **An account saved for ANOTHER site is a second step** (`elsewhere`, place keys only: `office.okta.com`,
+  `sudo@studio-box`; EMPTY for an account that signs in nowhere). "Choose another account" lists first ONLY the accounts
   that sign in at THIS site; an account whose sign-ins are all elsewhere, or that has none, is behind "Use an account
   from another site…", each saying "signs in at …" or "not linked to a site", after the others and never the primary or
   a one-tap, even as the only account on the input. A sign-in that is only FOR this site (its `match`) is not elsewhere.
@@ -1169,7 +1169,7 @@ for the seed or `otpauth://` link (`autocomplete="new-password"` and the passwor
 browser never offers to save it), what the app read from it, the `LOGIN_TOTP_WARNING` tick, a second tick when
 the keys disagree with a code already shown, and a passkey bound to the staged key (`add-2fa-key`, the stage id is
 the step-up subject; the prompt names the account from the daemon's own list: "save automatic codes to GitHub ·
-kirinnee"). Both ticks start off and Save stays disabled until they are ticked; the second tick is taken back whenever
+sam-oss"). Both ticks start off and Save stays disabled until they are ticked; the second tick is taken back whenever
 the key or the account changes. The seed is staged once, the field is emptied the moment it is sent (and when the page is
 hidden or the panel closes), and the commit carries no body. A dismissed passkey drops the stage and saves nothing.
 The panel needs a daemon that reports `accounts.2fa-keys.1` and `accounts.signins.1`; Settings › Accounts › an account › 2FA keys mounts this same panel (the stage and the passkey are asked here and nowhere else, see [the Accounts screen](secrets.md#the-accounts-screen)), with no input to answer (`request` is left off the stage).
@@ -1218,10 +1218,10 @@ An account and its sign-ins are separate:
 
 - An **account** is one identity: label, **plain** username, its **secret** password, and its 2FA keys (an
   opt-in 2FA seed among them), sealed exactly as today. Its handle is the saved login's handle
-  (`GITHUB_KIRINNEE`, still `[[GITHUB_KIRINNEE]]` in a recipe) and its immutable key is the saved login's `L…`
+  (`GITHUB_SAM_OSS`, still `[[GITHUB_SAM_OSS]]` in a recipe) and its immutable key is the saved login's `L…`
   key, so **no sealed name changes**.
 - A **sign-in** is how that account signs in at **one place**: a website (its login domains, plus the hosts it
-  is for) or a terminal tool (`sudo@kirin-box`, `ssh@build.example.com`). It holds the method, the provider it
+  is for) or a terminal tool (`sudo@studio-box`, `ssh@build.example.com`). It holds the method, the provider it
   goes `via`, the recipe (with a `recipeVersion`), what the daemon observed there and the ferrets' proposals. Its
   id is `si_` and 16 hex digits and never changes.
 
@@ -1328,7 +1328,7 @@ device without `secrets.use` reads, so it names the place and the keys' kinds al
 SMS or authenticator app"; with no code key, "One-time code for github.com"): never the account's label, its username,
 a key's label, its digits or the address an email key goes to, which is often the username (secrev-1329a L6). The
 app's input names the keys in the owner's words ("Code sent to ••42 (SMS)", "Code from Authenticator app") and the
-account ("One-time code for GitHub · kirinnee") from the accounts it reads. A raise may name the key with `factor`. Like `secretHint`, it is a hint: it is used
+account ("One-time code for GitHub · sam-oss") from the accounts it reads. A raise may name the key with `factor`. Like `secretHint`, it is a hint: it is used
 only if it is a key of the matched account, and otherwise ignored ([Codes Ferretry makes](#codes-ferretry-makes)).
 
 **Saving a seed** takes one field: a base32 key (spaces fine) or an `otpauth://totp/…` link. `parseTotpInput` is
@@ -1347,7 +1347,7 @@ each of these with its own fixed sentence, and **never repeats any part of the i
 `factorMismatch` warns when the key says it is for another account. The issuer must match the account label,
 or a label of a host its sign-ins name. The account name must match the username, or be an email whose local
 part is the username. If either differs, the owner sees: "This key says it is for Okta · bob@x.com, but you're
-saving it to GitHub · kirinnee." The daemon refuses the save unless the owner ticked "save it here anyway".
+saving it to GitHub · sam-oss." The daemon refuses the save unless the owner ticked "save it here anyway".
 
 **The passkey is asked every time, even at the machine.** `add-2fa-key` is a step-up act that **every**
 caller must prove, the admin token on loopback included (the others are `approve-paste-rule` and `approve-sign-in-rule` for a standing sign-in rule). Its proof is bound to the one staged save:
@@ -2306,7 +2306,7 @@ makes the input stricter.
   user account ([secrets](secrets.md)). An agent that reads the admin token can deliver a saved login into a
   capture program it built; the input, the risk flag and the exact match make that visible, not impossible.
 - **A 2FA seed beside its password is one factor.** That is why it is opt-in with the warning above.
-- **Matching is exact and by the PROVED program.** `sudo@kirin-box` is the proved program's name and this machine's
+- **Matching is exact and by the PROVED program.** `sudo@studio-box` is the proved program's name and this machine's
   name; a terminal whose program is unverified has no key, so a shell that renames itself `sudo` never makes the sudo
   login the one-tap choice (the owner can still pick any entry by hand, under the amber "unverified" flag). A `ssh` destination is read from the command line and can be wrong; it then
   matches nothing.

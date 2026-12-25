@@ -107,6 +107,9 @@ export const openWorkText = (list: OpenWorkWire, task: string, binary: string): 
         ]),
   ].join('\n');
 
+/** What the ferret does now, on a line of its own, when the daemon says it. */
+const nextLine = ({ next }: WorkSpecResponse): string => (next === undefined ? '' : `\n${next}`);
+
 /** Where approval stands, in one line a person or a ferret can act on. */
 const approvalLine = (response: WorkSpecResponse): string => {
   const why = response.approval.reasons.map(reason => reason.text).join('; ');
@@ -115,7 +118,7 @@ const approvalLine = (response: WorkSpecResponse): string => {
       return `approved${response.approval.approver === 'none' ? ' (it needed no yes)' : ''} — the task is at ${response.card.work?.stage ?? 'work'}`;
     case 'waiting-owner':
       // The Board's item may come a moment after this answer: a ferret that looked and saw none asked the owner a second time.
-      return `waiting for the owner's yes on the agenda: ${why}. The Board asks the owner itself, now, with its own item "Approve the plan: …": raise no item of your own about this, and wait for the answer. Only if the history in \`fy task show ${response.card.id}\` says that this question could not be raised, or that no topic could be made for it, ask the owner yourself`;
+      return `waiting for the owner's yes: ${why}. The Board asks the owner itself, now: ask nothing about it yourself, and wait for the answer. Only if the history in \`fy task show ${response.card.id}\` says that this question could not be raised, ask the owner yourself`;
     case 'waiting-lead':
       return `waiting for the lead's yes (\`fy task approve\`): ${why}`;
   }
@@ -146,7 +149,7 @@ export class SpecController {
     const his =
       state === 'approved' && approver === 'owner' ? `: ${reasons.map(reason => reason.text).join('; ')}` : '';
     this.deps.output.success(
-      `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}${his}`,
+      `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}${his}${nextLine(response)}`,
     );
   }
 
@@ -166,7 +169,7 @@ export class SpecController {
       return await this.deps.gateway.approve(ref.id, version === undefined ? {} : { version });
     });
     if (flags.json === true) return this.deps.output.success(asJson(response));
-    this.deps.output.success(`${formatTaskRef(response.card)} spec: ${approvalLine(response)}`);
+    this.deps.output.success(`${formatTaskRef(response.card)} spec: ${approvalLine(response)}${nextLine(response)}`);
   }
 
   async supersede(idText: string, flags: SpecFlags): Promise<void> {

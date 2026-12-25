@@ -381,7 +381,7 @@ the script's own cgroup, never from an environment variable. What it leaves, it 
 went out, none failed and nothing was left; with no match it is silent and 1, like the real one (`killall` says
 `<name>: no process found`, silent with `-q`).
 
-**How they come first.** Two small `sh` files in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
+**How they come first.** Three small `sh` files (`pkill`, `killall`, and `fy`: see below) in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
 own `PATH`), written by Ferrets at boot (so a daemon restarted from inside a ferret has a fresh number in them) and at a launch when
 their text changed or a file is gone, and put first on every pane's `PATH` by a launch part. For
 Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of
@@ -456,7 +456,31 @@ that is not digits only refuses everything. Signals are the usual names and numb
 
 **With limits off, on a Mac, without Terminals:** there is no slice, so nothing is sent and it says so.
 
-**What it does not stop** (it stops accidents, not intent): `/usr/bin/pkill` by its path, `sudo`, plain `kill`,
+**Plain `kill` (Claude's own shell).** The same hook appends one more function, `function kill`, that stays in the shell (job words such as `%1`
+live only there) and asks a small `sh` program of ours, `kill-look` (in a folder of its own, `state/agent-homes/kill-look`, never the `PATH`
+one), which of the NUMBERS of the line it must leave alone; then it runs the shell's own `builtin kill` on the rest, words and order
+unchanged (when something is left out, what stays always gets the signal named, TERM when none was written, and a `--`, so a later `-9`
+can never become the signal). The program only reads and prints. It protects: systemd (found by what the process is, never by its number), every `tmux: server`,
+this home's daemon (number and start time) with what it started in its own cgroup (the voice host), **every process in another ferret's
+group** (its shells, servers, tests, harness and Codex: the one group rule `pkill` uses, one text in `group-rule.ts`), the operand `-1`,
+and a process group that holds any of these. A ferret's own group and background jobs, a person's own shell and a process in no ferret's
+group are free. A process whose group cannot be read is refused only when its environment names another ferret (`FY_SESSION_ID`,
+compared and never printed). Only the signal place is read for a skip: a first word `-X`, or `-s X` / `-n X`, then one optional `--`;
+signal 0 and `-l` / `-L` there never ask, and neither does a line of job words. Every other word that holds a digit and is no job word goes
+to the program, which reads it as bash does (blanks round it, a plus or zeros in front, e.g. `"   1181"` from `$(ps -o ppid= -p …)`) and
+answers with the word's place in the line (`R 3`), never its text. One look per line however many numbers (120 numbers,
+100 protected, all 100 stay), limited to 3 seconds where `timeout` exists. A mixed line runs for what is free and says, in one line,
+whose the others are and the way (`fy stop <id>` for your own child, else your lead or the agenda), and the exit code is 1:
+
+> kill: left 1 alone: 4242 (ferret my0x-abc). A ferret that is your own child: fy stop <its id>; any other: ask your lead or the agenda.
+
+In doubt (the program is missing, fails, is slower, or its answer was read in part) the real kill runs and one line says the look could not
+be made. Linux only (it reads `/proc`); a ferret without a slice of its own (the Warden, limits off) is told from other ferrets by the
+`FY_SESSION_ID` of its shell, so the rule about other ferrets holds for it too. A process group is read with the real `pgrep -g` where
+there is one that knows it, else by a pass over `/proc`.
+**Not covered, said so:** a child that calls `kill` itself, `/bin/kill`, `env kill`, `xargs kill`, `sh -c` and scripts, and Codex.
+
+**What it does not stop** (it stops accidents, not intent): `/usr/bin/pkill` by its path, `sudo`, a plain `kill` of any other shell (Claude's own is covered above),
 `kill $(pgrep …)`, `systemctl`, `tmux kill-server`, docker. A second command of the same ferret that only _mentions_ a word
 (`bash -c` holds the whole command text, so `pkill -f vite` matches another own `bash -c "…vite…"`) is own and is sent the
 signal. A program in the ferret's own `tmux new -d` may sit outside the slice and is left, called "not a ferret's". Under
@@ -474,7 +498,7 @@ them); zsh as the login shell on Debian (zsh ignores the variable and its start 
 folder keeps what it has. An agent a person starts by hand with a runtime's command in their own terminal is refused `pkill` and
 `killall` there, because the runtime's own settings keep the ban and that agent is not a ferret, so it has no Ferretry `pkill` to use.
 
-**A start never gets a poorer `PATH` because of this.** The part puts our folder first and the daemon's own search path behind it. When the daemon's own search path cannot be read or is empty, the part is left out (no `PATH` is set by it, one log line says so) and the ferret starts exactly as it would without this feature, with the real `pkill`. The terminals and jobs a ferret opens follow the same rule: with no `PATH` to put behind our folder, nothing is put first. The folder holds the two programs and nothing else.
+**A start never gets a poorer `PATH` because of this.** The part puts our folder first and the daemon's own search path behind it. When the daemon's own search path cannot be read or is empty, the part is left out (no `PATH` is set by it, one log line says so) and the ferret starts exactly as it would without this feature, with the real `pkill`. The terminals and jobs a ferret opens follow the same rule: with no `PATH` to put behind our folder, nothing is put first. The folder holds `pkill`, `killall` and `fy` and nothing else. The third file is named by the identity's client name (`fy`) and is two lines that `exec` the client this daemon belongs to by its absolute path: the one BESIDE the running daemon, the install's link and not the store path behind it, and never one found on a `PATH` (a computer with version 4 beside 5.0 would give the wrong one, and a daemon started inside a ferret has our own folder on its `PATH`). A ferret therefore never runs another client that stands earlier on its `PATH`. It is written at boot and at each launch, so a ferret that lives on follows an update. Where no client lies beside the daemon (one run from source), the two others only are written, with one log line; where a file of ours already stands, it says on standard error that the client is not installed beside the daemon any more and ends 127 (never a dead path, never another client).
 
 **What is ours and what is not, behind another `procps` (a Nix wrapper's, a project's through direnv, or a person's start file).**
 

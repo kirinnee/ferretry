@@ -40,6 +40,7 @@ export interface SwitchableManifest extends GraphSubject {
   readonly title: string;
   readonly core: boolean;
   readonly chatSet?: boolean;
+  readonly startsOff?: boolean;
 }
 
 export interface PluginSwitchSources extends ConfigRouteSources {
@@ -110,7 +111,8 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
       if (!verdict.allowed) return verdict.response;
       const writer = access.writerOrFail();
       const file = await writer.read(target);
-      const edit = switchedPluginsText(file?.text ?? '', plan.ids, request.to);
+      const startsOff = (id: string): boolean => manifests.find(manifest => manifest.id === id)?.startsOff === true;
+      const edit = switchedPluginsText(file?.text ?? '', plan.ids, request.to, startsOff);
       if (edit.kind === 'unreadable')
         throw new ApiError(
           422,
@@ -134,7 +136,7 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
         // change, with this switch already in the version in effect, leaves this one unchanged.
         if (
           file?.status.state === 'held' &&
-          !(file.written !== undefined && inEffectSays(file.written, plan.ids, request.to))
+          !(file.written !== undefined && inEffectSays(file.written, plan.ids, request.to, startsOff))
         )
           return jsonResponse({
             ...base,

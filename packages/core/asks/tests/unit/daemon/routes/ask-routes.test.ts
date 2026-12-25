@@ -19,6 +19,8 @@ import { write } from '../../../support/daemon/find-rig.ts';
 import { agentIn, device, human, jsonBody, NO_CALLER, routeDispatcher, warden } from './support.ts';
 
 const FERRET = 'f-own';
+/** Raises items with links, on a board of its own: the counts of the others' boards stay theirs. */
+const GIVER = 'f-giver';
 const OTHER = 'f-other';
 const LEAD = 'f-lead';
 const SUB = 'f-sub';
@@ -375,6 +377,101 @@ describe('the brief, the focus and the ferret’s own words', () => {
       'The relay is back',
       'Nothing to do.',
     ]);
+  });
+
+  /** An item raised with links beside its text: the tabs it is stored with, and what the daemon said of it. */
+  const raisedWith = async (subject: string, more: Record<string, unknown>) => {
+    const added = await send(GIVER, agentIn(GIVER), { ...ADD, subject, ...more });
+    expect([added.status, added.body]).toEqual([200, expect.anything()]);
+    const read = jsonBody(added) as { items: { id: string; subject: string }[]; warnings?: string[] };
+    const id = read.items.find(item => item.subject === subject)?.id;
+    const { rows } = await rig
+      .service()
+      .view('asks')
+      .child(id as never, 'tabs');
+    return { tabs: rows.map(row => [row.tab, row.body]), warnings: read.warnings ?? [] };
+  };
+
+  test('a link given beside the text is kept on the item by its name, its address and its meaning, unless a shown sentence holds it', async () => {
+    const { tabs, warnings } = await raisedWith('Which seeds do we order?', {
+      whereWeAre: 'The list is in [the seed list](https://example.test/seeds/12).',
+      context: 'A long background may be folded: https://example.test/plan',
+      links: [
+        { label: 'Seeds', target: 'https://example.test/seeds/12', meaning: 'What we grow' },
+        { label: 'Seeds of last year', target: 'https://example.test/seeds/1', meaning: 'What we grew' },
+        { label: 'Plan [2]', target: 'https://example.test/plan', meaning: 'Where each\nbed goes' },
+        { target: 'https://example.test/bare' },
+        { label: 'Task', target: '&F12' },
+      ],
+    });
+    expect(tabs).toEqual([
+      ['Where we are', 'The list is in [the seed list](https://example.test/seeds/12).'],
+      [
+        'Links',
+        [
+          '- [Seeds of last year](<https://example.test/seeds/1>): What we grew',
+          '- [Plan \\[2\\]](<https://example.test/plan>): Where each bed goes',
+          '- [https://example.test/bare](<https://example.test/bare>)',
+          '- Task · &F12',
+        ].join('\n'),
+      ],
+    ]);
+    expect(warnings.filter(each => each.startsWith('links without a meaning'))).toHaveLength(1);
+  });
+
+  test('advice on how to write is for a ferret: the owner who raises the same item gets none', async () => {
+    const same = { ...ADD, links: [{ label: 'Pond', target: 'https://example.test/pond' }] };
+    const advice = [];
+    for (const [caller, subject] of [
+      [agentIn(GIVER), 'Which pond do we dig?'],
+      [human, 'Which pond do we fill?'],
+    ] as const) {
+      const added = await send(GIVER, caller, { ...same, subject });
+      expect(added.status).toBe(200);
+      const read = jsonBody(added) as { items: { subject: string }[]; warnings?: string[] };
+      expect(read.items.map(item => item.subject)).toContain(subject);
+      advice.push(read.warnings?.some(each => each.startsWith('links without a meaning')) ?? 'none');
+    }
+    expect(advice).toEqual([true, 'none']);
+  });
+
+  test('a link named only where the page draws plain words, or nothing, is listed: a recommendation, a notice’s ask, a why that says the title again', async () => {
+    const links = [{ label: 'Plan', target: 'https://example.test/pond' }];
+    const listed = [['Links', '- [Plan](<https://example.test/pond>)']];
+    const said = 'Read https://example.test/pond';
+    const picked = await raisedWith('Is the pond plan right?', { recommendation: { decision: said }, links });
+    const notice = await raisedWith('The pond is planned.', {
+      kind: 'info',
+      ask: undefined,
+      howToResolve: said,
+      links,
+    });
+    const again = await raisedWith(said, { why: said, links });
+    expect([picked.tabs, notice.tabs, again.tabs]).toEqual([listed, listed, listed]);
+  });
+
+  test('an item whose links are all in its sentences gets no tab for them', async () => {
+    const { tabs } = await raisedWith('Is the greenhouse plan right?', {
+      why: 'Read [the plan](https://example.test/greenhouse).',
+      links: [{ label: 'Plan', target: 'https://example.test/greenhouse' }],
+    });
+    expect(tabs).toEqual([]);
+  });
+
+  test('a tab of the ferret called links keeps its words, and an item with no room for a tab more is still raised with its links', async () => {
+    const link = { label: 'Shed', target: 'https://example.test/shed' };
+    const own = await raisedWith('Which shed do we paint?', {
+      tabs: [{ id: 'links', name: 'links', body: 'My own.' }],
+      links: [link],
+    });
+    expect(own.tabs).toEqual([['links', 'My own.\n\n- [Shed](<https://example.test/shed>)']]);
+    const full = await raisedWith('Which fence do we mend?', {
+      whereWeAre: 'Two fences are down.',
+      tabs: [1, 2, 3, 4, 5].map(n => ({ id: `t${n}`, name: `Fence ${n}`, body: 'b' })),
+      links: [link],
+    });
+    expect(full.tabs).toHaveLength(6);
+    expect(full.tabs[0]).toEqual(['Where we are', 'Two fences are down.\n\n- [Shed](<https://example.test/shed>)']);
   });
 
   test('the situation and the facts land in the context, the full picture in a tab, and the ferret’s answer is a message', async () => {

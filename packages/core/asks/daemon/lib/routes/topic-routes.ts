@@ -23,9 +23,12 @@ import {
   TopicCreateSchema,
   TopicReplaceSchema,
   TOPIC_OWNER_WRITE_HEADER,
+  TOPIC_ROUTE_KEYS,
+  type TopicRouteKey,
   isOwner,
   requireOwner,
 } from '../../../contract/v2/index.ts';
+import { ferretOf } from '@ferretry/core-gate/contract';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
@@ -152,6 +155,26 @@ export function topicRoutes(
     }),
     'GET /v1/agendas': guarded(async call => {
       const topic = queryValue(call.request, 'topic');
+      // `?ferret=<id>` instead of a topic: the open items that ferret raised, each with its topic. A ferret reads only its own.
+      const ferret = queryValue(call.request, 'ferret');
+      if (topic === undefined && ferret !== undefined) {
+        const caller = ferretOf(call);
+        if (caller !== undefined && caller !== ferret)
+          throw new NoEffectError(403, 'a ferret reads only its own items', 'forbidden');
+        const [agendas, own] = await Promise.all([service.ownAgendas(ferret), service.ownTopics(ferret)]);
+        // The ferret's own open topics, each as a topic read gives it, so a page that lists them needs no route of the Topics plugin.
+        // While topics are off the field is left out and `topicsOff` says why (an older daemon says nothing).
+        return jsonResponse({
+          agendas,
+          ...(own === undefined
+            ? { topicsOff: true }
+            : {
+                topics: own.topics,
+                ...(own.unread.length === 0 ? {} : { topicsUnread: own.unread }),
+                ...(own.more ? { topicsMore: true } : {}),
+              }),
+        });
+      }
       if (topic === undefined) throw new NoEffectError(400, 'name the topic: ?topic=A12', 'invalid');
       const parsed = AskIdSchema.safeParse(topic);
       if (!parsed.success) throw new NoEffectError(400, 'the topic is not an ask id', 'invalid');
@@ -229,4 +252,20 @@ export function topicRoutes(
       return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
     }),
   } as const;
+}
+
+/**
+ * The routes of {@link topicRoutes} cut in two: the five of the topic object (`/v1/topics…`), which the Topics plugin declares and
+ * mounts, and the rest (the agenda's), which Asks still mounts. The handlers are the same ones; only who mounts them differs.
+ */
+export function splitObjectRoutes<R extends { readonly [K in TopicRouteKey]: RouteHandler }>(
+  all: R,
+): { readonly topics: { readonly [K in TopicRouteKey]: RouteHandler }; readonly rest: Omit<R, TopicRouteKey> } {
+  const topics = Object.fromEntries(TOPIC_ROUTE_KEYS.map(key => [key, all[key]])) as {
+    readonly [K in TopicRouteKey]: RouteHandler;
+  };
+  const rest = Object.fromEntries(
+    Object.entries(all).filter(([key]) => !(TOPIC_ROUTE_KEYS as readonly string[]).includes(key)),
+  ) as Omit<R, TopicRouteKey>;
+  return { topics, rest };
 }

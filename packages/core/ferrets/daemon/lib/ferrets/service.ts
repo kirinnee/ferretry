@@ -744,7 +744,7 @@ import type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
 /** Why a resume that found the ferret no longer in the state its caller expected was refused (W2-a). */
 /** The sentence when the harness's own question about a resume could not be answered: never read as a yes. */
 const RESUME_UNJUDGED =
-  'Ferretry could not check whether this conversation can be resumed on that login, so it was not moved. Nothing was changed.';
+  'Ferretry could not check whether this conversation can be resumed, so it was not stopped. Nothing was changed.';
 
 const NO_LONGER_OWED = 'it is no longer owed this resume: it was stopped, resumed or ended by something else first';
 

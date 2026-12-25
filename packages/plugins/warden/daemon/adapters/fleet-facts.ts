@@ -1,4 +1,9 @@
-import type { FerretPaneLimit } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretPaneLimit,
+  isRecordedHarness,
+  type RecordedFamily,
+  recordedFamilyOfKey,
+} from '@ferretry/core-ferrets/contract';
 import { RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { LoginFactsApi, UsageHeadroomApi, UsageSteadyReading } from '../../contract/others.ts';
 import type { FleetCredentialView, PackFleetFacts } from '../lib/foreign-pack.ts';
@@ -112,18 +117,31 @@ export class WardenFleetFacts {
           : [[runtime.wrapper, resolved.sentence] as const];
       }),
     );
-    return {
-      runtimes: catalog,
+    // TWO WORDS FOR ONE PROGRAM: a ferret's own record says the FAMILY (`claude`), the login list the plugin KEY (`claude-code`). The move compares
+    // the ferret's word with each login's (`auto-move.ts`) and a login's with its tool's, so both lists speak the family, here, together.
+    const runtimeRows = catalog.map(runtime => ({ ...runtime, harness: familyWord(runtime.harness) }));
+    const toolRows = tools.map(tool => ({ ...tool, harness: familyWord(tool.harness) }));
+    const result: PackFleetFacts = {
+      runtimes: runtimeRows,
       credentials,
-      tools,
+      tools: toolRows,
       unlaunchable: Object.fromEntries(refusals.flat()),
       paneLimits,
       now,
       ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
       reportedZone,
-    } as PackFleetFacts;
+    };
+    return result;
   }
 }
+
+/**
+ * The family a harness word stands for: a plugin KEY (`claude-code`) is its family (`claude`), a family word is itself. A word the
+ * family table has no row for (a third harness) stays as it is: it can never equal a family word, so no move is judged for it and it
+ * is never read as Claude. The one cast here is on that one branch, which cannot be typed.
+ */
+const familyWord = (word: string): RecordedFamily =>
+  recordedFamilyOfKey(word) ?? (isRecordedHarness(word) ? word : (word as RecordedFamily));
 
 /** What a provider answers, or `fallback` when it cannot answer. */
 async function settle<T>(read: () => Promise<T>, fallback: T): Promise<T> {

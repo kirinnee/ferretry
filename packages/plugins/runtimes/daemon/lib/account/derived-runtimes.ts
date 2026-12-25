@@ -126,8 +126,15 @@ export function pinRefusal(
 /** The profile and model set a derived runtime of a harness uses. */
 const defaultProfileName = (harness: HarnessKind): string => `ferretry-${harness}`;
 
-/** A login a person can start a ferret on now: signed in (or about to be refreshed). A key or endpoint is usable too. */
-const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_in';
+/**
+ * A login a person can start a ferret on now: signed in (or about to be refreshed). A key or endpoint is usable too.
+ *
+ * A login that ENDED (it WAS signed in and its sign-in was refused: `LoginView.ended`, which a login never signed in does not
+ * carry) keeps its runtime, listed and refused with "needs sign-in" like any runtime whose login needs it. Without it the
+ * ferrets on that login lost their runtime the moment the login ended, so nothing could say "this login ended" about them and
+ * the Warden never moved one (a real login with no runtime file of its own, the usual case, never fired).
+ */
+const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_in' || login.ended !== undefined;
 
 /**
  * The CLI a login's derived runtime runs: the first it drives (Claude first) that is installed here. `undefined` when the

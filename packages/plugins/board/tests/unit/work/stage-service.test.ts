@@ -13,6 +13,7 @@ import {
   BoardIndex,
   BoardUnavailableError,
   blockedBy,
+  bornTitle,
   danglingBy,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
@@ -97,6 +98,75 @@ describe('WorkService.triage', () => {
     should(helper.code).equal('forbidden');
     should(helper.message).containEql('You are a helper');
     should(stranger.code).equal('forbidden');
+  });
+
+  it('should name a task whose title is still cut from the wish, record it, and leave the wish as it was said', async () => {
+    const wishes = [
+      [
+        'I would like to type pebble count into the search box and find that note.',
+        'I Would Like to Type',
+        'Search finds counts',
+      ],
+      ['On the notes page it says "0 notes" while three are shown.', 'On the Notes Page It', 'Wrong note count'],
+    ] as const;
+    for (const [text, title, name] of wishes) {
+      should(bornTitle(text)).equal(title);
+      const world = workWorld([boardTask({ title, ask: { text, source: 'owner' } })]);
+
+      const answer = await world.work.triage(F1, { triage: triage(), title: name }, LEAD);
+
+      const task = stored(world, F1);
+      should(answer.card.title).equal(name);
+      should(task.title).equal(name);
+      should(task.ask.text).equal(text);
+      should(task.history.slice(-2)).containDeepOrdered([
+        { type: 'field-edited', field: 'title' },
+        { type: 'triaged' },
+      ]);
+    }
+  });
+
+  it('should keep a title somebody set, also one an earlier triage gave, and still write the triage', async () => {
+    const text = 'I would like to type pebble count into the search box.';
+    const ask = { text, source: 'owner' };
+    const given = workWorld([boardTask({ title: 'Pebble search', ask })]);
+    const twice = workWorld([boardTask({ title: 'I Would Like to Type', ask })]);
+
+    const kept = await given.work.triage(F1, { triage: triage(), title: 'Something else' }, LEAD);
+    await twice.work.triage(F1, { triage: triage(), title: 'Search finds counts' }, LEAD);
+    const again = await twice.work.triage(F1, { triage: triage({ size: 'medium' }), title: 'Another name' }, LEAD);
+
+    should(kept.card.title).equal('Pebble search');
+    should(stored(given, F1).history.map(event => event.type)).not.containEql('field-edited');
+    should(stored(given, F1).work.triage?.size).equal('small');
+    should(again.card.title).equal('Search finds counts');
+    should(stored(twice, F1).work.triage?.size).equal('medium');
+  });
+
+  it('should leave the title alone when none is given, and name a task that is still "New work"', async () => {
+    const plain = workWorld([
+      boardTask({
+        title: 'On the Notes Page It',
+        ask: { text: 'On the notes page it says "0 notes".', source: 'owner' },
+      }),
+    ]);
+    const unnamed = workWorld([boardTask({ title: 'New work' })]);
+
+    await plain.work.triage(F1, { triage: triage() }, LEAD);
+    await unnamed.work.triage(F1, { triage: triage(), title: 'Wrong note count' }, LEAD);
+
+    should(stored(plain, F1).title).equal('On the Notes Page It');
+    should(stored(plain, F1).history.map(event => event.type)).not.containEql('field-edited');
+    should(stored(unnamed, F1).title).equal('Wrong note count');
+  });
+
+  it('should give the task a route makes the new name too', async () => {
+    const text = 'I would like to sign in, and nobody can.';
+    const world = workWorld([boardTask({ title: bornTitle(text), ask: { text, source: 'owner' } })]);
+
+    await world.work.triage(F1, { triage: triage({ emergency: true }), title: 'Login is down' }, LEAD);
+
+    should(stored(world, F2).title).equal('Mitigate: Login is down');
   });
 
   it('should refuse a task that does not exist', async () => {

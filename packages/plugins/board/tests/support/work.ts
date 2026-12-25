@@ -1,4 +1,5 @@
 import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../contract/index.ts';
+import type { CourseRead } from '../../daemon/lib/work/course.ts';
 import {
   actorOf,
   type BoardCaller,
@@ -56,11 +57,13 @@ export const workWorld = (
     readonly firstWithdrawalLost?: boolean;
     /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
     readonly standingTopics?: boolean | 'throws' | 'raced';
+    /** Topics are switched off on this machine. */
+    readonly topicsOff?: true;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
-    /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. Absent: off. */
+    /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. `false`: Loops is off. Absent: nobody says. */
     readonly roundsInUse?: boolean;
     /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
     readonly repository?: string | null;
@@ -74,6 +77,8 @@ export const workWorld = (
     readonly answeringNow?: true;
     /** Asking about the same version of a plan again fails with this message. */
     readonly askedAnewFails?: string;
+    /** Whoever takes part in a task beside its own ferret (`board.course`); absent: nobody. */
+    readonly course?: Pick<CourseRead, 'hold'>;
     /** Loops is switched off, so no rounds can run; absent: it is live. */
     readonly loopsOff?: true;
   } = {},
@@ -100,6 +105,7 @@ export const workWorld = (
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
     reviews,
+    ...(options.course === undefined ? {} : { course: options.course }),
     rounds: roundRuns,
     ...(options.loops === undefined
       ? {}
@@ -177,7 +183,8 @@ export const workWorld = (
   };
   const standingMade: string[] = [];
   const topics: SpecTopics = {
-    fieldsOf: async topic => options.topics?.[topic.id],
+    off: () => options.topicsOff === true,
+    fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
     // A build with standing topics makes ONE per project and hands the same one back.
     standing: async project => {
       if (options.standingTopics === 'throws') throw new Error('asks is down');
@@ -195,10 +202,10 @@ export const workWorld = (
   };
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
-    ...(options.roundsInUse === true
+    ...(options.roundsInUse !== undefined
       ? {
           rounds: {
-            inUse: () => true,
+            inUse: () => options.roundsInUse === true,
             repositoryOf: async () => options.repository ?? (options.repository === null ? null : 'pebble/garden'),
           },
         }

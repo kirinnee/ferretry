@@ -30,6 +30,14 @@ interface TopicFacts {
   readonly openAgendas: number;
 }
 
+/** What an open Inbox row says of itself: enough to know whether its answer button may be drawn, whatever topic it is on or none. */
+export interface OpenRow {
+  readonly id: string;
+  readonly type: string;
+  readonly state: string;
+  readonly waiting?: string | undefined;
+}
+
 export interface TopicsSnapshot {
   readonly facts: ReadonlyMap<string, TopicFacts>;
   /** An agenda id to the topic it is on, for the chip an Inbox row shows. */
@@ -60,7 +68,14 @@ export class TopicIndex {
   getSnapshot = (): TopicsSnapshot => this.#snapshot;
 
   /** Reads the topics in `ids` again unless `signature` (what the caller saw change) is the one already read. */
-  async refresh(client: AgendaCall, ids: readonly string[], signature: string): Promise<void> {
+  async refresh(
+    client: AgendaCall,
+    ids: readonly string[],
+    signature: string,
+    open: readonly OpenRow[] = [],
+    /** Topics are switched off: an item with a page of a topic is opened, never answered on its row (`agenda-reply.ts`). */
+    topicsOff = false,
+  ): Promise<void> {
     if (signature === this.#signature) return;
     this.#signature = signature;
     const generation = ++this.#generation;
@@ -84,6 +99,11 @@ export class TopicIndex {
       }
     };
     await Promise.all(Array.from({ length: Math.min(TOPIC_READ_CONCURRENCY, wanted.length) }, worker));
+    // An agenda no read topic holds (an item on no topic, or topics off) is still on the owner's turn: its button is read from the open
+    // row itself, so it never depends on a topic being there to be read.
+    for (const row of open)
+      if (row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner' && !topicOfAgenda.has(row.id))
+        answerables.push(row.id);
     // A newer refresh began while this one read: its answer is the one that counts.
     if (generation !== this.#generation) return;
     // The chips and counts draw now (the buttons keep what they stood for, each guarded at its tap); each round is read next.
@@ -94,7 +114,7 @@ export class TopicIndex {
     const reader = async (): Promise<void> => {
       for (let index = step++; index < rounds.length; index = step++) {
         const id = rounds[index] as string;
-        const round = await readShown(client, id);
+        const round = await readShown(client, id, topicsOff);
         if (round !== undefined) shown.set(id, round);
       }
     };

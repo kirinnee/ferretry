@@ -52,7 +52,7 @@ describe('which account a folder pushes as (one resolver)', () => {
   });
   test('every clone a grouped repository holds gets the repository’s account, not only the first', async () => {
     const projects = [
-      project('/work/nitroso', {
+      project('/work/lantern', {
         accounts: ['github-1'],
         repos: [
           { path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] },
@@ -60,22 +60,22 @@ describe('which account a folder pushes as (one resolver)', () => {
         ],
       }),
     ];
-    expect((await accountForFolder('/work/nitroso/argon', projects, everyone))?.account).toBe('github-1');
-    expect((await accountForFolder('/work/nitroso/argon-2', projects, everyone))?.account).toBe('github-1');
-    expect((await accountForFolder('/work/nitroso/argon-2/src', projects, everyone))?.account).toBe('github-1');
+    expect((await accountForFolder('/work/lantern/argon', projects, everyone))?.account).toBe('github-1');
+    expect((await accountForFolder('/work/lantern/argon-2', projects, everyone))?.account).toBe('github-1');
+    expect((await accountForFolder('/work/lantern/argon-2/src', projects, everyone))?.account).toBe('github-1');
   });
   test('a folder that is not one of the grouped checkouts still gets nothing', async () => {
     const projects = [
-      project('/elsewhere/nitroso', {
+      project('/elsewhere/lantern', {
         accounts: ['github-1'],
         repos: [{ path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] }],
       }),
     ];
     // Git says a clone nobody registered (inside the project folder or not) has a common directory of its own.
     const own: CommonDirectory = async folder => `${folder.split('/src')[0]}/.git`;
-    expect(await resolveAccount('/elsewhere/nitroso/argon-3', projects, everyone, own)).toBeUndefined();
+    expect(await resolveAccount('/elsewhere/lantern/argon-3', projects, everyone, own)).toBeUndefined();
     expect(await resolveAccount('/elsewhere/other-clone', projects, everyone, own)).toBeUndefined();
-    expect((await resolveAccount('/elsewhere/nitroso/argon-2', projects, everyone, own))?.account).toBe('github-1');
+    expect((await resolveAccount('/elsewhere/lantern/argon-2', projects, everyone, own))?.account).toBe('github-1');
   });
   test('two projects that both hold a clone of one repository stay ambiguous: refused', async () => {
     const projects = [
@@ -341,9 +341,9 @@ describe('one folder resolves to one account with ONE disk read (no spawn per ch
     };
     return { commonDirectory, asked };
   };
-  const nitroso = project('/work/nitroso', {
+  const lantern = project('/work/lantern', {
     accounts: ['github-1'],
-    git: { commonDirectory: '/work/nitroso/.git' },
+    git: { commonDirectory: '/work/lantern/.git' },
     repos: Array.from({ length: 16 }, (_, index) => ({
       path: `repo-${String(index)}`,
       checkouts: 6,
@@ -354,23 +354,23 @@ describe('one folder resolves to one account with ONE disk read (no spawn per ch
   });
 
   test('a clone of a project of about 95 checkouts asks Git about the folder only', async () => {
-    const world = counted([nitroso]);
-    const found = await resolveAccount('/work/nitroso/repo-9-4/src', [nitroso], everyone, world.commonDirectory);
+    const world = counted([lantern]);
+    const found = await resolveAccount('/work/lantern/repo-9-4/src', [lantern], everyone, world.commonDirectory);
     expect(found?.account).toBe('github-1');
-    expect(world.asked).toEqual(['/work/nitroso/repo-9-4/src']);
+    expect(world.asked).toEqual(['/work/lantern/repo-9-4/src']);
   });
 
   test('a folder in no repository, or in one nobody registered, asks once and gets nothing', async () => {
-    const world = counted([nitroso]);
-    expect(await resolveAccount('/home/me/other', [nitroso], everyone, world.commonDirectory)).toBeUndefined();
+    const world = counted([lantern]);
+    expect(await resolveAccount('/home/me/other', [lantern], everyone, world.commonDirectory)).toBeUndefined();
     expect(world.asked).toHaveLength(1);
     const foreign: CommonDirectory = async () => '/home/me/other/.git';
-    expect(await resolveAccount('/home/me/other', [nitroso], everyone, foreign)).toBeUndefined();
+    expect(await resolveAccount('/home/me/other', [lantern], everyone, foreign)).toBeUndefined();
   });
 
   test('the 2nd clone of a grouped repository that is PINNED to another account gets that pin', async () => {
     const projects = [
-      project('/work/nitroso', {
+      project('/work/lantern', {
         accounts: ['github-1'],
         repos: [
           { path: 'argon', account: 'github-2', checkouts: 3, checkoutPaths: ['argon', 'argon-2', 'wt/argon-3'] },
@@ -379,9 +379,9 @@ describe('one folder resolves to one account with ONE disk read (no spawn per ch
       }),
     ];
     const own = async (folder: string) => `${folder.split('/src')[0]}/.git`;
-    expect((await resolveAccount('/work/nitroso/argon-2/src', projects, everyone, own))?.account).toBe('github-2');
-    expect((await resolveAccount('/work/nitroso/wt/argon-3', projects, everyone, own))?.account).toBe('github-2');
-    expect((await resolveAccount('/work/nitroso/zinc', projects, everyone, own))?.account).toBe('github-1');
+    expect((await resolveAccount('/work/lantern/argon-2/src', projects, everyone, own))?.account).toBe('github-2');
+    expect((await resolveAccount('/work/lantern/wt/argon-3', projects, everyone, own))?.account).toBe('github-2');
+    expect((await resolveAccount('/work/lantern/zinc', projects, everyone, own))?.account).toBe('github-1');
   });
 
   test('a repository from elsewhere is matched on the common directory it was added with, and a work tree of it too', async () => {

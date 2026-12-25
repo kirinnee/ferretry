@@ -21,7 +21,7 @@ export class LineAsks {
   async ask(
     task: Task,
     held: HeldLine,
-    topic: AskRef,
+    topic: AskRef | null,
     stop: LeadStop,
     { ferret, kept }: { readonly ferret: string | undefined; readonly kept: boolean },
   ): Promise<string> {
@@ -43,7 +43,7 @@ export class LineAsks {
             stop.code === 'gone'
               ? `Find a new ferret for ${clipAtWord(task.title, 28)}`
               : `${named === undefined ? `The ferret of ${clipAtWord(task.title, 22)}` : named} has stopped.`,
-          topic: AskIdSchema.parse(topic.id),
+          ...(topic === null ? {} : { topic: AskIdSchema.parse(topic.id) }),
           premise: `${did} ${name}, but ${named ?? 'its ferret'} ${stop.code === 'gone' ? 'is gone' : 'does not run'}.`,
           context: `Why: ${stop.why}.`,
           whereWeAre: `${name} waits: ${stop.why}.`,

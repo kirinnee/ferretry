@@ -78,6 +78,8 @@ import {
   requireOwnerOrRaiser,
   WARDEN_RAISER,
   doneStepsOf,
+  deliveryText,
+  type StepsNote,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
@@ -138,7 +140,6 @@ import {
   sameReply,
 } from './agenda-answers.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
-import { deliveryText, type StepsNote } from './delivery-text.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
 export interface AsksServiceDeps {
@@ -241,7 +242,7 @@ function refuseObject(row: AskDb, verb: string, via: 'agenda' | undefined): void
     );
   if (row.kind === 'agenda' && AGENDA_REFUSES.has(verb))
     throw new AskRefusedError(
-      `${ref} is an agenda: reply through POST /v1/agendas/${ref}/answer (fy topic agenda answer), which checks the reply against the round`,
+      `${ref} is an agenda: reply through POST /v1/agendas/${ref}/answer (fy agenda doc answer), which checks the reply against the round`,
       'invalid',
     );
 }
@@ -347,7 +348,7 @@ export class AsksService {
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
     return this.#deps.tellers.has(caller)
-      ? { ...api, tell: (ferret, text, sendId) => this.tell(caller, ferret, text, sendId) }
+      ? { ...api, tell: (ferret, text, sendId, options) => this.tell(caller, ferret, text, sendId, options) }
       : api;
   }
 
@@ -721,10 +722,10 @@ export class AsksService {
     const found = parsed.success ? await readDocument(this.#deps.store, idNumber(parsed.data)) : undefined;
     if (found === undefined) return undefined;
     requireOwnerOrRaiser(by, found.row.raiser);
-    // An agenda has its own document (`fy agenda show --yaml` reads the item, `fy topic agenda show` the old shape): this one is for the other asks.
+    // An agenda has its own document (`fy agenda show --yaml` reads the item, `fy agenda doc show` the old shape): this one is for the other asks.
     if (found.row.kind === 'agenda')
       throw new AskRefusedError(
-        `${ref} is an agenda made the old way (no about, where or need): read it with \`fy topic agenda show ${ref} --yaml\``,
+        `${ref} is an agenda made the old way (no about, where or need): read it with \`fy agenda doc show ${ref} --yaml\``,
         'invalid',
       );
     return found.read;
@@ -1021,7 +1022,13 @@ export class AsksService {
     return found;
   }
 
-  async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {
+  async tell(
+    caller: string,
+    ferret: string,
+    text: string,
+    sendId: string,
+    options?: { readonly hold?: true },
+  ): Promise<'queued' | 'known'> {
     const digest = digestOf('tell', [ferret, text]);
     const done = unwrap(
       await this.#deps.store.commit({
@@ -1032,7 +1039,12 @@ export class AsksService {
           {
             effectId: `tell:${caller}:${sendId}`,
             kind: 'deliver',
-            payload: JSON.stringify({ ferret, text, at: this.#deps.clock.now() }),
+            payload: JSON.stringify({
+              ferret,
+              text,
+              at: this.#deps.clock.now(),
+              ...(options?.hold === true ? { hold: true } : {}),
+            }),
           },
         ],
       }),

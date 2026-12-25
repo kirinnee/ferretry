@@ -153,6 +153,12 @@ describe('what keeps the plan and the yes as they were', () => {
   it('should take the plan at once when a stored "loop: yes" stands and Loops is switched off later: the gate is off then, nothing stands still', async () => {
     const { answer, world } = await asked(tiny(), decidedAs('off', said('yes')));
     should(answer.approval).containEql({ state: 'approved', approver: 'none' });
+
+    const off = workWorld([atSpec(tiny())], { loops: decidedAs('off', said('yes')), roundsInUse: false });
+    const { approval } = await off.spec.write(F1, { markdown: THREE_LINES }, LEAD);
+    should(approval.reasons).eql([
+      { code: 'tiny-with-loop', text: 'it is tiny, low risk and clear: its short plan is taken at once' },
+    ]);
     should((world.store.cards.get(F1) as Task).work?.stage).equal('work');
   });
 

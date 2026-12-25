@@ -17,16 +17,16 @@ const server = (entry: object = BUILD) => ({ mcpServers: { build: entry } });
 
 /** Five folders: a repository and a worktree of it, a second clone of it, a fork, and a repository of the same organization. */
 const FOLDERS: Record<string, RepoFacts> = {
-  '/w/app': { common: '/w/app/.git', top: '/w/app', origin: 'git@github.com:Liftoff/app.git', branch: 'main' },
+  '/w/app': { common: '/w/app/.git', top: '/w/app', origin: 'git@github.com:Office/app.git', branch: 'main' },
   // Another checkout of the clone, on the same branch name (detached heads and a re-created worktree can).
-  '/w/app-wt2': { common: '/w/app/.git', top: '/w/app-wt2', origin: 'git@github.com:Liftoff/app.git', branch: 'main' },
+  '/w/app-wt2': { common: '/w/app/.git', top: '/w/app-wt2', origin: 'git@github.com:Office/app.git', branch: 'main' },
   '/w/other': { common: '/w/other/.git', origin: 'https://github.com/other/thing.git', branch: 'main' },
-  '/w/app-wt': { common: '/w/app/.git', origin: 'git@github.com:Liftoff/app.git', branch: 'feature' },
-  '/w/app-clone': { common: '/w/app-clone/.git', origin: 'https://github.com/liftoff/app', branch: 'main' },
+  '/w/app-wt': { common: '/w/app/.git', origin: 'git@github.com:Office/app.git', branch: 'feature' },
+  '/w/app-clone': { common: '/w/app-clone/.git', origin: 'https://github.com/office/app', branch: 'main' },
   '/w/fork': { common: '/w/fork/.git', origin: 'https://github.com/someone/app.git', branch: 'main' },
-  '/w/api': { common: '/w/api/.git', origin: 'https://github.com/liftoff/api.git', branch: 'main' },
+  '/w/api': { common: '/w/api/.git', origin: 'https://github.com/office/api.git', branch: 'main' },
   '/w/scratch': { common: '/w/scratch/.git', branch: 'main' },
-  '/w/detached': { common: '/w/detached/.git', origin: 'https://github.com/liftoff/detached.git' },
+  '/w/detached': { common: '/w/detached/.git', origin: 'https://github.com/office/detached.git' },
 };
 
 const subject = (folder: string): McpCatalogSubject => ({
@@ -122,7 +122,7 @@ describe('a GitHub organization', () => {
   test('approving at that scope trusts the approved server in every repository of the organization, once it is listed', async () => {
     const w = world();
     expect(await w.approve('/w/app', 'org')).toMatchObject({ changed: true, scope: 'org' });
-    expect(w.orgs.effective()).toEqual(['liftoff']);
+    expect(w.orgs.effective()).toEqual(['office']);
 
     expect(await w.runs('/w/api')).toEqual(['build']);
     expect(await w.runs('/w/app-wt')).toEqual(['build']);
@@ -145,13 +145,13 @@ describe('a GitHub organization', () => {
     expect(await w.runs('/w/app')).toEqual(['build']);
     expect(await w.runs('/w/api')).toEqual(['build']);
 
-    await orgs.remove('liftoff');
+    await orgs.remove('office');
     expect(await w.runs('/w/api')).toEqual([]);
     expect((await w.catalog.trust()).items[0]).toMatchObject({ scope: 'org', org: 'absent' });
   });
 
   test('an organization somebody listed by hand covers its repositories but approves no server by itself', async () => {
-    const w = world({}, new FakeOrgs(['Liftoff']));
+    const w = world({}, new FakeOrgs(['Office']));
     expect(await w.runs('/w/api')).toEqual([]);
     expect(await w.catalog.trustContext('/w/api')).toMatchObject({ covered: 'org' });
 
@@ -162,9 +162,9 @@ describe('a GitHub organization', () => {
   });
 
   test('an organization already listed is not listed twice', async () => {
-    const w = world({}, new FakeOrgs(['liftoff']));
+    const w = world({}, new FakeOrgs(['office']));
     await w.approve('/w/app', 'org');
-    expect(w.orgs.effective()).toEqual(['liftoff']);
+    expect(w.orgs.effective()).toEqual(['office']);
   });
 });
 
@@ -237,9 +237,9 @@ describe('the ask', () => {
   test('says which repository it is, what covers it and which scopes can be picked', async () => {
     const w = world();
     expect(await w.catalog.trustContext('/w/app')).toEqual({
-      origin: 'github.com/liftoff/app',
+      origin: 'github.com/office/app',
       branch: 'main',
-      org: 'liftoff',
+      org: 'office',
       scopes: ['branch', 'repo', 'org'],
       defaultScope: 'repo',
       defaultRides: true,
@@ -267,7 +267,7 @@ describe('what was approved, narrowed and taken back', () => {
     const { items } = await w.catalog.trust();
     expect(items.map(item => [item.label, item.scope, item.rides, item.where, item.narrow])).toEqual([
       ['/w/scratch/.git', 'branch', false, 'main', []],
-      ['github.com/liftoff/app', 'repo', true, undefined, ['branch', 'exact']],
+      ['github.com/office/app', 'repo', true, undefined, ['branch', 'exact']],
     ]);
     expect(items[1]?.servers).toEqual(['build']);
   });
@@ -318,7 +318,7 @@ describe('what was approved, narrowed and taken back', () => {
   });
 
   test('an organization listed by hand has no approval to narrow, only to take back', async () => {
-    const w = world({}, new FakeOrgs(['liftoff']));
+    const w = world({}, new FakeOrgs(['office']));
     const item = (await w.catalog.trust()).items[0];
     expect(item).toMatchObject({ scope: 'org', servers: [], narrow: [] });
     await expect(w.catalog.narrow(item?.id ?? '', 'repo')).rejects.toMatchObject({ status: 404 });
@@ -523,7 +523,7 @@ describe('which organization is waiting', () => {
     await w.approve('/w/app', 'org');
 
     const byLabel = Object.fromEntries((await w.catalog.trust()).items.map(item => [item.label, item.org]));
-    expect(byLabel).toEqual({ liftoff: 'waiting', other: 'absent' });
+    expect(byLabel).toEqual({ office: 'waiting', other: 'absent' });
   });
 });
 

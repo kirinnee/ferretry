@@ -3,6 +3,7 @@
  * read again, and that read fails for as long as the machine is away. The list that was read stays what the page draws from.
  */
 import { describe, expect, test } from 'bun:test';
+import { PluginsChanged } from '@ferretry/kernel/contract';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import { inventoryFromAnswer } from '../../../src/client/inventory.ts';
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
@@ -185,6 +186,32 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
     await until(() => transport.sockets.length === 1, 'the stream');
     client.stop();
   }, 60_000);
+
+  test('a stream that waited for the list is dialled before the feed, also when a subscriber comes the moment it answers', async () => {
+    const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
+    if (remembered.kind !== 'read') throw new Error('not a list');
+    const dialled: string[] = [];
+    class Ordered extends FakeTransport {
+      override events(...asked: Parameters<FakeTransport['events']>): () => void {
+        dialled.push('feed');
+        return super.events(...asked);
+      }
+      override socket(...asked: Parameters<FakeTransport['socket']>) {
+        dialled.push(asked[0]);
+        return super.socket(...asked);
+      }
+    }
+    const transport = new Ordered((request: TransportRequest) =>
+      request.path === '/v1/plugins' ? json(inventoryOf(compiled)) : json({}, 404),
+    );
+    const client = new DaemonClient({ transport, surfaces: compiled, remembered });
+    client.onChange(() => void client.forPackage('board').subscribe(PluginsChanged, () => {}));
+    client.forPackage('board').socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
+    void client.start();
+    await until(() => dialled.length === 2, 'the stream and the feed');
+    expect(dialled).toEqual(['/v1/board/stream', 'feed']);
+    client.stop();
+  });
 
   test('and stays when the machine then goes away too', async () => {
     let failure = (): never => {

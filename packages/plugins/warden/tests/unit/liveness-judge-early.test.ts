@@ -201,18 +201,23 @@ describe('no model answered', () => {
 });
 
 describe('time that counts for no verdict counts for no question', () => {
-  it('asks nothing of a declared wait, a ferret whose turn is over, one on long work it declared, or an interactive one', async () => {
+  it('asks nothing of a declared wait, a ferret whose turn is over, or one on long work it declared', async () => {
     const until = new Date(NOW + 4 * 3_600_000).toISOString();
     for (const held of [
       target({ waiting: true }),
       target({ turnState: 'your-turn' }),
       target({ workingUntil: until }),
-      target({ mode: 'interactive' }),
     ]) {
       const judged = await run({ judge: () => 'stuck', targets: [held], looks: 4 * 60 });
       should(judged.asked).deepEqual([]);
       should(judged.events).deepEqual([]);
     }
+  });
+
+  it('asks nothing of a ferret the owner drives and never nudges it: it is only seen, so no frozen mark is a message', async () => {
+    const judged = await run({ judge: () => 'stuck', targets: [target({ mode: 'interactive' })], looks: 4 * 60 });
+    should(judged.asked).deepEqual([]);
+    should(judged.events.filter(event => !event.endsWith(':frozen'))).deepEqual([]);
   });
 
   it('asks nothing while the owner holds the ferret, and asks once the hold is over', async () => {

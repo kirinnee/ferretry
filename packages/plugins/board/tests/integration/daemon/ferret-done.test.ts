@@ -278,7 +278,7 @@ describe('the owner’s own ask is triaged before a helper claims it (real daemo
 
     expect(claim.status).not.toBe(200);
     expect(claim.body).toContain(
-      `fy task triage &${id} --kind <find-out|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high>`,
+      `fy task triage ${id} --kind <find-out|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high>`,
     );
     expect(claim.body).toContain('a `--no <question>` answer needs `--discovery <inquiry>`');
     expect(task.work.stage).toBe('triage');
@@ -489,7 +489,7 @@ describe('the notice for a task still in New, followed with the real fy', () => 
     const heard = (await heardBy('lead', `&${task.id} is still in New`)).join('\n');
     console.log(`lead heard:\n${heard}`);
     expect(first.code).toBe(0);
-    expect(heard).toContain(`fy task triage &${task.id} --kind`);
+    expect(heard).toContain(`fy task triage ${task.id} --kind`);
     expect(await stageOf(task.id)).toBe('triage');
 
     await fy('lead', 'task', 'triage', `&${task.id}`, '--kind', 'make', '--size', 'tiny', '--risk', 'low');
@@ -519,8 +519,8 @@ describe('the notice for a task still in New, followed with the real fy', () => 
     await fy('helper', 'signal', 'done', 'shipped it');
     const heard = (await heardBy('lead', `&${child.id} is still in New`)).join('\n');
     console.log(`lead heard about the helper:\n${heard}`);
-    expect(heard).toContain(`fy task stage &${child.id} built`);
-    expect(heard).toContain(`fy task stage &${child.id} done`);
+    expect(heard).toContain(`fy task stage ${child.id} built`);
+    expect(heard).toContain(`fy task stage ${child.id} done`);
     expect(heard).toContain('Do not run `fy signal done`');
     expect(await stageOf(child.id)).toBe('triage');
 

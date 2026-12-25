@@ -209,12 +209,12 @@ async function bootOn(port: number): Promise<void> {
   }
 }
 
-/** `work: on` through the config route as the host's admin token (the person at the machine), then a restart: the plugins are chosen at boot. */
+/** `work: on`, and Loops on beside it (it starts off), through the config route as the host's admin token (the person at the machine), then a restart: the plugins are chosen at boot. */
 async function turnWorkOn(): Promise<void> {
   const put = await fetch(`${env.FY_URL}/v1/config/file`, {
     method: 'PUT',
     headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
-    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }),
+    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\nplugins:\n  loops: on\n' }),
   });
   if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
   await stop();
@@ -493,6 +493,10 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('taskSupersede', ids.supersede);
     const after = await fy(['task', 'show', ids.supersede, '--json']);
     expect(stageOf(after.out)).toBe('spec');
+  }, 90_000);
+
+  test('resume: the lead names a ferret and the daemon takes it up (its login is not signed in here, so the launch itself is refused)', async () => {
+    await type('ferretResume', ids.round, { refusal: /was not started: Login claude-you needs sign-in/u });
   }, 90_000);
 
   test('every key of the table was run, as the one it is for', () => {

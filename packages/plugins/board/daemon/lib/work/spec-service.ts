@@ -70,7 +70,15 @@ import { isBeingBuilt, isFinished } from './fits-judge.ts';
 import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
-import { CHANGE_FOR_LOOP, DONE_BY_MERGE, LOOP_BUT_MERGE, loopLine, OWNER_WANTS_LOOP } from './loop-decisions.ts';
+import {
+  CHANGE_FOR_LOOP,
+  DONE_BY_MERGE,
+  LOOP_BUT_MERGE,
+  loopLine,
+  MERGED_GREEN,
+  OWNER_WANTS_LOOP,
+} from './loop-decisions.ts';
+import { neverTiny, neverTinyByMerge, planFirst } from './never-tiny.ts';
 import { asksMergedGreen, builtByMerge } from './github-moves.ts';
 import {
   approvalAnswer,
@@ -83,11 +91,14 @@ import {
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
 import { isStandingTopic, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
+import { wholeOfTheFour } from './unseen.ts';
 
 export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
 
 export interface SpecTopics {
+  /** Whether topics are switched off on this machine: the owner is then asked with no topic, never not at all. */
+  off(): boolean;
   /** The topic's fields; `undefined` for an id that is no live topic (or a build with no topics): read as no word and no pins. */
   fieldsOf(topic: AskRef): Promise<TopicFields | undefined>;
   /**
@@ -99,8 +110,8 @@ export interface SpecTopics {
 
 export interface SpecApprovalDraft {
   readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind' | 'triage'> };
-  /** The topic the agenda is raised on: the task's own top task's. */
-  readonly topic: AskRef;
+  /** The topic the agenda is raised on: the task's own top task's. None: topics are off, and the question stands on none. */
+  readonly topic: AskRef | undefined;
   readonly version: number;
   /** The stored text of exactly that version: what the owner is shown is what the yes is for. */
   readonly markdown: string;
@@ -114,6 +125,8 @@ export interface SpecApprovalDraft {
   readonly noLoop?: true;
   /** The merge builds it (`Built check: merged green`): no round reads such a plan, so nothing may promise another ferret's check here either. */
   readonly byMerge?: true;
+  /** Loops is off: the item says no word of a loop, of rounds or of another ferret's check. */
+  readonly loopsOff?: true;
   /** The item of this same version that was taken back because the loop answer turned: this one takes its place. */
   readonly after?: string;
 }
@@ -121,6 +134,8 @@ export interface SpecApprovalDraft {
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
 export interface AutonomyDraft {
   readonly topic: AskRef;
+  /** Loops is off: the item says no word of rounds. */
+  readonly loopsOff?: true;
 }
 
 /**
@@ -156,6 +171,8 @@ export interface SpecEffects {
    * when the lead could not be told FOR NOW: the answer is then not finished and its caller tries it again.
    */
   told?(event: SpecTold): Promise<void>;
+  /** What `ferret` does now that its plan is taken and the task is at work: start the rounds, when a loop was decided and one can run. */
+  nextStep?(task: Task, ferret: string): Promise<string | undefined>;
   /**
    * What the rounds need to be asked at a write. Absent: no such check, as before.
    */
@@ -259,6 +276,12 @@ const roundsNote = (changes: readonly string[], after = ''): string =>
     .filter(part => part !== '')
     .join(' ');
 
+/** Why a tiny plan is taken at once where Loops is off. */
+const TINY_PLAN_TAKEN = 'it is tiny, low risk and clear: its short plan is taken at once';
+
+/** Why the plan of a ferret's own idea comes to the owner where topics are off: there is no topic whose word it could be. */
+const AGENT_PLAN_ASKS = 'a ferret’s own idea: its plan comes to the owner';
+
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
 
@@ -338,7 +361,18 @@ export class SpecService {
     if (done.version > 1)
       await this.asks.withdraw(specEntry(id, done.version - 1), 'superseded').catch(() => undefined);
     if (done.current) await this.ensureAsks(done.task, caller);
-    return done.response;
+    return await this.withNext(done, caller);
+  }
+
+  /** The answer with the next step in it, for a ferret whose plan was just taken: "at work" alone was read as "build it yourself". */
+  private async withNext(
+    done: { readonly task: Task; readonly response: WorkSpecResponse },
+    caller: BoardCaller,
+  ): Promise<WorkSpecResponse> {
+    if (caller.kind !== 'ferret' || done.response.approval.state !== 'approved' || done.task.work.stage !== 'work')
+      return done.response;
+    const next = await this.effects.nextStep?.(done.task, caller.ferret).catch(() => undefined);
+    return next === undefined ? done.response : { ...done.response, next };
   }
 
   /** The open-work list of a task: what its plan must say how it fits (`## Fits with the open work`); `undefined` when the plan is not asked. */
@@ -409,7 +443,7 @@ export class SpecService {
     // The topic's own word comes AFTER the owner's yes (and after the lead was told), as its own item, never before: only the owner's yes
     // to a plan that needed him can be the second one.
     if (caller.kind === 'owner' && neededOwner) await this.topicWord(done.task, caller);
-    return done.response;
+    return await this.withNext(done, caller);
   }
 
   /**
@@ -895,7 +929,7 @@ export class SpecService {
    * A make task that rounds will build has its plan put in the form the rounds read (`readyForRounds`) before it is stored or asked of the
    * owner, and is refused when the rounds still could not read it, ALL faults at once, with the lines to copy (the rounds refuse the same
    * text with the same words). Left alone: a quick task, another kind, a spec
-   * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds; refused when the owner said "use a loop"),
+   * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds; refused when the owner said "use a loop", and for what always gets a second look),
    * and any case where rounds are not in use.
    */
   private async shapedForRounds(
@@ -908,6 +942,8 @@ export class SpecService {
       return { markdown, changes: [], after: '' };
     if (asksMergedGreen(markdown)) {
       if (await this.ownerWantsLoop(held.id)) throw new BoardError('invalid', OWNER_WANTS_LOOP);
+      const never = (await this.loopIsYes(held.id)) ? neverTinyByMerge(held) : undefined;
+      if (never !== undefined) throw new BoardError('invalid', never);
       return { markdown, changes: [], after: '' };
     }
     // Where CI could run is asked of the project only when the plan names a CI check: nothing else needs the answer.
@@ -944,7 +980,17 @@ export class SpecService {
     const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic);
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
-    const word = topic !== undefined && isStandingTopic(topic) ? 'ask' : fields?.autonomy;
+    // And a task about one of the four always comes to the owner, whoever had the idea and whatever the topic says. Two do not ask: what stops the
+    // harm of an emergency, and a part of a task about the SAME one of the four that has the owner's yes already (nobody is asked twice for one thing).
+    const deed =
+      (work.kind === 'make' || work.kind === 'act') && work.origin?.kind !== 'mitigation' ? neverTiny(task) : undefined;
+    const whole =
+      deed === undefined ? undefined : await wholeOfTheFour(task, async id => await this.ports.store.get(id));
+    const saidYes =
+      whole?.work.spec?.approved?.via === 'owner' && deed !== undefined && neverTiny(whole)?.what === deed.what;
+    const always = saidYes ? undefined : deed;
+    const asks = always !== undefined || (topic !== undefined && isStandingTopic(topic));
+    const word = asks ? 'ask' : fields?.autonomy;
     const input = approvalInputOf(
       {
         kind: work.kind,
@@ -964,7 +1010,17 @@ export class SpecService {
     );
     const result = whoApproves(input);
     const besidesNew = whoApproves({ ...input, decisions: input.decisions.filter(each => each !== 'new') }).reasons;
-    return { approver: result.approver, reasons: result.reasons, besidesNew, topic, autonomy: word };
+    const off = this.loopsOff().loopsOff === true;
+    const reasons = result.reasons.map(reason =>
+      always !== undefined && reason.code === 'topic-asks'
+        ? { ...reason, text: `it is about ${always.what}: such a task always comes to the owner` }
+        : reason.code === 'topic-asks' && this.topics.off()
+          ? { ...reason, text: AGENT_PLAN_ASKS }
+          : off && reason.code === 'tiny-with-loop'
+            ? { ...reason, text: TINY_PLAN_TAKEN }
+            : reason,
+    );
+    return { approver: result.approver, reasons, besidesNew, topic, autonomy: word };
   }
 
   /**
@@ -1050,7 +1106,8 @@ export class SpecService {
 
   /**
    * The owner's yes is asked on his agenda ON THE TASK'S TOPIC, and the topic's own word once. Both are idempotent by their entry.
-   * A task with no topic has no agenda to ask on: its decision block stands and `fy task approve` as the owner says the yes. A
+   * With topics OFF it is asked on no topic, and the task is put on none. With topics on, a task that no topic could be made for asks
+   * nothing: its decision block stands and `fy task approve` as the owner says the yes. A
    * question that cannot be raised never takes the spec down with it: the spec is written, so a note on the task says what failed.
    * Answers whether the owner's yes was asked for: not when it failed, and not when this plan needs none.
    */
@@ -1063,19 +1120,20 @@ export class SpecService {
     if (spec === undefined) return false;
     if (task.work?.stage !== 'spec' || spec.approved !== undefined) return false;
     let decided = await this.decide(task, spec.markdown ?? '');
-    if (decided.topic === undefined && decided.approver === 'owner') {
+    const topicsOff = this.topics.off();
+    if (decided.topic === undefined && decided.approver === 'owner' && !topicsOff) {
       // Not started from a topic of its own: the project's one standing approvals topic carries it (the top task holds the topic).
       if (await this.putOnStandingTopic(task, caller)) {
         const placed = (await this.ports.store.get(task.id)) ?? task;
         decided = await this.decide(placed, spec.markdown ?? '');
       }
     }
-    if (decided.topic === undefined) {
+    if (decided.topic === undefined && !topicsOff) {
       if (decided.approver === 'owner')
         await this.noteFailure(
           task.id,
           caller,
-          `spec version ${String(spec.version)} needs the owner's yes but no topic could be made to ask it on: say the yes with fy task approve`,
+          `spec version ${String(spec.version)} needs the owner's yes, but the question could not be raised (no topic could be made for it): say the yes with fy task approve`,
         );
       return false;
     }
@@ -1083,23 +1141,27 @@ export class SpecService {
       if (decided.approver === 'owner') {
         const loop = await this.loopDecisionOf(task.id);
         const byMerge = builtByMerge(task);
+        const looped = loop?.loop === 'yes';
+        const lines =
+          loop === undefined
+            ? []
+            : [
+                loopLine(loop, again?.teller),
+                ...(byMerge && looped ? [LOOP_BUT_MERGE] : []),
+                ...(byMerge && looped && loop.by === 'ferret' ? [CHANGE_FOR_LOOP] : []),
+              ];
+        const checked = looped && !byMerge && task.work.kind === 'make' && this.effects.rounds?.inUse() === true;
+        const loopLines = planFirst(task, loop, lines, checked);
         await this.asks.approval({
           task,
           topic: decided.topic,
           version: spec.version,
           markdown: spec.markdown ?? '',
           reasons: decided.reasons.map(reason => reason.code),
-          ...(loop === undefined
-            ? {}
-            : {
-                loop: [
-                  loopLine(loop, again?.teller),
-                  ...(byMerge && loop.loop === 'yes' ? [LOOP_BUT_MERGE] : []),
-                  ...(byMerge && loop.loop === 'yes' && loop.by === 'ferret' ? [CHANGE_FOR_LOOP] : []),
-                ].join(' '),
-              }),
+          ...(loopLines.length === 0 ? {} : { loop: loopLines.join(' ') }),
           ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
           ...(byMerge ? { byMerge: true as const } : {}),
+          ...this.loopsOff(),
           ...(again === undefined ? {} : { after: again.after }),
           ...(await this.fitsText(task, spec.markdown ?? '')),
         });
@@ -1194,12 +1256,17 @@ export class SpecService {
     if (!waits) return [];
     const loop = await this.loopDecisionOf(task.id);
     if (loop?.loop === 'no') return [{ code: NO_LOOP_REASON, text: loopLine(loop) }];
-    return builtByMerge(task) ? [{ code: NO_LOOP_REASON, text: DONE_BY_MERGE }] : [];
+    if (!builtByMerge(task)) return [];
+    return [{ code: NO_LOOP_REASON, text: this.effects.rounds?.inUse() === false ? MERGED_GREEN : DONE_BY_MERGE }];
   }
 
-  /** Whether the loop decision of `id` says yes (none, or a file that cannot be read, is not yes). */
+  private loopsOff(): { readonly loopsOff?: true } {
+    return this.effects.rounds?.inUse() === false ? { loopsOff: true } : {};
+  }
+
+  /** Whether the loop decision of `id` says yes (none, or a file that cannot be read, is not yes); one kept from before Loops was switched off counts: that task stands at its short plan. */
   private async loopIsYes(id: TaskId): Promise<boolean> {
-    const decision = await this.ports.loops?.of(id).catch(() => undefined);
+    const decision = await this.ports.loops?.kept(id).catch(() => undefined);
     return decision !== undefined && decision !== 'unreadable' && decision.loop === 'yes';
   }
 
@@ -1265,7 +1332,8 @@ export class SpecService {
         return;
       }
       const fields = await this.topics.fieldsOf(topic);
-      if (fields?.autonomy !== undefined) return;
+      // Nothing read (topics are off, the topic is gone, Asks is down) is not "no word yet": nothing could apply the answer.
+      if (fields === undefined || fields.autonomy !== undefined) return;
       // Asked once: the agenda of the topic's word, in whatever state it stands (open, answered, closed without a pick), is never raised again,
       // and the whole board is not read for it.
       if (await this.asks.raised(autonomyEntry(topic))) return;
@@ -1285,7 +1353,7 @@ export class SpecService {
         .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
       if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
         return;
-      await this.asks.autonomy({ topic });
+      await this.asks.autonomy({ topic, ...this.loopsOff() });
     } catch (error) {
       await this.noteFailure(
         task.id,

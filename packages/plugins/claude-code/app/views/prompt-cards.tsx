@@ -237,7 +237,7 @@ export function DialogCard({
             type="button"
           >
             {option.label}
-            {option.number === dialog.selected ? ' · default' : ''}
+            {dialog.options.length > 1 && option.number === dialog.selected ? ' · default' : ''}
             {option.grantsTrust ? <small> {harnessTrustNote(dialog)}</small> : null}
           </Button>
         ))}

@@ -126,6 +126,10 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     await this.#underLock(directory, () => this.transaction.commit(directory));
   }
 
+  async settle(directory: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: string }> {
+    return await this.#underLock(directory, () => this.transaction.settle(directory));
+  }
+
   async stage(
     version: string,
     directory: string,

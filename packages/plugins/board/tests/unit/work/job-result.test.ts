@@ -4,13 +4,16 @@ import type { Task, TaskId } from '../../../contract/index.ts';
 import {
   closingWords,
   finishOf,
+  plainWords,
   isHisJob,
   type OwnItem,
   parseResultEntry,
   resultEntry,
   type ResultRecord,
   resultWords,
+  roomForResult,
   tellsResult,
+  toldEarlier,
 } from '../../../daemon/lib/work/job-result.ts';
 import { ResultService } from '../../../daemon/lib/work/job-result-service.ts';
 import { workTask } from '../../support/work.ts';
@@ -103,8 +106,105 @@ describe('the words', () => {
     });
     should(JSON.stringify(resultWords(record))).not.match(/review|nobody|looked/iu);
   });
+  it('should put a short text on the card exactly as written: code, names, lists and all', () => {
+    const words = [
+      '## Done',
+      'Run `__init__.py` and `src/**/*.ts`:',
+      '```sh',
+      'bun test',
+      '```',
+      '- one',
+      '- two',
+    ].join('\n');
+    should(plainWords(words)).eql(words);
+    const record: ResultRecord = { task: job(), by: 'Nova', words, reviewed: false };
+    should(resultWords(record).context).eql('Nova says:\n\n' + words);
+  });
+  it('should cut a long text at a sentence, keep its true warnings from the END, and say it was cut', () => {
+    const steps = Array.from(
+      { length: 30 },
+      (_, at) => 'Step ' + String(at) + ': there was no change, only a rename of the card.',
+    ).join(' ');
+    const words =
+      steps +
+      '\n' +
+      '```\nconst x = 1;\n```\nWarning: real mail was never sent.\nThe old rows are deleted and cannot come back.';
+    const shown = plainWords(words, 600);
+    should(shown.length).be.belowOrEqual(600);
+    should(shown).containEql('Warning: real mail was never sent.');
+    should(shown).containEql('The old rows are deleted and cannot come back.');
+    should(shown).containEql('Shortened. Its full words are longer.');
+    should(shown.split('\n')[0]?.endsWith('.')).be.true();
+    should(shown).not.containEql('const x');
+  });
+  it('should show a long paragraph with its warning last once, not its beginning twice, and keep couldn\u2019t and cannot', () => {
+    const lead = 'The card shows the time in the corner now. ';
+    const words =
+      lead.repeat(60) +
+      'I couldn\u2019t check the real mail. This cannot run on the old box. I did not test the phone.';
+    const shown = plainWords(words, 500);
+    should(shown.split('The card shows the time in the corner now.').length - 1).be.below(14);
+    should(shown).containEql('I couldn\u2019t check the real mail.');
+    should(shown).containEql('This cannot run on the old box.');
+    should(shown).containEql('I did not test the phone.');
+    should(shown).match(/\n- I couldn\u2019t/u);
+  });
+  it('should keep a line that warns inside a block of code, say where code was left out, and never eat what follows an unclosed block', () => {
+    const filler = 'A plain sentence of the report. '.repeat(50);
+    const closed = plainWords(
+      filler + '\n```\nWARNING: 3 rows were deleted and cannot come back\nrm -rf x\n```\nBye.',
+      500,
+    );
+    should(closed).containEql('Code left out here.');
+    should(closed).containEql('WARNING: 3 rows were deleted and cannot come back');
+    should(closed).not.containEql('rm -rf');
+    const open = plainWords(filler + '\n```\nnever closed\nThe real mail was never sent.', 500);
+    should(open).containEql('The real mail was never sent.');
+  });
+  it('should keep the LAST warning when the room is short, and show them in the order of the text', () => {
+    const lead = 'The card shows the time in the corner now. '.repeat(70);
+    const long = (word: string): string => `${word} ${'x'.repeat(100)} and it cannot be undone.`;
+    const words = `${lead}\n${long('First')}\n${long('Second')}\n${long('Third')}\nThe old rows are deleted and cannot come back.\nI did not test real mail.`;
+    const shown = plainWords(words, 700);
+    should(shown.length).be.belowOrEqual(700);
+    should(shown).containEql('I did not test real mail.');
+    should(shown).containEql('The old rows are deleted and cannot come back.');
+    should(shown.indexOf('The old rows')).be.below(shown.indexOf('I did not test real mail.'));
+  });
+  it('should cut a long list without full stops at a line, show all of a text that fits once its code is left out, and put no second mark on a list warning', () => {
+    const list = Array.from({ length: 80 }, (_, at) => `- changed part ${String(at)} of the card`).join('\n');
+    const shown = plainWords(list, 400);
+    should(shown.split('\n')[0]).match(/^- changed part \d+ of the card$/u);
+    should(shown).not.match(/- changed part \d+ of th$/mu);
+    const fits = 'Intro line.\n' + '```' + '\n' + 'const x = 1;\n'.repeat(40) + '```' + '\nBye.';
+    should(plainWords(fits, 200)).eql('Intro line.\nCode left out here.\nBye.');
+    const warned = plainWords(list + '\n- Real mail was not sent', 400);
+    should(warned).containEql('\n- Real mail was not sent');
+    should(warned).not.containEql('- - Real mail');
+  });
+  it('should show the part around the warning word of a long warning sentence, not its first characters', () => {
+    const lead = 'A plain sentence of the report. '.repeat(60);
+    const warning = `${'Word '.repeat(60)}but the old rows cannot come back ${'after '.repeat(60)}end.`;
+    const shown = plainWords(`${lead}\n${warning}`, 900);
+    should(shown).containEql('cannot come back');
+    should(shown).containEql('… ');
+    should(shown.length).be.belowOrEqual(900);
+    // A long sentence whose only mark is a weak word is cut around it too; one with no mark at all is cut at its start.
+    const weak = plainWords(`${lead}\n${'Word '.repeat(80)}only a rename ${'after '.repeat(80)}end.`, 900);
+    should(weak).containEql('only a rename');
+  });
+  it('should leave a name or a path as it is in a long text, and cut nothing in a word', () => {
+    const words = 'See __init__.py and src/**/*.ts. ' + 'Plain words of the report go on. '.repeat(60);
+    const shown = plainWords(words, 400);
+    should(shown).containEql('__init__.py');
+    should(shown).containEql('src/**/*.ts');
+    should(shown.split('\n')[0]?.endsWith('.')).be.true();
+  });
   it('should say, when the owner asked for a loop and none could run, why, and not only that it finished without one', () => {
     const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false };
+    // While Loops is off: no word of a loop, whatever was asked or passed before.
+    should(resultWords({ ...base, askedLoopNone: 'one-runtime', loopsOff: true }).premise).equal('It is finished.');
+    should(resultWords({ ...base, reviewed: true, loopsOff: true }).premise).equal('It is finished.');
     should(resultWords({ ...base, askedLoopNone: 'one-runtime' }).premise).equal(
       'You asked for a loop. None could run: this computer has only one runtime.',
     );
@@ -115,6 +215,12 @@ describe('the words', () => {
     should(resultWords({ ...base, reviewed: true, askedLoopNone: 'no-git' }).premise).equal(
       'One other ferret reviewed it.',
     );
+  });
+  it('should say first that the change is not committed, in a line that fits', () => {
+    const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false, notCommitted: true };
+    should(resultWords(base).premise).equal('The change lies in the folder, not committed. Finished without a loop.');
+    for (const askedLoopNone of ['one-runtime', 'no-git', 'no-plan', 'empty-part'] as const)
+      should(resultWords({ ...base, askedLoopNone }).premise.length).be.belowOrEqual(160);
   });
   it('should show the beginning of a very long last line', () => {
     const words = 'word '.repeat(2_000);
@@ -132,7 +238,17 @@ describe('the words', () => {
 
 describe('an item the ferret raised itself', () => {
   const finish = { begunAt: T(1), at: T(3) };
-  const item = (more: Partial<OwnItem> = {}): OwnItem => ({ tasks: [], at: T(3), open: true, gotIt: true, ...more });
+  const item = (more: Partial<OwnItem> = {}): OwnItem => ({
+    ...{ id: 'A23', words: 'Done.', offersCommit: false, tasks: [], at: T(3), open: true, gotIt: true },
+    ...more,
+  });
+  it('should stay the result once he answered its Commit it: no second one is raised', () => {
+    const pressed = { gotIt: false, open: false, offersCommit: true };
+    should(tellsResult(ID, finish, item(pressed))).be.true();
+    should(tellsResult(ID, finish, item({ ...pressed, tasks: ['F1'], at: T(0) }))).be.true();
+    should(tellsResult(ID, finish, item({ ...pressed, tasks: ['F2'] }))).be.false();
+    should(tellsResult(ID, finish, item({ ...pressed, at: T(0) }))).be.false();
+  });
   it('should be the result when it names the task or was raised in this work', () => {
     should(tellsResult(ID, finish, item())).be.true();
     should(tellsResult(ID, finish, item({ tasks: ['F1'], at: T(0) }))).be.true();
@@ -144,6 +260,39 @@ describe('an item the ferret raised itself', () => {
     should(tellsResult(ID, finish, item({ at: T(0) }))).be.false();
     should(tellsResult(ID, finish, item({ gotIt: false, open: false }))).be.false();
     should(tellsResult(ID, finish, item({ tasks: ['F1'], gotIt: false, open: false }))).be.false();
+  });
+});
+
+describe('a result told before the work began', () => {
+  const finish = { begunAt: T(5), at: T(7) };
+  const item = (more: Partial<OwnItem> = {}): OwnItem => ({
+    ...{ id: 'A4', words: 'Word count added.', offersCommit: false, tasks: [], at: T(3), open: true, gotIt: true },
+    ...more,
+  });
+  it('should have room since the finish before it, else since the task was made', () => {
+    should(roomForResult(job('built', [staged('built', 7)]), finish)).equal(T(0));
+    const again = [staged('built', 3), staged('work', 5), staged('built', 7)];
+    should(roomForResult(job('built', again), finish)).equal(T(3));
+  });
+  it('should be a Got it about this task, never a question or an older one', () => {
+    should(toldEarlier(ID, T(0), item())).be.true();
+    should(toldEarlier(ID, T(0), item({ tasks: ['F1'], open: false }))).be.true();
+    should(toldEarlier(ID, T(0), item({ tasks: ['F2'] }))).be.false();
+    should(toldEarlier(ID, T(0), item({ gotIt: false }))).be.false();
+    should(toldEarlier(ID, T(4), item())).be.false();
+  });
+  it('should be the one result when it was built by then (05a as it was), and not when that is not known', async () => {
+    for (const builtBefore of [true, false]) {
+      const { world, service } = rig(job('built', [staged('work', 5), staged('built', 7)]));
+      world.now = Date.parse(T(7)) + 1_000;
+      world.own = [item()];
+      world.builtBefore = builtBefore;
+      world.notCommitted = true;
+      service.moved(ID);
+      await ended(world, service);
+      should(world.raised).have.length(builtBefore ? 0 : 1);
+      should(world.facts.map(fact => fact.item)).eql(builtBefore ? ['A4'] : []);
+    }
   });
 });
 
@@ -162,6 +311,9 @@ const rig = (task: Task | undefined = job()) => {
     scans: 0,
     finished: [] as Task[],
     scanFails: false,
+    notCommitted: false as boolean | undefined,
+    builtBefore: false,
+    facts: [] as { item: string; line: string | undefined; offer: boolean }[],
   };
   const make = () =>
     new ResultService({
@@ -174,6 +326,8 @@ const rig = (task: Task | undefined = job()) => {
       now: () => world.now,
       withoutLoop: async () => world.withoutLoop,
       reviewed: async () => world.reviewed,
+      notCommitted: async () => world.notCommitted,
+      builtBefore: async () => world.builtBefore,
       nameOf: async () => 'Nova',
       working: async () => world.working,
       lastWords: async () => 'The word is right now.',
@@ -184,8 +338,16 @@ const rig = (task: Task | undefined = job()) => {
         },
         raise: async (entry, record) => void world.raised.push({ entry, record }),
         known: async entry => world.raised.some(each => each.entry === entry),
+        addFact: async (_ferret, item, fact) => {
+          world.facts.push({ item, line: fact.line, offer: fact.offer !== undefined });
+          return true;
+        },
       },
-      tell: async (_task, text) => void world.told.push(text),
+      tell: async (_task, text) => {
+        world.told.push(text);
+        return undefined;
+      },
+      unheard: async () => undefined,
       warn: message => void world.warned.push(message),
     });
   return { world, service: make(), make };
@@ -200,6 +362,79 @@ const ended = async (world: { working: boolean; now: number }, service: ResultSe
   world.now += QUIET + 1_000;
   await service.tidy();
 };
+
+describe('a result whose change is not committed', () => {
+  const LINE = 'The change lies in the folder, not committed.';
+  const own = (more: Partial<OwnItem> = {}): OwnItem => ({
+    ...{ id: 'A23', words: 'One seed reader', offersCommit: false, tasks: [], at: T(3), open: true, gotIt: true },
+    ...more,
+  });
+  const told = async (items: readonly OwnItem[], git: 'not-committed' | 'committed' | 'no-time' = 'not-committed') => {
+    const it = rig();
+    it.world.own = [...items];
+    it.world.notCommitted = git === 'no-time' ? undefined : git === 'not-committed';
+    it.service.moved(ID);
+    await ended(it.world, it.service);
+    return it;
+  };
+  it('should be said on the ferret’s own item, and no second item is raised', async () => {
+    const { world, service } = await told([own()]);
+    should(world.facts).eql([{ item: 'A23', line: LINE, offer: true }]);
+    should(world.raised).eql([]);
+    await service.tidy();
+    should(world.facts).have.length(1);
+  });
+  it('should go on the item he still has open, else on the newest', async () => {
+    const closed = own({ id: 'A30', open: false, at: T(9) });
+    should((await told([closed, own()])).world.facts.map(fact => fact.item)).eql(['A23']);
+    should((await told([own({ id: 'A29', open: false }), closed])).world.facts.map(fact => fact.item)).eql(['A30']);
+  });
+  it('should say nothing when an item offers it already, when it is committed, or when nobody can tell', async () => {
+    should((await told([own(), own({ id: 'A24', offersCommit: true })])).world.facts).eql([]);
+    should((await told([own()], 'committed')).world.facts).eql([]);
+  });
+  it('should stand on the Board’s own item when the ferret told nothing', async () => {
+    const { world } = await told([]);
+    should(world.raised.map(each => each.record.notCommitted)).eql([true]);
+    should(world.facts).eql([]);
+  });
+  it('should wait for a git that has no time, but five minutes at most: then he has the result without it', async () => {
+    const { world, service } = await told([], 'no-time');
+    should(world.raised).eql([]);
+    world.now = Date.parse(T(3)) + 5 * 60_000;
+    await service.tidy();
+    should(world.raised.map(each => each.record.notCommitted)).eql([undefined]);
+  });
+  it('should not be asked for a job that ended more than an hour ago', async () => {
+    const { world, service } = rig();
+    world.own = [own()];
+    world.notCommitted = true;
+    world.now = Date.parse(T(3)) + 61 * 60_000;
+    service.moved(ID);
+    await service.tidy();
+    should(world.facts).eql([]);
+  });
+  it('should ask on the item that names this job although an item without a name of another job offers the commit', async () => {
+    const named = own({ id: 'A23', tasks: ['F1'], at: T(4), open: true });
+    const other = own({ id: 'A24', tasks: [], at: T(8), open: true, offersCommit: true });
+    should((await told([named, other])).world.facts.map(fact => fact.item)).eql(['A23']);
+  });
+  it('should ask on the item that names this job, not on a newer open small one of the same file', async () => {
+    const named = own({ id: 'A23', tasks: ['F1'], at: T(4), open: false });
+    const other = own({ id: 'A24', tasks: [], at: T(8), open: true });
+    should((await told([other, named])).world.facts.map(fact => fact.item)).eql(['A23']);
+  });
+  it('should reach its ferret when he presses Commit it, with what he wrote', async () => {
+    const { world, service } = rig();
+    await service.commit(ID, undefined, 'a1');
+    await service.commit(ID, 'on a branch please', 'a2');
+    should(world.told[0]).startWith('The owner pressed "Commit it" on the result of &F1. Commit what you changed');
+    should(world.told[1]).containEql('and wrote: on a branch please. Commit what you changed');
+    world.task = undefined;
+    await service.commit(ID, undefined, 'a3');
+    should(world.told).have.length(2);
+  });
+});
 
 describe('the one result item', () => {
   it('should come when its ferret has been quiet since its turn ended, once, also when the task is then done', async () => {
@@ -229,7 +464,9 @@ describe('the one result item', () => {
     world.working = true;
     world.now += 5_000;
     await service.tidy();
-    world.own = [{ tasks: ['F1'], at: T(3), open: true, gotIt: true }];
+    world.own = [
+      { ...{ id: 'A23', words: 'Done.', offersCommit: false }, tasks: ['F1'], at: T(3), open: true, gotIt: true },
+    ];
     world.working = false;
     world.now += QUIET + 1_000;
     await service.tidy();
@@ -327,7 +564,9 @@ describe('the one result item', () => {
   });
   it('should not come when the ferret raised one itself', async () => {
     const { world, service } = rig();
-    world.own = [{ tasks: ['F1'], at: T(3), open: true, gotIt: true }];
+    world.own = [
+      { ...{ id: 'A23', words: 'Done.', offersCommit: false }, tasks: ['F1'], at: T(3), open: true, gotIt: true },
+    ];
     service.moved(ID);
     await ended(world, service);
     world.own = [];

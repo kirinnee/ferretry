@@ -28,6 +28,8 @@ const MANIFESTS: readonly SwitchableManifest[] = [
   { id: 'combo', title: 'Combo', core: false, needs: { ...port('speech'), ...port('base') } },
   { id: 'board', title: 'Board', core: false },
   { id: 'agenda', title: 'Agenda', core: false },
+  { id: 'quiet', title: 'Quiet', core: false, startsOff: true },
+  { id: 'topics', title: 'Topics', core: false },
 ];
 
 type Judge = (input: ConfigAccessJudgement) => ConfigAccessVerdict;
@@ -48,6 +50,7 @@ function world(
     log: captureLog(),
     binary: 'fy',
     defs: [{ plugin: 'kernel', def: PluginsConfig }],
+    startsOff: new Set(MANIFESTS.filter(manifest => manifest.startsOff === true).map(manifest => manifest.id)),
   });
   const asked: ConfigAccessJudgement[] = [];
   const gate = {
@@ -140,6 +143,25 @@ describe('what a switch is refused for, before anything is read or written', () 
       'core_plugin',
       'Gate is a core piece; core pieces cannot be turned on or off',
     ]);
+  });
+
+  test('topics are switched alone: off writes only their own line, on writes work: on and an off line for Board and Agenda', async () => {
+    const off = world({ running: { topics: true } });
+    await off.files.reload();
+    await off.files.write('kernel', PluginsConfig, undefined, 'work: on\n', { confirmedLoosening: true });
+    const done = json(await off.post({ id: 'topics', to: 'off' }));
+    expect(done).toMatchObject({ outcome: 'applied', ids: ['topics'], shown: ['topics'], restartNeeded: true });
+    expect(off.fs.snapshot().get(PLUGINS) ?? '').toContain('topics: off');
+    const on = world({ running: { board: false, agenda: false, topics: false } });
+    await on.files.reload();
+    expect(json(await on.post({ id: 'topics', to: 'on' }))).toMatchObject({
+      ids: ['topics'],
+      shown: ['topics'],
+    });
+    const written = on.fs.snapshot().get(PLUGINS) ?? '';
+    expect(written).toContain('work: on');
+    expect(written).toContain('board: off');
+    expect(written).toContain('agenda: off');
   });
 
   test('turning one off names what needs it and writes nothing until it is confirmed; the confirmation takes them along', async () => {
@@ -273,7 +295,12 @@ describe('what a switch writes', () => {
       running: { board: false, agenda: false },
     });
     const done = json(await w.post({ id: 'board', to: 'on' }));
-    expect(done).toMatchObject({ outcome: 'applied', ids: ['board'], shown: ['board', 'agenda'], restartNeeded: true });
+    expect(done).toMatchObject({
+      outcome: 'applied',
+      ids: ['board'],
+      shown: ['board'],
+      restartNeeded: true,
+    });
     expect(claims).toBe(1);
     expect(w.fs.snapshot().get(PLUGINS)).toContain('work: on');
   });
@@ -307,7 +334,7 @@ describe('what a switch writes', () => {
     proof.held = true;
     expect(json(await w.post({ id: 'board', to: 'on' }))).toMatchObject({
       outcome: 'applied',
-      shown: ['board', 'agenda'],
+      shown: ['board'],
       restartNeeded: true,
     });
     expect(w.files.writer().held()).toEqual([]);
@@ -333,7 +360,7 @@ describe('what a switch writes', () => {
     expect(w.files.writer().held()).toHaveLength(1);
     const answer = json(await w.post({ id: 'board', to: 'on' }));
     expect(answer).toMatchObject({ outcome: 'pending', restartNeeded: false });
-    expect(answer.changes).toEqual(['turns work on (Board and Agenda start)', 'turns speaker on']);
+    expect(answer.changes).toEqual(['turns work on (Board starts)', 'turns speaker on']);
     // Neither the press nor the hand edit is in effect, and the proof is still there for the Confirm.
     expect(w.files.port('kernel').file(PluginsConfig)).toEqual({ plugins: { speaker: 'off' } });
     expect(proof.held).toBe(true);
@@ -421,7 +448,7 @@ describe('what a switch writes', () => {
     });
     expect(json(await w.post({ id: 'board', to: 'on' }))).toMatchObject({
       outcome: 'unchanged',
-      shown: ['board', 'agenda'],
+      shown: ['board'],
       restartNeeded: false,
     });
   });
@@ -486,3 +513,35 @@ function wrap(real: ConfigFilesWriter): ConfigFilesWriter {
     discard: id => real.discard(id),
   };
 }
+
+describe('a plugin that starts off', () => {
+  const inEffect = (w: ReturnType<typeof world>) => w.files.port('kernel').file(PluginsConfig)?.plugins;
+
+  test('its first `on` line in a hand edit waits for the owner; the same line for any other plugin turns nothing on', async () => {
+    const w = world({ running: { quiet: false, streaming: true } });
+    w.fs.seed(`${HOME}/config/plugins.yaml`, 'plugins:\n  quiet: on\n  streaming: on\n');
+    await w.files.reload();
+    expect(w.files.status().held).toMatchObject([{ path: 'plugins.yaml', sentences: ['turns quiet on'] }]);
+    expect(inEffect(w)).toBeUndefined();
+  });
+
+  test('a press writes its line and takes the loosening; the `off` line taken away again loosens nothing', async () => {
+    const w = world({ running: { quiet: false } });
+    const on = json(await w.post({ id: 'quiet', to: 'on' }));
+    expect(on).toMatchObject({ outcome: 'applied', ids: ['quiet'], restartNeeded: true });
+    expect(inEffect(w)).toEqual({ quiet: 'on' });
+    expect(json(await w.post({ id: 'quiet', to: 'off' }))).toMatchObject({ outcome: 'applied' });
+    const removed = await w.files.write('kernel', PluginsConfig, undefined, 'plugins: {}\n');
+    expect(removed.kind).toBe('applied');
+    expect(inEffect(w)).toEqual({});
+  });
+
+  test('a press that may not loosen is held, and its line is not in effect', async () => {
+    const w = world({ judge: () => ({ allowed: true, mayLoosen: false }), running: { quiet: false } });
+    expect(json(await w.post({ id: 'quiet', to: 'on' }))).toMatchObject({
+      outcome: 'pending',
+      changes: ['turns quiet on'],
+    });
+    expect(inEffect(w)?.quiet).toBeUndefined();
+  });
+});

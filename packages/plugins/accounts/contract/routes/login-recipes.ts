@@ -5,7 +5,7 @@ import { InstantSchema } from './foreign.ts';
  * LOGIN RECIPES: how a saved login signs in, step by step, and what the daemon has SEEN about it
  * (docs/input-requests.md, "Login recipes"). Both ride with the saved login and neither is secret.
  *
- * - A **recipe** is the owner's Markdown: "Open app.vercel.com → Continue with Google → [[GOOGLE_KIRIN]] → wait
+ * - A **recipe** is the owner's Markdown: "Open app.vercel.com → Continue with Google → [[GOOGLE_SAM]] → wait
  *   for the phone approval → done when the dashboard shows". `[[ID]]` names another saved login, whose recipe the
  *   ferret is handed too. A recipe never holds a value: a change whose text contains a saved or vault value is
  *   refused, and the schema keeps out control and hidden characters, so nothing can ride in it unseen.
@@ -59,7 +59,7 @@ export const LoginRecipeSchema = z
       ),
   );
 
-/** `[[GOOGLE_KIRIN]]` in a recipe: another saved login's handle. */
+/** `[[GOOGLE_SAM]]` in a recipe: another saved login's handle. */
 const REFERENCE = /\[\[([A-Z][A-Z0-9_]{0,63})\]\]/gu;
 
 /** The saved logins a recipe names with `[[ID]]`, each once, in the order they appear. */
@@ -97,7 +97,7 @@ const LoginObservedSecondFactorSchema = z.strictObject({
 
 /**
  * WHAT THE DAEMON SAW, for one login at one place: a web host (`accounts.google.com`) or a terminal's key
- * (`sudo@kirin-box`). `identity` is a digest of the field as the daemon found it (origin, frame, tag, type, name,
+ * (`sudo@studio-box`). `identity` is a digest of the field as the daemon found it (origin, frame, tag, type, name,
  * id, autocomplete; or the program for a terminal): when a later delivery finds a different identity there, the
  * old facts are dropped and counting starts again, because they were about another field.
  *

@@ -18,7 +18,7 @@ export class RunningFerrets implements PromptAnnouncerPort {
   }
 
   async tell(ferretId: string, message: string): Promise<void> {
-    const sent = await this.conversation.send(ferretId as FerretId, { kind: 'owner' }, { message });
+    const sent = await this.conversation.send(ferretId as FerretId, { kind: 'owner', feature: 'Writing' }, { message });
     if (!sent.ok) throw new Error(sent.error.message);
   }
 }

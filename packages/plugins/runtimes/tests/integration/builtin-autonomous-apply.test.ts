@@ -76,7 +76,7 @@ async function freshMachine(options: MachineOptions = {}) {
     modelSets: new Map(),
     settings: undefined,
     logins: [
-      sampleLogin('atomi', { store: 'ferretry' }),
+      sampleLogin('acorn', { store: 'ferretry' }),
       sampleLogin('personal', { harness: 'codex', harnesses: ['codex'], store: 'ferretry' }),
     ],
     templates: new Map(),
@@ -108,7 +108,7 @@ async function freshMachine(options: MachineOptions = {}) {
   // Where Logins keeps the Ferretry-kept logins (`LoginsApi.launchStores`): a launch needs a store to reach.
   const credentials = path.join(world.parent, 'logins');
   const loginStores: LoginLaunchStore[] = [
-    { id: 'atomi', variables: { CLAUDE_SECURESTORAGE_CONFIG_DIR: path.join(credentials, 'atomi') } },
+    { id: 'acorn', variables: { CLAUDE_SECURESTORAGE_CONFIG_DIR: path.join(credentials, 'acorn') } },
     { id: 'personal', variables: {}, signInFile: path.join(credentials, 'personal', 'auth.json') },
   ];
   const fakeFy = path.join(world.parent, 'fakes', 'fy');
@@ -164,8 +164,8 @@ async function launch(machine: Machine, harness: 'claude' | 'codex', mode: 'auto
     ].join('\n'),
   );
   await chmod(fake, 0o755);
-  // A wrapper is named after its runtime, which is named after its login: `atomi` is the Claude one, `personal` the Codex one.
-  const wrappers = [harness === 'claude' ? 'atomi' : 'personal'];
+  // A wrapper is named after its runtime, which is named after its login: `acorn` is the Claude one, `personal` the Codex one.
+  const wrappers = [harness === 'claude' ? 'acorn' : 'personal'];
   should(await readdir(machine.layout.binDirectory)).containEql(wrappers[0]);
   const userHome = path.join(world.parent, 'launch-home');
   const cwd = path.join(world.parent, 'launch-cwd');
@@ -214,8 +214,8 @@ describe('the first runtimes of a fresh machine', () => {
   it('should launch on Ferretry’s profiles, one runtime per login', async () => {
     const host = await freshMachine();
 
-    should(Object.keys(host.model.runtimes).toSorted()).eql(['atomi', 'personal']);
-    should(host.model.runtimes.atomi?.profile).equal('ferretry-claude');
+    should(Object.keys(host.model.runtimes).toSorted()).eql(['acorn', 'personal']);
+    should(host.model.runtimes.acorn?.profile).equal('ferretry-claude');
     should(host.model.runtimes.personal?.profile).equal('ferretry-codex');
   });
 

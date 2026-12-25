@@ -47,9 +47,9 @@ describe('the usage state files', () => {
     const store = new PausesStore(state.port);
 
     expect(await store.read()).toEqual({});
-    await store.write({ liftoff: PAUSE });
+    await store.write({ office: PAUSE });
 
-    expect(await store.read()).toEqual({ liftoff: PAUSE });
+    expect(await store.read()).toEqual({ office: PAUSE });
     expect(state.touched.every(path => path === PAUSES_STATE.path)).toBe(true);
   });
 
@@ -67,9 +67,9 @@ describe('the usage state files', () => {
     const store = new ToldStore(state.port);
 
     expect(await store.read()).toEqual([]);
-    await store.write(['liftoff|daily|2026-10-30T00:00:00.000Z']);
+    await store.write(['office|daily|2026-10-30T00:00:00.000Z']);
 
-    expect(await store.read()).toEqual(['liftoff|daily|2026-10-30T00:00:00.000Z']);
+    expect(await store.read()).toEqual(['office|daily|2026-10-30T00:00:00.000Z']);
     expect(state.touched.every(path => path === PAUSE_TOLD_STATE.path)).toBe(true);
     await expect(new ToldStore(memoryState(true).port).read()).rejects.toThrow('damaged');
   });

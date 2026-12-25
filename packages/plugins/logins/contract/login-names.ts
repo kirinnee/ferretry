@@ -1,9 +1,9 @@
 /**
  * HOW A LOGIN IS NAMED to the owner, in one place: Logins' first-page cards and Usage's "paused by your limit" line say the same
- * name. The harness or provider ("Claude", "DeepSeek"), with the owner's own label after it when there is one ("Codex · kirin"; an
+ * name. The harness or provider ("Claude", "DeepSeek"), with the owner's own label after it when there is one ("Codex · sam"; an
  * environment login's label replaces the provider). Never an email.
  *
- * A Codex sign-in is called by its ACCOUNT, "ChatGPT" ("ChatGPT · kirin"), not by the tool: the owner signs in to an account, and
+ * A Codex sign-in is called by its ACCOUNT, "ChatGPT" ("ChatGPT · sam"), not by the tool: the owner signs in to an account, and
  * `harness-words.ts` still says "Codex" where the tool is meant.
  */
 import { harnessWords } from './harness-words.ts';

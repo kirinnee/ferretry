@@ -1,6 +1,6 @@
 /** TT: the real adapter reads exactly the file each method names, from a fixture /proc and /sys tree. */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { nodeHostFacts } from '../../../host/adapters/host-facts.ts';
@@ -149,5 +149,30 @@ describe('TT nodeHostFacts on a fixture tree', () => {
     expect(await facts.cgroupFile('user.slice', 'cpu.weight')).toBe('100\n');
     expect(await facts.cgroupChildren('')).toEqual(['user.slice']);
     expect(await facts.blockScheduler(8, 1)).toEqual({ device: 'sda', scheduler: 'none [mq-deadline]\n' });
+  });
+
+  test('the client beside the daemon is answered only where a runnable file stands there (links followed), never otherwise', async () => {
+    const root = await mkdtemp(`${tmpdir()}/fy-facts-client-`);
+    roots.push(root);
+    await mkdir(`${root}/v1`);
+    await writeFile(`${root}/v1/fy`, '#!/bin/sh\n');
+    await chmod(`${root}/v1/fy`, 0o755);
+    await symlink('v1', `${root}/current`);
+    await writeFile(`${root}/plain`, 'x');
+    await chmod(`${root}/plain`, 0o644);
+    await mkdir(`${root}/folder`);
+    const asked = (clientProgram: string | undefined) =>
+      nodeHostFacts({
+        launchGuard: () => ({ active: false, ...(clientProgram === undefined ? {} : { clientProgram }) }),
+      }).launchedClient();
+    expect(await asked(`${root}/v1/fy`)).toBe(`${root}/v1/fy`);
+    // The install's link stands in the answer, not the folder behind it.
+    expect(await asked(`${root}/current/fy`)).toBe(`${root}/current/fy`);
+    if (process.getuid?.() !== 0) expect(await asked(`${root}/plain`)).toBeUndefined();
+    expect(await asked(`${root}/folder`)).toBeUndefined();
+    expect(await asked(`${root}/missing`)).toBeUndefined();
+    expect(await asked(undefined)).toBeUndefined();
+    // A host that was never told how the kernel decided answers nothing.
+    expect(await nodeHostFacts().launchedClient()).toBeUndefined();
   });
 });

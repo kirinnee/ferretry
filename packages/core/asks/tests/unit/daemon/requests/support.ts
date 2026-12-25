@@ -23,7 +23,9 @@ export interface RequestsRig {
   dispose(): Promise<void>;
 }
 
-export async function requestsRig(options: { readonly applyDeadlineMs?: number } = {}): Promise<RequestsRig> {
+export async function requestsRig(
+  options: { readonly applyDeadlineMs?: number; readonly topicsLive?: () => boolean } = {},
+): Promise<RequestsRig> {
   const state = { at: START };
   const now = (): string => new Date(state.at).toISOString();
   const rig = await asksRig({ now, ...options });
@@ -34,6 +36,7 @@ export async function requestsRig(options: { readonly applyDeadlineMs?: number }
       clock: { now },
       publish: { changed: () => undefined },
       activity: () => 'unavailable',
+      ...(options.topicsLive === undefined ? {} : { topicsLive: options.topicsLive }),
     });
     const requests = new RequestsService({
       store: rig.store(),

@@ -40,7 +40,7 @@ const ports = (keeper: Partial<JobKeeperSource> | undefined, warnings: string[] 
 });
 
 describe('the jobs half of a pane-killing move', () => {
-  it('should detach, then hand over the section and say which finished jobs it told', async () => {
+  it('should list the jobs first and detach only when asked to, then say which finished jobs it told', async () => {
     const calls: string[] = [];
     const keeper = {
       attachments: async () => (calls.includes('detach') ? [] : [{ pid: 1, jobId: 'abc', jobName: 'build' }]),
@@ -50,13 +50,18 @@ describe('the jobs half of a pane-killing move', () => {
 
     const handOff = await handOffJobs(ports(keeper), 'ferret-a', report);
 
+    // A move that is refused after the hand-over was listed must not have cost a working ferret its attached jobs.
+    should(calls).deepEqual([]);
+    await handOff.detach();
     should(calls).deepEqual(['detach']);
     should(handOff.section).containEql('re-attach: run `fy job attach abc` as a background Bash');
     should(handOff.told).deepEqual(['fin']);
   });
 
   it('should say and do nothing when no keeper is installed', async () => {
-    should(await handOffJobs(ports(undefined), 'ferret-a', report)).deepEqual({ section: undefined, told: [] });
+    const none = await handOffJobs(ports(undefined), 'ferret-a', report);
+    should([none.section, none.told]).deepEqual([undefined, []]);
+    await none.detach();
     await markJobsTold(ports(undefined), 'ferret-a', ['fin']);
   });
 
@@ -65,9 +70,10 @@ describe('the jobs half of a pane-killing move', () => {
     const keeper = { attachments: hang, detach: hang, jobs: hang, markReported: hang };
 
     const handOff = await handOffJobs(ports(keeper, warnings), 'ferret-a', report);
+    await handOff.detach();
     await markJobsTold(ports(keeper, warnings), 'ferret-a', ['fin']);
 
-    should(handOff).deepEqual({ section: undefined, told: [] });
+    should([handOff.section, handOff.told]).deepEqual([undefined, []]);
     should(warnings.length).equal(3);
   });
 

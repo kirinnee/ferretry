@@ -70,8 +70,8 @@ describe('the offers the daemon drew', () => {
     const { mounted } = await card();
     try {
       const primary = offer(mounted.container, MATCHED_OFFER.id);
-      expect(primary.textContent).toContain('sudo on kirin-box');
-      expect(primary.textContent).toContain('kirin');
+      expect(primary.textContent).toContain('sudo on studio-box');
+      expect(primary.textContent).toContain('sam');
       expect(primary.textContent).toContain('types its password');
       expect(primary.textContent).toContain('The only account that signs in here');
       expect(primary.hasAttribute('data-input-primary')).toBe(true);
@@ -82,7 +82,7 @@ describe('the offers the daemon drew', () => {
       await click(toggle);
       const hand = offer(mounted.container, HAND_OFFER.id);
       expect(hand.textContent).toContain('Work admin');
-      expect(hand.textContent).toContain('Signs in at liftoff.okta.com');
+      expect(hand.textContent).toContain('Signs in at office.okta.com');
       expect(hand.hasAttribute('data-input-primary')).toBe(false);
       // Typing it is still a way in.
       expect(mounted.container.querySelector('[data-input-value]')).not.toBeNull();
@@ -114,19 +114,19 @@ describe('the offers the daemon drew', () => {
           match: 'accounts.google.com',
           offers: [MATCHED_OFFER],
           signIn: {
-            id: 'GOOGLE_KIRIN',
-            label: 'Google · kirin',
-            method: { kind: 'google', via: 'GOOGLE_KIRIN' },
-            via: { id: 'GOOGLE_KIRIN', label: 'Google · kirin' },
+            id: 'GOOGLE_SAM',
+            label: 'Google · sam',
+            method: { kind: 'google', via: 'GOOGLE_SAM' },
+            via: { id: 'GOOGLE_SAM', label: 'Google · sam' },
           },
-          differentFrom: { id: 'SUDO_KIRIN_BOX', label: 'sudo on kirin-box' },
+          differentFrom: { id: 'SUDO_STUDIO_BOX', label: 'sudo on studio-box' },
         },
       }),
     );
     try {
-      expect(q(mounted.container, '[data-input-sign-in]').textContent).toBe('Sign in with Google via “Google · kirin”');
+      expect(q(mounted.container, '[data-input-sign-in]').textContent).toBe('Sign in with Google via “Google · sam”');
       expect(q(mounted.container, '[data-input-different]').textContent).toBe(
-        'This looks like a different account from sudo on kirin-box.',
+        'This looks like a different account from sudo on studio-box.',
       );
     } finally {
       await mounted.unmount();
@@ -179,14 +179,14 @@ describe('the offers in words', () => {
   });
 
   it('says where a hand-picked account signs in, and that one linked to no site is not linked', () => {
-    expect(offerElsewhereWords(HAND_OFFER)).toBe('Signs in at liftoff.okta.com');
+    expect(offerElsewhereWords(HAND_OFFER)).toBe('Signs in at office.okta.com');
     expect(offerElsewhereWords({ ...HAND_OFFER, elsewhere: [] })).toBe('Not linked to a site');
     expect(offerElsewhereWords(MATCHED_OFFER)).toBeUndefined();
   });
 
   it('puts the username beside the label unless the label already names it in brackets', () => {
-    expect(offerWords(MATCHED_OFFER)).toBe('sudo on kirin-box · kirin');
-    expect(offerWords({ ...MATCHED_OFFER, label: 'GitHub (kirin)' })).toBe('GitHub (kirin)');
+    expect(offerWords(MATCHED_OFFER)).toBe('sudo on studio-box · sam');
+    expect(offerWords({ ...MATCHED_OFFER, label: 'GitHub (sam)' })).toBe('GitHub (sam)');
     expect(offerWords(HAND_OFFER)).toBe('Work admin');
   });
 
@@ -229,7 +229,7 @@ describe('a tap on a saved account', () => {
       expect(body).not.toHaveProperty('fields');
       expect(InputDeliverBodySchema.safeParse(body).success).toBe(true);
       expect(q(mounted.container, '[data-input-settled]').textContent).toBe(
-        'Used sudo on kirin-box · kirin for %terminal:dev.',
+        'Used sudo on studio-box · sam for %terminal:dev.',
       );
       expect(mounted.container.querySelector('[data-input-offer]')).toBeNull();
       expect(mounted.container.innerHTML).not.toContain(FAKE_VALUE);
@@ -383,7 +383,7 @@ describe('the slot after a settled card', () => {
         request: REQUEST_ID,
         entry: MATCHED_OFFER.id,
         signIn: MATCHED_OFFER.signIn,
-        place: 'sudo@kirin-box',
+        place: 'sudo@studio-box',
         project: { id: 'p1', name: 'ferretry' },
         subject: 'hadi',
       });

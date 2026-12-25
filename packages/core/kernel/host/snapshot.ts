@@ -23,10 +23,14 @@ export function buildSnapshot(
   instructionText: (plugin: string, path: string) => string | undefined,
 ): PostBuildSnapshot {
   const id = (value: string): PluginId => value as PluginId;
+  const runs = new Set([...started, ...data].map(plugin => plugin.id));
   const snapshot: PostBuildSnapshot = {
     instructions: [
       ...started.flatMap(manifest =>
         (manifest.instructions ?? []).flatMap(entry => {
+          const { withPlugin, withoutPlugin } = entry.when ?? {};
+          if (withPlugin !== undefined && !runs.has(withPlugin)) return [];
+          if (withoutPlugin !== undefined && runs.has(withoutPlugin)) return [];
           const text = instructionText(manifest.id, entry.text);
           return text === undefined ? [] : [{ plugin: id(manifest.id), id: entry.id, text, when: entry.when ?? {} }];
         }),

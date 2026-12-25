@@ -106,40 +106,38 @@ describe('the connect card for one login (B5-19 S7)', () => {
     const Panel = panelOf(client);
     setSystemTime(new Date(NOW));
     useManualClock();
-    const mounted = await mount(<Panel connected={0} expectedLogin="adelphi-liong" onConnected={() => undefined} />);
+    const mounted = await mount(<Panel connected={0} expectedLogin="sam-harbor" onConnected={() => undefined} />);
     mounts.push(mounted);
     await settle();
     expect(q(mounted.container, '[data-testid="git-needs-login"]').textContent).toBe(
-      'Sign in to GitHub as @adelphi-liong.',
+      'Sign in to GitHub as @sam-harbor.',
     );
     await click(buttonNamed(mounted.container, 'Connect a GitHub account'));
     await click(buttonNamed(mounted.container, 'Continue to GitHub'));
     await settleUntil(() => calls.some(call => call.route === 'POST /v1/git-accounts/:provider/device'), 400);
     const start = calls.find(call => call.route === 'POST /v1/git-accounts/:provider/device');
-    expect(start?.init?.body).toEqual({ signingFormat: 'ssh', expectedLogin: 'adelphi-liong' });
+    expect(start?.init?.body).toEqual({ signingFormat: 'ssh', expectedLogin: 'sam-harbor' });
     // The code card says it too, while the person signs in.
-    expect(q(mounted.container, '[data-testid="git-needs-login"]').textContent).toContain('@adelphi-liong');
+    expect(q(mounted.container, '[data-testid="git-needs-login"]').textContent).toContain('@sam-harbor');
   });
 
   it('a wrong login is said in plain words, connects nothing, and offers another try', async () => {
     const { client } = scriptedGithub({
-      polls: [{ status: 'wrong_login', expectedLogin: 'adelphi-liong', signedInAs: 'kirinnee' }],
+      polls: [{ status: 'wrong_login', expectedLogin: 'sam-harbor', signedInAs: 'sam-oss' }],
       connects: hubot,
     });
     const Panel = panelOf(client);
     setSystemTime(new Date(NOW));
     useManualClock();
     const told: string[] = [];
-    const mounted = await mount(
-      <Panel connected={0} expectedLogin="adelphi-liong" onConnected={id => told.push(id)} />,
-    );
+    const mounted = await mount(<Panel connected={0} expectedLogin="sam-harbor" onConnected={id => told.push(id)} />);
     mounts.push(mounted);
     await settle();
     await click(buttonNamed(mounted.container, 'Connect a GitHub account'));
     await click(buttonNamed(mounted.container, 'Continue to GitHub'));
     await settleUntil(() => mounted.container.querySelector('[data-testid="git-wrong-login"]') !== null, 400);
     expect(q(mounted.container, '[data-testid="git-wrong-login"]').textContent).toBe(
-      'You signed in as kirinnee; this step needs adelphi-liong. Sign out of GitHub in the browser, then try again.',
+      'You signed in as sam-oss; this step needs sam-harbor. Sign out of GitHub in the browser, then try again.',
     );
     expect(told).toEqual([]);
     expect(mounted.container.querySelector('[data-testid="git-done"]')).toBeNull();

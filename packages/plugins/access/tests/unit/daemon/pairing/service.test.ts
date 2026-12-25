@@ -526,7 +526,7 @@ describe('PairingService redemption', () => {
     const { credentials, devices, service, mint } = fixture();
     mint();
 
-    const result = await redeemDirect(service, { code: CODE, deviceName: '  Ernest phone  ' }, '198.51.100.2');
+    const result = await redeemDirect(service, { code: CODE, deviceName: '  Sam phone  ' }, '198.51.100.2');
 
     should(result.kind).equal('paired');
     if (result.kind !== 'paired') throw new Error('expected successful pairing');
@@ -547,7 +547,7 @@ describe('PairingService redemption', () => {
       {
         id: FIRST_DEVICE_ID,
         daemonId: DAEMON_ID,
-        name: 'Ernest phone',
+        name: 'Sam phone',
         platform: 'browser',
         createdAt: '2026-08-03T12:00:00.000Z',
         lastSeenAt: '2026-08-03T12:00:00.000Z',
@@ -569,7 +569,7 @@ describe('PairingService redemption', () => {
       status: 'redeemed',
       expiresAt: '2026-08-03T12:02:00.000Z',
       redeemedAt: '2026-08-03T12:00:00.000Z',
-      deviceName: 'Ernest phone',
+      deviceName: 'Sam phone',
     });
   });
 
@@ -1002,7 +1002,7 @@ describe('PairingService revocation', () => {
     // Arrange
     const { devices, service, mint } = fixture();
     mint();
-    await redeemDirect(service, { code: CODE, deviceName: 'Ernest phone' }, 'peer-one');
+    await redeemDirect(service, { code: CODE, deviceName: 'Sam phone' }, 'peer-one');
 
     // Act
     const listed = await service.devices();
@@ -1012,7 +1012,7 @@ describe('PairingService revocation', () => {
     should(listed).deepEqual([
       {
         id: FIRST_DEVICE_ID,
-        name: 'Ernest phone',
+        name: 'Sam phone',
         platform: 'browser',
         createdAt: '2026-08-03T12:00:00.000Z',
         lastSeenAt: '2026-08-03T12:00:00.000Z',
@@ -1030,7 +1030,7 @@ describe('PairingService revocation', () => {
     // Arrange
     const { credentials, service, mint } = fixture();
     await mint();
-    await redeemDirect(service, { code: CODE, deviceName: 'Ernest phone' }, 'peer-one');
+    await redeemDirect(service, { code: CODE, deviceName: 'Sam phone' }, 'peer-one');
     const stored = credentials.get(FIRST_DEVICE_ID);
     if (stored === undefined) throw new Error('expected a device');
     const { pairedOver: _carrier, ...older } = stored;

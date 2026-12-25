@@ -39,7 +39,7 @@ describe('fieldScore', () => {
 
   it('scores a word start found after an earlier non-word-start occurrence', () => {
     // The first `n` in the path is mid-word; the last segment starts with one.
-    expect(fieldScore('/home/k/Workspace/anitro/nitroso', 'nitroso')).toBe(WORD_START_SCORE);
+    expect(fieldScore('/home/k/Workspace/anitro/lantern', 'lantern')).toBe(WORD_START_SCORE);
   });
 
   it('scores a substring that never begins a word below a word start', () => {

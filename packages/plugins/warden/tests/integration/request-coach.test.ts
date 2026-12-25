@@ -32,11 +32,14 @@ function world(
     readonly state?: 'idle' | 'stopped';
     /** The Kernel says the machine is overloaded, read live. */
     readonly overloaded?: () => boolean;
+    /** The Agenda plugin is switched off on this machine. */
+    readonly agendaOff?: boolean;
   } = {},
 ) {
   const fake = fakeKernel({
     config: wardenConfig({ enabled: true, ...(options.mayNudge === false ? { mayActAlone: { nudge: false } } : {}) }),
     start: '2026-12-19T18:00:00.000Z',
+    agendaOff: options.agendaOff === true,
   });
   if (options.network !== undefined) Object.assign(fake.kernel, { fetch: providerNetwork(options.network) });
   const ferrets = new FakeFerrets();
@@ -127,6 +130,17 @@ describe('request coaching, through the real Warden', () => {
     const told = await w.told();
     should(told).have.length(1);
     should(told[0]).containEql('fy agenda add');
+    should(told[0]).not.containEql('fy notify');
+    w.stop();
+  });
+
+  it('should send it to a notice, once, while the Agenda plugin is off', async () => {
+    const w = world({ agendaOff: true });
+    await w.look(5);
+    const told = await w.told();
+    should(told).have.length(1);
+    should(told[0]).containEql('fy notify');
+    should(told[0]).not.containEql('fy agenda');
     w.stop();
   });
 

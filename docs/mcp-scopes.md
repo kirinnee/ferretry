@@ -180,7 +180,7 @@ rename a server could turn a change into an add and slip past, so "ride" means o
 | -------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
 | **This branch** (`branch`)             | on this branch of this repository, in whichever clone or worktree has it checked out               | trying a stranger's feature branch |
 | **Every branch and worktree** (`repo`) | on every branch, in every worktree and every clone of this repository                              | your own `ferretry` repository     |
-| **A GitHub organization** (`org`)      | in every repository of the organization, now and later, while the organization is in the allowlist | everything under `liftoff/`        |
+| **A GitHub organization** (`org`)      | in every repository of the organization, now and later, while the organization is in the allowlist | everything under `office/`         |
 
 **What "rides on trust" means.** An approval whose `rides` is on (the default) is good in the scope's OTHER places — the other
 branches, worktrees and clones of the repository, or the other repositories of the organization — for exactly the digest the
@@ -190,8 +190,8 @@ what the organization scope is). Riding never lets an added or a changed server 
 
 **Which repository is this** (`daemon/lib/catalog/repo-identity.ts`, `daemon/adapters/git-repo-facts.ts`). Two folders are the
 SAME repository when their **key** is equal, and the key is the normalized `origin` remote: scheme, user, password, port, `www.`,
-`.git` and letter case are stripped, leaving `host/owner/name` (`git@github.com:Liftoff/App.git` and
-`https://token@github.com/liftoff/app` are both `github.com/liftoff/app`). The port and `www.` are dropped for **every** host, not
+`.git` and letter case are stripped, leaving `host/owner/name` (`git@github.com:Office/App.git` and
+`https://token@github.com/office/app` are both `github.com/office/app`). The port and `www.` are dropped for **every** host, not
 only GitHub: `git.example.org:8443/o/r` and `www.git.example.org/o/r` are `git.example.org/o/r` (right for GitHub; for a
 self-hosted forge two servers told apart only by a port would be one repository here, and an origin is a claim anyway — see the
 forged-origin gap). So every worktree of a clone, and a second clone, are one
@@ -329,7 +329,7 @@ settings name.
 
 ```yaml
 orgs:
-  - liftoff
+  - office
 ```
 
 It is a file of its own, not `config/mcp/trusted-orgs.yaml`, because every file under `config/mcp/` is parsed as one MCP server.
@@ -428,7 +428,7 @@ and a ferret's list says it for that ferret.
   `fleet.configure`, so a locked or refused device is never prompted for it and gets no warning). Reload this ferret appears
   once an Every ferret server that signs in has been signed in.
 
-A failure in these places is said in plain words — "Liftoff MBP isn't reachable right now" — with the
+A failure in these places is said in plain words — "Office MBP isn't reachable right now" — with the
 transport's own text behind **Details**.
 
 ## Listing

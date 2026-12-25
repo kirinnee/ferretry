@@ -17,6 +17,21 @@
  * Pure: no IO, no clock, no globals.
  */
 
+/**
+ * What the ladder's gate says when the MACHINE holds an act, not anything about the ferret. Such a refusal sent nothing and learnt
+ * nothing, so it counts as no try and spends no delay: the act is looked at again at the next look (see `heldByMachine`).
+ */
+export const MACHINE_HELD = {
+  overloaded: 'the machine is overloaded',
+  startsHeld: 'the machine holds starts or its reading is unavailable',
+  daemonBusy: 'the daemon itself is late or out of memory',
+} as const;
+
+/** Whether a gate refusal is the machine's hold (so no try is counted and no delay is spent). */
+export function heldByMachine(reason: string | undefined): boolean {
+  return reason !== undefined && (Object.values(MACHINE_HELD) as string[]).includes(reason);
+}
+
 /** Nudges tried in one episode. */
 export const NUDGE_BUDGET = 2;
 /** Restarts of one ferret within {@link RESTART_WINDOW_MS}. */

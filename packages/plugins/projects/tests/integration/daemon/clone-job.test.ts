@@ -4,7 +4,7 @@ import { type ProjectInfo, type ProjectJob, ProjectJobSchema } from '../../../co
 import { implementProjects } from '../../../daemon/index.ts';
 import { fakeMachine } from '../../unit/daemon/support.ts';
 
-const CLONE = { kind: 'clone', url: 'https://github.com/o/nitroso.git', path: '/work/nitroso' };
+const CLONE = { kind: 'clone', url: 'https://github.com/o/lantern.git', path: '/work/lantern' };
 
 const start = async (machine = fakeMachine(['/work'])) => {
   const host = await testHost({ plugins: [implementProjects(machine)] });
@@ -31,10 +31,10 @@ describe('POST /v1/projects with kind clone is a job', () => {
     expect(first).toMatchObject({ kind: 'clone', phase: 'connecting' });
 
     const done = await ended(first.id);
-    expect(done).toMatchObject({ phase: 'done', project: { name: 'nitroso', path: '/work/nitroso', source: 'clone' } });
+    expect(done).toMatchObject({ phase: 'done', project: { name: 'lantern', path: '/work/lantern', source: 'clone' } });
     expect(ProjectJobSchema.safeParse(done).success).toBe(true);
     const listed = (await host.request('GET', '/v1/projects', { as: owner() })).json<ProjectInfo[]>();
-    expect(listed.map(project => project.path)).toEqual(['/work/nitroso']);
+    expect(listed.map(project => project.path)).toEqual(['/work/lantern']);
     expect(host.published.map(event => event.event)).toEqual(['projects.registered']);
   });
   test('a clone git refuses ends `failed` with git’s sentence, registers nothing, and the job can be read again', async () => {

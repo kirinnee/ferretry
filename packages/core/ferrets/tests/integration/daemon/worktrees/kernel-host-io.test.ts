@@ -2,6 +2,7 @@ import { afterAll, describe, it } from 'bun:test';
 import { lstat, mkdir, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import should from 'should';
+import { ApiError } from '@ferretry/kernel/contract';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { buildWorktrees } from '../../../../daemon/modules/worktrees.ts';
 import { KernelGitRunner } from '../../../../daemon/adapters/git/runner.ts';
@@ -11,7 +12,7 @@ import {
   WorktreeOperationQueue,
 } from '../../../../daemon/adapters/worktrees/index.ts';
 import { TestWorktreeClock } from '../../../support/daemon/host-io.ts';
-import { composeWorktreeWorld as compose } from '../../../support/daemon/worktree-world.ts';
+import { composeWorktreeWorld as compose, spawnWithoutGit } from '../../../support/daemon/worktree-world.ts';
 import { cleanupTempDirectories, tempDirectory } from '../support/repository.ts';
 
 /**
@@ -78,6 +79,86 @@ describe('createKernelWorktreeHostIo', () => {
     );
 
     should(String(thrown)).containEql('may not reach');
+  });
+
+  describe('git is not on the computer', () => {
+    const missing = Object.assign(new Error('Executable not found in $PATH: "git"'), {
+      code: 'ENOENT',
+      errno: -2,
+      path: 'git',
+    });
+    const withoutGit = {
+      runBytes: async () => {
+        throw missing;
+      },
+    } as never;
+
+    it('should refuse a git call with the line of the package manager that is there', async () => {
+      const { repository, io } = await compose('no-git', {
+        spawn: withoutGit,
+        gitAdvice: async () => 'Install it with `sudo apk add git`.',
+      });
+
+      const thrown = await io?.git.runBytes('git', ['status'], { cwd: repository.root }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      should(thrown).be.instanceof(ApiError);
+      should((thrown as ApiError).status).equal(409);
+      should((thrown as ApiError).code).equal('git_not_installed');
+      should((thrown as ApiError).message).equal(
+        'git is not on this computer, and this needs it. Install it with `sudo apk add git`. Then run this again.',
+      );
+    });
+
+    it('should name the commonest lines when the lookup of package managers is not there or fails', async () => {
+      for (const gitAdvice of [undefined, async () => Promise.reject(new Error('lookup refused'))]) {
+        const { repository, io } = await compose('no-git-no-lookup', {
+          spawn: withoutGit,
+          ...(gitAdvice === undefined ? {} : { gitAdvice }),
+        });
+        const thrown = await io?.git.runBytes('git', ['status'], { cwd: repository.root }).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        should((thrown as ApiError).code).equal('git_not_installed');
+        should((thrown as ApiError).message).containEql('sudo apt install git');
+        should((thrown as ApiError).message).containEql('brew install git');
+      }
+    });
+
+    it('should recognise a REAL missing git: a real child, a search path with no git in it', async () => {
+      const { repository, io } = await compose('really-no-git', {
+        spawn: spawnWithoutGit,
+        gitAdvice: async () => 'Install it with `brew install git`.',
+      });
+
+      const thrown = await io?.git.runBytes('git', ['status'], { cwd: repository.root }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      should(thrown).be.instanceof(ApiError);
+      should((thrown as ApiError).code).equal('git_not_installed');
+      should((thrown as ApiError).message).containEql('Install it with `brew install git`. Then run this again.');
+    });
+
+    it('should leave any other spawn failure as it was', async () => {
+      const denied = Object.assign(new Error('EACCES'), { code: 'EACCES', syscall: 'posix_spawn' });
+      const { repository, io } = await compose('git-denied', {
+        spawn: {
+          runBytes: async () => {
+            throw denied;
+          },
+        } as never,
+        gitAdvice: async () => 'unused',
+      });
+      const thrown = await io?.git
+        .runBytes('git', ['status'], { cwd: repository.root })
+        .catch((error: unknown) => error);
+      should(thrown).equal(denied);
+    });
   });
 
   it('should read the kind of a root’s own folder with stat, and of anything inside it without following a link', async () => {

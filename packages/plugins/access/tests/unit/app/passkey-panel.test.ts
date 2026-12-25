@@ -55,7 +55,7 @@ describe('the command the owner runs at the machine (U-P)', () => {
   const id = 'fy_device_id_aaaaaaaaaaaaaaaaaaaaaa';
 
   it('should name the device as one single-quoted word', () => {
-    should(passkeyWindowCommand({ name: 'Liftoff Browser', id })).equal("fy passkey window 'Liftoff Browser'");
+    should(passkeyWindowCommand({ name: 'Office Browser', id })).equal("fy passkey window 'Office Browser'");
     should(passkeyWindowCommand({ name: "Ann's phone", id })).equal("fy passkey window 'Ann'\\''s phone'");
     should(passkeyWindowCommand({ name: '$(reboot); `id` && x', id })).equal(
       "fy passkey window '$(reboot); `id` && x'",
@@ -63,8 +63,8 @@ describe('the command the owner runs at the machine (U-P)', () => {
   });
 
   it('should say the client program the machine runs, and only fy when it named none or named something unsafe', () => {
-    should(passkeyWindowCommand({ name: 'Liftoff Browser', id, clientName: 'fy5' })).equal(
-      "fy5 passkey window 'Liftoff Browser'",
+    should(passkeyWindowCommand({ name: 'Office Browser', id, clientName: 'fy5' })).equal(
+      "fy5 passkey window 'Office Browser'",
     );
     should(passkeyWindowCommand({ id, clientName: 'fy5' })).equal(`fy5 passkey window ${id}`);
     should(passkeyWindowCommand({ name: 'Phone', id })).equal("fy passkey window 'Phone'");
@@ -121,8 +121,8 @@ describe('passkey panel sentences', () => {
   });
 
   it('names the machine when adding a passkey starts with a confirmation', () => {
-    should(confirmExistingSentence('Kirin box')).equal(
-      'Adding a passkey for Kirin box asks you to confirm with a passkey this device already holds first.',
+    should(confirmExistingSentence('Sam box')).equal(
+      'Adding a passkey for Sam box asks you to confirm with a passkey this device already holds first.',
     );
   });
 

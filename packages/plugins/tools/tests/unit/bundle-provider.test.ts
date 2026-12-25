@@ -243,7 +243,7 @@ describe('tool bundles through the common installer', () => {
       'does not own',
     );
     await expect(
-      subject.provider.prepareRemove({ ...previous, target: { ...target, projectRoot: '/work/liftoff' } }),
+      subject.provider.prepareRemove({ ...previous, target: { ...target, projectRoot: '/work/office' } }),
     ).rejects.toThrow('another tool bundle');
   });
 
