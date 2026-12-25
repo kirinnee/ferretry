@@ -10,6 +10,7 @@
  */
 import { expect, test } from 'bun:test';
 import { cannotBeAllowed } from '../../../host/config/held-for-agents.ts';
+import { hiddenParts } from '../../../host/config/shown-text.ts';
 
 export type Path = readonly (string | number)[];
 type Json = unknown;
@@ -284,6 +285,49 @@ export function walkLeaves(walk: Walk): void {
       }
     }
   }
+  // A word-like value behind a key-like FLAG in a list of texts, as two items and as one (`--api-key=value`), new and old.
+  if (walk.hidesKeyNamed === true) {
+    const texts = objects(example).filter(found => {
+      const list = at(example, found);
+      return found.length > 0 && Array.isArray(list) && list.every(item => typeof item === 'string');
+    });
+    for (const path of texts) {
+      for (const [shape, items] of [
+        ['as two items', ['--api-key', KETTLE]],
+        ['as one item', [`--api-key=${KETTLE}`]],
+      ] as const) {
+        test(`${walk.name}: a word-like value behind a key-like flag ${shape} in ${path.join('.')} is hidden, new and old`, () => {
+          const list = at(example, path) as string[];
+          const added = put(example, path, [...list, ...items]);
+          if (!takes(added)) return;
+          expect(sentences(example, added).join(' ')).not.toContain(KETTLE);
+          const changed = put(added, path, [...list, ...items.map(item => item.replace(KETTLE, 'other-plain-word'))]);
+          if (!takes(changed)) return;
+          expect(sentences(added, changed).join(' ')).not.toContain(KETTLE);
+        });
+      }
+    }
+  }
+  // THE PROPERTY (adara, dominik): whatever the app's own view of the file hides stands in NO sentence, new or old, in any
+  // example of every def, with a hideable text put in the place of each text leaf.
+  const hideable = [`postgres://me:${KETTLE}@h.example/db`, `--api-key ${KETTLE}`, `--token=${KETTLE}`];
+  test(`${walk.name}: nothing the app's own view of the file hides stands in a sentence, whatever text a leaf holds`, () => {
+    const leaked: string[] = [];
+    const ask = (before: Json, after: Json, where: string): void => {
+      if (!takes(after)) return;
+      const text = sentences(before, after).join(' ');
+      for (const part of [...hiddenParts(before), ...hiddenParts(after)])
+        if (part.length >= 4 && text.includes(part)) leaked.push(`${where}: ${part}`);
+    };
+    for (const path of textLeaves) {
+      for (const value of hideable) {
+        const added = put(example, path, value);
+        ask(example, added, `new ${path.join('.')}`);
+        ask(added, put(added, path, 'other-plain-word'), `old ${path.join('.')}`);
+      }
+    }
+    expect(leaked).toEqual([]);
+  });
   // A leaf taken from one item of a list and put on the NEXT one must not read as no change: before and after read differently.
   for (const path of lists(example).filter(found =>
     (at(example, found) as Json[]).every(item => typeof item === 'object' && item !== null),
