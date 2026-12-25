@@ -308,6 +308,11 @@ export class WardenDialogClear {
             return false;
           }
         };
+        // A screen no rule is about was handed on above, and that needed the live frame: here it is always there.
+        if (live === undefined) {
+          toTell.push(watched);
+          continue;
+        }
         const pressed = await this.press(sessionId, dialog, rule, driven, commit, live);
         if (pressed === 'stale') {
           // A person took the screen between the look and the key: the told stays told.
