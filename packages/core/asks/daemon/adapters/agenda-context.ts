@@ -77,7 +77,11 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
           .catch(() => undefined);
         return found === undefined
           ? undefined
-          : { mode: found.mode, ...(found.live === undefined ? {} : { live: found.live }) };
+          : {
+              mode: found.mode,
+              ...(found.live === undefined ? {} : { live: found.live }),
+              ...(found.birth === undefined ? {} : { birth: found.birth }),
+            };
       },
     },
     focus: { focusOf: async id => (await board()?.focusOf(id)) ?? null },

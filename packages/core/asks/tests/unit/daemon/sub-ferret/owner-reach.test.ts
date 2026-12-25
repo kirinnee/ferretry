@@ -13,6 +13,7 @@ interface Row {
   readonly mode?: string;
   readonly live?: boolean;
   readonly lead?: string;
+  readonly birth?: string;
 }
 const directory = (rows: Record<string, Row>, over: Partial<SubFerretDirectory> = {}): SubFerretDirectory => ({
   leadOf: async id => rows[id]?.lead,
@@ -21,7 +22,11 @@ const directory = (rows: Record<string, Row>, over: Partial<SubFerretDirectory> 
     const row = rows[id];
     return row?.mode === undefined
       ? undefined
-      : { mode: row.mode, ...(row.live === undefined ? {} : { live: row.live }) };
+      : {
+          mode: row.mode,
+          ...(row.live === undefined ? {} : { live: row.live }),
+          ...(row.birth === undefined ? {} : { birth: row.birth }),
+        };
   },
   ...over,
 });
@@ -40,6 +45,7 @@ describe('ownerReachOf: the one rule', () => {
       allowed: false,
       sentence: `${SAYS} Tell your lead, with the whole question: fy send call-ada "…"`,
       lead: 'call-ada',
+      leadId: 'ada',
       interactiveAbove: true,
     });
   });
@@ -105,6 +111,7 @@ describe('ownerReachOf: the one rule', () => {
       allowed: false,
       sentence: `${SAYS} Tell your lead, with the whole question: fy send call-top "…"`,
       lead: 'call-top',
+      leadId: 'top',
       interactiveAbove: true,
     });
     // the nearest live one is an autonomous ferret: it gets the question and, refused in turn, passes it on; nothing interactive runs above
@@ -113,7 +120,11 @@ describe('ownerReachOf: the one rule', () => {
       mid: { mode: 'auto', lead: 'top' },
       helper: { mode: 'auto', lead: 'mid' },
     });
-    expect(await ownerReachOf(stoppedTop, 'helper')).toMatchObject({ lead: 'call-mid', interactiveAbove: false });
+    expect(await ownerReachOf(stoppedTop, 'helper')).toMatchObject({
+      lead: 'call-mid',
+      leadId: 'mid',
+      interactiveAbove: false,
+    });
   });
 
   test('the whole chain stopped, or above unreadable: nobody to tell, and nobody interactive: Ferretry itself must pass it on', async () => {
@@ -141,7 +152,12 @@ describe('ownerReachOf: the one rule', () => {
       { a: { mode: 'auto', lead: 'b' }, b: { mode: 'auto' } },
       { leadOf: async id => (id === 'a' ? 'b' : Promise.reject(new Error('down'))) },
     );
-    expect(await ownerReachOf(failing, 'a')).toMatchObject({ allowed: false, lead: 'call-b', interactiveAbove: false });
+    expect(await ownerReachOf(failing, 'a')).toMatchObject({
+      allowed: false,
+      lead: 'call-b',
+      leadId: 'b',
+      interactiveAbove: false,
+    });
   });
 
   test('a lead whose address cannot be read is named by its id; a lead that cannot be read leaves no lead', async () => {
@@ -149,10 +165,88 @@ describe('ownerReachOf: the one rule', () => {
       { a: { mode: 'auto', lead: 'b' }, b: { mode: 'auto' } },
       { addressOf: async () => Promise.reject(new Error('down')) },
     );
-    expect(await ownerReachOf(noAddress, 'a')).toMatchObject({ lead: 'b' });
+    expect(await ownerReachOf(noAddress, 'a')).toMatchObject({ lead: 'b', leadId: 'b' });
     const noLead = directory({ a: { mode: 'auto' } }, { leadOf: async () => Promise.reject(new Error('down')) });
     const reach = await ownerReachOf(noLead, 'a');
     expect(reach).not.toHaveProperty('lead');
+  });
+});
+
+describe('a lead is told by its ID, and the call name is only for the sentence (a ferret whose name is not its id)', () => {
+  test('lead is the call name and leadId the id of the SAME ferret: the id is what tell takes', async () => {
+    const dir = directory({ boss: { mode: 'interactive' }, tess: { mode: 'auto', lead: 'boss' } });
+    const reach = await ownerReachOf(dir, 'tess');
+    expect(reach).toMatchObject({ allowed: false, lead: 'call-boss', leadId: 'boss' });
+    expect((reach as { sentence: string }).sentence).toContain('fy send call-boss');
+    expect((reach as { sentence: string }).sentence).not.toContain('fy send boss');
+  });
+
+  test('a ferret with nobody live above has no lead and no leadId', async () => {
+    const reach = await ownerReachOf(directory({ tess: { mode: 'auto' } }), 'tess');
+    expect(reach).not.toHaveProperty('lead');
+    expect(reach).not.toHaveProperty('leadId');
+  });
+});
+
+describe('an interactive ferret that a ferret started is the owner’s only when the one that started it is', () => {
+  test('under an interactive ferret a person started: allowed, as today', async () => {
+    const dir = directory({
+      ada: { mode: 'interactive', birth: 'person' },
+      helper: { mode: 'interactive', birth: 'agent', lead: 'ada' },
+    });
+    expect(await ownerReachOf(dir, 'helper')).toEqual({ allowed: true });
+  });
+
+  test('under an autonomous ferret: refused like it, and told to tell that lead', async () => {
+    const dir = directory({
+      worker: { mode: 'auto', lead: 'ada' },
+      ada: { mode: 'interactive', birth: 'person' },
+      helper: { mode: 'interactive', birth: 'agent', lead: 'worker' },
+    });
+    expect(await ownerReachOf(dir, 'helper')).toMatchObject({
+      allowed: false,
+      lead: 'call-worker',
+      leadId: 'worker',
+      interactiveAbove: true,
+    });
+  });
+
+  test('a chain of interactive helpers is the owner’s at the top and refused under an autonomous one', async () => {
+    const owners = directory({
+      ada: { mode: 'interactive', birth: 'person' },
+      mid: { mode: 'interactive', birth: 'agent', lead: 'ada' },
+      low: { mode: 'interactive', birth: 'agent', lead: 'mid' },
+    });
+    expect((await ownerReachOf(owners, 'low')).allowed).toBe(true);
+    const broken = directory({
+      top: { mode: 'auto' },
+      mid: { mode: 'interactive', birth: 'agent', lead: 'top' },
+      low: { mode: 'interactive', birth: 'agent', lead: 'mid' },
+    });
+    expect((await ownerReachOf(broken, 'low')).allowed).toBe(false);
+  });
+
+  test('a person’s own ferret, a birth nobody recorded and a ferret nobody started are never locked out', async () => {
+    expect((await ownerReachOf(directory({ a: { mode: 'interactive', birth: 'person' } }), 'a')).allowed).toBe(true);
+    expect((await ownerReachOf(directory({ a: { mode: 'interactive' } }), 'a')).allowed).toBe(true);
+    expect((await ownerReachOf(directory({ a: { mode: 'interactive', birth: 'daemon' } }), 'a')).allowed).toBe(true);
+  });
+
+  test('a doubt refuses: started by a ferret nobody can read, a cycle, or a chain too deep', async () => {
+    const noLead = directory({ a: { mode: 'interactive', birth: 'agent' } });
+    expect((await ownerReachOf(noLead, 'a')).allowed).toBe(false);
+    const unreadable = directory({ a: { mode: 'interactive', birth: 'agent', lead: 'ghost' } });
+    expect((await ownerReachOf(unreadable, 'a')).allowed).toBe(false);
+    const loop = directory({
+      a: { mode: 'interactive', birth: 'agent', lead: 'b' },
+      b: { mode: 'interactive', birth: 'agent', lead: 'a' },
+    });
+    expect((await ownerReachOf(loop, 'a')).allowed).toBe(false);
+    const deep = directory(
+      {},
+      { leadOf: async id => `${id}x`, session: async () => ({ mode: 'interactive', birth: 'agent' }) },
+    );
+    expect((await ownerReachOf(deep, 'a')).allowed).toBe(false);
   });
 });
 
@@ -170,6 +264,8 @@ describe('the directory Asks binds from agenda.context reads mode and whether th
 
   test('mode and live come from Ferrets’ own record; a ferret it cannot read, or Ferrets off, answers nothing (the rule refuses)', async () => {
     expect(await bound(ferrets()).session?.('ada')).toEqual({ mode: 'interactive', live: true });
+    const born = ferrets({ get: async id => ({ id, mode: 'interactive', updatedAt: '1', birth: 'agent' }) });
+    expect(await bound(born).session?.('ada')).toEqual({ mode: 'interactive', birth: 'agent' });
     expect(await bound(ferrets()).session?.('old')).toEqual({ mode: 'auto', live: false });
     expect(await bound(ferrets({ get: async () => undefined })).session?.('x')).toBeUndefined();
     expect(await bound(ferrets({ get: async () => Promise.reject(new Error('down')) })).session?.('x')).toBeUndefined();
@@ -210,8 +306,8 @@ describe('the stub’s describeFerret', () => {
     const store = new StubAsksV2Store();
     const view = new StubAsksV2(store, 'vault');
     expect(await view.describeFerret('tess')).toEqual({ name: 'tess' });
-    store.described.set('tess', { name: 'tess-callsign', job: 'task F12' });
-    expect(await view.describeFerret('tess')).toEqual({ name: 'tess-callsign', job: 'task F12' });
+    store.described.set('tess', { name: 'tess-callsign', job: '&F12' });
+    expect(await view.describeFerret('tess')).toEqual({ name: 'tess-callsign', job: '&F12' });
   });
 });
 

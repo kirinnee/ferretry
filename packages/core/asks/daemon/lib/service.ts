@@ -139,7 +139,15 @@ import {
 } from './agenda-answers.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
 import { deliveryText, type StepsNote } from './delivery-text.ts';
-import { PASS_SAFETY_LINE, passedFerret, passKey, passRequestId, passTitle, passWords } from './pass-to-owner.ts';
+import {
+  PASS_RAISER,
+  PASS_SAFETY_LINE,
+  passedFerret,
+  passKey,
+  passRequestId,
+  passTitle,
+  passWords,
+} from './pass-to-owner.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
 export interface AsksServiceDeps {
@@ -404,18 +412,24 @@ export class AsksService {
     question: string,
     label: { readonly name: string; readonly job?: string },
   ): Promise<{ readonly ref: AskRef; readonly joined: boolean }> {
-    const known = await this.#deps.store.keyed('asks', passKey(ferret));
+    const known = await this.#deps.store.keyed(PASS_RAISER, passKey(ferret));
     const open = known !== undefined && known.state === 'open';
+    const words = passWords(open ? known.why : undefined, question);
+    if (words === undefined)
+      throw new AskRefusedError(
+        `your earlier question is still waiting for the owner on ^${idText(known?.id ?? 0)} and there is no room to add this one: wait for the answer, then ask again`,
+        'full',
+      );
     const ref = await this.raise(
-      'asks',
+      PASS_RAISER,
       {
         kind: 'task',
         title: passTitle(label.name, label.job),
-        why: passWords(open ? known.why : undefined, question),
+        why: words,
         howToResolve: PASS_SAFETY_LINE,
         raisedBy: 'daemon',
       } as RaiseInput,
-      { requestId: passRequestId(ferret, question), raiseKey: passKey(ferret), mode: 'standing' },
+      { requestId: passRequestId(ferret, question, known), raiseKey: passKey(ferret), mode: 'standing' },
     );
     return { ref, joined: open };
   }
@@ -1232,7 +1246,7 @@ export class AsksService {
   ): NonNullable<Decision['outbox']>[number][] {
     // A ferret's own ask is typed back into it. So is Ferretry's ONE item for a ferret that works by itself, and ONLY that item
     // (the key `autonomous:<ferret>`): no other program item ever types into a ferret.
-    const ferret = row.raised_by === 'agent' ? row.from_ferret : passedFerret(row.raised_by, row.raise_key);
+    const ferret = row.raised_by === 'agent' ? row.from_ferret : passedFerret(row.raised_by, row.raise_key, row.raiser);
     if (ferret === null) return [];
     return [
       {
