@@ -11193,7 +11193,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
                 'bash',
                 [
                   '-c',
-                  `for p in $(pgrep -f -- '--setting-sources'); do if tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q FY_SESSION_ID=${id}; then e=$(readlink /proc/$p/exe); echo "$e $($e --version 2>&1 | head -1)"; break; fi; done`,
+                  `for p in $(pgrep -f -- '--setting-sources'); do if tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q FY_SESSION_ID=${id}; then e=$(readlink /proc/$p/exe); case "$e" in *claude*) echo "$e $($e --version 2>&1 | head -1)"; break;; esac; fi; done`,
                 ],
                 { encoding: 'utf8' },
               ).stdout.trim();
