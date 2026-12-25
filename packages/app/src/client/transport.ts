@@ -48,6 +48,13 @@ export interface TransportSocket {
 export interface SocketListeners {
   /** A person's explicit press, permitting the shell's ordinary passkey flow for THIS stream. */
   readonly confirm?: true;
+  /**
+   * A stream the page can do without for a while. It is dialled after the page's requests, news and rows, and gives its
+   * place up for one of them when the relay is full: it then ends as a drop (`4429`), and its owner asks again as after any.
+   * `wait` stays closed until it is its turn; `ask` ends at once with that drop instead, for a stream that is written to
+   * (what is sent before a stream is open is lost).
+   */
+  readonly extra?: 'wait' | 'ask';
   /** The daemon accepted the stream: from here a frame sent reaches it (a frame sent before is dropped). */
   readonly onOpen?: () => void;
   readonly onFrame: (frame: string | Uint8Array) => void;
@@ -66,12 +73,12 @@ export interface DaemonTransport {
   request(request: TransportRequest): Promise<TransportAnswer>;
   /**
    * Opens the daemon's event stream; every event is handed over raw. `onOpen` fires when the daemon accepted the
-   * stream (the feed is live from there to `onClose`, whose `code` is the close code the stream ended with, as a
-   * socket's). Returns a cancel.
+   * stream (the feed is live from there to `onClose`, whose `code` is the close code the stream ended with and whose
+   * `refusal` is the daemon's answer when it refused the stream, both as a socket's). Returns a cancel.
    */
   events(
     listener: (event: RawEvent) => void,
-    onClose: (reason: string, code?: number) => void,
+    onClose: (reason: string, code?: number, refusal?: { readonly status: number; readonly body: unknown }) => void,
     onOpen?: () => void,
   ): () => void;
   /** Opens one socket route (`GET /v1/.../stream`). */
@@ -83,6 +90,9 @@ export interface DaemonTransport {
    * unpaired, so nothing keeps a live session or a key after that. A transport that owns no session has none to end.
    */
   close?(): void;
+  /** Too many pages of this machine are open for this one to have its requests, news and rows (the relay's eight places). */
+  crowded?(): boolean;
+  onCrowded?(listener: () => void): () => void;
 }
 
 /** A refused answer, thrown by the generated client. `code` is the daemon's machine code or `plugin_paused`. */
@@ -205,6 +215,9 @@ export function isDaemonReplaced(error: unknown): boolean {
 const CARRIER_GONE_CLOSE_CODES: ReadonlySet<number> = new Set([
   4402, 4404, 4405, 4408, 4410, 4429, 4431, 4432, 4433, 4441, 4500,
 ]);
+
+/** Whether a stream that ended with `code` was dropped by the carrier, so that its owner dials it again. */
+export const isCarrierDrop = (code: number): boolean => code === 1006 || CARRIER_GONE_CLOSE_CODES.has(code);
 
 /** The close code a daemon ends a session with once it has concluded (`RELAY_SESSION_CONCLUDED_CLOSE_CODE`; a parity test pins them). */
 export const SESSION_CONCLUDED_CLOSE_CODE = 4440;

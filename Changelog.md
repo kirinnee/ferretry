@@ -1,3 +1,216 @@
+## [4.297.4](https://github.com/kirinnee/ferretry/compare/v4.297.3...v4.297.4) (2026-12-20)
+
+### Fixes
+
+* **statusline:** a loser whose claim vanished sees the fresh stamp, and adjacent-minute claims back off ([b829308](https://github.com/kirinnee/ferretry/commit/b82930870d3d5b09bca6eeef971bd8539b8cd4ee))
+* **statusline:** claim a start by the stamp it replaces and validate every time before arithmetic ([d348dd0](https://github.com/kirinnee/ferretry/commit/d348dd0176b4c91c7dc4469264f1eb75ce10ba62))
+* **statusline:** claim the start atomically and derive the window from usage.interval ([7164bfc](https://github.com/kirinnee/ferretry/commit/7164bfc7ff9d3239fa3a5f17b30b71a29fbe6b21))
+* **statusline:** forward the usage interval, only the lock owner writes its time, recover malformed and future locks ([055da07](https://github.com/kirinnee/ferretry/commit/055da07fc43e257fe7bca99195c85de80bc09929))
+* **statusline:** start fy statusline at most once a minute per credential ([eba84e4](https://github.com/kirinnee/ferretry/commit/eba84e4a52584929fa8664bcb74b5281faf3cb4e))
+
+## [4.297.3](https://github.com/kirinnee/ferretry/compare/v4.297.2...v4.297.3) (2026-12-17)
+
+### Fixes
+
+* **daemon:** answer a ferret's MCP token without projecting its transcript ([#3543](https://github.com/kirinnee/ferretry/issues/3543)) ([0d4c87d](https://github.com/kirinnee/ferretry/commit/0d4c87d72611901e1188a6058f8fa3bcbd0533f2))
+
+## [4.297.2](https://github.com/kirinnee/ferretry/compare/v4.297.1...v4.297.2) (2026-12-16)
+
+### Fixes
+
+* **daemon:** move the terminal server out of the daemon unit so a stop stops no pane ([#3501](https://github.com/kirinnee/ferretry/issues/3501)) ([ef75de5](https://github.com/kirinnee/ferretry/commit/ef75de571cbbcd880f8203902b372cdd79d8485d))
+* **daemon:** stop the quadratic send-ledger look that starved fyd's event loop ([#3500](https://github.com/kirinnee/ferretry/issues/3500)) ([1fd1ef5](https://github.com/kirinnee/ferretry/commit/1fd1ef593508765079a60ec56ed1e5db88ab42a6))
+
+## [4.297.1](https://github.com/kirinnee/ferretry/compare/v4.297.0...v4.297.1) (2026-12-16)
+
+### Fixes
+
+* **daemon:** never press Enter at an open structured-question form ([#3446](https://github.com/kirinnee/ferretry/issues/3446)) ([707512d](https://github.com/kirinnee/ferretry/commit/707512d4317c5478c105532b0195d4202b9fb30c))
+
+## [4.297.0](https://github.com/kirinnee/ferretry/compare/v4.296.4...v4.297.0) (2026-12-12)
+
+### Features
+
+* **relay:** the hosted relay can refuse a daemon too old to hibernate ([1d2e6e1](https://github.com/kirinnee/ferretry/commit/1d2e6e1bab1a22a7133d2fe80117dfe434f994af))
+
+## [4.296.4](https://github.com/kirinnee/ferretry/compare/v4.296.3...v4.296.4) (2026-12-12)
+
+### Fixes
+
+* **relay:** an orphaned rendezvous stops waking itself ([613553d](https://github.com/kirinnee/ferretry/commit/613553d72f94e40f4dc91b9e13803aad9f8bc9a2))
+* **relay:** let an idle rendezvous hibernate and batch the hosted meter ([f79f158](https://github.com/kirinnee/ferretry/commit/f79f158dc3d10cd220a30b72e28fa971832dc827))
+* **relay:** never move a pending alarm later, and retry a meter batch the control object could not take ([50d9f22](https://github.com/kirinnee/ferretry/commit/50d9f220a2fa80eac720642407317cc9324fcf0b))
+
+## [4.296.3](https://github.com/kirinnee/ferretry/compare/v4.296.2...v4.296.3) (2026-12-11)
+
+### Fixes
+
+* **relay:** turn off Workers observability logs (cost) ([#3172](https://github.com/kirinnee/ferretry/issues/3172)) ([054f8e2](https://github.com/kirinnee/ferretry/commit/054f8e2bc4eeb97384e2311b77d0c511a3a76b92))
+
+## [4.296.2](https://github.com/kirinnee/ferretry/compare/v4.296.1...v4.296.2) (2026-12-05)
+
+### Fixes
+
+* **daemon:** check the session inside its lane, guard the other stale-id writers, bound the failure log ([4e9a5e7](https://github.com/kirinnee/ferretry/commit/4e9a5e72fe902d4e81cb1499a6e7a1fdc1d7dcaa))
+* **daemon:** no revive for a configless session, guard the agenda nudge, scrub paths from the failure log ([c25b59e](https://github.com/kirinnee/ferretry/commit/c25b59e143cfede6c760ed7332f6ad4cfcbe448a))
+* **daemon:** stop the memory watcher re-creating gone sessions; one ghost can no longer fail every start ([acaa71d](https://github.com/kirinnee/ferretry/commit/acaa71d7316aa7d43eb92d4a6207254fc3b0f25b))
+* **daemon:** the timer-driven send tracker's journal never creates a session ([eda29db](https://github.com/kirinnee/ferretry/commit/eda29db49cfa34a4d96d6e2075fa0bc48fe904d4))
+
+## [4.296.1](https://github.com/kirinnee/ferretry/compare/v4.296.0...v4.296.1) (2026-12-05)
+
+### Fixes
+
+* **board:** seed a new PR link from the look that knows the release ([2c34f3a](https://github.com/kirinnee/ferretry/commit/2c34f3aa9991a90a792c4736ce8828d6aa45b1f7))
+* **board:** stop rewriting merged and closed PR cards to refresh polledAt ([c037d81](https://github.com/kirinnee/ferretry/commit/c037d816565c2e159ad9d4a712bcd5f6280a7ee1))
+* **fleet:** keep the credential walk asynchronous, as the daemon's IO rule requires ([178bea6](https://github.com/kirinnee/ferretry/commit/178bea6bd151bdf15c057ed051d13132f3571c01))
+* **fleet:** read a reused credential listing again in full every minute ([ab45a9a](https://github.com/kirinnee/ferretry/commit/ab45a9af00ca8acaac87eb00e256076cb8152f78))
+* **fleet:** reuse credential folder listings only under an unchanged mount table ([21bebcd](https://github.com/kirinnee/ferretry/commit/21bebcd902b9d7519e24fe93649da4c096b27b34))
+* **fleet:** reuse unchanged credential folder listings in the source fence ([4308f08](https://github.com/kirinnee/ferretry/commit/4308f08c3ae40a72bf94b1109ab08c4de9991bb3))
+
+### Performance
+
+* **fleet:** stat a pinned credential tree synchronously ([189e5ae](https://github.com/kirinnee/ferretry/commit/189e5ae807014f8eb0a49365a8f2f7cf40e9ce4e))
+
+## [4.296.0](https://github.com/kirinnee/ferretry/compare/v4.295.1...v4.296.0) (2026-12-05)
+
+### Features
+
+* **models:** add MiniMax-M4 to the MiniMax model list ([#2775](https://github.com/kirinnee/ferretry/issues/2775)) ([8475d49](https://github.com/kirinnee/ferretry/commit/8475d4925953ce60e3e9a1c814f24bcfe178ee5b))
+
+## [4.295.1](https://github.com/kirinnee/ferretry/compare/v4.295.0...v4.295.1) (2026-11-28)
+
+### Fixes
+
+* **fleet:** close remote catalogue leaks and protect refused drafts ([30fcd1c](https://github.com/kirinnee/ferretry/commit/30fcd1cb8f05c957becba9b2c7a396978dd3f77c))
+* **fleet:** discard unavailable edits and refuse remote empty overwrites ([144c30e](https://github.com/kirinnee/ferretry/commit/144c30e2ece2bb2c8473855ed7316d0744fbcdd3))
+* **fleet:** mask complete vault keys before identifier exemptions ([5e4f86c](https://github.com/kirinnee/ferretry/commit/5e4f86ca09ba5640dee74135c75f7935468205d6))
+* **fleet:** never serve a moved or out-of-root credential to remote devices ([4409cc6](https://github.com/kirinnee/ferretry/commit/4409cc6cabd96f8aae5ea98fa92a72492e3ee34c))
+* **fleet:** preserve environment and versioned model paths ([be6d066](https://github.com/kirinnee/ferretry/commit/be6d066d702e4269f188990b40ac5793a378bd28))
+* **fleet:** preserve public component references and boot construction order ([8619ba5](https://github.com/kirinnee/ferretry/commit/8619ba52dfa9c145db9388ab67f38ff39f4f8c34))
+* **fleet:** preserve sealed field redaction in remote resolved values ([a45817b](https://github.com/kirinnee/ferretry/commit/a45817b5d30f593698ba819b0b171b96185ffd46))
+* **fleet:** preserve whole-word masking before path scans ([4a53fd8](https://github.com/kirinnee/ferretry/commit/4a53fd8567e03b63efc60b5b608116b554666fec))
+* **fleet:** redact remote fixed-layer override values ([0f6fd8e](https://github.com/kirinnee/ferretry/commit/0f6fd8ee1400741d4b28253d70eb57a47589b12f))
+* **fleet:** refuse masked settings writeback and inline flag leaks ([951eb86](https://github.com/kirinnee/ferretry/commit/951eb86ed57a322ed162e72f187a70fdcb3b640e))
+* **fleet:** scan encoded spans before image and path exemptions ([828f7d9](https://github.com/kirinnee/ferretry/commit/828f7d9267c668825451490f8381b3800c36e23a))
+* **fleet:** scan secret material before preserving paths ([184ba76](https://github.com/kirinnee/ferretry/commit/184ba76fc73e5f42dce3a671efc6ae5f98b78be6))
+
+## [4.295.0](https://github.com/kirinnee/ferretry/compare/v4.294.3...v4.295.0) (2026-11-25)
+
+### Features
+
+* **connector:** say how to connect again on every sign-in dead end ([080f56f](https://github.com/kirinnee/ferretry/commit/080f56f151df20ca0380d1db795548cd5e140983))
+
+### Fixes
+
+* **connector:** keep the unreachable-race throw on one line for the 100% gate ([b0b3fb8](https://github.com/kirinnee/ferretry/commit/b0b3fb855429134148f618db56e1f87df2aaf131))
+* **connector:** one reconnect hint on every invalid_client, drop the off page ([bbf2f4c](https://github.com/kirinnee/ferretry/commit/bbf2f4c29843045d09226afa13f0640c102d4bf1))
+
+## [4.294.3](https://github.com/kirinnee/ferretry/compare/v4.294.2...v4.294.3) (2026-11-25)
+
+### Fixes
+
+* **connector:** judge the client success budget after the reuse decision ([ff0f7be](https://github.com/kirinnee/ferretry/commit/ff0f7bebe2f9ef37abbdbf372feb3f7371ade704))
+* **connector:** make the refresh-token retry window one-shot ([85a97a5](https://github.com/kirinnee/ferretry/commit/85a97a57a0e9c268e064cb78c62bf51d00b51f67))
+* **connector:** remember the superseded pair and mark retryable rotations ([e37bec5](https://github.com/kirinnee/ferretry/commit/e37bec557b8e4201013c27db07256750fee6f49c))
+
+## [4.294.2](https://github.com/kirinnee/ferretry/compare/v4.294.1...v4.294.2) (2026-11-25)
+
+### Fixes
+
+* **mcp:** fy mcp token presents only the ferret's own session credential ([376450d](https://github.com/kirinnee/ferretry/commit/376450d0268ba1ecf6d26f32ad10b5e98092660f))
+* **mcp:** keep signed-in MCP tokens fresh in running Claude ferrets ([0eeff43](https://github.com/kirinnee/ferretry/commit/0eeff434eac975b527fa6a6e49a9f9775029ab83))
+* **mcp:** token route needs the ferret's own session credential; renew only the asked-for server ([cf5502d](https://github.com/kirinnee/ferretry/commit/cf5502db1b4c6e8692a947ec23f2391a3eff09a5))
+
+## [4.294.1](https://github.com/kirinnee/ferretry/compare/v4.294.0...v4.294.1) (2026-11-25)
+
+### Fixes
+
+* **daemon:** stop the Warden's pricing from stalling the event loop ([17245ba](https://github.com/kirinnee/ferretry/commit/17245baa81c8f1549771875386c685e9c6dbfc78))
+
+## [4.294.0](https://github.com/kirinnee/ferretry/compare/v4.293.0...v4.294.0) (2026-11-25)
+
+### Features
+
+* **connector:** serve the connector over the built-in tunnel, switched on in the app ([593284e](https://github.com/kirinnee/ferretry/commit/593284ed1f71413fe12e9543a994bac1981958d6))
+
+### Fixes
+
+* **connector:** epoch-gate in-flight requests, keep grants revocable beside a damaged block ([f31ad94](https://github.com/kirinnee/ferretry/commit/f31ad9482c5cff348da7787751f1e2d29ff4dac4))
+* **connector:** gate the connector on its switch, keep grants revocable while off ([ddad0d9](https://github.com/kirinnee/ferretry/commit/ddad0d90fd3f7bfcbbfc601a9166ac76e784deaf))
+
+## [4.293.0](https://github.com/kirinnee/ferretry/compare/v4.292.0...v4.293.0) (2026-11-25)
+
+### Features
+
+* **connector:** read an agenda item in full and snooze it from Claude ([3a381a5](https://github.com/kirinnee/ferretry/commit/3a381a57ffebdb3aba5ea0e22e48ca1d72eef856))
+
+### Fixes
+
+* **connector:** clean before cutting, one open predicate, exact snooze titles, enforced read cap ([d66a6df](https://github.com/kirinnee/ferretry/commit/d66a6dfea4d6aa1e68796ba089b54848bb7f82f5))
+* **connector:** say get_attention is the one long answer in the server instructions ([9295d98](https://github.com/kirinnee/ferretry/commit/9295d98a4b02c273824d2a7fdc9eb1a27c55dbdf))
+
+## [4.292.0](https://github.com/kirinnee/ferretry/compare/v4.291.23...v4.292.0) (2026-11-24)
+
+### Features
+
+* **connector:** Claude connector panel in the app ([43724f9](https://github.com/kirinnee/ferretry/commit/43724f9670247afb437c769359d9a992fb728401))
+* **connector:** implement owner-approved OAuth authority ([6e7446c](https://github.com/kirinnee/ferretry/commit/6e7446c39ea68d69d21a24bb73b2e71b8b792ff3))
+* **connector:** listener surface, in-process dispatch, config block and connector actor ([78e2ccf](https://github.com/kirinnee/ferretry/commit/78e2ccf61e54a80d1dbdb7cf788756348d7cb24d))
+* **connector:** owner routes, approve-connector step-up and fy connector ([e8a87a0](https://github.com/kirinnee/ferretry/commit/e8a87a013898f39cb6a337f10e7c37c1a792d662))
+* **connector:** security-log events and the connected-app actor ([97813ee](https://github.com/kirinnee/ferretry/commit/97813ee34c4e11b441d4b15a784eecabd6659f6e))
+* **connector:** serve /mcp on the connector listener, forwarding only the request id ([6b4c2a6](https://github.com/kirinnee/ferretry/commit/6b4c2a6983ce9f9bbd627b257d43b5eeaa776d96))
+* **connector:** the /mcp endpoint and the nine tools ([c683a52](https://github.com/kirinnee/ferretry/commit/c683a52951b122ea1cb48860358cc0932da1fbd2))
+* **connector:** wire the connector module, owner routes and listener into the daemon ([ee71147](https://github.com/kirinnee/ferretry/commit/ee71147212eec99bb38abf5e19326dc5501b3cd0))
+
+### Fixes
+
+* **connector:** attribute connector acts in the security log, mask live host tokens, say the truth about shell and restart ([2074b47](https://github.com/kirinnee/ferretry/commit/2074b47739af32e94a9b2ad391be81074f7a628c))
+* **connector:** attribute fy connector acts to this computer's fy ([0639620](https://github.com/kirinnee/ferretry/commit/0639620dada415f45a1fbc3caea2c2d9ab291a92))
+* **connector:** clamp an over-long output request to the cap instead of refusing it ([4f0a82b](https://github.com/kirinnee/ferretry/commit/4f0a82bf9fad84249cf18402d2f68d986f1d3b6d))
+* **connector:** isolate OAuth abuse limits per source and keep public reads off the write queue ([70818d9](https://github.com/kirinnee/ferretry/commit/70818d94835dd99245e75f09ecbfd760687e0b3d))
+* **connector:** keep global ceilings, bound refresh digests, allow a lost-response retry ([a05b82c](https://github.com/kirinnee/ferretry/commit/a05b82c8b59fbc959ac098d154d7b57bc829c975))
+* **connector:** say the connector is on only once its listener is bound ([c353283](https://github.com/kirinnee/ferretry/commit/c3532835bc861823f5349c889151c9f72d711bd5))
+* **connector:** the tools refuse owner-only items, honour a named ferret, find the same ferret on retry and record how a write ended ([22a39a2](https://github.com/kirinnee/ferretry/commit/22a39a279af6c996377d7420d3f1c330b0d6aee0))
+* **connector:** tools arrive governed, so passkey-gated acts and grants apply at the boundary ([c4399aa](https://github.com/kirinnee/ferretry/commit/c4399aa23f6bd0d832288c7ad86797baab961e75))
+
+## [4.291.23](https://github.com/kirinnee/ferretry/compare/v4.291.22...v4.291.23) (2026-11-24)
+
+### Fixes
+
+* **daemon:** refuse a Claude start effort Claude does not take before launch ([4ca17fb](https://github.com/kirinnee/ferretry/commit/4ca17fbf1c8820dec466e0a2c9db2aca20768c5c))
+* **daemon:** start Claude at its effort via --effort instead of typing /effort ([8397b26](https://github.com/kirinnee/ferretry/commit/8397b264fb3b9f02a4a380978f05530d5290bc97))
+
+## [4.291.22](https://github.com/kirinnee/ferretry/compare/v4.291.21...v4.291.22) (2026-11-23)
+
+### Fixes
+
+* **daemon:** count 'pin' only as a word of its own in password signals ([feadbbf](https://github.com/kirinnee/ferretry/commit/feadbbf7bb3fb8c99a5e8e80c761b6c18e147abe))
+* **daemon:** count pin ending a name (userPIN, cardpin) as a password signal ([3a1163f](https://github.com/kirinnee/ferretry/commit/3a1163f13946a59dab88aa038c0ba3b345c1c228))
+* **daemon:** keep PIN-like fields secret and mask reformatted card numbers ([6ed01b7](https://github.com/kirinnee/ferretry/commit/6ed01b708c6fa174cceb429c9c2463377764e2b8))
+* **daemon:** password signals and requested secrets always win over one-time-code ([87a30e6](https://github.com/kirinnee/ferretry/commit/87a30e69550ae8a1a94cccd90f21376e8144cfb7))
+* **input:** drop the dead lock engine, restore value-level tests, prompt back under its size budget ([4fe1d31](https://github.com/kirinnee/ferretry/commit/4fe1d31e17637e7b9e76694ca93fa1aaf5abc25b))
+* **input:** journal-first outcomes, page evidence for codes, same-lineage re-find, no surface hold for grant cleanup, value-level picture protection ([3e80194](https://github.com/kirinnee/ferretry/commit/3e801944454a50efaed4c999c694bbac158a909e))
+* **input:** no lock after typing, codes are codes, re-rendered fields typed at once ([512cb64](https://github.com/kirinnee/ferretry/commit/512cb6455922920ac00f2099cd088fbc4f23dea2))
+
+## [4.291.21](https://github.com/kirinnee/ferretry/compare/v4.291.20...v4.291.21) (2026-11-23)
+
+### Fixes
+
+* **daemon:** re-read a damaged agenda when its history changes; bound said-failure trackers ([1dbc9d5](https://github.com/kirinnee/ferretry/commit/1dbc9d56200aa1e89f067bfc374b904a3a6d610c))
+* **daemon:** remember a damaged agenda ledger by file identity and say it once ([6eeab86](https://github.com/kirinnee/ferretry/commit/6eeab86dd5469efd748a358cbfbe5979bf5e4cd5))
+
+## [4.291.20](https://github.com/kirinnee/ferretry/compare/v4.291.19...v4.291.20) (2026-11-22)
+
+### Fixes
+
+* stop full-journal index rewrites and the chat's agenda read storm ([#2302](https://github.com/kirinnee/ferretry/issues/2302)) ([7b1f1fc](https://github.com/kirinnee/ferretry/commit/7b1f1fcd8d0cfb5f69c2a5095b151ced7a82624d))
+
+## [4.291.19](https://github.com/kirinnee/ferretry/compare/v4.291.18...v4.291.19) (2026-11-16)
+
+### Fixes
+
+* **daemon:** parse a session's queue log once, and back off an unreadable screen ([#1673](https://github.com/kirinnee/ferretry/issues/1673)) ([877ed1f](https://github.com/kirinnee/ferretry/commit/877ed1fa5f7a0d1e34dd842d122a79089ec3e9a6))
+
 ## [4.291.18](https://github.com/kirinnee/ferretry/compare/v4.291.17...v4.291.18) (2026-11-14)
 
 ### Fixes
