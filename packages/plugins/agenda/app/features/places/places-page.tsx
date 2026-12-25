@@ -22,7 +22,7 @@ import {
   requestsOf,
   TOPICS_QUERY,
 } from '../../lib/places.ts';
-import { openRequest } from '../../shell.ts';
+import { openRequest, usePluginOff } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
 import { InboxPlace } from './inbox-place.tsx';
@@ -49,6 +49,7 @@ const NO_ROWS: readonly AskRow[] = [];
 export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onOpenCard }: PlacesPageProps) {
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
+  const tasksOff = usePluginOff(daemon, 'board');
   // An old link to a place that is not there is the Inbox, like any place the address does not know.
   const place = topicsOff && asked === 'topics' ? 'inbox' : asked;
   const open = useAskList(runtime, OPEN_QUERY);
@@ -101,6 +102,7 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
     <PlaceSearch
       client={runtime.client}
       onOpen={openHit}
+      tasksOff={tasksOff}
       topics={topicList.map(row => ({ id: row.id, title: row.title }))}
       topicsOff={topicsOff}
     >
