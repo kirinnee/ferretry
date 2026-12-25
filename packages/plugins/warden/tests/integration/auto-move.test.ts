@@ -526,15 +526,32 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       );
     };
 
-    it('should not move it, and stop nothing, when the owner has not allowed stopping jobs, naming the jobs', async () => {
+    it('should accept the approval, move nothing while its jobs run, and not move it after the wait either: it stops nothing', async () => {
       const w = worldWithJobs(false);
       w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
 
       const refusal = await approveFirst(w);
-
-      should(refusal?.message).containEql('background jobs are still running');
-      should(refusal?.message).containEql('pid 4242 (bun)');
+      should(refusal).be.undefined();
       should(w.ferrets.moves).eql([]);
+
+      await w.clock.advance(11 * 60_000);
+      await w.sweep();
+
+      should(w.ferrets.moves).eql([]);
+      should('stopBackgroundJobs' in w.ferrets).be.false();
+    });
+
+    it('should make the approved move at once, with no second approval, when the jobs end during the wait', async () => {
+      const w = worldWithJobs(false);
+      w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
+      should(await approveFirst(w)).be.undefined();
+      should(w.ferrets.moves).eql([]);
+
+      w.ferrets.setBackgroundJobs(ferretId('f1'), []);
+      await w.clock.advance(60_000);
+      await w.sweep();
+
+      should(w.ferrets.moves).have.length(1);
     });
 
     it('GAP: should hold for the jobs, naming them and stopping nothing, even when the owner turned force-stop on', async () => {
@@ -544,11 +561,11 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
 
       const refusal = await approveFirst(w);
+      should(refusal).be.undefined();
 
-      should(refusal?.message).containEql('background jobs are still running');
-      should(refusal?.message).containEql('pid 4242 (bun)');
-      should(refusal?.message).containEql("The Warden does not stop a ferret's background jobs yet");
-      should(refusal?.message).containEql('Approve it again once they have ended.');
+      await w.clock.advance(11 * 60_000);
+      await w.sweep();
+
       should(w.ferrets.moves).eql([]);
       should('stopBackgroundJobs' in w.ferrets).be.false();
     });
