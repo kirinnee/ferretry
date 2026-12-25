@@ -63,8 +63,8 @@ export function umbrellaSignals(shape: UmbrellaShape): string[] {
 export function umbrellaRefusal(signals: readonly string[], binary: string): string {
   return [
     `This looks like an umbrella task (${signals.join('; ')}), and nothing was created.`,
-    'A task shows the progress of one outcome; its asks ride its agenda. An umbrella shows no progress and hides each',
-    "part's asks. Instead:",
+    'A task shows the progress of one outcome; its questions go to the owner by themselves. An umbrella shows no progress and hides each',
+    "part's questions. Instead:",
     `  ${binary} task new … (one task per outcome)`,
     `  ${binary} task new … --parent F12   it is one part of a bigger task`,
     `  ${binary} task new … --related F12  add it to a related task as a note, creating nothing`,

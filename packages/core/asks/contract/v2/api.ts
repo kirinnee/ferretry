@@ -14,6 +14,7 @@ import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { Deadline } from '@ferretry/std';
 import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
 import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
+import type { RulesRead } from '../rules.ts';
 import type { AgendaRaise } from './item-page.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
@@ -148,6 +149,11 @@ export interface AsksApiV2 {
   ): Promise<
     { readonly push: true } | { readonly push: false; readonly reason: 'ended' | 'capped'; readonly again?: string }
   >;
+  /**
+   * The rules in force the owner gave this ferret (`contract/rules.ts`), whether the agenda is on or off: Ferrets hands them to a ferret that lost its
+   * context. Read-only.
+   */
+  rulesOf?(ferret: string): Promise<RulesRead>;
   /**
    * A STANDING topic (a project's owner approvals): made once per `key`, the same topic back on every later call. Absent on a build with no topics.
    */

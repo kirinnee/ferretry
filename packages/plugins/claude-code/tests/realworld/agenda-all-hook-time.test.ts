@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
-import { CLAUDE_REABSORB_COMMAND } from '../../daemon/lib/harness/compaction.ts';
+import { AGENDA_REABSORB_COMMAND } from '../support/compaction-parts.ts';
 
 /**
  * How long the after-compaction hook takes when `fy agenda all` hangs, with the time measured, on a path that HAS a
@@ -29,7 +29,7 @@ async function tools(withTimeout: boolean): Promise<string> {
 
 async function run(path: string): Promise<{ code: number; ms: number; out: string }> {
   const started = performance.now();
-  const child = Bun.spawn(['sh', '-c', CLAUDE_REABSORB_COMMAND], {
+  const child = Bun.spawn(['sh', '-c', AGENDA_REABSORB_COMMAND], {
     env: { PATH: path, FY_SESSION_ID: 'sess-42' },
     stdin: 'ignore',
     stdout: 'pipe',
@@ -46,7 +46,7 @@ describe('the after-compaction hook when fy hangs', () => {
       try {
         const result = await run([bin].join(delimiter));
         expect(result.code).toBe(0);
-        expect(result.out).toContain('Your rules and topics, if you have any');
+        expect(result.out).toContain('Your rules, if you have any');
         expect(result.ms).toBeGreaterThan(3_500);
         expect(result.ms).toBeLessThan(6_000);
       } finally {
