@@ -39,13 +39,13 @@ afterEach(async () => {
 
 type Says = 'on' | 'off' | 'never heard of it';
 
-/** A shell whose machine has the plugin on, off, or not in its list at all (an older Ferretry). */
-const shell = (says: Says) => {
-  const topics = { id: 'topics' };
+/** A shell whose machine has the plugin on, off, or not in its list at all (an older Ferretry); `others` are switched off beside it. */
+const shell = (says: Says, others: readonly string[] = []) => {
+  const surfaces = ['topics', 'board', 'loops'].map(id => ({ id }));
   return {
     runtime: {
-      surfaces: [topics],
-      listedSurfaces: () => (says === 'off' ? [] : [topics]),
+      surfaces,
+      listedSurfaces: () => surfaces.filter(({ id }) => !others.includes(id) && !(says === 'off' && id === 'topics')),
       standing: () =>
         says === 'on' ? { state: 'allowed' } : { state: 'blocked', reason: says === 'off' ? 'off' : 'missing' },
       appHook: (): unknown => undefined,
@@ -63,8 +63,11 @@ const shell = (says: Says) => {
   } as never;
 };
 
-const draw = async (says: Says, view: ReactNode): Promise<HTMLElement> => {
-  mounted = await mountShell(<ShellContext.Provider value={shell(says)}>{view}</ShellContext.Provider>, AGENDA_SCREENS);
+const draw = async (says: Says, view: ReactNode, others: readonly string[] = []): Promise<HTMLElement> => {
+  mounted = await mountShell(
+    <ShellContext.Provider value={shell(says, others)}>{view}</ShellContext.Provider>,
+    AGENDA_SCREENS,
+  );
   await spin();
   return mounted.container as HTMLElement;
 };
@@ -186,6 +189,46 @@ describe('an old link to a topic', () => {
     const root = await draw('off', <AskPage ask="A40" onBack={() => undefined} runtime={tableOf(world).runtime} />);
     expect(root.querySelector('[data-topics-off]')?.textContent).toBe(TOPICS_OFF_LINE);
     expect(root.textContent).not.toContain('The words of the topic');
+  });
+});
+
+describe('a topic page while Tasks or Loops are off', () => {
+  const page = async (others: readonly string[], tab: string) => {
+    goTo(`/d/x/topic/A1?tab=${tab}`);
+    const Screen = createAgendaTopicScreen(topicWorld().runtime);
+    return draw('on', <Screen {...({ params: { topic: 'A1' } } as unknown as ScreenProps)} />, others);
+  };
+  const shown = (root: ParentNode) =>
+    [...root.querySelectorAll('[role="tab"][data-tab]')]
+      .map(each => each.getAttribute('data-tab'))
+      .filter(each => each !== 'pages');
+  const open = (root: ParentNode) => root.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-tab');
+
+  for (const [plugin, tab, word] of [
+    ['board', 'tasks', 'Tasks'],
+    ['loops', 'watches', 'Watches'],
+  ] as const)
+    it(`has no ${word} tab with ${plugin} off, and an old link to it opens Now`, async () => {
+      const root = await page([plugin], tab);
+      expect(shown(root)).toEqual(['now', 'tasks', 'decisions', 'watches', 'log'].filter(each => each !== tab));
+      expect(open(root)).toBe('now');
+      expect(root.querySelector('[role="tabpanel"]')?.id).toBe('fy-topic-panel-now');
+      expect(root.querySelector('[data-empty]')).toBeNull();
+      expect(root.querySelector('[role="tablist"]')?.textContent).not.toContain(word);
+    });
+
+  it('has neither with both off, and each link still opens its own tab with both on', async () => {
+    const none = await page(['board', 'loops'], 'log');
+    expect(shown(none)).toEqual(['now', 'decisions', 'log']);
+    expect(open(none)).toBe('log');
+    await mounted?.unmount();
+    for (const tab of ['tasks', 'watches']) {
+      const root = await page([], tab);
+      expect(shown(root)).toEqual(['now', 'tasks', 'decisions', 'watches', 'log']);
+      expect(open(root)).toBe(tab);
+      await mounted?.unmount();
+    }
+    mounted = null;
   });
 });
 
