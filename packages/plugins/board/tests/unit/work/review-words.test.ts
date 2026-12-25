@@ -43,6 +43,19 @@ describe('what the pages say of a built task nobody else looked at', () => {
     should(words.has('F5' as TaskId)).be.false();
   });
 
+  it("should leave a helper task out: its parent task's review judges it", async () => {
+    const marks = new MemoryReviewMarks('on');
+    const words = await reviewWordsOf(
+      [
+        task('F1', {}, { parent: { id: 'F9' } }),
+        task('F3', { triage: triage({ size: 'tiny', quick: true }) }, { parent: { id: 'F9' } }),
+        task('F4', {}),
+      ],
+      marks,
+    );
+    should([...words.keys()]).eql(['F4']);
+  });
+
   it('should read the marks once for a whole look, however many built tasks it has', async () => {
     let reads = 0;
     const marks = new MemoryReviewMarks('on');

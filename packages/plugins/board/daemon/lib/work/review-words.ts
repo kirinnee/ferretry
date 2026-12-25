@@ -15,7 +15,7 @@ const isBuilt = (task: Task): boolean => task.dropped === null && BUILT_STAGES.h
 /**
  * What the pages say of tasks that are built, proven or done: `not-reviewed` for a make task no round passed for the plan that stands
  * (a merge or a hand move built it), `nobody-looked` for a quick one. A task is left out when it was reviewed, when it is not built, when
- * Loops is not live, or when the marks cannot be read: whether it was looked at is then not known, so the pages say nothing by guess.
+ * it is a helper's task (a sub-card; its parent's review judges it), when Loops is not live, or when the marks cannot be read: whether it was looked at is then not known, so the pages say nothing by guess.
  */
 export const reviewWordsOf = async (
   tasks: readonly Task[],
@@ -25,7 +25,8 @@ export const reviewWordsOf = async (
   // One read of the marks for the whole look, asked once only if some task needs it.
   let marks: Pick<ReviewMarks, 'standing'> | undefined;
   for (const task of tasks) {
-    if (!isBuilt(task) || task.work?.kind !== 'make') continue;
+    // A helper's task (a sub-card) is judged by the review of its parent task: an amber word on each would be noise and untrue.
+    if (!isBuilt(task) || task.work?.kind !== 'make' || task.parent !== null) continue;
     if (isQuick(task)) {
       words.set(task.id, 'nobody-looked');
       continue;

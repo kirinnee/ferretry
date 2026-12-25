@@ -1020,7 +1020,7 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 - **Badges, not lanes:** a view carries `badges` (`blocked`, `stalled`, `needs-you`, `deadline`, `not-reviewed`,
   `nobody-looked`, `failed`, `superseded`, `dropped`) beside its `lane`. `not-reviewed` ("Built, not reviewed") is worn by a
   built, proven or done make task that no round passed for the plan that stands (a merge or a hand move built it, or it was
-  built before the gate); `nobody-looked` ("Nobody else looked at it.") by a quick one, whatever Loops does (no round could have looked at it). Both are derived at read time from
+  built before the gate); `nobody-looked` ("Nobody else looked at it.") by a quick one, whatever Loops does (no round could have looked at it). A helper's task (a sub-task) wears neither: the review of its parent task judges its work. Both are derived at read time from
   `state/board/reviews.json` (`review-words.ts`, the one place that decides it) and never stored; with Loops off or the marks
   unreadable a task that needs rounds wears neither, because whether anybody looked is then not known and the pages do not guess.
 - **The spec's text has its own table** (`work_specs`, keyed by the task id, written in the same mutation as the row). The
