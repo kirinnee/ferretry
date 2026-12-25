@@ -118,6 +118,8 @@ export function SettingCard({
   const [failure, setFailure] = useState<string>();
   /** A write to the machine is on its way: nothing else on the card can be pressed meanwhile. */
   const [busy, setBusy] = useState(false);
+  /** The quiet second after a press that did something: every click is swallowed, so the buttons LOOK resting too (and say so to a reader). */
+  const [resting, setResting] = useState(false);
   /** The height the card had when it was pressed: it keeps it while it is on screen, so nothing under it jumps. */
   const [height, setHeight] = useState<number>();
   const card = useRef<HTMLElement>(null);
@@ -125,6 +127,12 @@ export function SettingCard({
   const focusNext = useRef(false);
   const lastPress = useRef(Number.NEGATIVE_INFINITY);
   const titleId = useId();
+
+  useEffect(() => {
+    if (!resting) return;
+    const timer = setTimeout(() => setResting(false), SWALLOW_MS);
+    return () => clearTimeout(timer);
+  }, [resting]);
 
   const names = asked.map(each => each.here.decl.name);
   const joined = names.join('\n');
@@ -175,6 +183,7 @@ export function SettingCard({
   const doubled = (): boolean => {
     if (swallowing()) return true;
     lastPress.current = now();
+    setResting(true);
     return false;
   };
   /** The card's root takes every click first (capture): inside the swallow time none of them reaches a button or the link. */
@@ -261,10 +270,12 @@ export function SettingCard({
             {heading}: {superseded ? 'asked again further down' : 'asked a while ago, not changed'}
           </span>
           <Button
+            aria-disabled={resting || undefined}
             className="fy-setting-press"
             onClick={() => {
               // At the end of a chat the opened card grows upwards, and "Use" stands where this button stood.
               lastPress.current = now();
+              setResting(true);
               setOpened(true);
             }}
             variant="quiet"
@@ -303,6 +314,7 @@ export function SettingCard({
       className="fy-setting-card"
       onClickCapture={swallow}
       data-setting-card={pressed ? 'kept' : waits ? 'offer' : 'still'}
+      data-resting={resting ? '' : undefined}
       data-transcript-density="message"
       ref={card}
       {...(height === undefined ? {} : { style: { minHeight: height } })}
@@ -311,6 +323,15 @@ export function SettingCard({
         <b id={titleId}>{asked.length === 1 ? heading : `${String(asked.length)} settings`}</b>
         {scope === undefined ? null : <span className="fy-setting-quiet">{scope}</span>}
       </header>
+      {/* The link to Settings stands UNDER THE TITLE, a place no button ever takes: the buttons change with every press and the card changes
+          its height, so a link beside them would sooner or later stand where the finger was a moment ago. */}
+      {href === undefined ? null : (
+        <div className="fy-setting-linkrow">
+          <RouteLink aria-disabled={resting || undefined} className="fy-setting-link" to={href}>
+            Open in Settings
+          </RouteLink>
+        </div>
+      )}
       <ul className="fy-setting-lines">
         {lines.map(line => {
           const { name } = line.asked.here.decl;
@@ -352,23 +373,21 @@ export function SettingCard({
         </p>
       )}
       <div className="fy-setting-foot">
-        {/* The link keeps its own row above the buttons and never moves into a button's place: a second tap on the spot of the
-            button that was pressed lands on nothing, or on a button, never on a link that takes the person out of the chat. */}
-        {href === undefined ? null : (
-          <div className="fy-setting-linkrow">
-            <RouteLink className="fy-setting-link" to={href}>
-              Open in Settings
-            </RouteLink>
-          </div>
-        )}
         {pressed ? (
-          <Button className="fy-setting-press fy-setting-undo" disabled={busy} onClick={undo} ref={action}>
+          <Button
+            aria-disabled={resting || undefined}
+            className="fy-setting-press fy-setting-undo"
+            disabled={busy}
+            onClick={undo}
+            ref={action}
+          >
             {busy ? 'Putting back…' : 'Undo'}
           </Button>
         ) : waits ? (
           <span className="fy-setting-keeps">
             {/* The filled button first, so it stands highest when a keyboard leaves little room. */}
             <Button
+              aria-disabled={resting || undefined}
               className="fy-setting-press"
               disabled={offered.length === 0 || busy}
               onClick={use}
@@ -384,7 +403,12 @@ export function SettingCard({
               }${everywhereOffer ? ' here' : ''}`}
             </Button>
             {everywhereOffer ? (
-              <Button className="fy-setting-press" disabled={busy} onClick={useEverywhere}>
+              <Button
+                aria-disabled={resting || undefined}
+                className="fy-setting-press"
+                disabled={busy}
+                onClick={useEverywhere}
+              >
                 {busy ? 'Saving…' : 'On all my devices'}
               </Button>
             ) : null}

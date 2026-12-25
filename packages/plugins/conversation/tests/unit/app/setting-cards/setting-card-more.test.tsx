@@ -2,7 +2,7 @@
  * THE CARD'S TWO LATER SETTINGS: the layout, which can also be kept for every device (a write to the machine, with its own
  * Undo that can be refused), and quiet hours, a window of the day with its two times edited in the card.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { memoryStore, type SettingBinding } from '@ferretry/app';
 import { interact, type Mounted, mount } from '@ferretry/app/testing';
 import { askedSettings } from '../../../../app/setting-cards/card-lines.ts';
@@ -121,16 +121,53 @@ describe('the second tap of a double tap', () => {
       expect(setting.value).toBe('bottom');
       expect(labels()).toContain('Undo');
     }
-    // Past the second it is a person pressing again.
+    // Past the second it is a person pressing again: the link works at 1.2 s, and so does Undo.
     advance(1_000);
+    expect(clickLink().defaultPrevented).toBe(false);
     await tap('Undo');
     expect(setting.value).toBe('side');
     expect(card().dataset['settingCard']).toBe('offer');
-    // And Undo starts a new second of its own: the double tap on Undo takes no link either.
-    advance(100);
-    expect(clickLink().defaultPrevented).toBe(true);
-    advance(1_000);
+    // And Undo starts a second of its own: a click on the link 120, 300 and 700 ms after it does nothing, at 1.2 s it works.
+    for (const wait of [120, 180, 400]) {
+      advance(wait);
+      expect(clickLink().defaultPrevented).toBe(true);
+    }
+    advance(500);
     expect(clickLink().defaultPrevented).toBe(false);
+  });
+});
+
+describe('the quiet second after a press', () => {
+  test('the buttons and the link look resting (aria-disabled) for exactly that second, and then do not', async () => {
+    const { setting } = menu('side');
+    Object.assign(setting.here, { href: '/settings/layout' });
+    const { button, view, advance } = await draw('layout.menu bottom', [setting]);
+    const link = (): HTMLElement => view.container.querySelector('a.fy-setting-link') as HTMLElement;
+    const card = (): HTMLElement => view.container.querySelector('[data-setting-card]') as HTMLElement;
+    jest.useFakeTimers();
+    try {
+      expect(button('Use A bar at the bottom here')?.getAttribute('aria-disabled')).toBeNull();
+      expect(card().hasAttribute('data-resting')).toBe(false);
+      await interact(() => button('Use A bar at the bottom here')?.click());
+      // Pressed: Undo stands there, resting, and so do the other controls of the card.
+      expect(card().dataset['settingCard']).toBe('kept');
+      expect(card().hasAttribute('data-resting')).toBe(true);
+      expect(button('Undo')?.getAttribute('aria-disabled')).toBe('true');
+      expect(link().getAttribute('aria-disabled')).toBe('true');
+      await interact(() => jest.advanceTimersByTime(999));
+      expect(button('Undo')?.getAttribute('aria-disabled')).toBe('true');
+      await interact(() => jest.advanceTimersByTime(2));
+      expect(button('Undo')?.getAttribute('aria-disabled')).toBeNull();
+      expect(link().getAttribute('aria-disabled')).toBeNull();
+      expect(card().hasAttribute('data-resting')).toBe(false);
+      // The next press that does something rests the card again.
+      advance(1_001);
+      await interact(() => button('Undo')?.click());
+      expect(card().dataset['settingCard']).toBe('offer');
+      expect(button('Use A bar at the bottom here')?.getAttribute('aria-disabled')).toBe('true');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
@@ -332,7 +369,7 @@ describe('On all my devices', () => {
     }
   });
 
-  test('the link to Settings keeps its own row above the buttons, before and after a press, so it never stands where a button was', async () => {
+  test('the link to Settings stands under the title, a place no button takes, before and after a press', async () => {
     const { setting } = menu('side');
     Object.assign(setting.here, { href: '/settings/layout' });
     const { press, view, button } = await draw('layout.menu bottom', [setting]);
@@ -340,9 +377,10 @@ describe('On all my devices', () => {
     const link = (): HTMLElement => view.container.querySelector('a.fy-setting-link') as HTMLElement;
     const check = (name: string): void => {
       const row = link().parentElement as HTMLElement;
-      expect(row.parentElement).toBe(foot());
-      expect(foot().firstElementChild).toBe(row);
-      expect(row.contains(button(name) ?? null)).toBe(false);
+      // Its row is a child of the card between the head and the lines: never in the foot, where the buttons come and go.
+      expect(row.parentElement).toBe(view.container.querySelector('[data-setting-card]'));
+      expect(row.previousElementSibling?.className).toBe('fy-setting-head');
+      expect(foot().contains(link())).toBe(false);
       expect(foot().contains(button(name) ?? null)).toBe(true);
     };
     check('Use A bar at the bottom here');
