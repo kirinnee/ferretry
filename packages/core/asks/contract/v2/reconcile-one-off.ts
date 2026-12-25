@@ -1,15 +1,15 @@
 import type { AsksApiV2 } from './api.ts';
 import type { AskId } from './ids.ts';
 import type { RaiseInput } from './input.ts';
+import { closeTwin } from './one-off.ts';
 import { oneOffHash, oneOffKey, oneOffTopicKey } from './topics.ts';
 
-export type ReconcileAsks = Pick<AsksApiV2, 'find' | 'show' | 'raise' | 'close' | 'oneOff'>;
+export type ReconcileAsks = Pick<AsksApiV2, 'find' | 'show' | 'raise' | 'close'>;
 
 /** The producer's desired generation and wording. Asks rows never decide which generation is current. */
 export interface DesiredOneOff {
   readonly key: string;
   readonly input: RaiseInput;
-  readonly after: string;
 }
 
 export interface OneOffRow {
@@ -59,7 +59,7 @@ export async function oneOffRows(asks: Pick<ReconcileAsks, 'find' | 'show'>, pre
 
 /**
  * Run ONLY under the producer's request queue (raise, close and startup share it). Make actual = desired:
- * close old cards/agendas, then fill missing current pieces by generation keys. Topics follow the normal seven-day prune.
+ * close old cards and what an older build made beside them, then raise the missing current card. Topics follow the normal seven-day prune.
  * Repeating a pass changes nothing.
  */
 export async function reconcileOneOff(
@@ -83,16 +83,6 @@ export async function reconcileOneOff(
       requestId: `oneoff-card:${oneOffHash(desired.key)}`,
       raiseKey: desired.key,
     }));
-  // A failed topic/agenda write does not take away the input form. The next pass retries the SAME keys.
-  await asks
-    .oneOff?.({
-      key: desired.key,
-      title: desired.input.title,
-      premise: desired.input.why,
-      context: desired.input.context,
-      after: desired.after,
-      urgency: desired.input.urgency,
-    })
-    .catch(() => undefined);
+  if (!cancelled()) await closeTwin(asks, desired.key);
   return id;
 }

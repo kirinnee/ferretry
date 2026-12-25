@@ -441,7 +441,6 @@ describe('a device code’s ask', () => {
     agentName: 'marlow',
     context: 'marlow ran gh in terminal dev.',
     howToResolve: 'Compare the code',
-    agendaContext: 'The code is in the window.',
   });
 
   it('should be a notice AND an agenda that needs an answer, and ending it ends both', async () => {
