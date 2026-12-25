@@ -368,6 +368,7 @@ export async function deliverSet(
         wrote = 'uncertain';
       }
       results.push(resultOf(row.id, saw.exists, wrote));
+      if (wrote === 'uncertain') unsureOf.set(request.id, new Set([...(unsureOf.get(request.id) ?? []), row.id]));
       // A change to the secret store is KEPT like `fy secret set`: the name, the scope and whether it replaced one; never a value.
       if (wrote === 'typed' || wrote === 'uncertain')
         await host.deps.audit
@@ -387,7 +388,7 @@ export async function deliverSet(
     }
   } catch (error) {
     // Something unexpected stopped the press: the card is open again with the words of the rows that were written.
-    held.request = { ...held.request, state: 'pending', results: snapshot() };
+    held.request = { ...held.request, state: 'pending', results: snapshot(), ...knownAfter(looked.facts, snapshot()) };
     throw error;
   }
   const all = rows.filter(isSecretRow).map(row => results.find(result => result.id === row.id) as SecretRowResult);
@@ -398,16 +399,20 @@ export async function deliverSet(
   });
   if (!complete) {
     // Half done: the card stays open, saved rows stay locked, the ferret is told nothing yet.
-    held.request = { ...held.request, state: 'pending', results: all };
+    held.request = { ...held.request, state: 'pending', results: all, ...knownAfter(looked.facts, all) };
     await host.journal(held.request, 'requested').catch(() => undefined);
     return { id: request.id, deliveryId: body.deliveryId, state: 'pending', submitted: false, results: all };
   }
   held.request = { ...held.request, results: all };
   answersOf.set(request.id, answers);
-  await host.finish(held, 'delivered', undefined, by, { closeCard: true, tellAgent: true });
-  // What `input_wait` says to the ferret from now on: the same words it was told, cut to the view's note.
-  held.saved = setTellOf(held.request, held.request.state, undefined).slice(0, 400);
-  answersOf.delete(request.id);
+  // What `input_wait` says to the ferret from now on is set BEFORE the waiters are woken, so none reads a bare "answered".
+  held.saved = setTellOf(held.request, 'delivered', undefined).slice(0, 400);
+  try {
+    await host.finish(held, 'delivered', undefined, by, { closeCard: true, tellAgent: true });
+  } finally {
+    answersOf.delete(request.id);
+    unsureOf.delete(request.id);
+  }
   return {
     id: request.id,
     deliveryId: body.deliveryId,
@@ -416,6 +421,22 @@ export async function deliverSet(
     results: all,
   };
 }
+
+/**
+ * What the card knows after a press: the rows IT wrote now exist, so the next press compares against that. Any OTHER
+ * change of the store (a name somebody else wrote or removed) still differs from this and is still refused.
+ */
+function knownAfter(
+  facts: Extract<InputTargetFacts, { readonly kind: 'secrets' }>,
+  results: readonly SecretRowResult[],
+): { readonly observed: InputTargetFacts; readonly observedDigest: string } {
+  const written = new Set(results.filter(result => WRITTEN.has(result.status)).map(result => result.id));
+  const observed = { ...facts, rows: facts.rows.map(row => (written.has(row.id) ? { ...row, exists: true } : row)) };
+  return { observed, observedDigest: digestFacts(observed) };
+}
+
+/** Rows whose write was cut off, by request id, in RAM: a row left empty afterwards reads "may be saved", not "not given". */
+const unsureOf = new Map<string, Set<string>>();
 
 function resultOf(
   id: string,
@@ -470,7 +491,15 @@ export function setTellOf(request: InputRequest, state: string, reason: InputRea
   const answers = answersOf.get(request.id) ?? [];
   const said =
     answers.length === 0 ? '' : ` Answers: ${answers.map(each => `${each.label}: ${each.text}`).join('; ')}.`;
-  return `${id} was answered.${listed('Saved', saved)}${listed('Not given', line('not_given'))}${uses}${said}`;
+  const unsure = unsureOf.get(request.id) ?? new Set<string>();
+  const maybe = rows.filter(isSecretRow).filter(row => unsure.has(row.id) && line('not_given').includes(rowWords(row)));
+  const missing = line('not_given').filter(word => !maybe.some(row => rowWords(row) === word));
+  const count = `${saved.length} saved, ${missing.length} not given${maybe.length === 0 ? '' : `, ${maybe.length} may be saved`}`;
+  const may =
+    maybe.length === 0
+      ? ''
+      : ` May be saved (the store stopped while writing): ${maybe.map(rowWords).join(', ')}; ask the owner to check Settings.`;
+  return `${id} was answered (${count}).${listed('Saved', saved)}${listed('Not given', missing)}${may}${uses}${said}`;
 }
 
 /** The ferret's words on a row, with any value the owner may have typed elsewhere masked: used for what the owner is shown. */

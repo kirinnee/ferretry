@@ -268,6 +268,103 @@ describe('a card of many secrets', () => {
     should(JSON.stringify(w.stores)).not.containEql(VALUES.b);
   });
 
+  it('should let the second press save at once after a half-done one, because the card knows the rows it wrote', async () => {
+    const w = world({ facts: storeFacts });
+    await w.service.raise(SESSION, RAISE);
+    const request = await w.pending();
+    await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, {
+        submit: false,
+        fields: [
+          { field: 'a', padded: padded(VALUES.a) },
+          { field: 'd', padded: padded(VALUES.d) },
+        ],
+      }),
+      OWNER,
+    );
+    // A store that REMEMBERS: what the card wrote now exists.
+    EXISTING.add('DEMO_ALPHA');
+    try {
+      const again = await w.pending();
+      const second = await w.service.deliver(
+        SESSION,
+        again.id,
+        w.send(again, { submit: false, fields: [{ field: 'd', padded: padded(VALUES.d) }], replace: ['d'] }),
+        OWNER,
+      );
+
+      should(second.state).equal('delivered');
+      should(w.writes.length).equal(2);
+    } finally {
+      EXISTING.delete('DEMO_ALPHA');
+    }
+  });
+
+  it('should still refuse the second press when somebody else changed ANOTHER name in between', async () => {
+    const w = world({ facts: storeFacts });
+    await w.service.raise(SESSION, RAISE);
+    const request = await w.pending();
+    await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, {
+        submit: false,
+        fields: [
+          { field: 'a', padded: padded(VALUES.a) },
+          { field: 'd', padded: padded(VALUES.d) },
+        ],
+      }),
+      OWNER,
+    );
+    EXISTING.add('DEMO_ALPHA');
+    EXISTING.add('DEMO_ECHO');
+    try {
+      const again = await w.pending();
+      const refused = await refusal(
+        w.service.deliver(
+          SESSION,
+          again.id,
+          w.send(again, { submit: false, fields: [{ field: 'd', padded: padded(VALUES.d) }], replace: ['d'] }),
+          OWNER,
+        ),
+      );
+
+      should(refused.code).equal('conflict');
+      should(w.writes.length).equal(1);
+    } finally {
+      EXISTING.delete('DEMO_ALPHA');
+      EXISTING.delete('DEMO_ECHO');
+    }
+  });
+
+  it('should tell the ferret a row whose write was cut off and then left empty MAY be saved, with the counts first', async () => {
+    const w = world({ facts: storeFacts });
+    await w.service.raise(SESSION, RAISE);
+    const request = await w.pending();
+    w.state.typedQueue.push('uncertain');
+    await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, { submit: false, fields: [{ field: 'a', padded: padded(VALUES.a) }] }),
+      OWNER,
+    );
+    const again = await w.pending();
+    await w.service.deliver(
+      SESSION,
+      again.id,
+      w.send(again, { submit: false, fields: [{ field: 'e', padded: padded(VALUES.e) }] }),
+      OWNER,
+    );
+
+    const told = w.told.join(' ');
+    should(told).containEql('1 saved');
+    should(told).containEql('1 may be saved');
+    should(told).containEql('May be saved (the store stopped while writing): DEMO_ALPHA');
+    should(told.indexOf('1 saved')).be.below(told.indexOf('DEMO_ALPHA'));
+  });
+
   it('should leave no typed value in any event, audit line, card, note, message, result or error, on the good way or a failing one', async () => {
     const w = world({ facts: storeFacts });
     await w.service.raise(SESSION, RAISE);
