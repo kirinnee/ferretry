@@ -122,18 +122,27 @@ describe('when the Warden may claim', () => {
   const claimed: AskedFact = { over: { atMs: 86_000 } };
 
   it('should be free when the judge has no part', () => {
-    should(wardenMayClaim({}, 90_000)).equal(true);
-    should(wardenMayClaim({ warden: { atMs: 95_000 } }, undefined)).equal(true);
+    should(wardenMayClaim({}, 90_000, undefined)).equal(true);
+    should(wardenMayClaim({ warden: { atMs: 95_000 } }, undefined, undefined)).equal(true);
   });
 
   it('should wait for an idle that began after the judge’s question was delivered, else refused, else claimed', () => {
-    should(wardenMayClaim({ over: { atMs: 86_000, deliveredAtMs: 86_500 } }, 90_000)).equal(true);
-    should(wardenMayClaim({ over: { atMs: 86_000, deliveredAtMs: 86_500 } }, 86_500)).equal(false);
-    should(wardenMayClaim({ over: { atMs: 86_000, refusedAtMs: 86_200 } }, 90_000)).equal(true);
+    should(wardenMayClaim({ over: { atMs: 86_000, deliveredAtMs: 86_500 } }, 90_000, undefined)).equal(true);
+    should(wardenMayClaim({ over: { atMs: 86_000, deliveredAtMs: 86_500 } }, 86_500, undefined)).equal(false);
+    should(wardenMayClaim({ over: { atMs: 86_000, refusedAtMs: 86_200 } }, 90_000, undefined)).equal(true);
     // A question nobody saw delivered (the wait was closed while it was queued) never blocks it for the whole launch.
-    should(wardenMayClaim(claimed, 90_000)).equal(true);
-    should(wardenMayClaim(claimed, 86_000)).equal(false);
-    should(wardenMayClaim(claimed, undefined)).equal(false);
+    should(wardenMayClaim(claimed, 90_000, undefined)).equal(true);
+    should(wardenMayClaim(claimed, 86_000, undefined)).equal(false);
+    should(wardenMayClaim(claimed, undefined, undefined)).equal(false);
+  });
+
+  it('should be free too when a turn END was reported after the hand-over, even if the registry never saw an idle begin', () => {
+    // A very short answer turn: no stateAt moved, but the end came after the question was delivered.
+    const delivered: AskedFact = { over: { atMs: 86_000, deliveredAtMs: 86_500 } };
+    should(wardenMayClaim(delivered, 86_000, 88_000)).equal(true);
+    should(wardenMayClaim(delivered, 86_000, 86_500)).equal(false);
+    should(wardenMayClaim(delivered, 86_000, 86_000)).equal(false);
+    should(wardenMayClaim(delivered, undefined, undefined)).equal(false);
   });
 });
 

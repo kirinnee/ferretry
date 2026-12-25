@@ -89,9 +89,18 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         ferret,
       ),
     readAsked: async ferret => {
-      const read = await kernel.state.read(OverAskedFiles, ferret).catch(() => undefined);
-      return read?.ok === true ? read.value : undefined;
+      try {
+        const read = await kernel.state.read(OverAskedFiles, ferret);
+        if (read.ok) return read.value === undefined ? { state: 'none' } : { state: 'record', record: read.value };
+        // The read itself failed: unreadable. Read, and no JSON or not the schema: damaged.
+        return read.error.reason === 'io' || read.error.reason === 'missing'
+          ? { state: 'unreadable' }
+          : { state: 'damaged' };
+      } catch {
+        return { state: 'unreadable' };
+      }
     },
+    warn: message => kernel.log.warn('over-asked', { message }),
     writeAsked: async (ferret, asked) => {
       try {
         await kernel.state.write(OverAskedFiles, asked, ferret);

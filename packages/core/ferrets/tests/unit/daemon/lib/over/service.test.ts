@@ -42,6 +42,10 @@ function world(change: Partial<OverRecord> = {}) {
     harnessSays: undefined as BackgroundFact | undefined,
     mayTouch: true,
     stored: undefined as OverAsked | undefined,
+    /** What reading the stored claim comes to: it reads, it cannot be read, or it was read and is damaged (until written anew). */
+    readMode: 'ok' as 'ok' | 'unreadable' | 'damaged',
+    /** The log lines the judge said. */
+    warned: [] as string[],
     sent: [] as { key: string; text: string }[],
     /** How often each dear read was made. */
     reads: { pending: 0, screen: 0, helpers: 0, background: 0 },
@@ -76,10 +80,19 @@ function world(change: Partial<OverRecord> = {}) {
       w.reads.helpers += 1;
       return w.helpers;
     },
-    readAsked: async () => w.stored,
+    readAsked: async () => {
+      if (w.readMode === 'unreadable') return { state: 'unreadable' };
+      if (w.readMode === 'damaged') return { state: 'damaged' };
+      return w.stored === undefined ? { state: 'none' } : { state: 'record', record: w.stored };
+    },
+    warn: message => {
+      w.warned.push(message);
+    },
     writeAsked: async (_ferret, asked) => {
       if (!w.writable) return false;
       w.stored = asked;
+      // A damaged file written anew reads well again.
+      if (w.readMode === 'damaged') w.readMode = 'ok';
       return true;
     },
     wake: async (_ferret, key, text) => {
@@ -389,10 +402,11 @@ describe('what is read, and when', () => {
     w.pending = 'none';
     await poll(w, t0, 2);
     should([w.reads.screen, w.reads.helpers, w.reads.background]).eql([1, 1, 1]);
-    // The question is out and no end came since: every poll reads Mailbox and nothing else.
+    // The question is out and no end came since: every poll reads Mailbox and nothing else (the first poll, with no end
+    // reported, read nothing at all).
     for (const seconds of [7, 12, 17]) await poll(w, t0, seconds);
     should([w.reads.screen, w.reads.helpers, w.reads.background]).eql([1, 1, 1]);
-    should(w.reads.pending).equal(6);
+    should(w.reads.pending).equal(5);
   });
 
   it('should keep an answer of "something runs" for 30 s unless an end or a begin came, and an answer of none never', async () => {
@@ -598,6 +612,146 @@ describe('after the question was answered', () => {
     w.service.turnEnded('h', 'none');
     w.record = { ...w.record, state: 'stopped' };
     should(await w.service.waited('h', 20)).eql({ asked: true, over: null });
+  });
+});
+
+describe('what a poll asks of Mailbox, and the Warden after a very short answer turn', () => {
+  it('should read Mailbox only when an end was reported and no later turn began since', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    // No end seen (a restart, a launch without hooks): nothing is asked of Mailbox, however often it is polled.
+    for (let i = 0; i < 5; i += 1) await poll(w, t0, i);
+    should(w.reads.pending).equal(0);
+    w.service.turnEnded('h', 'none');
+    w.service.turnBegan('h');
+    goto(w, t0, 6);
+    w.service.turnBegan('h');
+    await poll(w, t0, 7);
+    should(w.reads.pending).equal(0);
+    // The turn ended after that begin: now it may be over, so Mailbox is read.
+    goto(w, t0, 8);
+    w.service.turnEnded('h', 'none');
+    await poll(w, t0, 9);
+    should(w.reads.pending).equal(1);
+  });
+
+  it('should let the Warden claim after an answer turn shorter than two looks: an end came, the registry never moved', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    await poll(w, t0, 0);
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('held');
+    // The helper answered at once; the registry's stateAt stayed at -30.
+    goto(w, t0, 3);
+    w.service.turnEnded('h', 'none');
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('taken');
+  });
+
+  it('should ask one question for the work however often the proof fails and the helper answers, in ten minutes of polls', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    // Mailbox types it and never proves it: a receipt `delivered` at the typing, on every poll.
+    w.wake = 'delivered';
+    w.wakeAt = at(t0, 0.2);
+    const answers: unknown[] = [];
+    for (let seconds = 0; seconds <= 600; seconds += 5) {
+      if (seconds === 100 || seconds === 300 || seconds === 500) {
+        registry(w, t0, 'working', seconds - 2);
+        w.service.turnBegan('h');
+        goto(w, t0, seconds - 1);
+        w.service.turnEnded('h', 'none');
+        registry(w, t0, 'idle', seconds - 1);
+      }
+      answers.push(await poll(w, t0, seconds));
+    }
+    should(w.sent).have.length(1);
+    should(answers.every(answer => (answer as { asked: boolean }).asked)).equal(true);
+    should((answers.at(-1) as { over: unknown }).over).not.equal(null);
+  });
+});
+
+describe('a stored question that cannot be read, or is damaged', () => {
+  it('should ask nothing and say nothing is over while it cannot be read, however often it is polled, and say so once', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    w.readMode = 'unreadable';
+    for (let i = 0; i < 10; i += 1) should(await poll(w, t0, i)).eql({ asked: false, over: null });
+    should(w.sent).have.length(0);
+    should(w.warned).have.length(1);
+    // The Warden may not claim what cannot be read either.
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('unknown');
+    should(w.warned).have.length(1);
+    // It reads again: one question, once; and a later outage is said again.
+    w.readMode = 'ok';
+    should(await poll(w, t0, 11)).eql({ asked: true, over: null });
+    should(w.sent).have.length(1);
+    w.readMode = 'unreadable';
+    await poll(w, t0, 12);
+    should(w.warned).have.length(2);
+  });
+
+  it('should forget that it said so when the ferret is stopped, so a ferret started again is told of once more', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.readMode = 'unreadable';
+    await poll(w, t0, 0);
+    w.record = { ...w.record, state: 'stopped' };
+    w.service.turnEnded('h', 'none');
+    registry(w, t0, 'idle', 1);
+    await poll(w, t0, 2);
+    should(w.warned).have.length(2);
+  });
+
+  it('should write a damaged file anew as refused: no question in this idle, one in the next, and the Warden the same', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    w.readMode = 'damaged';
+    for (let i = 0; i < 10; i += 1) should(await poll(w, t0, i)).eql({ asked: false, over: null });
+    should(w.sent).have.length(0);
+    should(w.warned).have.length(1);
+    should(w.stored?.over?.refusedAt).not.equal(undefined);
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('held');
+    // The next idle: one question.
+    registry(w, t0, 'working', 11);
+    registry(w, t0, 'idle', 12);
+    w.service.turnEnded('h', 'none');
+    should(await poll(w, t0, 20)).eql({ asked: true, over: null });
+    should(w.sent).have.length(1);
+    should(w.warned).have.length(1);
+  });
+
+  it('should let the Warden claim in the idle after a damaged file was written anew, and hold it in the same idle', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.readMode = 'damaged';
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('held');
+    registry(w, t0, 'working', 2);
+    registry(w, t0, 'idle', 5);
+    goto(w, t0, 10);
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('taken');
+  });
+
+  it('should treat a damaged file that cannot be written anew as unreadable', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    w.readMode = 'damaged';
+    w.writable = false;
+    for (let i = 0; i < 3; i += 1) should(await poll(w, t0, i)).eql({ asked: false, over: null });
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('unknown');
+    should(w.sent).have.length(0);
+    should(w.warned).have.length(1);
   });
 });
 

@@ -507,6 +507,14 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   `stateAt`, which survives a restart) after the judge's question was delivered, else refused, else claimed (a question whose
   delivery nobody saw never blocks it for the whole launch); its part holds a new judge question back until an idle began after it.
   What is kept in memory of a ferret (its turn ends, its background word) is dropped at the next turn end once it is stopped or gone.
+  **The stored record can fail.** One that cannot be READ asks nothing and says nothing is over (the Warden's claim answers
+  `unknown`), with one log line for each ferret, not for each poll. One that is read and is no JSON or not the schema (damaged)
+  is written anew as if the judge's question had just been refused: nothing is asked in this idle, one question may be in the
+  next (the Warden too), so it gets well by itself and never storms; a write that fails is unreadable. **A question typed and
+  not proved yet** (`unconfirmed`) is not a refusal: while it sits in the box the wake is `queued`, otherwise it is `delivered`
+  at the instant it was typed, and a send that timed out in the queue was never typed and counts for nothing. Mailbox is read
+  only when an end was reported and no later turn began since. The Warden may claim again once an idle began after the judge's
+  question was handed over, or a turn end was reported after it (a very short answer turn moves no registry time).
   **A Claude helper started before this change** still has the old `Stop` command in its launch settings: it sends no background
   word, so nothing is ever asked of it (an unknown is never asked) until it is started again (Restart CLI). Every running Claude
   ferret then differs from a new launch in the `fixed-layer` digest of its record, and the app shows **nothing** for that:

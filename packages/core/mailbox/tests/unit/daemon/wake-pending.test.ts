@@ -123,6 +123,22 @@ describe('is anything still to be typed to this ferret', () => {
     should(await pendingFor(parts([], [notice]), FERRET)).eql({ pending: 'none' });
   });
 
+  it('should count a send that timed out in the queue as typed never: it was proven absent', async () => {
+    const lost = row({ sendId: 'lost', fate: 'timed_out', attemptAt: undefined, fateAt: '2026-12-24T23:00:40.000Z' });
+    should(await pendingFor(parts([], [lost]), FERRET)).eql({ pending: 'none' });
+    should(await pendingFor(parts([], [row(), lost]), FERRET)).eql({
+      pending: 'none',
+      lastHandedAt: '2026-12-24T23:00:02.000Z',
+      lastWorkAt: '2026-12-24T23:00:02.000Z',
+    });
+  });
+
+  it('should count a send typed and not proved yet (unaccounted) as typed, at its attempt', async () => {
+    should(
+      await pendingFor(parts([], [row({ fate: 'unaccounted', attemptAt: '2026-12-24T23:00:05.000Z' })]), FERRET),
+    ).eql({ pending: 'none', lastHandedAt: '2026-12-24T23:00:05.000Z', lastWorkAt: '2026-12-24T23:00:05.000Z' });
+  });
+
   it('should be what the wake delivery offers beside `wake`', async () => {
     const delivery = wakeDelivery(parts([{ id: 'q1' }], []));
     should((await delivery.pendingFor?.(FERRET))?.pending).equal('some');

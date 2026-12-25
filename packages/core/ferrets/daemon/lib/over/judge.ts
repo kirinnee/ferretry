@@ -104,11 +104,18 @@ const idleBeganAfter = (handedAtMs: number | undefined, idleSinceMs: number | un
 
 /**
  * Whether the Warden may claim this idle's one question: the judge has no part, or the present idle began after the judge's part
- * was handed over (delivered, else refused, else claimed: a question whose delivery nobody saw never blocks it for good).
+ * was handed over (delivered, else refused, else claimed: a question whose delivery nobody saw never blocks it for good), or a
+ * turn END was reported after that (an answer turn shorter than two looks never moves the registry's `stateAt`).
  */
-export const wardenMayClaim = (asked: AskedFact, idleSinceMs: number | undefined): boolean =>
-  asked.over === undefined ||
-  idleBeganAfter(asked.over.deliveredAtMs ?? asked.over.refusedAtMs ?? asked.over.atMs, idleSinceMs);
+export const wardenMayClaim = (
+  asked: AskedFact,
+  idleSinceMs: number | undefined,
+  lastEndMs: number | undefined,
+): boolean => {
+  if (asked.over === undefined) return true;
+  const handed = asked.over.deliveredAtMs ?? asked.over.refusedAtMs ?? asked.over.atMs;
+  return idleBeganAfter(handed, idleSinceMs) || (lastEndMs !== undefined && lastEndMs > handed);
+};
 
 /** The judge's own part is spent: new work came, it was refused and an idle began since, or the answer was "something runs". */
 const ownClaimSpent = (facts: OverFacts, asked: OverPartFact): boolean => {

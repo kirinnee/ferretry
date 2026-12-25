@@ -11,16 +11,17 @@ const instantOf = (text: string | undefined): Instant | undefined =>
   text === undefined || Number.isNaN(Date.parse(text)) ? undefined : instantFromEpochMs(Date.parse(text));
 
 /**
- * The instant a kept wake was TYPED into the pane: its ledger row's attempt time when the fate is delivered (the fate is
- * PROVED from the transcript later, and a short turn can end before that), else its queue message's last state change when
- * that state is delivered. `undefined` when neither says (or neither can be read): the caller then names no instant of its own.
+ * The instant a kept wake was TYPED into the pane: its ledger row's attempt time when the fate is delivered, or unaccounted
+ * (typed and not proved yet: the fate is PROVED from the transcript later, and a short turn can end before that), else its
+ * queue message's last state change when that state is delivered. `undefined` when neither says (or neither can be read): the
+ * caller then names no instant of its own.
  */
 async function deliveredAtOf(parts: () => MailboxParts, ferret: FerretId, key: string): Promise<Instant | undefined> {
   try {
     const { queue, ledger } = parts();
     const id = parseSessionId(ferret);
     const sent = (await ledger.list(id)).find(record => record.sendId === key);
-    if (sent?.fate === 'delivered') return instantOf(sent.attemptAt ?? sent.fateAt);
+    if (sent?.fate === 'delivered' || sent?.fate === 'unaccounted') return instantOf(sent.attemptAt ?? sent.fateAt);
     const message = (await queue.list(id)).find(entry => entry.id === key);
     return message !== undefined && (message.state === 'delivered' || message.state === 'read')
       ? instantOf(message.stateAt)
@@ -28,6 +29,21 @@ async function deliveredAtOf(parts: () => MailboxParts, ferret: FerretId, key: s
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A wake that was TYPED and not yet proved (`unconfirmed`, on the first try and on each repeat of its key) is neither refused
+ * nor lost: it sits in the box (`typedNotSent`, still `queued`) or it was typed and the helper may answer it already
+ * (`delivered`, at the instant it was typed). Taking it for a refusal made the judge ask again and again.
+ */
+async function unconfirmedReceipt(parts: () => MailboxParts, ferret: FerretId, key: string): Promise<WakeReceipt> {
+  const row = await parts()
+    .ledger.list(parseSessionId(ferret))
+    .then(rows => rows.find(record => record.sendId === key))
+    .catch((): undefined => undefined);
+  if (row?.typedNotSent === true) return { kind: 'accepted', sendId: key, state: 'queued' };
+  const at = row === undefined ? undefined : instantOf(row.attemptAt ?? row.fateAt);
+  return { kind: 'accepted', sendId: key, state: 'delivered', ...(at === undefined ? {} : { at }) };
 }
 
 /** Where a wake stands once the Mailbox kept it: still waiting its turn, or typed into the pane. */
@@ -65,6 +81,8 @@ export function wakeDelivery(parts: () => MailboxParts): WakeDelivery {
         const at = state === 'delivered' ? await deliveredAtOf(parts, ferret, request.key) : undefined;
         return { kind: 'accepted', sendId: request.key, state, ...(at === undefined ? {} : { at }) };
       } catch (error) {
+        if (error instanceof SessionSendError && error.failure === 'unconfirmed')
+          return await unconfirmedReceipt(parts, ferret, request.key);
         if (isRefusal(error)) return { kind: 'refused', reason: error.message };
         throw error;
       }

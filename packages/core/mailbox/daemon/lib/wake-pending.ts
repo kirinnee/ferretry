@@ -37,10 +37,11 @@ const fromFerretry = (row: Row): boolean =>
 
 /**
  * A row that was typed into the pane, as far as its fate says (a proof may be missing or late, so an unproven one counts too).
- * A passive notice is written as delivered and is never typed: no turn began for it, so it counts for nothing here.
+ * A passive notice is written as delivered and is never typed: no turn began for it. `timed_out` is a send PROVEN absent (it
+ * lay in the queue until it ran out, nothing was typed): it counts for nothing here either.
  */
 const wasTyped = (row: Row): boolean =>
-  row.passive !== true && (row.fate === 'delivered' || row.fate === 'unaccounted' || row.fate === 'timed_out');
+  row.passive !== true && (row.fate === 'delivered' || row.fate === 'unaccounted');
 
 /** When it was TYPED: the attempt, never the later proof (a short turn can be over before the proof). */
 const typedAt = (row: Row): number => Date.parse(row.attemptAt ?? row.fateAt ?? row.acceptedAt);

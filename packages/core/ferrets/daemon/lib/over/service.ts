@@ -38,6 +38,17 @@ export interface WakeOutcome {
   readonly at?: Instant | undefined;
 }
 
+/**
+ * What reading the stored claim of a ferret came to: nothing was asked yet (`none`), the record, the read itself failed
+ * (`unreadable`), or it was read and is no JSON or not the schema (`damaged`). They are four answers, never one: an unreadable
+ * file must not look like "nothing asked", or every poll would ask again.
+ */
+type AskedRead =
+  | { readonly state: 'none' }
+  | { readonly state: 'record'; readonly record: OverAsked }
+  | { readonly state: 'unreadable' }
+  | { readonly state: 'damaged' };
+
 /** Everything the judge reads and does, injected: no clock, no registry and no Mailbox of its own. */
 export interface OverPorts {
   nowMs(): number;
@@ -53,8 +64,10 @@ export interface OverPorts {
   pending(ferret: string): Promise<PendingFacts>;
   /** Live helpers of its own, any depth; one that cannot be read counts as live (`unknown`). */
   helpers(ferret: string): 'none' | 'some' | 'unknown';
-  /** The stored claim of this ferret (`over-asked.json`); `undefined` when there is none or it cannot be read. */
-  readAsked(ferret: string): Promise<OverAsked | undefined>;
+  /** The stored claim of this ferret (`over-asked.json`). */
+  readAsked(ferret: string): Promise<AskedRead>;
+  /** One line for the log (the judge says each trouble once for each ferret, never once for each poll). */
+  warn(message: string): void;
   /** Writes it; `false` when it could not be written (then nothing is asked). */
   writeAsked(ferret: string, asked: OverAsked): Promise<boolean>;
   /** Hands the question to Mailbox under `key` (a repeat of one key is the same message). */
@@ -89,6 +102,8 @@ export class OverService {
   readonly #ledger = new TurnLedger();
   /** The last background answer of each ferret, and the end and begin it was read after. */
   readonly #backgrounds = new Map<string, { key: string; fact: BackgroundFact; atMs: number }>();
+  /** The ferrets whose stored claim could not be read, said once each until a read works again. */
+  readonly #unreadable = new Set<string>();
 
   constructor(private readonly ports: OverPorts) {}
 
@@ -101,11 +116,12 @@ export class OverService {
 
   /** Forgets what is held of a ferret that was stopped or is gone: swept at each turn end, so the maps hold live ferrets only. */
   #forgetEnded(): void {
-    for (const ferret of new Set([...this.#ledger.known(), ...this.#backgrounds.keys()])) {
+    for (const ferret of new Set([...this.#ledger.known(), ...this.#backgrounds.keys(), ...this.#unreadable])) {
       const state = this.ports.record(ferret)?.state;
       if (state !== undefined && state !== 'stopped') continue;
       this.#ledger.forget(ferret);
       this.#backgrounds.delete(ferret);
+      this.#unreadable.delete(ferret);
     }
   }
 
@@ -133,16 +149,44 @@ export class OverService {
       const record = this.ports.record(ferret);
       if (record === undefined || by !== 'warden') return 'unknown';
       const launch = record.launchCount ?? 0;
-      const held = await this.#stored(ferret, launch);
-      if (held !== undefined && !wardenMayClaim(factOf(held), idleSince(record))) return 'held';
+      const stored = await this.#stored(ferret, launch);
+      if (stored === 'unreadable') return 'unknown';
+      const held = stored;
+      const lastEnd = this.#ledger.endsOf(ferret, launch).at(-1)?.atMs;
+      if (held !== undefined && !wardenMayClaim(factOf(held), idleSince(record), lastEnd)) return 'held';
       const next: OverAsked = { ...held, launch, warden: { at: iso(this.ports.nowMs()) } };
       return (await this.ports.writeAsked(ferret, next)) ? 'taken' : 'unknown';
     });
   }
 
-  async #stored(ferret: string, launch: number): Promise<OverAsked | undefined> {
-    const stored = await this.ports.readAsked(ferret);
-    return stored !== undefined && stored.launch === launch ? stored : undefined;
+  /**
+   * The stored claim of this launch: the record, `undefined` when nothing was asked, or `unreadable` (nothing is asked and
+   * nothing is over then, said once). A DAMAGED file is written anew as if the judge's question had been refused just now: this
+   * idle asks nothing, the next idle allows one question (the Warden too), so it gets well by itself and never storms. A
+   * write that fails makes it unreadable.
+   */
+  async #stored(ferret: string, launch: number): Promise<OverAsked | undefined | 'unreadable'> {
+    const read = await this.ports.readAsked(ferret);
+    if (read.state === 'damaged') {
+      const at = iso(this.ports.nowMs());
+      const anew: OverAsked = { launch, over: { at, refusedAt: at } };
+      if (!(await this.ports.writeAsked(ferret, anew))) return this.#cannotRead(ferret);
+      this.ports.warn(
+        `the stored question of ${ferret} was damaged and is written anew as refused; the next idle may ask once`,
+      );
+      return anew;
+    }
+    if (read.state === 'unreadable') return this.#cannotRead(ferret);
+    this.#unreadable.delete(ferret);
+    return read.state === 'record' && read.record.launch === launch ? read.record : undefined;
+  }
+
+  #cannotRead(ferret: string): 'unreadable' {
+    if (!this.#unreadable.has(ferret)) {
+      this.#unreadable.add(ferret);
+      this.ports.warn(`the stored question of ${ferret} cannot be read: nothing is asked of it until it can`);
+    }
+    return 'unreadable';
   }
 
   async #look(ferret: string): Promise<WaitedAnswer | undefined> {
@@ -154,6 +198,8 @@ export class OverService {
     // after the end of a turn, and a look in between must not stamp a begin after that end.
     if (record.state === 'working') this.#ledger.working(ferret, launch, msOf(record.stateAt));
     const stored = await this.#stored(ferret, launch);
+    // Not readable: nothing was proved asked and nothing proved not, so nothing is asked and nothing is over.
+    if (stored === 'unreadable') return { asked: false, over: null };
     const asked = stored === undefined ? undefined : factOf(stored);
     const step = await this.#step(ferret, record, launch, nowMs, asked);
     if (step.do === 'over') {
@@ -209,7 +255,19 @@ export class OverService {
       helpers: 'unknown',
       background: 'unknown',
     } as const satisfies OverFacts;
-    if (!(leased && helper && idleSinceMs !== undefined && nowMs - idleSinceMs >= OVER_SETTLE_MS && !declared))
+    // Mailbox is asked only when the present turn can be over: an end was reported and no later turn began since.
+    const last = base.ends.at(-1);
+    const couldBeOver = last !== undefined && (base.beganAtMs === undefined || base.beganAtMs < last.atMs);
+    if (
+      !(
+        leased &&
+        helper &&
+        idleSinceMs !== undefined &&
+        nowMs - idleSinceMs >= OVER_SETTLE_MS &&
+        !declared &&
+        couldBeOver
+      )
+    )
       return decideOver(unread);
     const mail = await this.ports.pending(ferret);
     const mailbox = {
