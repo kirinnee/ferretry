@@ -129,8 +129,8 @@ export const passWords =
     const facts = await deps.board.facts(entry.task);
     const plan = facts === undefined ? undefined : planOf(facts, deps.settings(facts.project));
     const take = landed.ok
-      ? `It stands on the local branch ${landed.value.branch}: take it with `git merge --ff-only ${landed.value.branch}`, or `git cherry-pick ${sha}` when your branch has gone on.`
-      : `It could not be put on its own branch (${landed.error}): take it with `git cherry-pick ${sha}`.`;
+      ? `It stands on the local branch ${landed.value.branch}: take it with \`git merge --ff-only ${landed.value.branch}\`, or \`git cherry-pick ${sha}\` when your branch has gone on.`
+      : `It could not be put on its own branch (${landed.error}): take it with \`git cherry-pick ${sha}\`.`;
     const moved = board.moved
       ? `${entry.task} is moved to built.`
       : `${entry.task} was NOT moved to built (${board.reason ?? 'the Board said no'}): move it yourself.`;
