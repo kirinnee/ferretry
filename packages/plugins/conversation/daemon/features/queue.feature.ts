@@ -23,7 +23,7 @@ import { EntriesSendEvidence, evidenceName, StateSendChannel, StateSendLedger } 
 import { sentDraftClearer } from '../drafts/lib/mounts/shared-drafts.ts';
 import { StateQueueStore } from '../queue/adapters/index.ts';
 import { tryParseSessionId } from '../seams/ferret-id.ts';
-import { OwnerWordsReader, startedByAPerson } from '../turns/lib/index.ts';
+import { isACopy, OwnerWordsReader, startedByAPerson } from '../turns/lib/index.ts';
 import type { parseSessionId } from '../seams/ferret-id.ts';
 import { built, type ConversationFeature } from './types.ts';
 
@@ -68,6 +68,7 @@ export default {
       // An unknown ferret (one the registry has since removed) was not started by a ferret, as today's parent lookup answers.
       startedByFerret: async id => (await ferrets.get(id))?.parent !== undefined,
       startedByPerson: async id => startedByAPerson(await ferrets.get(id)),
+      isCopy: async id => isACopy(await ferrets.get(id)),
     });
 
     const api: Pick<

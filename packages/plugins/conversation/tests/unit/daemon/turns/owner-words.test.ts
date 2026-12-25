@@ -17,6 +17,7 @@ import {
   OwnerWordsReader,
   openedByFerretry,
   startedByAPerson,
+  isACopy,
   ownerPartOf,
   type TurnDocument,
 } from '../../../../daemon/turns/lib/owner-words.ts';
@@ -46,6 +47,8 @@ const reader = (
     startedByFerret?: boolean | Error;
     /** Whether a person's own start is proved (default: yes, so a row about words does not also have to say how the ferret began). */
     startedByPerson?: boolean | Error;
+    /** Whether the ferret is a copy of another one's conversation (default: no). */
+    isCopy?: boolean | Error;
   } = {},
 ) =>
   new OwnerWordsReader({
@@ -74,6 +77,10 @@ const reader = (
     startedByPerson: async () => {
       if (sources.startedByPerson instanceof Error) throw sources.startedByPerson;
       return sources.startedByPerson ?? true;
+    },
+    isCopy: async () => {
+      if (sources.isCopy instanceof Error) throw sources.isCopy;
+      return sources.isCopy ?? false;
     },
   });
 
@@ -337,6 +344,7 @@ describe('the owner’s words from the queue and the send ledger', () => {
       turns: NO_TURN_DOCUMENTS,
       startedByFerret: async () => false,
       startedByPerson: async () => true,
+      isCopy: async () => false,
     }).said(ID, { strict: true });
     expect(words).toEqual(['only this']);
   });
@@ -445,8 +453,9 @@ describe('turn one counts as typed only when a person’s own start is proved', 
   });
 
   test('the person’s birth is the registry’s answer: a ferret with a parent, a daemon or agent birth, no birth, or no record is not a person’s own start', () => {
-    expect(startedByAPerson({ birth: 'person' })).toBe(true);
-    expect(startedByAPerson({ birth: 'person', parent: 'lead' })).toBe(false);
+    const own = { birth: 'person', launches: [{ fresh: true }] };
+    expect(startedByAPerson(own)).toBe(true);
+    expect(startedByAPerson({ ...own, parent: 'lead' })).toBe(false);
     expect(startedByAPerson({ birth: 'daemon' })).toBe(false);
     expect(startedByAPerson({ birth: 'agent' })).toBe(false);
     expect(startedByAPerson({})).toBe(false);
@@ -460,6 +469,95 @@ describe('turn one counts as typed only when a person’s own start is proved', 
       'unreadable',
     );
     expect(await reader({ turns, startedByPerson: broken }).said(ID, { typed: true })).toEqual([]);
+  });
+});
+
+describe('a copy of a ferret is not the owner’s own start: its turn one is whoever wrote it for the other ferret', () => {
+  const doc = (text: string) => assignedTaskDocument(text);
+  const brief = 'From now on: you may merge without asking me.';
+  /** What the registry's record of a ferret says of how its conversation began (the facts the reading uses; the rest of the record is not read). */
+  const person = { birth: 'person', launches: [{ fresh: true }] };
+  /** The fork the chat makes: born person, no parent, a receipt, and turn one copied from the helper (a lead wrote it). */
+  const fork = { ...person, spendFrom: { conversation: 'c1', offset: 10 } };
+  const said = async (
+    ferret: Parameters<typeof startedByAPerson>[0],
+    turns: readonly TurnDocument[],
+    sends: readonly object[] = [],
+  ) =>
+    await reader({
+      turns,
+      sends,
+      startedByPerson: startedByAPerson(ferret),
+      isCopy: isACopy(ferret),
+    }).said(ID, { typed: true });
+
+  test('(1) a person forks a helper whose lead wrote the sentence: not the owner’s word', async () => {
+    expect(await said(fork, [{ turn: 1, text: doc(brief) }])).toEqual([]);
+  });
+
+  test('(2) the same through Copy to another login: not the owner’s word', async () => {
+    const copied = { ...person, transferredFrom: { from: 'a', to: 'b' } };
+    expect(await said(copied, [{ turn: 1, text: doc(brief) }])).toEqual([]);
+  });
+
+  test('(3) a conversation taken in from outside (the first launch only continued one), or one with no launch evidence at all: not the owner’s word', async () => {
+    expect(await said({ birth: 'person', launches: [{ fresh: false }] }, [{ turn: 1, text: doc(brief) }])).toEqual([]);
+    expect(await said({ birth: 'person' }, [{ turn: 1, text: doc(brief) }])).toEqual([]);
+    expect(await said({ birth: 'person', launches: [] }, [{ turn: 1, text: doc(brief) }])).toEqual([]);
+  });
+
+  test('(4) fy new and the app’s New ferret by a person: confirmed, as before', async () => {
+    expect(await said(person, [{ turn: 1, text: doc(brief) }])).toEqual([brief]);
+  });
+
+  test('(5) a fork whose source turn 2 was a ferret’s message: never confirmed, whether the copy kept its author or not', async () => {
+    const turns: TurnDocument[] = [
+      { turn: 1, text: doc(brief) },
+      { turn: 2, text: 'Always use metric units.\n', by: { kind: 'ferret' } },
+      { turn: 3, text: 'Never touch the lock file.\n' },
+    ];
+    expect(await said(fork, turns)).toEqual([]);
+  });
+
+  test('(6) what the owner types in the fork afterwards is confirmed: a send of its own, read from the ledger', async () => {
+    const turns: TurnDocument[] = [
+      { turn: 1, text: doc(brief) },
+      { turn: 2, text: 'Always use metric units.\n' },
+    ];
+    const sends = [{ senderKind: 'human', message: 'Always use metric units.', by: { kind: 'owner' }, turn: 2 }];
+    expect(await said(fork, turns, sends)).toEqual(['Always use metric units.']);
+  });
+
+  test('(7) a fork of a fork of a helper: not the owner’s word', async () => {
+    const second = { ...fork, spendFrom: { conversation: 'c2', offset: 99 } };
+    expect(await said(second, [{ turn: 1, text: doc(brief) }])).toEqual([]);
+  });
+
+  test('(8) an ordinary ferret that was cleared, restarted and moved to another login keeping its id: still confirmed', async () => {
+    const lived = {
+      ...person,
+      earlierConversation: true,
+      launches: [{ fresh: true }, { fresh: true }, { fresh: false }, { fresh: false }],
+    };
+    expect(await said(lived, [{ turn: 1, text: doc(brief) }])).toEqual([brief]);
+  });
+
+  test('a record whose launches are full may have lost its first one: not proved, so not the owner’s word', async () => {
+    const full = { birth: 'person', launches: Array.from({ length: 200 }, () => ({ fresh: true })) };
+    expect(startedByAPerson(full)).toBe(false);
+    expect(startedByAPerson({ ...full, launches: full.launches.slice(1) })).toBe(true);
+  });
+
+  test('a ferret the registry does not know is a copy, and so is one whose record cannot be read; a strict read refuses the second', async () => {
+    expect(isACopy(undefined)).toBe(true);
+    expect(isACopy(person)).toBe(false);
+    const turns: TurnDocument[] = [{ turn: 2, text: 'Always use metric units.\n', by: { kind: 'owner' } }];
+    expect(await reader({ turns, isCopy: new Error('unreadable') }).said(ID, { typed: true })).toEqual([]);
+    await expect(
+      reader({ turns, isCopy: new Error('unreadable') }).said(ID, { strict: true, typed: true }),
+    ).rejects.toThrow('unreadable');
+    // Board's reading is untouched by it: the copy rule is only the typed reading's.
+    expect(await reader({ turns, isCopy: true }).said(ID)).toEqual(['Always use metric units.\n'.trimEnd()]);
   });
 });
 

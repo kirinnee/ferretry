@@ -139,14 +139,46 @@ const sentByOwner = (
     ? ownerPart(record.by, record.message, typed)
     : null;
 
+/** What a ferret's record says of how its conversation began: the facts {@link startedByAPerson} and {@link isACopy} read. */
+export interface ConversationBeginning {
+  readonly parent?: unknown;
+  readonly birth?: string;
+  /** The fork receipt: set on a ferret cut from another ferret's conversation. */
+  readonly spendFrom?: unknown;
+  /** The lineage back to a Copy to another login: set on the new ferret that copy made. */
+  readonly transferredFrom?: unknown;
+  /** What each launch that said something left behind; `fresh` is whether it opened a NEW conversation. Oldest first, the newest 200 kept. */
+  readonly launches?: readonly { readonly fresh: boolean }[];
+}
+
+/** How many launches a record keeps (the contract caps `launches` at 200): a full list may have lost the first one. */
+const LAUNCHES_KEPT = 200;
+
 /**
- * Whether the FIRST message of this ferret is the owner's own: the ferret's birth is `person` (who first started it: a person at a terminal
- * or in the app) and no ferret is its parent. A ferret the daemon started (Board on a task, the Warden's investigator, the lesson miner, a pack's
- * builder) or another ferret started, one with no birth recorded (made before the record kept it) and one the registry does not know are not: what
- * they were first told is words other parts of Ferretry or ferrets wrote. The typed reading leaves its turn one out then.
+ * Whether this ferret is a COPY of another one's conversation: cut from it (a fork's receipt) or made from it by a Copy to another login.
+ * What such a ferret holds in turn documents the other ferret wrote first. A ferret the registry does not know is taken for one (a doubt is a copy).
  */
-export const startedByAPerson = (ferret: { readonly parent?: unknown; readonly birth?: string } | undefined): boolean =>
-  ferret !== undefined && ferret.parent === undefined && ferret.birth === 'person';
+export const isACopy = (ferret: ConversationBeginning | undefined): boolean =>
+  ferret === undefined || ferret.spendFrom !== undefined || ferret.transferredFrom !== undefined;
+
+/**
+ * Whether the FIRST message of this ferret is the owner's own: the ferret began a conversation of its OWN, and a person started it. Birth says who
+ * pressed Start, not who wrote turn one: a person who forks a helper makes a ferret born `person` with no parent whose turn one is the lead's brief.
+ * So all of these must hold: birth `person`, no parent, no fork receipt (`spendFrom`), no `transferredFrom` (Copy to another login), and the FIRST
+ * launch opened a new conversation (it did not continue one taken in from outside). `earlierConversation` is not the test: it is sticky and is also set
+ * by a `/clear` of an ordinary ferret. Anything unknown is no: a record with no launch evidence, or a full list of launches that may have lost the first.
+ * A ferret the daemon started (Board on a task, the Warden's investigator, the lesson miner, a pack's builder), another ferret started, one with no
+ * birth recorded and one the registry does not know are not either: what they were first told is words other parts of Ferretry or ferrets wrote.
+ * The typed reading leaves its turn one out then.
+ */
+export const startedByAPerson = (ferret: ConversationBeginning | undefined): boolean =>
+  ferret !== undefined &&
+  ferret.parent === undefined &&
+  ferret.birth === 'person' &&
+  !isACopy(ferret) &&
+  ferret.launches !== undefined &&
+  ferret.launches.length < LAUNCHES_KEPT &&
+  ferret.launches[0]?.fresh === true;
 
 export interface OwnerWordsSources {
   readonly queue: { list(id: SessionId): Promise<readonly QueuedMessage[]> };
@@ -161,6 +193,8 @@ export interface OwnerWordsSources {
   readonly startedByFerret: (id: SessionId) => Promise<boolean>;
   /** Whether the first message was a person's own ({@link startedByAPerson}); asked only by the typed reading. A lookup that cannot be read is no. */
   readonly startedByPerson: (id: SessionId) => Promise<boolean>;
+  /** Whether the ferret is a copy of another one's conversation ({@link isACopy}); asked only by the typed reading. A lookup that cannot be read is yes. */
+  readonly isCopy: (id: SessionId) => Promise<boolean>;
 }
 
 /**
@@ -213,9 +247,12 @@ export class OwnerWordsReader {
       const fromFerret = await this.startedByFerret(id, strict);
       // The typed reading counts turn one only when a person's own start is proved; Board's reading keeps what it always did.
       const firstIsNobodys = fromFerret || (typed && !(await this.startedByPerson(id, strict)));
+      // A copy's turn documents are the other ferret's, copied under the same numbers: none of them is typed here. What a person types in the
+      // copy afterwards is a send of its own, read from the ledger (`accounted`) and the queue, never from a document.
+      const inherited = typed && (await this.isCopy(id, strict));
       const documents = [...(await this.sources.turns.list(id, { strict }))].sort((a, b) => a.turn - b.turn);
       for (const document of documents) {
-        if (accounted.has(document.turn) || (document.turn === 1 && firstIsNobodys)) continue;
+        if (accounted.has(document.turn) || inherited || (document.turn === 1 && firstIsNobodys)) continue;
         const part = ownerPart(document.by, (typed ? documentWords(document.text) : document.text).trimEnd(), typed);
         if (part !== null) words.push(part);
       }
@@ -232,6 +269,15 @@ export class OwnerWordsReader {
     } catch (error) {
       if (strict) throw error;
       return false;
+    }
+  }
+
+  private async isCopy(id: SessionId, strict: boolean): Promise<boolean> {
+    try {
+      return await this.sources.isCopy(id);
+    } catch (error) {
+      if (strict) throw error;
+      return true;
     }
   }
 
