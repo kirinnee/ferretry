@@ -114,9 +114,11 @@ function Parts({
   wordsStay,
   onAsk,
   renderTopicTab,
+  topicNotice,
   topicTabTitle,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
+  readonly topicNotice?: ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
@@ -135,13 +137,14 @@ function Parts({
       pressed={pressed}
       read={read}
       renderTopicTab={renderTopicTab}
+      topicNotice={topicNotice}
       topicTabTitle={topicTabTitle}
       wordsStay={wordsStay}
     />
   );
 }
 
-/** In place of a topic's page while topics are switched off: what he is asked about is missing here, so it says why. */
+/** On an item with a topic's page while topics are switched off: what he is asked about is missing here, so it says why. */
 function TopicsOff() {
   return (
     <p className="fy-item__line" data-item-topics-off="" role="status">
@@ -155,7 +158,7 @@ export function ItemRound(props: ItemRoundProps) {
   const page = itemPageOf(props.read);
   if (page === undefined) return null;
   // Off is said, not read: the machine would answer "no such topic", and that is not true.
-  if (topicsOff) return <Parts {...props} renderTopicTab={() => <TopicsOff />} />;
+  if (topicsOff) return <Parts {...props} renderTopicTab={() => null} topicNotice={<TopicsOff />} />;
   const topic = topicOf(props.read);
   if (topic !== undefined && page.tabs.some(tab => tab.kind === 'topic')) return <WithTopic {...props} topic={topic} />;
   return <Parts {...props} renderTopicTab={() => null} />;
