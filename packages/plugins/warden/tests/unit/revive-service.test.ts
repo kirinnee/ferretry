@@ -108,6 +108,8 @@ const harness = (
     startsHeld?: () => boolean;
     /** Whether the ferret's turn was FINISHED when it ended: true, false, or unknown (undefined; a throw is unknown too). */
     endedBetweenTurns?: (id: string) => boolean | undefined;
+    /** Whether the ferret had work of its own open: by default PROVED none; `'absent'` leaves the read out of the ports. */
+    openWork?: ((id: string) => 'none' | 'open' | undefined) | 'absent';
   } = {},
 ): Harness => {
   const leads: LeadRequest[] = [];
@@ -193,6 +195,12 @@ const harness = (
     ...(options.endedBetweenTurns === undefined
       ? {}
       : { endedBetweenTurns: async (id: string) => options.endedBetweenTurns?.(id) }),
+    ...(typeof options.openWork === 'string'
+      ? {}
+      : {
+          openWork: async (id: string) =>
+            typeof options.openWork === 'function' ? options.openWork(id) : ('none' as const),
+        }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -304,6 +312,42 @@ describe('auto-revive of a session that died', () => {
 
         should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
       }
+    });
+
+    it("should keep today's text for one at rest that still had its own work open (a background job, a helper, a timer)", async () => {
+      const h = harness({ a: [gone()] }, { endedBetweenTurns: () => true, openWork: () => 'open' });
+
+      const result = await run(h, [view('a')]);
+
+      should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
+      should(result.actions[0]?.detail).not.containEql('nothing was typed');
+    });
+
+    it("should keep today's text when its open work cannot be told: unknown, the read failing, or no such read", async () => {
+      for (const openWork of [
+        () => undefined,
+        () => {
+          throw new Error('unreadable');
+        },
+        'absent' as const,
+      ]) {
+        const h = harness({ a: [gone()] }, { endedBetweenTurns: () => true, openWork });
+
+        await run(h, [view('a')]);
+
+        should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
+      }
+    });
+
+    it('should tell only the one of several that had work open, and leave the others silent', async () => {
+      const h = harness(
+        { a: [gone()], b: [gone()], c: [gone()] },
+        { endedBetweenTurns: () => true, openWork: id => (id === 'b' ? 'open' : 'none') },
+      );
+
+      await run(h, [view('a'), view('b'), view('c')]);
+
+      should(h.resumed.map(entry => entry.message === SAY_NOTHING)).deepEqual([true, false, true]);
     });
 
     it('should bring several at rest back and type into none of them', async () => {

@@ -909,6 +909,20 @@ export class DaemonStorage {
    * sequence, so two writers (a service ferret's history and a session's) can never both be given the next number.
    * A journal that cannot be read to its end throws out of the read: nothing is written after a short read.
    */
+  /**
+   * The last records of a session's journal FILE, oldest first, read from the file itself and not through the session index:
+   * `appendHistory` (the settle of an end, a resume's own line) writes lines the index does not count, so an index-relative
+   * window can miss them. A torn last line is not a record. At most `maxBytes` of the end are read.
+   */
+  async tailRecords(
+    id: SessionId,
+    maxBytes = 64 * 1024,
+  ): Promise<readonly { readonly type: string; readonly data: unknown }[]> {
+    this.assertOpen();
+    const read = await this.state.tail(FerretHistoryFiles, { maxBytes, name: id });
+    return read.records.map(record => ({ type: String(record.type), data: record.data }));
+  }
+
   async appendHistory(id: SessionId, type: string, data: unknown): Promise<SessionEvent> {
     this.assertOpen();
     return await this.serial.run(id, () => {
