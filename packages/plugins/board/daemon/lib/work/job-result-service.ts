@@ -8,6 +8,7 @@
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import { effectiveAssignee } from '../board/index.ts';
+import type { NoRoundsWhy } from './review-gate.ts';
 import {
   closingWords,
   type Finish,
@@ -27,6 +28,8 @@ export interface ResultPorts {
   readonly now: () => number;
   /** Whether it was decided that this task needs no loop. */
   readonly withoutLoop: (task: Task) => Promise<boolean>;
+  /** Why no loop could run, when the OWNER said loop for this task and none can; absent or `undefined`: nothing to add. */
+  readonly askedLoopNone?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   /** Whether a round passed it, for the plan that stands. */
   readonly reviewed: (task: Task) => Promise<boolean>;
   readonly nameOf: (ferret: string) => Promise<string>;
@@ -120,7 +123,13 @@ export class ResultService {
     if ((await this.ports.items.own(ferret, task.id)).some(item => tellsResult(task.id, finish, item))) return;
     const words = closingWords(task, finish, await this.ports.lastWords(ferret));
     const by = await this.ports.nameOf(ferret);
-    await this.ports.items.raise(entry, { task, by, words, reviewed: await this.ports.reviewed(task) }, task);
+    const reviewed = await this.ports.reviewed(task);
+    const askedLoopNone = reviewed ? undefined : await this.ports.askedLoopNone?.(task);
+    await this.ports.items.raise(
+      entry,
+      { task, by, words, reviewed, ...(askedLoopNone === undefined ? {} : { askedLoopNone }) },
+      task,
+    );
   }
 
   /** The owner wrote something instead of pressing Got it: his words reach its ferret. */

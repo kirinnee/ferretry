@@ -274,11 +274,17 @@ describe('when it is known that no review can run here', () => {
 
 describe('a tiny, clear task where no review can run goes straight on, with no loop', () => {
   const tiny = (): Task => make({ triage: triage({ size: 'tiny' }) });
-  it('should let a tiny and clear task through for every reason, in a move and in a done, and say nothing', () => {
+  it('should let a tiny and clear task through for every reason in a move, and say in a done the one next step', () => {
     for (const noRounds of ['one-runtime', 'no-git', 'empty-part'] as const) {
       should(reviewRefusal(tiny(), 'built', { kind: 'none', noRounds })).equal(null);
-      should(unreviewedDoneWords(tiny(), { kind: 'none', noRounds })).equal(null);
+      should(unreviewedDoneWords(tiny(), { kind: 'none', noRounds })).equal(
+        'no review can run here and it needs none: finish it with `fy task stage F12 built --reason "<what you checked>"`',
+      );
     }
+  });
+  it('should say nothing of a done once the task is built: the rule holds only at work', () => {
+    const built = make({ stage: 'built', triage: triage({ size: 'tiny' }) });
+    should(unreviewedDoneWords(built, { kind: 'none', noRounds: 'no-git' })).equal(null);
   });
   it('should hold a small task as before, and a tiny one when a review is possible or nobody knows', () => {
     const small = make({ triage: triage({ size: 'small' }) });

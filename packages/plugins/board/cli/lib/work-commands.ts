@@ -223,7 +223,7 @@ export class WorkController {
     // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
     if (response.card.work.stage === 'work') {
       return this.deps.output.success(
-        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it${made}.${endRoundsLine(response)}`,
+        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it. If the owner asked for a loop and none could run here, say so on that item: "You asked for a loop. None could run: <why>."${made}.${endRoundsLine(response)}`,
       );
     }
     const moveLine = `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}`;

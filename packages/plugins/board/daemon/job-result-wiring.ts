@@ -25,6 +25,8 @@ export interface ResultNeeds {
   readonly standing: (task: Task) => Promise<ReviewStanding>;
   /** Whether it was decided that this task needs no loop; absent: nobody decides that here. */
   readonly withoutLoop?: (task: Task) => Promise<boolean>;
+  /** Whether the OWNER's own word on this task is "loop: yes"; absent: nobody decides that here. */
+  readonly ownerAskedLoop?: (task: Task) => Promise<boolean>;
   readonly ferrets: Pick<FerretsApi, 'get'>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   readonly find: Pick<AsksApiV2, 'find' | 'readAgenda'>;
@@ -67,6 +69,12 @@ export function resultWiring(needs: ResultNeeds) {
     finished: async () => await needs.store.workAt(['built', 'proven', 'done']),
     now: needs.now,
     withoutLoop: async task => (await needs.withoutLoop?.(task)) ?? false,
+    // He asked for a loop and none can run (one runtime, no git): the item says that, not only "Finished without a loop.".
+    askedLoopNone: async task => {
+      if (!((await needs.ownerAskedLoop?.(task)) ?? false)) return undefined;
+      const standing = await needs.standing(task);
+      return standing.kind === 'none' ? standing.noRounds : undefined;
+    },
     reviewed: async task => {
       const standing = await needs.standing(task);
       return standing.kind === 'passed' && standing.specVersion === task.work.spec?.version;

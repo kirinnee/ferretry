@@ -69,6 +69,13 @@ export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStandin
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
 
+/**
+ * A tiny, clear task where no review can run has no loop to wait for, but a done moves only a QUICK task: this one stays at work until
+ * its ferret moves it. The done says that, so the job never stands still unsaid.
+ */
+const needsNoReviewWords = (id: string): string =>
+  `no review can run here and it needs none: finish it with \`fy task stage ${id} built --reason "<what you checked>"\``;
+
 /** What a done said by a ferret leaves unsaid on `task` at work (it moves nothing), or `null` when the rule does not apply. */
 export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): string | null => {
   if (!heldAtWork(task) || standing.kind === 'off' || standing.kind === 'no-loop') return null;
@@ -76,7 +83,7 @@ export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): strin
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
   if (standing.kind === 'none' && standing.noRounds !== undefined)
-    return tinyAndClear(task.work.triage) ? null : noRoundsWords(task.id, standing.noRounds);
+    return tinyAndClear(task.work.triage) ? needsNoReviewWords(task.id) : noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
 
