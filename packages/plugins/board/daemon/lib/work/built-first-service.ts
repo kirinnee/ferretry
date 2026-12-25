@@ -49,6 +49,9 @@ export const parseBuiltFirstEntry = (entry: string): { readonly id: TaskId; read
 /** What the send ids of the messages about one case start with (the wiring puts `board-` in front). */
 const tellKey = (id: TaskId, kind: BuiltFirst): string => `built-first-${id}-${kind}-`;
 
+/** The Board's clock asks only when the ferret has been stopped this long: a move to another login or a restart of the computer asks nothing. */
+export const STOPPED_FOR_MS = 10 * 60 * 1000;
+
 /** The Board's clock asks only when the last message of this rule is younger than this: nothing old is asked about by itself. */
 export const STOPPED_ASK_WITHIN_MS = 24 * 60 * 60 * 1000;
 
@@ -65,8 +68,11 @@ export interface BuiltFirstPorts {
   /** `undefined`: it cannot be read, or its folder is not known. */
   readonly ferret: (ferret: string) => Promise<TurnFerret | undefined>;
   readonly boardOn: (ferret: string) => Promise<boolean>;
-  /** Whether the ferret has stopped (Ferrets says so); `false` when that cannot be read: the send then decides. */
-  readonly stopped: (ferret: string) => Promise<boolean>;
+  /**
+   * When the ferret stopped (milliseconds), or `undefined`: it runs, it cannot be read, or the Board may not start it again (the owner's or
+   * the Warden's stop, a limit), where "Have it planned" would reach nobody.
+   */
+  readonly stoppedSince: (ferret: string) => Promise<number | undefined>;
   /** Now, in milliseconds: the Board's clock asks only about work that was sent back lately. */
   readonly nowMs: () => number;
   /** The open tasks: the Board's clock looks at the ones a ferret left after a message. */
@@ -97,7 +103,8 @@ export interface BuiltFirstPorts {
   readonly hisPress: (ferret: string, task: Task) => Promise<HisPress | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** One message to a ferret, once per key; `about` says whether it hands work over, for a ferret that is stopped by then. */
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
+  /** `'stopped'`: the ferret was stopped, so the words were not delivered. */
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
   readonly warn: (message: string) => void;
 }
 
@@ -135,17 +142,18 @@ export class BuiltFirstService {
     if (facts === undefined) return true;
     // Where no review can run there is one thing to know at work, once; the item is `no-review-service.ts`'s, when it is built.
     const most = kind === 'work' && facts.noRounds !== undefined ? 1 : MAX_TOLD;
-    // Stopped: there is no second try, so the owner has it now, and nothing is counted.
-    if (most === MAX_TOLD && told.times < most && (await this.isStopped(ferret))) {
-      await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
-      return true;
-    }
     if (told.times < most) {
       const time = told.times + 1;
       const key = `${tellKey(task.id, kind)}${String(time)}`;
       await this.ports.note(task.id, toldNote(kind, time), `board.${key}`);
       // Its turn just ended, so it is there; stopped in between, it is not started for this: the next move or done says it again.
-      await this.ports.tell(ferret, builtFirstMessage(kind, task, facts), key, { task: task.id, start: false });
+      const outcome = await this.ports.tell(ferret, builtFirstMessage(kind, task, facts), key, {
+        task: task.id,
+        start: false,
+      });
+      // The send itself found it stopped: there is no second try, so the owner has it now, unless the Board may not start it (the owner's stop).
+      if (outcome === 'stopped' && most === MAX_TOLD && (await this.stoppedFor(ferret)) !== undefined)
+        await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
     } else if (most === MAX_TOLD) await this.askOwner(task, kind, who.name, facts);
     return true;
   }
@@ -172,8 +180,8 @@ export class BuiltFirstService {
     return leave;
   }
 
-  private async isStopped(ferret: string): Promise<boolean> {
-    return await this.ports.stopped(ferret).catch(() => false);
+  private async stoppedFor(ferret: string): Promise<number | undefined> {
+    return await this.ports.stoppedSince(ferret).catch(() => undefined);
   }
 
   /**
@@ -184,7 +192,9 @@ export class BuiltFirstService {
     for (const card of await this.ports.cases()) {
       if (builtFirstOf(card) === undefined) continue;
       const name = card.assignee ?? card.owner;
-      if (!(await this.isStopped(name))) continue;
+      // Stopped for ten minutes or more, and one the Board may start again: a restart of the computer, or Kirin's own stop, asks nothing.
+      const since = await this.stoppedFor(name);
+      if (since === undefined || this.ports.nowMs() - since < STOPPED_FOR_MS) continue;
       // The list carries no history: the count of messages is read from the task itself.
       const task = await this.ports.get(card.id);
       const kind = task === undefined ? undefined : builtFirstOf(task);
