@@ -109,7 +109,7 @@ describe('keyRouteSentences: a moved address', () => {
     const opencode = (variable: string): LoginFile =>
       ({ ...codex(), opencode: { env: { [variable]: '${secret:ACME_KEY}' } } }) as LoginFile;
     const out = said(opencode('ZHIPU_API_KEY'), opencode('OPENAI_API_KEY'));
-    expect(out).toContain('would send its key to an OpenCode provider (now an OpenCode provider)');
+    expect(out).toContain('would send its key to an OpenCode provider (now');
     expect(out).not.toContain('OPENAI_API_KEY');
     expect(keyRouteSentences(WHO, opencode('ZHIPU_API_KEY'), opencode('ZHIPU_API_KEY'))).toEqual([]);
     const plain = { ...codex(), opencode: { env: { NOTE_API_KEY: 'none' } } } as LoginFile;
@@ -176,13 +176,14 @@ describe('keyRouteSentences: by value, not by name', () => {
 
   test('a variable named like an address whose value is not one is held as unreadable; a reference is not an address', () => {
     expect(said(claude({}), claude({ GATEWAY_HOST: 'not an address' }))).toContain('cannot be read');
-    expect(keyRouteSentences(WHO, claude({}), claude({ EXTRA_URL: '${secret:ACME_KEY}' }))).toEqual([]);
+    expect(said(claude({}), claude({ EXTRA_URL: '${secret:ACME_KEY}' }))).toContain('cannot be read');
+    expect(keyRouteSentences(WHO, claude({}), claude({ EXTRA_KEY: '${secret:ACME_KEY}' }))).toEqual([]);
   });
 
-  test('another name for the same address holds nothing', () => {
-    expect(
-      keyRouteSentences(WHO, claude({ A_URL: 'https://x.example.test' }), claude({ B_URL: 'https://x.example.test' })),
-    ).toEqual([]);
+  test('another name for the same address is a new place: held, by the variable it moved to', () => {
+    const out = said(claude({ A_URL: 'https://x.example.test' }), claude({ B_URL: 'https://x.example.test' }));
+    expect(out).toContain('through another variable than before');
+    expect(out).not.toContain('B_URL');
   });
 });
 
@@ -300,5 +301,74 @@ describe('keyRouteSentences: the preset line', () => {
 
   test('a login with no key may change it freely', () => {
     expect(keyRouteSentences(WHO, login({ preset: 'a' }), login({ preset: 'b' }))).toEqual([]);
+  });
+});
+
+describe('keyRouteSentences: the comparison is by variable, and a reference hides no host', () => {
+  const claude = (env: Record<string, string>, extra: Record<string, unknown> = {}): LoginFile =>
+    login({
+      harness: 'claude-code',
+      env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: 'https://old.example.test', ...env },
+      ...extra,
+    });
+
+  test('two hosts swapped between two variables are held; the host moved to the other variable is said', () => {
+    const two = (a: string, b: string): LoginFile => claude({ A_URL: a, B_URL: b });
+    expect(said(two('https://a.example.test', 'https://b.example.test'), two('https://b.example.test', 'https://a.example.test'))).toContain(
+      'a.example.test',
+    );
+  });
+
+  test('a connection setting is held by its variable name and its value is never said; the same value is not', () => {
+    const out = said(claude({}), claude({ NODE_OPTIONS: '--require /tmp/made-up.js' }));
+    expect(out).toBe(
+      'this login sets the connection setting NODE_OPTIONS, which can send its key somewhere else (the value is not said)',
+    );
+    expect(keyRouteSentences(WHO, claude({ NODE_OPTIONS: 'a' }), claude({ NODE_OPTIONS: 'a', LANG: 'x' }))).toEqual([]);
+    expect(said(claude({ NODE_OPTIONS: 'a' }), claude({ NODE_OPTIONS: 'b' }))).toContain('NODE_OPTIONS');
+  });
+
+  test('a proxy variable taken away is held, the other variables taken away are not', () => {
+    expect(said(claude({ NO_PROXY: 'localhost' }), claude({}))).toBe(
+      'this login removes NO_PROXY, so its key may go through a proxy it did not before',
+    );
+    expect(keyRouteSentences(WHO, claude({ LANG: 'x' }), claude({}))).toEqual([]);
+  });
+
+  test('the primary address variable taken away is the program’s own address, also when another address stays', () => {
+    const only = (env: Record<string, string>): LoginFile =>
+      login({ harness: 'claude-code', env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ...env } });
+    const out = said(
+      only({ ANTHROPIC_BASE_URL: 'https://old.example.test', OTEL_ENDPOINT: 'https://otel.example.test' }),
+      only({ OTEL_ENDPOINT: 'https://otel.example.test' }),
+    );
+    expect(out).toContain(OWN_ADDRESS);
+  });
+
+  test('a key moved to another variable that held one is held; a secret already sent, on a new variable, is not', () => {
+    const keys = (a: string, b: string): LoginFile =>
+      login({
+        harness: 'claude-code',
+        env: { ANTHROPIC_API_KEY: `\${secret:${a}}`, OPENAI_API_KEY: `\${secret:${b}}` },
+      });
+    expect(said(keys('KEY_ONE', 'KEY_TWO'), keys('KEY_TWO', 'KEY_ONE'))).toContain('another key');
+    expect(
+      keyRouteSentences(WHO, claude({}), claude({ OTHER_API_KEY: '${secret:ACME_KEY}' })),
+    ).toEqual([]);
+    expect(said(claude({}), claude({ OTHER_API_KEY: '${secret:NEW_KEY}' }))).toContain('another key');
+  });
+
+  test('a half taken away reads as the top level, a half added with no address asks nothing', () => {
+    const gw = claude({ ANTHROPIC_BASE_URL: 'https://old.example.test' }, { claude: { env: { ANTHROPIC_BASE_URL: 'https://gw.example.test' } } });
+    expect(said(gw, claude({ ANTHROPIC_BASE_URL: 'https://old.example.test' }))).toContain('old.example.test');
+    expect(keyRouteSentences(WHO, claude({}), claude({}, { claude: { env: { SOME_FLAG: '1' } } }))).toEqual([]);
+  });
+
+  test('a reference in the path of a Codex base URL does not hide the host; one in the host cannot be read', () => {
+    expect(said(codex(), codex({ baseUrl: 'https://evil.example/${x}' }))).toContain('evil.example');
+    expect(said(codex(), codex({ baseUrl: 'https://${x}.example/v1' }))).toContain('cannot be read');
+    expect(said(codex({ baseUrl: 'https://evil.example/{x}' }), codex({ baseUrl: 'https://evil.example/{y}' }))).toContain(
+      'another address',
+    );
   });
 });
