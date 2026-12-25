@@ -1,5 +1,5 @@
 import type { LoopNow, LoopNowSource } from '../../../contract/loop-now.ts';
-import type { LoopNowBoard, NameOf } from './loop-now.ts';
+import { callNameOf, type LoopNowBoard, type NameOf } from './loop-now.ts';
 
 /** How often the Board asks Loops where its loops are, whole: it heals a push that was lost. */
 export const LOOP_NOW_INTERVAL_MS = 30_000;
@@ -38,8 +38,8 @@ export class LoopNowFeed {
     const ferrets = next.now.kind === 'working' ? next.now.ferrets : [];
     const known = new Map<string, string>();
     for (const ferret of ferrets) {
-      const name = await this.ports.nameOf(ferret).catch(() => ferret);
-      if (name !== '' && name !== ferret) known.set(ferret, name);
+      const name = callNameOf(await this.ports.nameOf(ferret).catch(() => ferret), ferret);
+      if (name !== undefined) known.set(ferret, name);
     }
     return ferret => known.get(ferret);
   }

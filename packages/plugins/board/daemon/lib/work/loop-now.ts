@@ -1,3 +1,5 @@
+import { idInWords } from '@ferretry/core-asks/contract/v2';
+import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { LoopNow, LoopNowState } from '../../../contract/loop-now.ts';
 
 /**
@@ -10,26 +12,58 @@ import type { LoopNow, LoopNowState } from '../../../contract/loop-now.ts';
 /** The names a card may say for ferrets (the call name); `undefined` for a ferret whose name is unknown. */
 export type NameOf = (ferret: string) => string | undefined;
 
-/** The verb of a role of a round; an unknown role gets none, and the words say "Round 2 runs". */
-const VERBS: Readonly<Record<string, { readonly verb: string; readonly noun: string }>> = {
-  builder: { verb: 'builds', noun: 'The builder' },
-  reviewer: { verb: 'reviews', noun: 'A reviewer' },
-  dampener: { verb: 'settles it', noun: 'The dampener' },
-  'quick-fix': { verb: 'fixes it', noun: 'The fixer' },
-  judge: { verb: 'judges it', noun: 'The judge' },
-  checkpointer: { verb: 'saves a checkpoint', noun: 'The checkpointer' },
-  redesign: { verb: 'redesigns it', noun: 'The designer' },
+/**
+ * What a card says of a role of a round: the verb (one worker, several workers), the noun for an unnamed worker, and whether the role
+ * HAS a seat to be filled by a ferret (a builder, a reviewer, a designer: the round may stand open with nobody in it).
+ */
+const ROLES: Readonly<
+  Record<string, { readonly verb: string; readonly verbs: string; readonly noun: string; readonly seat: boolean }>
+> = {
+  builder: { verb: 'builds', verbs: 'build', noun: 'The builder', seat: true },
+  reviewer: { verb: 'reviews', verbs: 'review', noun: 'A reviewer', seat: true },
+  dampener: { verb: 'settles it', verbs: 'settle it', noun: 'The dampener', seat: false },
+  'quick-fix': { verb: 'fixes it', verbs: 'fix it', noun: 'The fixer', seat: false },
+  judge: { verb: 'judges it', verbs: 'judge it', noun: 'The judge', seat: false },
+  checkpointer: {
+    verb: 'checks whether it is worth going on',
+    verbs: 'check whether it is worth going on',
+    noun: 'The checkpointer',
+    seat: false,
+  },
+  redesign: {
+    verb: 'checks whether the design is right',
+    verbs: 'check whether the design is right',
+    noun: 'The designer',
+    seat: true,
+  },
 };
 
-/** A task reference (`F12`, `&F12`) or a ferret's session id in words: nothing a card says. */
-const TASK_REF = /(?:^|[^A-Za-z0-9])&?[A-Z]\d+\b|\bmy[0-9a-z]{3,}-[0-9a-f]{4,}\b/;
+/** A task reference (`F12`, `&F12`) in words: nothing a card says. A ferret's id or any other id is `idInWords`'s. */
+const TASK_REF = /(?:^|[^A-Za-z0-9])&?[A-Z]\d+\b/;
 
-/** What a card says of an ended loop when Loops's own sentence names a task. */
+/** Whether words carry an id of any kind (a task, a ferret, a commit): the owner never meets one on a card. */
+const hasId = (words: string): boolean => TASK_REF.test(words) || idInWords(words) !== undefined;
+
+/** What a card says of an ended loop whose sentence names an id; a loop that waits for the owner never says it waits (the mark "needs you" does). */
 const ENDED_PLAIN: Readonly<Record<'passed' | 'stopped' | 'asked', string>> = {
   passed: 'The loop passed',
   stopped: 'The loop stopped',
-  asked: 'The loop is waiting for your word',
+  asked: 'The loop stopped',
 };
+
+/**
+ * The call name a card says for a ferret, as every reader spells it (`displayCallsign`): `undefined` when it has none, only the placeholder,
+ * or a name that is an id.
+ */
+export const callNameOf = (raw: string, ferret: string): string | undefined => {
+  const name = raw.trim();
+  if (name === '' || name === ferret || name === 'interactive' || idInWords(name) !== undefined) return undefined;
+  return displayCallsign(name);
+};
+
+/** `A`, `A and B`, `A, B and C`. */
+const listed = (names: readonly string[]): string =>
+  names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
 const instantOf = (text: string): number => {
   const parsed = Date.parse(text);
@@ -46,16 +80,24 @@ export const nowWords = (state: LoopNowState, nameOf: NameOf): string => {
     case 'began':
       return 'The loop began';
     case 'ended':
-      // Loops's sentence may name a task ("F12 is parked"): a card says no ids, so such a sentence gives way to a plain one.
-      return TASK_REF.test(state.words) ? ENDED_PLAIN[state.how] : state.words;
+      // Loops's sentence may name a task or a ferret: a card says no ids, so such a sentence gives way to a plain one. A loop that waits for
+      // the owner is said to have stopped; "needs you" is the mark that asks.
+      return state.how === 'asked' || hasId(state.words) ? ENDED_PLAIN[state.how] : state.words;
     case 'working': {
       const round = state.of > 1 ? `Round ${state.round} of ${state.of}` : `Round ${state.round}`;
       if (state.role === 'checks') return `${round}. Checks run`;
-      const role = VERBS[state.role];
+      const role = ROLES[state.role];
       if (role === undefined) return `${round} runs`;
+      // An open seat is not work: nobody builds or reviews until a ferret sits in it.
+      if (role.seat && state.ferrets.length === 0) {
+        const waits = state.waitsFor === undefined || hasId(state.waitsFor) ? undefined : state.waitsFor.trim();
+        return waits === undefined || waits === ''
+          ? `${round}. ${role.noun} comes next`
+          : `${round}. Waits for ${waits}`;
+      }
       const names = state.ferrets.flatMap(ferret => nameOf(ferret) ?? []);
-      const who = names.length === 0 ? role.noun : names.length === 1 ? (names[0] ?? role.noun) : names.join(' and ');
-      return `${round}. ${who} ${role.verb}`;
+      if (names.length < 2) return `${round}. ${names[0] ?? role.noun} ${role.verb}`;
+      return `${round}. ${listed(names)} ${role.verbs}`;
     }
   }
 };
