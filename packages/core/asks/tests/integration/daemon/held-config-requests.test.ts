@@ -194,3 +194,40 @@ test('the Request for a held edit reads well with the worst input: a long path, 
   checkNoticeWords({ title: fitting.title, why: fitting.premise, context: fitting.context });
   expect(config.heldRequestOf({ ...held('e1'), path: longPath }).title).toBe('Allow a change to a settings file?');
 });
+
+test('a held change that cannot be allowed here is RAISED through the real Asks and stands in the Requests (never a refused Request)', async () => {
+  const view = host.provided(AsksPortV2, kernel);
+  const cannot = {
+    ...held('c1'),
+    path: 'mcp/x.yaml',
+    sentences: [
+      'a new MCP server will start “x” (a value is hidden. This holds something that looks like a key, so you cannot allow it here. Open mcp/x.yaml and add it yourself.)',
+    ],
+  };
+  // Asks' own schema accepts what the kernel builds for it: two options, and a yes that is one of them.
+  const parsed = RequestRaiseSchema.parse(config.heldRequestOf(cannot, { ferret: 'wren' }));
+  expect(parsed.round.action).toMatchObject({ type: 'choice' });
+  const log = { debug() {}, info() {}, warn() {}, error() {}, child: () => undefined as never };
+  const edits = [cannot];
+  const raiser = config.heldRequests({
+    held: () => edits,
+    onStateChange: () => () => undefined,
+    asks: () => view,
+    log,
+  });
+  await view.find({ state: ['open'], limit: 1 });
+  const stop = raiser.start();
+  const rows = await eventually(async () => {
+    const found = (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows;
+    return found.length > 0 ? found : undefined;
+  });
+  expect(rows).toHaveLength(1);
+  expect(raiser.about(cannot).ask).toBe(rows[0]?.id as string);
+  stop();
+  // Left clean for the rows after it: the edit goes, the Request ends.
+  const gone = config.heldRequests({ held: () => [], onStateChange: () => () => undefined, asks: () => view, log });
+  gone.start();
+  await eventually(async () =>
+    (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows.length === 0 ? true : undefined,
+  );
+});

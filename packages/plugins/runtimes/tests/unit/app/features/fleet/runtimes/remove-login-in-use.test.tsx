@@ -313,7 +313,7 @@ describe('removing a login a runtime still uses', () => {
           if (asked > 1) return REMOVED;
           throw Object.assign(
             new Error(
-              'to remove this login and move its runtimes from this device, confirm with a passkey: it changes settings that need your OK, and one passkey covers all of it',
+              'to remove this login from this device, confirm with a passkey: it changes settings that need your OK, and one passkey covers all of it',
             ),
             { status: 403, code: STEP_UP_REQUIRED_CODE },
           );

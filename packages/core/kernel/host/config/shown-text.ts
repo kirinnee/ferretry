@@ -308,3 +308,9 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
     hidden: cuts.map(cut => ({ line: (located.ok ? located.read.locate(cut.path)?.line : undefined) ?? 1 })),
   };
 }
+
+/** The parts of a document's texts that the app hides when it shows the file: the ONE mask, read back (`held-for-agents.ts`). */
+export const hiddenParts = (value: unknown): readonly string[] =>
+  maskedValue(value, true)
+    .cuts.flatMap(cut => removedParts(cut.original, cut.shown))
+    .filter(part => part !== '');

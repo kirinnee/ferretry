@@ -52,6 +52,10 @@
   box-shadow: none;
   padding-top: 0;
 }
+/* A callout is a box of its own: its padding is the callout's, below both rules above, also as the first child. */
+.fy-wf .fy-wf-rows > .fy-wf-callout {
+  padding: 8px 12px;
+}
 
 /* The three layers: cards in a row from 720px, stacked below. */
 .fy-wf-layers {

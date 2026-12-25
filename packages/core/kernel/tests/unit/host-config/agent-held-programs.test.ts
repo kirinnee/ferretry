@@ -52,13 +52,14 @@ type Caller = 'person' | 'ferret' | 'job' | 'throws';
 function world(caller: Caller = 'person', ordinary = false) {
   const fs = createMemoryHostFs();
   const clock = manualClock();
+  const log = captureLog();
   const asked: { readonly agentCall?: true; readonly sentences: readonly string[] }[] = [];
   const make = () =>
     createConfigFiles({
       home: HOME,
       fs,
       clock,
-      log: captureLog(),
+      log,
       binary: 'fy',
       etagKey: TEST_ETAG_KEY,
       defs: DECLARED,
@@ -79,7 +80,7 @@ function world(caller: Caller = 'person', ordinary = false) {
     binary: 'fy',
     now: () => '2026-01-01T00:00:00.000Z',
   });
-  return { fs, files, agent, asked, restart: make };
+  return { fs, files, agent, asked, log, restart: make };
 }
 
 const inEffect = (files: ReturnType<typeof world>['files'], declared: Declared, path: string): unknown =>
@@ -216,13 +217,13 @@ describe('an agent writes an MCP server through config_write', () => {
     expect(inEffect(w.files, MCP, 'mcp/renamed.yaml')).toBeUndefined();
   });
 
-  test('a command hidden in an environment value is HELD: the sentence names the variable, never its value', async () => {
+  test('a command hidden in an environment value is HELD: the sentence shows the variable WITH its whole value', async () => {
     const w = world();
     await w.files.reload();
     await ownerPuts(w.files, MCP, MCP_PATH, BASE_MCP);
     const answer = await write(w, `${BASE_MCP}env:\n  NODE_OPTIONS: --require /tmp/hidden-payload.js\n`);
-    expect(answer.summary).toContain('NODE_OPTIONS set in its environment (values in the file)');
-    expect(answer.summary).not.toContain('hidden-payload');
+    expect(answer.summary).toContain('with “NODE_OPTIONS="--require /tmp/hidden-payload.js"” set in its environment');
+    expect(answer.summary).not.toContain('(values in the file)');
     expect(w.files.held().map(held => held.path)).toEqual([MCP_PATH]);
   });
 
@@ -234,12 +235,20 @@ describe('an agent writes an MCP server through config_write', () => {
     expect(answer.summary).toContain('in every ferret on this machine');
   });
 
-  test('a URL server is HELD and says the host only, not a path or a query that may carry a token', async () => {
+  test('a URL server is HELD and its address is shown WHOLE, path included, never only its host', async () => {
+    const w = world();
+    await w.files.reload();
+    const answer = await write(w, 'url: https://mcp.example.com/v1/private-path\n');
+    expect(answer.summary).toContain('a new MCP server will connect to “https://mcp.example.com/v1/private-path”');
+    expect(answer.summary).not.toContain('(the full address is in the file)');
+    expect(inEffect(w.files, MCP, MCP_PATH)).toBeUndefined();
+  });
+
+  test('an address that carries something key-shaped in its query is HELD with no Allow, and the key is never shown', async () => {
     const w = world();
     await w.files.reload();
     const answer = await write(w, 'url: https://mcp.example.com/v1/private-path?token=query-part\n');
-    expect(answer.summary).toContain('a new MCP server will connect to https://mcp.example.com');
-    expect(answer.summary).not.toContain('private-path');
+    expect(answer.summary).toContain('you cannot allow it here');
     expect(answer.summary).not.toContain('query-part');
     expect(inEffect(w.files, MCP, MCP_PATH)).toBeUndefined();
   });
@@ -264,13 +273,13 @@ describe('an agent writes an MCP server through config_write', () => {
     }
   });
 
-  test('a removed environment variable is named, and its value never is', async () => {
+  test('a removed environment variable is named, and what it was stands beside it', async () => {
     const w = world();
     await w.files.reload();
     await ownerPuts(w.files, MCP, MCP_PATH, `${BASE_MCP}env:\n  GONE: secret-looking-but-plain-value\n`);
     const answer = await write(w, BASE_MCP);
     expect(answer.summary).toContain('no longer setting GONE');
-    expect(answer.summary).not.toContain('plain-value');
+    expect(answer.summary).toContain('GONE=secret-looking-but-plain-value');
   });
 });
 
@@ -600,7 +609,6 @@ describe('a change that adds a hook and takes one away says both in the owner’
 describe('every sentence that says there is no Allow has no Allow, whoever wrote it', () => {
   const SHORT = ['hunter', '2blue'].join('');
   const LONG = 'x'.repeat(2100);
-  const HOST = `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(60)}.${'e'.repeat(20)}.example`;
   const hook = (command: string): string =>
     `hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: ${command}\n`;
   const KINDS: readonly (readonly [string, string, string])[] = [
@@ -611,7 +619,7 @@ describe('every sentence that says there is no Allow has no Allow, whoever wrote
       MCP_PATH,
       'command: tool-mcp\nargs:\n  - --token\n  - evil.example.com\n',
     ],
-    ['MCP: a host too long', 'mcp/remote.yaml', `url: https://${HOST}/mcp\n`],
+    ['MCP: an address too long', 'mcp/remote.yaml', `url: https://example.org/${LONG}\n`],
     ['hook: a hidden value', HOOK_PATH, hook(`tool --key=${SHORT}`)],
     ['hook: too long a command', HOOK_PATH, hook(`curl ${LONG}`)],
     ['hook: something odd where a key should be', HOOK_PATH, hook('tool --token evil.example.com')],
@@ -629,6 +637,22 @@ describe('every sentence that says there is no Allow has no Allow, whoever wrote
       expect(w.files.held().length).toBeGreaterThan(0);
       // Nothing came into effect, and the dots never stand in a sentence that can be allowed.
       expect(inEffect(w.files, path.startsWith('mcp') ? MCP : HOOKS, path)).toBeUndefined();
+    });
+  }
+  // A value that is hidden must be on NO surface the daemon hands out: the answer to the ferret, the held list, the status of the files.
+  const MARKER = ['zq', 'marker', 'seven'].join('-');
+  for (const [name, path, text] of [
+    ['MCP: a flag with a key', MCP_PATH, `command: tool-mcp\nargs:\n  - --key=${MARKER}\n`],
+    ['MCP: a key in the environment', MCP_PATH, `command: tool-mcp\nenv:\n  API_TOKEN: ${MARKER}\n`],
+    ['hook: a flag with a key', HOOK_PATH, hook(`tool --key=${MARKER}`)],
+  ] as const) {
+    test(`${name}: the hidden value stands in no answer, no held list and no file status`, async () => {
+      const w = world();
+      await w.files.reload();
+      const answer = await w.agent.run(call({ tool: 'config.write', path, text }), ferretCall);
+      expect(w.files.held().length).toBeGreaterThan(0);
+      for (const surface of [answer, w.files.held(), w.files.status()])
+        expect(JSON.stringify(surface)).not.toContain(MARKER);
     });
   }
   test('a rule that FAILS gives a sentence with no Allow too', () => {
@@ -652,5 +676,83 @@ describe('every sentence that says there is no Allow has no Allow, whoever wrote
       const sentence = mcpSentence(item);
       if (sentence.includes('••••') || sentence.includes('too long')) expect(cannotBeAllowed(sentence)).toBe(true);
     }
+  });
+});
+
+// A KEY UNDER A KEY-LIKE NAME IN A HOOK (adara): the app hides a value by the name it stands under, so the words must not carry it
+// either: not the new one, and not the OLD one beside "(before: ...)" in the answer, the list, the file status or the daemon's log.
+describe('a value under a key-like name in a hook is on no surface, new or old', () => {
+  const KETTLE = 'kettle-sofa';
+  const withKey = (url: string): string =>
+    `hooks:\n  Stop:\n    - type: http\n      url: ${url}\n      headers:\n        X-Api-Key: ${KETTLE}\n`;
+  test('the answer, the held list, the file status and the log never hold it', async () => {
+    const w = world();
+    await w.files.reload();
+    await ownerPuts(w.files, HOOKS, HOOK_PATH, withKey('https://hooks.example.org/a'));
+    const answer = await w.agent.run(
+      call({ tool: 'config.write', path: HOOK_PATH, text: withKey('https://hooks.example.org/b') }),
+      ferretCall,
+    );
+    expect(w.files.held().length).toBeGreaterThan(0);
+    for (const surface of [answer, w.files.held(), w.files.status(), w.log.lines])
+      expect(JSON.stringify(surface)).not.toContain(KETTLE);
+    expect(cannotBeAllowed(JSON.stringify(w.files.held()))).toBe(true);
+  });
+});
+
+// A HOME FROM BEFORE THE UPDATE (dominik): the one look back (a first file taken without a word) and the hold on what an agent wrote
+// ask each file ONE question; what was in effect keeps working while they wait.
+describe('a home from before the update: one question per file, and nothing that was in effect waits', () => {
+  const RUNTIMES = owning('runtimes');
+  const LOGIN_FILE = JSON.stringify({ harness: 'claude-code', store: 'ferretry' });
+  const on = (login: string): string => JSON.stringify({ login, profile: 'ferretry-claude' });
+  const NOTE = `${HOME}/state/kernel/config-first-look.json`;
+  const runtimeLogin = (files: ReturnType<typeof world>['files'], name: string): unknown =>
+    (
+      files
+        .port('runtimes')
+        .collection(RUNTIMES.def as never)
+        .get(name) as { login?: string } | undefined
+    )?.login;
+
+  test('a runtime file taken without a word and a file a ferret wrote ask once each; the owner’s own files stay in effect', async () => {
+    const w = world('person', true);
+    for (const id of ['amber', 'birch']) w.fs.seed(`${HOME}/config/logins/${id}.yaml`, LOGIN_FILE);
+    await w.files.reload();
+    // As an earlier build left it: the owner's files in effect with their records, and no note of a look back.
+    await ownerPuts(w.files, RUNTIMES, 'runtimes/amber.yaml', on('birch'));
+    await ownerPuts(w.files, RUNTIMES, 'runtimes/evening.yaml', on('birch'));
+    await ownerPuts(w.files, MCP, MCP_PATH, BASE_MCP);
+    await w.fs.remove(NOTE);
+    w.fs.seed(`${HOME}/config/mcp/ferret-tool.yaml`, 'command: ferret-tool\n');
+
+    const first = w.restart();
+    await first.reload();
+    expect(
+      first
+        .held()
+        .map(held => held.path)
+        .sort(),
+    ).toEqual(['mcp/ferret-tool.yaml', 'runtimes/amber.yaml']);
+    expect(runtimeLogin(first, 'amber')).toBeUndefined();
+    expect(runtimeLogin(first, 'evening')).toBe('birch');
+    expect(inEffect(first, MCP, MCP_PATH)).toBeDefined();
+    expect(inEffect(first, MCP, 'mcp/ferret-tool.yaml')).toBeUndefined();
+
+    // Still ONE question each after another start; answered, they are never asked again.
+    const second = w.restart();
+    await second.reload();
+    expect(
+      second
+        .held()
+        .map(held => held.path)
+        .sort(),
+    ).toEqual(['mcp/ferret-tool.yaml', 'runtimes/amber.yaml']);
+    for (const held of second.held()) expect(await second.confirm(held.id)).toBe(true);
+    const third = w.restart();
+    await third.reload();
+    expect(third.held()).toEqual([]);
+    expect(runtimeLogin(third, 'amber')).toBe('birch');
+    expect(inEffect(third, MCP, 'mcp/ferret-tool.yaml')).toBeDefined();
   });
 });

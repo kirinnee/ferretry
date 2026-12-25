@@ -26,6 +26,7 @@ import {
   type SettingsItem,
   SettingsItemSchema,
 } from './wire.ts';
+import { settingsAddressSentences } from './address-facts.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
 
 export * from './wire.ts';
@@ -302,8 +303,10 @@ export const CODEX_CONFIG = configDef(
  * the owner and the owner's own edit does not. The launch drops those flags anyway (`./launch-flags.ts`); the hold is so
  * none is ever written unseen.
  */
-export const settingsItemLoosens: Loosens<SettingsItem> = (before, after) =>
-  launchFlagsLoosen(before?.flags ?? [], after.flags ?? []);
+export const settingsItemLoosens: Loosens<SettingsItem> = (before, after) => [
+  ...launchFlagsLoosen(before?.flags ?? [], after.flags ?? []),
+  ...settingsAddressSentences(before, after),
+];
 
 /** `config/codex/settings/<name>.yaml`: a config document and its launch flags. */
 export const CODEX_SETTINGS = configDef(

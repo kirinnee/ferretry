@@ -16,6 +16,7 @@
  */
 import { hiddenValue, rawTextHoldsSecret } from '@ferretry/std/credential-words';
 import { type HeldWords, judgeHeldForAgents } from '../../contract/define.ts';
+import { hiddenParts } from './shown-text.ts';
 
 /** Whether the kernel's rule lets a text be shown: no key-shaped line, nothing a hidden-value rule hides. */
 const clear = (text: string): boolean => {
@@ -64,7 +65,9 @@ const MAX_JUDGED = 2000;
  * character (U+200B, U+202E…), a line or paragraph separator. A command that holds one reads differently from what it runs, so it is
  * shown as its program and the file and has no Allow. (`hasHidden` of the bash dialog says the same of a shell command.)
  */
-const HIDDEN_CHARACTER = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+// Also the blanks that draw nothing or look like a space (U+3164, U+2800, U+115F, U+1160, U+FFA0, the no-break and wide spaces).
+const HIDDEN_CHARACTER =
+  /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
 /**
  * A value that is only the NAME of a secret (`${secret:NAME}`, `${NAME}`, `$NAME`) is the safe way to write a credential:
  * nothing to hide, shown as written. Anything glued to it, a substitution `$(…)`, a default `${X:-…}` or a backtick is not.
@@ -74,7 +77,10 @@ const SECRET_NAME = /^\$(?:\{(?:secret:)?[\w.-]+\}|\w+)$/u;
 const CREDENTIAL_RULES: readonly RegExp[] = [
   new RegExp(`((?<![-\\w])(?:Bearer|Basic)\\s+)${VALUE}`, 'giu'),
   new RegExp(`(--?[\\w.-]{0,64}?${CREDENTIAL_NAME}\\s+)${VALUE}`, 'giu'),
-  new RegExp(`((?<!\\$\\{)${CREDENTIAL_NAME}(?:=|\\s{0,3}:\\s{0,3}))(?!(?:Bearer|Basic|Token)\\b|••••)${VALUE}`, 'giu'),
+  new RegExp(
+    `((?<!\\$\\{)${CREDENTIAL_NAME}(?:(?:"\\])?=|\\\\{0,3}"?\\s{0,3}:\\s{0,3}))(?!(?:Bearer|Basic|Token)\\b|"(?:Bearer|Basic)\\s|••••)${VALUE}`,
+    'giu',
+  ),
   new RegExp(`(\\s-u\\s+[^\\s:"'“”]+:)${VALUE}`, 'gu'),
 ];
 
@@ -109,6 +115,33 @@ export function hideCredentialValues(text: string): { readonly text: string; rea
 const fileOnly = (path: string): string =>
   `A program or address in ${path} cannot be shown safely, so ${CANNOT_ALLOW}. Open the file and add it yourself.`;
 
+/** A curved quote, which a command on the card turns into a plain one. */
+const CURVED = /[“”]/gu;
+
+/**
+ * What the app hides of this document, in every form a sentence may carry it: as it is, as JSON writes it (an argument with a
+ * blank or a quote is quoted that way), and with its curved quotes made plain (as a command on the card shows them).
+ */
+const hiddenInFile = (value: unknown): readonly string[] =>
+  hiddenParts(value).flatMap(text => {
+    const plainQuotes = text.replace(CURVED, '"');
+    return [text, JSON.stringify(text).slice(1, -1), plainQuotes, JSON.stringify(plainQuotes).slice(1, -1)];
+  });
+
+/** The shortest end of a hidden part that counts as standing on a card: a rule that hid only the start of a value leaves its end. */
+const LEFT_OVER = 4;
+
+/**
+ * Whether a hidden part of the file stands on the card, whole OR as the end of it that a rule which hid only the start of the
+ * value left (a quote inside the value stops the rule: `pa"ss…` shows `••••"ss…`). Only a part the words carried is searched.
+ */
+function standsOn(card: string, words: string, part: string): boolean {
+  if (part === '' || !words.includes(part)) return false;
+  if (card.includes(part)) return true;
+  for (let at = 1; at + LEFT_OVER <= part.length; at += 1) if (card.includes(part.slice(at))) return true;
+  return false;
+}
+
 /** One def's holds for one edit, as safe sentences; empty when the def holds nothing. */
 export function heldForAgentsSentences(
   def: { heldForAgents?(before: unknown, after: unknown): readonly HeldWords[] },
@@ -116,8 +149,15 @@ export function heldForAgentsSentences(
   before: unknown,
   after: unknown,
 ): readonly string[] {
+  // A value the app's own reading of a file hides (by its key's name) stands in no sentence, the new one and the old one alike.
+  const secrets = [...hiddenInFile(before), ...hiddenInFile(after)];
   return judgeHeldForAgents(def, before, after).map(({ words, plain }) => {
-    const hiding = hideCredentialValues(words);
+    const read = hideCredentialValues(words);
+    // Words that were CUT (they say they cannot be allowed) are not shown at all when the document holds anything the app hides:
+    // a value across the cut would stand on the card in part, and no search for the whole of it finds that.
+    const cut = secrets.length > 0 && cannotBeAllowed(words);
+    const hiding =
+      read !== undefined && !cut && !secrets.some(text => standsOn(read.text, words, text)) ? read : undefined;
     // Something that is not plainly a key stands after a credential word: never passed off as one, and never allowed here.
     if (hiding === undefined)
       return clear(plain)
