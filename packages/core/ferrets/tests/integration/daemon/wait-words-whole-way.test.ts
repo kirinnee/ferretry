@@ -263,7 +263,10 @@ test('a helper stopped while it waits is never started, its lead is told once, a
     );
     if (!waiting.ok) throw new Error('a helper was refused instead of waiting');
     await host.runJob(START_QUEUE_JOB);
-    const stopped = await host.request('POST', `/v1/ferrets/${waiting.value}/stop`, { body: { how: 'now' } });
+    const stopped = await host.request('POST', `/v1/ferrets/${waiting.value}/stop`, {
+      query: { how: 'now' },
+      body: { reason: 'not needed' },
+    });
     expect(stopped.status, stopped.body).toBeLessThan(300);
     await Bun.sleep(50);
     await host.runJob(START_QUEUE_JOB);
