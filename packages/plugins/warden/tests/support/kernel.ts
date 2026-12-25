@@ -1,4 +1,5 @@
 import { WARDEN_BOOT_RECOVERY } from '../../contract/boot-recovery.ts';
+import { WARDEN_STUCK_WORK } from '../../contract/stuck-work.ts';
 import { WARDEN_OUTAGES } from '../../contract/outages.ts';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -31,6 +32,7 @@ const WARDEN_STATE_FILES: readonly StateFileDef[] = [
   WARDEN_REMEMBERED,
   WARDEN_EPISODE_KEY,
   WARDEN_STOPS,
+  WARDEN_STUCK_WORK,
 ];
 
 /**
