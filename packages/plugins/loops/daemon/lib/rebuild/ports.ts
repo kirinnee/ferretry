@@ -231,33 +231,6 @@ export const LOOP_NOW_ROLES = [
 ] as const;
 export type LoopNowRole = (typeof LOOP_NOW_ROLES)[number];
 
-/** The present state of one task's loop, in the words the Board declares (`board.loop-now`): always whole, never a difference. */
-export type LoopNowState =
-  | { readonly kind: 'began' }
-  | {
-      readonly kind: 'working';
-      readonly round: number;
-      readonly of: number;
-      readonly role: LoopNowRole;
-      readonly ferrets: string[];
-      readonly waitsFor?: string;
-    }
-  | { readonly kind: 'ended'; readonly how: 'passed' | 'stopped' | 'asked'; readonly words: string };
-
-export interface LoopNow {
-  readonly task: string;
-  readonly generation: number;
-  readonly loop: 'today' | 'rebuild';
-  readonly at: string;
-  readonly now: LoopNowState;
-}
-
-/** What Loops contributes to the Board: every running or just ended loop, computed from the rows, and each change as it happens. */
-export interface LoopNowSource {
-  all(): Promise<readonly LoopNow[]>;
-  subscribe(listener: (now: LoopNow) => void): () => void;
-}
-
 /** Is a loop used for this task? `undefined`: the Board does not say, as today. */
 export interface LoopChoice {
   loopOf(task: string): Promise<'yes' | 'no' | undefined>;
