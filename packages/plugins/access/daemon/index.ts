@@ -1,4 +1,5 @@
 import { ownerValueAlert } from './lib/push/owner-value-alert.ts';
+import type { AskFull } from '@ferretry/core-asks/contract/v2';
 import { ACCEPTED_HOSTED_APP_ORIGINS, CORE_IDS } from '@ferretry/kernel/contract';
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { StepUpStages, WORKER_KEY_ROTATION_ROUTE } from '../contract/index.ts';
@@ -7,6 +8,7 @@ import { type AccessHost, AccessRuntime } from './runtime.ts';
 import { pairingRedirectBoot } from './adapters/pairing/boot-redirect-sweep.ts';
 import { StateAskBuzzLedger } from './adapters/push/state-ask-buzz-ledger.ts';
 import { AskBuzzer } from './lib/push/ask-buzz.ts';
+import { raisedSince } from './lib/push/ask-buzz-moment.ts';
 import { notificationsDoctor } from './lib/push/health.ts';
 import { accessPortFor } from './lib/push/reach.ts';
 
@@ -54,6 +56,15 @@ export default implementDaemon(manifest, {
       now: () => ctx.kernel.clock.now(),
       warn: message => ctx.kernel.log.warn(message),
     });
+    const started = ctx.kernel.clock.now();
+    /** What the owner decides in a plugin's new item about a task: that work stands still until he looks. */
+    const decisionIn = async (ask: AskFull) => {
+      if (ask.type !== 'agenda' || ask.raisedBy !== 'daemon' || !raisedSince(ask, started)) return undefined;
+      const decision = await ctx.needs.asks.decisionOf?.(ask.id).catch(() => undefined);
+      if (decision === undefined) return undefined;
+      const agendaOn = ctx.kernel.plugins.inventory().some(plugin => plugin.id === 'agenda' && plugin.on);
+      return { ...decision, agendaOn };
+    };
     return {
       ...pairingRedirectBoot(),
       routes: {
@@ -83,13 +94,14 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         'gate.owner-value-disclosed': async event => await ownerValueAlert(access.port, event),
-        // A raise, a close or a change: an ask that is a buzzing moment (a card's ask, a notice that asked for the phone) makes its one buzz.
+        // A raise, a close or a change: an ask that is a buzzing moment (a card's ask, a decision about a task, a notice that asked for the phone)
+        // makes its one buzz.
         // A change that names no ask (machine-wide) is not a raise, so it buzzes nothing.
         'asks.v2.changed': async ({ ask }) => {
           if (ask === undefined) return;
           const full = await ctx.needs.asks.show(ask).catch(() => undefined);
           if (full === undefined || full.state !== 'open') return void (await askBuzzer.settle(ask));
-          await askBuzzer.buzz(full);
+          await askBuzzer.buzz({ ...full, decision: await decisionIn(full) });
         },
       },
       // Whether this daemon can buzz a phone (today's `notifications` row): enrolled devices and the newest push.
