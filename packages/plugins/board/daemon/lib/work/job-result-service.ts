@@ -24,6 +24,7 @@ import {
   roomForResult,
   tellsResult,
   toldEarlier,
+  unheardEntry,
 } from './job-result.ts';
 
 export interface ResultPorts {
@@ -56,7 +57,14 @@ export interface ResultPorts {
     /** Puts what the program knows on an item of the ferret; `false`: it takes nothing more. */
     addFact?(ferret: string, item: string, fact: ItemFact, key: string): Promise<boolean>;
   };
-  readonly tell: (task: Task, text: string, key: string) => Promise<void>;
+  /** `'stopped'`: nobody read it. */
+  readonly tell: (task: Task, text: string, key: string) => Promise<'stopped' | undefined>;
+  /** Tells the owner that his answer reached nobody, on one item. */
+  readonly unheard: (
+    task: Task,
+    entry: string,
+    said: { readonly commit: boolean; readonly words: string | undefined },
+  ) => Promise<void>;
   readonly warn: (message: string) => void;
 }
 
@@ -200,10 +208,9 @@ export class ResultService {
   async commit(id: TaskId, words: string | undefined, answerId: string): Promise<void> {
     const task = await this.ports.get(id);
     if (task !== undefined)
-      await this.ports.tell(
-        task,
+      await this.heard(
+        { task, answerId, commit: true, words },
         `The owner pressed "Commit it" on the result of ${formatTaskRef(task)}${words === undefined ? '' : ` and wrote: ${words}`}. ${COMMIT_ORDER} Then tell the owner here what you committed.`,
-        `result-${answerId}`,
       );
   }
 
@@ -211,10 +218,24 @@ export class ResultService {
   async wrote(id: TaskId, words: string, answerId: string): Promise<void> {
     const task = await this.ports.get(id);
     if (task !== undefined)
-      await this.ports.tell(
-        task,
+      await this.heard(
+        { task, answerId, commit: false, words },
         `The owner wrote about ${formatTaskRef(task)}, which you finished: ${words}`,
-        `result-${answerId}`,
       );
+  }
+
+  /** Sends what he answered; when nobody reads it (its ferret is stopped and did not start), he hears so on one item, never nothing. */
+  private async heard(
+    said: {
+      readonly task: Task;
+      readonly answerId: string;
+      readonly commit: boolean;
+      readonly words: string | undefined;
+    },
+    text: string,
+  ): Promise<void> {
+    const { task, answerId, commit, words } = said;
+    if ((await this.ports.tell(task, text, `result-${answerId}`)) === 'stopped')
+      await this.ports.unheard(task, unheardEntry(task.id, finishOf(task), answerId), { commit, words });
   }
 }
