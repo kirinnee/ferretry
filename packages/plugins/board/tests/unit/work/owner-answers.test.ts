@@ -87,6 +87,14 @@ describe('what the owner wrote on his agenda', () => {
     expect(await words({ choice: 'b', topic: 'A8', tasks: [task.id] })).toEqual(['Build it without a plan']);
   });
 
+  test('"just do it" on an item with no topic opens only the task it names, never another one its ferret holds', async () => {
+    // Raised while topics were off: Asks gives its own id for its topic.
+    const noTopic = { choice: 'b', topic: 'A9' };
+    expect(await words(noTopic)).toEqual([]);
+    expect(await words({ ...noTopic, tasks: ['F99'] })).toEqual([]);
+    expect(await words({ ...noTopic, tasks: [task.id] })).toEqual(['Build it without a plan']);
+  });
+
   test('an older item with no rounds: its form, and what stands in its talk', async () => {
     const old = {
       find: async () => ({ rows: [{ id: 'A3' }], next: null }),
