@@ -164,6 +164,13 @@ export function navCatalogEntries(views: Views): readonly NavEntry[] {
 }
 
 /**
+ * The places that stand in for `screen`'s plugin (`nav.insteadOf`): they stand where it stands, so no layout has to name them and a list
+ * saved before they existed still gives a machine without that plugin its own way there. Which of the two is drawn is {@link isPlaceOf}'s.
+ */
+const standInsFor = (screen: ScreenRef, views: Views): readonly NavEntry[] =>
+  navCatalogEntries(views).filter(entry => entry.kind === 'screen' && entry.screen.insteadOf === screen.plugin);
+
+/**
  * The nav's entries. A layout that never names `hidden` lists exactly its `items` (as layouts did before the field). One
  * that names it (even empty) gives `items` as an ORDER: those places first, then every other installed nav place by its
  * declared order, minus whatever is hidden, so a plugin installed later shows up without anyone editing the layout.
@@ -176,7 +183,7 @@ function navEntries(nav: ResolvedLayout['nav'], views: Views): readonly NavEntry
     if (shellNav.includes(item)) listed.push({ kind: 'shell', item: item as (typeof SHELL_ITEMS.nav)[number] });
     else {
       const screen = views.screens.get(item);
-      if (screen !== undefined) listed.push({ kind: 'screen', screen });
+      if (screen !== undefined) listed.push({ kind: 'screen', screen }, ...standInsFor(screen, views));
     }
   }
   if (nav.hidden === undefined) return withSettings(listed);

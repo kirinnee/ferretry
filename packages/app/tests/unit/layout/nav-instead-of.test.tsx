@@ -54,6 +54,21 @@ describe('a place that stands in for another', () => {
     ]);
   });
 
+  test('stands where the other one stands in a list that names only that one, and nowhere without it', () => {
+    const listed = (items: readonly string[]) =>
+      planFrame(
+        resolveLayout(LayoutSchema.parse({ id: 'mine', nav: { side: 'left', style: 'rail', items } }), 'wide'),
+        viewsOf([
+          inbox,
+          notes,
+          plugin('lamp', { screens: [{ id: 'lamp', path: 'lamp', nav: { label: 'Lamp', order: 5 } }] }),
+        ]),
+      ).nav.entries.map(entry => (entry.kind === 'shell' ? entry.item : entry.screen.id));
+    expect(listed(['lamp', 'inbox', 'settings'])).toEqual(['lamp', 'inbox', 'notes', 'settings']);
+    expect(listed(['inbox', 'lamp', 'settings'])).toEqual(['inbox', 'notes', 'lamp', 'settings']);
+    expect(listed(['lamp', 'settings'])).toEqual(['lamp', 'settings']);
+  });
+
   test('is a row of the Layout tab only when no paired machine has the other plugin on', async () => {
     const rows = async (surfaces: readonly SurfaceEntry[]) => {
       const Probe = () => (
