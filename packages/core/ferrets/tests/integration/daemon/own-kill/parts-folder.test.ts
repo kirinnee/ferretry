@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { chmod, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ownFyScript } from '../../../../daemon/lib/own-kill/fy-script.ts';
 import { ownKillLaunchParts, ownKillNames, type OwnKillPorts } from '../../../../daemon/lib/own-kill/parts.ts';
 
 /** The ports of the real folder test: only what the part asks for, the rest made up. */
@@ -47,6 +48,38 @@ describe('the folder holds only pkill, killall and fy', () => {
       }
     } finally {
       await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('after an update moves the install link, the SAME file starts the new client: nothing is written again, arguments and exit code pass through', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'fy-own-fy-link-'));
+    try {
+      for (const [dir, tag, code] of [
+        ['v1', 'CLIENT-V1', 0],
+        ['v2', 'CLIENT-V2', 3],
+      ] as const) {
+        await mkdir(join(root, dir));
+        await writeFile(join(root, dir, 'fy'), `#!/bin/sh\necho ${tag} "$@"\nexit ${code}\n`);
+        await chmod(join(root, dir, 'fy'), 0o755);
+      }
+      await symlink('v1', join(root, 'current'));
+      // The daemon is started from the link (argv0), so the file names the link's path, not the folder behind it.
+      const file = join(root, 'own-fy');
+      await writeFile(file, ownFyScript(join(root, 'current', 'fy')) ?? '');
+      await chmod(file, 0o755);
+      const before = await readFile(file, 'utf8');
+      const ask = async (): Promise<{ out: string; code: number }> => {
+        const child = Bun.spawn([file, 'two words'], { stdout: 'pipe', stderr: 'ignore' });
+        const out = (await new Response(child.stdout).text()).trim();
+        return { out, code: await child.exited };
+      };
+      expect(await ask()).toEqual({ out: 'CLIENT-V1 two words', code: 0 });
+      await rm(join(root, 'current'));
+      await symlink('v2', join(root, 'current'));
+      expect(await ask()).toEqual({ out: 'CLIENT-V2 two words', code: 3 });
+      expect(await readFile(file, 'utf8')).toBe(before);
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
