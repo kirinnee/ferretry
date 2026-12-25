@@ -13,7 +13,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
 import { TALK_FERRET } from './bad-network/talk.ts';
 import { startWorld, type World } from './bad-network/world.ts';
@@ -22,7 +22,6 @@ setDefaultTimeout(600_000);
 const shots = process.env.FY_SECRET_SET_SHOTS_DIR;
 let world: World;
 let page: Page;
-let context: BrowserContext;
 
 type Call = (method: string, path: string, body: unknown, ferret: string) => Promise<{ status: number; text: string }>;
 const asFerret = (method: string, path: string, body?: unknown) =>
@@ -106,7 +105,7 @@ beforeAll(async () => {
   card = view.data?.id ?? view.id ?? '';
   if (!/^A\d+$/u.test(card)) throw new Error(`no card id in ${asked.text.slice(0, 300)}`);
   const target = await world.pairTarget();
-  ({ context, page } = await world.phone());
+  ({ page } = await world.phone());
   await page.goto(target.url);
   await page.evaluate(fragment => {
     window.location.hash = fragment;
