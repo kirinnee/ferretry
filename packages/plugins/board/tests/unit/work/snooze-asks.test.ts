@@ -66,8 +66,25 @@ describe('raising it', () => {
     expect(raised[0]?.key).toBe(`board.${ENTRY}`);
     const { agenda } = AgendaCreateSchema.parse(raised[0]?.input);
     expect(agenda.title.length).toBeLessThanOrEqual(50);
-    expect(agenda.context).toContain('pull request 41 was closed without a merge');
+    expect(agenda.premise).toBe('It waited for pull request 41 to merge. Pull request 41 was closed without a merge.');
+    expect(agenda.context).toContain(task.title);
+    expect(agenda.rounds[0]).toMatchObject({
+      action: { recommended: 'leave' },
+      after: expect.stringMatching(/^No answer: it stays asleep, nothing is lost\./u),
+    });
     expect(agenda.context).toContain('Snoozed by nova: waits for the new logo');
+  });
+
+  test('several waits are named together', async () => {
+    const { asks, raised } = rig();
+    const ends = [
+      { kind: 'merged', repo: 'o/r', number: 41 },
+      { kind: 'done', task: 'F9' },
+    ] as WorkSnooze['ends'];
+    await asks.raise(task, { ...snooze, ends }, [...REASONS, '&F9 ended without being done']);
+    expect(AgendaCreateSchema.parse(raised[0]?.input).agenda.premise).toBe(
+      'It waited for pull request 41 to merge or for &F9 to be done. Pull request 41 was closed without a merge. &F9 ended without being done.',
+    );
   });
 
   test('with nowhere to ask it says so', async () => {

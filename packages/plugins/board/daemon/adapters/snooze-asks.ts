@@ -12,6 +12,8 @@ import {
   type BoardProjectId,
   CardIdSchema,
   formatTaskRef,
+  type SnoozeEnd,
+  snoozeEndWords,
   snoozeWhy,
   type Task,
   type TaskActionRequest,
@@ -25,6 +27,15 @@ const WAKE = 'wake';
 const DROP = 'drop';
 const LEAVE = 'leave';
 const CHOICES: readonly string[] = [WAKE, DROP, LEAVE];
+
+/** What the task waited for, after "It waited for". */
+const waitedFor = (end: SnoozeEnd): string => {
+  if (end.kind === 'merged') return `pull request ${String(end.number)} to merge`;
+  if (end.kind === 'done') return `&${end.task} to be done`;
+  return snoozeEndWords(end);
+};
+
+const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
 
 const entryOf = (task: TaskId, since: string): string => `snooze:${task}:${since}`;
 const ENTRY = /^snooze:([^:]+):(.+)$/u;
@@ -51,29 +62,30 @@ export class SnoozeAsks {
     const topic = task.work.topic ?? (await this.ports.standing(task.projectId));
     if (topic === undefined || this.ports.asks.raiseAgenda === undefined) return false;
     const ref = formatTaskRef(task);
-    const name = clipAtWord(task.title, 60);
+    const happened = `It waited for ${snooze.ends.map(waitedFor).join(' or for ')}. ${reasons.map(sentence).join(' ')}`;
     const key = boardKeyOf(entryOf(task.id, snooze.since));
     await this.ports.asks.raiseAgenda(
       {
         agenda: {
           title: `What becomes of ${clipAtWord(task.title, 33)}`,
           topic: AskIdSchema.parse(topic.id),
-          premise: `“${name}” sleeps, and what it waits for can no longer happen.`,
-          context: [`Task: ${ref}`, `What happened: ${reasons.join('; ')}.`, `${snoozeWhy(snooze)}.`].join('\n'),
+          premise: clipAtWord(happened, 280),
+          context: [`Task: ${ref} ${task.title}`, happened, `${snoozeWhy(snooze)}.`].join('\n'),
           whereWeAre: `Nobody works on ${ref}, and it does not wake by itself.`,
           rounds: [
             {
               action: {
                 type: 'choice',
                 options: [
-                  { id: WAKE, label: 'Wake it', detail: 'It counts as work to do again, from now.' },
-                  { id: DROP, label: 'Drop it', detail: 'It is not needed any more.' },
-                  { id: LEAVE, label: 'Leave it asleep', detail: 'It stays where it is until you say otherwise.' },
+                  { id: WAKE, label: 'Wake it', detail: 'It is work to do again, from now on.' },
+                  { id: DROP, label: 'Drop it', detail: 'It ends, and nobody works on it.' },
+                  { id: LEAVE, label: 'Leave it asleep', detail: 'It sleeps on, and you are not asked again.' },
                 ],
-                recommended: WAKE,
-                why: 'It was only put off, and the reason to wait is gone.',
+                // A choice must recommend one: the press that changes nothing, as the reason does not say whether the task is still wanted.
+                recommended: LEAVE,
+                why: 'It changes nothing. What happened does not say whether you still want this task.',
               },
-              after: `Wake it lets the task go on, Drop it ends it, Leave it asleep changes nothing. For another time, say it to any ferret: “snooze ${ref} until Monday”.`,
+              after: `No answer: it stays asleep, nothing is lost. For another time, say it to any ferret: “snooze ${ref} until Monday”.`,
             },
           ],
           links: { tasks: [task.id], artifacts: [] },
