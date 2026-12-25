@@ -170,6 +170,25 @@ describe('reading an ask', () => {
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
   });
 
+  it('draws the line about the answer’s delivery under "Answered", and nothing when the ask has none', async () => {
+    const line = 'wren is stopped, so your answer waits. Start it and your answer arrives.';
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'answered', delivery: line });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Answered');
+    expect(root.querySelector('[data-ask-delivery]')?.textContent).toBe(line);
+    const plain = askWorld();
+    plain.daemon.asks.A1 = full(1, { state: 'answered' });
+    expect((await open(tableOf(plain))).querySelector('[data-ask-delivery]')).toBeNull();
+  });
+
+  it('draws no delivery line on an open ask', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { delivery: 'wren has your answer now.' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-delivery]')).toBeNull();
+  });
+
   it('says Approved for an ask its writer closed with the owner’s yes, never Dismissed', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
