@@ -333,6 +333,34 @@ describe('login_ended moves', () => {
     should(r.moves).have.length(0);
   });
 
+  it('should NEVER name the terminal’s own CODEX sign-in on the ended branch: the yes named the Claude Code in the terminal', async () => {
+    const asked: (readonly string[])[] = [];
+    const base = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [
+        runtime('claude-4', { harness: 'codex' }),
+        runtime('claude-host', { harness: 'codex', credential: { id: 'claude-host-login', store: 'host' } }),
+      ],
+      credentials: [
+        login('claude-4-login', { ended: ENDED, allowAutoMove: true }),
+        login('claude-host-login', {
+          store: 'host',
+          allowAutoMove: true,
+          usage: {
+            fiveHour: { usedPercent: 20 },
+            weekly: { usedPercent: 20 },
+            at: new Date(NOW - 5 * 60_000).toISOString(),
+          },
+        }),
+      ],
+      tools: [tool('codex', true)],
+    });
+    const r = rig(base, onDead(['f0']), { refresh: ids => void asked.push(ids) });
+    await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
+    should(asked).deepEqual([]);
+    should(r.moves).have.length(0);
+  });
+
   it('should NOT name the terminal’s own sign-in when it is not marked, or when the ferret’s own login is not marked', async () => {
     const asked: (readonly string[])[] = [];
     const build = (sourceMarked: boolean, hostMarked: boolean) =>

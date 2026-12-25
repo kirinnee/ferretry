@@ -335,10 +335,11 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
     should(JSON.stringify(view)).not.containEql('token');
   });
 
-  it('should read it at most once a minute for each login, a second ask together or within the minute is no read', async () => {
+  it('should read it at most once a minute for each TOOL, a second ask together, within the minute, or by another login of the tool is no read', async () => {
     const { service, asked, at } = world();
     await Promise.all([service.readForMove(hostSubject('one')), service.readForMove(hostSubject('one'))]);
     await service.readForMove(hostSubject('one'));
+    await service.readForMove(hostSubject('another-claude-login'));
     should(asked).eql(['host:claude']);
     at(NOW + MINUTE - 1);
     await service.readForMove(hostSubject('one'));
@@ -346,8 +347,15 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
     at(NOW + MINUTE);
     await service.readForMove(hostSubject('one'));
     should(asked).eql(['host:claude', 'host:claude']);
-    await service.readForMove(hostSubject('two', 'codex'));
-    should(asked).eql(['host:claude', 'host:claude', 'host:codex']);
+    should(asked).eql(['host:claude', 'host:claude']);
+  });
+
+  it('should NEVER read the terminal\u2019s own Codex sign-in for a move: the yes named the Claude Code in the terminal', async () => {
+    const { service, asked, at } = world();
+    for (const id of ['one', 'two']) await service.readForMove(hostSubject(id, 'codex'));
+    at(NOW + 24 * 60 * MINUTE);
+    await service.readForMove(hostSubject('one', 'codex'));
+    should(asked).eql([]);
   });
 
   it('should leave NO number after a refused read (a 401, a 429, a slow one), asked again no sooner than a minute, and never refresh', async () => {

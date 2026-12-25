@@ -262,6 +262,7 @@ export const nearAsked = (memory: AutoMoveMemory, subject: AutoMoveSubject): boo
 /** The one line it is said with, and the one key per login and window the lead is told under. */
 export function nearNoRoomWords(
   subject: AutoMoveSubject,
+  terminal?: string,
   /** A login that has room is only not marked for automatic moves (this one, or the logins that have room): say so, not "no room". */
   notMarked?: string,
 ): { readonly detail: string; readonly key: string } {
@@ -274,7 +275,7 @@ export function nearNoRoomWords(
       key: `near|${subject.agent}|${near?.window ?? ''}|${resetKey(near?.resetsAt)}|not-marked`,
     };
   return {
-    detail: `Not moved although ${becauseOf(subject)}: no other login has room. Nothing is cut yet; it carries on where it is.${reset}`,
+    detail: `Not moved although ${becauseOf(subject)}: no other login has room${terminal === undefined ? '' : ` (${terminal} is the terminal's own Codex sign-in, which a move never reads)`}. Nothing is cut yet; it carries on where it is.${reset}`,
     key: `near|${subject.agent}|${near?.window ?? ''}|${resetKey(near?.resetsAt)}`,
   };
 }

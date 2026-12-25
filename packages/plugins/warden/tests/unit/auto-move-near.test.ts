@@ -300,7 +300,7 @@ describe('where to: fresh, under the threshold, with more room than the source, 
   });
 
   it('should say the logins are not marked, not "no room", when a login has room and only the marks are missing', () => {
-    const words = nearNoRoomWords(source(), 'claude-b-wrapper, claude-c-wrapper');
+    const words = nearNoRoomWords(source(), undefined, 'claude-b-wrapper, claude-c-wrapper');
     expect(words.detail).toContain('automatic moves are not allowed for claude-b-wrapper, claude-c-wrapper');
     expect(words.detail).toContain('Allow automatic moves');
     expect(words.detail).toContain('fy ferret move');
