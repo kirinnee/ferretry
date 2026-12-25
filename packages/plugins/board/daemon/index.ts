@@ -269,6 +269,13 @@ export default implementDaemon(manifest, {
       },
     });
     kernel.jobs.add({
+      id: 'board-loops-stand',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.loopsStand();
+      },
+    });
+    kernel.jobs.add({
       id: 'board-sweep',
       schedule: { every: milliseconds(BOARD_SWEEP_INTERVAL_MS) },
       run: async signal => {

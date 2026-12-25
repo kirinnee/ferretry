@@ -497,6 +497,11 @@ describe('every command Loops shows runs against a real daemon', () => {
     const off = await fy(['round', 'status', ids.round]);
     expect(off.code).not.toBe(0);
     expect(`${off.err}${off.out}`).toContain('Loops is turned off');
+    // Nobody waits in silence for a loop that is off: the task says so.
+    let task = '';
+    for (const until = Date.now() + 30_000; Date.now() < until && !task.includes('stands still'); await Bun.sleep(500))
+      task = (await fy(['task', 'show', ids.round, '--json'])).out;
+    expect(task).toContain('Loops is off: the loop of this task stands still');
 
     // The owner's own yes stays a yes, and what ran goes on from its rows.
     let after: Record<string, unknown[]> = {};

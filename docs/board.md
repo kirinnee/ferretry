@@ -1277,6 +1277,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   same is left out with one line. Sign-in, money, deleting and going live keep their plan and the owner's yes. No ferret merges a pull request then (nothing passes its commit); the refusal says to ask the
   owner. **Loops starts off** (`startsOff` in its manifest): `work: on` alone, also in a home from before, leaves it off until the owner's own line says `loops: on`
   (`fy plugin on loops`, or Settings). Rounds that were running then stand still, with every row kept, and go on when it is switched on.
+  Nobody waits in silence for that: after the start each task at work that was decided for a loop says so once in its history, and its holder is told to go on without
+  (`lib/work/loop-stands.ts`); switched on again, both are told that too.
   A switch restarts the daemon: the next answer of a command follows it, the start text of a running ferret changes at its next start.
 - **Loop or no loop (`daemon/lib/work/loop-decisions.ts`; owner, 24 Dec 10:35 PM: "if user say no loop then no loop. if user say loop then loop").** A make task is
   triaged with a second answer apart from its size: does a mistake here hurt? `fy task triage F12 --kind make --size small --risk low --loop yes|no --loop-why "<one line>"`

@@ -7,6 +7,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
 import { LoopNowBoard } from './lib/work/loop-now.ts';
+import { sayLoopsStand } from './lib/work/loop-stands.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -199,6 +200,8 @@ export interface BoardWorld {
   readonly applyAnswer: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
   /** Reads the owner's answers after the durable cursor and applies each once; run at boot, on `asks.v2.answered` and in each sweep. */
   readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
+  /** Once after a start: a task whose loop stands still (Loops is off), or goes on again, says so, and its holder is told. */
+  readonly loopsStand: () => Promise<void>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
   /** What the board offers retention for the `task` kind (`Archivable`): `build` offers it to the kernel, and CORE-20's runner takes it from there. */
   readonly archivable: Archivable;
@@ -794,6 +797,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     applyAnswer,
     drainAnswers: async signal => await drainWithoutHalting(signal),
+    loopsStand: async () =>
+      await sayLoopsStand({
+        ...{ loopsOn, decisions: loops, note, tell: tellFerret, warn: diagnostics.warn },
+        atWork: async () => await store.workAt(['work']),
+        get: async (id, options) => await store.get(id, options),
+      }),
     archivable: kickingAfterArchive(
       boardTaskArchivable(retention, () => kernel.clock.now() as string),
       indexed,
