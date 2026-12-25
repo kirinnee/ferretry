@@ -44,6 +44,10 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/jobs/executable-identity.ts',
         'daemon/adapters/jobs/harness-ancestry.ts',
         'daemon/adapters/jobs/job-files.ts',
+        // Reads `stat`, `cgroup`, `status` and the `exe` link of a process through one pinned directory handle: never `cmdline`, `environ`, `fd` or `cwd`.
+        // The end-outside composition: this daemon's own pid, uid and `/proc/stat` boot time, and the one TERM it may send.
+        'daemon/adapters/proc/end-outside.ts',
+        'daemon/adapters/proc/fs-proc-source.ts',
         'daemon/adapters/session/processes/listening.ts',
         'daemon/adapters/session/processes/output-file.ts',
         'daemon/adapters/session/processes/process-incarnation.ts',

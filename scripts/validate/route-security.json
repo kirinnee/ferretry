@@ -351,6 +351,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/ferrets/:ferretId/clean-up-pass",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId",
       "minimum": "operator",
       "caller": "any",
@@ -2132,6 +2148,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/end-requests",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/feed",
       "minimum": "operator",
       "caller": "any",
@@ -2310,6 +2342,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/clean-up-pass",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/compact-at",
       "minimum": "operator",
       "caller": "any",
@@ -2409,6 +2457,22 @@
       "guard": "none",
       "demand": {
         "capability": "terminal",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/end-outside",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
         "axis": "use"
       }
     },
@@ -7533,6 +7597,38 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/end-requests/:ask/answer",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/end-requests/:ask/answer-own",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "terminal",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/feed/refresh",
       "minimum": "operator",
       "caller": "any",
@@ -7730,6 +7826,22 @@
       "guard": "none",
       "demand": {
         "capability": "terminal",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/end-outside",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
         "axis": "use"
       }
     },
@@ -12080,6 +12192,23 @@
       "caller": "any",
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/ferrets/:ferretId/clean-up-pass",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "act": "give-clean-up-pass"
+      }
     },
     {
       "table": "route",

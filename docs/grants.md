@@ -1176,6 +1176,8 @@ list when they land. All five are claimed at the route, never read off the unloc
 local caller**: the `registry-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
 the machine installs from a file, or moves a ferret, without one.
 
+**`give-clean-up-pass`: letting a ferret end what ended ferrets left behind without asking** (Terminals' `PUT /v1/ferrets/:ferretId/clean-up-pass`) is a named act on the `fleet.configure` right: a pass widens what one ferret may do without a person's yes, for a set time, so it is named like the other acts that widen. It is skippable at the machine and asked of a governed device only while the owner has per-act step-up on, as most acts are; it keeps no proof. Reading a pass and taking it back never ask (a take-back only narrows).
+
 **`copy-accounts`: copying accounts to another machine** (W4-4b, review of #4121) is asked of EVERY caller and is one of the acts that
 return a value, so **no build skips it** (`STEP_UP_ACTS_RETURN_VALUE`, beside reveal and export). The offer's "target" is whoever signed
 it and anyone can mint one, so a copy of accounts is, in effect, a reveal of those accounts to that target: the proof is bound to

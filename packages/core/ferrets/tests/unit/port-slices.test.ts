@@ -161,6 +161,7 @@ interface FerretsApiAtBase {
   archivedFerrets?(sinceMs?: number): readonly FerretId[] | undefined;
   foldersGone?(ferrets: readonly FerretId[]): Promise<readonly FerretId[] | undefined>;
   waitingRestarts?(): Promise<readonly RestartQueueEntry[]>;
+  holdsStart?(ferret: FerretId): Promise<boolean | undefined>;
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

@@ -13,6 +13,8 @@
 2 packages/plugins/terminals/daemon/adapters/host/fs.ts::whole-read  # today: whole file read
 3 packages/plugins/terminals/daemon/adapters/jobs/job-files.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/plugins/terminals/daemon/adapters/jobs/job-files.ts::whole-read  # today: whole file read
+1 packages/plugins/terminals/daemon/adapters/proc/fs-proc-source.ts::walk  # the machine's own process table (`/proc`), listed once per ask; it is the live process list, not history
+1 packages/plugins/terminals/daemon/adapters/proc/fs-proc-source.ts::whole-read  # one kernel file of one process (a few lines)
 1 packages/plugins/terminals/daemon/adapters/session/processes/listening.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/terminals/daemon/adapters/session/processes/listening.ts::whole-read  # today: whole file read
 1 packages/plugins/terminals/daemon/adapters/session/processes/output-file.ts::whole-read  # today: whole file read

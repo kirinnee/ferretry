@@ -1,5 +1,6 @@
 import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
-import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb } from '@ferretry/kernel/manifest';
 import { HoldsChanged, InputTargets, VaultPort } from '@ferretry/core-vault/contract';
 import {
@@ -14,13 +15,16 @@ import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import {
   AUDIT,
+  CONFIGURE,
   GUARD_ACK,
   GUARD_NONE,
   SKIP_READ,
+  SKIP_SERVICE_RECORDED,
   SKIP_UNRECORDED,
   TERMINALS_WORDS,
   TerminalAskOwnerInputSchema,
   AttachmentsStateSchema,
+  CleanUpChanged,
   TerminalChanged,
   TerminalCloseInputSchema,
   TerminalListInputSchema,
@@ -95,8 +99,11 @@ export default definePlugin({
   words: TERMINALS_WORDS,
 
   provides: { terminals: TerminalsPort, placement: PlacementPort, heldPipes: HeldPipesPort },
-  /** Who holds terminals and where a ferret works (Ferrets); input cards a ferret raises (Vault). */
-  needs: { ferrets: FerretsPort, vault: VaultPort },
+  /**
+   * Who holds terminals and where a ferret works (Ferrets); input cards a ferret raises (Vault); the Request a ferret raises to
+   * end a process outside its own group (Asks: `terminals` is one of the fixed parts allowed to raise a Request); the Security log (Gate).
+   */
+  needs: { ferrets: FerretsPort, vault: VaultPort, asks: AsksPortV2, gate: GatePort },
   /**
    * Conversation (optional; lead ruling 2026-11-07): Off, nothing asks Terminals for the composer's `%terminal` menu.
    * Agent control (core Ferrets, bound by the kernel): the owner's "What agents may control › Terminals" switch, read on
@@ -232,6 +239,83 @@ export default definePlugin({
         capability: USE.terminal,
         noStore: true,
         audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+      }),
+      // Ending a process outside a ferret's own group. The ask is that FERRET's own (the handler requires the credential's ferret to be
+      // the path's, which no route caller kind can say); the card list and the two answers are a person's. A route declares ONE
+      // capability, so the answer is two routes: ferrets' programs and leftovers answer on `fleet.use`, the person's own or unclear on
+      // `terminal.use` (the card names which). A NO works on both.
+      route('GET /v1/ferrets/:ferretId/end-outside', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/ferrets/:ferretId/end-outside', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        naturallyIdempotent:
+          'one ask is open per ferret: a repeat while it waits is refused as already asked and raises nothing',
+        audit: SKIP_SERVICE_RECORDED,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/end-requests', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/end-requests/:ask/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        noStore: true,
+        naturallyIdempotent: 'an answered ask is closed: a repeat finds no item and ends nothing',
+        audit: SKIP_SERVICE_RECORDED,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/end-requests/:ask/answer-own', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        naturallyIdempotent: 'an answered ask is closed: a repeat finds no item and ends nothing',
+        audit: SKIP_SERVICE_RECORDED,
+        guard: GUARD_NONE,
+      }),
+      // One ferret's clean-up pass: read it and take it back with the use right (a take-back only narrows), give it with the configure
+      // right (it widens what the ferret may do without asking). Only a person: the handler refuses a ferret credential.
+      route('GET /v1/ferrets/:ferretId/clean-up-pass', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('PUT /v1/ferrets/:ferretId/clean-up-pass', {
+        minimum: 'operator',
+        caller: 'person',
+        // Its own named act: giving leave to end things without asking is asked for by name, like the other acts that widen what a ferret may do.
+        capability: { ...CONFIGURE.fleet, act: STEP_UP_ACTS.giveCleanUpPass },
+        noStore: true,
+        naturallyIdempotent: 'sets the ferret’s pass to the values asked for: a repeat writes the same values',
+        audit: SKIP_SERVICE_RECORDED,
+        guard: GUARD_NONE,
+      }),
+      route('DELETE /v1/ferrets/:ferretId/clean-up-pass', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        noStore: true,
+        naturallyIdempotent: 'a pass taken back twice is still none',
+        audit: SKIP_SERVICE_RECORDED,
         guard: GUARD_NONE,
       }),
       route('GET /v1/ferrets/:ferretId/jobs', {
@@ -469,6 +553,23 @@ export default definePlugin({
           { flag: '--json', help: 'print the --all-finished result as JSON' },
         ],
       }),
+      verb('terminal end-outside', {
+        summary:
+          'ask, on purpose, for processes outside your own group to be ended: the person answers (nothing is ended without them)',
+        args: [{ name: 'pids', help: 'the process numbers to end', variadic: true, optional: true }],
+        options: [
+          { flag: '-r, --reason <text>', help: 'why, in one line (required, unless --status)' },
+          {
+            flag: '--status',
+            help: 'say what became of your last request (waiting, ended, no, nobody answered); asks nothing',
+          },
+          { flag: '--ferret <id>', help: 'the same as --session', hidden: true },
+          {
+            flag: '-s, --session <id>',
+            help: 'act on this session yourself; without it, act as the agent session this runs inside',
+          },
+        ],
+      }),
       verb('terminal slots', {
         summary: 'show who holds the open terminals, across every ferret, against the limit',
         args: [],
@@ -666,7 +767,7 @@ export default definePlugin({
       }) as ConfigDef,
     ],
     readModels: ['terminals', 'holders'],
-    publishes: [TerminalChanged],
+    publishes: [TerminalChanged, CleanUpChanged],
     /** A hold began or ended on a terminal: the viewer's frames built before it are not sent (§7.3). */
     subscribes: [HoldsChanged, FerretsChanged],
   },
@@ -689,7 +790,10 @@ export default definePlugin({
    * each can start a background command a move or restart would otherwise kill. `role: 'any'` reaches both lead and helper; no
    * `harness` reaches both harnesses.
    */
-  instructions: [{ id: 'jobs', text: 'instructions/jobs.md', when: { role: 'any' } }],
+  instructions: [
+    { id: 'jobs', text: 'instructions/jobs.md', when: { role: 'any' } },
+    { id: 'end-outside', text: 'instructions/end-outside.md', when: { role: 'any' } },
+  ],
 
   /**
    * `tmux-release`: today's `tmux release` row, asked fresh per report (it never starts a tmux server). `tmux-scope`: whether the

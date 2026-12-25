@@ -483,6 +483,55 @@ product hook on, our function still wins in bash and zsh for `pkill` typed in Cl
 harness's parent was a stand-in called `tmux: server`; the real parent was only read on a live ferret. Not measured: a
 nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex TUI, a Debian image.
 
+## Ending a process outside a ferret's own group
+
+A ferret may end only what is in its own group. `pkill` and `killall` are refused for everything else (see the section above), and
+what a ferret needs ended outside its group it asks for, **on purpose, with a reason**: `fy terminal end-outside --reason "…" <pid>…`.
+That raises ONE Request (it ends by itself after 15 minutes, and its default is no). Nothing is ended unless the person answers yes
+on the item, and the yes binds to the ask, the revision they read and the exact rows the item listed. There is **no KILL**: a process
+is asked to end with TERM, and a row is `ended` only when the daemon SAW it gone within two seconds; what is still there is
+`still-running`, and a plain `kill` by the person still works.
+
+- **Who may answer.** The item names the right it needs: ferrets' programs and what ended ferrets left behind are answered with the
+  fleet right; a program that is the person's own or that nobody can place needs the terminal right. A NO is never refused on either
+  route. An item is live for 15 minutes on the wall clock AND on a clock that never goes back: past that, a yes ends nothing even if
+  the Request still reads as open.
+- **The never-list.** A daemon (by its program file or its unit, never by a short name), the user manager, a login and its parents,
+  tmux and its group, a shared service and every parent of one of those are never ended: one of them in a request refuses the WHOLE
+  request, and the list is judged again before every signal. **Every Ferretry daemon is never ended, a test daemon left behind by a
+  ferret included**; a dev daemon that shows as `bun` is kept only by its number, start and unit.
+- **What a process is to a running ferret** is read from the process table, never guessed: the process directly under a tmux that
+  stands outside the ferret's group, in its harness scope, is the ferret's own pane (ending it is an ordinary stop of that ferret);
+  a single program is named only from its terminal and job scopes. **Every other process of a running ferret's group, its harness
+  scope included, is refused at the ask with a sentence and never signalled**: a launcher that does not exec (a shell script, an npm
+  wrapper) leaves the real harness as the pane's child, and that child must not be sent a plain TERM. **The same goes for a process that
+  stands outside every ferret's group under Ferretry's own terminal server** (tmux can pull a pane out of its group into a
+  `tmux-spawn-*` scope, and with limits off every ferret stands there): it is refused, and at the press left unproved. A person's own
+  tmux is another server and stays as it was.
+- **A ferret that ended.** A stopped ferret counts as ended only after it has been stopped for ten minutes (the state's own moment),
+  and only while nothing stands for it in the start line (a waiting start, a restart, a hold). One that waits to come back by itself
+  (its login ended, it declared a wait, it is at its quota limit), whose moment cannot be read, or whose start-line entry cannot be
+  read is "unclear": no pass reaches it, and its programs go on an item for the person. **Not read:** a revive the Warden does later
+  than ten minutes, and a money hold that is not in the start line; such a ferret is counted as ended once the ten minutes have passed.
+- **A clean-up pass.** The person may give ONE ferret a pass until a moment they name (24 hours at most; kept in memory only, gone at
+  its moment, on take-back, when the ferret ends and on a restart; it never prolongs itself). Giving it is a named act
+  (`give-clean-up-pass`, on the fleet configure right); reading it and taking it back never ask. By default it covers what ended
+  ferrets left behind; with the tick for other ferrets, other ferrets' programs; a ferret a person started only when named. Its own
+  lead and its lead's lead, the person's own programs and anything unclear are never covered; a lead that cannot be read as a lead is
+  not given a pass. **When a pass covers only SOME of the rows of a request, it covers none: the whole request goes on an item, and
+  nothing is ended half.** A pass is asked again right before every signal, so taking it back, its moment, or a narrower pass stops
+  the rest at once.
+- **The ferret hears what became of it.** Asks tells no ferret an answer, so the ferret reads it itself:
+  `fy terminal end-outside --status` says waiting, "ended 3, 1 still running", "the person said no", "nobody answered in time" or "you
+  ended before it was answered". It is kept in memory for the ferret's last request only and is gone with a daemon restart ("nothing
+  is known, ask again").
+- **The Agenda item holds nothing the ferret wrote.** The reason stands on the item, drawn as plain text beside the ferret's name.
+- **The Security log.** Every ask, answer, pass given, pass taken back and pass used is a line of names, ids, counts and programs'
+  short names (never the reason, a path or a command line); a ferret's own act says `by: ferret`. The line that comes first (the
+  ask, a yes, a pass given, a pass used) is written before anything is raised or ended: when it cannot be written, nothing happens
+  and the item stays. When what the first line announced then did not happen (the Request could not be raised, the answer could not
+  be recorded, the pass was not set), a second line says so.
+
 ## Declared gaps
 
 - A kill is attributed to a ferret from the kernel's counters on the fleet slice and its scopes; when several

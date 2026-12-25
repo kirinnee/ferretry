@@ -1,0 +1,1 @@
+Stop your own processes yourself, never a parent you did not start. For a process outside your group (another ferret's, a person's, a leftover) ask on purpose: `fy terminal end-outside --reason "<one line>" <pid>…`. It asks the person once; nothing ends without their yes.

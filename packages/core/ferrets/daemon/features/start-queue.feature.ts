@@ -74,7 +74,17 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       await tick.run(signal);
     },
   });
-  return undefined;
+  return {
+    port: {
+      // Whether a request of this ferret stands in the start line (a waiting start, a restart, a hold): the line in memory, else its own
+      // file. A file that cannot be read is "no answer", never "no".
+      holdsStart: async ferret => {
+        if (line.has(ferret)) return true;
+        const read = await kernel.state.read(FerretStartQueueFile, ferret);
+        return read.ok ? read.value !== undefined : undefined;
+      },
+    },
+  };
 }
 
 export default { id: 'start-queue', register } satisfies FerretsFeature;

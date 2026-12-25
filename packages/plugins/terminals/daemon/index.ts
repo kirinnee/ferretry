@@ -123,6 +123,7 @@ import type { TerminalRuntimePort } from './lib/terminal/contracts.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
 import { TerminalsReferenceMenu } from './lib/reference-menu.ts';
 import { snapshotRoute } from './lib/runtime/mounts/session-snapshot.ts';
+import { buildEndOutside } from './adapters/proc/end-outside.ts';
 import { jobRouteHandlers, type JobSubsystem } from './lib/runtime/mounts/jobs.ts';
 import { JobService, JobServiceError } from './adapters/jobs/job-service.ts';
 import { executableIdentityOf, trustedExecutables } from './adapters/jobs/executable-identity.ts';
@@ -987,9 +988,11 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   );
 
   const routes = terminalRouteHandlers(subsystem);
+  const endOutside = buildEndOutside(ctx);
   return {
     routes: {
       ...routes,
+      ...endOutside.routes,
       ...jobRouteHandlers(jobSubsystem),
       ...processes.routes,
       // The ferret's pane as text, redacted inside one read of the pane's target (a hold refuses it).
@@ -1119,6 +1122,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // A ferret that stopped or went away: its pane leaves terminals.json, its ring is compacted or (gone) dropped (CORE-1c).
       'ferrets.changed': async (change: { readonly ferret: string; readonly state?: string; readonly gone?: true }) => {
         if (change.gone === true || change.state === 'stopped') callMeter?.ended(change.ferret, change.gone === true);
+        await endOutside.ferretChanged(change);
         try {
           await endedFerretOf(panes, async ferret => await ferrets.get(ferret as FerretId))(change);
         } catch (error) {

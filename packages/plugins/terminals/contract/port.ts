@@ -116,6 +116,9 @@ export const TerminalChanged = defineEvent(
   }),
 );
 
+/** A clean-up pass was given, taken back or ran out, or an end request opened or closed. Carries no list: read the routes. */
+export const CleanUpChanged = defineEvent('terminals.clean-up-changed', z.strictObject({ ferret: z.string().min(1) }));
+
 /**
  * Terminals' PLACEMENT port: where a child of a ferret may run. Terminals owns the ferret limits (docs/ferret-limits.md), so it
  * alone knows how a command is put in the ferret's own memory-capped slice (Linux: `systemd-run --user --scope` in

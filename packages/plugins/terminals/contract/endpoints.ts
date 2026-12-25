@@ -12,6 +12,18 @@ import {
   JobStartRequestSchema,
   JobViewSchema,
 } from './jobs.ts';
+import {
+  CleanUpPassRemovedSchema,
+  CleanUpPassRequestSchema,
+  CleanUpPassResultSchema,
+  CleanUpPassViewSchema,
+  EndAnswerRequestSchema,
+  EndAnswerResultSchema,
+  EndOutsideRequestSchema,
+  EndOutsideResultSchema,
+  EndStatusSchema,
+  EndRequestListSchema,
+} from './end-outside.ts';
 import { LimitsPanelViewSchema } from './limits-view.ts';
 import {
   SessionAttachTargetSchema,
@@ -119,5 +131,35 @@ export const TerminalsEndpoints = endpoints({
   detachAttachments: endpoint('POST /v1/ferrets/:ferretId/job-attachments/detach', {
     ...body(JobDetachRequestSchema),
     response: JobDetachAllViewSchema,
+  }),
+
+  // ─── ending a process outside a ferret's own group (contract/end-outside.ts) ───────────────
+  /** A ferret asks, on purpose and with a reason, to end processes outside its own group. Raises one Request, or a pass held. */
+  endOutside: endpoint('POST /v1/ferrets/:ferretId/end-outside', {
+    ...body(EndOutsideRequestSchema),
+    response: EndOutsideResultSchema,
+  }),
+  /** What became of this ferret's last request (its own, from memory; gone with a daemon restart). */
+  endStatus: endpoint('GET /v1/ferrets/:ferretId/end-outside', { response: EndStatusSchema }),
+  /** The open end requests, as the Requests modal draws them. */
+  endRequests: endpoint('GET /v1/end-requests', { response: EndRequestListSchema }),
+  /** The person's yes or no on a card whose rows belong to ferrets or are left over from them (`fleet.use`). */
+  answerEnd: endpoint('POST /v1/end-requests/:ask/answer', {
+    ...body(EndAnswerRequestSchema),
+    response: EndAnswerResultSchema,
+  }),
+  /** The same for a card with a row that is the person's own or unclear (`terminal.use`). */
+  answerEndOwn: endpoint('POST /v1/end-requests/:ask/answer-own', {
+    ...body(EndAnswerRequestSchema),
+    response: EndAnswerResultSchema,
+  }),
+  /** One ferret's clean-up pass: a PERSON reads it, gives it (`fleet.configure`) and takes it back (it only narrows); a ferret does none of these. */
+  cleanUpPass: endpoint('GET /v1/ferrets/:ferretId/clean-up-pass', { response: CleanUpPassViewSchema }),
+  giveCleanUpPass: endpoint('PUT /v1/ferrets/:ferretId/clean-up-pass', {
+    ...body(CleanUpPassRequestSchema),
+    response: CleanUpPassResultSchema,
+  }),
+  takeBackCleanUpPass: endpoint('DELETE /v1/ferrets/:ferretId/clean-up-pass', {
+    response: CleanUpPassRemovedSchema,
   }),
 });

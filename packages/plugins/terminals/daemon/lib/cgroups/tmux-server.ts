@@ -68,6 +68,11 @@ import { safeUnitPart } from './scope.ts';
  * Pure apart from its ports.
  */
 
+/** Whether a path step is the scope the terminal server is moved into (the one name the code makes, whatever its nonce). */
+export function isTmuxServerScope(unit: string): boolean {
+  return unit.startsWith(`${productName}-tmux-`) && unit.endsWith('.scope');
+}
+
 /** The scope the terminal server is moved into. */
 export function tmuxServerScopeName(nonce: string): string {
   return `${productName}-tmux-${safeUnitPart(nonce)}.scope`;

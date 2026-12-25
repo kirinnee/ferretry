@@ -142,6 +142,12 @@ export interface InsightsApi {
    */
   waitingRestarts?(): Promise<readonly RestartQueueEntry[]>;
   /**
+   * Additive (Terminals reads it): whether this ferret has a request standing in the start line (`start-queue.json`: a waiting
+   * start, a restart or a hold). `undefined` is "no answer" (the file could not be read), never "no". It names no other ferret and
+   * reads no brief.
+   */
+  holdsStart?(ferret: FerretId): Promise<boolean | undefined>;
+  /**
    * Additive (Usage reads it): of these ferrets, the ones whose folder is REALLY gone — a purge that finished, or an id this
    * machine holds no record of at all. A ferret the index knows and has not purged is not in the answer, whatever its record says
    * (a record that could not be loaded at boot is still a folder on disk). `undefined` is "no answer" (the index is not read yet):

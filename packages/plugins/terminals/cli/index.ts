@@ -7,6 +7,8 @@ import { TerminalVerbs } from './lib/agent-tools/controller.ts';
 import { UsageError, Words } from './lib/args.ts';
 import { AttachController } from './lib/attach/controller.ts';
 import { RealJobProcess, RealJobSignals, RealJobTimers } from './adapters/jobs/process-ports.ts';
+import { RealProcStart } from './adapters/end-outside/proc-start.ts';
+import { EndOutsideVerb } from './lib/end-outside/controller.ts';
 import { JobVerbs } from './lib/jobs/controller.ts';
 import { TerminalSlotsController } from './lib/terminal-slots/controller.ts';
 
@@ -23,6 +25,7 @@ export default implementCli(manifest, {
       timers: new RealJobTimers(),
       sessionId: env?.FY_SESSION_ID,
     });
+    const endOutside = new EndOutsideVerb(api, io, { procs: new RealProcStart(), sessionId: env?.FY_SESSION_ID });
     const verbs = new TerminalVerbs(new TerminalToolsClient(api, client), io);
     const slots = new TerminalSlotsController(api, io);
     const attach = new AttachController(
@@ -47,6 +50,7 @@ export default implementCli(manifest, {
           }
           return await slots.closeFinished({ json: words.on('json') });
         },
+        'terminal end-outside': async invocation => await endOutside.endOutside(invocation),
         'terminal slots': async invocation => await slots.slots({ json: new Words(invocation).on('json') }),
         'terminal ask': async invocation => await verbs.ask(invocation),
         'terminal takeover': async invocation => await verbs.takeover(invocation),

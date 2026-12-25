@@ -103,6 +103,22 @@ export function agentScopeName(sessionId: string, nonce: string): string {
   return `${AGENT_SCOPE_PREFIX}${safeUnitPart(sessionId)}-${safeUnitPart(nonce)}.scope`;
 }
 
+/** A nonce per launch (8 hex characters), so a relaunch cannot collide with a scope that is still deactivating. */
+export const launchNonce = (): string => crypto.randomUUID().slice(0, 8);
+
+/**
+ * A terminal's or a job's scope, as opposed to the ferret's own harness scope: the launch builder names it
+ * `<prefix><session>-t<nonce>.scope` with an 8-hex nonce. One function, so the end-outside judgement and any other reader agree.
+ */
+export function isTerminalScope(unit: string): boolean {
+  return isAgentScope(unit) && /-t[0-9a-f]{8}\.scope$/u.test(unit);
+}
+
+/** A ferret's own harness scope (its launch): an agent scope that is not a terminal's or a job's. */
+export function isHarnessScope(unit: string): boolean {
+  return isAgentScope(unit) && !isTerminalScope(unit);
+}
+
 /** Only the unit names our launch builder emits, never a path or a systemctl pattern. */
 export function isAgentScope(unit: string): boolean {
   return unit.startsWith(AGENT_SCOPE_PREFIX) && /^[A-Za-z0-9_-]+\.scope$/u.test(unit);
