@@ -11,7 +11,7 @@
 import { type BoardActivityFilter, type BoardProjectId, WORK_LANES } from '../../contract/index.ts';
 import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyFerret, Loading } from '@ferretry/app/ui';
+import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
 import { useNow } from '@ferretry/app/ui';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -483,6 +483,18 @@ export function BoardPage({
             splitsAgents={model.splitsAgents}
           />
         </>
+      )}
+      {board.machines.map(machine =>
+        machine.heldAt === null ? null : (
+          <StaleMark
+            className="px-3 py-1"
+            key={machine.daemonId}
+            missing={`What changed on ${machine.machine} since then is not here yet.`}
+            now={now}
+            refreshed={false}
+            savedAt={machine.heldAt}
+          />
+        ),
       )}
       {board.machines
         .filter(machine => machine.status === 'error' && !(newerFile && machine.error === NEWER_FILE_WORDS))
