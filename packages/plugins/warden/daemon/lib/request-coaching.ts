@@ -118,7 +118,7 @@ export function endsOnQuestion(message: string): boolean {
 export function coachMessage(): string {
   return (
     "Ferretry's Warden: your last turn ended on a question to the owner, and you have no ask open. " +
-    'The owner reads their asks, not your chat. Raise an ask now with `fy agenda add`: one line, the choice, your pick, then carry on. ' +
-    'If it is only news, send it as a notice with `fy notify` instead. No reply is needed.'
+    'The owner reads their agenda, not your chat. Put it on an item now with `fy agenda add`: one line, the choice, your pick, then carry on. ' +
+    'A result or an answer is a `got-it` item too; a notice (`fy notify`) is only a tap beside an item. No reply is needed.'
   );
 }
