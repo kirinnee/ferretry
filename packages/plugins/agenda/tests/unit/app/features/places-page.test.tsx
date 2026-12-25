@@ -75,7 +75,7 @@ const titles = (root: ParentNode, body: string): string[] =>
 
 const OPEN: readonly AskRow[] = [
   row(1, { title: 'Approve the spec', type: 'permission' }),
-  row(2, { title: 'Enter the code', type: 'input', urgency: 3 }),
+  row(2, { title: 'Enter the code', type: 'input', urgency: 3, request: 'own' }),
   row(3, { title: 'Build is running', waiting: 'ferret', urgency: 0 }),
   row(4, { title: 'Release went out', type: 'notice', urgency: 0 }),
   row(5, { title: 'Look at it later', waiting: 'snoozed', snoozedUntil: '2026-12-20T10:00:00.000Z' }),
@@ -138,7 +138,7 @@ describe('the counts on the tabs when the open read was cut', () => {
 describe('Requests', () => {
   it('lists the open Requests with their clock, and a secure entry opens the one shared modal', async () => {
     const { root, opened } = await draw(
-      { open: [...OPEN, row(7, { title: 'Server is down', urgency: 3 })] },
+      { open: [...OPEN, row(7, { title: 'Server is down', urgency: 3, request: 'own' })] },
       'requests',
     );
     expect(titles(root, 'requests')).toEqual(['Enter the code', 'Server is down']);
