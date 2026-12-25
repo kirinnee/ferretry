@@ -19,7 +19,7 @@ const NO_ANSWER = 'The connection to this machine was lost.';
 type Answer = 'ok' | 'lost' | 'refused' | 'held';
 
 /** A machine whose answer to the ferret read, and whose event feed, the test turns. */
-const machine = (first: Answer, feedLive: boolean) => {
+const machine = (first: Answer, feedLive: boolean, tellsAtOnce = false) => {
   const roster = runtimeCatalog(runtimeView({ wrapper: 'claude-you' }));
   const lives = new Set<(live: boolean) => void>();
   const changes = new Set<(changed: { readonly ferret: string }) => void>();
@@ -48,6 +48,7 @@ const machine = (first: Answer, feedLive: boolean) => {
       isLive: () => state.live,
       subscribeLive: (listener: (live: boolean) => void) => {
         lives.add(listener);
+        if (tellsAtOnce) queueMicrotask(() => listener(state.live));
         return () => lives.delete(listener);
       },
     },
@@ -180,14 +181,26 @@ describe('the model buttons of a chat opened while the machine was away', () => 
     expect(sentenceOf(root)).toBe(NO_ANSWER);
   });
 
+  it('are not asked for in a loop where a new listener is told the feed is live at once, as in a plugin frame', async () => {
+    for (const answer of ['lost', 'refused'] as const) {
+      const framed = machine(answer, true, true);
+      const root = await open(framed.client, NEVER);
+      await failed(root, answer === 'lost' ? NO_ANSWER : 'No such ferret.');
+      await settle();
+      expect(framed.state.reads).toBe(1);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
   it('leave nothing behind when the chat is closed', async () => {
     const live = machine('lost', true);
-    await failed(await open(live.client, [30]), NO_ANSWER);
+    await failed(await open(live.client, [5]), NO_ANSWER);
     expect(live.listening()).toBe(1);
     const reads = live.state.reads;
     await mounted?.unmount();
     mounted = null;
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await settle();
     expect(live.listening()).toBe(0);
     expect(live.state.reads).toBe(reads);
   });

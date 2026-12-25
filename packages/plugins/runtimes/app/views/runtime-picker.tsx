@@ -108,6 +108,8 @@ export const createRuntimePicker = (
     const [failure, setFailure] = useState<FirstReadFailure | null>(null);
     // Counts the first read's asks: one more starts it again, and the sentence of the last one stays until it answers.
     const [ask, setAsk] = useState(0);
+    // Set while a failed first read waits to be asked again.
+    const askAgain = useRef<(() => void) | null>(null);
     // The runtime this ferret runs on, as the roster read it: its words ("Claude · signed in on this machine"), or "gone" when
     // the roster was read and has no row for it (a login removed, renamed or needing sign-in). Null until the roster is read,
     // and when it cannot be: an unread roster is never taken for a missing runtime, and nothing is guessed.
@@ -191,26 +193,30 @@ export const createRuntimePicker = (
     // wait runs while the feed is down: its return is told, and asking until then only spends the relay's dials. One ask at a time.
     useEffect(() => {
       if (failure === null) return;
-      let asked = false;
       const again = (): void => {
-        if (!asked) setAsk(count => count + 1);
-        asked = true;
+        askAgain.current = null;
+        setAsk(count => count + 1);
       };
-      const stopLive = client.feed?.subscribeLive(live => {
-        if (live) again();
-      });
-      const stopChanged = client.subscribe?.(FerretsChanged, changed => {
-        if (changed.ferret === subject) again();
-      });
+      askAgain.current = again;
       const wait = waits[Math.min(failure.times, waits.length) - 1];
       const timer =
-        failure.refused || client.feed?.isLive() === false || wait === undefined ? undefined : setTimeout(again, wait);
+        failure.refused || client.feed?.isLive() === false || wait === undefined
+          ? undefined
+          : setTimeout(() => askAgain.current?.(), wait);
       return () => {
-        stopLive?.();
-        stopChanged?.();
+        askAgain.current = null;
         clearTimeout(timer);
       };
-    }, [failure, subject]);
+    }, [failure]);
+    // Listened to once per ferret, never once per failed read: a plugin's frame is told the state at once by each new listener.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: another ferret starts from nothing
+    useEffect(
+      () =>
+        client.feed?.subscribeLive(live => {
+          if (live) askAgain.current?.();
+        }),
+      [subject],
+    );
 
     // Every list reads the ferret's CURRENT state, not the one read when the page opened: it is read again after each
     // change this picker sends, when the popover opens, and when the daemon says the ferret changed state (a ferret that
@@ -229,7 +235,7 @@ export const createRuntimePicker = (
       };
       refreshNow.current = refresh;
       const stop = client.subscribe?.(FerretsChanged, changed => {
-        if (changed.ferret === subject) refresh();
+        if (changed.ferret === subject) (askAgain.current ?? refresh)();
       });
       return () => {
         live = false;
