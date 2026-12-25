@@ -681,7 +681,10 @@ export default definePlugin({
             flag: '-f, --file <path>',
             help: 'read the whole triage record from a YAML or JSON file (- reads standard input)',
           },
-          { flag: '--kind <kind>', help: 'one of find-out | make | act | watch' },
+          {
+            flag: '--kind <kind>',
+            help: 'one of find-out | make | act | watch (a change of files is always make; act is something outside the files: delete, send, go live)',
+          },
           { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
           {
             flag: '--risk <level>',

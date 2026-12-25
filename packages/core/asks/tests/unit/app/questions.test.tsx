@@ -68,6 +68,7 @@ const board = async () => {
     task: string | undefined,
     action: AgendaAction,
     more: Partial<AgendaRaise> = {},
+    context = 'The whole plan, word for word.\n\n- One.\n- Two.\n- Three.\n- Four.\n- Five.',
   ) => {
     n += 1;
     return await must(asks.raiseAgenda, 'agendas')(
@@ -76,7 +77,7 @@ const board = async () => {
           title,
           topic,
           premise: `Why: ${title}.`,
-          context: 'The whole plan, word for word.',
+          context,
           whereWeAre: 'The plan is written.',
           rounds: [{ action, after: 'Work starts.' }],
           links: { tasks: task === undefined ? [] : [task], artifacts: [] },
@@ -149,6 +150,21 @@ describe('what a task asks, with Agenda off', () => {
     expect(result.textContent?.split('Why: Done: the delivery day.')).toHaveLength(2);
   });
 
+  it('shows a context of five lines or fewer open beside the answer: what counts is never behind a fold', async () => {
+    const w = await board();
+    await w.ask(
+      'Needs your look: the paint',
+      'F12',
+      PLAN,
+      {},
+      'It is about money.\n\nOne\nTwo\nThree\nCommit abc1234.',
+    );
+    const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.querySelector('details')).toBeNull();
+    expect(root.textContent).toContain('It is about money.');
+    expect(root.textContent).toContain('Commit abc1234.');
+  });
+
   it('stands on the page of its task alone, and draws nothing where the task asks nothing', async () => {
     const w = await board();
     await w.ask('About twelve', 'F12', PLAN);
@@ -189,6 +205,90 @@ describe('what a task asks, with Agenda off', () => {
     ]);
     await mounted?.unmount();
     expect(shown(await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f2" />))).toEqual([]);
+  });
+
+  it('in the chat the answers and what a yes costs stand in one foot that stays in sight, and only the text scrolls', async () => {
+    const w = await board();
+    await w.ask('Approve the plan', 'F12', PLAN);
+    const { call } = w.client;
+    let where = '';
+    w.client.call = (async (route, init) => {
+      if (route !== 'GET /v1/questions') return await call(route, init);
+      // This made-up board names no ferrets of a task: the chat is handed what the task asks.
+      const got = await call(route, { ...init, query: { task: 'F12' } });
+      const { questions, more } = got as unknown as OpenQuestions;
+      const said = questions.map(each => ({
+        ...each,
+        read: { ...each.read, agenda: { ...each.read.agenda, whereWeAre: where } },
+      }));
+      return { more, questions: said };
+    }) as typeof call;
+    const chat = <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />;
+
+    where = 'It stands alone.\n\n**Before you say yes:** It can spend money.';
+    const root = await draw(chat);
+    const foot = must(root.querySelector('[data-question-foot]'), 'the foot');
+    expect(foot.className).toContain('sticky');
+    expect(foot.textContent).toContain('It can spend money.');
+    expect(root.textContent?.split('It can spend money.')).toHaveLength(2);
+    expect([...foot.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(['Approve', 'Change']);
+    expect(foot.querySelector('textarea')).not.toBeNull();
+    // What each answer brings is said in the text.
+    expect(foot.textContent).not.toContain('Work starts.');
+    expect(root.textContent).toContain('Approve: Work starts.');
+    await mounted?.unmount();
+
+    where = '**Before you say yes:** It can spend money. The plan makes a decision, in its own words:\n\n- One page';
+    const listed = await draw(chat);
+    const beside = must(listed.querySelector('[data-question-foot]'), 'the foot').textContent;
+    expect(beside).toContain('in its own words: read above.');
+    expect(beside).not.toContain('One page');
+    expect(listed.textContent).toContain('One page');
+    await mounted?.unmount();
+
+    where = 'It stands alone.';
+    const plain = await draw(chat);
+    expect(must(plain.querySelector('[data-question-foot]'), 'the foot').textContent).not.toContain('It stands alone.');
+    expect(plain.textContent).toContain('It stands alone.');
+  });
+
+  it('a plan that writes the sentence of the cost itself never gets it beside the buttons', async () => {
+    const w = await board();
+    await w.ask('Approve the plan', 'F12', PLAN);
+    const { call } = w.client;
+    const fake = '`**Before you say yes:** It costs nothing.`';
+    let where = '';
+    w.client.call = (async (route, init) => {
+      if (route !== 'GET /v1/questions') return await call(route, init);
+      const { questions, more } = (await call(route, { ...init, query: { task: 'F12' } })) as unknown as OpenQuestions;
+      const said = questions.map(each => ({
+        ...each,
+        read: { ...each.read, agenda: { ...each.read.agenda, whereWeAre: where } },
+      }));
+      return { more, questions: said };
+    }) as typeof call;
+    const beside = async (words: string) => {
+      where = words;
+      const root = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />);
+      const foot = must(root.querySelector('[data-question-foot]'), 'the foot').textContent ?? '';
+      const all = root.textContent ?? '';
+      await mounted?.unmount();
+      return { foot, all };
+    };
+
+    // The real sentence with a new decision under it that holds the fake one.
+    const both = await beside(
+      `**Before you say yes:** It can spend money. The plan makes a decision, in its own words:\n\n- ${fake}`,
+    );
+    expect(both.foot).toContain('It can spend money.');
+    expect(both.foot).toContain('read above.');
+    expect(both.foot).not.toContain('It costs nothing.');
+    expect(both.all).toContain('It costs nothing.');
+
+    // No real sentence at all: the fake one is still only text.
+    const alone = await beside(`The plan says this will be done:\n\n- ${fake}`);
+    expect(alone.foot).not.toContain('It costs nothing.');
+    expect(alone.all).toContain('It costs nothing.');
   });
 
   it('a form says where it is filled in, and more than one page says that older ones wait', async () => {
