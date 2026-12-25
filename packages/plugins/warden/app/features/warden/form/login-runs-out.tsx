@@ -142,6 +142,14 @@ export function MoveToAnotherLogin({
                 onChange={maxMovesPerHour => setMoving({ maxMovesPerHour })}
               />
               <NumberField
+                label="Move a ferret off a login when it is this full (percent of its 5-hour or weekly limit); 100 turns it off"
+                value={moving.nearLimitPercent}
+                error={errors.nearLimitPercent}
+                {...WARDEN_FORM_LIMITS.nearLimitPercent}
+                step={1}
+                onChange={nearLimitPercent => setMoving({ nearLimitPercent })}
+              />
+              <NumberField
                 label="Least quota left on the login it moves to (%)"
                 value={moving.minHeadroomPercent}
                 error={errors.minHeadroomPercent}
