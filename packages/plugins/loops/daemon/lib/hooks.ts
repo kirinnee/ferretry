@@ -1,12 +1,13 @@
 /**
  * What Loops contributes to the hooks other plugins declare: who works on a task and what is open on it (`board.course`), the board
  * scheduler's orders for a make task's rounds (`board.work-dispatch`), where each task's loop is now for the cards
- * (`board.loop-now`), who repairs the small notes of a result (`board.result-repair`), and what still runs on a topic from Loops' side
- * (`topic.activity:loops`). One place, so a new hook is one entry here and `index.ts` only passes the parts.
+ * (`board.loop-now`), who repairs the small notes of a result (`board.result-repair`), what a lead reads again of its loop after a
+ * compaction (`launch.parts`), and what still runs on a topic from Loops' side (`topic.activity:loops`). One place, so a new hook is one entry here and `index.ts` only passes the parts.
  */
 import type { RoundRunRow } from '../../contract/index.ts';
 import type { LoopNowSource, ResultRepairTaker } from '@ferretry/plugin-board/contract';
 import { courseSource } from './course-source.ts';
+import { loopCompactionParts } from './loop-compaction.ts';
 import type { RoundStore } from './round-store.ts';
 import { roundRolesSource, type RuntimeHere } from './rounds/round-roles-source.ts';
 import { workDispatchTaker } from './rounds/work-dispatch-taker.ts';
@@ -36,6 +37,7 @@ export function buildHooks(input: {
     ],
     'board.loop-now': () => [{ id: 'loops', item: input.rebuild.now }],
     'board.result-repair': () => [{ id: 'loops', item: input.rebuild.repair }],
+    'launch.parts': () => [{ id: 'loops-compaction', item: loopCompactionParts() }],
     // What still runs on a topic, from Loops' side: the tasks whose watch is active (Asks reads it before archiving a topic).
     'topic.activity:loops': { active: input.activeWatches },
   };
