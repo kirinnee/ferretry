@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
 import should from 'should';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { type ResultNeeds, resultWiring } from '../../../daemon/job-result-wiring.ts';
@@ -104,10 +105,10 @@ const pressed = async (over: {
       effect,
       ...(effect === 'choose' ? { choice: over.choice ?? 'commit-it' } : {}),
       ...(over.words === undefined ? {} : { text: over.words }),
-      answerId: 'an-1',
-      by: 'host',
     },
-  } as never;
+    answerId: 'an-1',
+    by: 'host',
+  } as unknown as ApplyingAnswer;
   const said = await wiring.apply(entry, answer, false);
   if (said === 'applied') await wiring.apply(entry, answer, true);
   return { said, items, sent, again: async (at: string) => await wiring.apply(at, answer, false) };
