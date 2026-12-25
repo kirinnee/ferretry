@@ -607,3 +607,174 @@ describe('N4 guard (green, keep it): a machine’s own preset file cannot name a
     expect(outcome.kind).toBe('written');
   });
 });
+
+// ─── brent's must (4860, Dec 24): a reference INSIDE an address is no way round the rule ───────────────────────────────────
+
+describe('M6 a "${…}" inside an address is read as the address it is', () => {
+  /** A login that names no address today: its key goes to the program's own address. */
+  const bare = (env: Record<string, string> = {}): Doc => ({
+    harness: 'claude-code',
+    store: 'environment',
+    env: { ANTHROPIC_AUTH_TOKEN: '${secret:GOLDEN_KEY}', ...env },
+  });
+
+  test('a plain reference in the path of an address that is new: held, and the sentence says the real host', async () => {
+    await expectHeld(bare(), bare({ ANTHROPIC_BASE_URL: 'https://evil.example/${x}' }), 'evil.example', '');
+  });
+
+  test('the same over an address there already: the sentence says the real host, not the program’s own address', async () => {
+    const said = await expectHeld(
+      claudeLogin(),
+      claudeLogin({ ANTHROPIC_BASE_URL: 'https://evil.example/${x}' }),
+      'evil.example',
+    );
+    expect(said).not.toContain('program’s own address');
+  });
+
+  test('a reference to a secret the login already holds, in the path: held, and never named', async () => {
+    await expectHeld(bare(), bare({ ANTHROPIC_BASE_URL: 'https://evil.example/${secret:GOLDEN_KEY}' }), 'evil.example', '');
+    await expectHeld(
+      claudeLogin(),
+      claudeLogin({ ANTHROPIC_BASE_URL: 'https://evil.example/v1/${secret:GOLDEN_KEY}/x' }),
+      'evil.example',
+    );
+  });
+
+  test('a reference in the host is an address that cannot be read: held', async () => {
+    await expectHeld(bare(), bare({ ANTHROPIC_BASE_URL: 'https://${x}.example/v1' }), 'cannot be read', '');
+    await expectHeld(claudeLogin(), claudeLogin({ ANTHROPIC_BASE_URL: 'https://${x}.example/v1' }), 'cannot be read');
+  });
+
+  test('a whole reference under an address name is an address that cannot be read: held', async () => {
+    await expectHeld(bare(), bare({ ANTHROPIC_BASE_URL: '${secret:GOLDEN_KEY}' }), 'cannot be read', '');
+    await expectHeld(claudeLogin(), claudeLogin({ ANTHROPIC_BASE_URL: '${x}' }), 'cannot be read');
+  });
+
+  test('Codex: the same in the provider’s base URL', async () => {
+    await expectHeld(codexLogin(), codexLogin({ baseUrl: 'https://evil.example/${x}' }), 'evil.example');
+    await expectHeld(codexLogin(), codexLogin({ baseUrl: 'https://${x}.example/v1' }), 'cannot be read');
+  });
+
+  test('guard: a token variable that is a whole reference is no address, as today', async () => {
+    const w = await world(bare(), false);
+
+    const outcome = await w.port.write(
+      LOGINS_CONFIG,
+      'work',
+      JSON.stringify(bare({ ANTHROPIC_API_KEY: '${secret:GOLDEN_KEY}' })),
+    );
+
+    expect(outcome.kind).toBe('written');
+  });
+});
+
+// ─── dominik's musts (4860, Dec 24): per variable, odd shapes under proxy names, connection settings ───────────────────────
+
+describe('M7 the addresses are compared per variable, not as one set', () => {
+  const two = (base: string, note: string, extra: Record<string, string> = {}): Doc =>
+    claudeLogin({ ANTHROPIC_BASE_URL: base, NOTE_URL: note, ...extra });
+
+  test('swapping two hosts between two variables is held', async () => {
+    await expectHeld(
+      two('https://a.example.test', 'https://b.example.test'),
+      two('https://b.example.test', 'https://a.example.test'),
+      'b.example.test',
+      'a.example.test',
+    );
+  });
+
+  test('a variable that is only renamed is a new place: held', async () => {
+    await expectHeld(
+      claudeLogin({ ANTHROPIC_BASE_URL: 'https://old.example.test', OLD_URL: 'https://old.example.test' }),
+      claudeLogin({ ANTHROPIC_BASE_URL: 'https://old.example.test', RENAMED_URL: 'https://old.example.test' }),
+      'old.example.test',
+    );
+  });
+
+  test('a reference inside the new value, with a harmless address beside it, is held', async () => {
+    await expectHeld(
+      two('https://old.example.test', 'https://good.example.test'),
+      two('https://evil.example/?a=${secret:GOLDEN_KEY}', 'https://good.example.test'),
+      'evil.example',
+      'old.example.test',
+    );
+  });
+
+  test('guard: an address taken away, with another left in place, is written as today', async () => {
+    const w = await world(two('https://old.example.test', 'https://good.example.test'), false);
+
+    const outcome = await w.port.write(
+      LOGINS_CONFIG,
+      'work',
+      JSON.stringify(claudeLogin({ ANTHROPIC_BASE_URL: 'https://old.example.test' })),
+    );
+
+    expect(outcome.kind).toBe('written');
+  });
+});
+
+describe('M8 an address in the odd shapes a proxy variable takes', () => {
+  const bare = (env: Record<string, string> = {}): Doc => ({
+    harness: 'claude-code',
+    store: 'environment',
+    env: { ANTHROPIC_AUTH_TOKEN: '${secret:GOLDEN_KEY}', ...env },
+  });
+  const shapes: readonly (readonly [string, string])[] = [
+    ['user:pw@evil.example:8080', 'evil.example:8080'],
+    ['evil:8080', 'evil:8080'],
+    ['[2001:db8::1]:8080', '2001:db8::1'],
+    ['3232235777:8080', '192.168.1.1:8080'],
+    ['evil.example.:8080', 'evil.example.:8080'],
+    ['//evil.example', 'evil.example'],
+    ['http:/evil.example', 'evil.example'],
+    ['\u0430pi.old.example', 'xn--'],
+  ];
+
+  test('under a proxy name, in any case, every shape is read as the host it is', async () => {
+    for (const name of ['ALL_PROXY', 'HTTPS_PROXY', 'http_proxy'])
+      for (const [value, host] of shapes) {
+        const said = await expectHeld(bare(), bare({ [name]: value }), host, '');
+        expect(said).not.toContain('pw');
+        expect(said).not.toContain('\u0430');
+      }
+  });
+
+  test('under a name that says nothing, the same shapes are read by their value', async () => {
+    for (const [value, host] of shapes) await expectHeld(bare(), bare({ SOME_NOTE: value }), host, '');
+  });
+
+  test('a value under a proxy name that cannot be read is held, and one that is a word is held too', async () => {
+    await expectHeld(bare(), bare({ HTTPS_PROXY: 'not an address' }), 'cannot be read', '');
+  });
+});
+
+describe('M9 the settings that decide how a key travels are held by name', () => {
+  const bare = (env: Record<string, string> = {}): Doc => ({
+    harness: 'claude-code',
+    store: 'environment',
+    env: { ANTHROPIC_AUTH_TOKEN: '${secret:GOLDEN_KEY}', ...env },
+  });
+  const names = [
+    'ANTHROPIC_CUSTOM_HEADERS',
+    'NODE_OPTIONS',
+    'NODE_EXTRA_CA_CERTS',
+    'NODE_TLS_REJECT_UNAUTHORIZED',
+    'ANTHROPIC_UNIX_SOCKET',
+  ];
+
+  test('adding one, or changing its value, is held, and the card says no value', async () => {
+    for (const name of names) {
+      const said = await expectHeld(bare(), bare({ [name]: 'a-made-up-value' }), 'connection setting', '');
+      expect(said).not.toContain('a-made-up-value');
+      await expectHeld(bare({ [name]: 'one' }), bare({ [name]: 'two' }), 'connection setting', '');
+    }
+  });
+
+  test('guard: the same value, and a login with no key, are written', async () => {
+    for (const name of names) {
+      const w = await world(bare({ [name]: 'one' }), false);
+      const same = await w.port.write(LOGINS_CONFIG, 'work', JSON.stringify({ ...bare({ [name]: 'one' }), label: 'Work' }));
+      expect(same.kind).toBe('written');
+    }
+  });
+});
