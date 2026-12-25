@@ -420,3 +420,17 @@ describe('a command put in the background ends the turn it began in', () => {
     expect(second.kind === 'looked' && second.reading).toBe('real');
   });
 });
+
+describe('a command that only waits for something far away', () => {
+  const quiet = () => ({ cpuSeconds: 1, screen: 'waiting for the run to finish\n> ' });
+  it('a program named watch keeps the longer window: nothing is told at 45 minutes, the word comes at 90', () => {
+    const steps = run([0, 30, 90], quiet, 'watch');
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+  });
+  it('a far wait of an ordinary program (gh run watch shows as gh) is told at 45 minutes, saying it may only wait elsewhere', () => {
+    const steps = run([0, 15, 45], quiet, 'gh');
+    const last = steps[2]?.step;
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+    expect(last?.kind === 'sure' && last.sentence).toContain('it only waits for something elsewhere');
+  });
+});
