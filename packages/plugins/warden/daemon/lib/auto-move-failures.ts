@@ -48,6 +48,8 @@ export interface FailedFacts {
   readonly episode?: string;
   /** The other logins that were looked at, and why none could take it. */
   readonly looked?: string;
+  /** The move was refused for good (the conversation cannot be resumed on another login): no command to switch it is offered. */
+  readonly never?: true;
 }
 
 const KINDS: readonly FailedKind[] = ['waiting', 'failed'];
@@ -66,6 +68,7 @@ export const entryOf = (agent: string, detail: string, facts: FailedFacts | unde
   facts?.episode ?? '',
   facts?.trigger ?? '',
   facts?.looked ?? '',
+  facts?.never === true ? 'never' : '',
 ];
 
 type Resumes = 'yes' | 'no' | 'unknown';
@@ -83,6 +86,8 @@ interface FailedRow {
   readonly episode: string;
   readonly trigger: string;
   readonly looked: string;
+  /** Refused for good: the one reason is the harness's own sentence, and no switch command is shown. */
+  readonly never?: true;
   readonly midTurn: boolean;
   readonly candidate?: string;
   /** The ferret could not be read this time: it is shown as it was stored. */
@@ -105,6 +110,7 @@ const listedOf = (
     episode: entry[5] ?? '',
     trigger: entry[6] ?? '',
     looked: entry[7] ?? '',
+    ...(entry[8] === 'never' ? { never: true as const } : {}),
   };
 };
 
@@ -202,20 +208,25 @@ function autoMoveFailedWords(
   // The first line already says when they go on (or that the time passed or is unknown): a ferret's own point then says only the cause.
   let timeSaid = false;
   if (failed) {
-    const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn);
-    const turn = rows.some(row => row.midTurn);
+    const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn && row.never !== true);
+    const turn = rows.some(row => row.midTurn && row.never !== true);
     why =
-      count === 1
-        ? turn
-          ? only?.candidate === undefined
-            ? 'It stays where it is until its turn ends.'
-            : 'It stays where it is until its turn ends. Then it can switch.'
-          : switchable
-            ? 'It stays where it is. Switch it with the command below, or wait.'
-            : 'It stays where it is. The reason is below.'
-        : switchable
-          ? 'They stay where they are. Switch any of them with the command below, or wait.'
-          : 'They stay where they are. The reasons are below.';
+      count === 1 && only?.never === true
+        ? // An ended login has no limit to reset: it waits to be signed in again.
+          `It stays where it is until ${only.trigger === 'login_ended' ? 'its login is signed in again' : `its limit resets${ahead(only) === undefined ? '' : ` (${timed(only)})`}`}. This chat cannot move to another login. The reason is below.`
+        : rows.every(row => row.never === true)
+          ? `They stay where they are${rows.every(row => row.trigger === 'login_ended') ? ' until their login is signed in again' : rows.some(row => row.trigger === 'login_ended') ? '' : ' until their limits reset'}. These chats cannot move to another login. The reasons are below.`
+          : count === 1
+            ? turn
+              ? only?.candidate === undefined
+                ? 'It stays where it is until its turn ends.'
+                : 'It stays where it is until its turn ends. Then it can switch.'
+              : switchable
+                ? 'It stays where it is. Switch it with the command below, or wait.'
+                : 'It stays where it is. The reason is below.'
+            : switchable
+              ? 'They stay where they are. Switch any of them with the command below, or wait.'
+              : 'They stay where they are. The reasons are below.';
   } else if (rows.some(row => row.kind === 'failed')) {
     why = 'Some wait for their login and some could not switch. Each is described below.';
   } else if (rows.every(passed)) {
@@ -276,11 +287,17 @@ function autoMoveFailedWords(
         if (row.looked === NO_OTHER_LOGIN) lines.push('No other login is set up.');
         else if (row.looked !== '') lines.push(`Looked at: ${clipAtWord(row.looked, REASON_LENGTH)}`);
       }
+    } else if (row.never === true) {
+      // The harness's own sentence, whole (never clipped): it is the reason, and the new conversation is the way out.
+      lines.push(
+        `${lead} ${reasonOf(outsideCode(row.detail, name))}`,
+        'To go on now, start a new conversation on another login.',
+      );
     } else {
       lines.push(`${lead} ${namedReason(row.detail, name)}`);
       if (row.midTurn && row.candidate !== undefined) lines.push('It can switch when its turn ends.');
     }
-    if (row.candidate !== undefined && !row.midTurn)
+    if (row.candidate !== undefined && !row.midTurn && row.never !== true)
       lines.push(`Switch it now: \`fy ferret move ${row.id} -a ${row.candidate}\``);
     return lines;
   });

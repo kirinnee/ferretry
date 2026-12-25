@@ -11,6 +11,7 @@ import {
   recordMove,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
+import { MovePreflightRefusal } from '../../daemon/lib/move-retry.ts';
 import { reportLimitStop, type LimitStopPort } from '../../daemon/lib/auto-move-limit-stop.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { StopInput } from '../../contract/stops.ts';
@@ -629,6 +630,52 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     should(why(r.told[0])).eql({ code: 'move_refused', to: 'claude-b-wrapper', reason: 'the pane is busy' });
     should(r.told[0]?.causeKey).equal('exhausted|rate_limited|claude-a-wrapper|r' + String(NOW + HOUR));
     should(r.notices).have.length(1);
+  });
+
+  it('should tell the lead and the owner a move refused for good as such: no retry, the harness sentence whole', async () => {
+    const sentence =
+      'this conversation ran a subagent; start a new conversation on this login instead. Nothing was changed.';
+    const r = rig({
+      move: async () => {
+        throw new MovePreflightRefusal({ code: 'unresumable', reason: sentence });
+      },
+    });
+
+    await r.run([limited(NOW + HOUR)], config({}, true));
+    await r.run([limited(NOW + HOUR)], config({}, true), NOW + MINUTE);
+
+    should(r.told).have.length(1);
+    should(why(r.told[0])).containEql({ code: 'move_refused', never: true, reason: sentence });
+    should(r.notices).have.length(1);
+    should(r.notices[0]).equal(sentence);
+  });
+
+  it('should not call it for good when the harness could not even check: the old words and the command stay', async () => {
+    const r = rig({
+      move: async () => {
+        throw new MovePreflightRefusal({
+          code: 'unresumable',
+          reason: 'Ferretry could not check whether this conversation can be resumed. Nothing was changed.',
+        });
+      },
+    });
+
+    await r.run([limited(NOW + HOUR)], config({}, true));
+
+    should(why(r.told[0])).not.have.property('never');
+    should(why(r.told[0])).containEql({ code: 'move_refused' });
+  });
+
+  it('should keep an ordinary refusal as it was: no never, a retry later', async () => {
+    const r = rig({
+      move: async () => {
+        throw new MovePreflightRefusal({ code: 'refused', reason: 'a job is still running' });
+      },
+    });
+
+    await r.run([limited(NOW + HOUR)], config({}, true));
+
+    should(why(r.told[0])).not.have.property('never');
   });
 
   it('should hear of an unexpected failure, once, and not for a ferret held for the owner', async () => {
