@@ -17,6 +17,7 @@ import type {
   RoundWake,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
+import type { LoopElsewhere } from '../../daemon/lib/rebuild/ports.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
@@ -176,8 +177,9 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const loops = new LoopsStore(w.db);
   const rounds = new RoundStore(loops, w.db);
   const runs = new RunStore(loops, w.db);
-  const build = () =>
+  const build = (elsewhere?: LoopElsewhere) =>
     new RoundRunner({
+      elsewhere,
       rounds,
       runs,
       ledger,

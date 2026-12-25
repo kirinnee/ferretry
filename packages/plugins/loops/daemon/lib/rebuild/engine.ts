@@ -145,6 +145,7 @@ export class RebuildEngine {
   private sweeping: Promise<void> | undefined;
   /** The finished runs whose folder is gone; after a restart each is asked for once more, which changes nothing. */
   private readonly emptied = new Set<string>();
+  private lookedBack = false;
   /** What goes wrong for a run right now, and since when. Only a clock: after a restart it begins again. */
   private readonly troubles = new Map<string, { readonly what: string; readonly since: number; now: boolean }>();
 
@@ -162,11 +163,7 @@ export class RebuildEngine {
    * holds up another. A run already under way looks once more when it is done.
    */
   async tick(): Promise<void> {
-    this.sweeping ??= this.sweep()
-      .catch((error: unknown) => this.deps.warn('finished loop ferrets could not be stopped', { error: String(error) }))
-      .finally(() => {
-        this.sweeping = undefined;
-      });
+    void this.clear();
     for (const run of await this.deps.runs.active()) {
       if (!RebuildEngine.owns(run)) continue;
       const under = this.driving.get(run.task);
@@ -185,10 +182,14 @@ export class RebuildEngine {
     const drive = async (): Promise<void> => {
       // The entry below is made before this goes on.
       await Promise.resolve();
+      let over = false;
       try {
         for (let index = 0; index < MAX_STEPS; index += 1) {
           const run = await this.deps.runs.get(task);
-          if (run === undefined || run.state !== 'active' || !RebuildEngine.owns(run)) break;
+          if (run === undefined || run.state !== 'active' || !RebuildEngine.owns(run)) {
+            over = true;
+            break;
+          }
           const under = this.driving.get(task);
           if (under !== undefined) under.again = false;
           const trouble = this.troubles.get(task);
@@ -201,6 +202,8 @@ export class RebuildEngine {
         await this.failed(task, String(error));
       } finally {
         this.driving.delete(task);
+        // Only now nothing of ours can still be at work in the folder.
+        if (over) void this.clear();
       }
     };
     this.driving.set(task, { again: false, done: drive() });
@@ -320,7 +323,7 @@ export class RebuildEngine {
     const built = await folder.squash(message);
     if (!built.ok) return await this.trouble(step, 'the commit of the build', built.error);
     if (built.value.kind === 'nothing-changed')
-      return await this.unfinished(step, 'the builder changed nothing: ask it why, or read its last words');
+      return await this.unfinished(step, `the builder changed nothing: read what it said last (${worked.ferret})`);
     let { sha } = built.value;
     let checkpoint = await this.check(step, folder, sha, turn);
     if (checkpoint === undefined) return 'waits';
@@ -629,9 +632,9 @@ export class RebuildEngine {
         message: { type: 'pass', sha, spec: plan.digest, unverified: 0, pr: null },
       },
     ]);
-    await this.sweep();
+    await this.clear();
     this.deps.changed(run.task);
-    return 'waits';
+    return 'on';
   }
 
   // ── the two late checks ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -899,14 +902,26 @@ export class RebuildEngine {
   ): Promise<Went> {
     const epoch = step === undefined ? undefined : epochOf(step);
     await this.deps.ledger.decide(run, epoch, { ...outcome, at: this.deps.nowMs() }, [entry]);
-    await this.sweep();
+    await this.clear();
     this.deps.changed(run.task);
-    return 'waits';
+    return 'on';
   }
 
   /** The lead's or the owner's stop. The lead who asked is not woken about it. */
   async stop(run: RoundRunRow, reason: string): Promise<void> {
     await this.end(run, 'stopped', reason, false);
+  }
+
+  /** One sweep after another, never two at once; one that fails is made good by the next look. */
+  private clear(): Promise<void> {
+    const mine = (this.sweeping ?? Promise.resolve())
+      .then(async () => await this.sweep())
+      .catch((error: unknown) => this.deps.warn('a finished loop could not be cleared', { error: String(error) }))
+      .then(() => {
+        if (this.sweeping === mine) this.sweeping = undefined;
+      });
+    this.sweeping = mine;
+    return mine;
   }
 
   /**
@@ -916,16 +931,22 @@ export class RebuildEngine {
   private async sweep(): Promise<void> {
     const { seats, ferrets, runs, tries, nowMs } = this.deps;
     const still = new Set<string>();
-    for (const seat of await seats.leftOver())
-      if ((await ferrets.stopAll(seat.ferret, 'its round of the loop is over')) > 0) still.add(seat.task);
+    for (const seat of await seats.leftOver()) {
+      // One that does not answer never holds up the others.
+      const left = await ferrets.stopAll(seat.ferret, 'its round of the loop is over').catch(() => 1);
+      if (left > 0) still.add(seat.task);
       else await seats.ended(seat, nowMs());
-    for (const { task, generation } of await seats.endedSince(nowMs() - FOLDER_LOOK_MS)) {
+    }
+    // The first look of a daemon goes back to the beginning: it may have been off for days since the end it did not finish clearing.
+    const since = this.lookedBack ? nowMs() - FOLDER_LOOK_MS : 0;
+    for (const { task, generation } of await seats.endedSince(since)) {
       const key = `${task}:${String(generation)}`;
-      if (still.has(task) || this.emptied.has(key)) continue;
+      if (still.has(task) || this.driving.has(task) || this.emptied.has(key)) continue;
       const run = await runs.get(task);
       if (run?.generation === generation && run.state !== 'active' && RebuildEngine.owns(run)) await tries.close(tryRunOf(run));
       this.emptied.add(key);
     }
+    this.lookedBack = true;
   }
 }
 

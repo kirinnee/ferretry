@@ -108,6 +108,11 @@ describe('who may wait', () => {
   ])("%s keeps today's refusal", (_who, request, origin) => {
     expect(queueableFor(request, origin, {}, false, room, read)).toBeUndefined();
   });
+  test('a loop that asks for it stands in the line; nobody else gets a place by asking', () => {
+    expect(queueableFor({ ...ASK, by: 'loop', mayWait: true }, AGENT_ORIGIN, {}, false, room, read)).toBe('memory');
+    expect(queueableFor({ ...ASK, by: 'warden', mayWait: true }, AGENT_ORIGIN, {}, false, room, read)).toBeUndefined();
+    expect(queueableFor({ ...ASK, by: 'loop', mayWait: true }, PERSON_ORIGIN, {}, false, room, read)).toBeUndefined();
+  });
   test('a start with a staged conversation, on a linked machine or with a linked authority does not wait', () => {
     const packed = { bytes: new Uint8Array(), relPath: 'x.jsonl' };
     expect(queueableFor({ ...ASK, relocated: packed }, AGENT_ORIGIN, {}, false, room, read)).toBeUndefined();
@@ -142,7 +147,7 @@ describe('what a waiting start keeps', () => {
   test('its request as decided, never a detach, a machine or a staged conversation; and it round-trips the stored schema', () => {
     const doc = queuedOf(
       'nova',
-      { ...ASK, detach: true, options: { label: 'x' } },
+      { ...ASK, detach: true, mayWait: true, options: { label: 'x' } },
       AGENT_ORIGIN,
       { notInWardenTree: true },
       'memory',
@@ -157,6 +162,7 @@ describe('what a waiting start keeps', () => {
       request: { prompt: 'brief', options: { label: 'x' } },
     });
     expect('detach' in doc.request).toBe(false);
+    expect('mayWait' in doc.request).toBe(false);
     expect(QueuedStartSchema.safeParse(doc).success).toBe(true);
     expect(requestOf(doc)).toMatchObject({ folder: '/work', by: 'ferret' });
     expect(requestOf(doc, { harness: 'codex', runtime: 'stable-runtime', login: 'login' })).toMatchObject({

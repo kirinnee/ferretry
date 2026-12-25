@@ -528,6 +528,38 @@ describe('a daemon that dies', () => {
     fakes.settings = { ...DEFAULT_REBUILD, thinkAfter: 1 };
   };
 
+  it('should give the folder of a run back that ended before anybody was started, when the daemon died right after the end', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.refusal = { kind: 'waits', why: 'the login has nothing left' };
+    });
+    await r.tick();
+    expect(r.fakes.seated).toEqual([]);
+    r.fakes.cutAt = r.fakes.steps + 1;
+    await r.stop('enough').catch(() => undefined);
+    expect((await r.run())?.state).toBe('stopped');
+    expect(r.fakes.closedFolders).toEqual([]);
+
+    r.restart();
+    await r.tick();
+
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+  });
+
+  it('should give the folder back when the daemon that died at the end was off for days', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.stubborn.add('fy-rebuild:F12:g1:1:review:1:1:1');
+    });
+    await playOut(r, {});
+    expect(r.fakes.closedFolders).toEqual([]);
+    r.fakes.stubborn.clear();
+    r.fakes.advance(3 * 24 * 60 * MINUTE);
+
+    r.restart();
+    await r.tick();
+
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+  });
+
   it('should end the same after a cut behind every single write and every single effect', async () => {
     const whole = await rebuildRig(setup as never);
     await playOut(whole, story);

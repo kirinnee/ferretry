@@ -2,7 +2,9 @@
  * WHERE EACH REBUILD LOOP IS NOW, for the Board's own line (`board.loop-now`). Always computed from the rows and the book, so what is
  * said after a restart is right by itself; a change only says "read this task again". The other loop has a source of its own.
  */
+import { instantFromEpochMs } from '@ferretry/std';
 import {
+  BREAKER_MESSAGES,
   DAMPENER_SEAT,
   REDESIGN_SEAT,
   type RebuildSettings,
@@ -32,7 +34,23 @@ export interface NowDeps {
 const TOLD_AFTER_END_MS = 24 * 60 * 60_000;
 const MAX_WORDS = 300;
 const MAX_WAITS = 200;
-const HOW = { passed: 'passed', completed: 'stopped', stopped: 'stopped', tripped: 'asked' } as const;
+
+/** How a run ended, in a sentence without ids. A passed deadline fails the task and asks nobody. */
+const endOf = (
+  state: Exclude<RoundRunRow['state'], 'active'>,
+  said: string,
+): { readonly how: 'passed' | 'stopped' | 'asked'; readonly words: string } => {
+  switch (state) {
+    case 'passed':
+      return { how: 'passed', words: 'The loop passed.' };
+    case 'completed':
+      return { how: 'stopped', words: 'The task was moved on by hand, outside the loop.' };
+    case 'stopped':
+      return { how: 'stopped', words: `The loop was stopped: ${said}` };
+    case 'tripped':
+      return { how: said.startsWith(BREAKER_MESSAGES['deadline-passed']) ? 'stopped' : 'asked', words: said };
+  }
+};
 
 export class NowSource implements LoopNowSource {
   private readonly listeners = new Set<(now: LoopNow) => void>();
@@ -43,12 +61,14 @@ export class NowSource implements LoopNowSource {
 
   async all(): Promise<readonly LoopNow[]> {
     const { runs, seats, nowMs } = this.deps;
+    // Taken before anything is read: a slow read must never look newer than what a later one saw.
+    const at = this.at();
     const active = await runs.active();
     const ended = await Promise.all(
       (await seats.endedSince(nowMs() - TOLD_AFTER_END_MS)).map(async ({ task }) => await runs.get(task)),
     );
     const mine = [...active, ...ended].filter((run): run is RoundRunRow => run?.config.loop === 'rebuild');
-    return await Promise.all(mine.map(async run => await this.of(run)));
+    return await Promise.all(mine.map(async run => await this.of(run, at)));
   }
 
   subscribe(listener: (now: LoopNow) => void): () => void {
@@ -60,24 +80,28 @@ export class NowSource implements LoopNowSource {
   changed(task: string): void {
     if (this.listeners.size === 0) return;
     void (async () => {
+      const at = this.at();
       const run = await this.deps.runs.get(task);
       if (run?.config.loop !== 'rebuild') return;
-      const now = await this.of(run);
+      const now = await this.of(run, at);
       for (const listener of this.listeners) listener(now);
     })().catch((error: unknown) =>
       this.deps.warn('where a loop stands could not be told', { task, error: String(error) }),
     );
   }
 
-  private async of(run: RoundRunRow): Promise<LoopNow> {
-    const at = new Date(this.deps.nowMs()).toISOString();
+  private at(): string {
+    return instantFromEpochMs(this.deps.nowMs());
+  }
+
+  private async of(run: RoundRunRow, at: string): Promise<LoopNow> {
     return { task: run.task, generation: run.generation, loop: 'rebuild', at, now: await this.state(run) };
   }
 
   private async state(run: RoundRunRow): Promise<LoopNowState> {
     if (run.state !== 'active') {
-      const words = stopWords(run, await this.deps.books.read(run.task)) ?? '';
-      return { kind: 'ended', how: HOW[run.state], words: words.slice(0, MAX_WORDS) };
+      const { how, words } = endOf(run.state, stopWords(run, await this.deps.books.read(run.task)) ?? '');
+      return { kind: 'ended', how, words: words.slice(0, MAX_WORDS) };
     }
     const round = await this.deps.rounds.latestRoundMeta(run.task);
     if (round === undefined || round.generation !== run.generation) return { kind: 'began' };
@@ -110,10 +134,13 @@ export class NowSource implements LoopNowSource {
     })();
     const here = live(role);
     const waitsFor = here.find(seat => seat.look?.waitsFor !== undefined)?.look?.waitsFor;
+    // This run's own count: a restart counts from 1 again, and a round somebody never came back from costs none.
+    const { failed } = await this.history.played(run);
+    const count = round.state === 'closed' && !round.missed ? failed : failed + 1;
     return {
       kind: 'working',
-      round: round.n,
-      of: Math.max(round.n, (await this.history.before(run)) + this.deps.settings(run.project).rounds),
+      round: count,
+      of: Math.max(count, this.deps.settings(run.project).rounds),
       role,
       ferrets: here.flatMap(seat => (seat.ferret === null ? [] : [seat.ferret])),
       ...(waitsFor === undefined ? {} : { waitsFor: waitsFor.slice(0, MAX_WAITS) }),

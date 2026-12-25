@@ -5,8 +5,8 @@ import type { LoopFerrets, LoopParts, SeatLook } from './ports.ts';
 
 const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret as FerretId });
 
-/** Refusals that go by themselves: the start rules said not now, or the login has nothing left. */
-const WAITS: readonly string[] = ['refused', 'login_unavailable'];
+/** Refusals that go by themselves: the start rules said not now, the login has nothing left, the machine is full and so is its line. */
+const WAITS: readonly string[] = ['refused', 'login_unavailable', 'runner_unavailable'];
 
 type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete'>;
 
