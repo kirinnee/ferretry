@@ -66,19 +66,19 @@ describe('boot phase timings', () => {
   test('a phase labelled with a path, an account or a runtime is counted by its kind and never printed', () => {
     const phases = createBootPhases(steppedClock([0, 100, 200, 300, 400, 500, 600, 700]), []);
     for (const label of [
-      'state:/home/kirin/.ferretry/fleet/homes/b52b4b30',
+      'state:/home/sam/.ferretry/fleet/homes/b52b4b30',
       'build:robin@example.com',
-      'beforeListen:claude-llm2',
+      'beforeListen:claude-team2',
       'carrier:https://example.invalid/tunnel?token=abc',
-      'config:/home/kirin/.claude-kirin/settings.json',
-      'runtime:claude-llm2',
+      'config:/home/sam/.claude-sam/settings.json',
+      'runtime:claude-team2',
     ])
       phases.mark(label);
     const line = phases.line(new Set(['ferrets']));
     expect(line).toBe(
       'boot phases: state 100ms, build 100ms, beforeListen 100ms, carrier 100ms, config 100ms, other 100ms; total 600ms',
     );
-    for (const leaked of ['/home', 'kirin', 'robin', 'claude', 'llm2', 'token', 'example', '@'])
+    for (const leaked of ['/home', 'sam', 'robin', 'claude', 'team2', 'token', 'example', '@'])
       expect(line).not.toContain(leaked);
   });
 

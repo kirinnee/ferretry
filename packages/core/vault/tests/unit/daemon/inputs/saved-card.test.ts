@@ -38,7 +38,7 @@ describe('the offers on an input card, as the Vault parses them', () => {
   });
 
   it('I164 should never make an account saved for another site the primary or a one-tap', () => {
-    const elsewhere = ['liftoff.okta.com'];
+    const elsewhere = ['office.okta.com'];
 
     should(saved([offer({ matched: false, elsewhere })]).success).be.true();
     should(saved([offer({ matched: true, elsewhere })]).success).be.false();

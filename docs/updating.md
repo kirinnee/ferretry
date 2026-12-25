@@ -139,6 +139,42 @@ The test build turns the passkey off, keeps pairing codes for two hours and star
 - **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
 - **Both builds say `5.0.0`.** A version compare cannot tell the test build from the real one, or one commit from the next.
 
+### The way back only when no stored form changed
+
+A failed update puts the old programs back **only when it is proved that no stored form changed**. In doubt it stays on the new
+version and says so: an old build over a database it does not know is how a machine loses a part of Ferretry.
+
+The updater proves it **from outside**, so it works from the first update and the old build knows nothing of it. It looks at the
+**forms** of what is stored under `state/`, never at what it says: for each database its `user_version` and a hash of its
+`sqlite_master`; for each `.json` or `.jsonl` file its `format` (its first key). A database is read from a copy of the file and
+its `-wal`, made outside the home, so looking changes nothing on disk. Places another program writes in (a harness's own home,
+downloads, the shared history pool, conversation leases) and the update's own folder `state/updates/` are left out.
+
+| when                                                                | what is written                                                                                                      |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **before the programs are replaced** (the old daemon may still run) | the first look, synced, in `state/updates/update/forms.json`; a look that cannot be written means nothing is changed |
+| **after the old daemon is stopped, before the new one starts**      | the look at the stop, beside it                                                                                      |
+| **the new one failed**                                              | a look, and a look again after the new one is stopped and proved gone, with no program holding a database open       |
+
+The data is **the same only when it equals BOTH looks**, the one before the swap and the one at the stop (a missing look at the stop is fine): between the swap and the stop the service can start the new programs by itself, and a look taken after that change would hide it. The first look is tried up to three times (the old daemon writes while it is copied); one that cannot be made at all means stay. The rule: no format in both looks is the same. A format that appears, goes away or changes number is **changed**. A new file in a
+folder that already held files of the same ending and format is no reason to stay (every start makes new files of kinds already
+there; `kernel/identity.json` and `kernel/fence-departed/*.json` never say a format). A new file that is the first of its kind in its
+folder, a new folder with stored files, a new database, a database that is gone, or a changed `user_version` or schema is **changed**.
+A look that cannot be made, a missing or damaged first look, a program still holding a database open, or a daemon that would not
+stop are **unchecked**, and unchecked also stays. The known limit: **a new kind of value inside an old form is not seen**.
+
+What the guard does when the new one does not report in time:
+
+- **It looks BEFORE it stops anything.** A slow first start is often a rewrite of a big database, and a stopped daemon means nothing reaches the machine. If a form already changed, the new daemon is **not ended** (a rewrite is never cut in half): it is waited for up to about two minutes more. If it answers, the update **worked, late**, and says so. If it never answers, the programs stay, the service stays on (it tries again by itself), and the outcome is `failed` with what happened, that nothing is lost, and one thing to do (`fy daemon status` says why; `fy update` again when a newer version is out).
+- **Nothing changed yet:** it stops the new one, proved gone, and looks once more. Still the same: the old programs come back, as always. Changed after all: the new one is started again and stays.
+- **The old daemon would not stop:** nothing was started, so the programs go back as before.
+
+"Stopped" is said only when it is proved: a service that is loaded is always asked to stop, whatever state it reports (a build that crashes at once is between two starts, and launchd then says `failed` while it is about to start it again); only a job that is not loaded counts as stopped. A direct daemon is stopped by every pid known for it, and with none known after a start was made, nothing is proved and that is said.
+
+Every way back obeys it: standalone, `nix profile rollback`, the nix shell install, an update started from the app (the same updater), and the recovery of a cut-short standalone update. That recovery reads the first look at the next `fy update`: no change = the old programs go back; a change, or no look on disk = the new programs **stay**, and a half-swapped set is first finished forward from the staged files (or, when those are gone, said, with the installer line; the installer removes the update's record and the staged and backup files of the programs it installs, so `fy update` works after it). Homebrew keeps no previous version and has no way back; it only says that the new version stays.
+
+Not covered: no copy of the data, no put-back of data, nothing for older 5.0 builds (an update they cut short left no first look, so it stays).
+
 ### Going back to an older build
 
 A newer build may change the shape of a database in your Ferretry folder, for example by adding a table. An older build then refuses that database and leaves it as it is, and the part of Ferretry that needs it does not work.
@@ -346,9 +382,10 @@ Every self-update is the same transaction:
    `--major`. Before any restart the installed version is read again. After restarting, `/healthz` must
    report that installed version within 30 seconds. Wrong, unreadable or older versions fail validation.
    A newly discovered newer major leaves the running daemon up and prints recovery instructions.
-6. **Roll back** when it does not: `nix profile rollback`, or putting the previous standalone binary
+6. **Roll back** when it does not, **but only when no stored form changed**
+   ([the guard](#the-way-back-only-when-no-stored-form-changed)): `nix profile rollback`, or putting the previous standalone binary
    back, then try to restart and check whether the previous version serves. That puts back the programs only, and a version that answers does not prove that every database
-   opened: see [Going back to an older build](#going-back-to-an-older-build).
+   opened: see [Going back to an older build](#going-back-to-an-older-build). When a form did change, or that could not be checked, the new version stays and the outcome says so.
 7. **Report** the outcome. The new daemon reads the report file and shows it in the app.
 
 The restart in step 4 is made by the `fy` that is running the update — the **previous** release — so

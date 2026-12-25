@@ -194,7 +194,7 @@ describe('the per-ferret file definitions', () => {
 });
 
 describe('every body is strict: an unknown key is refused', () => {
-  const config = sessionConfig(ID, { command: ['/fleet/bin/claude-auto-atomi'], tmuxSession: 'fy-zelda' });
+  const config = sessionConfig(ID, { command: ['/fleet/bin/claude-auto-acorn'], tmuxSession: 'fy-zelda' });
   const state = sessionState(ID);
 
   test.each([
@@ -226,7 +226,7 @@ describe('every file round-trips through the daemon’s reader', () => {
   test('config and state, with every lifecycle key', async () => {
     const { storage, folder } = await memoryStorage();
     const config = sessionConfig(ID, {
-      command: ['/fleet/bin/claude-auto-atomi', '--flag'],
+      command: ['/fleet/bin/claude-auto-acorn', '--flag'],
       prompt: 'port the thing',
       tmuxSession: 'fy-zelda',
       capabilityHash: HASH,

@@ -59,7 +59,7 @@ beforeAll(async () => {
   await mkdir(join(scratch, 'plain'));
   await mkdir(join(scratch, 'app'));
   await run(['init', '-b', 'main'], join(scratch, 'app'));
-  await run(['remote', 'add', 'origin', 'git@github.com:Liftoff/app.git'], join(scratch, 'app'));
+  await run(['remote', 'add', 'origin', 'git@github.com:Office/app.git'], join(scratch, 'app'));
   await commit(join(scratch, 'app'));
   await run(['worktree', 'add', '-b', 'feature/x', join(scratch, 'app-wt')], join(scratch, 'app'));
   await run(['worktree', 'add', '--detach', join(scratch, 'app-detached')], join(scratch, 'app'));
@@ -93,7 +93,7 @@ describe('what git says about a folder', () => {
     expect(main).toEqual({
       common: join(scratch, 'app', '.git'),
       top: join(scratch, 'app'),
-      origin: 'git@github.com:Liftoff/app.git',
+      origin: 'git@github.com:Office/app.git',
       branch: 'main',
     });
     expect(worktree).toMatchObject({
@@ -103,7 +103,7 @@ describe('what git says about a folder', () => {
       branch: 'feature/x',
     });
     expect(repoIdentity(worktree).key).toBe(repoIdentity(main).key);
-    expect(repoIdentity(main).key).toBe('github.com/liftoff/app');
+    expect(repoIdentity(main).key).toBe('github.com/office/app');
   });
 
   test('a detached worktree has no branch, a repository with no origin has none, and a folder git does not know is its own', async () => {
@@ -120,7 +120,7 @@ describe('what git says about a folder', () => {
     const facts = gitRepoFacts(spawn, realpath);
     const app = join(scratch, 'app');
     const own = await facts(app);
-    expect(own.origin).toBe('git@github.com:Liftoff/app.git');
+    expect(own.origin).toBe('git@github.com:Office/app.git');
 
     // `gitdir: <clone>/.git`: git then answers with the clone's common directory, origin and branch.
     const forged = join(scratch, 'forged');
@@ -282,21 +282,21 @@ function fakeConfig(initial: McpTrustConfig | undefined) {
 
 describe('the organization allowlist through the config port', () => {
   test('reads what is in effect: the organizations listed, none when there is no file', () => {
-    expect(new ConfigTrustOrgs(fakeConfig({ orgs: ['liftoff', 'Other'] }).port).effective()).toEqual([
-      'liftoff',
+    expect(new ConfigTrustOrgs(fakeConfig({ orgs: ['office', 'Other'] }).port).effective()).toEqual([
+      'office',
       'Other',
     ]);
     expect(new ConfigTrustOrgs(fakeConfig(undefined).port).effective()).toEqual([]);
   });
 
   test('adding writes only the orgs key, in effect or held for the owner; listing it again replaces its entry', async () => {
-    const config = fakeConfig({ orgs: ['Liftoff'] });
+    const config = fakeConfig({ orgs: ['Office'] });
     const orgs = new ConfigTrustOrgs(config.port);
 
     expect(await orgs.add('other')).toBe('in-effect');
-    expect(config.writes.at(-1)).toEqual({ orgs: ['Liftoff', 'other'] });
-    expect(await orgs.add('liftoff')).toBe('in-effect');
-    expect(config.writes.at(-1)).toEqual({ orgs: ['other', 'liftoff'] });
+    expect(config.writes.at(-1)).toEqual({ orgs: ['Office', 'other'] });
+    expect(await orgs.add('office')).toBe('in-effect');
+    expect(config.writes.at(-1)).toEqual({ orgs: ['other', 'office'] });
 
     config.answer({ kind: 'held', etag: 'e2', id: 'h1', sentences: ['x'] });
     expect(await orgs.add('third')).toBe('held');
@@ -304,7 +304,7 @@ describe('the organization allowlist through the config port', () => {
     expect(orgs.held('third')).toBe(true);
     // Only the organization whose addition is held waits (the sentence names it, in any letter case).
     expect(orgs.held('Third')).toBe(true);
-    expect(orgs.held('liftoff')).toBe(false);
+    expect(orgs.held('office')).toBe(false);
   });
 
   test('an addition that was already waiting under the earlier words is still seen as waiting (the update loses no hold)', () => {
@@ -332,7 +332,7 @@ describe('the organization allowlist through the config port', () => {
     const orgs = new ConfigTrustOrgs(config.port);
 
     config.answer({ kind: 'conflict' });
-    await expect(orgs.add('liftoff')).rejects.toThrow('changed while it was being written');
+    await expect(orgs.add('office')).rejects.toThrow('changed while it was being written');
     config.answer({
       kind: 'refused',
       reason: 'schema',

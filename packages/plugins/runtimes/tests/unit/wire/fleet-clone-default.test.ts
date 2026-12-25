@@ -73,7 +73,7 @@ describe('cloneAgentRuntimes', () => {
 });
 
 describe('suggestCloneDefault', () => {
-  const candidates = [claude('claude-liftoff'), codex('codex-a'), claude(CLONE_FALLBACK_RUNTIME)];
+  const candidates = [claude('claude-office'), codex('codex-a'), claude(CLONE_FALLBACK_RUNTIME)];
 
   it('should take the source default when the copy brings that runtime', () => {
     should(suggestCloneDefault({ candidates, carried: 'codex-a' })).equal('codex-a');
@@ -85,11 +85,11 @@ describe('suggestCloneDefault', () => {
 
   it('should prefer the family of the default being replaced when claude-default is not copied', () => {
     // Arrange
-    const noFallback = [claude('claude-liftoff'), codex('codex-a')];
+    const noFallback = [claude('claude-office'), codex('codex-a')];
 
     // Act / Assert
     should(suggestCloneDefault({ candidates: noFallback, droppedHarness: 'codex' })).equal('codex-a');
-    should(suggestCloneDefault({ candidates: noFallback, droppedHarness: 'claude' })).equal('claude-liftoff');
+    should(suggestCloneDefault({ candidates: noFallback, droppedHarness: 'claude' })).equal('claude-office');
   });
 
   it('should take the first runtime when nothing else matches, and nothing when there is none', () => {

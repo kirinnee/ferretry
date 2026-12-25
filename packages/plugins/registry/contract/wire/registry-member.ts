@@ -756,12 +756,12 @@ const shortenToBytes = (text: string, max: number): string => {
 
 /**
  * The name a member passkey is registered under (design §3.2): "‹member› · ‹registry or 'N registries'› ·
- * ‹publisher›", e.g. "Alice · Kirin's skills · kirin-box", so a person with five shares can tell their
+ * ‹publisher›", e.g. "Alice · Sam's skills · studio-box", so a person with five shares can tell their
  * passkeys apart and knows which one to delete when access ends. It fits {@link MEMBER_PASSKEY_NAME_MAX_BYTES}:
  * when it would not, each part is shortened to its own byte budget, the publisher's name kept longest
  * because it is what tells two publishers' passkeys apart.
  *
- * It is the publisher's own text and proves nothing: a hostile publisher may call itself "kirin-box" too.
+ * It is the publisher's own text and proves nothing: a hostile publisher may call itself "studio-box" too.
  * The passkey's `user.id` is the member KEY id, not the member id, so a synced passkey manager — which
  * replaces a passkey with the same RP and `user.id` — never lets a member's second browser overwrite the
  * first browser's passkey.

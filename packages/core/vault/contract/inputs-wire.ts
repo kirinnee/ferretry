@@ -150,7 +150,7 @@ export const LoginFieldRoleSchema = z.enum(LOGIN_FIELD_ROLES);
  * logins").
  *
  * A saved login is a LABELLED ENTRY, the way a password manager keeps one: a label the owner reads
- * ("GitHub (kirinnee)"), what it is for (`match`: `sudo@kirin-box`, `github.com`), and its fields:
+ * ("GitHub (sam-oss)"), what it is for (`match`: `sudo@studio-box`, `github.com`), and its fields:
  *
  * - `username`: PLAIN. Stored as text, shown on the card, and allowed to reach the ferret, because a
  *   username is typed where the ferret can see it anyway.
@@ -167,7 +167,7 @@ export const LoginFieldRoleSchema = z.enum(LOGIN_FIELD_ROLES);
  * daemon only into the target of an input request the owner tapped "Use" on.
  */
 
-/** An entry's handle: the shape of a secret name, because the CLI and the card name it (`SUDO_KIRIN_BOX`). */
+/** An entry's handle: the shape of a secret name, because the CLI and the card name it (`SUDO_STUDIO_BOX`). */
 export const LoginEntryIdSchema = SecretNameSchema;
 
 export type LoginEntryId = z.infer<typeof LoginEntryIdSchema>;
@@ -187,7 +187,7 @@ export const MAX_LOGIN_ENTRIES = 256;
 export const LOGIN_PASSWORD_MIN_LENGTH = MIN_SECRET_VALUE_LENGTH;
 
 /**
- * What an entry is for, as the daemon names a target: `program@host` for a terminal (`sudo@kirin-box`,
+ * What an entry is for, as the daemon names a target: `program@host` for a terminal (`sudo@studio-box`,
  * `ssh@build.example.com`), or a web host for a page (`github.com`, `localhost:8443`). Lowercase. The DAEMON
  * works out a target's key from what it observed; an agent never says what matches.
  */
@@ -209,7 +209,7 @@ export const MAX_SEEDS_PER_ACCOUNT = 4;
 /**
  * HOW A SAVED LOGIN SIGNS IN. `password` types what the entry holds. An identity-provider method means the site
  * signs in through that provider ("Continue with Google"): the ferret clicks it, and the PROVIDER's page is
- * filled from the provider's own saved login, named by `via` (this site → the "Google (kirin@…)" entry).
+ * filled from the provider's own saved login, named by `via` (this site → the "Google (sam@…)" entry).
  *
  * THERE IS NO PASSKEY METHOD, and an `sso` name that says passkey, WebAuthn or a security key is refused: the
  * agent browser has passkeys switched off (docs/input-requests.md, "Passkeys are off"), so a login that needs
@@ -306,8 +306,8 @@ export const InputSavedOfferSchema = z
     matched: z.boolean(),
     hinted: z.boolean().optional(),
     /**
-     * Where this account signs in, when that is somewhere else (place keys, names only: `liftoff.okta.com`,
-     * `sudo@kirin-box`); EMPTY when it signs in nowhere ("not linked to a site"). Only on an offer picked by hand
+     * Where this account signs in, when that is somewhere else (place keys, names only: `office.okta.com`,
+     * `sudo@studio-box`); EMPTY when it signs in nowhere ("not linked to a site"). Only on an offer picked by hand
      * (`matched: false`): the card puts it behind a second step and it is never the one-tap choice. Absent: an account
      * for this very site that no sign-in matched, or an older daemon, whose card keeps it in the one list.
      */
@@ -356,7 +356,7 @@ export type LoginEntryRef = z.infer<typeof LoginEntryRefSchema>;
 
 /**
  * How the saved login this target is for signs in, when it is not a plain password: the card says "Sign in with
- * Google via 'Google (kirin@…)'", so the owner sees the ferret should be on the provider's page, not typing here.
+ * Google via 'Google (sam@…)'", so the owner sees the ferret should be on the provider's page, not typing here.
  */
 export const InputSignInSchema = z.strictObject({
   id: LoginEntryIdSchema,

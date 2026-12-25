@@ -61,7 +61,7 @@ import {
   withSession,
 } from './auto-move.ts';
 import type { WardenMoveCandidates } from './prompt.ts';
-import { dayTimeOf, instantMs, isoFromMs, pacificOf } from './time.ts';
+import { dayTimeOf, instantMs, isoFromMs, pacificOf, resetKey } from './time.ts';
 import { type FailedFacts, harnessFamily, NO_OTHER_LOGIN } from './auto-move-failures.ts';
 import { FactsUnavailableError } from './facts-unavailable.ts';
 import { fitOwnerNotice } from './owner-notice.ts';
@@ -1119,8 +1119,8 @@ export class WardenAutoMoveService {
     if (ids.length === 0) return {};
     const key =
       subject.near === undefined
-        ? `${subject.agent}|${subject.trigger}|${subject.resetAt ?? ''}`
-        : `${subject.agent}|${subject.near.window}|${subject.near.resetsAt}`;
+        ? `${subject.agent}|${subject.trigger}|${resetKey(subject.resetAt)}`
+        : `${subject.agent}|${subject.near.window}|${resetKey(subject.near.resetsAt)}`;
     const none = this.numbersFoundNone.get(key);
     if (
       none !== undefined &&

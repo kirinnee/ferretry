@@ -28,6 +28,20 @@ const test = testAnywhere.skipIf(process.platform !== 'linux');
 
 const SCRIPT = join(import.meta.dir, '..', 'nix-update.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
+
+/**
+ * The stand-in for `tar` in 'a daemon that came while the data was copied': it writes the daemon's trace into `run/` a minute AFTER the
+ * script's `scratch/stopped` mark, and refuses (exit 2) when that mark is not there yet. The script finds a trace with `find -newer
+ * scratch/stopped` (strictly newer) and the file clock ticks in whole kernel ticks, so a trace written a few ms after the mark can carry
+ * the mark's own time and be no newer. The mark's time plus a minute is newer in any tick, and a script that copied before it marked
+ * still goes red (the mark is missing when the trace is written).
+ */
+const TRACE_AFTER_THE_MARK = [
+  'm=$(find "$TMPDIR" -maxdepth 2 -name stopped | tail -n 1)',
+  '[ -n "$m" ] || exit 2',
+  'echo x >"$HOME/.ferretry/run/daemon.json"',
+  'touch -d "@$(( $(date -r "$m" +%s) + 60 ))" "$HOME/.ferretry/run/daemon.json"',
+].join('; ');
 const REAL_TOOLS =
   'awk basename cat cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
     ' ',
@@ -305,7 +319,9 @@ describe('update', () => {
     });
 
   test('a daemon that came while the data was copied and does not answer: seen by its traces in run/', () => {
-    const it = machine({ before: { 'tar -C': 'echo x >"$HOME/.ferretry/run/daemon.json"' } });
+    const it = machine({
+      before: { 'tar -C': TRACE_AFTER_THE_MARK },
+    });
     const ran = it.run(['update']);
     expect(ran.code).toBe(1);
     expect(ran.err).toContain('Ferretry was started meanwhile');
