@@ -49,7 +49,7 @@ export interface SpecWiringPorts {
   readonly host: WorkHost;
   readonly asks: Pick<
     AsksApiV2,
-    'raiseAgenda' | 'find' | 'close' | 'topicFields' | 'setTopicAutonomy' | 'standingTopic'
+    'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'topicFields' | 'setTopicAutonomy' | 'standingTopic'
   >;
   /** Sends a line to the task's ferret, as the owner; absent when Asks cannot. */
   readonly tell: TellLead | undefined;

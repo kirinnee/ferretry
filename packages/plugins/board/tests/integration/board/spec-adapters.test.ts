@@ -45,13 +45,13 @@ describe('AsksSpecAsks', () => {
         if (!raised.some(each => each.meta.raiseKey === meta.raiseKey)) raised.push({ input, meta });
         return 'A9';
       },
-      find: async (query: { key?: string; state?: string[] }) => {
+      find: async (query: { key?: string; keyPrefix?: string; state?: string[] }) => {
         queries.push(query);
         return { rows: query.key === 'board.spec:F1:v1' ? [{ id: 'A5' }] : [] };
       },
       close: async (id: string, input: { reason: string; note?: string }) =>
         void closed.push({ id, reason: input.reason, ...(input.note === undefined ? {} : { note: input.note }) }),
-    } as unknown as Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>;
+    } as unknown as ConstructorParameters<typeof AsksSpecAsks>[0];
     return { raised, closed, queries, adapter: new AsksSpecAsks(asks) };
   };
   const TOPIC = { ferret: 'lead', id: 'A7' };
@@ -237,6 +237,7 @@ describe('AsksSpecAsks', () => {
   it('should raise nothing on a build with no topics', async () => {
     const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
 
+    should(await adapter.takeBack('spec:F1:v1', 'it changed')).be.undefined();
     await adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] });
     await adapter.autonomy({ topic: TOPIC });
   });
@@ -271,7 +272,11 @@ describe('AsksSpecAsks', () => {
 
     await adapter.withdraw('spec:F1:v1', 'changes-asked');
 
-    should(queries).eql([{ key: 'board.spec:F1:v1', state: ['open', 'answered'] }]);
+    // Its own key, and every item that took the place of an earlier one of this version.
+    should(queries).eql([
+      { key: 'board.spec:F1:v1', state: ['open', 'answered'] },
+      { keyPrefix: 'board.spec:F1:v1:after-', state: ['open', 'answered'] },
+    ]);
   });
 });
 
