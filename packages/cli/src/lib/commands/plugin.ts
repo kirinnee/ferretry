@@ -131,7 +131,12 @@ function switchedText(
   to: 'on' | 'off',
 ): string | undefined {
   const binary = ctx.world.identity.binary;
-  const edit = switchedPluginsText(existing, ids, to);
+  const edit = switchedPluginsText(
+    existing,
+    ids,
+    to,
+    id => ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.startsOff === true,
+  );
   if (edit.kind === 'unreadable')
     throw new ShellError(
       `config/${PLUGINS_FILE} cannot be read as it is; fix it first (\`${binary} config show ${PLUGINS_FILE}\`, then \`${binary} config check\`)`,
