@@ -893,7 +893,20 @@ export class WardenAutoMoveService {
           const terminal = ranked.ready.find(
             runtime => isTerminalLogin(runtime, facts) && nearNumberOld(runtime, facts) === true,
           );
-          return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id);
+          // A login that HAS room but is not marked for automatic moves (this one or the target) is no "no room": say what is true.
+          const markedOf = (runtime: FleetRuntimeView): boolean =>
+            facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true;
+          const from = facts.runtimes.find(runtime => runtime.wrapper === subject.agent);
+          const roomy = ranked.ready.filter(runtime => !isTerminalLogin(runtime, facts));
+          const notMarked =
+            roomy.length === 0
+              ? undefined
+              : from !== undefined && !markedOf(from)
+                ? subject.agent
+                : roomy.some(markedOf)
+                  ? undefined
+                  : roomy.map(runtime => runtime.wrapper).join(', ');
+          return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id, notMarked);
         }
         const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
         const cause: LeadCause = {
@@ -1067,8 +1080,9 @@ export class WardenAutoMoveService {
     nowMs: number,
     config: WardenConfig,
     terminal?: string,
+    notMarked?: string,
   ): Promise<Considered> {
-    const { detail, key } = nearNoRoomWords(subject, terminal);
+    const { detail, key } = nearNoRoomWords(subject, terminal, notMarked);
     // Said once per login and window, not again after every new turn of the ferret.
     if (this.nearTold.has(key)) return { memory, moved: false };
     this.nearTold.add(key);
@@ -1081,9 +1095,11 @@ export class WardenAutoMoveService {
       why: {
         code: 'no_login',
         tried:
-          terminal === undefined
-            ? 'No other login has a fresh reading with room.'
-            : `No other login has a fresh reading with room; ${terminal} is the terminal's own sign-in, which a move never reads.`,
+          notMarked !== undefined
+            ? `Automatic moves are not allowed for ${notMarked}.`
+            : terminal === undefined
+              ? 'No other login has a fresh reading with room.'
+              : `No other login has a fresh reading with room; ${terminal} is the terminal's own sign-in, which a move never reads.`,
       },
       ...(resetAt === undefined || resetAt <= nowMs ? {} : resetFacts({ ...subject, resetAt }, config, nowMs)),
     }).catch(() => undefined);
