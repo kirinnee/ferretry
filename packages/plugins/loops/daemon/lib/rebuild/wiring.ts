@@ -87,7 +87,7 @@ export function buildRebuild(input: {
   };
   readonly parts: LoopParts;
   /** A tiny task's three lines: kept by the start, read through the board in `parts`. */
-  readonly plans: Pick<ShortPlans, 'put'>;
+  readonly plans: Pick<ShortPlans, 'put' | 'read'>;
   /** Makes the tries in git over the host: the daemon's entry hands in the adapter, so nothing here reaches an adapter. */
   readonly tries: TriesFor;
 }): RebuildWiring {

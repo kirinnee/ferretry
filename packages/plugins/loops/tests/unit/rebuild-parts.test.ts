@@ -41,7 +41,7 @@ const starting = async (setup?: Parameters<typeof rebuildRig>[0]) => {
     ferrets: r.fakes.loopFerrets,
     limits: r.fakes.limits,
     commands: { reaches: (_lead, folder) => folder.startsWith('/work/lead') },
-    plans: { put: async () => undefined },
+    plans: { put: async () => undefined, read: async () => undefined },
     nowMs: () => r.fakes.now,
     kick: () => kicks.push('kick'),
   });

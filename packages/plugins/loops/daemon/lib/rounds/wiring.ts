@@ -177,7 +177,14 @@ export function buildRounds(input: {
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
-      await lookAfterTheLoops({ delivery, family, rounds: input.rounds, ferrets, nowMs: () => kernel.clock.nowMs(), warn });
+      await lookAfterTheLoops({
+        delivery,
+        family,
+        rounds: input.rounds,
+        ferrets,
+        nowMs: () => kernel.clock.nowMs(),
+        warn,
+      });
       // The owner's items never stand in the way of the messages: one pass at a time, not awaited by the look.
       if (itemsRunning) return;
       itemsRunning = true;

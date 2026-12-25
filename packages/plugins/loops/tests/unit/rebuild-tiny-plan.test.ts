@@ -238,7 +238,10 @@ describe('who judged a task tiny', () => {
   });
 
   it('should not call a task tiny that a ferret started or claimed without anybody judging it', () => {
-    expect(factsOf(view([{ type: 'created' }, { type: 'started' }]))).toMatchObject({ clearTiny: true, triaged: false });
+    expect(factsOf(view([{ type: 'created' }, { type: 'started' }]))).toMatchObject({
+      clearTiny: true,
+      triaged: false,
+    });
   });
 
   it('should not call a task tiny whose risk carries a tag the review tags do not know', () => {
@@ -391,7 +394,11 @@ describe('a whole loop on three lines', () => {
       fakes.board = plans.over(fakes.board);
       fakes.required = { kind: 'required', names: ['lint'] };
     });
-    await plans.put('F12', { text: THREE_LINES.trim().replace('(proves G1)', '(proves G1)\n- check: lint (proves G1)'), by: 'fy-lead', at: 1 });
+    await plans.put('F12', {
+      text: THREE_LINES.trim().replace('(proves G1)', '(proves G1)\n- check: lint (proves G1)'),
+      by: 'fy-lead',
+      at: 1,
+    });
     r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: sha(1, 1), status: 'pass' }] as never };
 
     await playOut(r, {});
