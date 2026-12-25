@@ -121,6 +121,25 @@ export const claudeConversationCommand = (): string =>
     'exit 0',
   ].join('\n');
 
+/**
+ * THE CALL RECORD HOOK: a hook on the Bash tool that does NOTHING, only so that Claude writes the call into its own file at once.
+ *
+ * WHY. The Warden's Yes needs the call in Claude's own file (`transcriptCommandPrompt`). A real Claude 2.1.353 keeps a shell call OUT
+ * of that file while its question stands (seen with a real model: no Bash call for 101 s), so every plain read was left standing. With a
+ * hook on the tool, the same Claude writes the call into its file about 0.2 s after the message ended (measured on 2.1.353, two of two
+ * questions answered by today's Warden, `rm -rf` refused one of one; without the hook, three of three left standing). This rests on
+ * BEHAVIOUR OF CLAUDE THAT IS NOT PROMISED: if a version stops doing it, the question stands as it always did (the safe side), and the
+ * walk with the real program, repeated for every new Claude version, turns red.
+ *
+ * WHAT THE HOOK IS. It answers NOTHING, always: no output, exit 0, also when it breaks. It decides nothing, so it can never answer or
+ * silence a question, and it is no right and no route. It reads no input, writes no file, speaks to no daemon and leaves NOTHING running
+ * beside a ferret: the command is one `exit 0`. It has its own short limit, and stands BESIDE a
+ * person's own hooks for the same event, never in place of them.
+ */
+export const CLAUDE_CALL_RECORD_EVENT = 'PreToolUse';
+export const CLAUDE_CALL_RECORD_TIMEOUT_SECONDS = 2;
+export const claudeCallRecordCommand = (): string => 'exit 0';
+
 const hook = (kind: FerretSignalKind) => ({ type: 'command', command: claudeSignalCommand(kind) }) as const;
 const conversationHook = () => ({ type: 'command', command: claudeConversationCommand() }) as const;
 
@@ -141,6 +160,19 @@ export const CLAUDE_SIGNAL_HOOKS = {
   UserPromptSubmit: [{ hooks: [conversationHook()] }],
 } as const;
 
+/**
+ * The one hook that does nothing (see {@link claudeCallRecordCommand}), on the Bash tool only. Only in a launch that can be asked at all
+ * (not bypass mode): a bypass ferret is never asked, so it gets no process spawned for every call.
+ */
+export const CLAUDE_CALL_RECORD_HOOKS = {
+  [CLAUDE_CALL_RECORD_EVENT]: [
+    {
+      matcher: 'Bash',
+      hooks: [{ type: 'command', command: claudeCallRecordCommand(), timeout: CLAUDE_CALL_RECORD_TIMEOUT_SECONDS }],
+    },
+  ],
+} as const;
+
 /** What a launch's hooks are: a list of matcher groups per Claude event. */
 type Hooks = Readonly<Record<string, readonly unknown[]>>;
 
@@ -148,9 +180,8 @@ type Hooks = Readonly<Record<string, readonly unknown[]>>;
  * The compaction print hooks and the report hooks together, event by event: a shared event (`PreCompact`,
  * `SessionStart`) keeps the print group first and adds the report group after it, so the order of the text a ferret reads is unchanged.
  */
-export function withSignalHooks<Printed extends Hooks>(printed: Printed): Hooks {
-  const events = new Set([...Object.keys(printed), ...Object.keys(CLAUDE_SIGNAL_HOOKS)]);
-  return Object.fromEntries(
-    [...events].map(event => [event, [...(printed[event] ?? []), ...((CLAUDE_SIGNAL_HOOKS as Hooks)[event] ?? [])]]),
-  );
+export function withSignalHooks<Printed extends Hooks>(printed: Printed, askable = false): Hooks {
+  const added: Hooks = askable ? { ...CLAUDE_SIGNAL_HOOKS, ...CLAUDE_CALL_RECORD_HOOKS } : CLAUDE_SIGNAL_HOOKS;
+  const events = new Set([...Object.keys(printed), ...Object.keys(added)]);
+  return Object.fromEntries([...events].map(event => [event, [...(printed[event] ?? []), ...(added[event] ?? [])]]));
 }
