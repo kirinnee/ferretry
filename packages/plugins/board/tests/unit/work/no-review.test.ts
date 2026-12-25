@@ -566,6 +566,20 @@ describe('one of the four, and nobody else has looked: the owner’s alone to fi
     should(world.closed).deepEqual([]);
   });
 
+  it('should ask him nothing twice when git is silent and nobody can say whether he has the item: say it again, then ask', async () => {
+    const { world, service } = four();
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    await refusalOf(service.beforeRefusal(id));
+    world.openFails = true;
+    const refused = await refusalOf(service.beforeRefusal(id));
+    should(refused).be.instanceof(BoardUnavailableError);
+    should(refused.message).containEql('the owner could not be asked about it');
+    should(world.raised).be.empty();
+    world.openFails = false;
+    should(await service.beforeRefusal(id)).be.true();
+    should(world.raised).have.length(1);
+  });
+
   it('should keep the owner’s item open on "Leave it open", and say it to the task and its ferret once', async () => {
     const { world, service } = four();
     await service.beforeRefusal(id);
