@@ -17,6 +17,7 @@ import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import { endpointFileAgentHeld } from './endpoint-hold.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
 import { budgetNote, budgetRefusal } from './budget-place.ts';
@@ -443,6 +444,7 @@ export const ENDPOINTS_CONFIG = configDef(
     schema: EndpointFileSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    heldForAgents: endpointFileAgentHeld,
   }),
 );
 

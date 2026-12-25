@@ -14,7 +14,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { FerretsPort, HarnessKeySchema, RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
-import { profileFileAgentHeld, runtimeFileAgentHeld } from './agent-hold.ts';
+import { instructionsItemAgentHeld, profileFileAgentHeld, runtimeFileAgentHeld } from './agent-hold.ts';
 import { RuntimeLabelSchema } from './label.ts';
 import { configDef } from './config-def.ts';
 import {
@@ -234,8 +234,8 @@ export const PROFILE_ITEMS = configDef(
 /**
  * What an AGENT's write of `config/instructions/<name>.yaml` is held for: EVERY add and EVERY change (owner ruling
  * !A525 item 9). Instructions are what a ferret is told to do, so a new or edited one is authority the owner must see;
- * an unchanged text holds nothing. Compared as written (a re-ordered key counts as a change: it fails closed). The
- * sentence names the file's kind, never its text. The owner's write through fy, the app or PUT /v1/config/file is never
+ * an unchanged text holds nothing. Compared as written (a re-ordered key counts as a change: it fails closed). This
+ * sentence names the file's kind; what changed stands on the card through `instructionsItemAgentHeld`. The owner's write through fy, the app or PUT /v1/config/file is never
  * held; a hand edit or a file copied onto disk is held like any unacknowledged edit until `fy config confirm`.
  */
 export const instructionsItemHeld: Loosens<InstructionsFile> = (before, after) =>
@@ -257,6 +257,7 @@ export const INSTRUCTION_ITEMS = configDef(
     schema: InstructionsFileSchema,
     axis: 'configure',
     loosens: instructionsItemHeld,
+    heldForAgents: instructionsItemAgentHeld,
     originKey: true,
   }),
 );

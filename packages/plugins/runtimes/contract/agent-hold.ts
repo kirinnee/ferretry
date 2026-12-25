@@ -7,12 +7,14 @@
  *   rule) and another order (a later layer wins). A layer of model sets is a list of models and `compactAt` a number: those pass.
  * - `config/runtimes/<name>.yaml`: every key but the short list here. Switching a runtime OFF waits as switching it on does: with
  *   the default off, a start can fall to another login. So does deleting it.
+ * - `config/instructions/<name>.yaml`: the text by its changed lines, and every other key but the description. The file's own rule
+ *   (`instructionsItemHeld`) holds the change; this one puts what changed on the card.
  * - `config/runtimes.yaml` (the default runtime) is NOT held: a ferret may already start any runtime in effect by its name, and
  *   the default can only name one that is in effect (`runtimes-model.ts`; one an agent adds or switches on waits, so it is not).
  */
 import type { HeldWords } from '@ferretry/kernel/contract';
 import { heldUnlessHarmless } from '@ferretry/std';
-import type { ProfileFile, RuntimeFile } from './config.ts';
+import type { InstructionsFile, ProfileFile, RuntimeFile } from './config.ts';
 
 /** A profile without the parts that only choose among models or say when its memory is made shorter; every other key waits, a new one too. */
 const waitingPart = (file: ProfileFile | undefined): Readonly<Record<string, unknown>> | undefined => {
@@ -37,3 +39,10 @@ export const runtimeFileAgentHeld = (
   before: RuntimeFile | undefined,
   after: RuntimeFile | undefined,
 ): readonly HeldWords[] => heldUnlessHarmless('runtime', before, after, key => HARMLESS_RUNTIME.has(key));
+
+const INSTRUCTION_TEXTS: ReadonlySet<string> = new Set(['text']);
+export const instructionsItemAgentHeld = (
+  before: InstructionsFile | undefined,
+  after: InstructionsFile | undefined,
+): readonly HeldWords[] =>
+  heldUnlessHarmless('instructions file', before, after, key => key === 'description', INSTRUCTION_TEXTS);

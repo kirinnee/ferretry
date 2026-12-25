@@ -5,6 +5,7 @@
 import type { Word } from '@ferretry/kernel/contract';
 import { defineConfig, definePort, defineState, neverLoosens } from '@ferretry/kernel/contract';
 import { ITEM_NAME_PATTERN } from '@ferretry/std';
+import { skillsItemAgentHeld } from './agent-hold.ts';
 import { configDef } from './config-def.ts';
 import {
   type FerretSkills,
@@ -50,7 +51,7 @@ export const SKILLS_INSTALLED_STATE = defineState({
 
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
 
-/** `config/skills/<name>.yaml`. A component edit changes what an agent runs with, not what it may spend or control. */
+/** `config/skills/<name>.yaml`. The owner's edits are not held; an agent's are, each one (`skillsItemAgentHeld`). */
 export const SKILLS_CONFIG = configDef(
   defineConfig({
     collection: 'skills',
@@ -58,6 +59,7 @@ export const SKILLS_CONFIG = configDef(
     schema: SkillsItemSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    heldForAgents: skillsItemAgentHeld,
     originKey: true,
   }),
 );

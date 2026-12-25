@@ -1,12 +1,13 @@
 import { defineConfig, defineState, notInEffectYet } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { packsFileAgentHeld } from './agent-hold.ts';
 import { PackCleanUpJobResultSchema } from './cleanup.ts';
 import { DEFAULT_PACK_CONFIG, type PacksFile, PacksFileSchema, packConfigFromFile, RoutingUndoSchema } from './wire.ts';
 
 /**
  * Which edits of `packs.yaml` LOOSEN what Pack mode may do or spend (§7.2): a loosening edit is held for the owner. Each
  * entry is a plain sentence naming what widened. Switching things off, lowering a limit or a cap never loosens; neither
- * does the routing prompt (it only says which model suits which work) or the probe.
+ * does the probe. The routing prompt is not a loosening either, but an AGENT's change of it waits (`packsFileAgentHeld`).
  */
 export function packsLoosens(before: PacksFile | undefined, after: PacksFile): readonly string[] {
   const was = packConfigFromFile(before ?? {});
@@ -26,6 +27,7 @@ export const PACKS_CONFIG = defineConfig({
   schema: PacksFileSchema,
   axis: 'configure',
   loosens: packsLoosens,
+  heldForAgents: packsFileAgentHeld,
   // Nothing reads `decision` or `jev` yet: the recommendation is always the agent's own, with the routing prompt, and Jev spends nothing.
   notes: written => {
     const file = (written ?? {}) as { decision?: unknown; jev?: { usdPerDay?: unknown } };

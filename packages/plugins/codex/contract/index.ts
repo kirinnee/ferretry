@@ -26,6 +26,7 @@ import {
   SettingsItemSchema,
 } from './wire.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
+import { hooksItemAgentHeld } from './hooks-hold.ts';
 import { settingsItemAgentHeld } from './settings-hold.ts';
 
 export * from './wire.ts';
@@ -321,7 +322,7 @@ export const CODEX_SETTINGS = configDef(
  * What an AGENT's write of `config/codex/hooks/<name>.yaml` is held for: EVERY add and EVERY change (owner ruling !A525
  * item 9). A hook is a shell command Codex runs on an event, so a new or edited one is code the owner must see; an
  * unchanged file holds nothing. Compared as written (a re-ordered key counts as a change: it fails closed). The sentence
- * never names a command. The owner's write through fy, the app or PUT /v1/config/file is never held; a hand edit or a
+ * names no command; `hooksItemAgentHeld` puts them on the card. The owner's write through fy, the app or PUT /v1/config/file is never held; a hand edit or a
  * file copied onto disk is held like any unacknowledged edit until `fy config confirm`.
  */
 export const hooksItemHeld: Loosens<HooksItem> = (before, after) =>
@@ -339,5 +340,6 @@ export const CODEX_HOOKS = configDef(
     schema: HooksItemSchema,
     axis: 'configure',
     loosens: hooksItemHeld,
+    heldForAgents: hooksItemAgentHeld,
   }),
 );

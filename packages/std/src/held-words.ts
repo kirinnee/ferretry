@@ -88,14 +88,72 @@ export function listChange(path: string, was: readonly unknown[], now: readonly 
   return [`sets ${path} to “${list(now)}”${was.length === 0 ? '' : ` (it was “${list(was)}”)`}`];
 }
 
-/** Every change between two values of one key, each said whole. */
-function changes(path: string, was: unknown, now: unknown): readonly string[] {
+/** A comparison of at most this many pairs of lines; past it, every line between the first and the last change is said. */
+const MAX_LINE_PAIRS = 1_000_000;
+
+/**
+ * How a text of many lines changed: the lines taken out and the lines put in, each whole, in the order of the text. A line that
+ * moved is said twice, once in each list. The lines that stay are not repeated: the owner has them in effect.
+ */
+export function lineChanges(path: string, was: string, now: string): readonly string[] {
+  if (was === now) return [];
+  const old = was === '' ? [] : was.split('\n');
+  const next = now === '' ? [] : now.split('\n');
+  let start = 0;
+  while (start < old.length && start < next.length && old[start] === next[start]) start += 1;
+  let end = 0;
+  while (
+    end < old.length - start &&
+    end < next.length - start &&
+    old[old.length - 1 - end] === next[next.length - 1 - end]
+  )
+    end += 1;
+  const a = old.slice(start, old.length - end);
+  const b = next.slice(start, next.length - end);
+  const kept =
+    a.length * b.length > MAX_LINE_PAIRS ? { a: new Set<number>(), b: new Set<number>() } : commonLines(a, b);
+  const list = (lines: readonly string[]): string => lines.map(escaped).join(' ');
+  const out = a.filter((_, at) => !kept.a.has(at));
+  const put = b.filter((_, at) => !kept.b.has(at));
+  return [
+    ...(out.length === 0 ? [] : [`takes out of “${path}” the lines ${list(out)}`]),
+    ...(put.length === 0 ? [] : [`puts into “${path}” the lines ${list(put)}`]),
+  ];
+}
+
+/** Which lines of each list are in the longest run of lines both have in the same order. */
+function commonLines(
+  a: readonly string[],
+  b: readonly string[],
+): { readonly a: ReadonlySet<number>; readonly b: ReadonlySet<number> } {
+  const width = b.length + 1;
+  const longest = new Uint32Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      longest[i * width + j] =
+        a[i] === b[j]
+          ? (longest[(i + 1) * width + j + 1] ?? 0) + 1
+          : Math.max(longest[(i + 1) * width + j] ?? 0, longest[i * width + j + 1] ?? 0);
+  const inA = new Set<number>();
+  const inB = new Set<number>();
+  for (let i = 0, j = 0; i < a.length && j < b.length; )
+    if (a[i] === b[j]) {
+      inA.add(i++);
+      inB.add(j++);
+    } else if ((longest[(i + 1) * width + j] ?? 0) >= (longest[i * width + j + 1] ?? 0)) i += 1;
+    else j += 1;
+  return { a: inA, b: inB };
+}
+
+/** Every change between two values of one key, each said whole; a text whose path is in `texts` by its lines. */
+function changes(path: string, was: unknown, now: unknown, texts: ReadonlySet<string> = new Set()): readonly string[] {
   if (same(was, now)) return [];
+  if (texts.has(path) && typeof was === 'string' && typeof now === 'string') return lineChanges(path, was, now);
   if (now === undefined) return leaves(path, was).map(leaf => `takes out ${leaf}`);
   if (was === undefined) return leaves(path, now).map(leaf => `sets ${leaf}`);
   if (isFields(was) && isFields(now)) {
     const keys = [...new Set([...Object.keys(was), ...Object.keys(now)])];
-    const inner = keys.flatMap(key => changes(step(path, key), was[key], now[key]));
+    const inner = keys.flatMap(key => changes(step(path, key), was[key], now[key], texts));
     // The same keys and values in another order: an order can decide (a list of rules by name), so it is said and not dropped.
     return inner.length > 0 ? inner : [`puts the keys of “${path}” in another order`];
   }
@@ -133,13 +191,14 @@ function heldSaying(
  * The hold for a file whose every top-level key waits for an agent EXCEPT a short list known to be harmless.
  * `harmless(key, was, now)` says whether this one key's change is on that list. Nothing changed outside it, or the
  * same text, is `[]`. A new file is a change of every key it holds; a deleted file (`after` undefined) a removal of each.
- * `subject` reads in the sentence: "a changed <subject> sets ...".
+ * `subject` reads in the sentence: "a changed <subject> sets ...". `texts` are the paths of long texts, said by their changed lines.
  */
 export function heldUnlessHarmless(
   subject: string,
   before: Fields | undefined,
   after: Fields | undefined,
   harmless: (key: string, was: unknown, now: unknown) => boolean = () => false,
+  texts: ReadonlySet<string> = new Set(),
 ): readonly HeldSaying[] {
   const was = before ?? {};
   const now = after ?? {};
@@ -148,7 +207,7 @@ export function heldUnlessHarmless(
     subject,
     before,
     after,
-    keys.flatMap(key => changes(step('', key), was[key], now[key])),
+    keys.flatMap(key => changes(step('', key), was[key], now[key], texts)),
     keys,
   );
 }
