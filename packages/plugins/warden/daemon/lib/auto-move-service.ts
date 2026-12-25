@@ -48,7 +48,7 @@ import {
 } from './auto-move.ts';
 import type { WardenMoveCandidates } from './prompt.ts';
 import { dayTimeOf, instantMs, isoFromMs, pacificOf } from './time.ts';
-import { type FailedFacts, NO_OTHER_LOGIN } from './auto-move-failures.ts';
+import { type FailedFacts, harnessFamily, NO_OTHER_LOGIN } from './auto-move-failures.ts';
 import { FactsUnavailableError } from './facts-unavailable.ts';
 import { fitOwnerNotice } from './owner-notice.ts';
 import type { WardenSessionView } from './types.ts';
@@ -1643,12 +1643,25 @@ export class WardenAutoMoveService {
     return held;
   }
 
+  /** Whether the machine holds no other runtime of the ferret's program (a family, not a spelling: `claude-code` is `claude`). */
+  private async onlyLoginOfItsProgram(subject: AutoMoveSubject): Promise<boolean> {
+    const family = harnessFamily(subject.harness);
+    const same = (await this.ports.facts()).runtimes.filter(runtime => harnessFamily(runtime.harness) === family);
+    return same.length <= 1;
+  }
+
   /**
    * The facts of a ferret that waits for a login: when its limit resets (a reading's own time), whether the Warden resumes it by
    * itself then, and which other logins were looked at (none when there was no other login set up).
    */
   private async limitFacts(subject: AutoMoveSubject, config: WardenConfig, cause: LeadCause): Promise<FailedFacts> {
-    const tried = cause.kind === 'cannot_move' && cause.why.code === 'no_login' ? cause.why.tried : undefined;
+    const triedRaw = cause.kind === 'cannot_move' && cause.why.code === 'no_login' ? cause.why.tried : undefined;
+    // "No other login is set up" is said only when the ferret's own login really is the only one of its program (counted by family);
+    // if that cannot be read, or another login of the family exists, nothing is said about the logins that were looked at.
+    const tried =
+      triedRaw === NO_OTHER_LOGINS && !(await this.onlyLoginOfItsProgram(subject).catch(() => false))
+        ? undefined
+        : triedRaw;
     const reset = subject.resetAt !== undefined && subject.resetAt > 0 ? subject.resetAt : undefined;
     return {
       kind: 'waiting',
