@@ -15,7 +15,10 @@ export interface GrantRequest {
   readonly headSha: string;
 }
 
-export type ReviewProof = { readonly passed: true } | { readonly passed: false; readonly why: string };
+export type ReviewProof =
+  | { readonly passed: true }
+  /** `loopsOff`: no check of a commit exists on this machine, so the refusal names none. */
+  | { readonly passed: false; readonly why: string; readonly loopsOff?: true };
 
 /** The open tasks that link the pull request, or the sentence saying why that cannot be told. */
 type Linked =
@@ -48,6 +51,8 @@ export async function linkedTasks(facts: MergeGrantFacts, request: GrantRequest)
 }
 
 async function prove(facts: MergeGrantFacts, request: GrantRequest): Promise<ReviewProof> {
+  if (facts.loopsOff?.() === true)
+    return { passed: false, why: 'only the owner merges on this machine', loopsOff: true };
   const linked = await linkedTasks(facts, request);
   if (linked.tasks === undefined) return { passed: false, why: linked.why };
   for (const task of linked.tasks)

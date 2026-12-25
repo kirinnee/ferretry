@@ -169,6 +169,14 @@ describe('the words', () => {
     expect(off).toContain('Raise none yourself.');
   });
 
+  test('while Loops is off a lead sent back for a plan reads no word of a loop, a round or a review', () => {
+    const off = builtFirstMessage('before', workTask({ stage: 'triage' }), { ...FACTS, noRounds: 'off' });
+    expect(off).not.toMatch(/loop|round|review|nobody else/iu);
+    expect(off).toContain('has no plan the owner said yes to. Do not build on.');
+    expect(off).toContain('--risk low --title ');
+    expect(off).toContain('Then build it, run its checks, and run `fy task stage F7 built --reason "…"`.');
+  });
+
   test('a tiny, clear task where no review can run goes straight on, and says where the owner learns that no loop ran', () => {
     const tiny = builtFirstMessage('work', workTask({ triage: triage({ size: 'tiny' }) }), {
       ...FACTS,
