@@ -50,7 +50,8 @@ const EVERY_FERRET: AgendaFerretsContext = {
   has: async id => FERRET_ID.test(id),
   leadOf: async () => undefined,
   addressOf: async id => id,
-  get: async () => undefined,
+  // Every ferret here is the owner's own (interactive, started by a person), so the rule that keeps a ferret that works by itself from the owner lets it through.
+  get: async id => ({ id, mode: 'interactive', updatedAt: '1', birth: 'person', live: true }) as never,
   all: async () => [],
 };
 

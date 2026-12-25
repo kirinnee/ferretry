@@ -211,6 +211,8 @@ export default implementDaemon(manifest, {
             subFerrets: context.subFerrets,
             focus: context.focus,
             reach: context.reach,
+            passToOwner: async (ferret, question) =>
+              await v2.passToOwner(ferret, question, await describeFerret(ferret)),
             finishAgenda: (ref, result, meta) => topics.finishAgenda(ref, result, meta),
           },
           { now },
@@ -220,8 +222,13 @@ export default implementDaemon(manifest, {
           (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
           true,
           context.subFerrets,
+          async (ferret, question) => await v2.passToOwner(ferret, question, await describeFerret(ferret)),
         ),
-        ...requestRoutes(requests),
+        ...requestRoutes(
+          requests,
+          context.subFerrets,
+          async (ferret, question) => await v2.passToOwner(ferret, question, await describeFerret(ferret)),
+        ),
       },
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a

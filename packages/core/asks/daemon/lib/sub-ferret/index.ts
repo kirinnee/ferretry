@@ -47,6 +47,8 @@ export type Lineage = { readonly readable: false } | { readonly readable: true; 
 export const NO_SUB_FERRETS: SubFerretDirectory = {
   leadOf: async () => undefined,
   addressOf: async sessionId => sessionId,
+  // Every caller is the owner's own ferret: nobody works by itself.
+  session: async () => ({ mode: 'interactive', birth: 'person' }),
 };
 
 /** What a sub-ferret may still do on the board: its own card, and every card in its own subtree. */
@@ -110,8 +112,34 @@ const REACH_DEPTH = 16;
 /** The one sentence a ferret that works by itself reads when it asks the owner (the ferret's lead is named when it has one). */
 const worksByItself = (lead: string | undefined): string =>
   lead === undefined
-    ? 'You work by yourself, so you do not ask the owner, and no ferret above you can pass it on.'
+    ? "You work by yourself, so you do not ask the owner. Ferretry has put your question on the owner's agenda; you will be told the answer."
     : `You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send ${lead} "…"`;
+
+/**
+ * THE DOOR OF A FERRET'S OWN ASK: what to do when a ferret that works by itself reaches for the owner. `null` lets it through (the owner's own
+ * ferret, an owner or a daemon part). Else the sentence the ferret reads. With NO live ferret above it (and a ferret that could be read), Ferretry
+ * itself puts the ferret's whole `question` on the owner's agenda through `hold` (the ONE item per ferret), and the sentence says so; a hold that
+ * is refused (no room beside the question that already waits) gives its own sentence instead. A `notice` is not a question: it is refused and
+ * nothing is raised for it (a ferret that works by itself sends no notices).
+ */
+export const ownerDoorRefusal = async (
+  directory: SubFerretDirectory,
+  ferret: string,
+  question: { readonly words: string; readonly notice?: boolean },
+  hold: ((ferret: string, question: string) => Promise<unknown>) | undefined,
+): Promise<string | null> => {
+  const reach = await ownerReachOf(directory, ferret);
+  if (reach.allowed) return null;
+  if (question.notice === true)
+    return 'You work by yourself, so you do not send the owner notices. Put the result in your final reply: whoever started you reads it.';
+  if (reach.lead !== undefined || reach.unreadable === true || hold === undefined) return reach.sentence;
+  try {
+    await hold(ferret, question.words);
+  } catch (error) {
+    return `You work by yourself, so you do not ask the owner, and Ferretry could not put your question on the agenda: ${error instanceof Error ? error.message : 'try again shortly'}`;
+  }
+  return reach.sentence;
+};
 
 /**
  * Whether the ferret is the owner's own: mode `interactive`, AND, when a ferret started it (birth `agent`), the ferret that started it is the
@@ -176,6 +204,7 @@ export const ownerReachOf = async (directory: SubFerretDirectory, ferret: string
       own === undefined
         ? "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly."
         : worksByItself(lead),
+    ...(own === undefined ? { unreadable: true as const } : {}),
     ...(lead === undefined ? {} : { lead }),
     ...(nearestId === undefined ? {} : { leadId: nearestId }),
     interactiveAbove,
