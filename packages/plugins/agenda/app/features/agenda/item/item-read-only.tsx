@@ -72,6 +72,25 @@ function OptionsRead({ field }: { readonly field: FormField }) {
   );
 }
 
+/** One question as plain words: its label (unless `titled` already says it), the options it offers, and which is my pick. */
+function FieldRead({ field, titled }: { readonly field: FormField; readonly titled?: string }) {
+  return (
+    <>
+      {field.label === titled ? null : (
+        <p className="fy-item__fieldLabel" data-item-field-label="">
+          {field.label}
+        </p>
+      )}
+      <OptionsRead field={field} />
+      {field.recommended === undefined ? null : (
+        <p className="fy-item__line" data-field-pick="">
+          My pick: {field.recommended.join(', ')}
+        </p>
+      )}
+    </>
+  );
+}
+
 /**
  * The questions of a form, whole: each label and the options it offers (and which are my pick), as plain words, for a device that reads and
  * chats and answers nothing. No field, no button, nothing leaves from here.
@@ -82,11 +101,7 @@ export function FieldsRead({ fields }: { readonly fields: readonly FormField[] }
     <div className="fy-item__fields" data-fields-read="">
       {fields.map(field => (
         <section className="fy-item__field" data-field={field.id} key={field.id}>
-          <p className="fy-item__fieldLabel">{field.label}</p>
-          <OptionsRead field={field} />
-          {field.recommended === undefined ? null : (
-            <p className="fy-item__line">My pick: {field.recommended.join(', ')}</p>
-          )}
+          <FieldRead field={field} />
         </section>
       ))}
     </div>
@@ -111,7 +126,7 @@ export function ItemSectionsRead({
           <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} />
           {(() => {
             const field = fields.find(each => each.id === section.id);
-            return field === undefined ? null : <OptionsRead field={field} />;
+            return field === undefined ? null : <FieldRead field={field} titled={section.title} />;
           })()}
         </section>
       ))}

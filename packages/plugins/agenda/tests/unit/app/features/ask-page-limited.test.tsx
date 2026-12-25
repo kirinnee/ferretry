@@ -171,6 +171,10 @@ describe('the item page on a limited device', () => {
       if (type === 'form') {
         expect(root.querySelector('[data-field-options="ship"]')?.textContent).toContain('Yes');
         expect(root.querySelector('[data-field="colour"]')?.textContent).toContain('My pick: Teal');
+      } else {
+        // A long form says the question itself when its words differ from the section's title, and the pick.
+        expect(text).toContain('Which colour for the lid?');
+        expect(root.querySelector('[data-section="colour"]')?.textContent).toContain('My pick: Teal');
       }
       expect(
         root
