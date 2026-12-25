@@ -6,7 +6,14 @@ import {
   effectiveWardenConfig,
   type WardenFile,
 } from '../../contract/index.ts';
-import type { WardenConfig, WardenConfigPatch, WardenConfigStore, WardenSaveOptions } from '../lib/index.ts';
+import {
+  UNREADABLE_WARDEN_SENTENCE,
+  unreadableWardenConfig,
+  type WardenConfig,
+  type WardenConfigPatch,
+  type WardenConfigStore,
+  type WardenSaveOptions,
+} from '../lib/index.ts';
 import { WARDEN_CONFIG_SECTIONS } from '../lib/protocol.ts';
 
 /** The kernel refused the edit of `warden.yaml` (its sentences never quote a value). */
@@ -67,7 +74,22 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
   constructor(private readonly config: ConfigPort) {}
 
   async read(): Promise<unknown> {
-    return effectiveWardenConfig(this.config.file(WARDEN_CONFIG) ?? {});
+    const file = this.config.file(WARDEN_CONFIG);
+    if (file !== undefined) return effectiveWardenConfig(file);
+    // Nothing is in effect: no file at all keeps the defaults (nothing was set), but a file that is THERE and cannot be read, with no
+    // good older copy, must never run as the defaults (they are looser than what the owner may have set): everything is off.
+    return this.unreadable() ? unreadableWardenConfig : effectiveWardenConfig({});
+  }
+
+  /** Whether `warden.yaml` is there but nothing of it is in effect: the file does not check and no kept copy does either. */
+  private unreadable(): boolean {
+    const state = this.config.fileState(WARDEN_CONFIG);
+    return state.state === 'invalid' && !state.inEffect;
+  }
+
+  /** The sentence for a surface while the file cannot be read (see {@link unreadableWardenConfig}); `undefined` when it can, or is not there. */
+  unread(): string | undefined {
+    return this.unreadable() ? UNREADABLE_WARDEN_SENTENCE : undefined;
   }
 
   /** Whether the version in effect names the Jev key. A fact about a reference; the value is never read. */
