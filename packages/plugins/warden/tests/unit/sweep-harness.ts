@@ -268,6 +268,8 @@ export function harness(
     /** What the settings store answers a write with: the sentences of an edit held for the owner. */
     readonly held?: (patch: unknown) => readonly string[];
     readonly currentName?: (reference: string) => Promise<string | undefined>;
+    /** The sign-in a runtime runs on (Runtimes' credential); absent: unknown, so runtimes compare by name. */
+    readonly loginOf?: (runtime: string) => Promise<string | undefined>;
     /** The machine's default runtime; `claude-default`, which is installed, unless a test says otherwise. */
     readonly defaultRuntime?: () => Promise<string | undefined>;
     readonly usage?: () => Promise<readonly { readonly agent: string; readonly atLimit?: boolean }[]>;
@@ -524,6 +526,7 @@ export function harness(
     agents: {
       installed: async () => await (options.installed?.() ?? Promise.resolve(['claude-default'])),
       currentName: async reference => await (options.currentName?.(reference) ?? Promise.resolve(undefined)),
+      ...(options.loginOf === undefined ? {} : { loginOf: options.loginOf }),
       defaultRuntime: async () => await (options.defaultRuntime ?? (async () => 'claude-default'))(),
     },
     usage: { accounts: async () => await (options.usage?.() ?? Promise.resolve([])) },
