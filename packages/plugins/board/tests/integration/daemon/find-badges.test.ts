@@ -41,6 +41,8 @@ const world = async () => {
       task: {
         ...(current as object),
         laneId: lane,
+        // Nobody holds it: a task at work WITH an assignee is Doing by itself, whatever a round does.
+        assignee: null,
         work: { kind: 'make', stage, triage: triage(), spec: APPROVED_SPEC },
       } as never,
       result: undefined,
