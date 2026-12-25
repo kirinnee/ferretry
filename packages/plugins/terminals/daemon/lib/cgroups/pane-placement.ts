@@ -18,9 +18,10 @@ import { adoptIntoScopeCommand, attachToScopeCommand } from './tmux-server.ts';
  *   at most, then "not known") until the harness runs — a pane that still carries tmux's own name (between its fork and its exec)
  *   has not started either, and the program is read again after the 1.5 s — and ONLY a pane that stands in a `tmux-spawn-*.scope` is ever moved: any other
  *   foreign group is left where it is.
- * - The move names the pane AND the processes under it that stand in the old group (a tmux scope holds one pane's tree), each
- *   with its start time read before the call, so a number that was reused is never moved. A child that started between the
- *   list and the move is looked for once more in the old group and attached to the new scope: one more move at most.
+ * - The pane is moved ALONE first (one child that ended meanwhile would make the manager refuse a call that names it), and its start
+ *   time is read at the FIRST look: a different one later is another process, never moved. Once the pane stands in its new scope
+ *   the answer is always "moved" with that scope: the processes under it (a tmux scope holds one pane's tree) are attached
+ *   afterwards, a refused attach is tried once per child, and what stays behind is one line, never a stray.
  * - A pane that ended meanwhile is not a stray and is never said.
  * - A look that cannot be read is "not known", never "ok".
  * - Nothing is ever killed or restarted.
@@ -37,8 +38,8 @@ const WRAPPER_WAIT_MS = 60_000;
 const WRAPPER_PROGRAMS: ReadonlySet<string> = new Set(['env', 'systemd-run']);
 /** Between tmux's fork and its exec the pane still carries tmux's own name (`tmux: server`): it has not started yet either. */
 const notStarted = (program: string): boolean => program.startsWith('tmux') || WRAPPER_PROGRAMS.has(program);
-/** The one foreign group a pane is ever moved out of: tmux's own, `tmux-spawn-<id>.scope`. */
 const STILL_STARTING = 'the launch wrapper was still starting after 60 s, so the pane was not looked at';
+/** The one foreign group a pane is ever moved out of: tmux's own, `tmux-spawn-<id>.scope`. */
 const TMUX_SCOPE = /^tmux-spawn-[^/]+\.scope$/u;
 /** How far up the parents a process is followed to prove it is the pane's. */
 const MAX_DEPTH = 64;
@@ -83,14 +84,19 @@ export interface PaneStart {
 export type PaneOutcome =
   /** In its own scope at both looks. */
   | { readonly kind: 'ours' }
-  /** Put back: the scope the pane (and what stands under it) now runs in, which is the one a stop must read. */
-  | { readonly kind: 'moved'; readonly scope: string }
+  /** Put back: the scope the pane now runs in, which is the one a stop must read. From here on the answer is ALWAYS this one; `left` is one line about a child that stayed behind. */
+  | { readonly kind: 'moved'; readonly scope: string; readonly left?: string }
   /** The pane ended meanwhile: nothing to say. */
   | { readonly kind: 'ended' }
   /** The place could not be read: not known, never ok. */
   | { readonly kind: 'not-known'; readonly reason: string }
   /** Not in its scope, and could not be put back (or the call was accepted and the cgroup still says no). */
   | { readonly kind: 'stray'; readonly reason: string };
+
+/** The start time the pane's number had at the first read. */
+interface Bound {
+  start?: string;
+}
 
 type Where = 'ours' | 'gone' | { readonly other: string } | { readonly unreadable: string };
 
@@ -108,14 +114,16 @@ export class PanePlacementGuard {
 
   async #check(look: PaneStart): Promise<PaneOutcome> {
     const waited = { ms: 0 };
-    const reached = await this.#harnessRuns(look.pid, waited);
+    // The pane's number is bound to its start time at the FIRST read: a different start later is another process (ended).
+    const bound: Bound = {};
+    const reached = await this.#harnessRuns(look.pid, waited, bound);
     if (reached === 'ended') return { kind: 'ended' };
     if (reached === 'still') return { kind: 'not-known', reason: STILL_STARTING };
     const first = await this.#where(look);
     if (first === 'gone') return { kind: 'ended' };
     await this.ports.pause(SECOND_LOOK_MS);
     // The program is read once more: a pane that is tmux, env or systemd-run AGAIN is never moved, it is waited for (the same 60 s).
-    const again = await this.#harnessRuns(look.pid, waited);
+    const again = await this.#harnessRuns(look.pid, waited, bound);
     if (again === 'ended') return { kind: 'ended' };
     if (again === 'still') return { kind: 'not-known', reason: STILL_STARTING };
     const second = await this.#where(look);
@@ -125,14 +133,16 @@ export class PanePlacementGuard {
     const group = second.other.split('/').pop() ?? '';
     if (!TMUX_SCOPE.test(group))
       return { kind: 'not-known', reason: `the pane stands in ${group}, which is not tmux's; it was left there` };
-    return await this.#putBack(look, second.other);
+    return await this.#putBack(look, second.other, bound);
   }
 
   /** Waits while the pane has not started its harness yet (still tmux, env or systemd-run); `waited` is the one 60 s the whole look may spend. */
-  async #harnessRuns(pid: number, waited: { ms: number }): Promise<'ready' | 'still' | 'ended'> {
+  async #harnessRuns(pid: number, waited: { ms: number }, bound: Bound): Promise<'ready' | 'still' | 'ended'> {
     for (;;) {
       const now = await this.ports.processes.identity(pid);
       if (now === undefined) return 'ended';
+      bound.start ??= now.start;
+      if (now.start !== bound.start) return 'ended';
       if (!notStarted(now.comm)) return 'ready';
       if (waited.ms >= WRAPPER_WAIT_MS) return 'still';
       await this.ports.pause(WRAPPER_LOOK_MS);
@@ -154,35 +164,21 @@ export class PanePlacementGuard {
     return path.split('/').includes(look.scope) ? 'ours' : { other: path };
   }
 
-  async #putBack(look: PaneStart, from: string): Promise<PaneOutcome> {
-    const { processes, commands } = this.ports;
+  async #putBack(look: PaneStart, from: string, bound: Bound): Promise<PaneOutcome> {
+    const { processes } = this.ports;
     const bus = this.ports.busAddress();
     if (bus === undefined)
       return { kind: 'stray', reason: 'the daemon has no user manager bus, so the pane cannot be moved back' };
     const pane = await processes.identity(look.pid);
-    if (pane === undefined) return { kind: 'ended' };
-    const under = await this.#descendants(look.pid, pane, from);
+    if (pane === undefined || pane.start !== bound.start) return { kind: 'ended' };
     const scope = look.scopeFor(this.ports.nonce());
-    // Each start is read again right before the call: a number that was reused is dropped, never moved.
-    const still = await this.#stillSame([{ pid: look.pid, start: pane.start }, ...under]);
-    if (!still.some(each => each.pid === look.pid)) return { kind: 'ended' };
-    const result = await commands
-      .execute(
-        adoptIntoScopeCommand({
-          scope,
-          slice: look.slice,
-          pid: look.pid,
-          alsoPids: still.map(each => each.pid).filter(pid => pid !== look.pid),
-          busAddress: bus,
-        }),
-      )
-      .catch((error: unknown) => ({
-        code: 1,
-        stdout: '',
-        stderr: error instanceof Error ? error.message : String(error),
-      }));
+    // The pane ALONE first: one child that ended meanwhile would make the manager refuse the whole call, and the pane must not wait on it.
+    const result = await this.#call(
+      adoptIntoScopeCommand({ scope, slice: look.slice, pid: look.pid, busAddress: bus }),
+    );
     if (result.code !== 0) {
-      if ((await processes.identity(look.pid)) === undefined) return { kind: 'ended' };
+      const now = await processes.identity(look.pid);
+      if (now === undefined || now.start !== bound.start) return { kind: 'ended' };
       return {
         kind: 'stray',
         reason: result.stderr.trim() || `the user manager refused the move (status ${String(result.code)})`,
@@ -192,31 +188,52 @@ export class PanePlacementGuard {
     if (settled === 'gone') return { kind: 'ended' };
     if (settled !== 'ours')
       return { kind: 'stray', reason: 'the user manager accepted the move but the pane is still not in its scope' };
-    // A child that started between the list and the move stayed behind: once more, into the same scope.
-    const late = await this.#descendants(look.pid, pane, from);
-    if (late.length > 0) {
-      const attached = await this.#stillSame(late);
-      if (attached.length > 0) {
-        const moved = await commands
-          .execute(attachToScopeCommand({ scope, pids: attached.map(each => each.pid), busAddress: bus }))
-          .catch((error: unknown) => ({
-            code: 1,
-            stdout: '',
-            stderr: error instanceof Error ? error.message : String(error),
-          }));
-        if (moved.code !== 0 && (await processes.identity(look.pid)) !== undefined)
-          return { kind: 'stray', reason: moved.stderr.trim() || 'a process under the pane could not be moved back' };
-        for (const each of attached) {
-          const where = await this.#settle(each.pid, scope);
-          if (where === 'other')
-            return {
-              kind: 'stray',
-              reason: 'a process under the pane is still outside its ferret group after the second move',
-            };
-        }
+    // From here on the pane IS ours: the answer is always "moved" with its scope, whatever the children do.
+    const left = await this.#bringChildren(look, pane, from, scope, bus);
+    return left === undefined ? { kind: 'moved', scope } : { kind: 'moved', scope, left };
+  }
+
+  /** The user manager's call, whatever it says: a refusal is a result with the manager's words, never a throw. */
+  async #call(argv: readonly string[]) {
+    return await this.ports.commands.execute(argv).catch((error: unknown) => ({
+      code: 1,
+      stdout: '',
+      stderr: error instanceof Error ? error.message : String(error),
+    }));
+  }
+
+  /** The processes under the pane that stayed in the old group follow it; what cannot is one line, never a stray. */
+  async #bringChildren(
+    look: PaneStart,
+    pane: PaneProcess,
+    from: string,
+    scope: string,
+    bus: string,
+  ): Promise<string | undefined> {
+    const under = await this.#stillSame(await this.#descendants(look.pid, pane, from));
+    if (under.length === 0) return undefined;
+    const together = await this.#call(
+      attachToScopeCommand({ scope, pids: under.map(each => each.pid), busAddress: bus }),
+    );
+    const refused: string[] = [];
+    if (together.code !== 0) {
+      // One child that ended makes the manager refuse the whole call: once more, child by child.
+      for (const each of await this.#stillSame(under)) {
+        const one = await this.#call(attachToScopeCommand({ scope, pids: [each.pid], busAddress: bus }));
+        if (one.code !== 0 && (await this.#stillSame([each])).length > 0)
+          refused.push(`${String(each.pid)}: ${one.stderr.trim() || `status ${String(one.code)}`}`);
       }
     }
-    return { kind: 'moved', scope };
+    for (const each of await this.#stillSame(under)) {
+      if (
+        (await this.#settle(each.pid, scope)) === 'other' &&
+        !refused.some(line => line.startsWith(`${String(each.pid)}:`))
+      )
+        refused.push(`${String(each.pid)}: still outside after the move`);
+    }
+    return refused.length === 0
+      ? undefined
+      : `${String(refused.length)} process(es) under the pane stayed in the old group (${refused.join('; ')})`;
   }
 
   /** The processes of the old group that stand under the pane (its children, theirs...), each with its start. */
@@ -300,6 +317,16 @@ export class StrayPanes {
   list(): readonly StrayPane[] {
     return [...this.#by.entries()].map(([ferret, reason]) => ({ ferret, reason }));
   }
+}
+
+/** The stray panes of the ferrets that run: a ferret that stopped says nothing, because only a later start clears a stray. */
+export async function runningStrays(
+  strays: readonly StrayPane[],
+  runs: (ferret: string) => Promise<boolean>,
+): Promise<readonly StrayPane[]> {
+  const kept: StrayPane[] = [];
+  for (const each of strays) if (await runs(each.ferret)) kept.push(each);
+  return kept;
 }
 
 /** The doctor's words about the stray panes, in the shape of the `tmux-scope` row; `undefined` when there are none. */

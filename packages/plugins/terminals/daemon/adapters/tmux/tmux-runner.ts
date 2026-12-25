@@ -1495,7 +1495,7 @@ export class TmuxRunner implements Runner {
     else this.#launches.set(paneId, chain);
     await this.options.remember?.(spec.ferret, running);
     followPane(this.options.guardPane, spec.ferret, running.pid, command, scope =>
-      this.#stopper.recordScope(spec.ferret, scope),
+      this.#stopper.recordScopeIf(spec.ferret, agentScopeInCommand(command), scope),
     );
     return ok(running);
   }

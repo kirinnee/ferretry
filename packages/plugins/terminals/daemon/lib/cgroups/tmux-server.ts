@@ -81,12 +81,10 @@ export function adoptIntoScopeCommand(input: {
   readonly scope: string;
   readonly slice: string;
   readonly pid: number;
-  /** More pids that join the same new scope (a pane and the processes under it). */
-  readonly alsoPids?: readonly number[];
   /** The user manager's bus ({@link busAddressOf}); `--user` would need environment a child is not given. */
   readonly busAddress: string;
 }): readonly string[] {
-  const pids = [input.pid, ...(input.alsoPids ?? [])];
+  const pids = [input.pid];
   return [
     'busctl',
     `--address=${input.busAddress}`,

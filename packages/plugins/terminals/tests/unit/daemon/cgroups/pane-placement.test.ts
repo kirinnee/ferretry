@@ -5,6 +5,7 @@ import {
   type PaneStart,
   SECOND_LOOK_MS,
   StrayPanes,
+  runningStrays,
   strayPaneFinding,
   strayPaneSentence,
   sliceInCommand,
@@ -46,6 +47,12 @@ interface Mode {
   atSecondLook?: () => void;
   /** Runs at every wait of the wrapper's 250 ms, with how many there were. */
   atWrapperWait?: (count: number) => void;
+  /** The manager refuses every attach call, with these words. */
+  refuseAttach?: string;
+  /** The manager accepts every attach call and does nothing. */
+  ignoreAttach?: boolean;
+  /** This child ends as the first attach call that names it goes out, and the manager refuses that whole call. */
+  dieAtAttach?: number;
   /** The manager answers, and does the move only at its n-th 50 ms wait. */
   lateManager?: number;
 }
@@ -86,6 +93,18 @@ function world(mode: Mode = {}) {
       execute: async argv => {
         ran.push(argv);
         mode.onCall?.(argv);
+        const attach = argv.includes('AttachProcessesToUnit');
+        if (attach && mode.refuseAttach !== undefined) return { code: 1, stdout: '', stderr: mode.refuseAttach };
+        if (attach && mode.ignoreAttach === true) return { code: 0, stdout: '', stderr: '' };
+        if (
+          attach &&
+          mode.dieAtAttach !== undefined &&
+          cgroupOf.has(mode.dieAtAttach) &&
+          argv.includes(String(mode.dieAtAttach))
+        ) {
+          cgroupOf.delete(mode.dieAtAttach);
+          return { code: 1, stdout: '', stderr: `No such process ${String(mode.dieAtAttach)}` };
+        }
         if (mode.refuse !== undefined) return { code: 1, stdout: '', stderr: mode.refuse };
         if (mode.lateManager !== undefined) pending = () => settle(argv);
         else if (mode.ignore !== true) settle(argv);
@@ -150,19 +169,12 @@ describe('a pane tmux moved out of its scope', () => {
 
     // Assert
     should(outcome).deepEqual({ kind: 'moved', scope: agentScopeName('abc', 'fresh1') });
-    should(w.ran).have.length(1);
-    should(w.ran[0]).containDeep([
-      'StartTransientUnit',
-      'PIDs',
-      'au',
-      '3',
-      '5000',
-      '5001',
-      '5002',
-      'Slice',
-      's',
-      SLICE,
-    ]);
+    should(w.ran).have.length(2);
+    should(w.ran[0]).containDeep(['StartTransientUnit', 'PIDs', 'au', '1', '5000', 'Slice', 's', SLICE]);
+    should(w.ran[0]).not.containEql('5001');
+    should(w.ran[1]).deepEqual(
+      attachToScopeCommand({ scope: agentScopeName('abc', 'fresh1'), pids: [5001, 5002], busAddress: BUS }),
+    );
     should(w.ran[0]?.[8]).equal(agentScopeName('abc', 'fresh1'));
     should(w.cgroupOf.get(PANE)).equal(`${APP}/${SLICE}/${agentScopeName('abc', 'fresh1')}`);
   });
@@ -261,10 +273,10 @@ describe('a pane tmux moved out of its scope', () => {
     await w.guard.check(w.start);
 
     // Assert
-    should(w.ran[0]).not.containEql('5001');
+    should(w.ran).have.length(1);
   });
 
-  it('looks once more for a child that started between the list and the move, and attaches it to the same scope', async () => {
+  it('attaches a child that started while the pane was being moved, to the same scope', async () => {
     // Arrange: a child appears in the old group as the move happens
     const w = world({
       atSecondLook: () => w.cgroupOf.set(PANE, TMUX),
@@ -494,5 +506,103 @@ describe('a manager that answers late', () => {
 
     // Assert
     should(outcome).deepEqual({ kind: 'moved', scope: agentScopeName('abc', 'fresh1') });
+  });
+});
+
+describe('a pane that is ours is always said moved', () => {
+  const strayed = (mode: Mode) => {
+    const w = world({ ...mode, atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+    w.cgroupOf.set(5001, TMUX);
+    w.procs.set(5001, { ppid: PANE, start: '901' });
+    return w;
+  };
+
+  it('when the attach of a child is refused: moved with its scope, the child stays behind in one line', async () => {
+    // Arrange
+    const w = strayed({ refuseAttach: 'Access denied' });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome.kind).equal('moved');
+    should(outcome).have.property('scope', agentScopeName('abc', 'fresh1'));
+    should((outcome as { left?: string }).left).containEql('Access denied');
+    should(w.ran).have.length(3);
+  });
+
+  it('when the attach is accepted and the child is still outside: moved, one line', async () => {
+    // Arrange
+    const w = strayed({ ignoreAttach: true });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome.kind).equal('moved');
+    should((outcome as { left?: string }).left).containEql('still outside');
+  });
+
+  it('when one child ended and the manager refused the whole call: the other is attached child by child, nothing is left', async () => {
+    // Arrange
+    const w = strayed({ dieAtAttach: 5001 });
+    w.cgroupOf.set(5002, TMUX);
+    w.procs.set(5002, { ppid: PANE, start: '902' });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'moved', scope: agentScopeName('abc', 'fresh1') });
+    should(w.cgroupOf.get(5002)).equal(`${APP}/${SLICE}/${agentScopeName('abc', 'fresh1')}`);
+    should(w.ran[0]).not.containEql('5001');
+    should(w.ran[0]).not.containEql('5002');
+  });
+
+  it('the pane is moved alone: a child that ended never makes the pane own call fail', async () => {
+    // Arrange
+    const w = strayed({ dieAtAttach: 5001 });
+
+    // Act
+    await w.guard.check(w.start);
+
+    // Assert
+    should(w.ran[0]).containDeep(['StartTransientUnit', '1', '5000']);
+    should(w.ran[0]).not.containEql('5001');
+  });
+});
+
+describe('a number that is not the pane any more', () => {
+  it('is never moved: the start time read at the first look is the pane, a later one is another process', async () => {
+    // Arrange: the pane ended and its number now belongs to a shell in someone's own tmux scope
+    const w = world({
+      atSecondLook: () => {
+        w.procs.set(PANE, { ppid: 1, start: '999', comm: 'bash' });
+        w.cgroupOf.set(PANE, TMUX);
+      },
+    });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ended' });
+    should(w.ran).deepEqual([]);
+  });
+});
+
+describe('the doctor and the stopped ferrets', () => {
+  it('leaves out a ferret that does not run, because only a start clears a stray', async () => {
+    // Arrange
+    const strays = [
+      { ferret: 'a', reason: 'x' },
+      { ferret: 'b', reason: 'y' },
+    ];
+
+    // Act
+    const kept = await runningStrays(strays, async ferret => ferret === 'a');
+
+    // Assert
+    should(kept).deepEqual([{ ferret: 'a', reason: 'x' }]);
   });
 });

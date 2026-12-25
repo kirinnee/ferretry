@@ -49,6 +49,7 @@ import {
   LIMITS_TICK_MS,
   PanePlacementGuard,
   sliceInCommand,
+  runningStrays,
   StrayPanes,
   strayPaneFinding,
   strayPaneSentence,
@@ -430,6 +431,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
           `the pane of ferret ${await callsign(ferret)} was moved out of its group by tmux; put back in ${outcome.scope}`,
           { ferret },
         );
+        if (outcome.left !== undefined) log.warn(`ferret ${await callsign(ferret)}: ${outcome.left}`, { ferret });
         return outcome.scope;
       } else strays.clear(ferret);
     } catch {
@@ -441,9 +443,14 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
   /** The doctor's `tmux-scope` row: the latest look at the terminal server and the panes tmux took out of their groups; asked of nothing. */
   const scopeDoctor = async (): Promise<TmuxScopeFinding | undefined> => {
     const server = tmuxScopeFinding((await serverPlacement)?.latest());
+    // A ferret that does not run any more says nothing: only a start clears a stray, and a stopped ferret never starts by itself.
+    const running = await runningStrays(strays.list(), async ferret => {
+      const state = (await deps.ferrets.get(ferret as FerretId))?.state;
+      return state !== undefined && state !== 'stopped';
+    });
     const named = new Map<string, string>();
-    for (const each of strays.list()) named.set(each.ferret, await callsign(each.ferret));
-    const stray = strayPaneFinding(strays.list(), ferret => named.get(ferret) ?? ferret);
+    for (const each of running) named.set(each.ferret, await callsign(each.ferret));
+    const stray = strayPaneFinding(running, ferret => named.get(ferret) ?? ferret);
     if (stray === undefined) return server;
     return server?.state === 'warn' ? { ...stray, detail: `${server.detail}; ${stray.detail}` } : stray;
   };
