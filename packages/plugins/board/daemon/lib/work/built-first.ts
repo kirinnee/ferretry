@@ -38,7 +38,15 @@ export const builtFirstOf = (task: Pick<Task, 'work' | 'dropped'>): BuiltFirst |
 export const standStillOf = (task: Pick<Task, 'work' | 'dropped'>): 'make' | 'act' | undefined => {
   const { kind, stage, spec, triage } = task.work;
   if (task.dropped !== null || (kind !== 'make' && kind !== 'act')) return undefined;
-  if (!BEFORE_WORK.has(stage) || spec !== undefined || triage === undefined || triage.size === 'tiny') return undefined;
+  // Discovery is the phase of a task that is still finding out, often with parts running: it has no plan on purpose.
+  if (
+    stage === 'discovery' ||
+    !BEFORE_WORK.has(stage) ||
+    spec !== undefined ||
+    triage === undefined ||
+    triage.size === 'tiny'
+  )
+    return undefined;
   return kind;
 };
 
@@ -62,7 +70,7 @@ export const standStillMessage = (task: Task, kind: 'make' | 'act'): string => {
     task.work.stage === 'spec'
       ? ''
       : `\`fy task stage ${task.id} spec --reason "the plan comes before the code"\`, then `;
-  return `${formatTaskRef(task)} has no plan yet, and your turn ended without one. Write it now, in this same turn: ${first}\`fy task spec --template ${kind} > ${file}\`, fill that file in, then \`fy task spec ${task.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. If you waited for something, say what.`;
+  return `${formatTaskRef(task)} has no plan yet, and your turn ended without one. Write it now, in this same turn: ${first}\`fy task spec --template ${kind} > ${file}\`, fill that file in, then \`fy task spec ${task.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. If you wait for something, record it with \`fy task block\` or \`fy task depend\`, so that nobody asks.`;
 };
 
 /** The words every message of this check starts with, up to what tells the two cases apart. */
@@ -196,7 +204,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
     ...(task.work.stage === 'spec'
       ? []
       : [`\`fy task stage ${task.id} spec --reason "the plan comes before the code"\``]),
-    `\`fy task spec --template make > ${file}\`, then fill that file in: what you built already, and what is still missing.${marks}`,
+    `\`fy task spec --template ${task.work.kind ?? 'make'} > ${file}\`, then fill that file in${facts.still === true ? '' : ': what you built already, and what is still missing'}.${marks}`,
     `\`fy task spec ${task.id} --file ${file}\` (the owner is asked by itself; ask nothing about it yourself).`,
     facts.noLoop === true || facts.noRounds === 'off'
       ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`.${facts.noLoop === true ? ' No rounds: it was decided no loop.' : ''}`

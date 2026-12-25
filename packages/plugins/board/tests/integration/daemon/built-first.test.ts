@@ -233,6 +233,30 @@ describe('a lead that builds before its task is at work', () => {
     await byOwner.host.stop();
   });
 
+  test('a task that needs a plan and stands still, over the real store: one line, then the one question from the turn that line opened', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.turn(WISH, [
+      { kind: 'message', role: 'assistant', text: 'It is small: the card shows the time.' } as Event,
+    ]);
+    const [line, ...more] = await w.read();
+    expect(more).toEqual([]);
+    expect(line).toStartWith(`&${w.id} has no plan yet, and your turn ended without one`);
+    expect(w.items()).toHaveLength(0);
+    // The same end told twice is one line; a turn that the owner opens asks nothing.
+    await w.again();
+    expect(await w.read()).toHaveLength(1);
+    await w.turn('how big is it?', []);
+    expect(w.items()).toHaveLength(0);
+    // The turn that our line opened ends with no plan and nothing it waits for: the owner has the one question.
+    await w.turn(line ?? '', []);
+    expect(w.items()).toHaveLength(1);
+    expect(w.items()[0]?.raiseKey).toBe(`board.built-first:${w.id}:still`);
+    expect(w.items()[0]?.state).toBe('open');
+    await w.again();
+    expect(w.items()).toHaveLength(1);
+    await w.host.stop();
+  });
+
   test('the rehearsal’s own events: the Board’s line about the new task comes after the wish and opens the turn', async () => {
     const w = await world();
     const line = `&${w.id} is the owner's own ask, so it is triaged before a helper starts on it: run \`fy task triage &${w.id} --kind <find-out|make|act|watch>\``;

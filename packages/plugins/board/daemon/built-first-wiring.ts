@@ -18,6 +18,7 @@ import { GitChangeRead } from './adapters/change-read.ts';
 import { startRefusal } from './adapters/may-start.ts';
 import { OwnerAnswers } from './adapters/owner-answers.ts';
 import { ConversationLedger } from './adapters/owner-said.ts';
+import { AsksTaskAskReader } from './adapters/asks.ts';
 import { AsksSpecAsks } from './adapters/spec-asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import { type AlertAbout, type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
@@ -161,6 +162,12 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       return Number.isFinite(at) ? at : undefined;
     },
     nowMs: () => needs.kernel.clock.nowMs(),
+    // Whether an open question of the task waits for the owner; a read that fails says yes, so nothing is said then.
+    asked: async task =>
+      await new AsksTaskAskReader(needs.asks)
+        .mentioned()
+        .then(found => found.some(ask => ask.cardId === task.id))
+        .catch(() => true),
     cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
