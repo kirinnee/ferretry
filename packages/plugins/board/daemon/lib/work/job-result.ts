@@ -27,6 +27,8 @@ export interface ResultRecord {
   readonly byLoop: boolean;
   /** The result of a repair of a pass's small notes, and whether its commit was added; absent: a pass or another result. */
   readonly repair?: 'landed' | 'not-landed';
+  /** Loops is off: the item says no word of a loop or a review. */
+  readonly loopsOff?: true;
   /** Set when the OWNER said loop and none could run here: why (the reason the gate gives); the item then says so instead of only "Finished without a loop.". */
   readonly askedLoopNone?: NoRoundsWhy;
   /** Whether git says that the change lies in the folder uncommitted. */
@@ -60,6 +62,7 @@ const clipped = (words: string): string => (words.length > MAX_WORDS ? clipAtWor
 
 /** The first line: what happened, and never a review that did not take place. */
 const premiseOf = (record: ResultRecord): string => {
+  if (record.loopsOff === true) return 'It is finished.';
   if (record.repair === 'landed')
     return 'The loop passed it. Then one ferret went through the small notes. No other ferret reviewed the repair.';
   if (record.repair === 'not-landed')

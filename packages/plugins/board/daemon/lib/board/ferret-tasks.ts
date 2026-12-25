@@ -97,6 +97,8 @@ export interface FerretTasksPorts {
   readonly bin: string;
   /** Says something to a ferret as the board (Conversation, when it is on); `key` makes a resend one message. Absent: it is only logged. */
   readonly tell?: (ferret: string, message: string, key: string, about?: AlertAbout) => Promise<void>;
+  /** Whether Loops is on: the way on after a plan names rounds only then. Absent: on. */
+  readonly loopsOn?: () => boolean;
   /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
   readonly reviews?: Pick<ReviewMarks, 'standing'>;
   /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true. */
@@ -564,7 +566,11 @@ export class FerretTasks {
     // A helper's task under the owner's ask takes the quick path once that ask is triaged: built, then done. The owner's own ask is judged by its triage.
     return task.parent !== null
       ? `\`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\``
-      : `if you triaged it tiny: \`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\`; otherwise its plan, a yes, and its rounds build it (${roundStartLine(task.id)})`;
+      : `if you triaged it tiny: \`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\`; otherwise its plan, a yes, and ${
+          this.ports.loopsOn?.() === false
+            ? `then build it, run its checks and finish it the same way`
+            : `its rounds build it (${roundStartLine(task.id)})`
+        }`;
   }
 
   /**

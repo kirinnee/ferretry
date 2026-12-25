@@ -4,6 +4,7 @@ import {
   aboutOf,
   backgroundOf,
   isLong,
+  isLinksTab,
   isWhereTab,
   joinTabs,
   needOf,
@@ -42,6 +43,14 @@ describe('the tabs of an ask', () => {
   it('knows the tab that says where things stand, by both of its names', () => {
     const names = ['Where we are', 'where we are now', 'Full picture'];
     expect(names.map(name => isWhereTab({ name, body: 'x' }))).toEqual([true, true, false]);
+  });
+
+  it('knows the tab of the links the text does not hold', () => {
+    expect(['Links', ' links ', 'Links we had'].map(name => isLinksTab({ name, body: 'x' }))).toEqual([
+      true,
+      true,
+      false,
+    ]);
   });
 });
 

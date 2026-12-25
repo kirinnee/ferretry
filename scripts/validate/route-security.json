@@ -2196,6 +2196,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/agenda-rules",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/agenda/:id",
       "minimum": "operator",
       "caller": "any",
@@ -7615,6 +7623,14 @@
     {
       "table": "route",
       "key": "POST /v1/ferrets/:ferretId/agenda",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/agenda-rules",
       "minimum": "operator",
       "caller": "any",
       "noStore": true,

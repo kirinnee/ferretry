@@ -274,7 +274,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   const projectBoards = new ProjectBoardService(registry, ferretProjects);
   // Which tasks have a round run now, as Loops last said: a task at work with one stands under Doing (`round-runs.ts`).
-  const rounds = new RoundRuns(() => needs.roundRoles().length > 0);
+  // Whether Loops is on: the ONE fact behind every word of a loop, a round or a second look.
+  const loopsOn = (): boolean => needs.roundRoles().length > 0;
+  const rounds = new RoundRuns(loopsOn);
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,
@@ -337,12 +339,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow });
   const names = new FerretsNames(ferrets);
   // Loop or no loop, decided at triage (`state/board/loops.json`): a task decided no loop is held back by nothing.
-  const loops = new KernelLoopDecisions(kernel.state, defs.loops, () => needs.roundRoles().length > 0, diagnostics);
+  const loops = new KernelLoopDecisions(kernel.state, defs.loops, loopsOn, diagnostics);
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
   const reviews = new KernelReviewMarks(
     kernel.state,
     defs.reviews,
-    () => needs.roundRoles().length > 0,
+    loopsOn,
     async id => await store.get(id),
     diagnostics,
     async id => await unreviewed.owned(id),
@@ -358,6 +360,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     liveness,
     asks: askLinks,
     reviews,
+    loopsOn,
     rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
@@ -656,6 +659,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     bin: 'fy',
     tell: tellFerret,
     reviews,
+    loopsOn,
     unreviewed: unreviewed.afterDone,
   });
   const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);

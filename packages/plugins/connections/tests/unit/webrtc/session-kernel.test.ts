@@ -207,8 +207,8 @@ it('R670 WebRTC sessions are never charged against hosted ceilings: more than th
   const device = await fx.paired();
   const wanted = DEFAULT_HOSTED_RELAY_LIMITS.maxConcurrentConnectionsPerDaemon + 4;
 
-  // Act — three copies of the app, each with a full peer of channels, every channel a proved session.
-  for (let copy = 0; copy < 3; copy += 1)
+  // Act — four copies of the app, each with a full peer of channels, every channel a proved session.
+  for (let copy = 0; copy < 4; copy += 1)
     expect(await carrier.offer('offer', { deviceId: device.deviceId, appSession: `copy-${String(copy)}` })).toEqual({
       kind: 'answered',
       sdp: 'answer',

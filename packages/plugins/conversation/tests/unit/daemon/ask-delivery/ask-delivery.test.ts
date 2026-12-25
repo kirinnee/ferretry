@@ -23,7 +23,8 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
   test('types the answer as a queued, non-interrupting message under its send id, as the owner', async () => {
     const { api, sent } = apiOf();
     await askDeliveryOf(api).send(FERRET, 'yes, go', 'send-1');
-    expect(sent).toEqual([[FERRET, { kind: 'owner' }, { message: 'yes, go', sendId: 'send-1' }]]);
+    // Asks names itself: the delivery's words ("[answer to ^A5 …]") are not what the owner typed.
+    expect(sent).toEqual([[FERRET, { kind: 'owner', feature: 'Asks' }, { message: 'yes, go', sendId: 'send-1' }]]);
   });
 
   test('a draft in the way, or a ferret still starting, is "not typed, retry"', async () => {

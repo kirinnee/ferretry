@@ -368,6 +368,8 @@ export interface VerbEntry {
   readonly quiet?: true;
   /** Declared the default of its group: the bare group runs it. */
   readonly default?: true;
+  /** The other plugin it speaks of: while that is off it is not listed (`unsaid-plugins.ts`). */
+  readonly withPlugin?: string;
 }
 
 export interface VerbConflict {
@@ -444,6 +446,7 @@ export function buildVerbTable(registry: CommandRegistry): VerbTable {
         ...(decl.options === undefined ? {} : { options: decl.options }),
         ...(decl.alias === undefined ? {} : { alias: decl.alias }),
         ...(decl.default === true ? { default: true as const } : {}),
+        ...(decl.withPlugin === undefined ? {} : { withPlugin: decl.withPlugin }),
       });
     }
   return { entries: [...held.values()], conflicts };

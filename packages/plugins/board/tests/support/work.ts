@@ -60,7 +60,7 @@ export const workWorld = (
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
-    /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. Absent: off. */
+    /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. `false`: Loops is off. Absent: nobody says. */
     readonly roundsInUse?: boolean;
     /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
     readonly repository?: string | null;
@@ -195,10 +195,10 @@ export const workWorld = (
   };
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
-    ...(options.roundsInUse === true
+    ...(options.roundsInUse !== undefined
       ? {
           rounds: {
-            inUse: () => true,
+            inUse: () => options.roundsInUse === true,
             repositoryOf: async () => options.repository ?? (options.repository === null ? null : 'pebble/garden'),
           },
         }

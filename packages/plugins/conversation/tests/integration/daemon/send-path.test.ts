@@ -2134,4 +2134,35 @@ describe('an answer through the real mailbox is typed once, and only when it was
     expect(await rowsOf(api, F1)).toEqual(expect.arrayContaining(['deliver:an_7']));
     await host.stop();
   });
+
+  test('JH a HELD notice (a rule the owner removed) whose first try was cut off is really typed at the second, once, and never starts a stopped ferret', async () => {
+    const { host, ferrets, built, advance } = await conversation();
+    ferrets.occupiedBy = 'the owner is half way through typing this';
+    const hook = hookOf(built);
+    const held = (id: string) =>
+      hook.send('f1', 'FIXTURE the owner removed your rule R1', id, { mayStart: false }).then(
+        () => 'ok',
+        (error: unknown) => (error instanceof Error ? error.name : 'thrown'),
+      );
+
+    // First try: the ferret runs but a person is typing: the message is accepted and kept in the queue, NOTHING is typed.
+    expect(await held('tell:asks:n1')).toBe('ok');
+    expect(ferrets.typed).toEqual([]);
+
+    // The ferret is stopped and its start would be refused: the held notice waits, says so, and never calls the start.
+    ferrets.setState(F1, 'stopped');
+    ferrets.occupiedBy = undefined;
+    ferrets.resumeAs = 'refuses';
+    await advance(30_000, 1_000);
+    expect(await held('tell:asks:n1')).toBe('AskFerretStoppedError');
+    expect(ferrets.resumed).toEqual([]);
+
+    // The ferret runs again and the box is free: the SECOND try really types it, once, seen in the window; a further try types nothing.
+    ferrets.setState(F1, 'idle');
+    for (let attempt = 0; attempt < 3; attempt += 1) await held('tell:asks:n1');
+    await advance(5_000, 1_000);
+    expect(ferrets.typed.filter(text => text.includes('the owner removed your rule R1'))).toHaveLength(1);
+    expect(ferrets.resumed).toEqual([]);
+    await host.stop();
+  });
 });

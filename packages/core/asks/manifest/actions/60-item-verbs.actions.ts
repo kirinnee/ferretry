@@ -58,7 +58,10 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--term <TERM=meaning>', help: 'spell out one piece of jargon; repeat' },
   { flag: '--recommend <decision>', help: 'your suggested decision; --recommend-why gives the reason' },
   { flag: '--impact <point>', help: 'what happens if nobody answers (repeat); --urgency says by when' },
-  { flag: '-l, --link <label=target=meaning>', help: 'a PR, file or reference worth opening; repeat' },
+  {
+    flag: '-l, --link <label=target=meaning>',
+    help: 'a link that fits in no sentence; best write it into why, the context or where we are: [what it is](address); repeat',
+  },
   { flag: '--step <markdown>', help: 'one step the human follows, in order; repeat' },
   { flag: '--body-file <path>', help: '"The full picture", a Markdown file or - for stdin' },
   { flag: '--where-file <path>', help: 'the main tab, "Where we are now", a Markdown file or - for stdin' },
