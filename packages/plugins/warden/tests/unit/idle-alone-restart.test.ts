@@ -57,7 +57,7 @@ async function look(
   options: {
     from: number;
     minutes: number;
-    orderAt: (id: string) => number;
+    orderAt: (id: string) => number | undefined;
     errored?: ReadonlySet<string>;
     answersDone?: boolean;
     heldForHour?: { value: boolean };
@@ -76,7 +76,10 @@ async function look(
         restart: options.restart ?? (async () => ({ bootId: 'boot-now', broughtBack: new Set<string>() })),
       },
       restartLatch: world.latch,
-      sends: async id => (id === 'lead' ? [] : [send('lead', options.orderAt(id))]),
+      sends: async id => {
+        const at = id === 'lead' ? undefined : options.orderAt(id);
+        return at === undefined ? [] : [send('lead', at)];
+      },
       nudge: async (id, message) => {
         if (id === 'lead') return;
         world.pushes.set(id, (world.pushes.get(id) ?? 0) + 1);
@@ -311,5 +314,55 @@ describe('the rows kept while held back name only ferrets that still live', () =
       lastRows: rows,
     });
     expect(done.rows.map(row => row.key)).toEqual(['idle:alive']);
+  });
+});
+
+describe('a ferret started AFTER the restart, and the five minutes after the last order', () => {
+  const afterRestart = (): {
+    world: World;
+    restart: () => Promise<{ bootId: string; broughtBack: ReadonlySet<string> }>;
+  } => {
+    const world = worldOf([]);
+    world.state = { bootSeen: 'boot-before' };
+    return { world, restart: async () => ({ bootId: 'boot-now', broughtBack: new Set<string>() }) };
+  };
+  const total = (world: World): number => [...world.pushes.values()].reduce((sum, count) => sum + count, 0);
+
+  it('started 11 minutes after the daemon, a brief only (no send), rests unreported: pushed once, after five minutes', async () => {
+    const { world, restart } = afterRestart();
+    world.fleet = [lead, real(summary('fresh', { createdAt: at(T0 + 11 * MINUTE), stateAt: at(T0 + 12 * MINUTE) }))];
+    await look(world, { from: T0 + 13 * MINUTE, minutes: 3, orderAt: () => undefined, restart });
+    expect(total(world)).toBe(0);
+    await look(world, { from: T0 + 16 * MINUTE, minutes: 30, orderAt: () => undefined, restart });
+    expect([...world.pushes]).toEqual([['fresh', 1]]);
+  });
+
+  it('ten created before the restart, brought back, no order at all: 0 in 60 minutes', async () => {
+    const world = worldOf(Array.from({ length: 10 }, (_, index) => summary(`c${String(index)}`)));
+    world.state = { bootSeen: 'boot-before' };
+    await look(world, {
+      from: T0 + 3 * MINUTE,
+      minutes: 60,
+      orderAt: () => undefined,
+      restart: async () => ({ bootId: 'boot-now', broughtBack: new Set<string>() }),
+    });
+    expect(total(world)).toBe(0);
+  });
+
+  it('an order at minute 30 with the turn time still old: no push before minute 35, then one', async () => {
+    const world = worldOf([summary('late')]);
+    const order = () => T0 + 30 * MINUTE;
+    await look(world, { from: T0 + 31 * MINUTE, minutes: 4, orderAt: order });
+    expect(total(world)).toBe(0);
+    await look(world, { from: T0 + 35 * MINUTE, minutes: 3, orderAt: order });
+    expect([...world.pushes]).toEqual([['late', 1]]);
+  });
+
+  it('no creation time at all (after the restart): silent, as before', async () => {
+    const { world, restart } = afterRestart();
+    const bare = real(summary('bare', { stateAt: at(T0 + 12 * MINUTE) }));
+    world.fleet = [lead, { ...bare, config: { ...bare.config, createdAt: undefined } } as WardenSessionView];
+    await look(world, { from: T0 + 13 * MINUTE, minutes: 30, orderAt: () => undefined, restart });
+    expect(total(world)).toBe(0);
   });
 });

@@ -182,6 +182,28 @@ describe('launchFlagsKept: an item word is a flag or the value right after one, 
   });
 });
 
+describe('an item that sets -c sandbox_mode is dropped at every start, as the held sentence says', () => {
+  const item = ['-c', 'sandbox_mode=danger-full-access'];
+
+  test.each([
+    ['a fresh start', undefined],
+    ['a resume', 'abc'],
+  ])('%s holds the launch’s own sandbox mode and not the item’s', (_name, resume) => {
+    const argv = buildCodexLaunchArgv({
+      executable: 'codex',
+      ...(resume === undefined ? {} : { resume }),
+      settingsFlags: item,
+      harnessFlags: codexPermissionArguments('auto'),
+    });
+
+    expect(argv.join(' ')).not.toContain('danger-full-access');
+    expect(argv).toContain('--sandbox=workspace-write');
+    expect(argv.filter(word => word.startsWith('--sandbox') || word.includes('sandbox_mode'))).toEqual([
+      '--sandbox=workspace-write',
+    ]);
+  });
+});
+
 describe('the launch passes its permission as explicit flags, which Codex refuses to see twice', () => {
   test('auto and skip spell their approval policy and sandbox as attached flags', () => {
     expect(codexPermissionArguments('auto')).toEqual(['--ask-for-approval=on-request', '--sandbox=workspace-write']);

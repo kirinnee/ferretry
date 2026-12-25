@@ -51,7 +51,7 @@ describe('updateHostFor with the real detached spawn', () => {
     const log = `${home}/state/updates/update.log`;
     await until(async () => (await readFile(log, 'utf8').catch(() => '')).includes('oops'));
     const text = await readFile(log, 'utf8');
-    expect(text).toContain(`args:update --run --to 5.1.0 --report ${home}/state/updates/update/report.json`);
+    expect(text).toContain(`args:update --run --yes --to 5.1.0 --report ${home}/state/updates/update/report.json`);
     expect(text).toContain(`home:${home}`);
     expect((await stat(log)).mode & 0o777).toBe(0o600);
   });

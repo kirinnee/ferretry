@@ -495,6 +495,10 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(stageOf(after.out)).toBe('spec');
   }, 90_000);
 
+  test('resume: the lead names a ferret and the daemon takes it up (its login is not signed in here, so the launch itself is refused)', async () => {
+    await type('ferretResume', ids.round, { refusal: /was not started: Login claude-you needs sign-in/u });
+  }, 90_000);
+
   test('every key of the table was run, as the one it is for', () => {
     expect([...RAN].map(String).sort()).toEqual(Object.keys(SHOWN_COMMANDS).sort());
   });

@@ -24,6 +24,10 @@ const filled = (command: string): string =>
     .replaceAll('…', '')
     .trim();
 
+/** The words of a command as a shell reads them: what stands in quotes is one. */
+const words = (command: string): readonly string[] =>
+  (command.match(/"[^"]*"|\S+/gu) ?? []).map(word => word.replaceAll('"', ''));
+
 describe('a printed command in a real shell', () => {
   for (const [name, sentence] of SENTENCES)
     it(`should reach the program with its id: ${name}`, () => {
@@ -32,11 +36,7 @@ describe('a printed command in a real shell', () => {
       const run = Bun.spawnSync(['bash', '-c', `fy() { printf '%s\\n' "$@"; }\n${filled(command ?? '')}`]);
       expect(run.stderr.toString()).toBe('');
       expect(run.exitCode).toBe(0);
-      expect(run.stdout.toString().trim().split('\n')).toEqual(
-        filled(command ?? '')
-          .split(' ')
-          .slice(1),
-      );
+      expect(run.stdout.toString().trim().split('\n')).toEqual([...words(filled(command ?? '')).slice(1)]);
       expect(run.stdout.toString()).toContain('F1\n');
     });
 });

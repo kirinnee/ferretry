@@ -334,7 +334,10 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     // error of the service, or a new order after the revive, counts as always).
     // The same after a computer restart, whoever started it again (the core's auto-resume leaves no revive memory).
     const revivedMs = Math.max(latestInstantMs(input.revivedAt[id]) ?? 0, input.restartAtMs ?? 0);
-    if (revivedMs > 0 && (given?.atMs ?? 0) < revivedMs && !reads.endedInError) continue;
+    // A ferret STARTED after that moment has no order but its brief (no send): its creation counts as its last order (never its start,
+    // which a revive moves). No creation time at all = silent, as before.
+    const lastOrderMs = Math.max(given?.atMs ?? 0, latestInstantMs(child.config.createdAt) ?? 0);
+    if (revivedMs > 0 && lastOrderMs < revivedMs && !reads.endedInError) continue;
     const episode = idleAloneEpisode(child, given);
     // A new input is a new episode: what was remembered of the old one is let go.
     const told = previous?.episode === episode ? previous : undefined;
@@ -347,6 +350,8 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     if (!reads.endedInError && (answered || unknownGiver)) continue;
     if (told === undefined) {
       if (!input.mayPush || pushesThisMinute >= IDLE_ALONE_PER_MINUTE) continue;
+      // Nothing is pushed before five minutes after the last order either: a short turn between two looks leaves the turn's own time old.
+      if (given !== undefined && nowMs - given.atMs < IDLE_ALONE_MS) continue;
       if (pushesThisHour >= IDLE_ALONE_PER_HOUR) {
         heldForHour = true;
         continue;

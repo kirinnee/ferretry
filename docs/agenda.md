@@ -25,6 +25,7 @@ gets one `--kind info` item holding the answer (premise = the question, ask or b
 open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--result` (what came out) or `--reason`: with `--reason` the item reads as **withdrawn**, never as answered; with
 `--result` it becomes a Got it whose first line says `You did not answer this: <question>`.
+The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`): that the change it reports is not committed ([Board](board.md)). What the ferret told stays whole; only its Got it sentence and its `after` give way to the question.
 
 ## The four places
 

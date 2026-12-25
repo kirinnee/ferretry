@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import {
   type AgendaAction,
+  type AgendaRead,
   type AskId,
   type ItemDocument,
+  type ItemFact,
   type ItemPage,
+  MAX_PART,
   NOT_NEEDED,
   itemOfRead,
 } from '../../../contract/v2/index.ts';
@@ -77,3 +80,68 @@ export const inItemWords = (sentence: string, fieldsName: 'fields' | 'steps' | '
     .replace(/(?<!tab:)\bwhereWeAre\b/gu, 'where')
     .replace(/(?<!tab:)\bcontext\b/gu, 'need')
     .replace(/(?<!tab:)\bfields\b/gu, fieldsName);
+
+type Written = Omit<ItemDocument, 'urgency' | 'newTopic'>;
+
+/** An agenda written before items had a page, as one: what does not fit a part stands whole in a tab. */
+const asItem = (read: AgendaRead): Written => {
+  const { title, premise, whereWeAre, context, links } = read.agenda;
+  const long = [premise, whereWeAre].filter(words => words.length > MAX_PART);
+  const body = [...long, ...(context === '' ? [] : [context])].join('\n\n');
+  return {
+    ...{ topic: read.topic, title, type: 'got-it', need: NOT_NEEDED, after: 'Nothing more.', links },
+    about: premise.length > MAX_PART ? NOT_NEEDED : premise,
+    where: whereWeAre.length > MAX_PART ? NOT_NEEDED : whereWeAre,
+    tabs: body === '' ? NOT_NEEDED : [{ id: 'more', title: 'More', body }],
+  };
+};
+
+/** `words` with `line` before them; `undefined` when a part cannot hold both. */
+const before = (line: string, words: string): string | undefined => {
+  const both = words === NOT_NEEDED ? line : `${line} ${words}`;
+  return both.length > MAX_PART ? undefined : both;
+};
+
+/** What a Got it still asked for besides the press that is gone now ("Look at the page. Press Got it."). */
+const withoutGotIt = (need: string): string =>
+  need === NOT_NEEDED
+    ? ''
+    : need
+        .split(/(?<=[.!?])\s+/u)
+        .filter(sentence => !/\bgot it\b/iu.test(sentence))
+        .join(' ');
+
+/**
+ * An item with a fact the program knows (`AsksApiV2.addFact`): the line first, in "where" or, when that is full, in "need"; and a Got it asks for the offer.
+ * What the ferret told is never cut; its Got it sentence and its `after` give way to the question. `undefined`: it is closed, being answered, a Request, answered with more than a Got it, or has no room.
+ */
+export function itemWithFact(read: AgendaRead, fact: ItemFact): Written | undefined {
+  const { line } = fact;
+  const plain = read.page === undefined ? read.action.type === 'got-it' : read.page.type === 'got-it';
+  if ((read.state !== 'open' && read.state !== 'answered') || read.answering === true || read.request !== undefined)
+    return undefined;
+  if (read.page === undefined && !plain) return undefined;
+  const offer = plain ? fact.offer : undefined;
+  if (offer === undefined && (line === undefined || read.state === 'answered')) return undefined;
+  const item =
+    read.page === undefined ? asItem(read) : itemOfRead({ topic: read.topic, agenda: read.agenda, page: read.page });
+  let { where, need } = item;
+  if (offer !== undefined) {
+    const kept = `${offer.need} ${withoutGotIt(need)}`.trim();
+    if (kept.length > MAX_PART) return undefined;
+    need = kept;
+  }
+  if (line !== undefined) {
+    const first = before(line, where);
+    const second = first === undefined ? before(line, need) : undefined;
+    if (first === undefined && second === undefined) return undefined;
+    where = first ?? where;
+    need = second ?? need;
+  }
+  if (offer === undefined) return { ...item, where, need };
+  return {
+    ...{ ...item, where, need, type: 'choice', why: offer.why, after: offer.after },
+    options: offer.options.map(option => ({ ...option })),
+    recommended: offer.options[0]?.label,
+  };
+}

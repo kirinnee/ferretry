@@ -501,7 +501,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
         }
         onSubmit={save}
       >
-        <UnsavedHint dirty={profile !== undefined && dirty} />
+        <UnsavedHint dirty={dirty || (profile === undefined && name.trim() !== '')} />
         {profile !== undefined && dirty ? (
           <Button
             type="button"

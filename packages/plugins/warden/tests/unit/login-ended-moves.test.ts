@@ -286,6 +286,13 @@ describe('login_ended moves', () => {
     });
     return { r, asked };
   };
+  /** The ended login and the two marked targets only: the other two logins of the world have no reading and would be a question of their own. */
+  const trioOf = (base: ReturnType<typeof world>): ReturnType<typeof world> =>
+    ({
+      ...base,
+      runtimes: base.runtimes.filter(each => three.includes(each.credential.id)),
+      credentials: base.credentials.filter(each => three.includes(each.id)),
+    }) as ReturnType<typeof world>;
   const fleetOf = (names: readonly string[]) => names.map(name => ferret(name, 'claude-4-wrapper'));
   const three = ['claude-4-login', 'claude-2-login', 'claude-3-login'];
 
@@ -444,6 +451,85 @@ describe('login_ended moves', () => {
     await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
     should(r.moves).have.length(0);
     should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0', 'f1']));
+  });
+
+  it('should tell the lead ONE line per ferret when no login has room, however the words of the numbers change from look to look', async () => {
+    const names = ids(2);
+    const base = trioOf(world());
+    let look = 0;
+    let room = false;
+    const used = [97, 98, 96, 97, 98];
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          now: new Date(NOW + look * 120_000).toISOString(),
+          credentials: base.credentials.map(each =>
+            ['claude-2-login', 'claude-3-login'].includes(each.id)
+              ? {
+                  ...each,
+                  usage: {
+                    ...measured(room ? 20 : (used[look] ?? 97)).usage,
+                    at: new Date(NOW - 5 * 60_000).toISOString(),
+                  },
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+    });
+    for (look = 0; look < 5; look += 1)
+      await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + look * 120_000 });
+    const keys = new Set(r.leads.map(lead => lead.causeKey));
+    should(keys).have.property('size', 1);
+    should(r.proposed).have.length(0);
+    // A truly NEW cause is still told: the targets now have room but are not marked, so the move is a question and the lead hears that too.
+    room = true;
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + 6 * 120_000 });
+    should(new Set(r.leads.map(lead => lead.causeKey)).size).be.above(1);
+  });
+
+  it('should tell the lead nothing new after a restart of the Warden in between, for a ferret that cannot go anywhere', async () => {
+    const names = ids(2);
+    const base = trioOf(world());
+    const full = {
+      ...base,
+      credentials: base.credentials.map(each =>
+        ['claude-2-login', 'claude-3-login'].includes(each.id)
+          ? { ...each, usage: { ...measured(97).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }
+          : each,
+      ),
+    } as ReturnType<typeof world>;
+    const first = rig(full, onDead(names));
+    await first.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    const later = rig(full, onDead(names), { ledger: first.ledger });
+    await later.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + 120_000 });
+    should(new Set([...first.leads, ...later.leads].map(lead => lead.causeKey))).have.property('size', 1);
+  });
+
+  it('should tell the lead of EACH ended login, though their names differ only by a digit', async () => {
+    const both = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-4'), runtime('claude-5'), runtime('claude-2')],
+      credentials: [
+        login('claude-4-login', { ended: ENDED }),
+        login('claude-5-login', { ended: ENDED }),
+        login('claude-2-login', {
+          usage: {
+            fiveHour: { usedPercent: 97 },
+            weekly: { usedPercent: 97 },
+            at: new Date(NOW - 5 * 60_000).toISOString(),
+          },
+        }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = rig(both, { f0: 'claude-4-wrapper', f1: 'claude-5-wrapper' });
+    await r.service.run({
+      fleet: [ferret('f0', 'claude-4-wrapper'), ferret('f1', 'claude-5-wrapper')],
+      config: config(),
+      nowMs: NOW,
+    });
+    should(new Set(r.leads.map(lead => lead.causeKey))).have.property('size', 2);
   });
 
   it('should leave a marked pair as the question, once, when the ask fails', async () => {

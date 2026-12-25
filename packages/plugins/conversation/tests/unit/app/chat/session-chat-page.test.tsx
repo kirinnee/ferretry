@@ -1066,6 +1066,19 @@ describe('the issue line', () => {
     expect(said(page)).toBe(
       'Nova is stopped, so it takes no messages now. To write to it, open its chat and press Resume.',
     );
+    // The item has buttons. An answer to this ferret starts it again; what a plugin does with its answer is not known, so nothing is said of it.
+    const beside = (answersGoTo: 'ferret' | 'plugin', status: 'completed' | 'stopped') => {
+      run(() => page.update(<SessionChatPage {...base} ask={{ id: 'A6', answersGoTo }} session={at(status)} />));
+      return said(page);
+    };
+    expect(beside('ferret', 'completed')).toBe(
+      'Nova has finished. Your answer above starts it again; to write to it, open its chat and press Resume.',
+    );
+    expect(beside('ferret', 'stopped')).toBe(
+      'Nova is stopped. Your answer above starts it again; to write to it, open its chat and press Resume.',
+    );
+    expect(beside('plugin', 'completed')).toBe('Nova has finished. To write to it, open its chat and press Resume.');
+    expect(beside('plugin', 'stopped')).toBe('Nova is stopped. To write to it, open its chat and press Resume.');
     // The box says so too, and offers no "Reply to" on words nobody takes.
     expect(page.root.findByType(Composer).props.placeholder).toBe('Closed until Nova runs again');
     expect(page.root.findAllByType(AboutAskChip)).toHaveLength(0);
