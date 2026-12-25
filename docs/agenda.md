@@ -1109,6 +1109,11 @@ The limit is held only where the start text sends a ferret: the item door and th
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
+What `about` says is also fixed by the start text, not by the program: one short line on **whose wish it is**, "You asked: …" when it is
+the owner's own wish (in their own words) and "Not asked by you: …" when it is the ferret's own idea. Only what the owner wrote counts as a
+wish of theirs, never a ferret, the Warden or a job. The daemon does not check which of the two a ferret chose; the owner reads the first
+line of every item, so it is the one place where a ferret's own idea is never shown as theirs.
+
 ### Finished is a Got it
 
 `fy agenda done <id> --result "<what came out>"` (the ferret that raised it) turns an old-kind item into a **Got it** that stays open for the owner: the result, then what he decided
