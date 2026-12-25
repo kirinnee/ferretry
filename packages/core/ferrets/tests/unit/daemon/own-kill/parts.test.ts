@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'bun:test';
 import { OWN_KILL_ENV, OWN_KILL_LOOK_ENV } from '../../../../contract/index.ts';
+import { ownFyGoneScript, ownFyScript } from '../../../../daemon/lib/own-kill/fy-script.ts';
 import {
   KILL_LOOK_NAME,
   type KillLookPorts,
-  OWN_KILL_NAMES,
+  OWN_KILL_PAIR,
   ownKillLaunchParts,
+  ownKillNames,
   type OwnKillPorts,
 } from '../../../../daemon/lib/own-kill/parts.ts';
 import { parseDaemonStamp } from '../../../../daemon/lib/own-kill/daemon-stamp.ts';
 import { ownKillScript } from '../../../../daemon/lib/own-kill/script.ts';
 
 const FOLDER = '/home/u/.ferretry/state/agent-homes/own-kill';
+const CLIENT = '/opt/ferretry/bin/fy';
+/** The text of the third file for a path that is plain: the helper's `undefined` is only for a path that is not. */
+const fyText = (path: string): string => ownFyScript(path) ?? '';
 
 function ports(
   over: Partial<OwnKillPorts> = {},
@@ -21,6 +26,8 @@ function ports(
     folder: FOLDER,
     isPrivate: async () => true,
     present: async () => true,
+    clientProgram: async () => CLIENT,
+    clientName: () => 'fy',
     publish: async (name, text, mode) => {
       published.push({ name, text, mode });
     },
@@ -33,12 +40,14 @@ function ports(
   };
 }
 
-describe('the pkill and killall launch part', () => {
-  it('writes the same text under both names, mode 0755, and puts the folder first with the one variable that says where', async () => {
+describe('the pkill, killall and fy launch part', () => {
+  it('writes the same text under pkill and killall, the fy text under fy, mode 0755, and puts the folder first with the one variable that says where', async () => {
     const p = ports();
     const parts = await ownKillLaunchParts(p).parts({} as never);
-    expect(p.published.map(f => f.name)).toEqual([...OWN_KILL_NAMES]);
-    expect(p.published.every(f => f.mode === 0o755 && f.text === p.published[0]?.text)).toBe(true);
+    expect(p.published.map(f => f.name)).toEqual([...ownKillNames('fy')]);
+    expect(p.published.every(f => f.mode === 0o755)).toBe(true);
+    expect(p.published[1]?.text).toBe(p.published[0]?.text);
+    expect(p.published[2]?.text).toBe(ownFyScript(CLIENT));
     expect(parts).toEqual([
       { kind: 'pane-env', plugin: 'ferrets', env: { [OWN_KILL_ENV]: FOLDER }, pathPrepend: [FOLDER] },
     ]);
@@ -50,7 +59,7 @@ describe('the pkill and killall launch part', () => {
     expect(source.required).not.toBe(true);
     await source.parts({} as never);
     await source.parts({} as never);
-    expect(p.published).toHaveLength(2);
+    expect(p.published).toHaveLength(3);
     let pid = 1;
     const changing = ports({
       daemon: async () => {
@@ -61,7 +70,82 @@ describe('the pkill and killall launch part', () => {
     const again = ownKillLaunchParts(changing);
     await again.parts({} as never);
     await again.parts({} as never);
-    expect(changing.published).toHaveLength(4);
+    expect(changing.published).toHaveLength(6);
+  });
+
+  it('the third file is named by the identity, not by hand: a made-up client name is the file name', async () => {
+    const p = ports({ clientName: () => 'fz', clientProgram: async () => '/opt/x/bin/fz' });
+    await ownKillLaunchParts(p).parts({} as never);
+    expect(p.published.map(f => f.name)).toEqual([...ownKillNames('fz')]);
+    expect(p.published[2]?.text).toBe(ownFyScript('/opt/x/bin/fz'));
+  });
+
+  it('a name that cannot be read, or is not one plain file name, means no third file and never a refused start', async () => {
+    for (const clientName of [
+      () => {
+        throw new Error('no identity');
+      },
+      () => '../x',
+      () => 'a/b',
+      () => '',
+    ]) {
+      const p = ports({ clientName });
+      expect(await ownKillLaunchParts(p).parts({} as never)).toHaveLength(1);
+      expect(p.published.map(f => f.name)).toEqual([...OWN_KILL_PAIR]);
+    }
+  });
+
+  it('no client beside the daemon: where a file of ours stands it says so and ends 127; without one, none is written', async () => {
+    const gone = ports({ clientProgram: async () => undefined, present: async names => names.length === 1 });
+    await ownKillLaunchParts(gone).parts({} as never);
+    expect(gone.published.map(f => f.name)).toEqual([...ownKillNames('fy')]);
+    expect(gone.published[2]?.text).toBe(ownFyGoneScript());
+    expect(ownFyGoneScript()).toContain('exit 127');
+    expect(ownFyGoneScript()).toContain('>&2');
+    const never = ports({ clientProgram: async () => undefined, present: async () => false });
+    await ownKillLaunchParts(never).parts({} as never);
+    expect(never.published.map(f => f.name)).toEqual([...OWN_KILL_PAIR]);
+    expect(never.warnings.filter(w => w.includes('client'))).toHaveLength(1);
+  });
+
+  it('a client that comes back after it was gone is written into the file again', async () => {
+    let client: string | undefined;
+    const p = ports({ clientProgram: async () => client, present: async () => true });
+    const source = ownKillLaunchParts(p);
+    await source.parts({} as never);
+    client = CLIENT;
+    await source.parts({} as never);
+    expect(p.published.at(-1)?.text).toBe(ownFyScript(CLIENT));
+  });
+
+  it('follows the program: a client that moved is written into fy again, and none found leaves the pair alone with one log line', async () => {
+    let client: string | undefined = CLIENT;
+    const asked: (readonly string[])[] = [];
+    const p = ports({
+      clientProgram: async () => client,
+      present: async names => {
+        asked.push(names);
+        return true;
+      },
+    });
+    const source = ownKillLaunchParts(p);
+    await source.parts({} as never);
+    client = '/nix/profile/bin/fy';
+    await source.parts({} as never);
+    // A third launch with nothing changed writes nothing and asks whether all three files are still there.
+    await source.parts({} as never);
+    expect(p.published.filter(f => f.name === 'fy').map(f => f.text)).toEqual([
+      fyText(CLIENT),
+      fyText('/nix/profile/bin/fy'),
+    ]);
+    const none = ports({ clientProgram: async () => undefined, present: async names => names.length === 2 });
+    const noneSource = ownKillLaunchParts(none);
+    const parts = await noneSource.parts({} as never);
+    await noneSource.parts({} as never);
+    expect(parts).toHaveLength(1);
+    expect(none.published.map(f => f.name)).toEqual([...OWN_KILL_PAIR]);
+    expect(none.warnings.filter(w => w.includes('client'))).toHaveLength(1);
+    expect(asked.at(-1)).toEqual([...ownKillNames('fy')]);
   });
 
   it('a folder that is not private, or a file that cannot be written, starts the ferret without the pair and says so once per launch', async () => {
@@ -109,27 +193,55 @@ describe('the files stay in place (S6) and the daemon’s number is fresh (M3)',
     await source.parts({} as never);
     there = false;
     await source.parts({} as never);
-    expect(p.published).toHaveLength(4);
+    expect(p.published).toHaveLength(6);
     there = true;
     await source.parts({} as never);
-    expect(p.published).toHaveLength(4);
+    expect(p.published).toHaveLength(6);
   });
 
   it('writes the pair at boot with no launch, and says so when it cannot', async () => {
     const p = ports();
     await ownKillLaunchParts(p).refresh();
-    expect(p.published.map(f => f.name)).toEqual([...OWN_KILL_NAMES]);
+    expect(p.published.map(f => f.name)).toEqual([...ownKillNames('fy')]);
     const broken = ports({ isPrivate: async () => false });
     await ownKillLaunchParts(broken).refresh();
     expect(broken.warnings[0]).toContain('at boot');
   });
 
+  it('a restarted daemon (a new source) writes fy again AT BOOT for the client it finds now, with no launch: ferrets that live on follow an update', async () => {
+    const before = ports({ clientProgram: async () => '/old/bin/fy' });
+    await ownKillLaunchParts(before).refresh();
+    expect(before.published.find(f => f.name === 'fy')?.text).toBe(ownFyScript('/old/bin/fy'));
+    // The daemon was updated and restarted: a new source, the same folder, the old files still there (present answers true).
+    const after = ports({ clientProgram: async () => '/new/bin/fy' });
+    await ownKillLaunchParts(after).refresh();
+    expect(after.published.map(f => f.name)).toEqual([...ownKillNames('fy')]);
+    expect(after.published.find(f => f.name === 'fy')?.text).toBe(ownFyScript('/new/bin/fy'));
+  });
+
   it('the folder is answered after both files are there, and is undefined when they cannot be', async () => {
     const p = ports();
     expect(await ownKillLaunchParts(p).folder()).toBe(FOLDER);
-    expect(p.published).toHaveLength(2);
+    expect(p.published).toHaveLength(3);
     const broken = ports({ isPrivate: async () => false });
     expect(await ownKillLaunchParts(broken).folder()).toBeUndefined();
+  });
+});
+
+describe('the fy text', () => {
+  it('runs the client by its absolute path with exec, and an apostrophe stays one word', () => {
+    expect(ownFyScript('/opt/ferretry/bin/fy')).toBe(
+      "#!/bin/sh\n# Ferretry's own client: the one this daemon belongs to, first on a ferret's PATH.\nexec '/opt/ferretry/bin/fy' \"$@\"\n",
+    );
+    expect(ownFyScript("/o'p/fy")).toContain("exec '/o'\\''p/fy' \"$@\"");
+  });
+
+  it('refuses a path that is not absolute or holds a control character, and an absent one', () => {
+    expect(ownFyScript(undefined)).toBeUndefined();
+    expect(ownFyScript('fy')).toBeUndefined();
+    expect(ownFyScript('./fy')).toBeUndefined();
+    expect(ownFyScript('/a\nb/fy')).toBeUndefined();
+    expect(ownFyScript('/a\u007fb/fy')).toBeUndefined();
   });
 });
 
@@ -215,7 +327,7 @@ describe('the look of a ferret’s plain kill, beside the pair', () => {
     expect(parts).toEqual([
       { kind: 'pane-env', plugin: 'ferrets', env: { [OWN_KILL_ENV]: FOLDER }, pathPrepend: [FOLDER] },
     ]);
-    expect(p.published.map(f => f.name)).toEqual([...OWN_KILL_NAMES]);
+    expect(p.published.map(f => f.name)).toEqual([...ownKillNames('fy')]);
     expect(p.warnings.filter(w => w.includes('kill look'))).toHaveLength(1);
   });
 

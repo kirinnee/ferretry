@@ -14,7 +14,7 @@ import type {
   ProcSystemFile,
 } from '../../contract/ports.ts';
 import { UNDECIDED_LAUNCH_GUARD } from './launch-guard.ts';
-import { UNDECIDED_NEUTRAL_LAUNCH } from './neutral-launch-facts.ts';
+import { runnableFile, UNDECIDED_NEUTRAL_LAUNCH } from './neutral-launch-facts.ts';
 
 const SEGMENT = /^[A-Za-z0-9_.@:+-]+$/u;
 const PROC_PID_FILES: ReadonlySet<ProcPidFile> = new Set(['stat', 'status', 'comm', 'cmdline', 'cgroup', 'statm']);
@@ -153,6 +153,10 @@ export function nodeHostFacts(
       }
     },
     neutralLaunch: roots.neutralLaunch ?? UNDECIDED_NEUTRAL_LAUNCH,
+    launchedClient: async () => {
+      const beside = (roots.launchGuard ?? UNDECIDED_LAUNCH_GUARD)().clientProgram;
+      return beside !== undefined && (await runnableFile(beside)) ? beside : undefined;
+    },
   };
   return Object.freeze(port);
 }
@@ -185,5 +189,6 @@ export function undeclaredHostFacts(plugin: string, base: HostFactsPort): HostFa
       throw new Error(`${plugin} did not declare permissions.hostFacts, so it reads no launch-guard fact.`);
     },
     neutralLaunch: refuse,
+    launchedClient: refuse,
   });
 }

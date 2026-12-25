@@ -282,6 +282,11 @@ for (const shell of shells)
           [`kill -s KILL -- ${String(own)} ${String(stand)}`, `SENT -s KILL -- ${String(own)}`],
           [`IFS=$'\\n'; kill -9 -- ${String(own)} ${String(stand)}`, `SENT -9 -- ${String(own)}`],
           [`IFS=$'\\n'; kill ${String(own)} ${String(stand)}`, `SENT -TERM -- ${String(own)}`],
+          // a lone dash after the signal, and a dash or double dash among the operands, are dropped too (zsh reads a later one as 0)
+          [`kill -9 - ${String(own)} ${String(stand)}`, `SENT -9 -- ${String(own)}`],
+          [`kill -9 -- ${String(own)} -- ${String(stand)}`, `SENT -9 -- ${String(own)}`],
+          [`kill ${String(own)} - ${String(stand)} --`, `SENT -TERM -- ${String(own)}`],
+          [`kill -s TERM - ${String(own)} ${String(stand)} -`, `SENT -s TERM -- ${String(own)}`],
         ];
         for (const [line, sent] of lines) {
           const typed = type(shell, mode.flags, line, [stand], stand2);

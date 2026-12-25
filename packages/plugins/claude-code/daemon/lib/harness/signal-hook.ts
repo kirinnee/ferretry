@@ -235,9 +235,9 @@ const KILL_FUNCTION = [
   '    --) ;;',
   '    -?*) _fy_sig=("$1"); shift ;;',
   '  esac',
-  // The typed -- is dropped here and exactly ONE is added when something is sent: zsh drops one -- after the signal and reads any
-  // later one as the number 0, the shell's own group.
-  '  if [ "${1-}" = -- ]; then shift; fi',
+  // A typed -- or lone - after the signal is dropped here, and so is any other one among the operands, and exactly ONE -- is added
+  // when something is sent: zsh drops one dash after the signal and reads any later one as the number 0, the shell's own group.
+  '  if [ "${1-}" = -- ] || [ "${1-}" = - ]; then shift; fi',
   // EVERY word that holds a digit and is no job word goes to the program, which reads it as bash does (blanks round it, a plus or
   // zeros in front) and answers with the word as written: bash's kill takes "   1181" from `$(ps -o ppid= -p …)`.
   '  for _fy_o in "$@"; do',
@@ -267,6 +267,7 @@ const KILL_FUNCTION = [
   '  _fy_i=0',
   '  for _fy_o in "$@"; do',
   '    case $_fy_o in',
+  '      --|-) ;;',
   '      %*) _fy_keep+=("$_fy_o") ;;',
   '      *[0-9]*) _fy_i=$((_fy_i+1)); case $_fy_g in *"|$_fy_i|"*) ;; *) _fy_keep+=("$_fy_o") ;; esac ;;',
   '      *) _fy_keep+=("$_fy_o") ;;',

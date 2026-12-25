@@ -134,7 +134,7 @@ for a in "$@"; do
   [ "$n" != 0 ] || continue
   if [ -n "$neg" ]; then
     if [ "$n" = 1 ]; then refused "$IDX" "$t" "every process"; continue; fi
-    GRP="$GRP$n "
+    case "$GRP" in *" $n "*) ;; *) GRP="$GRP$n " ;; esac
     GRPW="$GRPW$n $IDX $t$NL"
   elif protected "$n"; then
     refused "$IDX" "$t" "$WHAT"
