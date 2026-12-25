@@ -228,7 +228,7 @@ export function stepLongProcess(input: {
   }
   if (input.nowMs < start.nextLookAt) {
     const last = start.looks.at(-1);
-    return { kind: 'waiting', state: start, hold: last?.reading !== 'unknown' || start.looks.length < 2 };
+    return { kind: 'waiting', state: start, hold: last?.reading === 'real' || start.looks.length < 2 };
   }
   const previous = start.looks.at(-1);
   const reading = readLook(previous, input.facts);
