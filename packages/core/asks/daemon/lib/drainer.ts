@@ -59,15 +59,18 @@ interface Delivered {
   readonly text: string;
   /** A notice that waits for the ferret to run (`hold: true` in the payload): never starts it, from the first try, and says nothing on an item. */
   readonly hold: boolean;
+  /** When a `tell` was told (the clock of the service, written into its payload): the time a stop after it is compared with. Rows made before it have none. */
+  readonly at?: string;
 }
 
 /** The payload an effect carries, or `undefined` when it is not `{ ferret, text }` (nobody can read it, now or ever). */
 const readable = (payload: string): Delivered | undefined => {
   try {
-    const parsed = JSON.parse(payload) as { ferret?: unknown; text?: unknown; hold?: unknown } | null;
-    return typeof parsed?.ferret === 'string' && typeof parsed.text === 'string'
-      ? { ferret: parsed.ferret, text: parsed.text, hold: parsed.hold === true }
-      : undefined;
+    const parsed = JSON.parse(payload) as { ferret?: unknown; text?: unknown; hold?: unknown; at?: unknown } | null;
+    if (typeof parsed?.ferret !== 'string' || typeof parsed.text !== 'string') return undefined;
+    // A time that cannot be read is no time: the row is then as a row from before it was written.
+    const at = typeof parsed.at === 'string' && !Number.isNaN(Date.parse(parsed.at)) ? parsed.at : undefined;
+    return { ferret: parsed.ferret, text: parsed.text, hold: parsed.hold === true, ...(at === undefined ? {} : { at }) };
   } catch {
     return undefined;
   }
@@ -124,7 +127,9 @@ export class OutboxDrainer {
     }
     try {
       let mayStart = !target.hold && effect.attempts <= START_TRIES;
-      const answeredAt = mayStart ? await this.#answeredAt(effect.effectId) : undefined;
+      // The time a stop is compared with: an answer's own act, or the time a `tell` was told (a Board line told to a running, busy ferret that was
+      // stopped AFTER it must not be typed again as the owner's own message, which would start it). A row with neither starts as it always did.
+      const answeredAt = mayStart ? ((await this.#answeredAt(effect.effectId)) ?? target.at) : undefined;
       // An ANSWER whose time cannot be read cannot be compared with a stop that came after it: this try may not start the ferret (a running one still
       // gets it, a stopped one is a plain refusal, looked at again next time).
       if (mayStart && answeredAt === undefined && effect.effectId.startsWith('deliver:')) mayStart = false;
