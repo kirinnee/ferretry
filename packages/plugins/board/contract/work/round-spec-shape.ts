@@ -485,6 +485,6 @@ export const readyForRounds = (markdown: string, options: ReadyOptions = {}): Re
     refusal:
       block === undefined
         ? `${refusal}${checksAtFault ? `\nWrite each check as \`- run: <the command that shows it>\`: only you know the command. Leave the \`(proves ...)\` off and every check proves every goal.${fenceNote(markdown)}` : ''}`
-        : `${refusal}\nCopy these two sections over the ones in your plan (the rounds read them as they are):\n${block}${guess}\n${COMMAND_STARTS_LINE}`,
+        : `${refusal}${guess}\n${COMMAND_STARTS_LINE}\nCopy these two sections over the ones in your plan (the rounds read them as they are):\n${block}`,
   };
 };
