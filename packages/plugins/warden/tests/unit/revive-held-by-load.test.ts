@@ -11,7 +11,7 @@ import {
   WardenReviveService,
   type WardenSessionView,
 } from '../../daemon/lib/index.ts';
-import { CPU_ONLY_EVERY_MS } from '../../daemon/lib/revive-service.ts';
+import { CPU_ONLY_EVERY_MS, CPU_ONLY_LOOK_SLACK_MS } from '../../daemon/lib/revive-service.ts';
 import { ReviveStateSchema } from '../../daemon/lib/state.ts';
 
 /**
@@ -309,6 +309,33 @@ describe('only the CPU holding lets one ferret start now and then', () => {
     should(w.resumed).have.length(2);
     await w.look(4 * MINUTE);
     should(w.resumed).have.length(3);
+  });
+
+  it('should start one every look when each look comes a half second before the two minutes are over', async () => {
+    // Arrange: the Warden looks every two minutes to the second, and a look can be 0.2 to 0.5 s early (walk 2 saw one start every FOUR minutes)
+    const w = world(['a', 'b', 'c']);
+    w.load.cpuOnly = true;
+
+    // Act
+    await w.look(0);
+    await w.look(119_500);
+    await w.look(239_500);
+
+    // Assert
+    should(w.resumed).have.length(3);
+  });
+
+  it('should still never start two in one look, nor one within the shortened gap', async () => {
+    // Arrange
+    const w = world(['a', 'b']);
+    w.load.cpuOnly = true;
+
+    // Act
+    await w.look(0);
+    await w.look(CPU_ONLY_EVERY_MS - CPU_ONLY_LOOK_SLACK_MS - 1);
+
+    // Assert
+    should(w.resumed).have.length(1);
   });
 
   it('should start twenty ferrets that died at once one by one, each only once, though it takes longer than the window', async () => {
