@@ -98,7 +98,8 @@ async function stack() {
       raiseAgenda: (agenda, meta) => topics.raiseAgenda(plugin, agenda, meta),
       standingTopic: input => topics.standingTopic(plugin, input),
       // The permission gate as `core/asks/daemon/index.ts` wires it: topics off, a topic has no stored word to read (it counts as `ask`),
-      // and the owner's word cannot be recorded (absent, never a quiet no-op).
+      // and the owner's word cannot be recorded (absent, never a quiet no-op). THIS COPIES the gate of the daemon by hand, so it would stay green if the
+      // real one broke: the other half of the chain (a real host reads nothing while topics are off) is proved by core/asks tests/unit/daemon/topics-gate.test.ts.
       topicFields: topic => (live ? fields.topicFields(topic) : Promise.resolve(undefined)),
       get setTopicAutonomy() {
         return live

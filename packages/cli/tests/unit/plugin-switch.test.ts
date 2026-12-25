@@ -537,18 +537,29 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(await runFy(['plugin', 'add', './x'], install.world)).equal(69);
   });
 
-  it('refuses to turn topics off, in one sentence, and writes nothing; turning them on is not refused', async () => {
-    const off = world({ 'GET /v1/config/file': [FILE('')] });
-    should(await runFy(['plugin', 'off', 'topics'], off.world)).equal(1);
-    should(off.io.stderr()).containEql(
-      'Topics cannot be turned off yet: Agenda and Board still read them, and this switch opens once they work without them.',
-    );
-    should(puts(off.transport)).have.length(0);
-    should(off.restarts).deepEqual([]);
+  it('says only what starts: with topics: off in the file, Board comes on with Agenda and Topics stay out of the sentence', async () => {
     const on = world({ 'GET /v1/config/file': [FILE('plugins:\n  topics: off\n')], 'PUT /v1/config/file': [APPLIED] }, [
+      'board',
+      'agenda',
+    ]);
+    should(await runFy(['plugin', 'on', 'board'], on.world)).equal(0);
+    should(on.io.stdout()).containEql('Board and Agenda come on together.').and.not.containEql('Topics');
+  });
+
+  it('turns topics on with the work switch (all three start), and off with their own line only', async () => {
+    const on = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, [
+      'board',
+      'agenda',
       'topics',
     ]);
     should(await runFy(['plugin', 'on', 'topics'], on.world)).equal(0);
+    should(putBody(on.transport).text).match(/^work: on$/mu);
+    should(on.io.stdout()).containEql('Board, Agenda and Topics come on together.');
+    const off = world({ 'GET /v1/config/file': [FILE('work: on\n')], 'PUT /v1/config/file': [APPLIED] });
+    should(await runFy(['plugin', 'off', 'topics'], off.world)).equal(0);
+    should(putBody(off.transport).text)
+      .containEql('topics: off')
+      .and.match(/^work: on$/mu);
   });
 });
 

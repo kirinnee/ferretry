@@ -24,6 +24,7 @@ import {
   PluginSwitchBodySchema,
   type PluginSwitchAnswer,
   planSwitch,
+  shownOnSwitch,
   simpleModeOf,
   simpleModePlan,
   switchedPluginsText,
@@ -125,7 +126,7 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
       const base = {
         to: request.to,
         ids: [...plan.ids],
-        shown: [...plan.shown],
+        shown: [...shownOnSwitch(plan, file?.text ?? '')],
         ...(simple ? { simpleMode: true } : {}),
       };
       if (edit.kind === 'same') {

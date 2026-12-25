@@ -148,6 +148,18 @@ export function planSwitch(request: SwitchRequest): SwitchPlan {
 }
 
 /**
+ * What is said to start or stop: the plan's `shown` without a work plugin its OWN `off` line keeps off (turning Board on with
+ * `topics: off` in the file starts Board and Agenda, not Topics). What the switch itself writes (`ids`) is always said.
+ */
+export function shownOnSwitch(
+  plan: { readonly ids: readonly string[]; readonly shown: readonly string[] },
+  fileText: string,
+): readonly string[] {
+  const own = parsePluginsFile(fileText)?.plugins ?? {};
+  return plan.shown.filter(id => plan.ids.includes(id) || own[id] !== 'off');
+}
+
+/**
  * `plugins.yaml` after `ids` are turned `to`, editing only the keys that change (comments stay).
  * `unreadable`: the file cannot be read as it is; `same`: it already says this.
  */

@@ -7,6 +7,7 @@ import {
   PluginSwitchAnswerSchema,
   PluginSwitchBodySchema,
   planSwitch,
+  shownOnSwitch,
   SIMPLE_MODE_ON_NOTE,
   SimpleModePlanSchema,
   simpleModeOf,
@@ -68,6 +69,15 @@ describe('planSwitch', () => {
       shown: ['topics'],
       together: false,
     });
+  });
+  test('what is said to start leaves out a work plugin its own off line keeps off, never one the switch writes', () => {
+    const plan = { ids: ['board'], shown: ['board', 'agenda', 'topics'] };
+    expect(shownOnSwitch(plan, 'work: on\n')).toEqual(['board', 'agenda', 'topics']);
+    expect(shownOnSwitch(plan, 'plugins:\n  topics: off\n')).toEqual(['board', 'agenda']);
+    expect(
+      shownOnSwitch({ ids: ['topics'], shown: ['board', 'agenda', 'topics'] }, 'plugins:\n  topics: off\n'),
+    ).toEqual(['board', 'agenda', 'topics']);
+    expect(shownOnSwitch(plan, 'work: [')).toEqual(['board', 'agenda', 'topics']);
   });
   test('off: what is running and needs it is named first; confirmed, it goes along; stopped ones are not named', () => {
     const base = {

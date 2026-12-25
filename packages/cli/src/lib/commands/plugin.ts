@@ -4,12 +4,12 @@ import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
 import {
   planSwitch,
+  shownOnSwitch,
   SIMPLE_MODE_ON_NOTE,
   simpleModeOf,
   skeletonSentence,
   switchedPluginsText,
   waitingInTerminal,
-  WORK_PLUGINS,
 } from '@ferretry/kernel/contract';
 import { KERNEL, PutSchema, readFile, waitingSentences, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
@@ -287,9 +287,10 @@ async function writePlugins(
 ): Promise<number> {
   const { io, identity } = ctx.world;
   // Turning one work plugin on turns Work on, so Board, Agenda and Topics all start; only `ids` are checked afterwards.
-  const { ids, shown, together } = plan;
+  const { ids, together } = plan;
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
+    const shown = shownOnSwitch(plan, file.text);
     const text = switchedText(ctx, file.text, ids, to);
     // Simple mode on: the loader ignores every `plugins:` line, so a switch is written (or already is) and changes nothing yet.
     const simple = simpleModeOf(file.text) === true;
@@ -316,9 +317,7 @@ async function writePlugins(
         io.out(`Turned ${titleList(ctx, ids)} ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`);
         return EXIT.ok;
       }
-      io.out(
-        `Turned ${titleList(ctx, ids)} ${to}.${together ? ` ${titleList(ctx, WORK_PLUGINS)} come on together.` : ''}\n`,
-      );
+      io.out(`Turned ${titleList(ctx, ids)} ${to}.${together ? ` ${titleList(ctx, shown)} come on together.` : ''}\n`);
       return restartOrSay(ctx, ids, to, shown, false);
     } catch (error) {
       if (!(error instanceof DaemonRefusal) || error.status !== 409) throw error;
