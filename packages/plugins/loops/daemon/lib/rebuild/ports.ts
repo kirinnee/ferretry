@@ -7,7 +7,7 @@ import type { Result } from '@ferretry/std';
 import type { Finding, OpenNeed, RedesignRequest, ReviewSeat, RoundRunRow } from '../../../contract/index.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { Ledger, PendingEntry } from '../rounds/ledger.ts';
-import type { RoundBoard, RoundCommands, RoundGit, RoundLimits } from '../rounds/ports.ts';
+import type { RoundBoard, RoundCommands, RoundFerrets, RoundGit, RoundLimits } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 
 // ── the seam with today's loop ──────────────────────────────────────────────────────────────────────────────────────────
@@ -32,6 +32,8 @@ export interface LoopParts {
   readonly git: RoundGit;
   readonly commands: RoundCommands;
   readonly limits: RoundLimits;
+  /** Asked whether a ferret still runs: the one place that knows a restart's ferret on its way back is not dead. */
+  readonly ferrets: Pick<RoundFerrets, 'standing' | 'leadStanding'>;
 }
 
 // ── tries in git (`tries.ts`) ───────────────────────────────────────────────────────────────────────────────────────────

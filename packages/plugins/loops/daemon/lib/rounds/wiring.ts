@@ -99,7 +99,7 @@ export function buildRounds(input: {
     commands,
     wake: wakeAdapter(input.conversation, warn),
     limits,
-    elsewhere: input.elsewhere?.({ runs, ledger, board, git, commands, limits }),
+    elsewhere: input.elsewhere?.({ runs, ledger, board, git, commands, limits, ferrets }),
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });

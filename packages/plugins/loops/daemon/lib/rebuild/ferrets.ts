@@ -1,20 +1,19 @@
 /** The engine's ferrets, over the Ferrets port. */
 import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import { err, ok } from '@ferretry/std';
-import { leadStandingOf } from '../lead-standing.ts';
-import type { LoopFerrets, SeatLook } from './ports.ts';
+import type { LoopFerrets, LoopParts, SeatLook } from './ports.ts';
 
 const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret as FerretId });
 
 type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete'>;
 
-export function loopFerrets(ferrets: Port): LoopFerrets {
+export function loopFerrets(ferrets: Port, today: LoopParts['ferrets']): LoopFerrets {
   const look = async (ferret: string): Promise<SeatLook> => {
     // Asked first: a roster that is still loading after a restart does not know the ferret yet, which is no sign that it ended.
     const complete = (await ferrets.rosterComplete?.()) !== false;
     const seen = await ferrets.get(ferret as FerretId);
     if (seen === undefined) return { standing: complete ? 'gone' : 'live' };
-    if (seen.state === 'stopped') return { standing: 'ended' };
+    if (seen.state === 'stopped') return { standing: await today.standing(ferret) };
     // Only a ferret that has not begun waits for the machine: one that runs may say "waiting" about its own work.
     return seen.state === 'starting' && seen.waiting?.condition !== undefined
       ? { standing: 'live', waitsFor: seen.waiting.condition }
@@ -59,6 +58,6 @@ export function loopFerrets(ferrets: Port): LoopFerrets {
       }
       return left;
     },
-    leadStanding: async lead => await leadStandingOf(ferrets, lead),
+    leadStanding: async lead => await today.leadStanding(lead),
   };
 }

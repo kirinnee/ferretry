@@ -3,12 +3,12 @@
  * ONE review the next builder starts from, the story the two late checks read, and how many rounds of this run failed or were never
  * finished. "More rounds" is a new run of the same plan, so it goes on from what the runs before it learned.
  */
-import { type RoundRunRow, reviewText } from '../../../contract/index.ts';
+import { type Finding, type OpenNeed, type RoundRunRow, reviewText } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoundRecord, RoundStore } from '../round-store.ts';
 import { type Checkpoint, CheckpointSchema } from '../rounds/checkpoint.ts';
 import type { BookStore } from './book-store.ts';
-import { type NeedFacts, type RoundFindings, designOf, openNeeds, settledNeeds } from './needs.ts';
+import { type NeedFacts, type RoundFindings, designOf, openNeeds, settledNeeds, unsettled } from './needs.ts';
 import type { RedCheck, RoundStory } from './ports.ts';
 
 export const checkpointOf = (round: Pick<RoundRecord, 'checkpoint'> | undefined): Checkpoint | undefined => {
@@ -43,6 +43,16 @@ export class History {
       closed: await this.rounds.closedNeeds(task),
       rulings: await this.rounds.rulings(task),
     };
+  }
+
+  /** What a round's weighing is about: its findings, and the older open needs none of its reviewers spoke about. */
+  async toWeigh(
+    run: Pick<RoundRunRow, 'task' | 'generation'>,
+    round: Pick<RoundRecord, 'n' | 'specDigest'>,
+  ): Promise<{ readonly findings: readonly Finding[]; readonly unsettled: readonly OpenNeed[] }> {
+    const findings = await this.rounds.findings(run.task, round.n);
+    const old = openNeeds(await this.facts(run, round.specDigest ?? '', round.n - 1));
+    return { findings, unsettled: unsettled(old, findings) };
   }
 
   /** `undefined` when nothing was built on this plan before. */

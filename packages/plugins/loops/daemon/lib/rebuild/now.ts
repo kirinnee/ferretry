@@ -15,6 +15,7 @@ import type { BookStore } from './book-store.ts';
 import { History } from './history.ts';
 import type { LoopFerrets, LoopNow, LoopNowRole, LoopNowSource, LoopNowState } from './ports.ts';
 import type { SeatStore } from './seat-store.ts';
+import { stopWords } from './stop-words.ts';
 
 export interface NowDeps {
   readonly runs: RunStore;
@@ -75,7 +76,7 @@ export class NowSource implements LoopNowSource {
 
   private async state(run: RoundRunRow): Promise<LoopNowState> {
     if (run.state !== 'active') {
-      const words = run.reason ?? 'the loop is over';
+      const words = stopWords(run, await this.deps.books.read(run.task)) ?? '';
       return { kind: 'ended', how: HOW[run.state], words: words.slice(0, MAX_WORDS) };
     }
     const round = await this.deps.rounds.latestRoundMeta(run.task);

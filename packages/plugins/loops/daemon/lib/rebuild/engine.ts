@@ -42,7 +42,7 @@ import type { RoundBoard, RoundCommands, RoundGit, RoundLimits, TaskFacts } from
 import type { RunStore } from '../rounds/run-store.ts';
 import type { BookStore } from './book-store.ts';
 import { History, checkpointOf, redOf } from './history.ts';
-import { type NeedFacts, designOf, needView, openNeeds, unsettled } from './needs.ts';
+import { type NeedFacts, designOf, needView, openNeeds } from './needs.ts';
 import { type ReadPlan, goalsShown, planOf } from './plan.ts';
 import type {
   LoopChoice,
@@ -55,6 +55,7 @@ import type {
   TryRun,
 } from './ports.ts';
 import type { SeatRow, SeatStore } from './seat-store.ts';
+import { checkpointStop, limitStop } from './stop-words.ts';
 import { type Seat, type SeatPlace, type SeatState, Seats } from './seats.ts';
 
 export interface EngineDeps {
@@ -67,7 +68,8 @@ export interface EngineDeps {
   readonly choice: LoopChoice;
   readonly ferrets: LoopFerrets;
   readonly git: RoundGit;
-  readonly commands: RoundCommands;
+  /** The clean copy is made inside the try folder (`checks.ts`). */
+  readonly commands: Pick<RoundCommands, 'open'>;
   readonly limits: Pick<RoundLimits, 'gate'>;
   readonly tries: Tries;
   readonly words: SeatWords;
@@ -121,8 +123,13 @@ const tryRunOf = (run: Pick<RoundRunRow, 'task' | 'generation' | 'lead' | 'confi
   folder: run.config.folder,
 });
 
-/** What a round came to, for the reasons kept with it. */
-type Verdict = ReturnType<typeof judgeBuild>;
+/** What a round came to. `others`: what is wrong beside the open faults. */
+interface Judged {
+  readonly pass: boolean;
+  readonly reasons: readonly string[];
+  readonly faults: number;
+  readonly others: readonly string[];
+}
 
 export class RebuildEngine {
   private readonly keeper: Seats;
@@ -284,12 +291,12 @@ export class RebuildEngine {
     if (built.value.kind === 'nothing-changed')
       return await this.unfinished(step, 'the builder changed nothing: ask it why, or read its last words');
     let { sha } = built.value;
-    let checkpoint = await this.check(step, sha, turn);
+    let checkpoint = await this.check(step, folder, sha, turn);
     if (checkpoint === undefined) return 'waits';
     if (redOf(checkpoint).length > 0 && settings.quickFix.length > 0) {
       const tidy = await folder.tidy(sha, settings.quickFix, message);
       if (tidy.ok && tidy.value.kind === 'commit') {
-        const again = await this.check(step, tidy.value.sha, turn);
+        const again = await this.check(step, folder, tidy.value.sha, turn);
         if (again === undefined) return 'waits';
         [sha, checkpoint] = [tidy.value.sha, again];
       }
@@ -371,11 +378,16 @@ export class RebuildEngine {
   }
 
   /** The plan's commands on exactly this commit, in a clean copy of it. `undefined`: the round moved on while they ran. */
-  private async check(step: Step, sha: string, visit: number): Promise<Checkpoint | undefined> {
+  private async check(
+    step: Step,
+    folder: TryFolder,
+    sha: string,
+    visit: number,
+  ): Promise<Checkpoint | undefined> {
     return await runCheckpoint({
       checks: step.plan.checks,
       lead: step.run.lead,
-      folder: step.run.config.folder,
+      folder: folder.path,
       head: sha,
       commands: this.deps.commands,
       nowMs: this.deps.nowMs,
@@ -454,8 +466,7 @@ export class RebuildEngine {
     // They have all spoken: whoever still runs is asked to stop, so nothing new arrives while it is weighed.
     for (const state of states)
       if (state.kind === 'answered') await this.deps.ferrets.stopAll(state.ferret, 'the review is in');
-    const findings = await this.deps.rounds.findings(run.task, round.n);
-    const left = unsettled(openNeeds(await this.needFacts(step, round.n - 1)), findings);
+    const { findings, unsettled: left } = await this.history.toWeigh(run, round);
     if (findings.length === 0 && left.length === 0) {
       const nothing = { sha, places: [], earlier: [], keep: [] };
       await this.deps.books.record(run.task, { ...at(step), at: this.deps.nowMs() }, { kind: 'weighing', by: null, answer: nothing });
@@ -482,7 +493,7 @@ export class RebuildEngine {
       const tidy = await folder.tidy(sha, settings.quickFix, `${plan.title}\n\nBuilt for ${run.task} in round ${String(round.n)}.`);
       if (!tidy.ok) this.deps.warn('the named tools could not run', { task: run.task, error: tidy.error });
       else if (tidy.value.kind === 'commit') {
-        const checkpoint = await this.check(step, tidy.value.sha, round.visit);
+        const checkpoint = await this.check(step, folder, tidy.value.sha, round.visit);
         if (checkpoint === undefined) return 'waits';
         if (redOf(checkpoint).length === 0) {
           green = checkpoint;
@@ -494,7 +505,7 @@ export class RebuildEngine {
     const stands = (await this.deps.books.read(run.task)).tries.find(isAt(step));
     if (stands?.tidiedFrom === undefined || stands.sha === null || stands.sha === sha)
       return await this.write(step, 'weighed', { state: 'judging' });
-    const checkpoint = green ?? (await this.check(step, stands.sha, round.visit));
+    const checkpoint = green ?? (await this.check(step, folder, stands.sha, round.visit));
     if (checkpoint === undefined) return 'waits';
     return await this.write(step, 'weighed', { state: 'judging', headSha: stands.sha, checkpoint });
   }
@@ -505,7 +516,7 @@ export class RebuildEngine {
     const { run, round, settings, facts } = step;
     const sha = round.headSha;
     if (sha === null) return await this.unfinished(step, 'the build is not there any more');
-    const verdict = await this.verdict(step, sha);
+    const { faults, ...verdict } = await this.verdict(step, sha);
     if (verdict.pass) return await this.pass(step, sha);
     const played = await this.history.played(run);
     const failed = played.failed + 1;
@@ -517,18 +528,18 @@ export class RebuildEngine {
       nowMs: this.deps.nowMs(),
     });
     if (limit !== null)
-      return await this.trip(run, round, limit.reasons, `${limit.message} Open: ${verdict.reasons.join('; ')}.`, step);
+      return await this.trip(run, round, limit.reasons, limitStop(limit.message, faults, verdict.others), step);
     if (thinksNow(settings, failed)) return await this.write(step, 'think', { state: 'designing' });
-    return await this.nextRound(step, sha, verdict);
+    return await this.nextRound(step, sha, verdict.reasons);
   }
 
-  private async verdict(step: Step, sha: string): Promise<Verdict> {
+  private async verdict(step: Step, sha: string): Promise<Judged> {
     const { plan, round } = step;
     const ran = (checkpointOf(round)?.commands ?? []).filter(command => command.sha === sha);
     const passed = new Set(ran.filter(command => command.status === 'pass').map(command => command.name));
-    return judgeBuild({
+    const faults = openNeeds(await this.needFacts(step, round.n)).length;
+    const facts = {
       sha,
-      openNeeds: openNeeds(await this.needFacts(step, round.n)).length,
       checks: plan.checks.map(check => ({
         name: check.command,
         result: ran.find(command => command.name === checkName(check))?.status ?? 'missing',
@@ -536,12 +547,20 @@ export class RebuildEngine {
       goals: goalsShown(plan, passed),
       // A round is judged only after every seat has answered, or after red checks that no review was asked for.
       waiting: [],
-    });
+    };
+    const reasonsOf = (openNeeds: number): readonly string[] => {
+      const verdict = judgeBuild({ ...facts, openNeeds });
+      return verdict.pass ? [] : verdict.reasons;
+    };
+    const reasons = reasonsOf(faults);
+    return { pass: reasons.length === 0, reasons, faults, others: reasonsOf(0) };
   }
 
-  private async nextRound(step: Step, sha: string, verdict: Verdict): Promise<Went> {
-    const reasons = verdict.pass ? [] : verdict.reasons;
-    const landed = await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], undefined, { head: sha, reasons });
+  private async nextRound(step: Step, sha: string, reasons: readonly string[]): Promise<Went> {
+    const landed = await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], undefined, {
+      head: sha,
+      reasons: [...reasons],
+    });
     this.deps.changed(step.run.task);
     return landed ? 'on' : 'waits';
   }
@@ -592,15 +611,11 @@ export class RebuildEngine {
         optional: true,
       });
       if (went !== undefined) return went;
-    } else if (checked.answer !== 'go-on')
-      // No reason of the stored words fits; the nearest is that nothing gets better. What the owner reads is what the checkpointer said.
-      return await this.trip(
-        run,
-        round,
-        ['same-needs-open'],
-        `${checked.answer === 'cannot-be-reached' ? 'The goal cannot be reached this way' : 'It is not worth going on'}: ${checked.why}`,
-        step,
-      );
+    } else {
+      const stop = checkpointStop(checked);
+      // No stored reason fits; the nearest is that nothing gets better. What people read is only what the checkpointer said.
+      if (stop !== undefined) return await this.trip(run, round, ['same-needs-open'], stop, step);
+    }
     if (!book.redesigns.some(isAt(step))) {
       const went = await this.ask(step, folder, {
         slot: REDESIGN_SEAT,
@@ -613,7 +628,7 @@ export class RebuildEngine {
       });
       if (went !== undefined) return went;
     }
-    return await this.nextRound(step, sha, await this.verdict(step, sha));
+    return await this.nextRound(step, sha, (await this.verdict(step, sha)).reasons);
   }
 
   // ── seats ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────

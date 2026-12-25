@@ -5,6 +5,7 @@
  * ferrets of a finished round are still to be stopped.
  */
 import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
+import { loopRoleOf } from '../../../contract/index.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 import type { StartSeat } from '../rounds/ledger.ts';
 
@@ -22,6 +23,13 @@ export interface UnendedSeat {
   readonly ferret: string;
   readonly generation: number;
   readonly lead: string;
+}
+
+export interface SeatOfFerret {
+  readonly role: string;
+  readonly generation: number;
+  readonly round: number;
+  readonly open: boolean;
 }
 
 const PAGE = 200;
@@ -111,6 +119,20 @@ export class SeatStore {
       ],
       { entity: 'round', id: seat.task },
     );
+  }
+
+  /** The newest seat a ferret holds for a task, and whether its round is the one that is open now. */
+  async seatOf(task: string, ferret: string): Promise<SeatOfFerret | undefined> {
+    const rows = unwrap(
+      await this.db.read<Omit<SeatOfFerret, 'role' | 'open'> & { readonly slot: string; readonly open: number }>(
+        `SELECT s.slot AS slot, s.generation AS generation, s.round AS round,
+                (d.state != 'closed' AND p.state = 'active' AND p.generation = s.generation) AS open
+           FROM round_starts s JOIN rounds d ON d.task = s.task AND d.n = s.round JOIN round_runs p ON p.task = s.task
+          WHERE s.task = ? AND s.ferret = ? AND s.request_id LIKE 'rebuild:%' ORDER BY s.round DESC, s.visit DESC LIMIT 1`,
+        [task, ferret],
+      ),
+    );
+    return rows.map(({ slot, open, ...at }) => ({ ...at, role: loopRoleOf(slot), open: open === 1 }))[0];
   }
 
   /** Whether a line was already stored for the lead about this moment of the round. */
