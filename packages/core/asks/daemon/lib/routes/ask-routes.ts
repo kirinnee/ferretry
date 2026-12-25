@@ -43,6 +43,7 @@ import {
   DEFAULT_HOW_TO_RESOLVE,
   LINKS_TAB_NAME,
   linksText,
+  MAX_CONTEXT,
   MAX_WHY,
   NOTICE_BUZZ_URGENCY,
   WARDEN_RAISER,
@@ -338,25 +339,82 @@ function headingOf(
     : { title, howToResolve };
 }
 
+type AddRequest = Extract<AgendaActionRequest, { action: 'add' }>;
+
+/** A numbered Markdown list; a step of several lines keeps its later lines under its number. */
+const numbered = (lines: readonly string[]): string =>
+  lines.map((line, at) => `${at + 1}. ${line.trim().replaceAll('\n', '\n   ')}`).join('\n');
+
+/** One question as a line of the list: its words, the pick the ferret suggests, and why. */
+function questionLine(question: NonNullable<AddRequest['questions']>[number]): string {
+  const suggested = question.recommended === undefined ? '' : ` (suggested: ${question.recommended.trim()})`;
+  const why = question.why === undefined ? '' : ` — ${question.why.trim()}`;
+  return `${question.question.trim()}${suggested}${why}`;
+}
+
+/** What the page draws of an item is the words of a v2 ask; these two are where the ferret's own steps and reasons are written down. */
+const STEPS_HEADING = 'What to do, in full';
+const WHY_HEADING = 'Why, in full';
+
 /**
- * What a ferret can say on `fy agenda add` that the item cannot show yet: the steps, the questions, what happens if nobody answers and
- * by when, and the detail have no place in a v2 ask. Each is refused in one plain sentence that says where to write it instead, so that
- * nothing a ferret wrote vanishes while the command says it worked.
+ * Words that fit in a part of the item the page always draws, or else stand in full in the background (the item's context) under a
+ * heading, with one sentence in the part that says where. Nothing is cut: past what the background holds, the request is refused.
  */
-function unshownRefusal(request: Extract<AgendaActionRequest, { action: 'add' }>): string | null {
-  const sentences = [
-    request.steps === undefined
-      ? undefined
-      : '--step is not shown yet: write the steps into --where-file or --body-file',
-    request.questions === undefined
-      ? undefined
-      : '--question is not shown yet: write the question into --resolve, or into --where-file or --body-file',
-    request.impact === undefined && request.urgency === undefined
-      ? undefined
-      : '--impact and --urgency are not shown yet: write them into --why, or into --where-file',
-    request.detail === undefined ? undefined : '--detail is not shown yet: write it into --body-file',
-  ].filter((sentence): sentence is string => sentence !== undefined);
-  return sentences.length === 0 ? null : `${sentences.join('; ')}`;
+function fitted(
+  base: string,
+  extra: string | undefined,
+  max: number,
+  heading: string,
+): { text: string; spill?: string } {
+  if (extra === undefined) return { text: base };
+  const joined = base === '' ? extra : `${base}\n\n${extra}`;
+  if (joined.length <= max) return { text: joined };
+  const pointer = `The rest is written in full in the background, under "${heading}".`;
+  const text = base === '' ? pointer : `${base}\n\n${pointer}`;
+  if (text.length > max)
+    throw new NoEffectError(
+      400,
+      `the item's own words leave no room for one more sentence (at most ${max} characters): shorten ${heading === WHY_HEADING ? '--why' : '--resolve'}`,
+      'invalid',
+    );
+  return { text, spill: `${heading}:\n\n${extra}` };
+}
+
+/**
+ * The title and the words the page always draws (why, what to do) with what a v2 ask has no field of its own for written into them,
+ * in a fixed place: the steps and the questions as numbered lists after what to do; what happens if nobody answers, by when and the
+ * detail after why. The urgency is words ("before the 14:00 deploy"), not the store's number, which only a notice that asks the phone to
+ * buzz sets. `spill` holds what did not fit, for the background.
+ */
+function wordsOf(
+  kind: AskKind,
+  request: AddRequest,
+): { title: string; howToResolve: string; why: string; spill: string[] } {
+  const { title, howToResolve } = headingOf(kind, request);
+  const toDo = [
+    request.steps === undefined ? undefined : `Steps:\n${numbered(request.steps)}`,
+    request.questions === undefined ? undefined : `Questions:\n${numbered(request.questions.map(questionLine))}`,
+  ].filter((part): part is string => part !== undefined);
+  const toKnow = [
+    request.impact === undefined ? undefined : `If nobody answers: ${request.impact.trim()}`,
+    request.urgency === undefined ? undefined : `By when: ${request.urgency.trim()}`,
+    request.detail === undefined ? undefined : `In detail:\n\n${request.detail.trim()}`,
+  ].filter((part): part is string => part !== undefined);
+  // The page leaves a why out that only says the title again, or opens the ask below it: the new words then stand alone.
+  const same = squash(request.why) === squash(title) || squash(howToResolve).startsWith(squash(request.why));
+  const doing = fitted(howToResolve, toDo.length === 0 ? undefined : toDo.join('\n\n'), MAX_WHY, STEPS_HEADING);
+  const knowing = fitted(
+    same && toKnow.length > 0 ? '' : request.why,
+    toKnow.length === 0 ? undefined : toKnow.join('\n\n'),
+    MAX_WHY,
+    WHY_HEADING,
+  );
+  return {
+    title,
+    howToResolve: doing.text,
+    why: knowing.text,
+    spill: [doing.spill, knowing.spill].filter((part): part is string => part !== undefined),
+  };
 }
 
 /**
@@ -366,11 +424,11 @@ function unshownRefusal(request: Extract<AgendaActionRequest, { action: 'add' }>
  */
 function linksBeside(request: Extract<AgendaActionRequest, { action: 'add' }>) {
   const kind = kindOf(request);
-  const { title, howToResolve } = headingOf(kind, request);
+  const { title, howToResolve, why: whyText } = wordsOf(kind, request);
   // The page leaves a why out that only says the title again, or opens the ask below it.
-  const why = squash(request.why);
+  const why = squash(whyText);
   const repeated = why === squash(title) || squash(howToResolve).startsWith(why);
-  const shown = [request.whereWeAre, repeated ? undefined : request.why, kind === 'notice' ? undefined : howToResolve]
+  const shown = [request.whereWeAre, repeated ? undefined : whyText, kind === 'notice' ? undefined : howToResolve]
     .filter(text => text !== undefined)
     .join('\n');
   return (request.links ?? []).filter(link => !holds(shown, link.target));
@@ -709,16 +767,23 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       const refused = await subFerretRefusal(ctx.subFerrets, caller, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
-    const unshown = unshownRefusal(request);
-    if (unshown !== null) throw new NoEffectError(400, unshown, 'not_shown');
     const kind = kindOf(request);
     const focused = caller === undefined ? null : await ctx.focus.focusOf(ferret).catch(() => null);
     const task = request.task?.id ?? focused?.id;
+    const words = wordsOf(kind, request);
+    const background = [contextOf(request).context, ...words.spill].filter(part => part !== undefined).join('\n\n');
+    if (background.length > MAX_CONTEXT)
+      throw new NoEffectError(
+        400,
+        `the background of this item is ${background.length} characters; the most is ${MAX_CONTEXT}. Nothing is cut: shorten the steps, the questions, the impact or the detail`,
+        'invalid',
+      );
     const input: RaiseInput = {
       kind,
-      ...headingOf(kind, request),
-      why: request.why,
-      ...contextOf(request),
+      title: words.title,
+      howToResolve: words.howToResolve,
+      why: words.why,
+      ...(background === '' ? {} : { context: background }),
       ...(request.recommendation === undefined
         ? {}
         : {
