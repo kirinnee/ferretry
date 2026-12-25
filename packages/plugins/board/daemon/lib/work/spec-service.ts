@@ -70,6 +70,7 @@ import {
 } from './spec-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
+import { isStandingTopic, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
 
 export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
@@ -110,7 +111,9 @@ export interface SpecAsks {
   approval(draft: SpecApprovalDraft): Promise<void>;
   autonomy(draft: AutonomyDraft): Promise<void>;
   /** Ends the ask of an entry: closes it while it is open, or, once the owner answered it, records how that answer came out. */
-  withdraw(entry: string, reason: SpecClose): Promise<void>;
+  withdraw(entry: string, reason: SpecClose, note?: string): Promise<void>;
+  /** Whether an entry's agenda was raised already, in ANY state (open, answered, closed without a pick, archived): one keyed look. */
+  raised(entry: string): Promise<boolean>;
   /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
   open(entry: string): Promise<string | undefined>;
 }
@@ -274,6 +277,8 @@ export class SpecService {
     caller: BoardCaller,
     requestId?: string,
   ): Promise<WorkSpecResponse> {
+    // Whether the plan THIS yes is about needed the owner (a plan the lead could have approved is no plan "that needed a yes").
+    let neededOwner = false;
     const done = await this.act(id, caller, requestId, { approve: request }, async (held, context) => {
       const work = this.requireTriaged(held);
       const spec = work.spec;
@@ -289,6 +294,7 @@ export class SpecService {
         );
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
+      neededOwner = decided.approver === 'owner';
       return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
@@ -311,6 +317,9 @@ export class SpecService {
         ...(requestId === undefined ? {} : { requestId }),
       });
     }
+    // The topic's own word comes AFTER the owner's yes (and after the lead was told), as its own item, never before: only the owner's yes
+    // to a plan that needed him can be the second one.
+    if (caller.kind === 'owner' && neededOwner) await this.topicWord(done.task, caller);
     return done.response;
   }
 
@@ -684,13 +693,16 @@ export class SpecService {
     const work = task.work as WorkBlock;
     const topic = (await this.topTask(task)).work?.topic;
     const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic);
+    // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
+    // before the topic stopped asking must not open anything for every plan of the whole project.
+    const word = topic !== undefined && isStandingTopic(topic) ? 'ask' : fields?.autonomy;
     const result = whoApproves(
       approvalInputOf(
         {
           kind: work.kind,
           subject: 'spec',
           idea: ideaOf(task, markdown, fields),
-          autonomy: fields?.autonomy ?? 'ask',
+          autonomy: word ?? 'ask',
           riskTags: work.triage?.risk.tags ?? [],
           // A bound is crossed when its discovery ended at it, or a replacement moved it: both are recorded with the work.
           crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
@@ -700,7 +712,7 @@ export class SpecService {
         markdown,
       ),
     );
-    return { approver: result.approver, reasons: result.reasons, topic, autonomy: fields?.autonomy };
+    return { approver: result.approver, reasons: result.reasons, topic, autonomy: word };
   }
 
   /**
@@ -792,15 +804,12 @@ export class SpecService {
   private async ensureAsks(task: Task, caller: BoardCaller): Promise<void> {
     const spec = task.work?.spec;
     if (spec === undefined) return;
-    // The topic's word does not depend on whether THIS spec needs a yes: a spec that runs on, and every other way a task reaches work, ask it too.
-    await this.topicWord(task, caller);
     if (task.work?.stage !== 'spec' || spec.approved !== undefined) return;
     let decided = await this.decide(task, spec.markdown ?? '');
     if (decided.topic === undefined && decided.approver === 'owner') {
       // Not started from a topic of its own: the project's one standing approvals topic carries it (the top task holds the topic).
       if (await this.putOnStandingTopic(task, caller)) {
         const placed = (await this.ports.store.get(task.id)) ?? task;
-        await this.topicWord(placed, caller);
         decided = await this.decide(placed, spec.markdown ?? '');
       }
     }
@@ -870,16 +879,43 @@ export class SpecService {
   }
 
   /**
-   * The topic's own word ("keep going on its own / ask me every time"), raised when work first starts on the topic: the first task
-   * to reach a spec or work, whichever way it got there. Once per topic (the agenda's entry is the topic's), and only while the topic
-   * has no word yet. A task with no topic has none to ask; a question that cannot be raised is a note, never a failed move.
+   * The topic's own word ("keep going on its own / ask me every time"), raised only by the rule in `topic-word-rule.ts`: not at the first
+   * plan of a topic ("ask me every time" is the default and needs no question), but after the owner's yes to the SECOND plan that needed
+   * one, and never once the topic has a word. Once per topic (the agenda's entry is the topic's). A task with no topic has none to ask; a
+   * question that cannot be raised is a note, never a failed move. Called only after the owner's yes to a plan that needed him.
    */
-  async topicWord(task: Task, caller: BoardCaller): Promise<void> {
+  private async topicWord(task: Task, caller: BoardCaller): Promise<void> {
     try {
-      const topic = (await this.topTask(task)).work?.topic;
+      const top = await this.topTask(task);
+      const topic = top.work?.topic;
+      // Never on the project's standing approvals topic (its word would hold for every plan of the whole project): recognised, never made.
       if (topic === undefined) return;
+      if (isStandingTopic(topic)) {
+        // A question raised there before this rule and still open is closed: the owner is not asked something that has no effect.
+        await this.asks.withdraw(autonomyEntry(topic), 'withdrawn', STANDING_TOPIC_NOTE).catch(() => undefined);
+        return;
+      }
       const fields = await this.topics.fieldsOf(topic);
       if (fields?.autonomy !== undefined) return;
+      // Asked once: the agenda of the topic's word, in whatever state it stands (open, answered, closed without a pick), is never raised again,
+      // and the whole board is not read for it.
+      if (await this.asks.raised(autonomyEntry(topic))) return;
+      const cards = (await this.ports.store.read('all')).cards;
+      const byId = new Map(cards.map(card => [card.id as string, card]));
+      const topOf = (card: Task): Task => {
+        let current = card;
+        for (let steps = 0; current.parent !== null && steps < 64; steps += 1) {
+          const next = byId.get(current.parent.id as string);
+          if (next === undefined) break;
+          current = next;
+        }
+        return current;
+      };
+      const onTopic = cards
+        .filter(card => card.work?.spec !== undefined && topOf(card).work?.topic?.id === topic.id)
+        .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
+      if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
+        return;
       await this.asks.autonomy({ topic });
     } catch (error) {
       await this.noteFailure(
