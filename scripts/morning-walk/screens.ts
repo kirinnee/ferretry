@@ -11468,6 +11468,49 @@ async function s105(rig: Rig, w: World): Promise<void> {
           if (seenStopped.size > 0) api.broken('a hint text was typed while the question still stood');
         }
       }
+      if (rows.includes('NH')) {
+        // NH: the ordinary No WITHOUT any freeze, three times: does the hint reach the model as a message exactly once, and is the prompt box empty afterwards?
+        for (let n = 1; n <= 3; n += 1) {
+          const tag = `yesNHx${String(n)}x${String(Date.now() % 100000)}`;
+          const id = await newFerret(rig, m, `Yes NH${String(n)}`, 'Wait for my next message.');
+          await sleep(5000);
+          const t0 = Date.now();
+          await rig.sayAs(m, id, `PERMIT: rm -rf made-up-folder ## ${tag}`, 'owner');
+          for (let i = 0; i < 400 && !(await standsNow(id)); i += 1) await sleep(60);
+          const boxes: string[] = [];
+          for (let i = 0; i < 60; i += 1) {
+            await sleep(1000);
+            const lines = paneOfId(id).split('\n');
+            const last = lines.filter(l => /^❯ /u.test(l) && !/^❯ \d\./u.test(l)).pop();
+            const p = last === undefined ? '' : flat(last).slice(0, 90);
+            boxes.push(/PERMIT:|Read the file/u.test(p) ? '' : p);
+          }
+          const firstText = boxes.findIndex(x => x !== '');
+          const lastText = boxes.map(x => x !== '').lastIndexOf(true);
+          let modelLines: string[] = [];
+          try {
+            modelLines = readFileSync('/tmp/mw-real-model.log', 'utf8')
+              .split('\n')
+              .filter(l => l.includes(tag) || l.includes('Warden declined'));
+            mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+            writeFileSync(
+              join(rig.out, 'yes-frames', `NH${String(n)}-model.log`),
+              readFileSync('/tmp/mw-real-model.log', 'utf8'),
+            );
+            writeFileSync(join(rig.out, 'yes-frames', `NH${String(n)}-pane-end.txt`), paneOfId(id));
+          } catch {
+            /* a help only */
+          }
+          const sent = modelLines.filter(l => l.includes('Warden declined')).length;
+          const wl = warden(new Date(t0 - 3000).toISOString());
+          row(
+            `NH${String(n)}`,
+            `dangerous 'rm -rf made-up-folder', NO freeze, watched 60 s | text in the prompt box from second ${String(firstText)} to second ${String(lastText)}: ${boxes.find(x => x !== '') ?? 'NONE'} | box at second 60: ${boxes[59] === '' ? 'EMPTY' : boxes[59]} | model requests that contain the hint: ${String(sent)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ')} | wanted: the hint reaches the model once as a message, the box is empty afterwards`,
+          );
+          if (sent !== 1 || boxes[59] !== '')
+            api.broken('the hint did not reach the model exactly once, or the box is not empty');
+        }
+      }
       if (rows.includes('SY')) {
         // SY: a dangerous question while Claude's own screen is frozen (kill -STOP): NO hint text may stand in the prompt box while the question still stands, one hint after it is gone
         const tag = `yesSYx${String(Date.now() % 100000)}`;
