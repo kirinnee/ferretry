@@ -9,9 +9,9 @@
  * quota reading says "usage unknown".
  */
 import { useFerretWorkspace, useOptionalRouter } from '@ferretry/app';
-import { Loading, RouteLink } from '@ferretry/app/ui';
+import { Loading, RouteLink, usePanelOnScreen } from '@ferretry/app/ui';
 import { type FerretLiveRead, FerretLiveReadSchema } from '@ferretry/core-ferrets/contract';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   type AnalyticsRawSession,
   type CostFigure,
@@ -49,8 +49,11 @@ type Live =
  */
 function useLive(client: UsageClient, subject: string | undefined): Live {
   const [live, setLive] = useState<Live>({ kind: 'loading' });
+  // Not read while the panel is not on show; read once at once when it is shown again, the last answer standing meanwhile.
+  const onScreen = usePanelOnScreen();
+  const readFor = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (subject === undefined) return;
+    if (subject === undefined || !onScreen) return;
     let current = true;
     const read = (): void => {
       client.call('GET /v1/ferrets/:ferretId/live', { params: { ferretId: subject } }).then(
@@ -64,14 +67,15 @@ function useLive(client: UsageClient, subject: string | undefined): Live {
         },
       );
     };
-    setLive({ kind: 'loading' });
+    if (readFor.current !== subject) setLive({ kind: 'loading' });
+    readFor.current = subject;
     read();
     const timer = setInterval(read, LIVE_POLL_MS);
     return () => {
       current = false;
       clearInterval(timer);
     };
-  }, [client, subject]);
+  }, [client, subject, onScreen]);
   return live;
 }
 

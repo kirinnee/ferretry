@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { absoluteTime, clockOfInstant } from '@ferretry/app';
-import { Button, Loading, useBusyAction } from '@ferretry/app/ui';
+import { Button, Loading, useBusyAction, usePanelOnScreen } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useConversationClient, useConversationDaemon } from '../client.ts';
 import type { SendOutbox } from '../composer/send-outbox.ts';
@@ -642,9 +642,13 @@ function QueuePage({
   const [unread, setUnread] = useState(false);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick(value => value + 1), []);
+  // The panel behind another tab asks nothing (the chat joins its own queue read, so a message queued elsewhere still shows there);
+  // shown again, it reads at once and then every `POLL_MS`.
+  const onScreen = usePanelOnScreen();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` re-reads after an edit or cancel.
   useEffect(() => {
+    if (!onScreen) return;
     let live = true;
     const read = async (): Promise<void> => {
       // Every poll is numbered, and only the newest one still in the air may commit: a slower, older answer that
@@ -679,7 +683,7 @@ function QueuePage({
       live = false;
       clearInterval(timer);
     };
-  }, [client, ferretId, tick]);
+  }, [client, ferretId, tick, onScreen]);
 
   const sections = useMemo(
     () => queueSections(ferretRows(daemon, ferretId, ferretId, queue?.messages ?? [], outbox)),

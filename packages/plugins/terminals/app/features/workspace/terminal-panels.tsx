@@ -3,6 +3,7 @@
  * pane, live, from today's Console tab) and the Processes list. Each reads through this half's client by route key.
  */
 
+import { usePanelOnScreen } from '@ferretry/app/ui';
 import type { PanelIntent, PluginClient } from '@ferretry/kernel/manifest';
 import { createElement, type ReactNode, useMemo, useState } from 'react';
 import { SessionTerminalDeck, type TerminalDeckDependencies } from '../../components/session-terminal-deck.tsx';
@@ -67,7 +68,8 @@ export function ConsolePanel({ connection, subject, client }: PanelBase) {
 /** What runs under the ferret, polled through this half's client. */
 export function ProcessesPanel({ connection, subject, client }: PanelBase) {
   const scope = useMemo(() => daemonSessionScope(connection, subject), [connection, subject]);
-  const { state, refresh } = useSessionProcesses({ connection, scope, client, visible: true });
+  // On show: read quickly. Behind another tab it keeps only the count (the tab row's own), once a minute.
+  const { state, refresh } = useSessionProcesses({ connection, scope, client, visible: usePanelOnScreen() });
   const [openId, setOpenId] = useState<string | null>(null);
   return createElement(ProcessesSurface, {
     connection,

@@ -4,7 +4,7 @@ import {
   useWorkspaceInstanceList,
   useWorkspaceInstances,
 } from '@ferretry/app';
-import { Button, Loading } from '@ferretry/app/ui';
+import { Button, Loading, usePanelOnScreen } from '@ferretry/app/ui';
 /**
  * BACKGROUND JOBS, under the Processes list (docs/jobs.md): the commands the keeper runs for this ferret — name, state, age, exit
  * code — and, opened, the tail of each one's log. A job is not a process of the agent's: it lives in the daemon-owned tmux
@@ -22,6 +22,8 @@ import type { DaemonSessionScope } from '../../shell.ts';
 
 const JOBS_POLL_MS = 3_000;
 const JOB_LOG_POLL_MS = 1_500;
+/** The list is the tab row's (a background job is a tab): behind another tab it is read this often, no faster. */
+const JOBS_HIDDEN_POLL_MS = 60_000;
 const JOB_LOG_TAIL_LINES = 200;
 
 export interface JobsSectionProps {
@@ -134,8 +136,10 @@ function JobLog({
   );
 }
 
-export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_MS }: JobsSectionProps) {
+export function JobsSection({ client, scope, now = Date.now, pollMs: onShowPollMs = JOBS_POLL_MS }: JobsSectionProps) {
   const owner = useWorkspaceInstances();
+  const onScreen = usePanelOnScreen();
+  const pollMs = onScreen ? onShowPollMs : Math.max(onShowPollMs, JOBS_HIDDEN_POLL_MS);
   const [list, setList] = useState<JobListView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -275,7 +279,14 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
                 </Button>
               )}
             </div>
-            {openId === job.id ? <JobLog client={client} job={job} pollMs={JOB_LOG_POLL_MS} scope={scope} /> : null}
+            {openId === job.id ? (
+              <JobLog
+                client={client}
+                job={job}
+                pollMs={onScreen ? JOB_LOG_POLL_MS : JOBS_HIDDEN_POLL_MS}
+                scope={scope}
+              />
+            ) : null}
           </li>
         ))}
       </ul>

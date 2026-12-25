@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useDocumentVisible } from '@ferretry/app/ui';
+import { useDocumentVisible, usePanelOnScreen } from '@ferretry/app/ui';
 import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import type { ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
@@ -112,6 +112,8 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
 export function useContextPanelVisible(ferret: string) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [shown, setShown] = useState(false);
+  // The slot knows which panel is on show: a panel that is not is not asked for anything, whatever its own boxes say.
+  const onScreen = usePanelOnScreen();
   useEffect(() => {
     if (ferret === '' || ref.current === null) return;
     const ancestors: HTMLElement[] = [];
@@ -133,5 +135,5 @@ export function useContextPanelVisible(ferret: string) {
       window.removeEventListener('resize', check);
     };
   }, [ferret]);
-  return { ref, shown };
+  return { ref, shown: shown && onScreen };
 }

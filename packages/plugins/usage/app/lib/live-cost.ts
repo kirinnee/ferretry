@@ -4,7 +4,8 @@
  * Every figure is an API-equivalent estimate (the daemon says so in `note`); a ferret the daemon has not read yet is
  * `pending` with a sentence, never a 0, and a daemon that cannot answer is `unavailable`, which the card says in words.
  */
-import { useEffect, useState } from 'react';
+import { usePanelOnScreen } from '@ferretry/app/ui';
+import { useEffect, useRef, useState } from 'react';
 import { type CostFigure, type CostSession, costWords, type LiveCost, LiveCostSchema } from '../../contract/index.ts';
 import { usdText } from '../features/context/format.ts';
 import type { UsageClient } from '../shell.ts';
@@ -40,8 +41,11 @@ export const spendText = (
 
 export function useLiveSpend(client: UsageClient, subject: string | undefined): LiveSpend {
   const [spend, setSpend] = useState<LiveSpend>({ kind: 'loading' });
+  // Not read while the panel is not on show; read once at once when it is shown again, the last answer standing meanwhile.
+  const onScreen = usePanelOnScreen();
+  const readFor = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (subject === undefined) return;
+    if (subject === undefined || !onScreen) return;
     const abort = new AbortController();
     const read = (): void => {
       fetchLiveCost(client, subject, abort.signal).then(
@@ -54,13 +58,14 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
         },
       );
     };
-    setSpend({ kind: 'loading' });
+    if (readFor.current !== subject) setSpend({ kind: 'loading' });
+    readFor.current = subject;
     read();
     const timer = setInterval(read, LIVE_COST_POLL_MS);
     return () => {
       abort.abort();
       clearInterval(timer);
     };
-  }, [client, subject]);
+  }, [client, subject, onScreen]);
   return spend;
 }

@@ -27,7 +27,7 @@ import type { DaemonConnection, DaemonSessionScope } from '../../shell.ts';
 /** How often the list is read while the tab is on screen. */
 const PROCESS_LIST_POLL_MS = 2_000;
 /** How often it is read while another tab is on screen — enough to keep the count on the tab honest. */
-const PROCESS_LIST_BACKGROUND_POLL_MS = 15_000;
+const PROCESS_LIST_BACKGROUND_POLL_MS = 60_000;
 /** How often an open row's output is read. */
 const PROCESS_OUTPUT_POLL_MS = 1_000;
 

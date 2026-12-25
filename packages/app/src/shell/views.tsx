@@ -13,6 +13,7 @@ import { insertInDeclaredOrder, type PanelRef, type ScreenRef } from '../layout/
 import { isRequiredPanel, REQUIRED_WHOLE_SLOTS } from '../layout/required-parts.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
+import { PanelOnScreenProvider } from '../ui/hooks/use-panel-on-screen.tsx';
 import { Reported } from '../ui/reported.tsx';
 import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../loading/panels.tsx';
 import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
@@ -405,25 +406,29 @@ export function PanelSlot({
             {phone !== undefined &&
             mountEarly?.(panel) !== true &&
             !shownBefore.has(`${panel.plugin}.${panel.id}`) &&
-            phone.active !== `${panel.plugin}.${panel.id}` ? null : panel.walled === true ? (
-              <FetchedPanel
-                daemon={daemon}
-                panel={panel.id}
-                plugin={panel.plugin}
-                {...(subject === undefined ? {} : { subject })}
-              />
-            ) : (
-              <PluginView
-                daemon={daemon}
-                plugin={panel.plugin}
-                section="panels"
-                id={panel.id}
-                props={subject === undefined ? { ...props } : { ...props, subject }}
-                shared
-                {...(onPanelFailed === undefined
-                  ? {}
-                  : { onUnavailable: () => onPanelFailed(`${panel.plugin}.${panel.id}`) })}
-              />
+            phone.active !== `${panel.plugin}.${panel.id}` ? null : (
+              <PanelOnScreenProvider onScreen={phone === undefined || phone.active === `${panel.plugin}.${panel.id}`}>
+                {panel.walled === true ? (
+                  <FetchedPanel
+                    daemon={daemon}
+                    panel={panel.id}
+                    plugin={panel.plugin}
+                    {...(subject === undefined ? {} : { subject })}
+                  />
+                ) : (
+                  <PluginView
+                    daemon={daemon}
+                    plugin={panel.plugin}
+                    section="panels"
+                    id={panel.id}
+                    props={subject === undefined ? { ...props } : { ...props, subject }}
+                    shared
+                    {...(onPanelFailed === undefined
+                      ? {}
+                      : { onUnavailable: () => onPanelFailed(`${panel.plugin}.${panel.id}`) })}
+                  />
+                )}
+              </PanelOnScreenProvider>
             )}
           </div>
         ))}
