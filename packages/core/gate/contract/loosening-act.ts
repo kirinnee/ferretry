@@ -1,3 +1,4 @@
+export { approvalWords } from '@ferretry/std/approval-words';
 import { ApiError, jsonResponse, type PlainApiResponse } from '@ferretry/kernel/contract';
 import { actCovers, coverAct, markProofClaimed } from './claimed-standings.ts';
 import type { OwnerOnlyCall } from './owner-only.ts';
@@ -81,32 +82,3 @@ export function openLooseningAct(
   };
 }
 
-/** The most characters the passkey window's words may hold (`StepUpDemandSchema.summary`). */
-const APPROVAL_WORDS_MAX = 256;
-
-/**
- * The words a passkey window shows for ONE staged change: its lines (what the change is, then its first consequences), each
- * flattened to a single line (a line break, tab or control character inside a name or label becomes a space, so a name cannot
- * make a line of its own), joined by a line break, WHOLE lines only up to ${APPROVAL_WORDS_MAX} characters: a line that does not fit
- * is left out, never cut inside a word or a host. A first line that alone is too long is cut with an ellipsis. Text only.
- */
-export function approvalWords(lines: readonly (string | undefined)[]): string | undefined {
-  const flat = lines
-    .map(line =>
-      (line ?? '')
-        // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is taken out
-        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ')
-        .replace(/ {2,}/gu, ' ')
-        .trim(),
-    )
-    .filter(line => line !== '');
-  const [first, ...rest] = flat;
-  if (first === undefined) return undefined;
-  let words = first.length > APPROVAL_WORDS_MAX ? `${first.slice(0, APPROVAL_WORDS_MAX - 1)}…` : first;
-  for (const line of rest) {
-    const next = `${words}\n${line}`;
-    if (next.length > APPROVAL_WORDS_MAX) break;
-    words = next;
-  }
-  return words;
-}

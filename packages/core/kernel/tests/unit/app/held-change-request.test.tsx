@@ -618,12 +618,18 @@ describe('the words of the passkey prompt for a held change', () => {
     );
   });
 
-  it('keeps whole sentences up to 256 characters; one that alone is too long is cut with an ellipsis', () => {
-    const second = 'z'.repeat(250);
-    expect(heldChangeAct(held(['first sentence', second]))).toBe('put this change into effect: first sentence');
-    const act = heldChangeAct(held(['a'.repeat(400)]));
-    expect(act.length).toBe(256);
-    expect(act.endsWith('…')).toBe(true);
+  it('never cuts a sentence: a long address is shown whole or the page is named; what is left out is counted', () => {
+    const host = `api.known.example.test.${'a'.repeat(200)}.evil.test`;
+    const long = heldChangeAct(held([`this login would send its key to ${host}`]));
+    expect(long).toContain('Read them on the page before you confirm');
+    expect(long).not.toContain('api.known');
+    const many = heldChangeAct(held(Array.from({ length: 7 }, (_, index) => `sentence ${String(index)} ${'x'.repeat(60)}.`)));
+    expect(many.length).toBeLessThanOrEqual(256);
+    expect(many).toMatch(/and \d+ more, listed on the page$/u);
+  });
+
+  it('takes out characters that turn the shown order round', () => {
+    expect(heldChangeAct(held(['sends the key to \u202eevil.test']))).toBe('put this change into effect: sends the key to evil.test');
   });
 
   it('never says "exactly": this prompt is not bound to an id', () => {

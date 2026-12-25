@@ -9,6 +9,7 @@
     "./yaml": "./src/yaml-text.ts",
     "./secret-reference": "./src/secret-reference.ts",
     "./compaction-line": "./src/compaction-line.ts",
+    "./approval-words": "./src/approval-words.ts",
     "./credential-words": "./src/credential-words/index.ts",
     "./testing/linear-time": "./testing/linear-time.ts",
     "./pairing-screen": "./src/pairing-screen.ts",

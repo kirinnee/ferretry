@@ -32,6 +32,7 @@ import {
   useRegisterRequestKind,
 } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
+import { approvalWords } from '@ferretry/std/approval-words';
 import { useMemo, useState } from 'react';
 import { ConfigChanged } from '../../contract/index.ts';
 import type { KernelClient } from '../lib/client.ts';
@@ -69,39 +70,14 @@ const DECIDED_STAYS_MS = 3_000;
 /** The shell's passkey prompt for putting one held edit into effect: `true` once the person confirmed. */
 export type AskPasskey = (pending: ConfigPending) => Promise<boolean>;
 
-/** One line: a line break, tab or other control character inside a name becomes a space, runs of spaces become one. */
-const flatLine = (text: string): string =>
-  [...text]
-    .map(char => {
-      const code = char.codePointAt(0) ?? 0;
-      return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-    })
-    .join('')
-    .replace(/ {2,}/gu, ' ')
-    .trim();
-
-/** The most characters the words of a passkey prompt hold. */
-const ACT_WORDS_MAX = 256;
-
 /**
- * What the passkey prompt says it is for: the held change's OWN sentences (the ones the card draws), never a path. Each sentence is
- * flattened to one line (a line break or control character inside a name becomes a space), and only WHOLE sentences are kept up to
- * ${ACT_WORDS_MAX} characters; a first sentence that alone is too long is cut with an ellipsis. This prompt is not bound to one staged
- * id, so it never says "exactly": the dialog says that by itself, only when it is bound.
+ * What the passkey prompt says it is for: the held change's OWN sentences (the ones the card draws), never a path, by the one rule
+ * every passkey window uses (`approvalWords`): a sentence is never cut, what does not fit is said as "and N more, listed on the
+ * page", invisible and reordering characters are taken out. This prompt is not bound to one staged id, so it never says "exactly":
+ * the dialog says that by itself, only when it is bound.
  */
 export function heldChangeAct(pending: ConfigPending): string {
-  const lead = 'put this change into effect';
-  const sentences = pending.changes.map(sentence => flatLine(sentence)).filter(sentence => sentence !== '');
-  const [first, ...rest] = sentences;
-  if (first === undefined) return lead;
-  let act = `${lead}: ${first}`;
-  if (act.length > ACT_WORDS_MAX) return `${act.slice(0, ACT_WORDS_MAX - 1)}…`;
-  for (const sentence of rest) {
-    const next = `${act} ${sentence}`;
-    if (next.length > ACT_WORDS_MAX) break;
-    act = next;
-  }
-  return act;
+  return approvalWords(pending.changes, { prefix: 'put this change into effect: ', separator: ' ' }) ?? 'put this change into effect';
 }
 
 /** One held edit: what it changes, who made it, and the two acts. */
