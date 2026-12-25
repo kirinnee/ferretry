@@ -140,6 +140,23 @@ describe('the sweep asking the model about a quiet ferret', () => {
     should(subject.judged.length).equal(1);
   });
 
+  it('should still ask when only the load holds optional work, and nothing when the daemon itself is late', async () => {
+    // Arrange
+    const subject = config();
+    let daemonLate = false;
+    const asker = new WardenStuckAsker({ ...subject.ports, investigationsHeld: () => true, jevHeld: () => daemonLate });
+
+    // Act
+    const underLoad = await asker.ask(look());
+    daemonLate = true;
+    const late = await asker.ask(look());
+
+    // Assert
+    should(underLoad.verdict).equal('stuck');
+    should(late).deepEqual({ verdict: 'unavailable' });
+    should(subject.judged.length).equal(1);
+  });
+
   it('should ask nothing when pressure rises while the screen is being scrubbed', async () => {
     // Arrange
     let held = false;

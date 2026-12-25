@@ -260,6 +260,8 @@ function noticed<Port extends { add(notice: { readonly sessionId: string }): Pro
 export function harness(
   options: {
     readonly investigationsHeld?: () => boolean;
+    /** Jev's one small question: held for the daemon's own lateness or memory only. Unset: it follows `investigationsHeld`. */
+    readonly jevHeld?: () => boolean;
     readonly config?: unknown;
     readonly state?: unknown;
     readonly fleet?: readonly WardenFleetSession[];
@@ -402,6 +404,7 @@ export function harness(
 
   const ports: WardenSweepPorts = {
     ...(options.investigationsHeld === undefined ? {} : { investigationsHeld: options.investigationsHeld }),
+    ...(options.jevHeld === undefined ? {} : { jevHeld: options.jevHeld }),
     guard: settings => {
       guardSettings.push(settings);
       return {
