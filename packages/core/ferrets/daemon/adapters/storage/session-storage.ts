@@ -917,10 +917,14 @@ export class DaemonStorage {
   async tailRecords(
     id: SessionId,
     maxBytes = 64 * 1024,
-  ): Promise<readonly { readonly type: string; readonly data: unknown }[]> {
+  ): Promise<readonly { readonly type: string; readonly data: unknown; readonly time?: string }[]> {
     this.assertOpen();
     const read = await this.state.tail(FerretHistoryFiles, { maxBytes, name: id });
-    return read.records.map(record => ({ type: String(record.type), data: record.data }));
+    return read.records.map(record => ({
+      type: String(record.type),
+      data: record.data,
+      ...(typeof record.time === 'string' ? { time: record.time } : {}),
+    }));
   }
 
   async appendHistory(id: SessionId, type: string, data: unknown): Promise<SessionEvent> {

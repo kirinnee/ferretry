@@ -291,6 +291,7 @@ export class SessionFiles {
       },
       revive: async (ferret, request) => await this.revive(parseSessionId(ferret), request),
       exitedFrom: async ferret => await this.exitedFrom(parseSessionId(ferret)),
+      resumedAt: async ferret => await this.resumedAt(parseSessionId(ferret)),
       turns: async (ferret, options) => {
         const id = parseSessionId(ferret);
         return await this.turnStore(id).list(id, options);
@@ -415,6 +416,19 @@ export class SessionFiles {
         return undefined;
       const from = (records[at]?.data as { readonly from?: unknown } | undefined)?.from;
       return typeof from === 'string' ? from : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The time of the latest `session.resumed` line at the end of the journal FILE (`undefined` when there is none, it has no time,
+   * or the read fails). It is the instant the ferret was brought back with its conversation: written after the launch succeeded.
+   */
+  private async resumedAt(id: SessionId): Promise<string | undefined> {
+    try {
+      const records = await this.deps.storage.tailRecords(id);
+      return records.findLast(record => record.type === 'session.resumed')?.time;
     } catch {
       return undefined;
     }
