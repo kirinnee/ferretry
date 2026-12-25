@@ -225,7 +225,7 @@ export async function bootRealDaemon(
       headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
       body: JSON.stringify({
         path: 'connections.yaml',
-        text: `direct:\n  host: 127.0.0.1\n  port: 0\n`,
+        text: `direct:\n  host: 127.0.0.1\n  port: 0\nrelay:\n  - source: discovery\n    enabled: false\n`,
       }),
     });
     if (!put.ok) throw new Error(`naming the port failed (${String(put.status)}): ${await put.text()}`);
