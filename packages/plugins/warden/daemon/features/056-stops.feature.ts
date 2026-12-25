@@ -3,6 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { STOP_ACK_COMMAND, WardenStopAcked, WardenStopNeedsOwner } from '../../contract/index.ts';
 import { StateStops, stopRoutes } from '../adapters/index.ts';
+import { limitedFerrets, withRateLimited } from '../fleet.ts';
 import { contributeRoutes } from '../lib/feature-routes.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
@@ -28,14 +29,18 @@ function register({
   agenda,
   machineNotices,
   fleetNow,
+  ferrets,
   currentConfig,
   late,
 }: Pick<
   WardenContext,
-  'host' | 'kernel' | 'conversation' | 'agenda' | 'machineNotices' | 'fleetNow' | 'currentConfig' | 'late'
+  'host' | 'kernel' | 'conversation' | 'agenda' | 'machineNotices' | 'fleetNow' | 'ferrets' | 'currentConfig' | 'late'
 >) {
   const ladder = new StopLadderService({
-    fleet: fleetNow,
+    // The same fleet the sweep reads: a ferret parked on a usage limit reads `rate_limited` (Ferrets' own summary has no such state),
+    // so a limited parent is passed over, and a limited ferret is SEEN stopped and its limit ending is its going on again.
+    fleet: async () =>
+      withRateLimited(await fleetNow(), await limitedFerrets(ferrets, await late.waitingForReset(), true)),
     ask: async (parent, message, sendId) => {
       // The same holds as the lead teller: a surface a person holds is theirs, and an unreadable hold is a hold.
       if (host.accounts?.()?.ownerHold?.(parent) !== false)
@@ -53,6 +58,20 @@ function register({
         throw new StopQuestionKept('the question is kept in its queue, not delivered yet');
       throw new Error('the question has no confirmed delivery');
     },
+    // The chain line of a stop with no room (`tellLeads`): the passive live-lead route of the lead teller, never a turn, never a revive.
+    tell: async (lead, message, sendId) => {
+      if (host.accounts?.()?.ownerHold?.(lead) !== false)
+        throw new Error('the lead surface is held, or the hold cannot be read');
+      if (late.outage?.offlineKnown() === true) throw new Error('offline: nothing was sent');
+      const sent = await conversation.send(
+        lead as FerretId,
+        { kind: 'warden', delivery: 'live-lead' },
+        { message, sendId, label: 'action' },
+      );
+      if (!sent.ok || sent.value.fate !== 'delivered')
+        throw new Error('the chain line has no confirmed passive inbox receipt');
+    },
+    offline: () => late.outage?.offlineKnown() === true,
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     wardenOn: async () => (await currentConfig()).enabled,
     ownerList: async stops => {
@@ -67,7 +86,7 @@ function register({
           subject: stops.length === 1 ? 'A stop needs you' : `${String(stops.length)} stops need you`,
           why: clipAtWord(stops[0]?.line ?? 'a stop needs you', NOTICE_LINE_LENGTH),
           context: lines.join('\n'),
-          howToResolve: `Open the ferret and tell it what happens now. If it has ended, start it again: fy resume <name>. To leave it as it is: Mark as done. Or say it here: ${STOP_ACK_COMMAND} <number> "<what happens now>".`,
+          howToResolve: `Open the ferret and tell it what happens now. If it has ended, start it again: fy resume <name>. To leave it as it is: press Done. Or say it here: ${STOP_ACK_COMMAND} <number> "<what happens now>".`,
           needsOwner: true,
         },
         stops.map(stop => stop.key),
@@ -81,7 +100,7 @@ function register({
         subject: 'A stop needs you',
         why: clipAtWord(stop.line, NOTICE_LINE_LENGTH),
         context: stop.line,
-        howToResolve: `Open the ferret and tell it what happens now. If it has ended, start it again: fy resume <name>. To leave it as it is: Mark as done. Or say it here: ${STOP_ACK_COMMAND} ${String(stop.number)} "<what happens now>".`,
+        howToResolve: `Open the ferret and tell it what happens now. If it has ended, start it again: fy resume <name>. To leave it as it is: press Done. Or say it here: ${STOP_ACK_COMMAND} ${String(stop.number)} "<what happens now>".`,
         needsOwner: true,
       });
     },

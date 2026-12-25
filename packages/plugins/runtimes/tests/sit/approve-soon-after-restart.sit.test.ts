@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../support/fresh-daemon.ts';
 
@@ -220,7 +220,14 @@ describe('an approval right after a daemon restart starts the waiting ferrets by
   });
 
   it('opens the gate (the stops read as confirmed again): both start by themselves, and each is typed the first task exactly once', async () => {
-    for (const [id, original] of documents) await writeFile(await stateFile(id), original);
+    // The daemon RUNS here and reads these files: a plain write can be read half done (unparsable, the store damaged, every ferret refused
+    // for two minutes). Write beside it and rename, as the daemon does itself.
+    for (const [id, original] of documents) {
+      const file = await stateFile(id);
+      const beside = `${file}.tmp-${String(process.pid)}`;
+      await writeFile(beside, original);
+      await rename(beside, file);
+    }
     await waitFor('both are typed the first task', firstTaskLines, count => count >= 2);
     await waitFor('nothing waits any more', waitingRows, rows => rows.length === 0);
     // Nothing more arrives: two lines in all while the harness settles, and no ferret was tried a second time.

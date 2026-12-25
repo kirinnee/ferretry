@@ -16,8 +16,9 @@ import {
 import { InstantSchema, NonNegativeFiniteSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contract';
-import { DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
+import { DEFAULT_DECISION_ENDPOINT, DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
 import { WARDEN_JEV_KEY_REFERENCE } from './jev-key.ts';
+import { OnePressReportSchema, WardenAutoMoveLoginsSchema } from './one-press.ts';
 import {
   barWords,
   dollars,
@@ -240,7 +241,11 @@ export type WardenSettingsPatch = z.infer<typeof WardenSettingsPatchSchema>;
  * A settings save as the route reads it: the patch, and optionally `nameJevKey`, which asks the SAME write to also
  * name the Jev key (`jev.key`), so a first save that must name it is one write of `warden.yaml`, never two.
  */
-export const WardenSettingsSaveSchema = WardenSettingsPatchSchema.extend({ nameJevKey: z.boolean().optional() });
+export const WardenSettingsSaveSchema = WardenSettingsPatchSchema.extend({
+  nameJevKey: z.boolean().optional(),
+  /** The logins this one save marks, or stops marking, "allowed for automatic moves" (one save, one passkey: `one-press.ts`). */
+  autoMoveLogins: WardenAutoMoveLoginsSchema.optional(),
+});
 
 /**
  * ON, AND FREE: the sweep runs every two minutes and its rules flag what they find, but both triage layers are off, so
@@ -336,6 +341,27 @@ export function wardenNotes(written: unknown): readonly string[] {
   return parts.length === 0 ? [] : [parts.join(' ')];
 }
 
+/** Where the Warden's own Jev checks go: the named address, else TypeSafe's own. */
+const jevAddress = (endpoint: string | undefined): string => endpoint ?? DEFAULT_DECISION_ENDPOINT;
+
+/** An address by its host only (an address can hold a key in its path, and the sentence is logged as written). */
+const hostOf = (endpoint: string | undefined): string => {
+  try {
+    return new URL(jevAddress(endpoint)).host;
+  } catch {
+    return 'an address that is not readable';
+  }
+};
+
+/**
+ * A daily amount for a sentence the approval window shows (it hides what is past 159 characters): as written while it is short,
+ * else rounded UP to four places, so the line never says less than the file allows and the end of the sentence stays in view.
+ */
+function windowDollars(value: number): string {
+  const written = dollars(value);
+  return written.length <= 9 ? written : `$${String(Math.ceil(value * 10_000) / 10_000)}`;
+}
+
 /**
  * Which edits of `warden.yaml` LOOSEN what the warden may do or spend (§7.2): a loosening edit is held for the owner.
  * Each entry is a plain sentence naming what widened. Switching things off, lowering a cap or raising a bar never loosens.
@@ -349,10 +375,10 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
     if (!was.mayActAlone[act] && now.mayActAlone[act]) out.push(MAY_ACT_ALONE_WORDS[act]);
   if (!was.layers.jev && now.layers.jev)
     out.push(
-      `Jev (TypeSafe AI) may look at ferrets that look stuck: it gets their last turns and screen, may act where the Warden may, and ${
+      `Jev (TypeSafe AI) gets the end of the screen of ferrets that look stuck, and a short note; it may act where the Warden may, and ${
         now.guard.usdPerMillionInputTokens === 0
           ? 'has no daily limit'
-          : `may spend up to ${dollars(now.caps.jevUsdPerDay)} a day`
+          : `may spend up to ${windowDollars(now.caps.jevUsdPerDay)} a day`
       }`,
     );
   if (!was.layers.llm && now.layers.llm)
@@ -377,6 +403,16 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   if (now.guard.threshold < was.guard.threshold)
     out.push(
       `Jev’s word that a ferret can be left alone, or is stuck, counts from ${percent(now.guard.threshold)} sure (was ${percent(was.guard.threshold)})`,
+    );
+  if (jevAddress(now.guard.endpoint) !== jevAddress(was.guard.endpoint))
+    out.push(
+      hostOf(now.guard.endpoint) === hostOf(was.guard.endpoint)
+        ? `Jev checks may go to another path on ${hostOf(now.guard.endpoint)}`
+        : `Jev checks may go to ${hostOf(now.guard.endpoint)}, which then gets your Jev key and the end of ferrets’ screens`,
+    );
+  if (now.guard.model !== was.guard.model)
+    out.push(
+      `Jev checks may ask the model ${now.guard.model}, which can cost more than Ferretry counts (was ${was.guard.model})`,
     );
   if (!was.autoMove.enabled && now.autoMove.enabled) out.push(AUTO_MOVE_WORDS);
   if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour)
@@ -961,5 +997,7 @@ export const WardenConfigViewSchema = z.strictObject({
    * fact about a reference, never the key. Absent from a daemon that predates it: the card then says what it did.
    */
   jevKey: z.enum(['named', 'not_named']).optional(),
+  /** On a save that also moved login marks: every file it meant to write and which are in effect (`one-press.ts`). */
+  onePress: OnePressReportSchema.optional(),
 });
 export type WardenConfigView = z.infer<typeof WardenConfigViewSchema>;

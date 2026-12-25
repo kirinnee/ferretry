@@ -29,6 +29,38 @@ describe('the work counters on a screen', () => {
     should(paneWorkCounters(working('1h 2m 3s', '1,200'))).deepEqual({ elapsedSeconds: 3723, tokens: 1200 });
   });
 
+  it('should read the harness’s own running clock, never static text that shows a duration: a finished line above, a draft or a task list below', () => {
+    // Arrange
+    const spinner = working('3m 2s', '9.1k');
+    const finished = '  5 passed (45s)';
+    const underneath = '> run it again after (45s';
+
+    // Act / Assert: each way, and both, the spinner's clock is the one read
+    should(paneWorkCounters([finished, '', spinner].join('\n'))).deepEqual({ elapsedSeconds: 182, tokens: 9100 });
+    should(paneWorkCounters([spinner, '', underneath].join('\n'))).deepEqual({ elapsedSeconds: 182, tokens: 9100 });
+    should(paneWorkCounters([finished, spinner, underneath].join('\n'))).deepEqual({
+      elapsedSeconds: 182,
+      tokens: 9100,
+    });
+  });
+
+  it('should read the tokens of the spinner line, not a static count in a status line under it', () => {
+    // Arrange: the status line below the spinner also says "tokens" (a context meter)
+    const pane = [working('3m 2s', '9.1k'), '', '  ctx 120k tokens used'].join('\n');
+
+    // Act / Assert
+    should(paneWorkCounters(pane)).deepEqual({ elapsedSeconds: 182, tokens: 9100 });
+  });
+
+  it('should read the LAST of two work lines, and any clock only when the harness shows none of its own', () => {
+    // Act / Assert
+    should(paneWorkCounters([working('1m 0s', '1k'), working('1m 20s', '2k')].join('\n'))).deepEqual({
+      elapsedSeconds: 80,
+      tokens: 2000,
+    });
+    should(paneWorkCounters('✻ Working (esc to interrupt) 2 builds (7s)')).deepEqual({ elapsedSeconds: 7 });
+  });
+
   it('should read whichever counter is there, and nothing from a screen that shows no work', () => {
     // Act / Assert
     should(paneWorkCounters('✻ Working… (esc to interrupt) 900 tokens')).deepEqual({ tokens: 900 });

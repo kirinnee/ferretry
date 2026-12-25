@@ -10,7 +10,7 @@ import {
   settle,
   observeStay,
 } from './auto-move-memory.ts';
-import { reportLimitStop, settleLimitStops } from './auto-move-limit-stop.ts';
+import { reportEndedStop, reportLimitStop, settleEndedStops, settleLimitStops } from './auto-move-limit-stop.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
 import type {
   Wave,
@@ -114,6 +114,10 @@ export { moveNote } from './auto-move-words.ts';
 
 /** No login could take the ferret: a DEFINITE answer, reached only after every guard of `failover` (identity, hold, open approval). */
 export class NoMoveTargetError extends Error {}
+
+/** What the lead (else the owner's quiet list) is told about a ferret whose login ended before it ever answered. */
+const noConversationWords = (login: string): string =>
+  `Its login ${login} ended before its first answer, so there is nothing to move. Sign in to ${login} again, or start it again on another login.`;
 
 /** Whether this runtime's login is the terminal's own sign-in (`store: host`), by the runtime's word or the login row's: nothing ever reads it for a move. */
 const isTerminalLogin = (runtime: FleetRuntimeView, facts: PackFleetFacts): boolean =>
@@ -242,6 +246,7 @@ export class WardenAutoMoveService {
       this.lookSubjects = new Set(subjects.map(each => each.id));
       let memory = pruneAutoMoveMemory(settle(read, subjects, opened.unread, loginOf, nowMs), live, nowMs);
       memory = await settleLimitStops(this.ports.stops, read, memory);
+      await settleEndedStops(this.ports.stops, read, memory);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
       if (!sameMemory(memory, stored)) await this.ports.ledger.write(memory);
       const actions: WardenAction[] = [];
@@ -279,6 +284,7 @@ export class WardenAutoMoveService {
         if (!sameMemory(closed, memory)) await this.ports.ledger.write(closed);
         memory = closed;
         const back = await this.restoreParked(opened.wave, config, memory, fleet, nowMs);
+        await settleEndedStops(this.ports.stops, memory, back.memory);
         if (!sameMemory(back.memory, memory)) await this.ports.ledger.write(back.memory);
         actions.push(...back.actions);
         for (const id of back.resumed) resumed.add(id);
@@ -702,9 +708,9 @@ export class WardenAutoMoveService {
   }
 
   /** The owner-hold read, total: a read that throws is a reason not to move. */
-  private async holdNow(sessionId: string): Promise<string | undefined> {
+  private async holdNow(sessionId: string, loginEnded = false): Promise<string | undefined> {
     try {
-      return await this.ports.ownerHold(sessionId);
+      return await this.ports.ownerHold(sessionId, { loginEnded });
     } catch (error) {
       return `whether something of the owner's is open on it could not be checked (${failureMessage(error)})`;
     }
@@ -885,9 +891,21 @@ export class WardenAutoMoveService {
     if (subject.near !== undefined && (await nearHold(this.ports, subject, memory, config, nowMs)) !== undefined)
       return { memory, moved: false };
 
-    const owner = await this.holdNow(subject.id);
+    const owner = await this.holdNow(subject.id, subject.trigger === 'login_ended');
     if (owner !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${owner}.`);
+
+    // A ferret whose login ended BEFORE ITS FIRST ANSWER has no conversation: there is nothing a move could resume, so no question
+    // is put to the owner and no move is tried; the lead (else the owner's quiet list) hears it once.
+    if (subject.trigger === 'login_ended' && (await this.nothingToResume(subject.id))) {
+      const words = noConversationWords(subject.agent);
+      return await this.holdAndLead(subject, memory, nowMs, 'no_conversation', `Not moved: ${words}`, {
+        kind: 'cannot_move',
+        from: subject.agent,
+        because,
+        why: { code: 'unexpected', reason: words },
+      });
+    }
 
     const moves = movesInLastHour(memory, subject.id, nowMs);
     if (moves >= settings.maxMovesPerHour)
@@ -1398,8 +1416,10 @@ export class WardenAutoMoveService {
         const current = await this.ports.agentOf(proposal.sessionId);
         if (current === undefined) return { refused: 'that ferret is gone, so it was not moved' };
         if (current !== proposal.from) return { refused: `it is no longer on ${proposal.from}, so it was not moved` };
-        const blocked = await this.holdNow(proposal.sessionId);
+        const blocked = await this.holdNow(proposal.sessionId, proposal.trigger === 'login_ended');
         if (blocked !== undefined) return { refused: `not moved: ${blocked}` };
+        if (proposal.trigger === 'login_ended' && (await this.nothingToResume(proposal.sessionId)))
+          return { refused: `not moved: ${noConversationWords(proposal.from)}` };
         const facts = await this.ports.facts();
         const own = facts.runtimes.find(runtime => runtimeNamed(runtime, proposal.from));
         if (own === undefined) return { refused: `${proposal.from} is not a login on this machine any more` };
@@ -1633,7 +1653,7 @@ export class WardenAutoMoveService {
     });
     const target = ranked.ready.find(candidate => candidate.wrapper === to);
     if (target === undefined) return { kind: 'hold', why: to + ' cannot take it now. ' + triedLine(ranked.tried) };
-    const blocked = await this.holdNow(subject.id);
+    const blocked = await this.holdNow(subject.id, subject.trigger === 'login_ended');
     if (blocked !== undefined) return { kind: 'hold', why: blocked };
     // The move port also compares this source under Ferrets' serial lock: a manual move after this read must fail.
     if ((await this.ports.agentOf(subject.id)) !== subject.agent)
@@ -1759,7 +1779,7 @@ export class WardenAutoMoveService {
           false,
         );
       // The facts and jobs reads awaited: nothing is stopped under a card opened since the hold was read.
-      const late = await this.holdNow(subject.id);
+      const late = await this.holdNow(subject.id, subject.trigger === 'login_ended');
       if (late !== undefined)
         return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
       const result = await this.ports.stopJobs(subject.id);
@@ -1790,7 +1810,7 @@ export class WardenAutoMoveService {
     }
 
     // Everything above awaited (facts, jobs, stopping them): read the hold once more, immediately before the move.
-    const late = await this.holdNow(subject.id);
+    const late = await this.holdNow(subject.id, subject.trigger === 'login_ended');
     if (late !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
     const gate = await this.finalGate(subject, target.wrapper, config, memory, askId).catch(error => ({
@@ -1929,6 +1949,8 @@ export class WardenAutoMoveService {
     detail: string,
     cause: LeadCause,
     tried: readonly MoveTargetTried[] = [],
+    /** The ladder already has this ferret as a stop (an ended login's own): no line to the lead besides. */
+    stopReported = false,
   ): Promise<AutoMoveMemory> {
     let next = memory;
     // The episode is saved when first found exhausted (its key is fixed by that write; its reset time is learned by
@@ -1976,7 +1998,7 @@ export class WardenAutoMoveService {
           failedMove ? { kind: 'failed', episode } : { ...(await this.limitFacts(subject, config, cause)), episode },
         );
     } else if (failedMove) await this.listFailed(subject.id, detail);
-    if (stop === 'reported') return next;
+    if (stop === 'reported' || stopReported) return next;
     if (this.ports.lead === undefined) return next;
     await this.ports
       .lead({ sessionId: subject.id, causeKey: `exhausted|${episode}`, cause, ownerFallback: false, leadOnly: true })
@@ -2093,7 +2115,28 @@ export class WardenAutoMoveService {
     };
     const reason = ownOnly ? 'not_moved' : 'no_target';
     // A move that failed onto a login that has since gone is the same episode: its ONE report, not another under its own key.
-    if (failed.length === 0) return await this.holdAndLead(subject, parked, nowMs, reason, detail, cause);
+    // No login has room: the ferret is one open stop of the ladder (its parent asked, every lead above told once, then the owner's own
+    // item of Logins), in the place of the one line to its lead. Not for the hour's pause (`hold`), which is not a login's fault.
+    const stopped =
+      hold || subject.loginId === undefined
+        ? 'none'
+        : await reportEndedStop(
+            this.ports.stops,
+            {
+              ferret: { id: subject.id, ...(subject.name === undefined ? {} : { name: subject.name }) },
+              login: subject.agent,
+              loginId: subject.loginId,
+              signIn: subject.signIn ?? 0,
+              tried: choice.tried,
+              nowMs,
+            },
+            key,
+            this.ports.mask,
+          );
+    if (failed.length === 0) {
+      if (stopped === 'reported') return this.hold(subject, parked, nowMs, reason, detail);
+      return await this.holdAndLead(subject, parked, nowMs, reason, detail, cause);
+    }
     const held = this.hold(subject, parked, nowMs, reason, detail);
     return {
       ...held,
@@ -2105,6 +2148,8 @@ export class WardenAutoMoveService {
         `${subject.id} could not be moved`,
         detail,
         cause,
+        [],
+        stopped === 'reported',
       ),
     };
   }
@@ -2134,6 +2179,15 @@ export class WardenAutoMoveService {
   }
 
   /** Record a reason the ferret was not moved, once per episode. */
+  /**
+   * Whether the ferret has NO conversation a move could resume: none recorded, or its absence proved (the read a move judges first).
+   * Only that counts: a read that fails, a harness that cannot tell, or a port that is not served never blocks anything.
+   */
+  private async nothingToResume(sessionId: string): Promise<boolean> {
+    const read = await this.ports.conversationOf?.(sessionId).catch(() => undefined);
+    return read !== undefined && (read.id === undefined || read.present === false);
+  }
+
   private hold(
     subject: AutoMoveSubject,
     memory: AutoMoveMemory,
