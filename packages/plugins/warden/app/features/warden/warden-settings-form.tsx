@@ -22,6 +22,9 @@ import { Check, Section, Switch } from './form/fields.tsx';
 import { FlagLayers, wardenPrivacyNote } from './form/flag-layers.tsx';
 import { InvestigationSection } from './form/investigation.tsx';
 import { MoveToAnotherLogin } from './form/login-runs-out.tsx';
+import { MarksSection } from './form/marks-section.tsx';
+import { RecommendedValues } from './form/recommended-values.tsx';
+import type { LoginMark } from '../../lib/login-marks.ts';
 import { SweepSection } from './form/sweep.tsx';
 import { RouteLink } from '../../ui.ts';
 import { type JevKeyStatus, type WardenFormErrors, wardenSummary } from './warden-settings-model.ts';
@@ -50,6 +53,12 @@ export interface WardenSettingsFormProps {
   readonly onUseStoredKey?: () => void;
   /** The "use stored key" act is in flight. */
   readonly namingKey?: boolean;
+  /** The logins and which are switched on to move ferrets by themselves; absent (Logins off): no switches. */
+  readonly marks?: readonly LoginMark[];
+  readonly markOn?: ReadonlySet<string>;
+  readonly onMarkChange?: (id: string, next: boolean) => void;
+  /** Offers the button "Fill in the recommended values". The setup step does not (it has its own choices). */
+  readonly recommended?: boolean;
 }
 
 const ACT_ALONE: readonly {
@@ -98,6 +107,10 @@ export function WardenSettingsForm({
   onNavigate,
   onUseStoredKey,
   namingKey = false,
+  marks,
+  markOn,
+  onMarkChange,
+  recommended = false,
 }: WardenSettingsFormProps) {
   const base = value.accounts[0] ?? (machineDefault === undefined ? undefined : { agent: machineDefault });
   const alone = value.layers.llm || value.layers.jev;
@@ -169,6 +182,12 @@ export function WardenSettingsForm({
         )}
 
         <MoveToAnotherLogin value={value} errors={errors} runtimes={runtimes} onChange={onChange} />
+
+        {marks === undefined || markOn === undefined || onMarkChange === undefined ? null : (
+          <MarksSection marks={marks} on={markOn} onChange={onMarkChange} />
+        )}
+
+        {recommended ? <RecommendedValues value={value} jevKey={jevKey} onChange={onChange} /> : null}
       </fieldset>
 
       <p aria-live="polite" className="m-0 text-ui leading-base text-fg-soft" data-warden-summary="">

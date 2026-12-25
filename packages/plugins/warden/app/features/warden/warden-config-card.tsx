@@ -21,9 +21,12 @@ import { type PickerAccount, readAccountPickerCatalog } from '../../lib/account-
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { readWardenPending } from '../../lib/warden-pending.ts';
 import { readSpeedups, type SpeedupsView } from '../../lib/speedups.ts';
+import { type LoginMark, readLoginMarks } from '../../lib/login-marks.ts';
+import type { WardenAutoMoveLogins } from '../../../contract/one-press.ts';
 import { useDaemonReach, useWardenClientFactory, type WardenClientFactory } from '../../lib/warden-client-context.tsx';
 import type { WardenClient } from '../../lib/warden-client.ts';
 import { WardenSettingsForm } from './warden-settings-form.tsx';
+import { markNames, marksChange, unfinishedLine } from './warden-marks-model.ts';
 import {
   hasWardenFormErrors,
   type JevKeyStatus,
@@ -82,7 +85,12 @@ export interface WardenConfigCardProps {
   readonly pending?: boolean;
   /** Where the owner confirms a waiting change: Settings › Files of this machine. */
   readonly filesHref?: string;
-  readonly onSave: (patch: WardenConfigPatch) => void;
+  /** The logins and which are switched on to move ferrets by themselves (this page's draft); absent: no switches. */
+  readonly marks?: readonly LoginMark[];
+  readonly markOn?: ReadonlySet<string>;
+  readonly onMarkChange?: (id: string, next: boolean) => void;
+  /** `marks`: the login marks this Save also changes; the settings patch and the marks go in ONE save. */
+  readonly onSave: (patch: WardenConfigPatch, marks?: WardenAutoMoveLogins) => void;
 }
 
 /** What the bar says once a save landed and the daemon left it waiting; the line on top carries the rest. */
@@ -115,11 +123,16 @@ export function WardenConfigCard({
   heldSentences = [],
   pending,
   filesHref,
+  marks,
+  markOn,
+  onMarkChange,
   onSave,
 }: WardenConfigCardProps) {
   const errors = wardenFormErrors(draft);
   const patch = wardenConfigPatchFrom(view.config, draft);
-  const dirty = Object.keys(patch).length > 0;
+  const change = marks === undefined || markOn === undefined ? undefined : marksChange(marks, markOn);
+  const dirty = Object.keys(patch).length > 0 || change !== undefined;
+  const unfinished = unfinishedLine(view.onePress);
   return (
     <section
       aria-label="Warden settings"
@@ -140,6 +153,11 @@ export function WardenConfigCard({
           </RouteLink>
         </p>
       ) : null}
+      {unfinished === undefined ? null : (
+        <p className="m-0 text-ui text-warn" role="status" data-warden-unfinished="">
+          {unfinished}
+        </p>
+      )}
       {/* Every control here (the three on/off boxes too) is held until the ONE Save bar below is pressed. */}
       {pending === true ? null : <SettingSavesNote saves="on-save" />}
       {/* Fields are off while a Save is in flight: the answer replaces the whole draft, so a keystroke made meanwhile would be erased. */}
@@ -160,8 +178,22 @@ export function WardenConfigCard({
           {...(onNavigate === undefined ? {} : { onNavigate })}
           {...(onUseStoredKey === undefined ? {} : { onUseStoredKey })}
           namingKey={namingKey}
+          recommended
+          {...(marks === undefined ? {} : { marks })}
+          {...(markOn === undefined ? {} : { markOn })}
+          {...(onMarkChange === undefined ? {} : { onMarkChange })}
         />
       </SettingFieldset>
+      {change === undefined || marks === undefined ? null : (
+        <p className="m-0 text-ui text-fg-soft" data-warden-marks-saving="">
+          {[
+            change.allow.length === 0 ? '' : `Saving also lets ${markNames(marks, change.allow)} move ferrets by itself. This asks for your passkey once.`,
+            change.stop.length === 0 ? '' : `Saving also stops ${markNames(marks, change.stop)} moving ferrets by itself.`,
+          ]
+            .filter(line => line !== '')
+            .join(' ')}
+        </p>
+      )}
       <SettingSaveBar
         dirty={dirty}
         saving={saving}
@@ -176,7 +208,7 @@ export function WardenConfigCard({
               : WARDEN_SAVE_HELD_WORDS
             : 'Saved — in effect now.'
         }
-        onSave={() => onSave(patch)}
+        onSave={() => onSave(patch, change)}
         onDiscard={() => (onDiscard === undefined ? onChange(view.config) : onDiscard())}
       />
       {heldSentences.map((sentence, index) => (
@@ -219,6 +251,8 @@ export interface WardenConfigDeps {
    * status cannot be read: the page then shows no line, never a false one.
    */
   readonly pending: (connection: DaemonConnection) => Promise<boolean | null>;
+  /** The logins and their "may move ferrets by itself" marks. Absent: no switches (a test that does not care). */
+  readonly marks?: (connection: DaemonConnection) => Promise<readonly LoginMark[] | 'off'>;
   /** Runs `onChange` whenever one of `kinds` moves on the daemon. */
   readonly useConfigChange: (
     daemonId: DaemonConnection['daemonId'],
@@ -235,6 +269,7 @@ const useRoutedDeps = (): WardenConfigDeps => {
       speedups: async connection => await readSpeedups(await reach(connection)),
       catalog: async connection => await readAccountPickerCatalog(await reach(connection)),
       pending: async connection => await readWardenPending(await reach(connection)),
+      marks: async connection => await readLoginMarks(await reach(connection)),
       useConfigChange: configChangeEffect(reach),
     }),
     [reach],
@@ -254,7 +289,23 @@ interface Loaded {
   readonly loginOptions: readonly WardenAccount[];
   /** The runtimes and the models each offers (docs/model-catalog.md), for the model field; empty when unread. */
   readonly runtimes: readonly PickerAccount[];
+  /** The logins and their marks as the machine has them, and the switches as this page has them (unsaved edits included). */
+  readonly marks: readonly LoginMark[];
+  readonly markOn: ReadonlySet<string>;
 }
+
+const markSet = (marks: readonly LoginMark[]): ReadonlySet<string> =>
+  new Set(marks.filter(login => login.on).map(login => login.id));
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => a.size === b.size && [...a].every(id => b.has(id));
+const readMarks = async (deps: WardenConfigDeps, connection: DaemonConnection): Promise<readonly LoginMark[] | null> => {
+  try {
+    const marks = await deps.marks?.(connection);
+    return marks === undefined || marks === 'off' ? [] : marks;
+  } catch {
+    // The switches are an extra: a login list that cannot be read hides them, it never blocks the settings.
+    return null;
+  }
+};
 
 const loginOptionsOf = (
   view: WardenConfigView,
@@ -349,7 +400,7 @@ export function WardenConfigSurface({
     refreshStatus();
     void createClient(connection)
       .then(async client => {
-        const [view, status, speedups, runtimes] = await Promise.all([
+        const [view, status, speedups, runtimes, loginMarks] = await Promise.all([
           client.config(),
           client.status().catch(() => null),
           deps.speedups(connection).catch(() => null),
@@ -358,6 +409,7 @@ export function WardenConfigSurface({
             catalog => (catalog === 'off' ? [] : catalog.accounts),
             () => [],
           ),
+          readMarks(deps, connection),
         ]);
         if (!current) return;
         setLoaded({
@@ -370,6 +422,8 @@ export function WardenConfigSurface({
           // the ones in its failover order.
           loginOptions: loginOptionsOf(view, status),
           runtimes,
+          marks: loginMarks ?? [],
+          markOn: markSet(loginMarks ?? []),
         });
         // A change that arrived while the first read was under way is read once, now that the settings are here.
         if (eventDuringLoad.current) {
@@ -403,8 +457,9 @@ export function WardenConfigSurface({
           catalog => (catalog === 'off' ? [] : catalog.accounts),
           () => null,
         ),
+        readMarks(deps, connectionRef.current),
       ])
-        .then(([view, speedups, runtimes]) => {
+        .then(([view, speedups, runtimes, loginMarks]) => {
           if (generation.current !== mine || configRead.current !== read) return;
           setLoaded(current => {
             if (current === null || current.daemonId !== daemonId) return current;
@@ -415,6 +470,13 @@ export function WardenConfigSurface({
               jevKey: jevKeyStatus(speedups, view.jevKey),
               loginOptions: loginOptionsOf(view, null),
               runtimes: runtimes ?? current.runtimes,
+              ...(loginMarks === null
+                ? {}
+                : {
+                    marks: loginMarks,
+                    // An unsaved switch is kept: only switches that still match what was on screen follow the machine.
+                    markOn: sameSet(current.markOn, markSet(current.marks)) ? markSet(loginMarks) : current.markOn,
+                  }),
             };
           });
         })
@@ -441,7 +503,7 @@ export function WardenConfigSurface({
   });
 
   const save = useCallback(
-    async (state: Loaded, patch: WardenConfigPatch) => {
+    async (state: Loaded, patch: WardenConfigPatch, marksToSave?: WardenAutoMoveLogins) => {
       const mine = generation.current;
       if (namingRunning.current) return;
       saveRunning.current = true;
@@ -450,14 +512,24 @@ export function WardenConfigSurface({
       setSaving(true);
       setError(null);
       try {
-        const answer = await state.client.updateConfig(patch);
+        const answer = await state.client.updateConfig(
+          patch,
+          marksToSave === undefined ? undefined : { autoMoveLogins: marksToSave },
+        );
+        // What each mark IS now (a held one is not in effect): read again, and the switches follow the machine.
+        const after = marksToSave === undefined ? null : await readMarks(deps, connectionRef.current);
         // An edit that loosens what the warden may do or spend waits for the owner; the daemon names each one.
         const view = {
           ...answer,
           warnings: answer.warnings,
         };
         if (generation.current !== mine) return;
-        setLoaded({ ...state, view, draft: view.config });
+        setLoaded({
+          ...state,
+          view,
+          draft: view.config,
+          ...(after === null ? {} : { marks: after, markOn: markSet(after) }),
+        });
         setSaved(true);
         setSavedHeld((answer.held ?? []).length > 0);
         setHeldWords(answer.held ?? []);
@@ -478,7 +550,7 @@ export function WardenConfigSurface({
         }
       }
     },
-    [refreshStatus, reread],
+    [refreshStatus, reread, deps],
   );
 
   // "Use stored key": names the Jev key in warden.yaml. It sends nothing and reads no value; the daemon either puts the
@@ -558,8 +630,24 @@ export function WardenConfigSurface({
       speedupsHref={daemonSettingsHref(connection.daemonId, 'voice', 'speedups')}
       browserHref={daemonSettingsHref(connection.daemonId, 'browsers', 'browser')}
       {...(onNavigate === undefined ? {} : { onNavigate })}
+      marks={loaded.marks}
+      markOn={loaded.markOn}
+      onMarkChange={(id, next) => {
+        setLoaded(current => {
+          if (current === null) return current;
+          const markOn = new Set(current.markOn);
+          if (next) markOn.add(id);
+          else markOn.delete(id);
+          return { ...current, markOn };
+        });
+        setSaved(false);
+        setSavedHeld(false);
+        setHeldWords([]);
+      }}
       onDiscard={() => {
-        setLoaded(current => (current === null ? current : { ...current, draft: current.view.config }));
+        setLoaded(current =>
+          current === null ? current : { ...current, draft: current.view.config, markOn: markSet(current.marks) },
+        );
         // The refusal belongs to the draft being put back: a clean bar must not keep it.
         setError(null);
         setSaved(false);
@@ -575,7 +663,7 @@ export function WardenConfigSurface({
       heldSentences={heldWords}
       pending={pending === null ? undefined : pending}
       filesHref={daemonSettingsHref(connection.daemonId, 'kernel', 'files')}
-      onSave={patch => void save(loaded, patch)}
+      onSave={(patch, marksToSave) => void save(loaded, patch, marksToSave)}
     />
   );
 }
