@@ -227,7 +227,7 @@ describe('SpecService.write', () => {
     const record = triage({ kind: 'act', size: 'small', risk: { level: 'medium', tags: [] } });
     const task = atSpec(record, { askedBy: 'agent', title: 'Delete the broken accounts' }, {
       topic: TOPIC,
-      origin: { kind: 'mitigation' },
+      origin: { kind: 'mitigation', of: 'F9' },
     } as Partial<WorkBlock>);
     const world = workWorld([task], { topics: { A7: { autonomy: 'own', pinned: [] } } });
     const steps = spec(record, { Steps: '1. Move them out.\n   Undo: Move them back.' });
