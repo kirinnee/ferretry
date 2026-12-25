@@ -257,12 +257,22 @@ describe('AsksSpecAsks', () => {
     }
   });
 
-  it('should raise nothing on a build with no topics', async () => {
+  it('should leave the topic out of the plan question while topics are off, never send an empty one', async () => {
+    const { raised, adapter } = view();
+    await adapter.approval({ task: TASK, topic: undefined, version: 1, markdown: '', reasons: [] });
+    should(raised).have.length(1);
+    should(Object.keys(raised[0]?.input.agenda ?? {})).not.containEql('topic');
+  });
+
+  it('should say so when there is no agenda to raise a question on, never drop it without a word', async () => {
     const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
 
     should(await adapter.takeBack('spec:F1:v1', 'it changed')).be.undefined();
-    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] });
-    await adapter.autonomy({ topic: TOPIC });
+    const none = 'this build has no agenda to raise it on';
+    await should(adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] })).be.rejectedWith(
+      none,
+    );
+    await should(adapter.autonomy({ topic: TOPIC })).be.rejectedWith(none);
   });
 
   it('should close the open ask of an entry and nothing for an entry with none', async () => {
@@ -300,6 +310,22 @@ describe('AsksSpecAsks', () => {
       { key: 'board.spec:F1:v1', state: ['open', 'answered'] },
       { keyPrefix: 'board.spec:F1:v1:after-', state: ['open', 'answered'] },
     ]);
+  });
+});
+
+describe('AsksSpecTopics.off', () => {
+  it('should see topics go off and come back on the one view it was given', () => {
+    let on = true;
+    const topics = new AsksSpecTopics({
+      get standingTopic() {
+        return on ? async () => 'A1' : undefined;
+      },
+    } as never);
+    should(topics.off()).be.false();
+    on = false;
+    should(topics.off()).be.true();
+    on = true;
+    should(topics.off()).be.false();
   });
 });
 

@@ -58,10 +58,10 @@ export interface FinishedTurn {
 
 /**
  * A tool call that raises, edits, answers or notifies: a shell command running `agenda add` / `edit` / `answer` /
- * `topic agenda new` / `put` / `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
+ * `topic agenda new` / `put` (or `agenda doc new` / `put`) / `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
  */
 const RAISING_COMMAND =
-  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|notify)\b/u;
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|agenda["',\s]+doc["',\s]+(?:new|put)|notify)\b/u;
 const RAISING_TOOL = /(?:^|_)ask_owner$|^AskUserQuestion$/u;
 
 /** A tool that asks the owner itself: a `*_ask_owner` tool, the harness's question tool, or a page opened with `askOwner`. */
@@ -79,7 +79,7 @@ export const raisesAgendaItem = (event: TranscriptEvent): boolean =>
  * and narrower by `notify`: a notice passes by, the owner finds no answer in it later.
  */
 const WRITING_COMMAND =
-  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put|done|dismiss|surface|rest)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put))|task["',\s]+spec)\b/u;
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put|done|dismiss|surface|rest)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put))|agenda["',\s]+doc["',\s]+(?:new|put)|task["',\s]+spec)\b/u;
 
 export const writesOnAgenda = (event: TranscriptEvent): boolean =>
   event.kind === 'tool-call' && (asksOwnerByTool(event) || WRITING_COMMAND.test(JSON.stringify(event.call.input)));
@@ -88,7 +88,7 @@ export const writesOnAgenda = (event: TranscriptEvent): boolean =>
 const handles = (event: TranscriptEvent, id: string): boolean =>
   event.kind === 'tool-call' &&
   new RegExp(
-    `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
+    `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put|agenda\\W+doc\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
     'u',
   ).test(JSON.stringify(event.call.input));
 
@@ -203,7 +203,7 @@ export function agendaNudgeMessage(
   }
   const add = `\`${binary} agenda add --title "<what>" "<the ask>" --premise … --context … --step …\` (a to-do) or with \`--kind choice --option\` (a choice)`;
   const how = subject.mode === 'interactive' ? `${add}, or your question tool` : add;
-  return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nThe owner reads the agenda, not every reply.${already} Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
+  return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nOnly what stands on the agenda is guaranteed to reach the owner, not every reply.${already} Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
 }
 
 /** Words of thanks and nothing else: the owner asked nothing, so nothing has to stand anywhere. Any other word makes it a message. */
@@ -358,12 +358,13 @@ const terse = (opener: string, reply: string): boolean =>
   !opener.includes('?') && opener.trim().split(/\s+/u).length <= 2 && reply.length < 160;
 
 /** The words for an answer that stands only in the chat. */
-export const answerNudgeMessage = (binary: string): string =>
-  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, and they read the agenda, not the chat. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to, or \`${binary} agenda add --file f\`. A decision or an order of theirs goes on its topic. If your reply holds no answer, result or question, do nothing.`;
+/** The sentence about a topic stands only while topics are on: with the plugin off nobody holds one to send a ferret to. */
+export const answerNudgeMessage = (binary: string, topics = true): string =>
+  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, and they read the agenda, not the chat. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to, or \`${binary} agenda add --file f\`. ${topics ? 'A decision or an order of theirs goes on its topic. ' : ''}If your reply holds no answer, result or question, do nothing.`;
 
 /** The words for a turn that did its work and ended with no word and nothing on the agenda: the owner learns nothing of it. */
 export const silentNudgeMessage = (binary: string): string =>
-  `${AGENDA_NUDGE_MARK} Your turn ended with no word to the owner and nothing on the agenda, and they read the agenda, not the chat. If it produced a result, an answer or a question for them, put it there now: \`${binary} agenda add --file f\` (or \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to). If it holds nothing for them, do nothing.`;
+  `${AGENDA_NUDGE_MARK} Your turn ended with no word to the owner and nothing on the agenda. Only what stands there is guaranteed to reach them. If it produced a result, an answer or a question for them, put it there now: \`${binary} agenda add --file f\` (or \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to). If it holds nothing for them, do nothing.`;
 
 /**
  * The other way an answer reaches a ferret: the ask's own delivery (`The owner answered ^A2 (title): chose\n<option>\n<typed words>`, made by
@@ -429,6 +430,7 @@ export function attentionNudge(
   binary: string,
   lastNudge?: string,
   byOwner = false,
+  topics = true,
 ): { readonly asks: readonly string[]; readonly message: string } | undefined {
   if (subject.parent) return undefined;
   if (turn.opener.trimStart().startsWith(AGENDA_NUDGE_MARK)) return undefined;
@@ -448,7 +450,7 @@ export function attentionNudge(
       turn.wrote === 0 &&
       !endedOnALimit(turn.reply) &&
       !terse(turn.opener, turn.reply)
-      ? { asks: [], message: answerNudgeMessage(binary) }
+      ? { asks: [], message: answerNudgeMessage(binary, topics) }
       : undefined;
   if (left.length === 0) return { asks, message: raise as string };
   const discussion = discussionNudgeMessage(left, binary);
@@ -600,6 +602,8 @@ export const nothingTyped = (error: unknown): boolean =>
 
 /** What the check reads and how it sends. */
 export interface AgendaNudgePorts extends NudgeStore {
+  /** Whether the Topics plugin is on, asked at each turn end: off, no sentence sends a ferret to a topic. Absent: on. */
+  readonly topicsLive?: () => boolean;
   /** The machine's switch (`agenda.yaml` `agendaNudge`), read per turn so turning it off is immediate. */
   readonly enabled: () => boolean;
   /** The ferret, or `undefined` when it cannot be read. */
@@ -654,7 +658,14 @@ export class AgendaTurnNudge {
       openedByOwner(finished.opener, sends, subject.mode, documents) ||
       (typedOn !== undefined &&
         (await answeredWithTypedWords(turnWords(finished.opener, sends, documents), item => typedOn(ferret, item))));
-    const nudge = attentionNudge(finished, subject, this.binary, own.newest, byOwner);
+    const nudge = attentionNudge(
+      finished,
+      subject,
+      this.binary,
+      own.newest,
+      byOwner,
+      this.ports.topicsLive?.() ?? true,
+    );
     if (nudge === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);
     if (!(await this.ports.reserve(ferret, { sendId, at: this.ports.now() }, mark?.sendId))) return false;

@@ -28,14 +28,60 @@ interface Item {
   answer?: { effect: string; choice?: string; text?: string; values?: Record<string, string | string[]> };
 }
 
+/** An open item of the ferret as the item list gives it; `topic` is the topic it stands on (left out when it stands on none). */
+interface Own {
+  id: string;
+  title: string;
+  waiting?: 'owner' | 'ferret' | 'snoozed';
+  topic?: string;
+  /** He answered it and the ferret has not closed it (his words are `said`). */
+  answered?: { said: string };
+  request?: boolean;
+}
+
 function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
+  extra: { own?: Own[]; topicsOff?: boolean } = {},
 ): { client: AllClient; calls: string[] } {
   const calls: string[] = [];
   const client: AllClient = {
     call: async (route, request) => {
       calls.push(route);
+      if (route === 'GET /v1/agendas') {
+        if (extra.own === undefined || request?.query?.ferret !== ME) throw new Error(`unexpected ${route}`);
+        return {
+          agendas: extra.own.map(item => ({
+            id: item.id,
+            title: item.title,
+            state: item.answered === undefined ? 'open' : 'answered',
+            waiting: item.answered === undefined ? (item.waiting ?? 'owner') : 'ferret',
+            at: item.answered === undefined ? '2026-12-20T09:00:00.000Z' : '2026-12-23T21:30:00.000Z',
+            ...(item.topic === undefined ? {} : { topic: item.topic }),
+            ...(item.request === true ? { request: true } : {}),
+          })),
+        };
+      }
+      if (route === 'GET /v1/topics' && extra.topicsOff === true) throw new Error('409 topics are off on this machine');
+      const answeredOwn =
+        route === 'GET /v1/agendas/:id'
+          ? extra.own?.find(each => each.id === request?.params?.id && each.answered)
+          : undefined;
+      if (answeredOwn?.answered !== undefined)
+        return {
+          agenda: {
+            title: answeredOwn.title,
+            premise: 'Pick one.',
+            rounds: [
+              {
+                reply: {
+                  at: '2026-12-23T21:30:00.000Z',
+                  answer: { effect: 'choice', choice: answeredOwn.answered.said },
+                },
+              },
+            ],
+          },
+        };
       if (route === 'GET /v1/ferrets/:ferretId/agenda') return board;
       if (route === 'GET /v1/topics')
         return {
@@ -253,7 +299,7 @@ describe('fy agenda all', () => {
   test('the page ends on where the answer goes, last, with and without topics; a helper’s page does not carry it', async () => {
     const last = (page: string): string => page.trimEnd().split('\n').at(-1) ?? '';
     const said =
-      'The owner reads only the agenda, never this chat: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.';
+      'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.';
     expect(last(await agendaAll(world(SIX).client, options()))).toBe(said);
     expect(last(await agendaAll(world([]).client, options()))).toBe(said);
     const helper = await agendaAll(world(SIX).client, options({ helper: true }));
@@ -716,6 +762,104 @@ describe('what the daemon really gives, and what is left out', () => {
   test('a helper is told it raises none: its lead does', async () => {
     const page = await agendaAll(world(SIX).client, options({ helper: true }));
     expect(page).toContain('You raise none here; your lead does.');
+  });
+});
+
+describe('items that no topic holds (topics off, or an item that stands on none)', () => {
+  const run = (topics: Fake['topics'], extra: Parameters<typeof world>[2]) =>
+    agendaAll(world(topics, undefined, extra).client, options());
+
+  test('with topics off the page does not fail: it lists every open item and says topics are off', async () => {
+    const page = await run([], {
+      topicsOff: true,
+      own: [
+        { id: 'A201', title: 'Which day?' },
+        { id: 'A202', title: 'Wait for me', waiting: 'snoozed' },
+      ],
+    });
+    expect(page).toContain('Open items on no topic:');
+    expect(page).toContain('A201  Which day?  · asked, no answer yet');
+    expect(page).toContain('A202  Wait for me  · put on Later by him');
+    expect(page).toContain('2 open items on no topic');
+    expect(page).toContain('Topics are off on this machine');
+    expect(page).not.toContain('You hold no open topics or items');
+  });
+
+  test('with topics off an item he answered and the ferret has not closed is on the page with his words, counted as waiting on YOU', async () => {
+    const page = await run([], {
+      topicsOff: true,
+      own: [
+        { id: 'A401', title: 'Which day?', answered: { said: 'Friday' } },
+        { id: 'A402', title: 'Open one' },
+      ],
+    });
+    expect(page).toContain('Items on no topic that he answered, newest first (your turn):');
+    expect(page).toContain('A401  Which day?  · answered 2026-12-23 21:30Z');
+    expect(page).toContain('his answer: choice "Friday"');
+    expect(page).toContain('1 answered by him and waiting on YOU');
+    expect(page).toContain('Done with an answered item?');
+    expect(page).toContain('A402  Open one  · asked, no answer yet');
+    expect(page.indexOf('A401')).toBeLessThan(page.indexOf('A402'));
+  });
+
+  test('a Request is on the page, marked as one, with topics off and with topics on (it blocks the ferret)', async () => {
+    const off = await run([], { topicsOff: true, own: [{ id: 'A501', title: 'May I deploy?', request: true }] });
+    expect(off).toContain('A501  [Request]  May I deploy?  · asked, no answer yet');
+    const on = await run(SIX, { own: [{ id: 'A502', title: 'May I delete?', request: true }] });
+    expect(on).toContain('A502  [Request]  May I delete?');
+    expect(on).toContain('1 open item on no topic');
+  });
+
+  test('topics off and nothing to list is still a page, not a failure', async () => {
+    const page = await run([], { topicsOff: true, own: [] });
+    expect(page).toContain('Topics are off on this machine');
+    expect(page).toContain('The owner reads only the agenda');
+  });
+
+  test('topics that cannot be read for another reason, with the item list read, say so and still list the items', async () => {
+    const down = world([], undefined, { own: [{ id: 'A201', title: 'Which day?' }] });
+    const broken: AllClient = {
+      call: async (route, request) => {
+        if (route === 'GET /v1/topics') throw new Error('connect ECONNREFUSED');
+        return await down.client.call(route, request);
+      },
+    };
+    const page = await agendaAll(broken, options());
+    expect(page).toContain('A201  Which day?');
+    expect(page).toContain('Your topics could not be read');
+  });
+
+  test('with topics on, an item on no topic is listed beside the topics, an item on another topic is not', async () => {
+    const page = await run(SIX, {
+      own: [
+        { id: 'A110', title: 'Which day?' },
+        { id: 'A301', title: 'Alone' },
+        { id: 'A302', title: 'Mine, on someone else’s topic', topic: 'A999' },
+      ],
+    });
+    expect(page).toContain('Open items on no topic:');
+    expect(page).toContain('A301  Alone');
+    expect(page).not.toContain('A302');
+    expect(page.match(/A110/gu)?.length).toBe(1);
+    expect(page).toContain('1 open item on no topic');
+  });
+
+  test('with topics on and every item on a topic the page is the one it always was, and the item list adds no read of an item', async () => {
+    const before = world(SIX);
+    const withList = world(SIX, undefined, { own: [{ id: 'A110', title: 'Which day?' }] });
+    const [plainPage, listedPage] = await Promise.all([
+      agendaAll(before.client, options()),
+      agendaAll(withList.client, options()),
+    ]);
+    expect(listedPage).toBe(plainPage);
+    expect(withList.calls.filter(call => call === 'GET /v1/agendas/:id').length).toBe(
+      before.calls.filter(call => call === 'GET /v1/agendas/:id').length,
+    );
+  });
+
+  test('a daemon with no item list gives the page as it was', async () => {
+    const page = await agendaAll(world(SIX).client, options());
+    expect(page).not.toContain('on no topic');
   });
 });
 

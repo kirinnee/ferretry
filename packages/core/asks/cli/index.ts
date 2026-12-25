@@ -65,6 +65,10 @@ export default implementCli(manifest, {
     // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
     const ferret = text(ctx.env?.FY_SESSION_ID);
     const topics = sentence(() => new TopicsController(client as never, terminal, ferret === undefined, ferret));
+    // The agenda verbs run by their home's name (`fy agenda doc …`): the sentences they print name that one.
+    const docs = sentence(
+      () => new TopicsController(client as never, terminal, ferret === undefined, ferret, 'agenda doc'),
+    );
     const requests = sentence(() => new RequestsController(client as never, terminal));
     // A removed verb still reads its options (an unknown one is named), then says what to run instead.
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
@@ -105,6 +109,38 @@ export default implementCli(manifest, {
         return await sentence(() => new RulesController(client as never, io, ferret))(run)(invocation);
       };
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
+    // The verbs of an agenda written as a whole document, once, under the name they are run by (the list by topic, `topic agenda ls`, is Topics' alone).
+    const agendaObjectVerbs = (via: typeof topics) => ({
+      new: via((c, v) => c.newAgenda(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
+      show: via((c, v) => c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true)),
+      put: via((c, v) =>
+        c.putAgenda(
+          id(v),
+          word(v, 'file'),
+          (word(v, 'stillTrue') ?? word(v, 'still-true') ?? '')
+            .split(',')
+            .map(name => name.trim())
+            .filter(name => name !== ''),
+        ),
+      ),
+      answer: via((c, v) =>
+        c.answerAgenda(id(v), {
+          ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
+          ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
+          ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
+          ...(word(v, 'text') === undefined ? {} : { text: word(v, 'text') as string }),
+          ...(word(v, 'match') === undefined ? {} : { match: word(v, 'match') as string }),
+          ...(word(v, 'values') === undefined ? {} : { values: word(v, 'values') as string }),
+          ...(v.options.later === true
+            ? { later: true as const }
+            : word(v, 'later') === undefined
+              ? {}
+              : { later: word(v, 'later') as string }),
+        }),
+      ),
+    });
+    const topicAgenda = agendaObjectVerbs(topics);
+    const docAgenda = agendaObjectVerbs(docs);
     return {
       verbs: {
         'topic new': topics((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
@@ -114,36 +150,15 @@ export default implementCli(manifest, {
         'topic autonomy <id> <value>': topics((c, v) => c.changeTopic(id(v), 'autonomy', v.args[1] as string)),
         'topic pin <id> <text>': topics((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
         'topic unpin <id> <pin-id>': topics((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
-        'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
-        'topic agenda show <id>': topics((c, v) =>
-          c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true),
-        ),
-        'topic agenda put <id>': topics((c, v) =>
-          c.putAgenda(
-            id(v),
-            word(v, 'file'),
-            (word(v, 'stillTrue') ?? word(v, 'still-true') ?? '')
-              .split(',')
-              .map(name => name.trim())
-              .filter(name => name !== ''),
-          ),
-        ),
+        'topic agenda new': topicAgenda.new,
+        'topic agenda show <id>': topicAgenda.show,
+        'topic agenda put <id>': topicAgenda.put,
+        'topic agenda answer <id>': topicAgenda.answer,
         'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
-        'topic agenda answer <id>': topics((c, v) =>
-          c.answerAgenda(id(v), {
-            ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
-            ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
-            ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
-            ...(word(v, 'text') === undefined ? {} : { text: word(v, 'text') as string }),
-            ...(word(v, 'match') === undefined ? {} : { match: word(v, 'match') as string }),
-            ...(word(v, 'values') === undefined ? {} : { values: word(v, 'values') as string }),
-            ...(v.options.later === true
-              ? { later: true as const }
-              : word(v, 'later') === undefined
-                ? {}
-                : { later: word(v, 'later') as string }),
-          }),
-        ),
+        'agenda doc new': docAgenda.new,
+        'agenda doc show <id>': docAgenda.show,
+        'agenda doc put <id>': docAgenda.put,
+        'agenda doc answer <id>': docAgenda.answer,
         'request ls': requests(c => c.list()),
         'request end <id>': requests((c, v) => c.end(id(v), word(v, 'reason'))),
         'agenda add [ask...]': async invocation =>

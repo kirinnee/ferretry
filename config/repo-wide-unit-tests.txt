@@ -103,6 +103,7 @@ packages/plugins/runtimes/tests/unit/daemon/setup-service.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/harness-dialog.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/pane.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/permission-prompt.test.ts
+packages/plugins/topics/tests/unit/instructions.test.ts
 packages/plugins/usage/tests/unit/contract/analytics-registered-harnesses.test.ts
 packages/plugins/usage/tests/unit/contract/budget-every-harness.test.ts
 packages/plugins/usage/tests/unit/rows-secrets.test.ts

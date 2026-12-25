@@ -125,7 +125,6 @@ describe('the compaction hooks in the fixed layer', () => {
       'agenda show',
       'topic ls',
       'topic show',
-      'topic agenda show',
       'logs',
       'transcript',
       'reply',
@@ -135,17 +134,7 @@ describe('the compaction hooks in the fixed layer', () => {
     const { found, unknown } = namedVerbs(compactionReabsorbTemplate(AGENDA), declared);
     should(unknown).eql([]);
     should(namedVerbs(CLAUDE_REABSORB_LINES, declared)).eql({ found: ['reply', 'transcript'], unknown: [] });
-    should(found).eql([
-      'agenda all',
-      'agenda ls',
-      'agenda rules',
-      'agenda show',
-      'reply',
-      'topic agenda show',
-      'topic ls',
-      'topic show',
-      'transcript',
-    ]);
+    should(found).eql(['agenda all', 'agenda rules', 'agenda show', 'reply', 'topic ls', 'topic show', 'transcript']);
     should(namedVerbs(['run fy task zap now'], declared).unknown).eql(['task zap now']);
     should(namedVerbs(compactionKeepLines(AGENDA), declared).found).eql([]);
   });

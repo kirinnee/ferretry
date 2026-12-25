@@ -21,32 +21,20 @@ export const RULES_COMPACTION: CompactionExtras = {
   says: 'rules',
 };
 
-/**
- * What a lead reads again after a compaction besides its rules: its topics and its items. The page of `fy agenda all` holds both, so they fall
- * away where it is printed.
- */
-export const HELD_COMPACTION: readonly CompactionExtras[] = [
-  {
-    order: 51,
-    reabsorb:
-      'Your topics, if you have any: `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
-    page: '',
-    keep: 'your topic ids',
-  },
-  {
-    order: 52,
-    reabsorb:
-      'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each. `fy agenda all` prints everything you hold open on one page.',
-    page: 'Everything you hold open for the owner is printed there too; `fy agenda all` prints the page again.',
-    keep: 'your open agenda item ids',
-    reread: 'the agenda',
-  },
-];
+/** What a lead reads again after a compaction besides its rules: its items. The page of `fy agenda all` holds them. Its topics are the Topics plugin's line. */
+export const HELD_COMPACTION: CompactionExtras = {
+  order: 52,
+  reabsorb:
+    'Your other open agenda items: `fy agenda all` prints everything you hold open on one page, then `fy agenda show <id>` for each.',
+  page: 'Everything you hold open for the owner is printed there too; `fy agenda all` prints the page again.',
+  keep: 'your open agenda item ids',
+  reread: 'the agenda',
+};
 
 /** A helper raises nothing for the owner, and a ferret whose agenda mode is off is told nothing of the agenda: both read their rules alone. */
 export const agendaCompactionParts = (enabled: (ferret: string) => Promise<boolean>): LaunchPartSource => ({
   parts: async ({ ferret, role }): Promise<readonly LaunchPart[]> =>
-    [RULES_COMPACTION, ...(role === 'lead' && (await enabled(ferret)) ? HELD_COMPACTION : [])].map(extra => ({
+    [RULES_COMPACTION, ...(role === 'lead' && (await enabled(ferret)) ? [HELD_COMPACTION] : [])].map(extra => ({
       kind: 'compaction',
       ...extra,
     })),

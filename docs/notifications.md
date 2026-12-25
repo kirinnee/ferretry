@@ -26,10 +26,10 @@ nobody's turn. The summary is the whole notification; `--body` is the longer rea
 - `fy attention notify` is the same command under its old name (deprecated, like the rest of `fy attention`).
 - A notice's summary cannot be exactly `agenda`: `fy notify agenda` is the mode switch below.
 
-Every ferret is told this rule, whatever its mode (`NOTIFY_INSTRUCTION` in `@ferretry/fleet`, quoted
-verbatim; `fy` is the binary name):
+A lead is told this rule only while the Agenda plugin is off (`packages/core/asks/instructions/notify.md`, quoted verbatim). With the agenda on no notice is
+taught: only what stands on the agenda is guaranteed to reach the owner, so a result, a blocker and a decision made for them are items. `fy notify` still works there.
 
-> Notify: a notice is a tap on the shoulder, not the place where something stands. Every result, answer and question for the owner is an agenda item. Beside it, when they should look soon (a blocker, a decision you made for them): `fy notify "<summary>" [--body "<detail>"]`, a quiet notice. Add `--buzz` only when it must reach their phone now. Never notify progress or chatter.
+> Notify: a notice is a tap on the shoulder, beside what you wrote for the owner, never instead of it. When they should look soon (a blocker, a decision you made for them): `fy notify "<summary>" [--body "<detail>"]`. Add `--buzz` only when it must reach their phone now. Never notify progress.
 
 ## When the phone buzzes
 
