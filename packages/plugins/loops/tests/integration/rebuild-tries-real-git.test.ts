@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -153,7 +154,7 @@ describe('the loop’s folder', () => {
     const one = await opened(f);
     const other = await opened(f, { ...f.run, task: 'F13' });
     writeFileSync(join(one.path, 'x.txt'), 'x\n');
-    expect((await one.reset(1)).ok).toBe(true);
+    expect((await one.reset(2)).ok).toBe(true);
     await f.tries.close(f.run);
     await f.tries.close(f.run);
     expect(existsSync(one.path)).toBe(false);
@@ -161,7 +162,10 @@ describe('the loop’s folder', () => {
     await f.tries.close({ ...f.run, task: 'F13' });
     expect(leadSnapshot(f.folder)).toEqual(before);
     expect(git(f.folder, 'worktree', 'list', '--porcelain')).not.toContain(f.wt);
-    expect(refs(f.folder, 'refs/ferretry/loops/F12')).toEqual(['refs/ferretry/loops/F12/g1/try-1']);
+    expect(refs(f.folder, 'refs/ferretry/loops/F12')).toEqual([
+      'refs/ferretry/loops/F12/g1/base',
+      'refs/ferretry/loops/F12/g1/try-1',
+    ]);
   });
 
   test('the next start takes away what an ended run of the same task left (a crash), and only a folder of this repository', async () => {
@@ -197,7 +201,7 @@ describe('a try', () => {
     writeFileSync(join(folder.path, 'new.txt'), 'new\n');
     mkdirSync(join(folder.path, 'node_modules'));
     writeFileSync(join(folder.path, 'node_modules', 'dep.js'), 'dep\n');
-    expect((await folder.reset(1)).ok).toBe(true);
+    expect((await folder.reset(2)).ok).toBe(true);
 
     const saved = 'refs/ferretry/loops/F12/g1/try-1';
     expect(git(f.folder, 'show', `${saved}:a.txt`)).toBe('changed');
@@ -222,15 +226,15 @@ describe('a try', () => {
     const f = fixture();
     const folder = await opened(f);
     writeFileSync(join(folder.path, 'x.txt'), 'x\n');
-    expect((await folder.reset(1)).ok).toBe(true);
+    expect((await folder.reset(2)).ok).toBe(true);
     const saved = git(f.folder, 'rev-parse', 'refs/ferretry/loops/F12/g1/try-1');
     // The crash left the same files standing: the same try is saved again.
     writeFileSync(join(folder.path, 'x.txt'), 'x\n');
-    expect((await folder.reset(1)).ok).toBe(true);
+    expect((await folder.reset(2)).ok).toBe(true);
     expect(git(f.folder, 'rev-parse', 'refs/ferretry/loops/F12/g1/try-1')).toBe(saved);
     // Other files under the same number are kept beside it, never over it.
     writeFileSync(join(folder.path, 'y.txt'), 'y\n');
-    expect((await folder.reset(1)).ok).toBe(true);
+    expect((await folder.reset(2)).ok).toBe(true);
     expect(refs(f.folder, 'refs/ferretry/loops/F12/g1/try-*').sort()).toEqual([
       'refs/ferretry/loops/F12/g1/try-1',
       'refs/ferretry/loops/F12/g1/try-1-2',
@@ -356,11 +360,16 @@ describe('the branch of a run', () => {
     const other = commitOn(f, f.base, 'other');
     const branch = 'refs/heads/loop/F12';
     expect(await f.tries.land(f.run, one)).toEqual({ ok: true, value: { branch: 'loop/F12' } });
+    expect(git(f.folder, 'rev-parse', `refs/ferretry/loops/F12/g1/commit/${one}`)).toBe(one);
     expect(git(f.folder, 'rev-parse', branch)).toBe(one);
     expect((await f.tries.land(f.run, two)).ok).toBe(true);
     expect(git(f.folder, 'rev-parse', branch)).toBe(two);
     expect((await f.tries.land(f.run, two)).ok).toBe(true);
-    expect((await f.tries.land(f.run, one)).ok).toBe(true);
+    // The branch is already PAST this commit: it is left, and the answer says it stands elsewhere and where the commit is kept.
+    expect(await f.tries.land(f.run, one)).toEqual({
+      ok: true,
+      value: { branch: 'loop/F12', standsElsewhere: { ref: `refs/ferretry/loops/F12/g1/commit/${one}` } },
+    });
     expect(git(f.folder, 'rev-parse', branch)).toBe(two);
     const apart = await f.tries.land(f.run, other);
     expect(apart.ok).toBe(false);
@@ -399,7 +408,8 @@ describe('what goes wrong', () => {
     const f = fixture(undefined, { worktrees: refusing });
     const opened = await f.tries.open(f.run, f.base);
     expect(!opened.ok && opened.error).toContain('could not be made');
-    await expect(f.tries.close(f.run)).resolves.toBeUndefined();
+    // It cannot even look at the folder, so it cannot say it was saved: the answer is a sentence and nothing was removed.
+    expect((await f.tries.close(f.run)).ok).toBe(false);
   });
 
   test('a git that cannot start says so instead of throwing', async () => {
@@ -421,5 +431,161 @@ describe('what goes wrong', () => {
     rmSync(folder.path, { recursive: true, force: true });
     const reset = await folder.reset(1);
     expect(!reset.ok && reset.error).toMatch(/^git \S+ failed/u);
+  });
+});
+
+describe('nothing may be lost in git', () => {
+  /** Every blob path kept by any ref of the run. */
+  const keptPaths = (folder: string): string[] =>
+    refs(folder, 'refs/ferretry/loops/F12').flatMap(ref => git(folder, 'ls-tree', '-r', '--name-only', ref).split('\n'));
+
+  test('a run that ends while its builder works keeps what stood in the folder, and says where', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    writeFileSync(join(folder.path, 'half.txt'), 'ninety minutes of work\n');
+    git(folder.path, 'add', 'half.txt');
+    git(folder.path, 'commit', '-q', '-m', 'half');
+    writeFileSync(join(folder.path, 'open.txt'), 'not committed\n');
+    const closed = await f.tries.close(f.run);
+    expect(closed).toEqual({ ok: true, value: { kept: 'refs/ferretry/loops/F12/g1/try-end' } });
+    expect(existsSync(folder.path)).toBe(false);
+    expect(keptPaths(f.folder)).toContain('half.txt');
+    expect(keptPaths(f.folder)).toContain('open.txt');
+    expect(git(f.folder, 'rev-parse', 'refs/ferretry/loops/F12/g1/try-end^')).toBe(f.base);
+    // After a crash between the removal and the lead's line the same call answers the same ref.
+    expect(await f.tries.close(f.run)).toEqual(closed);
+  });
+
+  test('a close with nothing standing there keeps nothing and answers the newest earlier try', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    expect(await f.tries.close(f.run)).toEqual({ ok: true, value: {} });
+    const again = await opened(f);
+    writeFileSync(join(again.path, 'x.txt'), 'x\n');
+    expect((await again.reset(2)).ok).toBe(true);
+    expect(await f.tries.close(f.run)).toEqual({ ok: true, value: { kept: 'refs/ferretry/loops/F12/g1/try-1' } });
+    expect(existsSync(folder.path)).toBe(false);
+  });
+
+  test('the next run of the task keeps what the older folder still held', async () => {
+    const f = fixture();
+    const old = await opened(f);
+    writeFileSync(join(old.path, 'half.txt'), 'work\n');
+    await opened(f, { ...f.run, generation: 2 });
+    expect(existsSync(old.path)).toBe(false);
+    expect(refs(f.folder, 'refs/ferretry/loops/F12/g1')).toContain('refs/ferretry/loops/F12/g1/try-end');
+    expect(git(f.folder, 'show', 'refs/ferretry/loops/F12/g1/try-end:half.txt')).toBe('work');
+  });
+
+  test('when the save fails the folder stays with all its files, and the answer says why', async () => {
+    const real = bunSpawn({ PATH, HOME: '/nonexistent' }, () => undefined, {}, { PATH, HOME: '/nonexistent' });
+    const failing = {
+      ...real,
+      run: async (program: string, args: readonly string[], options?: never) =>
+        args.includes('commit-tree')
+          ? { exitCode: 1, stdout: '', stderr: 'disk full', timedOut: false }
+          : await real.run(program, args, options),
+    } as unknown as SpawnPort;
+    const f = fixture(undefined, { spawn: failing });
+    const folder = await opened(f);
+    writeFileSync(join(folder.path, 'half.txt'), 'work\n');
+    const closed = await f.tries.close(f.run);
+    expect(!closed.ok && closed.error).toContain('the folder stays');
+    expect(readFileSync(join(folder.path, 'half.txt'), 'utf8')).toBe('work\n');
+  });
+
+  test('a file committed although a rule ignores it is in the one commit', async () => {
+    const f = fixture({ 'a.txt': 'a\n', '.gitignore': '*.gen\n' });
+    const folder = await opened(f);
+    writeFileSync(join(folder.path, 'table.gen'), 'needed\n');
+    git(folder.path, 'add', '-f', 'table.gen');
+    git(folder.path, 'commit', '-q', '-m', 'table');
+    const one = await folder.squash('Build F12');
+    const sha = one.ok && one.value.kind === 'commit' ? one.value.sha : '';
+    expect(sha).not.toBe('');
+    expect(git(f.folder, 'ls-tree', '-r', '--name-only', sha)).toContain('table.gen');
+    expect((await folder.reset(2)).ok).toBe(true);
+    expect(keptPaths(f.folder)).toContain('table.gen');
+  });
+
+  test('a reset and a squash never move a branch the builder switched to', async () => {
+    const f = fixture();
+    const tree = git(f.folder, 'rev-parse', `${f.base}^{tree}`);
+    const mine = git(f.folder, 'commit-tree', tree, '-p', f.base, '-m', 'the lead has this only here');
+    git(f.folder, 'branch', 'feature', mine);
+    const folder = await opened(f);
+    git(folder.path, 'switch', '-q', 'feature');
+    writeFileSync(join(folder.path, 'x.txt'), 'x\n');
+    expect((await folder.squash('Build F12')).ok).toBe(true);
+    expect(git(folder.path, 'branch', '--show-current')).toBe('');
+    git(folder.path, 'switch', '-q', 'feature');
+    expect((await folder.reset(2)).ok).toBe(true);
+    expect(git(f.folder, 'rev-parse', 'refs/heads/feature')).toBe(mine);
+    expect(git(folder.path, 'rev-parse', 'HEAD')).toBe(f.base);
+  });
+
+  test('another worktree of the project whose folder is away for a moment is still one afterwards', async () => {
+    const f = fixture();
+    const other = join(f.home, 'other');
+    const away = join(f.home, 'away');
+    git(f.folder, 'worktree', 'add', '-q', '--detach', other, f.base);
+    writeFileSync(join(other, 'y.txt'), 'y\n');
+    git(other, 'add', 'y.txt');
+    git(other, 'commit', '-q', '-m', 'only here');
+    const mine = git(other, 'rev-parse', 'HEAD');
+    renameSync(other, away);
+    const folder = await opened(f);
+    await opened(f, { ...f.run, generation: 2 });
+    await f.tries.close({ ...f.run, generation: 2 });
+    renameSync(away, other);
+    expect(existsSync(folder.path)).toBe(false);
+    expect(git(other, 'rev-parse', 'HEAD')).toBe(mine);
+    expect(git(f.folder, 'worktree', 'list', '--porcelain')).toContain(other);
+  });
+
+  test('a folder the loop refused as not its own is still there after the end, and the answer says so', async () => {
+    const f = fixture();
+    const taken = join(f.wt, 'loops', 'F12-g1');
+    mkdirSync(taken, { recursive: true });
+    writeFileSync(join(taken, 'note.txt'), 'not ours\n');
+    expect((await f.tries.open(f.run, f.base)).ok).toBe(false);
+    const closed = await f.tries.close(f.run);
+    expect(!closed.ok && closed.error).toContain('left as it is');
+    expect(existsSync(join(taken, 'note.txt'))).toBe(true);
+  });
+
+  test.each(['index.lock', 'fy-loop-index.lock'])('a %s left by a killed git does not stand in the way', async name => {
+    const f = fixture();
+    const folder = await opened(f);
+    writeFileSync(join(folder.path, 'x.txt'), 'x\n');
+    writeFileSync(join(git(folder.path, 'rev-parse', '--absolute-git-dir'), name), '');
+    expect(await folder.reset(2)).toEqual({ ok: true, value: undefined });
+    expect(git(f.folder, 'show', 'refs/ferretry/loops/F12/g1/try-1:x.txt')).toBe('x');
+    writeFileSync(join(folder.path, 'y.txt'), 'y\n');
+    writeFileSync(join(git(folder.path, 'rev-parse', '--absolute-git-dir'), name), '');
+    const closed = await f.tries.close(f.run);
+    expect(closed.ok).toBe(true);
+    expect(existsSync(folder.path)).toBe(false);
+  });
+
+  test('the try is named after the round it was built in', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    writeFileSync(join(folder.path, 'x.txt'), 'x\n');
+    expect((await folder.reset(3)).ok).toBe(true);
+    expect(refs(f.folder, 'refs/ferretry/loops/F12/g1/try-*')).toEqual(['refs/ferretry/loops/F12/g1/try-2']);
+  });
+
+  test('a repository the builder cloned inside the folder is left at a reset, never wiped', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    const nested = join(folder.path, 'vendor-copy');
+    mkdirSync(nested);
+    git(nested, 'init', '-q', '-b', 'main');
+    writeFileSync(join(nested, 'z.txt'), 'z\n');
+    git(nested, 'add', '.');
+    git(nested, 'commit', '-q', '-m', 'z');
+    expect((await folder.reset(2)).ok).toBe(true);
+    expect(existsSync(join(nested, 'z.txt'))).toBe(true);
   });
 });

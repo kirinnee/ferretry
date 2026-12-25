@@ -9,6 +9,8 @@ import { type HostDeps, commandsAdapter } from '../rounds/adapters.ts';
 import type { RoundCommands } from '../rounds/ports.ts';
 
 export const CHECKS_FOLDER = '.fy-checks';
+/** The name `commandsAdapter` gives each clean copy (rounds/adapters.ts). */
+const COPY_PREFIX = '.fy-round-check-';
 
 export interface ChecksHost extends Omit<HostDeps, 'work'> {
   /** Ferretry's own worktrees root: every try folder is inside it. */
@@ -30,8 +32,17 @@ export function checksIn(host: ChecksHost): RoundCommands {
       if (!mine.ok || !at.ok || !ignore.ok) return err('the loop’s folder has no place for its checks');
       try {
         if ((await root.lstat(at.value)) !== undefined) {
+          // Git's own removal for each copy THIS folder holds, so only their registrations go: `worktree prune` would take the
+          // registration of every other worktree of the project whose folder is away for a moment.
+          for (const name of await root.list(at.value)) {
+            const copy = name.startsWith(COPY_PREFIX) ? root.resolve(`${place}/${name}`) : undefined;
+            if (copy?.ok)
+              await host.spawn.run('git', ['worktree', 'remove', '--force', copy.value], {
+                cwd: mine.value,
+                sealed: true,
+              });
+          }
           await root.remove(at.value);
-          await host.spawn.run('git', ['worktree', 'prune'], { cwd: mine.value, sealed: true });
         }
         // It hides itself too: no builder's `git add -A` and no `git status` ever sees the copy.
         await root.writeText(ignore.value, '*\n');

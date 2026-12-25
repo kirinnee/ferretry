@@ -37,6 +37,8 @@ export interface TryGit {
     args: readonly string[],
     more?: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string },
   ): Promise<GitAnswer>;
+  /** Takes away one file of this folder's own git directory that THIS code made (a private index, its lock). Never another file. */
+  forget(path: string): Promise<void>;
   /** The output (trimmed), or the sentence git said. */
   must(
     args: readonly string[],
@@ -65,6 +67,13 @@ export const tryGit = (host: GitHost, cwd: string): TryGit => {
   return {
     cwd,
     call,
+    forget: async path => {
+      try {
+        await host.spawn.run('sh', ['-c', 'rm -f -- "$1"', 'sh', path], { cwd: cwd as never, sealed: true });
+      } catch {
+        // a file that cannot be taken away stays; the next call meets it again and says so
+      }
+    },
     must: async (args, more) => {
       const answer = await call(args, more);
       return answer.code === 0
@@ -84,18 +93,51 @@ export const treeOf = async (git: TryGit, name: string): Promise<Result<string, 
   await git.must(['rev-parse', '--verify', `${name}^{tree}`]);
 
 /**
- * The tree of everything in the folder now: the commit `from`, plus every change and new file the ignore rules do not hide. It is
- * built in a private index file of the folder, so the lead's index, branch and files are never touched.
+ * The tree of everything in the folder now: the folder's OWN commit (`HEAD`, so a file the builder committed with `git add -f` is
+ * in it although a rule ignores it), plus every change and new file the ignore rules do not hide. It is built in a private index file
+ * of the folder, so the lead's index, branch and files are never touched. The private file and its lock are this code's alone: a
+ * killed git may have left them, so they are taken away before and after.
  */
-export const snapshotTree = async (git: TryGit, from: string): Promise<Result<string, string>> => {
+export const snapshotTree = async (git: TryGit): Promise<Result<string, string>> => {
   const dir = await git.must(['rev-parse', '--absolute-git-dir']);
   if (!dir.ok) return dir;
-  const env = { GIT_INDEX_FILE: `${dir.value}/fy-loop-index` };
-  const read = await git.must(['read-tree', from], { env });
-  if (!read.ok) return read;
-  const added = await git.must(['add', '-A', '--', '.', CHECKS_EXCLUDE], { env });
-  if (!added.ok) return added;
-  return await git.must(['write-tree'], { env });
+  const index = `${dir.value}/fy-loop-index`;
+  const env = { GIT_INDEX_FILE: index };
+  await git.forget(`${index}.lock`);
+  await git.forget(index);
+  const made = await (async (): Promise<Result<string, string>> => {
+    const read = await git.must(['read-tree', 'HEAD'], { env });
+    if (!read.ok) return read;
+    const added = await git.must(['add', '-A', '--', '.', CHECKS_EXCLUDE], { env });
+    if (!added.ok) return added;
+    return await git.must(['write-tree'], { env });
+  })();
+  await git.forget(index);
+  return made;
+};
+
+/**
+ * Puts the folder back on `sha`: first off any branch the builder switched to (a reset on a branch would move the LEAD's branch),
+ * then the files, then what is not tracked (ignored files such as node_modules stay). The caller has saved what stood there. A
+ * `index.lock` left by a git that was killed is taken away once and the reset tried again: the builder has ended by now, so nothing
+ * else holds it, and the work is already kept under a ref.
+ */
+export const resetTo = async (git: TryGit, sha: string): Promise<Result<void, string>> => {
+  const locked = async (args: readonly string[]): Promise<Result<string, string>> => {
+    const done = await git.must(args);
+    if (done.ok || !done.error.includes('index.lock')) return done;
+    const dir = await git.must(['rev-parse', '--absolute-git-dir']);
+    if (!dir.ok) return done;
+    await git.forget(`${dir.value}/index.lock`);
+    return await git.must(args);
+  };
+  const off = await locked(['checkout', '--detach']);
+  if (!off.ok) return off;
+  const back = await locked(['reset', '--hard', sha]);
+  if (!back.ok) return back;
+  // One `f` only: a repository the builder cloned inside the folder is left, never wiped.
+  const clean = await git.must(['clean', '-fd']);
+  return clean.ok ? ok(undefined) : clean;
 };
 
 const identityOf = async (git: TryGit): Promise<{ readonly name: string; readonly email: string }> => {
