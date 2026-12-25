@@ -12868,6 +12868,9 @@ async function s110(rig: Rig, w: World): Promise<void> {
       api.seen(
         `warden.yaml (nudge alone on) written: ${String(wst)}; in effect: ${flat((await rig.api(m, 'GET', '/v1/warden/config')).text).slice(0, 240)}`,
       );
+      // like the Yes-walk: every Bash call raises a plain question (the program's own 'auto' judge cannot be answered by the made-up model)
+      mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+      writeFileSync(join(PROJECT, '.claude', 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(*)'] } }));
       // The helpers' own Bash calls (fy new, fy send) raise a question that nobody answers in this walk (the Warden only answers a safe list):
       // every 3 s a person's Enter goes into any pane that shows the question. (Only the walk's own ferrets exist in this machine.)
       let presserOn = true;
