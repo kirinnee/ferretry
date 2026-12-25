@@ -24,6 +24,11 @@ export const MONEY_ASK_PREFIX = 'loops.money:';
 export const LEAD_GONE_ASK_PREFIX = 'loops.leadgone:';
 export const leadGoneAskKey = (task: string, generation: number): string =>
   `${LEAD_GONE_ASK_PREFIX}${task}:g${String(generation)}`;
+/** The task and generation a lead-gone key was made from; undefined for any other key. */
+export const parseLeadGoneKey = (key: string): { task: string; generation: number } | undefined => {
+  const m = /^loops\.leadgone:(.+):g(\d+)$/u.exec(key);
+  return m === null ? undefined : { task: m[1] as string, generation: Number(m[2]) };
+};
 
 export const watchAskKey = (task: string, digest: string, time = 1): string =>
   `${WATCH_ASK_PREFIX}${task}:${digest}${time > 1 ? `:${String(time)}` : ''}`;

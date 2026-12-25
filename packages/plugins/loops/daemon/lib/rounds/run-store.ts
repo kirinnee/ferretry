@@ -5,6 +5,7 @@
  */
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { runMoneyLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
+import { LEAD_GONE_REASON_LIKE } from '../../../contract/round-run.ts';
 import {
   type RoundRunConfig,
   RoundRunConfigSchema,
@@ -72,8 +73,8 @@ export class RunStore {
   async leadGone(limit = MAX_TRIPPED): Promise<readonly RoundRunRow[]> {
     const rows = unwrap(
       await this.db.page<Stored>(
-        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'stopped' AND reason LIKE 'the lead % no longer exists' ORDER BY ended_at DESC LIMIT ?`,
-        [limit],
+        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'stopped' AND reason LIKE ? ORDER BY ended_at DESC LIMIT ?`,
+        [LEAD_GONE_REASON_LIKE, limit],
       ),
     );
     return rows.map(rowOf);

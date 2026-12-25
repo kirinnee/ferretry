@@ -56,6 +56,7 @@ import {
   readMakeSpec,
   stepBackLine,
 } from '../../../contract/index.ts';
+import { leadGoneReason } from '../../../contract/round-run.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
@@ -373,7 +374,7 @@ export class RoundRunner {
     // Gone only in a complete roster; a lead not known yet (a restart still loading its records) leaves the run exactly as it is.
     const standing = await ferrets.leadStanding(run.lead);
     if (standing === 'unknown') return waits('lead-unknown');
-    if (standing === 'gone') return await this.end(run, 'stopped', `the lead \`${run.lead}\` no longer exists`);
+    if (standing === 'gone') return await this.end(run, 'stopped', leadGoneReason(run.lead));
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
       // Built by somebody else's hand (a lead's move, the watcher): the run is COMPLETED from outside. It is never a judged pass, and a merge proof reads only the judge's.
       return await this.end(

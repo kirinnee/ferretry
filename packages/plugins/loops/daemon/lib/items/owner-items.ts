@@ -28,6 +28,7 @@ import {
   LEAD_GONE_ASK_PREFIX,
   leadGoneAskKey,
   OLD_TRIP_ASK_PREFIX,
+  parseLeadGoneKey,
   WATCH_ASK_PREFIX,
   watchAskKey,
 } from '../../../contract/index.ts';
@@ -62,6 +63,10 @@ export interface WatchFacts {
   readonly creator: string;
 }
 
+/** A task that is finished, dropped, replaced, failed or no longer on the board has nothing left to run: no lead-gone notice stands for it. */
+const ENDED_STAGES = ['done', 'dropped', 'superseded', 'built', 'proven', 'failed'];
+const taskStillOpen = (stage: string | undefined): boolean => stage !== undefined && !ENDED_STAGES.includes(stage);
+
 export interface TrippedRun {
   readonly task: string;
   readonly generation: number;
@@ -95,6 +100,8 @@ export interface ItemsDeps {
     tripped(): Promise<readonly TrippedRun[]>;
     /** The runs that ended because their lead no longer exists, newest first (bounded). */
     leadGone?(): Promise<readonly TrippedRun[]>;
+    /** Whether THIS run (task + generation) still stands ended because its lead is gone: asked for that one run, never read off the bounded list. */
+    leadGoneOf?(task: string, generation: number): Promise<boolean>;
     leadOf(task: string): Promise<string | undefined>;
   };
   readonly board: { hold(task: string): Promise<HoldFacts | undefined> };
@@ -375,12 +382,13 @@ export class OwnerItems {
    */
   private async leadGoneItems(asks: ItemsAsks): Promise<void> {
     const gone = (await this.deps.runs.leadGone?.()) ?? [];
-    const standing = new Set(gone.map(run => leadGoneAskKey(run.task, run.generation)));
     for (const run of gone)
       await this.each('a lead-gone item could not be raised', run.task, async () => {
         const key = leadGoneAskKey(run.task, run.generation);
         if ((await this.known(asks, key)) !== 'none') return;
         const board = await this.deps.board.hold(run.task);
+        // A task that is finished, dropped or gone from the board is told to nobody: an old run is no news.
+        if (!taskStillOpen(board?.stage)) return;
         await asks.raise(
           {
             kind: 'notice',
@@ -394,10 +402,15 @@ export class OwnerItems {
           { requestId: requestIdOf('raise', key), raiseKey: key },
         );
       });
+    // What is open is closed by asking about THAT run, never by its absence from the bounded list above.
     for (const row of await this.openRows(asks, LEAD_GONE_ASK_PREFIX))
       await this.each('a lead-gone item could not be settled', row.id, async () => {
         const full = await asks.show(row.id);
-        if (full?.raiseKey === undefined || standing.has(full.raiseKey)) return;
+        const of = full?.raiseKey === undefined ? undefined : parseLeadGoneKey(full.raiseKey);
+        if (of === undefined) return;
+        const standing = (await this.deps.runs.leadGoneOf?.(of.task, of.generation)) ?? true;
+        const open = taskStillOpen((await this.deps.board.hold(of.task))?.stage);
+        if (standing && open) return;
         await this.close(asks, row, { reason: 'withdrawn' }, 'closed-lead-gone');
       });
   }
