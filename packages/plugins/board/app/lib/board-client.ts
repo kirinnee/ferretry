@@ -19,7 +19,15 @@ import { type AskListSnapshot, AskListSnapshotSchema } from '@ferretry/core-asks
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { heldRead, peekHeld, type HeldReadClient } from '@ferretry/kernel/manifest';
-import { type BoardServerQuery, type BoardUnit, changesParams, countsParams, findParams } from './board-model.ts';
+import {
+  type BoardServerQuery,
+  type BoardUnit,
+  changesParams,
+  countsParams,
+  DESKTOP_PAGE,
+  findParams,
+  PHONE_PAGE,
+} from './board-model.ts';
 import type { DaemonConnection } from './machine.ts';
 import {
   type BoardErrorCode,
@@ -226,11 +234,15 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
   find: async (_daemon, query, unit, cursor, press) =>
     FindPageSchema.parse(await held<unknown>(client, FIND, queryRecord(findParams(query, unit, cursor)), press)),
   peekFind: async (_daemon, query, unit, cursor) => {
-    const kept = await peekHeld(client as HeldReadClient, FIND, {
-      query: queryRecord(findParams(query, unit, cursor)),
-    });
-    const parsed = FindPageSchema.safeParse(kept?.body);
-    return kept !== undefined && parsed.success ? { body: parsed.data, savedAt: kept.savedAt } : undefined;
+    // The page this width asks for, else the one the other width kept: a window made wider still draws what the device holds.
+    for (const limit of new Set([query.limit, DESKTOP_PAGE, PHONE_PAGE])) {
+      const kept = await peekHeld(client as HeldReadClient, FIND, {
+        query: queryRecord(findParams({ ...query, limit }, unit, cursor)),
+      });
+      const parsed = FindPageSchema.safeParse(kept?.body);
+      if (kept !== undefined && parsed.success) return { body: parsed.data, savedAt: kept.savedAt };
+    }
+    return undefined;
   },
   changes: async (_daemon, query, since) =>
     FindDeltaSchema.parse(

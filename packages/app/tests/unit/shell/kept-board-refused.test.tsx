@@ -108,11 +108,15 @@ const up = (request: TransportRequest): TransportAnswer => {
   }
 };
 
-const held = new HeldStores(new MemoryHeldBacking(), () => Date.now());
+/** What the first opening keeps was kept five minutes ago: old enough for the page to say its age. */
+const held = new HeldStores(new MemoryHeldBacking(), () => Date.now() - 300_000);
 const shape = new ShapeMemory(memoryStore());
 
 /** The app of this browser opened at the Board page: the same kept store and the same remembered machine each time. */
-const openBoard = async (answer: (request: TransportRequest) => Promise<TransportAnswer> | TransportAnswer) => {
+const openBoard = async (
+  answer: (request: TransportRequest) => Promise<TransportAnswer> | TransportAnswer,
+  phone = false,
+) => {
   ensureDom();
   const storage = memoryStore();
   const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
@@ -133,7 +137,11 @@ const openBoard = async (answer: (request: TransportRequest) => Promise<Transpor
       themes={new ThemePreferenceStore(storage)}
       layouts={new DeviceLayoutStore(storage)}
       browser={{
-        matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+        matchMedia: query => ({
+          matches: phone && query.includes('max-width'),
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }),
         document: { documentElement: document.documentElement },
       }}
       scroll={new ScrollMemory(null)}
@@ -147,7 +155,8 @@ afterAll(() => window.history.replaceState(null, '', '/'));
 
 describe('the board of a machine that removed this device', () => {
   it('draws what was kept, and takes it off the page the moment the machine says so', async () => {
-    const first = await openBoard(up);
+    // Kept at a phone's width, drawn again at a desktop's: the two ask for pages of another size.
+    const first = await openBoard(up, true);
     await settleUntil(() => first.shows(TITLE), 'the task of a machine that is up', interact);
     await first.view.unmount();
 
@@ -156,6 +165,8 @@ describe('the board of a machine that removed this device', () => {
     try {
       await settleUntil(() => page.shows(TITLE), 'the kept task, before any answer', interact);
       expect(page.runtime.isRefused('ws')).toBe(false);
+      expect(page.shows('What changed on Laptop since then is not here yet.')).toBe(true);
+      expect(page.shows('A project on Laptop')).toBe(true);
 
       verdict.reject(new RelaySessionError('this device is not accepted', RELAY_CLOSE_CODES.authRejected));
       await settleUntil(() => page.runtime.isRefused('ws'), 'the refusal', interact);
