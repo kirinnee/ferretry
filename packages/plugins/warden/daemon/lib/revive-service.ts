@@ -152,10 +152,17 @@ export interface WardenRevivePorts {
   /** The masked, still-open shell call from this ferret's own transcript. A failed or ambiguous read says nothing. */
   cutCommand?(sessionId: string): Promise<CutCommand | undefined>;
   /**
-   * Whether the ferret's turn was FINISHED when it ended (Ferrets' read of the state it reported last): `true` brings it back
-   * silently, anything else (`false`, `undefined`, a throw, no such read) keeps today's text.
+   * Whether the ferret's turn was FINISHED when it ended (Ferrets' read of the state it reported last). Only the first of TWO
+   * proofs of a silent return (see `openWork`): `true` alone brings nothing back silently, and anything else (`false`,
+   * `undefined`, a throw, no such read) keeps today's text.
    */
   endedBetweenTurns?(sessionId: string): Promise<boolean | undefined>;
+  /**
+   * Whether the ferret had work of its OWN open when it ended (Conversation's read of its transcript): a command left running in
+   * the background, a helper agent, a monitor, a timer. A restart kills it and nothing would wake the ferret again, so a silent
+   * return needs `'none'`; `'open'`, `undefined`, a throw, a read that is too slow and no such read keep today's text.
+   */
+  openWork?(sessionId: string): Promise<'none' | 'open' | undefined>;
   /**
    * A ferret's third death in a row on `from`: move it to another login, through the mover's own guard (its lock, the
    * owner-hold read, the hourly cap, the allowed logins). The move is PROPOSED to the owner and made on their Yes, so
@@ -986,10 +993,13 @@ export class WardenReviveService {
       }
       state = attempted;
     }
-    // A ferret whose turn was FINISHED comes back silently, whatever its mode: a typed message costs it a paid turn for work that
-    // was done. Anything else (cut mid-turn, a doubt, a command that was cut) is told as before.
+    // A ferret whose turn was FINISHED and that left no work of its own open comes back silently, whatever its mode: a typed
+    // message costs it a paid turn for work that was done. Anything else (cut mid-turn, a background job or a timer it was
+    // waiting on, a doubt, a command that was cut) is told as before: the text is what wakes it.
     const rested =
-      cut === undefined && (await this.ports.endedBetweenTurns?.(planned.id).catch(() => undefined)) === true;
+      cut === undefined &&
+      (await this.ports.endedBetweenTurns?.(planned.id).catch(() => undefined)) === true &&
+      (await this.ports.openWork?.(planned.id).catch(() => undefined)) === 'none';
     const outcome = await this.ports.resume(
       planned.id,
       rested ? SAY_NOTHING : reviveMessage(planned.cause, planned.diedAt, planned.mode, task, cut),

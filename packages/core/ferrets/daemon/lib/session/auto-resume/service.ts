@@ -1,4 +1,3 @@
-import { SAY_NOTHING } from '../../../../contract/say-nothing.ts';
 import type { AutoResumeSummary } from '../../protocol/auto-resume.ts';
 import {
   AnswerLost,
@@ -183,7 +182,7 @@ export class AutoResumeService {
     }
     return await this.settle(candidate.id, {
       kind: 'resumed',
-      notified: message !== undefined && message !== SAY_NOTHING,
+      notified: message !== undefined,
     });
   }
 

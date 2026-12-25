@@ -27,6 +27,7 @@ import { indexSourcesOf } from './links/lib/history-groups.ts';
 import { readFromHandle } from './links/lib/title-follower.ts';
 import type { LinkKeeper } from './links/lib/service.ts';
 import { ContextEventsError } from './reader/lib/context-events.ts';
+import { openWorkIn } from './reader/lib/open-work.ts';
 import type { TranscriptOpener } from './reader/adapters/file-reads.ts';
 import type { HarnessTranscripts } from './reader/adapters/entries-source.ts';
 import { registerReader } from './reader/index.ts';
@@ -61,6 +62,12 @@ const KEEP_PENDING = HARNESS_PENDING;
  * window is simply refused.
  */
 const PENDING_TOOL_TAIL = 200;
+
+/**
+ * How many events are read to say whether a ferret at rest has work of its own open: the widest tail a read may take. A window
+ * that comes back full may be cut, so it cannot prove a start outside it is over (`openWorkIn`).
+ */
+const OPEN_WORK_TAIL = 2_000;
 
 /** How long after start the conversation index starts reading: after the daemon is answering, before anyone asks. */
 const INDEX_WARM_DELAY_MS = 2_000;
@@ -124,6 +131,7 @@ type ReadingApi = Pick<
   | 'events'
   | 'transcriptStamp'
   | 'pendingToolUse'
+  | 'openWork'
   | 'transcriptLog'
   | 'addAttachment'
   | 'attachment'
@@ -401,6 +409,17 @@ export function buildReading(deps: {
         if (harnessFamily(summary.harness) !== 'codex')
           return pendingToolUseIn((await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true)).events);
         return await codexPending(ferret, summary.state);
+      } catch {
+        return undefined;
+      }
+    },
+    // Whether the ferret's own transcript PROVES it left no work of its own open; any failure, or a harness it cannot read, is "unknown".
+    openWork: async ferret => {
+      try {
+        const summary = await ferrets.get(ferret);
+        if (summary === undefined || harnessFamily(summary.harness) === 'codex') return undefined;
+        const tail = await reader.reads.transcriptEvents(ferret, OPEN_WORK_TAIL, true);
+        return openWorkIn(tail.events, OPEN_WORK_TAIL);
       } catch {
         return undefined;
       }

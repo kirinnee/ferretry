@@ -101,9 +101,6 @@ const ATTACHMENTS_FOLDER = 'attachments';
  *
  * One launch gate and one serial queue for the whole process: a second of either would not see the first one's launches.
  */
-/** How many of a journal's last events are looked at for its latest end: the settle writes it just before the record changes. */
-const RECENT_EVENTS = 200;
-
 export class SessionFiles {
   /** ONE gate, shared by the sends and the exit observer and the interrupted-launch reconciler (the latter
    * through the registry's own record of when a launch began, since FerretsService does not register in it). */
@@ -402,17 +399,21 @@ export class SessionFiles {
   }
 
   /**
-   * The status the ferret was in when it last ended: the `from` of the latest `session.exited` event its journal holds (the settle
-   * of its end writes it before the record says anything else), read from the last events only. `undefined` when it has no
-   * journal, no such event, or the read fails: whoever asks then keeps what it did before.
+   * The status the ferret was in when it last ended: the `from` of the latest `session.exited` event at the end of its journal FILE
+   * (the settle of its end writes it; `appendHistory` does not touch the session index, so the file is read, not the index).
+   * `undefined` whenever that exit may be an OLDER death's: a `session.resumed` or `session.stopped` line stands after it (the
+   * ferret was brought back or stopped since, and the exit of THIS end was never written: the record is made durable before the
+   * event and a failed write is only logged). `undefined` too when it has no journal, no such event, or the read fails: whoever
+   * asks then keeps what it did before.
    */
   private async exitedFrom(id: SessionId): Promise<string | undefined> {
     try {
-      const indexed = this.deps.storage.findSession(id);
-      if (indexed === undefined) return undefined;
-      const page = await this.deps.storage.replay(id, Math.max(0, indexed.lastSequence - RECENT_EVENTS), RECENT_EVENTS);
-      const exited = page.events.findLast(event => event.type === 'session.exited');
-      const from = (exited?.data as { readonly from?: unknown } | undefined)?.from;
+      const records = await this.deps.storage.tailRecords(id);
+      const at = records.findLastIndex(record => record.type === 'session.exited');
+      if (at < 0) return undefined;
+      if (records.slice(at + 1).some(record => record.type === 'session.resumed' || record.type === 'session.stopped'))
+        return undefined;
+      const from = (records[at]?.data as { readonly from?: unknown } | undefined)?.from;
       return typeof from === 'string' ? from : undefined;
     } catch {
       return undefined;
