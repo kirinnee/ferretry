@@ -182,7 +182,9 @@ function world(options: {
   const appear = (text: string): void => {
     box = text;
   };
-  return { interruptAndSend, queued, typed, calls, box: () => box, idle, lookAgain, appear };
+  /** The Warden's one press for a send it found stuck. */
+  const warden = async (): Promise<unknown> => await send.sendActs.resubmitStuck(ID, 'earlier');
+  return { interruptAndSend, queued, typed, calls, box: () => box, idle, lookAgain, appear, warden };
 }
 
 describe('Interrupt & send, through the real send half', () => {
@@ -255,8 +257,9 @@ describe('Interrupt & send, through the real send half', () => {
     should(w.calls).containEql('stop');
     w.appear(EARLIER);
     w.idle();
-    await w.lookAgain();
+    await w.warden();
 
+    // The stop was refused, so it left no mark: the Warden finishes the message whose Enter was swallowed.
     should(w.calls).containEql('submitComposer');
   });
 
