@@ -521,12 +521,32 @@ describe('one of the four, and nobody else has looked: the owner’s alone to fi
     const unread = await refusalOf(slow.service.beforeRefusal(id));
     should(unread).be.instanceof(BoardUnavailableError);
     should(unread.message).containEql('what was changed for it cannot be read right now');
+    // Not for ever: the second time in a row the owner gets the item all the same, once.
+    should(await slow.service.beforeRefusal(id)).be.true();
+    should(await slow.service.beforeRefusal(id)).be.true();
+    should(slow.world.raised.map(each => each.entry)).deepEqual([ENTRY.replace(/[^:]+$/u, 'unread')]);
+    should(slow.world.warned[0]).containEql('git took too long');
+    // And he can answer it while git still does not.
+    should(await slow.service.answered({ ...SEEN, at: 'unread' }, ACCEPT, 'an1', false)).equal('applied');
     const down = four();
     down.world.raiseFails = true;
     const failed = await refusalOf(down.service.beforeRefusal(id));
     should(failed).be.instanceof(BoardUnavailableError);
     should(failed.message).containEql('nobody else has looked at it yet');
     await should(down.service.askedInstead(id)).be.rejectedWith(BoardUnavailableError);
+  });
+
+  it('should take his yes at the second press when git stopped answering after he was asked', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    should(await service.answered(SEEN, ACCEPT, 'an1', false)).containEql({ kind: 'final' });
+    should(await service.answered(SEEN, ACCEPT, 'an2', false)).equal('applied');
+    // Once it answers again, the next silence is a first one.
+    world.committed = committed(SHA);
+    should(await service.answered(SEEN, ACCEPT, 'an3', false)).equal('applied');
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    should(await service.answered(SEEN, ACCEPT, 'an4', false)).containEql({ kind: 'final' });
   });
 
   it('should keep the owner’s item open on "Leave it open", and say it to the task and its ferret once', async () => {

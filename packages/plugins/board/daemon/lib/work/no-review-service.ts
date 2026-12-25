@@ -152,6 +152,8 @@ const said = (error: unknown): string => (error instanceof Error ? error.message
 export class NoReviewService {
   /** The tasks whose item was found open at their ferret's last word, with the reason in it. */
   private readonly open = new Map<TaskId, NoRoundsWhy>();
+  /** The tasks whose change could not be read at the last look: a second time in a row it is not "in a moment" any more. */
+  private readonly unanswered = new Set<TaskId>();
 
   constructor(private readonly ports: NoReviewPorts) {}
 
@@ -202,11 +204,29 @@ export class NoReviewService {
     return await this.ask(task, why, change);
   }
 
+  /**
+   * What was changed, for the owner's question and for the answer to it. Git that does not answer (none on this computer, a folder it needs
+   * too long for) is asked again ONCE; then it counts as a change nobody can read, so the owner gets the item, which says so, and can answer it.
+   */
+  private async changeOf(task: Task): Promise<RealChange> {
+    const change = await this.ports.change(task);
+    if (change.kind !== 'later') {
+      this.unanswered.delete(task.id);
+      return change;
+    }
+    if (!this.unanswered.has(task.id)) {
+      this.unanswered.add(task.id);
+      return change;
+    }
+    this.ports.warn(`what was changed for ${formatTaskRef(task)} could not be read twice: ${change.why}`);
+    return { kind: 'unread', lacks: 'log', why: 'git did not answer, twice' };
+  }
+
   /** One of the four and nobody else has looked: the owner's alone to finish, whatever its size or kind. */
   private async unseen(task: Task): Promise<AskedWhy> {
-    const change = await this.ports.change(task);
+    const change = await this.changeOf(task);
     if (change.kind === 'later')
-      throw this.notNow(task, 'what was changed for it cannot be read right now', change.why);
+      throw this.notNow(task, `what was changed for it cannot be read right now (${change.why})`, change.why);
     return await this.ask(task, 'unseen', change);
   }
 
@@ -482,7 +502,9 @@ export class NoReviewService {
 
   /** His yes is for the commit the item named: work made after it was never shown to him, so its ferret has to ask with the newer one. */
   private async asItWasShown(task: Task, asked: NoReviewCase): Promise<ItemApplied> {
-    const change = await this.ports.change(task);
+    const change = await this.changeOf(task);
+    // The item said already that it could not be read, and it still cannot: there is nothing to hold his yes against.
+    if (change.kind === 'later' && asked.at === NO_LOG) return 'applied';
     if (change.kind === 'later')
       return {
         refused: `what was committed cannot be read right now (${change.why}): press again in a moment`,
