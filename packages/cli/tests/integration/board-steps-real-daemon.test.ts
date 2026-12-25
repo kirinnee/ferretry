@@ -8,7 +8,7 @@ import { bootRealDaemon } from './support/real-daemon.ts';
 /**
  * THE STEPS THE BOARD INSTRUCTION GIVES A LEAD ARE TRUE, end to end and offline: each command it names is run once by the real
  * `fy` against a real `fyd` on a made-up task, spelled as the text spells it (`instructions/board.md`, "Tasks: the state of
- * work" and "From a wish to work"): `fy board status`, `task show --yaml`, `task patch`, `task stage`, `task depend`/`block`,
+ * work" and "From a wish to work"): `fy board`, `task show --yaml`, `task patch`, `task stage`, `task depend`/`block`,
  * `task triage`, `task spec`, the flags `--parent`, `--approval` and `--private`, and `fy signal done`. A command may stop at
  * its own first refusal (a round needs a builder that can start, a watch waits for the owner's yes); what is proved is that
  * the words parse and reach the right check, never a usage error. The Loops commands (`round`, `watch`), on and off, are in
@@ -41,7 +41,7 @@ describe('the steps of the Board instruction, with the real CLI and a real daemo
     ])
       expect(section).toContain(word);
     for (const word of [
-      '`fy board status`',
+      '`fy board`',
       '`--parent`',
       '`--private`',
       '`fy task show <id> --yaml`',

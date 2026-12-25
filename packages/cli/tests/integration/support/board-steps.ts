@@ -138,7 +138,7 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   // stale parts and write the document back, wait on another task, block one, make a child under your own task, ask on the owner's yes, keep a
   // task private, and record the result. Each is spelled as the text spells it; what is proved is that it parses and reaches its check.
   const parses = (ran: { err: string; out: string }) => expect(ran.err + ran.out).not.toMatch(USAGE);
-  const board = await fy('fx-lead', ['board', 'status']);
+  const board = await fy('fx-lead', ['board']);
   parses(board);
   const shown = await fy('owner', ['task', 'show', id, '--yaml']);
   expect(shown.code, shown.err).toBe(0);
