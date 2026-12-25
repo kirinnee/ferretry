@@ -10,6 +10,8 @@ const TESTS: readonly string[] = [
   'tests/integration/daemon/budget-field-save.test.ts',
   // A device's permissions judged from what is true when the change is made, over the same real Gate.
   'tests/integration/daemon/device-grants-in-turn.test.ts',
+  // The owner's press in Settings › Plugins (`POST /v1/plugins/switch`): its own handler, over the same real Gate.
+  'tests/integration/daemon/plugin-switch-passkey.test.ts',
 ];
 const FILES: readonly (readonly [string, string])[] = [
   // Access's real passkey ceremonies: the unlock on opening and a proof stamped for an act, as the app makes them.
@@ -24,6 +26,8 @@ const FILES: readonly (readonly [string, string])[] = [
   ['@ferretry/core-ferrets', 'daemon/lib/agent-control/save.ts'],
   // The budget route's handler (its test only): the real code the person's save runs.
   ['@ferretry/plugin-usage', 'daemon/lib/budget-save.ts'],
+  // The real definition of `plugins.yaml` (the plugin switch's test only): what turning a plugin on loosens.
+  ['@ferretry/kernel', 'plugin.ts'],
   // The device-grants route, its services and the device records, for the one test that asks them through Gate's admission.
   ['@ferretry/plugin-access', 'daemon/adapters/pairing/state-pairing-repository.ts'],
   ['@ferretry/plugin-access', 'daemon/lib/grants/devices.ts'],

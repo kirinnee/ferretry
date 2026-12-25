@@ -772,8 +772,6 @@ export class FleetCatalogService {
     const kind = record.mutation.kind;
     let act: ApplyAct | undefined;
     try {
-      // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
-      // current-model check, so no path runs an import outside it.
       // Logins holds the exact derived edit; checking the submitted credential shape misses preset metadata.
       const { payload } = record;
       const needsOwnConfirmation =
@@ -783,7 +781,13 @@ export class FleetCatalogService {
             payload.addsSecretReferences ||
             payload.before?.takesRuntimeOffLogin === true
           : payload.kind === 'apply' && (writesInstructions(payload.documents) || payload.takesRuntimeOffLogin);
+      // A change that asks for ITS OWN passkey is compared with the files FIRST (a read, nothing written): a stale one is refused
+      // before the passkey is asked for, so no proof is used up for a change that is then refused. An import keeps today's order
+      // (its act opens first, so no path runs it outside the act); the check after the proof stays for every change.
+      if (needsOwnConfirmation) await this.#assertCurrent(record);
+      assertRequestLive(bracket);
       act = bracket?.open?.(kind, needsOwnConfirmation);
+      // Again, now that the proof is taken: the early read only saves the passkey, this one is the guard.
       await this.#assertCurrent(record);
       assertRequestLive(bracket);
     } catch (error) {

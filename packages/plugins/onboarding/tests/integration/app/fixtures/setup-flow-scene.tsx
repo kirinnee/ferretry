@@ -18,6 +18,7 @@
  *   ?case=commit-gated  the save stays pending until `window.__releaseSave()` (the page and a locked Next are on screen meanwhile)
  *   ?case=commit-throw  the FIRST save throws while it is being prepared, before it returns its promise (then it works)
  *   ?case=commit-tall   a failing save on a page far over one screen, drawn in the shell's scroll box (where is the message?)
+ *   ?case=opening       the wait before the first ferret opens · ?case=end-away  the last page while its machine is offline
  *   ?case=discovery     the flow's machine-discovery cover (`data-flow-loading`), a different cover from the step page's
  *   r11-1b G6: ?case=prefetch   a two-page wizard whose second page is a LAZY panel (the real `lazyComponent`, a 20 ms module load)
  *     drawn in its own Suspense with the shell's bar as the fallback, as the slot does; the real `NextPagePrefetch` draws it
@@ -34,6 +35,7 @@ import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EndPage } from '../../../../app/features/setup-flow/end-page.tsx';
 import { NextPagePrefetch } from '../../../../app/features/setup-flow/next-page-prefetch.tsx';
+import { Opening } from '../../../../app/features/setup-flow/opening.tsx';
 import { FlowPage, ONBOARDING_WAIT_MS } from '../../../../app/features/setup-flow/page-frame.tsx';
 import { lazyComponent } from '../../../../app/lazy.ts';
 import type { FlowStep } from '../../../../app/lib/index.ts';
@@ -299,14 +301,17 @@ function Scene(): ReactNode {
         <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Looking at what this machine can set up…" />
       </div>
     );
+  if (scene === 'opening') return <Opening to="ferret" onOpen={noop} />;
   if (scene === 'prefetch') return <PrefetchWizard />;
   if (WIZARD_CASES.includes(scene)) return <Wizard />;
-  if (scene === 'end' || scene === 'end-unsaved')
+  if (scene === 'end' || scene === 'end-unsaved' || scene === 'end-away')
     return (
       <EndPage
         daemon="fy_daemon_a"
         onBack={noop}
         onRetry={noop}
+        away={scene === 'end-away'}
+        machine="studio-box"
         unsaved={
           scene === 'end'
             ? []
