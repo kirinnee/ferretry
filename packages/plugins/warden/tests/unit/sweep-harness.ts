@@ -678,4 +678,11 @@ export const enabled = (overrides: Partial<WardenConfig> = {}): WardenConfig => 
   ...overrides,
 });
 
+/**
+ * Caps with room for several unpriced looks: a look that is spawned and has no price yet counts as a dollar (the dearest ever seen,
+ * at least $1.00), so with the default $2 a day (a $0.50 hour) the first one of an hour holds the next ones back. A test about
+ * something else than that holds one with this.
+ */
+export const roomyCaps = { ...defaultWardenConfig.caps, investigationUsdPerDay: 100 };
+
 export const journalTypes = (subject: Harness): string[] => subject.journal.map(entry => entry.type);
