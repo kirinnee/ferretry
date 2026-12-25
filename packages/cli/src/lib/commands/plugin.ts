@@ -3,6 +3,7 @@ import { DaemonRefusal, EXIT, errorText, ShellError } from '../errors.ts';
 import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
 import {
+  offNotYetSentence,
   planSwitch,
   SIMPLE_MODE_ON_NOTE,
   simpleModeOf,
@@ -354,6 +355,7 @@ async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number
       throw new ShellError(
         `${entry.facts.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
       );
+    if (refusal.kind === 'not-yet') throw new ShellError(offNotYetSentence(entry.facts.title));
     if (refusal.kind === 'needed-by')
       throw new ShellError(
         `${entry.facts.title} is needed by ${refusal.ids.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
