@@ -158,6 +158,17 @@ describe('a fact on the item a ferret told its result in', () => {
     expect(after.page?.tabs.map(tab => tab.body)).toEqual([long]);
   });
 
+  test('an item he dismissed stays away', async () => {
+    const w = await world();
+    await rig
+      .service()
+      .view('asks')
+      .ownerAction({ action: 'dismiss', ask: w.id as never }, { requestId: `dismiss-${w.id}`, by: 'host' });
+    expect((await w.read()).state).toBe('dismissed');
+    expect(await w.add()).toBe(false);
+    expect((await w.read()).state).toBe('dismissed');
+  });
+
   test('is written only for the ferret whose item it is, and never cuts a word', async () => {
     const w = await world();
     expect(await w.add(FACT, 'f-somebody-else')).toBe(false);
