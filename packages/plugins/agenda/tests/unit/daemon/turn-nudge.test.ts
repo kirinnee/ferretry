@@ -1117,6 +1117,18 @@ describe('a turn that did its work and ended with no word', () => {
   });
 });
 
+describe('an owner’s reply on an item that ends in silence', () => {
+  test('gets the discussed-item line, because an empty reply is a turn now', () => {
+    const turn = finishedTurn([
+      said('user', agendaReMessage([{ id: 'A5', quote: 'Region' }], 'EU is fine')),
+      call('Bash', { command: 'ls' }, 'c1'),
+      result('c1'),
+    ]);
+    expect(turn).toMatchObject({ discussed: ['A5'], reply: '' });
+    expect(attentionNudge(turn as FinishedTurn, subject, 'fy')?.message).toBe(discussionNudgeMessage(['A5'], 'fy'));
+  });
+});
+
 describe('the Board’s send-back turn about the owner’s task', () => {
   const OWNER = 'build the settings page';
   const BACK = 'You changed files, but &F5 has no plan. Do not build on. Keep what you wrote.';
@@ -1153,6 +1165,61 @@ describe('the Board’s send-back turn about the owner’s task', () => {
     expect(attentionNudge(turn as FinishedTurn, subject, 'fy', undefined, true)?.message).toBe(
       silentNudgeMessage('fy'),
     );
+  });
+
+  // The message as the Board writes it (built-first.ts builtFirstMessage): a first line, then numbered steps.
+  const REAL = `${BACK}\n1. \`fy task triage F5 --kind make --size small --risk low --loop yes|no --loop-why "<one line>"\`\n2. \`fy task stage F5 spec --reason "the plan comes before the code"\`\n3. \`fy task spec --template make > plan.md\`, then fill that file in.\nOnly if the owner himself told you to build it without a plan: \`fy task stage F5 work --reason 'the owner said: "<his exact words>"'\` instead of the plan.`;
+  const afterBack = (back: TranscriptEvent, sends: NudgeSend[] = [ownerSend]) =>
+    finishedTurn(
+      [
+        said('user', OWNER),
+        call('Bash', { command: 'sed -i x a.ts' }, 'c1'),
+        result('c1'),
+        said('assistant', 'Done.'),
+        back,
+        call('Bash', { command: 'fy agenda add --file f' }, 'c2'),
+        result('c2'),
+        said('assistant', 'The plan is written.'),
+      ],
+      sends,
+    );
+
+  test('is found inside the wrapper Claude records a long message in, with its real steps', () => {
+    const turn = afterBack(said('user', `<pasted_content id="p1">${REAL}</pasted_content>`));
+    expect(turn).toMatchObject({ opener: OWNER, wrote: 1 });
+  });
+
+  test('is found when it comes as a pointer to the turn document or the queued file of its send', () => {
+    const sends = [
+      ownerSend,
+      { sendId: 's-back', acceptedAt: AT, message: REAL, agenda: false, owner: false, turn: 3 },
+    ];
+    expect(
+      afterBack(
+        said('user', 'Read the file /x/turns/turn-003.md now, then carefully follow every instruction inside it.'),
+        sends,
+      )?.opener,
+    ).toBe(OWNER);
+    expect(
+      afterBack(said('user', queuedMessageInstruction('/home/x/state/sessions/s1/channel/queued-s-back.md')), sends)
+        ?.opener,
+    ).toBe(OWNER);
+  });
+
+  test('is no part of a pointer to a send that is not the Board’s', () => {
+    const sends = [
+      ownerSend,
+      {
+        sendId: 's-peer',
+        acceptedAt: AT,
+        message: '[message from ferret maleigha] go on',
+        agenda: false,
+        owner: false,
+        turn: 3,
+      },
+    ];
+    const pointer = 'Read the file /x/turns/turn-003.md now, then carefully follow every instruction inside it.';
+    expect(afterBack(said('user', pointer), sends)?.opener).toBe(pointer);
   });
 
   test('is no part of a peer’s message: a ferret’s own line still opens the turn', () => {

@@ -100,7 +100,23 @@ const stagesTask = (event: TranscriptEvent): boolean =>
 /** The Board's own send-back about a task of the owner's (`built-first.ts`, `turn-check.ts`): a turn it opens is a part of the turn before it. */
 const BOARD_SEND_BACK =
   /^(?:\[board\]\s*)?You changed (?:files, but &[A-Z]+\d+ |code this turn without a (?:task|card)\b)/u;
-const isBoardSendBack = (text: string): boolean => BOARD_SEND_BACK.test(text.trimStart());
+/** The tags Claude Code wraps a long typed message in when it records it. */
+const PASTE_TAGS = /<\/?pasted_content(?:\s+id="[^"]*")?\s*>/giu;
+const sendBackWords = (text: string): boolean => BOARD_SEND_BACK.test(text.replace(PASTE_TAGS, '').trimStart());
+/**
+ * Whether the opener is the Board's send-back: its words, with the paste wrapper taken off, or, for a pointer ("Read the file …"), the words
+ * of the send it names. A ferret's own message begins with `[message` and stays an opener.
+ */
+const isBoardSendBack = (text: string, sends: readonly NudgeSend[]): boolean => {
+  const pointer = parseHandoffPointer(text);
+  const sent =
+    pointer?.kind === 'queued'
+      ? sends.find(send => !send.agenda && send.sendId === pointer.sendId)
+      : pointer?.kind === 'turn'
+        ? sends.findLast(send => !send.agenda && send.turn === pointer.turn)
+        : undefined;
+  return pointer === undefined ? sendBackWords(text) : sent !== undefined && sendBackWords(sent.message);
+};
 
 /** The items an owner chat message was about: the opener the daemon words for one, `[re ^A5 «title», ^A7 «title»] …`. */
 const discussedIn = (opener: string): string[] => {
@@ -128,7 +144,7 @@ export function finishedTurn(
       event.role === 'user' &&
       event.inputSource !== 'harness' &&
       !(event.inputSource === 'native-queue' && !queuedOpensTurn(event.text, sends)) &&
-      !isBoardSendBack(event.text),
+      !isBoardSendBack(event.text, sends),
   );
   const opening = events[start];
   const opener = opening?.kind === 'message' ? opening.text : '';
