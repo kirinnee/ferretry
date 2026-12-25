@@ -233,6 +233,100 @@ describe('a lead that builds before its task is at work', () => {
     await byOwner.host.stop();
   });
 
+  test('a task that needs a plan and stands still, over the real store: one line, then the one question from the turn that line opened', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.turn(WISH, [
+      { kind: 'message', role: 'assistant', text: 'It is small: the card shows the time.' } as Event,
+    ]);
+    const [line, ...more] = await w.read();
+    expect(more).toEqual([]);
+    expect(line).toStartWith(`&${w.id} has no plan yet, and your turn ended without one`);
+    expect(w.items()).toHaveLength(0);
+    // The same end told twice is one line; a turn that the owner opens asks nothing.
+    await w.again();
+    expect(await w.read()).toHaveLength(1);
+    await w.turn('how big is it?', []);
+    expect(w.items()).toHaveLength(0);
+    // The turn that our line opened ends with no plan and nothing it waits for: the owner has the one question.
+    await w.turn(line ?? '', []);
+    expect(w.items()).toHaveLength(1);
+    expect(w.items()[0]?.raiseKey).toBe(`board.built-first:${w.id}:still`);
+    expect(w.items()[0]?.state).toBe('open');
+    await w.again();
+    expect(w.items()).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('an open item of the ferret that asks something (no task named) keeps the line and the question away', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    const raised = await w.host.request('POST', '/v1/agendas', {
+      body: {
+        agenda: {
+          title: 'Blue or green?',
+          topic: TOPIC.id,
+          premise: 'Which colour should the card be?',
+          context: 'Both work.',
+          whereWeAre: 'Waiting for your pick.',
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: 'blue', label: 'Blue', detail: 'Calm.' },
+                  { id: 'green', label: 'Green', detail: 'Fresh.' },
+                ],
+                recommended: 'blue',
+                why: 'It matches the page.',
+              },
+              after: 'The card gets that colour.',
+            },
+          ],
+          links: { tasks: [], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      headers: as('ferret:f1'),
+    });
+    expect(raised.status).toBeLessThan(300);
+    await w.turn(WISH, [{ kind: 'message', role: 'assistant', text: 'Blue or green?' } as Event]);
+    expect(await w.read()).toEqual([]);
+    await w.turn(WISH, []);
+    expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('a ferret that holds an open topic and an open Got it asks nothing: the line comes', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    const topic = await w.host.request('POST', '/v1/topics', {
+      body: { topic: { title: 'Pebble garden', premise: 'The made-up shop.', tabs: [] }, urgency: 1 },
+      headers: as('ferret:f1'),
+    });
+    expect(topic.status).toBeLessThan(300);
+    const made = (topic.json() as { id?: string }).id ?? TOPIC.id;
+    const gotIt = await w.host.request('POST', '/v1/agendas', {
+      body: {
+        agenda: {
+          title: 'The card shows the time',
+          topic: made,
+          premise: 'It is done.',
+          context: 'Look when you can.',
+          whereWeAre: 'Finished.',
+          rounds: [{ action: { type: 'got-it' }, after: 'Nothing else happens.' }],
+          links: { tasks: [], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      headers: as('ferret:f1'),
+    });
+    expect(gotIt.status).toBeLessThan(300);
+    await w.turn(WISH, [
+      { kind: 'message', role: 'assistant', text: 'It is small: the card shows the time.' } as Event,
+    ]);
+    const [line] = await w.read();
+    expect(line).toStartWith(`&${w.id} has no plan yet, and your turn ended without one`);
+    await w.host.stop();
+  });
+
   test('the rehearsal’s own events: the Board’s line about the new task comes after the wish and opens the turn', async () => {
     const w = await world();
     const line = `&${w.id} is the owner's own ask, so it is triaged before a helper starts on it: run \`fy task triage &${w.id} --kind <find-out|make|act|watch>\``;

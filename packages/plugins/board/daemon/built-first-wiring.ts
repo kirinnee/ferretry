@@ -18,6 +18,7 @@ import { GitChangeRead } from './adapters/change-read.ts';
 import { startRefusal } from './adapters/may-start.ts';
 import { OwnerAnswers } from './adapters/owner-answers.ts';
 import { ConversationLedger } from './adapters/owner-said.ts';
+import { AsksTaskAskReader } from './adapters/asks.ts';
 import { AsksSpecAsks } from './adapters/spec-asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import { type AlertAbout, type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
@@ -161,6 +162,31 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       return Number.isFinite(at) ? at : undefined;
     },
     nowMs: () => needs.kernel.clock.nowMs(),
+    // Whether an open question of the task waits for the owner; a read that fails says yes, so nothing is said then.
+    asked: async task => {
+      // The old form: an ask the ferret raised ABOUT this task.
+      const named = await new AsksTaskAskReader(needs.asks)
+        .mentioned()
+        .then(found => found.some(ask => ask.cardId === task.id))
+        .catch(() => true);
+      if (named) return true;
+      // The agenda's form (`fy agenda add --file`) names no task: an open item of THIS ferret that asks something (not a Got it) is a question too.
+      const ferret = task.assignee ?? task.owner;
+      try {
+        const page = await needs.asks.find({ in: `ferret:${ferret}`, state: ['open'], sort: '-at', limit: 50 });
+        for (const row of page.rows) {
+          // Its topics and notices are no question (every item file names a topic the ferret made).
+          if (row.raiser !== ferret || row.type === 'topic' || row.type === 'notice') continue;
+          const read = await needs.asks.readAgenda?.(row.id);
+          // An item that cannot be read is an old-form question; a to-do is a Got it underneath, but the owner has something to do.
+          if (read === undefined || (read.page?.type ?? read.agenda.rounds.at(-1)?.action.type) !== 'got-it')
+            return true;
+        }
+        return false;
+      } catch {
+        return true;
+      }
+    },
     cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
@@ -192,20 +218,30 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         const plan = kind === 'before';
         const none = facts.noRounds;
         // Loops off: what is missing is a plan, and nothing here may offer a second look.
-        const off = none === 'off';
+        const still = facts.still === true;
+        // A task that stood still has no plan, with or without rounds: what is asked is the plan.
+        const off = none === 'off' || still;
         await needs.unreviewed.asks.raise(entry, {
           task,
           topic: await needs.unreviewed.topicOf(task),
-          about: off ? 'Built with no plan' : 'Built, nobody looked',
-          premise: `${name} built something ${off ? 'with no plan you said yes to' : 'that nobody reviewed'}.`,
-          context: [
-            plan
-              ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
-              : 'Your yes to the plan stands, but its rounds were never started.',
-            facts.stopped === true
-              ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
-              : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
-          ]
+          about: still ? 'No plan yet' : off ? 'Built with no plan' : 'Built, nobody looked',
+          premise: still
+            ? `${name} has not written the plan of this task.`
+            : `${name} built something ${off ? 'with no plan you said yes to' : 'that nobody reviewed'}.`,
+          context: (still
+            ? [
+                `${name} sized it as work that needs a plan, and its turn ended without one.`,
+                `The Board asked ${name} once to write it, and it is still not there.`,
+              ]
+            : [
+                plan
+                  ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
+                  : 'Your yes to the plan stands, but its rounds were never started.',
+                facts.stopped === true
+                  ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
+                  : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
+              ]
+          )
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)
             .join('\n'),
