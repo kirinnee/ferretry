@@ -349,6 +349,7 @@ if (ROWS.includes('e30') && PROG === 'cc') {
   for (const w of [15, 70, 100]) { await sleep(Math.max(0, w * 1000 - (Date.now() - t2))); await look('Help2', h, t2, 'helper waiting'); }
 }
 if (ROWS.includes('e33') && PROG === 'cc') {
+  mkdirSync(join(PROJ, '.claude'), { recursive: true }); writeFileSync(join(PROJ, '.claude/settings.json'), JSON.stringify({ env: { BASH_DEFAULT_TIMEOUT_MS: '3600000', BASH_MAX_TIMEOUT_MS: '3600000' } })); out('  project settings: Bash timeout 1 h (Claude Code stops a Bash call after 2 min otherwise)');
   const tmx = (sock: string, a: string[]): string => Bun.spawnSync(['tmux', '-S', sock, ...a], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString();
   const paneC = (id: string): { sock: string; target: string } | undefined => { const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== ''); for (const sock of socks) for (const line of tmx(sock, ['list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}']).split('\n').filter(l => l !== '')) { const [target, pid] = line.split(' '); try { if (readFileSync('/proc/' + pid + '/environ', 'utf8').split('\0').includes('FY_SESSION_ID=' + id)) return { sock, target: target as string }; } catch { /* next */ } } return undefined; };
   const WAIT3 = Number(process.env.UT_WAIT ?? '1500'); const only3 = (process.env.UT_ONLY ?? '').split(',').filter(x => x !== '');
@@ -373,6 +374,7 @@ if (ROWS.includes('e33') && PROG === 'cc') {
   for (const nm of ['hang', 'tick', 'spin', 'sleep']) if (ids3[nm]) out('  final status ' + nm + ': ' + (fy(TREE, ['status', ids3[nm] as string]).out.split('\n')[0] ?? '').slice(0, 160));
 }
 if (ROWS.includes('e32') && PROG === 'cc') {
+  mkdirSync(join(PROJ, '.claude'), { recursive: true }); writeFileSync(join(PROJ, '.claude/settings.json'), JSON.stringify({ env: { BASH_DEFAULT_TIMEOUT_MS: '3600000', BASH_MAX_TIMEOUT_MS: '3600000' } })); out('  project settings: Bash timeout 1 h (Claude Code stops a Bash call after 2 min otherwise)');
   out('--- Warden long-process row (zaniyah): real Claude runs a Bash that is REAL (cpu spin) or BROKEN (retry loop / dead sleep); who tells the lead? wait ' + (process.env.UT_WAIT ?? '2400') + ' s');
   const WAIT = Number(process.env.UT_WAIT ?? '2400');
   const lead = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Leadw', prompt: 'MK-WLEAD wait for helpers' });
