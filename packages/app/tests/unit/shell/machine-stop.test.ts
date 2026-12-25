@@ -206,6 +206,24 @@ describe('which end state a machine is in', () => {
       expect(stopOf(runtime, 'd1')).not.toHaveProperty('sameVersion');
     });
 
+    test('an EMPTY list from the same build is a list that said nothing, never "a bug to report"', async () => {
+      const runtime = await runtimeOf({
+        plugins: () => json({ protocol: 1, plugins: [] }),
+        appBuild: 100,
+        daemonBuild: 100,
+      });
+      expect(stopOf(runtime, 'd1')).toEqual({
+        kind: 'unreadable',
+        machine: 'laptop',
+        detail: 'this machine sent an empty plugin list',
+        empty: true,
+      });
+      const page = describeStop(stopOf(runtime, 'd1') ?? { kind: 'unreadable', machine: 'laptop' });
+      expect(page.command).toBe('fy config status');
+      expect(page.why).toContain('laptop answered');
+      expect([page.headline, page.why, page.next].join(' ')).not.toContain('bug');
+    });
+
     test('equal stamps are ONE build: "needs-reload" marked sameBuild, so the page never says reload or update', async () => {
       const runtime = await runtimeOf({ appBuild: 100, daemonBuild: 100, plugins: another });
       expect(stopOf(runtime, 'd1')).toEqual({

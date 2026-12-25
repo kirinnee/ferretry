@@ -592,7 +592,7 @@ export class SessionTransport implements DaemonTransport {
     return result;
   }
 
-  events(listener: (event: RawEvent) => void, onClose: (reason: string) => void, onOpen?: () => void): () => void {
+  events(listener: (event: RawEvent) => void, onClose: SocketListeners['onClose'], onOpen?: () => void): () => void {
     const path = this.#options.eventsPath ?? BUS_PATH;
     const stream = this.socket(path, {
       ...(onOpen === undefined ? {} : { onOpen }),
