@@ -132,11 +132,11 @@ export const passWords =
     );
     const facts = await deps.board.facts(entry.task);
     const plan = facts === undefined ? undefined : planOf(facts, deps.settings(facts.project));
-    const kept = `\`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`: take it with \`git cherry-pick ${sha}\`.`;
+    const kept = (ref: string): string => `The commit is kept under \`${ref}\`: take it with \`git cherry-pick ${sha}\`.`;
     const take = !landed.ok
-      ? `It could not be put on its own branch (${landed.error}). The commit is kept under ${kept}`
-      : landed.value.elsewhere === true
-        ? `The branch ${landed.value.branch} has gone on past it already and is left as it is. The commit is kept under ${kept}`
+      ? `It could not be put on its own branch (${landed.error}). ${kept(commitRef({ task: run.task, generation: entry.generation }, sha))}`
+      : landed.value.standsElsewhere !== undefined
+        ? `The branch ${landed.value.branch} has gone on past it already and is left as it is. ${kept(landed.value.standsElsewhere.ref)}`
         : `It stands on the local branch ${landed.value.branch}: take it with \`git merge --ff-only ${landed.value.branch}\`, or \`git cherry-pick ${sha}\` when your branch has gone on.`;
     // Only that somebody read it: whoever takes this commit must know that nothing ran on it.
     const unchecked = plan?.ok === true && plan.value.checks.length === 0 ? ' No check was run on it: it was only read by a reviewer.' : '';

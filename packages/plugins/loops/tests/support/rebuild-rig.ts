@@ -64,7 +64,7 @@ export class LoopFakes extends Fakes {
   folderError: string | undefined;
   landError: string | undefined;
   /** `loop/<task>` has gone on past the passed commit. */
-  landedElsewhere = false;
+  landedElsewhere: string | undefined;
   closeError: string | undefined;
   /** The ref the newest try of a run is saved under. */
   kept: string | undefined;
@@ -170,7 +170,7 @@ export class LoopFakes extends Fakes {
     land: async (run, commit) => {
       if (this.landError !== undefined) return err(this.landError);
       if (this.landed.at(-1) !== commit) this.landed.push(commit);
-      return this.after(ok({ branch: `loop/${run.task}`, ...(this.landedElsewhere ? { elsewhere: true as const } : {}) }));
+      return this.after(ok({ branch: `loop/${run.task}`, ...(this.landedElsewhere === undefined ? {} : { standsElsewhere: { ref: this.landedElsewhere } }) }));
     },
     close: async run => {
       if (this.closeError !== undefined) return err(this.closeError);

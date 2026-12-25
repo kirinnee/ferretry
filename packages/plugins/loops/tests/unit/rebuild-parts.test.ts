@@ -160,12 +160,12 @@ describe('the words of a pass', () => {
 
   it('should name the ref, not the branch, when the branch has gone on past the commit', async () => {
     const { r, words } = await passed();
-    r.fakes.landedElsewhere = true;
+    r.fakes.landedElsewhere = 'refs/kept/here';
 
     const said = await words(ENTRY, sha(1, 1), { moved: true });
 
     expect(said).toContain('has gone on past it');
-    expect(said).toContain(`refs/ferretry/loops/F12/g1/commit/${sha(1, 1)}`);
+    expect(said).toContain('refs/kept/here');
     expect(said).not.toContain('--ff-only');
   });
 

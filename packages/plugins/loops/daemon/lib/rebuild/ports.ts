@@ -67,10 +67,13 @@ export interface Tries {
   /** The loop's own folder on `base`: made the first time, the SAME one every time after, its files untouched (a restart goes on in it). */
   open(run: TryRun, base: string): Promise<Result<TryFolder, string>>;
   /**
-   * `loop/<task>` stands on `sha` (new, or forward, never back). `elsewhere`: the branch has gone on past `sha` already, so it is left and
-   * the commit is found under its own ref. Needs no folder. Asked again: the same answer.
+   * `loop/<task>` stands on `sha` (new, or forward, never back). `standsElsewhere`: the branch has gone on past `sha` already, so it is left and
+   * the commit is found under `ref`. Needs no folder. Asked again: the same answer.
    */
-  land(run: TryRun, sha: string): Promise<Result<{ readonly branch: string; readonly elsewhere?: true }, string>>;
+  land(
+    run: TryRun,
+    sha: string,
+  ): Promise<Result<{ readonly branch: string; readonly standsElsewhere?: { readonly ref: string } }, string>>;
   /**
    * Saves what stands in the run's folder under a ref and only then removes it; an error means the folder still stands. `kept` is the ref
    * of the run's newest saved try, whether or not the folder was still there: a second call after a crash answers the same. Needs no
