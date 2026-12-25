@@ -1158,6 +1158,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     freed when the child is **done** and written as the block path writes a row, so the stored row, `blockedBy` and the merge
     gate agree. It is not `build-after` (what `shipped` reads as): a mitigation (an `act`) and a scoping find-out are never
     built, so a `build-after` wait on one would read DANGLING and never free the parent.
+  - For a `make` task that needs a plan the answer of `fy task triage` says FIRST "Change no file yet: the owner's yes comes before the work." and, where a tiny task would go straight to work (the owner's own top task, low risk, no loop, nothing said that the command would drop), the command that triages it
+    again as tiny when it is only minutes of work (`planFirst`, `cli/lib/work-commands.ts`): a fast ferret that read only "next: spec" built at once.
   - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
     made counts wherever it sits now).
   - **One assumption text is one assumption**: a triage that raises the same text twice is refused with a sentence. A stored

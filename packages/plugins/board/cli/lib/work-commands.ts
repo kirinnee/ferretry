@@ -183,6 +183,38 @@ const endRoundsLine = ({ card, rounds }: WorkMoveResponse): string =>
     ? ''
     : ` ${rounds === 'running' ? 'Its rounds still run: end' : 'If its rounds still run, end'} them now with \`fy round stop ${card.id}\`, then build it yourself.`;
 
+/**
+ * What a ferret reads FIRST when its make task needs a plan. A fast ferret read "next: spec" and changed the files at once (2 of 2 with
+ * "small", never with "tiny"), and the owner was then asked for a yes to work already done. The size stays the ferret's word: when it is
+ * only minutes of work, the line names the command that says so. No `&` in a command: a shell cuts the line there.
+ */
+const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, binary: string): string => {
+  const { kind, triage } = card.work;
+  if (kind !== 'make' || triage === undefined || (route ?? 'spec') !== 'spec') return '';
+  const his = card.askedBy === 'person';
+  const tiny = triage.size === 'tiny';
+  const first =
+    his && !tiny
+      ? "Change no file yet: the owner's yes comes before the work."
+      : 'Change no file yet: the plan comes before the work.';
+  // Offered only where a tiny task goes straight to work (`tinyAskPromotion`: the owner's own top task, low risk, no loop), and where the
+  // command drops nothing the ferret said: the second record takes the place of the first.
+  const { clarity, risk, assumptions, performance } = triage;
+  const again =
+    his &&
+    card.parent === null &&
+    !tiny &&
+    !looped &&
+    risk.level === 'low' &&
+    risk.tags.length === 0 &&
+    !clarity.goalUnclear &&
+    Object.values(clarity.answers).every(Boolean) &&
+    assumptions.length === 0 &&
+    performance === undefined &&
+    made.length === 0;
+  return `${first}${again ? `\nIf it is only minutes of work, triage it again as tiny: \`${binary} task triage ${card.id} --kind make --size tiny --risk low\`` : ''}\n`;
+};
+
 export interface WorkDeps {
   readonly gateway: WorkGateway;
   readonly output: BoardOutput;
@@ -226,7 +258,7 @@ export class WorkController {
         `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it${made}.${endRoundsLine(response)}`,
       );
     }
-    const moveLine = `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}`;
+    const moveLine = `${planFirst(response, request.loop?.answer === 'yes', this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}`;
     // A make task going to its spec is handed the open work its plan must say how it fits (`## Fits with the open work`).
     this.deps.output.success(
       response.openWork === undefined

@@ -119,6 +119,22 @@ describe('fy task triage and fy task stage', () => {
     should(task.lane).equal('built');
   });
 
+  it('should say first that no file changes yet, and take the command it prints for work of minutes', async () => {
+    const id = await newTask('Porch lamp', 'Make the porch lamp warmer.');
+
+    const triaged = await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
+    expect(triaged.code, triaged.err).toBe(0);
+    should(triaged.out).startWith('Change no file yet: ');
+    const again = /triage it again as tiny: `fy ([^`]+)`/u.exec(triaged.out)?.[1] ?? '';
+    should(again).equal(`task triage ${id} --kind make --size tiny --risk low`);
+
+    // The command as it is printed: from small to tiny, still at triage, and it goes straight to work.
+    const tiny = await daemon.fy('owner', again.split(' '));
+    expect(tiny.code, tiny.err).toBe(0);
+    should(tiny.out).containEql(`&${id} triaged — tiny, low risk and clear: it is at work`);
+    should((await shown(id)).work).containEql({ kind: 'make', stage: 'work' });
+  });
+
   it('should refuse what the rules refuse, in a sentence with its code, and leave the task where it was', async () => {
     const id = await newTask('Second thing', 'Do the second thing.');
 
