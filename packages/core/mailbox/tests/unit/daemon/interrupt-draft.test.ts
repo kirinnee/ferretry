@@ -158,7 +158,7 @@ function world(options: {
   const queued = (): readonly QueuedMessage[] => foldQueue(log);
   /** The page's Interrupt & send: a message from the person that stops the turn first. */
   const interruptAndSend = async (message: string): Promise<void> => {
-    await send.submit(ID, { sendId: 'new', message, origin: PERSON, interrupt: true } as never);
+    await send.submit(ID, { sendId: 'new', message, origin: PERSON, now: true } as never);
     await send.deliverer.changed(ID);
     // The queue looks again within seconds: the box is read and, where it is ours, finished.
     await send.deliverer.changed(ID);
