@@ -59,9 +59,11 @@ const needsWords = (request: InputRequest): string => {
 
 /** `!A7 · Hadi needs a password` — the ask reference first, because it is how the owner names the card. */
 export const titleWords = (request: InputRequest, agentName: string): string =>
-  request.source === undefined
-    ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${needsWords(request)}`
-    : `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} wants to paste a sealed value`;
+  request.target.kind === 'secrets'
+    ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${request.target.rows.filter(row => row.kind === 'secret').length === 1 ? 'a secret' : 'secrets'}`
+    : request.source === undefined
+      ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${needsWords(request)}`
+      : `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} wants to paste a sealed value`;
 
 /** Where a secret applies, as the card says it: a machine save says "on this machine" too. */
 export const secretScopeWords = (facts: { readonly scope?: string; readonly scopeId?: string } | undefined): string =>

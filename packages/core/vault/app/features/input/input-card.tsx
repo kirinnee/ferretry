@@ -78,6 +78,7 @@ import { Eye, EyeOff, ShieldAlert, type VaultClient } from '../../shell.tsx';
 import { CodeButtons, CodesSlot } from './code-offers.tsx';
 import { FieldShot, FoldedFieldShot } from './field-shot.tsx';
 import { FormAsk } from './form-ask.tsx';
+import { SecretSetCard } from './secret-set-card.tsx';
 import { SettledSlot } from './settled-slot.tsx';
 
 /** The style hook of the input box: a class name, kept as it is (not owner text). */
@@ -806,7 +807,15 @@ function SealedPasteSection({
   );
 }
 
-export function InputCard({
+/**
+ * The card of any request: a card of many secrets is its own view (`secret-set-card.tsx`), everything else the one-value
+ * and login card below. Split here, before any hook, so each keeps its hooks to itself.
+ */
+export function InputCard(props: InputCardProps) {
+  return props.request.target.kind === 'secrets' ? <SecretSetCard {...props} /> : <OneInputCard {...props} />;
+}
+
+function OneInputCard({
   request,
   client,
   agentName: namedAgent,
