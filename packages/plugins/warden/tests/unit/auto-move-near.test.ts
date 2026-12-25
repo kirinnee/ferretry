@@ -299,6 +299,16 @@ describe('where to: fresh, under the threshold, with more room than the source, 
     expect(words.key).toBe('near|claude-a-wrapper|5h|2026-11-01T15:00:00.000Z');
   });
 
+  it('should say the logins are not marked, not "no room", when a login has room and only the marks are missing', () => {
+    const words = nearNoRoomWords(source(), undefined, 'claude-b-wrapper, claude-c-wrapper');
+    expect(words.detail).toContain('automatic moves are not allowed for claude-b-wrapper, claude-c-wrapper');
+    expect(words.detail).toContain('Allow automatic moves');
+    expect(words.detail).toContain('fy ferret move');
+    expect(words.detail).not.toContain('no other login has room');
+    expect(words.key).toBe('near|claude-a-wrapper|5h|2026-11-01T15:00:00.000Z|not-marked');
+    expect(nearNoRoomWords(source()).detail).toContain('no other login has room');
+  });
+
   it('should read a runtime with no credential row as no reading', () => {
     const f = facts({ runtimes: [runtime('claude-a')], credentials: [], tools: [tool('claude', true)] });
     expect(nearReadingOf(f.runtimes[0] as never, f)).toBeUndefined();

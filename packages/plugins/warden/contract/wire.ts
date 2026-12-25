@@ -182,6 +182,18 @@ const ConfigShape = {
 /** The effective settings: every key present. */
 export const WardenConfigSchema = z.strictObject(ConfigShape);
 export type WardenConfig = z.infer<typeof WardenConfigSchema>;
+
+/**
+ * What a machine's answer may leave out and the page still opens: the near-limit number, which a machine that predates it does not send. The
+ * page offers no field for it for now, so it says nothing about it; the default stands in the parsed config (never written back).
+ */
+const withNearLimitDefault = (answer: unknown): unknown => {
+  if (typeof answer !== 'object' || answer === null || !('autoMove' in answer)) return answer;
+  const moving = (answer as { autoMove: unknown }).autoMove;
+  if (typeof moving !== 'object' || moving === null || 'nearLimitPercent' in moving) return answer;
+  return { ...answer, autoMove: { ...moving, nearLimitPercent: DEFAULT_WARDEN_AUTO_MOVE.nearLimitPercent } };
+};
+const WardenConfigAnsweredSchema = z.preprocess(withNearLimitDefault, WardenConfigSchema);
 /**
  * `jev` in `warden.yaml`: which secret the Jev guard spends. Unset, the kernel answers `not_configured` and the guard
  * `not_set`, as before: nothing is sent and nothing is spent. It is the kernel's to read (`kernel.secrets`), not a
@@ -800,7 +812,7 @@ export type WardenFerretNotice = z.infer<typeof WardenFerretNoticeSchema>;
 export const WardenStatusViewSchema = z.looseObject({
   /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
   mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
-  config: WardenConfigSchema,
+  config: WardenConfigAnsweredSchema,
   /** Recorded outage history, never a probe triggered by reading status. Absent means unknown. */
   network: z.strictObject({ offline: z.boolean(), since: InstantSchema.optional() }).optional(),
   lastSweepAt: InstantSchema.optional(),
@@ -938,7 +950,7 @@ export const WardenLoginViewSchema = z.strictObject({
   available: z.array(z.string().min(1)),
 });
 export const WardenConfigViewSchema = z.strictObject({
-  config: WardenConfigSchema,
+  config: WardenConfigAnsweredSchema,
   accounts: z.array(WardenAccountSchema),
   warnings: z.array(z.string()),
   login: WardenLoginViewSchema.optional(),
