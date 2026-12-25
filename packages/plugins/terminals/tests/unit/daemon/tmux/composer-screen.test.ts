@@ -833,6 +833,14 @@ describe('a pipe in a typed message is not a box frame', () => {
     should(readComposer(['| > hello |'].join('\n'), { x: 9, y: 0 })?.text).equal('hello');
   });
 
+  it('should keep a pipe the person typed FIRST in a boxed composer: only the closing sign is the frame', () => {
+    should(readComposer('│ > | grep x │', { x: 12, y: 0 })?.text).equal('| grep x');
+    should(readComposer('│ > | name | size | │', { x: 20, y: 0 })?.text).equal('| name | size |');
+    should(readComposer(['│ > | grep x   │', '│   | second   │'].join('\n'), { x: 12, y: 1 })?.text).equal(
+      '| grep x\n| second',
+    );
+  });
+
   it('should leave an empty box and the placeholder as they were', () => {
     should(readComposer(['│ > │'].join('\n'), { x: 4, y: 0 })).deepEqual({
       text: '',

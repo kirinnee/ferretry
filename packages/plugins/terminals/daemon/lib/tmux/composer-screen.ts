@@ -253,8 +253,11 @@ export function readComposer(visible: string, cursor: ComposerCursor = {}): Comp
   const match = PROMPT_LINE.exec(prompt) as RegExpExecArray;
   const end = reachingCursor(lines, at, lastLineOfComposer(lines, at), cursor);
   const boxed = BOXED_PROMPT.test(prompt);
+  // The first row's opening sign stands BEFORE the glyph (the prompt pattern took it), so only its closing sign is left to
+  // take off: a `|` the person typed first (`│ > | grep x │`) is theirs. A later row has both signs.
+  const first = ((boxed ? (match[2] ?? '').replace(BORDER, '') : match[2]) ?? '').trim();
   const unframed = (row: string): string => (boxed ? row.replace(/^\s*[│|]?/u, '').replace(BORDER, '') : row).trim();
-  const parts = [unframed(match[2] ?? '')];
+  const parts = [first];
   for (let index = at + 1; index <= end; index += 1) parts.push(unframed(lines[index] as string));
   const text = parts.join('\n').trim();
   const pasted = new RegExp(PASTE_PLACEHOLDER_PATTERN, 'iu').test(text);
