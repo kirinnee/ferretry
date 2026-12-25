@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { RootHandle } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
-import { LoopNowSchema } from '@ferretry/plugin-board/contract';
+import { LoopNowSchema, type ResultRepairTaker } from '@ferretry/plugin-board/contract';
 import { err, ok } from '@ferretry/std';
 import { DEFAULT_REBUILD, EMPTY_BOOK, type RoundRunConfig } from '../../contract/index.ts';
 import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
@@ -15,6 +15,7 @@ import { passWords, RebuildStart } from '../../daemon/lib/rebuild/start.ts';
 import { stopWords } from '../../daemon/lib/rebuild/stop-words.ts';
 import { rig } from '../support/rounds-rig.ts';
 import { act, playOut, PROVED, REBUILD_CONFIG, rebuildRig, sha } from '../support/rebuild-rig.ts';
+import { world } from '../support/world.ts';
 import { facts, HEAD_A, SPEC } from '../support/rounds-facts.ts';
 
 const REQUEST = { folder: '/work/lead', runtimes: REBUILD_CONFIG.runtimes };
@@ -630,5 +631,16 @@ describe('the book', () => {
     expect(held.current.tries).toHaveLength(200);
     expect(held.current.tries.every(each => each.generation === 2)).toBe(true);
     expect(await books.putTry('F12', { generation: 2, round: 300 }, { sha: HEAD_A }, 1).catch(String)).toContain('no try to change');
+  });
+});
+
+describe('who takes the press', () => {
+  it('should be Loops: the daemon half answers the Board’s hook, and a task without a pass has nothing to repair', async () => {
+    const w = await world();
+    const taken = w.contribution('board.result-repair') as { id: string; item: ResultRepairTaker }[];
+
+    expect(taken.map(each => each.id)).toEqual(['loops']);
+    expect((await taken[0]?.item.repair('F12', 5))?.kind).toBe('nothing');
+    await w.host.stop();
   });
 });
