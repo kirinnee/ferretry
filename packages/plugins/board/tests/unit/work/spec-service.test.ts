@@ -542,6 +542,55 @@ describe('SpecService.approve', () => {
       should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A7']);
     });
 
+    it('should count a plan that stands under a CHILD task: its top task holds the topic', async () => {
+      const record = triage();
+      const yes = { via: 'owner' as const, by: 'owner', at: '2026-12-01T00:00:00.000Z' };
+      const world = workWorld(
+        [
+          atSpec(record, {}, { topic: TOPIC }),
+          {
+            ...atSpec(
+              record,
+              {},
+              { stage: 'work', spec: stored1(spec(record), 1, yes as never), topic: undefined as never },
+            ),
+            id: F3,
+            parent: { id: F1 } as never,
+          },
+          { ...waiting(record, {}, { topic: TOPIC }), id: F2 },
+        ],
+        topicOf(),
+      );
+
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A7']);
+    });
+
+    it('should not count a plan whose parent cannot be found: it belongs to no topic', async () => {
+      const record = triage();
+      const yes = { via: 'owner' as const, by: 'owner', at: '2026-12-01T00:00:00.000Z' };
+      const world = workWorld(
+        [
+          {
+            ...atSpec(
+              record,
+              {},
+              { stage: 'work', spec: stored1(spec(record), 1, yes as never), topic: undefined as never },
+            ),
+            id: F3,
+            parent: { id: 'F99' } as never,
+          },
+          { ...waiting(record, {}, { topic: TOPIC }), id: F2 },
+        ],
+        topicOf(),
+      );
+
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy).have.length(0);
+    });
+
     it('should never be asked on the project’s standing approvals topic: a word there would hold for every plan of the project', async () => {
       const record = triage();
       const standing = { ferret: 'board', id: 'A900' } as const;
