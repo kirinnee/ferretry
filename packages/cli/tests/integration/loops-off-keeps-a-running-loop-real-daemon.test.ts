@@ -1,7 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
@@ -37,12 +36,12 @@ const SPEC = [
 let daemon: RealDaemon;
 let folder: string;
 beforeAll(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'fy-loops-off-'));
   daemon = await bootRealDaemon([{ id: LEAD, mode: 'auto' }], TWO_RUNTIMES, { workOn: LOOPS_ON, restartable: true });
+  // Inside the lead's own folder: rounds run nowhere else.
+  folder = await mkdtemp(join(daemon.home, '..', 'loops-off-'));
 });
 afterAll(async () => {
   await daemon?.dispose();
-  if (folder !== undefined) await rm(folder, { recursive: true, force: true });
 });
 
 const ran = async (who: string, ...args: string[]) => {
@@ -86,8 +85,7 @@ const onALoop = async (): Promise<string> => {
   const flags = ['--kind', 'feature', '--ask', 'Please sort the ledger.', '--ask-source', 'https://example.test/pine'];
   const made = await ran('owner', 'task', 'new', 'Pine ledger', ...flags, '--assignee', LEAD, '--json');
   const { id } = (made.json as { task: { id: string } }).task;
-  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes'];
-  await ran(LEAD, 'task', 'triage', id, ...triage, '--loop-why', 'a wrong order is hard to see');
+  await ran(LEAD, 'task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'low');
   await ran('owner', 'task', 'stage', id, 'spec', '--reason', 'triaged');
   const spec = join(folder, 'spec.md');
   await writeFile(spec, SPEC);
@@ -98,10 +96,20 @@ const onALoop = async (): Promise<string> => {
   return id;
 };
 
+/** Waits until the task says `words`. */
+const says = async (id: string, words: string): Promise<void> => {
+  let task = '';
+  for (const until = Date.now() + 40_000; Date.now() < until && !task.includes(words); await Bun.sleep(500))
+    task = (await ran('owner', 'task', 'show', id, '--json')).out;
+  expect(task).toContain(words);
+};
+
 describe('Loops starts off', () => {
   it('after an update a home that never said yes has it off, and a running loop is all there when it is switched on', async () => {
     const id = await onALoop();
     expect(await runState(id)).toBe('active');
+    // Loops tells the Board its running loops every some seconds; the task keeps that in its history.
+    await says(id, 'A loop works on this task now');
 
     const running = rowsOf(loopRows(), id);
     expect(running.some(([, count]) => count > 0)).toBe(true);
@@ -115,10 +123,7 @@ describe('Loops starts off', () => {
     expect(off.code).not.toBe(0);
     expect(`${off.err}${off.out}`).toContain('Loops is turned off');
     // Nobody waits in silence for a loop that is off: the task says so.
-    let task = '';
-    for (const until = Date.now() + 30_000; Date.now() < until && !task.includes('stands still'); await Bun.sleep(500))
-      task = (await ran('owner', 'task', 'show', id, '--json')).out;
-    expect(task).toContain('Loops is off: the loop of this task stands still');
+    await says(id, 'Loops is off: the loop of this task stands still');
     expect(loopRows()).toEqual(before);
 
     await restartWith(LOOPS_ON);
