@@ -830,9 +830,9 @@ The Updates plugin (`packages/plugins/updates`) owns `/v1/daemon/update` (view, 
   daemon holds the edit for the owner (`202` with the sentence) instead of applying it. Whether a remote device also
   confirms with a passkey is Gate's step-up decision for the act, not a handler's.
 - **Two things the daemon half takes from the host, because the kernel ports do not carry them yet:** the running
-  build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run`) and the config
+  build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run --yes`) and the config
   write door. Without the first, the routes answer `503 update_host_unavailable` instead of guessing a version; without
-  the second, changing the setting answers `503 update_config_unavailable`. `fy update --run` (the transaction that
+  the second, changing the setting answers `503 update_config_unavailable`. `fy update --run --yes` (the transaction that
   restarts the daemon) likewise needs the `fy` shell's machine ports and exits `69` without them.
 - **Release signing.** `DAEMON_RELEASE_KEYS` (empty until the owner sets up signing) and
   `DAEMON_RELEASE_SIGNATURE_CONTEXT` are exported by the plugin's contract; `scripts/ci/sign-daemon-release.sh` finds
