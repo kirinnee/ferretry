@@ -64,7 +64,7 @@ function register({
       // Where the stop of this finished ferret has its open point, only the ladder speaks (its question says no answer is needed).
       if (
         request.cause.kind === 'finished' &&
-        (await late.stopLadder?.hasPoint(`warden:finished:${request.sessionId}:`).catch(() => false)) === true
+        (await late.stopLadder?.hasLivePoint(`warden:finished:${request.sessionId}:`).catch(() => false)) === true
       )
         return 'already';
       return await late.leadTeller.tell(request);
