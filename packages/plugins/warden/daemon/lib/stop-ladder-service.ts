@@ -27,6 +27,7 @@ import {
 } from '../../contract/stops.ts';
 import type { StopPoint } from '../../contract/stops-state.ts';
 import { isoFromMs } from './time.ts';
+import { chainAsked, chainMessage, chainRecipients, chainSendId } from './stop-chain.ts';
 import { ferretNameOf, ferretsNow, isAncestorOf, parentLine } from './stop-line.ts';
 import {
   ackStops,
@@ -68,6 +69,11 @@ export interface StopLadderPorts {
   ownerList(stops: readonly OwnerListedStop[]): Promise<void>;
   /** Whether the raise key of a plugin's own card is open: `undefined` when it cannot be read. */
   cardOpen(key: string): Promise<boolean | undefined>;
+  /**
+   * ONE passive line to a live autonomous lead (no turn started, no revive, a confirmed inbox receipt), for `tellLeads` stops. Throws
+   * unless Mailbox confirms it. Absent: no chain line is sent.
+   */
+  tell?(lead: string, message: string, sendId: string): Promise<void>;
   /** Whether the internet is known to be down now (a failed send then is nobody's fault). Absent: not. */
   offline?(): boolean;
   /** Where the owner's ONE item stands (raised, and still open?). THROWS when it cannot be read. */
@@ -108,6 +114,10 @@ export class StopLadderService {
 
   /** When a parent first could not be asked (held, or no confirmed delivery): after one step it is written into the stop that he was asked. */
   private readonly unaskable = new Map<string, number>();
+
+  /** The chain lines this process sent or gave up (lead + chain key): the mailbox's receipt for the send id answers after a restart. */
+  private readonly chainDone = new Set<string>();
+  private readonly chainFailed = new Map<string, number>();
 
   constructor(private readonly ports: StopLadderPorts) {}
 
@@ -319,9 +329,63 @@ export class StopLadderService {
         }
       }
     }
+    await this.tellChain(memory, fleet);
     memory = await this.tellEvents(memory);
     memory = await this.tellOwner(memory);
     await this.ports.memory.write(pruneStops(memory, nowMs));
+  }
+
+  /**
+   * The chain: every live autonomous lead above the one that is asked first hears ONE passive line for each episode (`tellLeads`), the
+   * same line for all the ferrets of it. A closed point tells nobody. A send that fails is tried at the next looks, three times at most,
+   * and never counts while the internet is down. The mailbox's receipt for the send id keeps it once after a restart.
+   */
+  private async tellChain(
+    memory: StopsMemory,
+    fleet: ReadonlyMap<string, WardenSessionView> | undefined,
+  ): Promise<void> {
+    const tell = this.ports.tell;
+    if (tell === undefined || fleet === undefined || this.ports.offline?.() === true) return;
+    const groups = new Map<
+      string,
+      { lead: string; key: string; sentences: string[]; names: string[]; asked?: string }
+    >();
+    for (const point of Object.values(memory.points)) {
+      const key = point.stop.tellLeads;
+      if (key === undefined || !isLive(point) || point.stop.finished === true) continue;
+      const line = parentLine(point, fleet);
+      if (line === undefined) continue;
+      const askedName = chainAsked(line)?.name;
+      for (const lead of chainRecipients(line)) {
+        if (this.chainDone.has(JSON.stringify([lead.id, key]))) continue;
+        const id = JSON.stringify([lead.id, key]);
+        const group = groups.get(id) ?? {
+          lead: lead.id,
+          key,
+          sentences: [],
+          names: [],
+          ...(askedName === undefined ? {} : { asked: askedName }),
+        };
+        group.sentences.push(point.stop.sentence);
+        group.names.push(point.stop.ferrets[0]?.name ?? point.stop.subject ?? 'a ferret');
+        groups.set(id, group);
+      }
+    }
+    for (const [id, group] of groups) {
+      try {
+        const text = await this.ports.mask(chainMessage(group.sentences, group.names, group.asked));
+        await tell(group.lead, text, chainSendId(group.lead, group.key));
+        this.chainDone.add(id);
+      } catch (error) {
+        const failed = (this.chainFailed.get(id) ?? 0) + 1;
+        this.chainFailed.set(id, failed);
+        if (failed >= 3) this.chainDone.add(id);
+        this.ports.journal.record('fleet.warden_stop_chain_unsent', {
+          lead: group.lead,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 
   /** Writes what the look made; a point the store refuses goes to the owner alone, and the rest is kept (never every stop held by one). */
@@ -456,7 +520,10 @@ export class StopLadderService {
         });
       }
     }
-    const lines = waiting.filter(point => point.stop.ownerCard === undefined).map(ownerLine);
+    // A stop the owner already has an item for (`ownerHasItem`, Logins' "needs signing in again") adds no line and no second item.
+    const lines = waiting
+      .filter(point => point.stop.ownerCard === undefined && point.stop.ownerHasItem !== true)
+      .map(ownerLine);
     try {
       await this.ports.ownerList(lines);
       // The item now says what waits: a closed point is no longer on it.

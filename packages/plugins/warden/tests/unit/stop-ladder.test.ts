@@ -680,11 +680,15 @@ interface Rig {
   readonly listed: { number: number; line: string }[][];
   readonly plain: { key: string; line: string }[];
   readonly journal: string[];
+  /** The passive chain lines (`tellLeads`) sent to the leads above. */
+  readonly told: { lead: string; message: string; sendId: string }[];
   readonly store: { memory: unknown; writes: number };
   clock: { now: number };
   fleet: ReadonlyMap<string, WardenSessionView> | 'broken';
   fail: {
     ask?: boolean;
+    /** The passive chain line is refused. */
+    tell?: boolean;
     /** The machine has no internet: nobody's fault, the time of a failed send does not count. */
     offline?: boolean;
     /** The mailbox kept the question (accepted / queued) but has not delivered it. */
@@ -708,6 +712,7 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
   const listed: Rig['listed'] = [];
   const plain: Rig['plain'] = [];
   const journal: string[] = [];
+  const told: Rig['told'] = [];
   const store = { memory: undefined as unknown, writes: 0 };
   const state: Pick<Rig, 'clock' | 'fleet' | 'fail'> = { clock: { now: T0 }, fleet, fail: {} };
   const ports: StopLadderPorts = {
@@ -729,6 +734,10 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
     },
     wardenOn: async () => state.fail.wardenOff !== true,
     offline: () => state.fail.offline === true,
+    tell: async (lead, message, sendId) => {
+      if (state.fail.tell === true) throw new Error('lead surface held');
+      told.push({ lead, message, sendId });
+    },
     ownerList: async stops => {
       if (state.fail.list === true) throw new Error('agenda down');
       listed.push(stops.map(each => ({ number: each.number, line: each.line })));
@@ -776,6 +785,7 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
     listed,
     plain,
     journal,
+    told,
     store,
   }) as Rig;
 }
@@ -1448,5 +1458,122 @@ describe('the service', () => {
     r.fail.emit = false;
     await r.service.tick();
     expect(r.acked).toHaveLength(1);
+  });
+});
+
+describe('no login has room: everybody in the chain hears it once', () => {
+  const chainStop = (extra: Partial<StopInput> = {}): StopInput => stopOf({ tellLeads: 'limit|claude-a|r1', ...extra });
+  const children = (count: number, autonomousTop = true) =>
+    fleetOf(
+      ...Array.from({ length: count }, (_, index) => ({
+        id: `w${String(index)}`,
+        parent: 'lead',
+        status: 'stopped' as const,
+      })),
+      { id: 'lead', parent: 'boss', teammate: 'Lead' },
+      { id: 'boss', parent: 'top', teammate: 'Boss' },
+      { id: 'top', teammate: 'Top', ...(autonomousTop ? {} : { mode: 'interactive' as const }) },
+    );
+  const look = async (r: Rig, minutes: number) => {
+    r.clock.now = T0 + minutes * MIN;
+    await r.service.tick();
+  };
+
+  test('three levels: the parent is asked, every lead above hears ONE passive line, and the next ten looks add nothing', async () => {
+    const r = rig();
+    await r.service.report(chainStop());
+    for (const minute of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) await look(r, minute);
+    expect(r.asked.map(each => each.parent)).toEqual(['lead']);
+    expect(r.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+    expect(r.told[0]?.message).toContain('no answer is needed');
+    expect(r.told[0]?.message).toContain('Lead is asked first');
+    // a restart: a new service tells the same leads with the SAME send ids, so the mailbox's receipt keeps it once
+    const again = rig();
+    await again.service.report(chainStop());
+    await look(again, 1);
+    expect(again.told.map(each => each.sendId).sort()).toEqual(r.told.map(each => each.sendId).sort());
+  });
+
+  test('ten ferrets of one login are ONE line for each lead, with the count named', async () => {
+    const r = rig(children(10));
+    for (let index = 0; index < 10; index += 1)
+      await r.service.report(
+        chainStop({
+          key: `warden.limit:w${String(index)}:r1`,
+          ferrets: [{ id: `w${String(index)}`, name: `w${String(index)}` }],
+        }),
+      );
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.told).toHaveLength(2);
+    expect(r.told[0]?.message).toContain('10 ferrets under you cannot go on');
+    // the question to the lead is one message too
+    expect(r.asked).toHaveLength(1);
+  });
+
+  test('the same lead and episode is the same send id, however many stops there are', async () => {
+    const one = rig(children(3));
+    await one.service.report(chainStop({ key: 'a', ferrets: [{ id: 'w0', name: 'w0' }] }));
+    await look(one, 1);
+    const many = rig(children(3));
+    for (const id of ['w0', 'w1', 'w2'])
+      await many.service.report(chainStop({ key: `k${id}`, ferrets: [{ id, name: id }] }));
+    await look(many, 1);
+    expect(many.told.map(each => each.sendId).sort()).toEqual(one.told.map(each => each.sendId).sort());
+  });
+
+  test('the ferret a person drives is never typed into, and the owner is the end of the chain', async () => {
+    const r = rig(children(1, false));
+    await r.service.report(chainStop({ key: 'a', ferrets: [{ id: 'w0', name: 'w0' }] }));
+    await look(r, 1);
+    expect(r.told.map(each => each.lead)).toEqual(['boss']);
+  });
+
+  test('no internet: nobody is told, and nothing counts against the line', async () => {
+    const r = rig();
+    await r.service.report(chainStop());
+    r.fail.offline = true;
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.told).toEqual([]);
+    expect(r.journal).not.toContain('fleet.warden_stop_chain_unsent');
+    r.fail.offline = false;
+    await look(r, 3);
+    expect(r.told).toHaveLength(2);
+  });
+
+  test('a closed point tells nobody: the ferret moved before the first look', async () => {
+    const r = rig();
+    await r.service.report(chainStop());
+    await r.service.settle('warden:stuck:worker', 'its limit is over');
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.told).toEqual([]);
+  });
+
+  test('a stop that is not about room tells nobody above', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    await look(r, 1);
+    expect(r.told).toEqual([]);
+  });
+
+  test('a line a lead cannot take is tried three times at most, then given up', async () => {
+    const r = rig();
+    await r.service.report(chainStop());
+    r.fail.tell = true;
+    for (const minute of [1, 2, 3, 4, 5, 6]) await look(r, minute);
+    expect(r.journal.filter(type => type === 'fleet.warden_stop_chain_unsent')).toHaveLength(6);
+    r.fail.tell = false;
+    await look(r, 7);
+    expect(r.told).toEqual([]);
+  });
+
+  test('a stop the owner already has an item for climbs but raises no second item', async () => {
+    const r = rig(fleetOf({ id: 'worker', status: 'stopped' }));
+    await r.service.report(chainStop({ ownerHasItem: true, tellLeads: undefined }));
+    await look(r, 1);
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.state).toBe('needs-owner');
+    expect(r.listed.at(-1) ?? []).toEqual([]);
   });
 });
