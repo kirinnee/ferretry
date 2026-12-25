@@ -374,16 +374,29 @@ export type Loosens<Shape> = (before: Shape | undefined, after: Shape) => readon
 export type LoosensWithRemoval<Shape> = (before: Shape | undefined, after: Shape | undefined) => readonly string[];
 
 /**
+ * Where the judged file stands. Something may be in effect that no file holds (Runtimes makes a runtime for a login that has
+ * none), so "there was no file before" is not "there was nothing before": a def that has such things tells from the file's name
+ * and from which other files there are. Names only, never a value, so no plugin reads another's settings through it.
+ */
+export interface LooseningPlace {
+  /** The file's own name in its collection; absent for a single file. */
+  readonly name?: string;
+  /** The names of the files in a collection under `config/`, whichever plugin owns it: on the disk, or in effect. */
+  names(collection: string): readonly string[];
+}
+
+/**
  * The kernel's call of a def's `loosens`: a judgement that throws (a `loosens` written before `after` could be
  * `undefined`) is a loosening that waits for the owner, never an unjudged edit.
  */
 export function judgeLoosening<Shape>(
-  def: { loosens(before: Shape | undefined, after: Shape | undefined): readonly string[] },
+  def: { loosens(before: Shape | undefined, after: Shape | undefined, place?: LooseningPlace): readonly string[] },
   before: Shape | undefined,
   after: Shape | undefined,
+  place?: LooseningPlace,
 ): readonly string[] {
   try {
-    return def.loosens(before, after);
+    return def.loosens(before, after, place);
   } catch {
     return [
       after === undefined
@@ -451,7 +464,7 @@ interface ConfigBase<Shape> {
   /** The grant axis a remote editor needs; Gate applies it to `fy config write` and the app's editor. */
   readonly axis: CapabilityAxis;
   /** Method syntax on purpose: bivariant, so a typed `defineConfig` result is a `ConfigDef` (lead decision 4). */
-  loosens(before: Shape | undefined, after: Shape | undefined): readonly string[];
+  loosens(before: Shape | undefined, after: Shape | undefined, place?: LooseningPlace): readonly string[];
   /**
    * What an AGENT's write of this file, or a text that arrived on disk and nobody acknowledged (a hand edit, a copied
    * file), is HELD for the owner for, in words; empty when it holds nothing. Asked ONLY for those: the owner's own write
@@ -524,7 +537,7 @@ export function defineConfig<Shape>(spec: {
    * `undefined`) fits too. On a deletion with no defaults the kernel passes `undefined`, and a judgement that
    * throws on it is held for the owner (`judgeLoosening`), so an older inline one fails closed.
    */
-  loosens(before: Shape | undefined, after: Shape): readonly string[];
+  loosens(before: Shape | undefined, after: Shape, place?: LooseningPlace): readonly string[];
   heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
@@ -537,7 +550,7 @@ export function defineConfig<Shape>(spec: {
   readonly itemKind?: ItemKind;
   readonly schema: z.ZodType<Shape>;
   readonly axis: CapabilityAxis;
-  loosens(before: Shape | undefined, after: Shape): readonly string[];
+  loosens(before: Shape | undefined, after: Shape, place?: LooseningPlace): readonly string[];
   heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];

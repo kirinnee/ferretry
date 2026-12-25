@@ -66,7 +66,8 @@ const readNames = (line: string): readonly string[] => [
  * else too and can change later without asking. What THIS server sets is on the card whole (see `envShown`).
  */
 const readEnv = (after: McpItem): string => {
-  const names = readNames([after.command ?? '', ...(after.args ?? [])].join(' '));
+  // A name this server sets itself is on the card with its value: it is not "set somewhere else".
+  const names = readNames([after.command ?? '', ...(after.args ?? [])].join(' ')).filter(name => after.env?.[name] === undefined);
   return names.length === 0 ? '' : `, it uses ${names.join(', ')}, which is set somewhere else and can change later without asking`;
 };
 
@@ -117,6 +118,7 @@ function describe(item: McpItem, tense: 'will start' | 'started'): string {
     Object.keys(item.env ?? {}).length === 0 ? '' : ` with ${envShown(item.env ?? {})} set in its environment`,
     readEnv(item),
     item.oauth === undefined ? '' : `, signing in with the OAuth client ${commandShown(JSON.stringify(item.oauth), COMMAND_SHOWN)}`,
+    item.pinned === true ? ', pinned (its tools are always loaded)' : '',
     oddLabels(item),
   ].join('');
 }

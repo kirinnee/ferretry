@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { browserClipboardWriter, type ClipboardWriter, CopyButton } from '../ui/copy-button.tsx';
 import { EmptyFerret } from '../ui/empty-ferret.tsx';
 import { HOME_HREF, pairAgainHref } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
@@ -22,10 +23,13 @@ export function MachineStopPage({
   daemon,
   facts,
   site = browserAppSite,
+  write = browserClipboardWriter(),
 }: {
   readonly daemon: string | undefined;
   readonly facts: StopFacts;
   readonly site?: AppSite;
+  /** The clipboard the command's copy button writes to (injected in tests, like every other copy button). */
+  readonly write?: ClipboardWriter;
 }) {
   const { runtime, views, routes } = useShell();
   useRuntimeVersion(runtime);
@@ -74,7 +78,16 @@ export function MachineStopPage({
         </h1>
         <p className="fy-stop__why">{stop.why}</p>
         {stop.next === undefined ? null : <p className="fy-stop__why">{stop.next}</p>}
-        {stop.command === undefined ? null : <code className="fy-stop__command">{stop.command}</code>}
+        {stop.command === undefined ? null : (
+          // ONE copy button copies ALL of the line, exactly (the text is the same string the code shows). The line wraps inside the card
+          // (`.fy-stop__command`), so the page never scrolls sideways.
+          <div className="fy-stop__commandrow" data-stop-command-row="">
+            <code className="fy-stop__command" data-stop-command="">
+              {stop.command}
+            </code>
+            <CopyButton label="Copy command" text={stop.command} touch write={write} />
+          </div>
+        )}
         <button
           type="button"
           className="kt-btn fy-stop__main"

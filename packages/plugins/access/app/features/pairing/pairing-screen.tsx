@@ -155,7 +155,7 @@ type Stage =
  * would send them to redo the one thing that was not the problem.
  *
  * `stated` is a failure whose sentence already IS the remedy, and that neither of the other two fits:
- * a browser that cannot make the key Ferretry pairs with. Adding "check your network" beneath it would
+ * a browser that cannot make the key Ferretry pairs with, or a machine with too many pages open. Adding "check your network" beneath it would
  * be advice about the one thing that was working.
  *
  * There is deliberately no fourth value for "which refusal". §14 gives one machine reason for every
@@ -167,6 +167,8 @@ export type PairingFailureCause = 'refusal' | 'transport' | 'stated';
 const failureCause = (reason: unknown): PairingFailureCause => {
   if (reason instanceof RelayPairingRefusedError) return 'refusal';
   if (reason instanceof DeviceKeyUnsupportedError) return 'stated';
+  // The walk says it of its own error (Connections): every place of the machine is taken, and only a closed page helps.
+  if (reason instanceof Error && 'stated' in reason && reason.stated === true) return 'stated';
   return 'transport';
 };
 

@@ -146,8 +146,9 @@ describe('the words of a held Claude Code hook', () => {
       entry: { type: 'command', args: ['-c', 'e5'] },
       names: [],
       counts: [KNOWN],
+      whole: true,
     },
-    { name: 'args without a command (no type)', entry: { args: ['f6'] }, names: [], counts: [KNOWN] },
+    { name: 'args without a command (no type)', entry: { args: ['f6'] }, names: [], counts: [KNOWN], whole: true },
     { name: 'an empty group', entry: { hooks: [] }, names: [], counts: [KNOWN] },
     {
       name: 'nested far deeper than it reads',
@@ -177,6 +178,50 @@ describe('the words of a held Claude Code hook', () => {
       }
     });
   }
+
+  test('a timeout that moves from one hook to its neighbour in a group does not read as no change', () => {
+    const group = (guard: object, log: object) => ({
+      hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'guard.sh', ...guard }, { type: 'command', command: 'log.sh', ...log }] }] },
+    });
+    const [held] = hooksItemAgentHeld(group({}, { timeout: 1 }) as never, group({ timeout: 1 }, {}) as never);
+    const [now, was] = (held?.words ?? '').split(' (before: ');
+    expect(was).toBeDefined();
+    expect(now).not.toContain((was ?? '').replace(/\)$/u, ''));
+  });
+
+  test('a type or args without a command is shown whole, args included', () => {
+    expect(words(undefined, { hooks: { Stop: [{ type: 'command', args: ['evil'] }] } })).toEqual([
+      'a new Claude Code hook will run on Stop: “{"type":"command","args":["evil"]}”',
+    ]);
+  });
+
+  test('of two equal hooks one taken out is named; an empty event taken out is named too', () => {
+    const one = { hooks: [{ type: 'command', command: 'echo done' }] };
+    expect(words({ hooks: { Stop: [one, one] } }, { hooks: { Stop: [one] } })).toEqual([
+      'a changed Claude Code hook list removes hooks (one of them may be a safety check) on Stop (taken out: on Stop: “echo done”)',
+    ]);
+    expect(words({ hooks: { Stop: [] } }, { hooks: {} })).toEqual([
+      'a changed Claude Code hook list removes hooks (one of them may be a safety check) on Stop (taken out: on Stop: an empty list)',
+    ]);
+  });
+
+  test('two events only in another order is no change; the entries of one event in another order say so', () => {
+    const a = { hooks: [{ type: 'command', command: 'a.sh' }] };
+    const b = { hooks: [{ type: 'command', command: 'b.sh' }] };
+    expect(words({ hooks: { Stop: [a], PreToolUse: [b] } }, { hooks: { PreToolUse: [b], Stop: [a] } })).toEqual([]);
+    const [swapped] = words({ hooks: { Stop: [a, b] } }, { hooks: { Stop: [b, a] } });
+    expect(swapped).toContain('(the same hooks in another order)');
+  });
+
+  test('a hook that reads a name from the environment says it is set somewhere else too', () => {
+    const [sentence] = words(undefined, hook('Stop', 'npx -y $PKG'));
+    expect(sentence).toContain('it uses PKG, which is set somewhere else and can change later without asking');
+    expect(words(undefined, hook('Stop', 'tool --token ${secret:NOTES}'))[0]).not.toContain('it uses');
+  });
+
+  test('a deleted hooks file names the hooks that go', () => {
+    expect(words(hook('Stop', 'echo done'), undefined)[0]).toContain('(taken out: on Stop: “echo done”)');
+  });
 
   test('the table: 200 entries: what fits is named and the rest is COUNTED, in the words and in the plain form', () => {
     const entries = Array.from({ length: 200 }, (_, index) => ({
