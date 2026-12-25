@@ -61,7 +61,7 @@ const SENTENCE_END = /[.!?](?=\s|$)/gu;
  */
 export const plainWords = (words: string, max: number = MAX_WORDS): string => {
   const lines = words
-    .replace(/```[\s\S]*?(?:```|$)/gu, '')
+    .replace(/```[\s\S]*?(?:```\n?|$)/gu, '')
     .split('\n')
     .map(line =>
       line
