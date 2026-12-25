@@ -1,0 +1,78 @@
+import { describe, expect, test } from 'bun:test';
+import { StopSchema, type StopInput } from '../../contract/stops.ts';
+import { endOwnStop, ownStopOf, recordOwnStop, type OwnStopPorts } from '../../daemon/lib/stop-acts.ts';
+
+const NOW = Date.parse('2026-12-24T20:00:00.000Z');
+
+function ports(name: string | undefined = 'Worker', failReport = false) {
+  const reported: StopInput[] = [];
+  const settled: { key: string; why: string }[] = [];
+  const own: OwnStopPorts = {
+    report: async stop => {
+      if (failReport) throw new Error('the store is unreadable');
+      reported.push(stop);
+    },
+    settle: async (key, why) => {
+      settled.push({ key, why });
+    },
+    nameOf: async () => name,
+    nowMs: () => NOW,
+  };
+  return { own, reported, settled };
+}
+
+describe('the Warden’s own stops as open points', () => {
+  test('are a stop of the Warden with the ferret named, a sentence of why, and how to start it again', () => {
+    const { key, stop } = ownStopOf({ ferret: 'w1', kind: 'stuck', reason: 'it asked the same thing 9 times', launch: 'L1' }, 'Worker', NOW);
+    expect(key).toBe(`warden:stuck:w1:L1:${String(NOW)}`);
+    expect(stop).toMatchObject({
+      key,
+      kind: 'stopped',
+      by: 'warden',
+      at: '2026-12-24T20:00:00.000Z',
+      ferrets: [{ id: 'w1', name: 'Worker' }],
+      sentence: 'Worker was stuck, so the Warden stopped it: it asked the same thing 9 times',
+      canDo: ['start it again: fy resume w1'],
+    });
+    expect(StopSchema.safeParse(stop).success).toBe(true);
+  });
+  test('say it for a judge, for finished work (told once) and for a ferret that died and was not started again', () => {
+    expect(ownStopOf({ ferret: 'w1', kind: 'judge', reason: 'looping' }, 'Worker', NOW).stop.sentence).toBe(
+      'Worker was stopped on the judge\'s word: looping',
+    );
+    const finished = ownStopOf({ ferret: 'w1', kind: 'finished', reason: 'its review is in' }, 'Worker', NOW);
+    expect(finished.stop).toMatchObject({ finished: true });
+    expect(finished.key).toContain(':launch:');
+    expect(ownStopOf({ ferret: 'w1', kind: 'died', reason: 'it died 3 times' }, 'Worker', NOW).stop.sentence).toBe(
+      'Worker died and was not started again: it died 3 times',
+    );
+  });
+  test('are written before the act, with the callsign, or the id when the callsign cannot be read', async () => {
+    const rig = ports();
+    const key = await recordOwnStop(rig.own, { ferret: 'w1', kind: 'stuck', reason: 'stuck', launch: 'L1' });
+    expect(key).toBe(`warden:stuck:w1:L1:${String(NOW)}`);
+    expect(rig.reported[0]?.sentence).toContain('Worker was stuck');
+    const unnamed = ports(undefined);
+    await recordOwnStop(unnamed.own, { ferret: 'w1', kind: 'stuck', reason: 'stuck' });
+    expect(unnamed.reported[0]?.sentence).toContain('w1 was stuck');
+    const broken = ports();
+    broken.own.nameOf = async () => {
+      throw new Error('unreadable');
+    };
+    await recordOwnStop(broken.own, { ferret: 'w1', kind: 'stuck', reason: 'stuck' });
+    expect(broken.reported[0]?.sentence).toContain('w1 was stuck');
+  });
+  test('are not written when the store cannot be written: the caller then does not act', async () => {
+    const rig = ports('Worker', true);
+    expect(await recordOwnStop(rig.own, { ferret: 'w1', kind: 'stuck', reason: 'stuck' })).toBeUndefined();
+  });
+  test('are settled as "did not happen" when the act did not take, and settling never throws', async () => {
+    const rig = ports();
+    await endOwnStop(rig.own, 'k');
+    expect(rig.settled).toEqual([{ key: 'k', why: 'it did not happen' }]);
+    rig.own.settle = async () => {
+      throw new Error('store down');
+    };
+    await endOwnStop(rig.own, 'k');
+  });
+});
