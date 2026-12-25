@@ -338,7 +338,13 @@ describe('the owner’s own "just do it, no plan"', () => {
     const w = await world({ stage: 'triage', triage: triage() });
     await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
     expect((await begin(w)).status).toBe(200);
-    expect((await w.store.get(w.id as never))?.work.stage).toBe('work');
+    const begun = await w.store.get(w.id as never);
+    expect(begun?.work.stage).toBe('work');
+    // The history shows his whole sentence, not the piece the ferret quoted.
+    const lines = begun?.history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+    expect(lines).toContain(
+      'the owner\'s own words, taken as his leave to begin without a plan: "Just do it, no plan."',
+    );
 
     const refused = await build(w);
     expect(`${String(refused.status)} ${refused.body}`).toStartWith('409');
@@ -407,6 +413,11 @@ describe('the owner’s own "just do it, no plan"', () => {
     expect((await begin(w)).status).toBe(409);
     await w.talk.send(LEAD, { kind: 'owner' }, { message: 'why is there no plan?' });
     expect((await begin(w, 'no plan')).status).toBe(409);
+    // His own rule holds the same words: the sentence is judged, not the piece.
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: 'nothing starts without a plan' });
+    expect((await begin(w, 'without a plan')).status).toBe(409);
+    const history = (await w.store.get(w.id as never))?.history ?? [];
+    expect(history.some(event => event.type === 'note' && event.text.includes('taken as his leave'))).toBe(false);
     expect((await w.store.get(w.id as never))?.work.stage).toBe('triage');
     await w.host.stop();
   });

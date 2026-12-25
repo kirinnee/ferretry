@@ -139,8 +139,12 @@ export class WorkService {
     private readonly workStarted?: (task: Task, caller: BoardCaller) => Promise<void>,
     /** Told when a task a helper holds under his ask could not start after the triage (it waits on another task): to its holder, with why. */
     private readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>,
-    /** Asked before a move is written, once the caller may make it, so what the review gate says is true. A throw refuses it; `true`: the owner said to begin without a plan. */
-    private readonly beforeMove?: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<boolean>,
+    /** Asked before a move is written, once the caller may make it, so what the review gate says is true. A throw refuses it; an answer: the owner said to begin without a plan, and what is left to do once that is written. */
+    private readonly beforeMove?: (
+      id: TaskId,
+      request: WorkStageRequest,
+      caller: BoardCaller,
+    ) => Promise<((task: Task) => Promise<void>) | undefined>,
   ) {}
 
   /**
@@ -344,7 +348,7 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
-    const onHisWord = (await this.beforeMove?.(id, request, caller)) === true;
+    const onHisWord = await this.beforeMove?.(id, request, caller);
     let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
@@ -365,7 +369,7 @@ export class WorkService {
               : undefined;
           const holds = await this.holdsOn(held);
           const decided =
-            onHisWord && claimedGo(held, request.stage, request.reason) !== undefined
+            onHisWord !== undefined && claimedGo(held, request.stage, request.reason) !== undefined
               ? startedOnHisWord(held, request.reason, now, waiting, holds)
               : stagedWork(held, request, now, waiting, holds, caller.kind === 'owner', review);
           if (!decided.ok) throw refusal(decided.error);
@@ -399,6 +403,7 @@ export class WorkService {
     const next = await admitted(this.ports, this.host, fanning || admitting, write);
     if ((fanning || (admitting && queued)) && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
+    await onHisWord?.(next.task);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
     if (request.stage === 'work' && next.task.work.stage === 'work') await this.workStarted?.(next.task, caller);
     return next.response;

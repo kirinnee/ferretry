@@ -13,7 +13,7 @@
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import type { TranscriptEvent } from '../board/transcript-events.ts';
 import { BOARD_CHECK_TAIL, lastTurn, type Turn } from '../board/turn-check.ts';
-import { claimedGo, meansGo, messageWith, notHisWords } from './owner-go.ts';
+import { claimedGo, leaveIn, notHisWords } from './owner-go.ts';
 import {
   type BuiltFirst,
   builtFirstMessage,
@@ -128,13 +128,13 @@ export class BuiltFirstService {
   }
 
   /**
-   * A ferret's move to work that quotes the owner's "no plan": `true` when the words are his. Refused when they are not, or when that
-   * cannot be read; `false` when it claims nothing (the ordinary rules decide).
+   * A ferret's move to work that quotes the owner's "no plan": his whole sentence, when it gives that leave. Refused when it does not, or
+   * when that cannot be read; `undefined` when the move claims nothing (the ordinary rules decide).
    */
-  async onHisWord(ferret: string, id: TaskId, stage: string, reason: string | undefined): Promise<boolean> {
+  async onHisWord(ferret: string, id: TaskId, stage: string, reason: string | undefined): Promise<string | undefined> {
     const task = await this.ports.get(id);
     const quote = task === undefined ? undefined : claimedGo(task, stage, reason);
-    if (task === undefined || quote === undefined) return false;
+    if (task === undefined || quote === undefined) return undefined;
     let messages: readonly string[];
     try {
       messages = await this.ports.ownerOn(ferret, task);
@@ -144,9 +144,9 @@ export class BuiltFirstService {
         `what the owner wrote to you cannot be read right now (${said(error)}), so ${formatTaskRef(task)} is not moved on his word: try again, or write the plan`,
       );
     }
-    if (!messages.some(message => messageWith(quote, [message]) !== undefined && meansGo(quote, message)))
-      throw new BoardError('blocked-by', notHisWords(task, quote));
-    return true;
+    const [leave] = messages.flatMap(message => leaveIn(quote, message) ?? []);
+    if (leave === undefined) throw new BoardError('blocked-by', notHisWords(task, quote));
+    return leave;
   }
 
   private async changedFiles(ferret: string, folder: string, turn: Turn): Promise<boolean> {
