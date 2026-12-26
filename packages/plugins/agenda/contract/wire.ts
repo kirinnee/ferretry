@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AgendaIdSchema,
   AskFullSchema,
+  AskIdSchema,
   AskRowSchema,
   AskItemSchema,
   AskListSnapshotSchema,
@@ -148,6 +149,36 @@ export const SeenFileSchema = z.strictObject({
 });
 export type SeenFile = z.infer<typeof SeenFileSchema>;
 
+/**
+ * `state/agenda/notices.json`: since when a notice counts on this machine (the first start with this rule: written once, never moved), and which
+ * words of a notice that only tells the owner has seen. The notice itself stays open: its raiser finds it again by its key and ends it.
+ */
+export const NoticesFileSchema = z.strictObject({
+  format: z.literal(1),
+  since: InstantSchema,
+  seen: z.record(z.string(), z.strictObject({ version: z.number().int().positive(), at: InstantSchema })),
+});
+export type NoticesFile = z.infer<typeof NoticesFileSchema>;
+
+/** The most notices one look or one press may name: more than any list draws at once. */
+export const NOTICES_ACT_MAX = 200;
+
+/**
+ * `POST /v1/agenda/notices`: `seen` for the told ones that were drawn and left, `got-it` for the one press on the old ones. Each is named with the
+ * version of the words that were drawn: one with newer words is left as it is.
+ */
+export const NoticesActSchema = z.strictObject({
+  act: z.enum(['seen', 'got-it']),
+  asks: z
+    .array(z.strictObject({ id: AskIdSchema, version: z.number().int().positive() }))
+    .min(1)
+    .max(NOTICES_ACT_MAX),
+});
+export type NoticesAct = z.infer<typeof NoticesActSchema>;
+/** The ones that need nothing more now, also when another device was first; one that is not in it is still as it was. */
+export const NoticesActedSchema = z.strictObject({ done: z.array(AskIdSchema) });
+export type NoticesActed = z.infer<typeof NoticesActedSchema>;
+
 /** `config/agenda.yaml`: nothing here widens authority or spend. */
 export const AgendaConfigSchema = z.strictObject({
   /** Agenda mode for new ferrets (a ferret's own recorded switch wins). */
@@ -289,7 +320,18 @@ const PageShape = {
 };
 
 /** `GET /v1/agenda/asks`: one v2 Find page of summary rows. */
-export const AskRowsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskRowSchema) });
+/**
+ * Where an open notice that is no Request stands, said by the MACHINE (`daemon/lib/notices.ts`): `counts` waits for the owner's Got it; `told` only
+ * tells; `seen` told, and the owner has seen exactly these words; `old` would count, but was there before notices counted at all.
+ */
+export const NoticeAsSchema = z.enum(['counts', 'told', 'seen', 'old']);
+export type NoticeAs = z.infer<typeof NoticeAsSchema>;
+
+/** A row as the Agenda serves it: the ask's own row, and for an open notice where it stands. */
+export const AgendaRowSchema = AskRowSchema.extend({ noticeAs: NoticeAsSchema.optional() });
+export type AgendaRow = z.infer<typeof AgendaRowSchema>;
+
+export const AskRowsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AgendaRowSchema) });
 export type AskRowsPage = z.infer<typeof AskRowsPageSchema>;
 
 const AskTabSchema = z.strictObject({
@@ -315,4 +357,6 @@ export type AskVersionsPage = z.infer<typeof AskVersionsPageSchema>;
 
 /** `GET /v1/agenda/asks/:ask`: the full ask. */
 export { AskFullSchema };
-export type { AskFull, AskRow } from '@ferretry/core-asks/contract/v2';
+export type { AskFull } from '@ferretry/core-asks/contract/v2';
+/** What the app calls a row: the ask's own, with where an open notice stands. */
+export type AskRow = AgendaRow;

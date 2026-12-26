@@ -11,10 +11,12 @@ export interface NeedsYouFerret {
   readonly ferret: string;
   /** How many asks of this ferret wait on the owner. */
   readonly count: number;
-  /** The oldest ask's title: the one a tap opens. */
+  /** The oldest question's title, or the oldest notice's when nothing is asked: the one a tap opens. */
   readonly ask: string;
-  /** The oldest ask's id. */
+  /** Its id. */
   readonly first: string;
+  /** Only notices wait: there is something to read and a Got it to press, no question. */
+  readonly onlyTells: boolean;
   /** When the newest was raised. */
   readonly latestAt: string;
 }
@@ -28,9 +30,17 @@ export const needsYouFerrets = (rows: readonly AskRow[]): readonly NeedsYouFerre
   }
   return [...byFerret]
     .map(([ferret, asks]) => {
-      const oldest = asks.reduce((a, b) => (b.at < a.at ? b : a));
+      const questions = asks.filter(row => row.type !== 'notice');
+      const oldest = (questions.length > 0 ? questions : asks).reduce((a, b) => (b.at < a.at ? b : a));
       const latestAt = asks.reduce((latest, row) => (row.at > latest ? row.at : latest), oldest.at);
-      return { ferret, count: asks.length, ask: oldest.title, first: oldest.id, latestAt };
+      return {
+        ferret,
+        count: asks.length,
+        ask: oldest.title,
+        first: oldest.id,
+        onlyTells: questions.length === 0,
+        latestAt,
+      };
     })
     .sort((a, b) => b.latestAt.localeCompare(a.latestAt));
 };

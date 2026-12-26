@@ -12,7 +12,7 @@ import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
 import { actsOnAnswer } from './answer-acts.ts';
-import { needsYouCount, questionsFirst } from './group-asks.ts';
+import { groupOf, needsYouCount, questionsFirst } from './group-asks.ts';
 import { isHeldChange } from './held-change.ts';
 
 const PLACES = ['inbox', 'topics', 'log'] as const;
@@ -96,23 +96,31 @@ export const INBOX_FILTER_LABELS: Readonly<Record<InboxFilter, string>> = {
   done: 'Done',
 };
 
-/** Which open filter an open Inbox row sits under: snoozed is Later, a notice or a row resting on its ferret is an Update. */
+/** Which open filter an open Inbox row sits under: snoozed is Later, what needs him by `groupOf` (the rule of every number) Needs you, all else an Update. */
 const openFilterOf = (row: AskRow): Exclude<InboxFilter, 'done'> =>
-  row.waiting === 'snoozed' ? 'later' : row.type === 'notice' || row.waiting === 'ferret' ? 'updates' : 'needs';
+  row.waiting === 'snoozed' ? 'later' : groupOf(row) === 'needs-you' ? 'needs' : 'updates';
 
 /** Never a Request: the query leaves them out, and a row that still carries the machine's mark (a stale page) is not drawn here either. */
-const isInboxRow = (row: AskRow): boolean => row.state === 'open' && row.type !== 'topic' && row.request === undefined;
+const isInboxRow = (row: AskRow): boolean =>
+  row.state === 'open' && row.type !== 'topic' && row.request === undefined && row.noticeAs !== 'seen';
 
 /** The rows under one open filter, in the order the page gave them; under Needs you the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
 export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 'done'>): readonly AskRow[] =>
   questionsFirst(rows.filter(row => isInboxRow(row) && openFilterOf(row) === filter));
 
-/** What is over, newest first; a topic is never a Done row, nor the small agenda an older build made beside a Request. */
-export const doneOf = (rows: readonly AskRow[]): readonly AskRow[] =>
-  rows
-    .filter(row => row.state !== 'open' && row.type !== 'topic' && row.request !== 'twin')
-    .slice()
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+/** What was there before notices counted: drawn under its own heading, with one press for all. */
+export const olderNotices = (rows: readonly AskRow[]): readonly AskRow[] => rows.filter(row => row.noticeAs === 'old');
+
+/**
+ * What is over, newest first; a topic is never a Done row, nor the small agenda an older build made beside a Request. A notice the owner has seen
+ * is over for him though its raiser still holds it open, so the open rows are given too.
+ */
+export const doneOf = (closed: readonly AskRow[], open: readonly AskRow[] = []): readonly AskRow[] => {
+  const over = closed.filter(row => row.state !== 'open' && row.type !== 'topic' && row.request !== 'twin');
+  const known = new Set(over.map(row => row.id));
+  const seen = open.filter(row => row.noticeAs === 'seen' && !known.has(row.id));
+  return [...over, ...seen].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+};
 
 /** The most a badge counts exactly: a tab past it says `99+`. */
 const BADGE_CEILING = 99;

@@ -61,7 +61,7 @@ import {
   type RaiseMeta,
   RaiseMetaSchema,
   type RequestMeta,
-  RequestMetaSchema,
+  AnswerMetaSchema,
   requireOwner,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
@@ -268,7 +268,7 @@ export class StubAsksV2 implements AsksApiV2 {
     authorize: (by: string, ask: StubAsk) => void | Promise<void>,
     patch: (ask: StubAsk, by: string) => Promise<Partial<AskFull> | undefined>,
   ): Promise<void> {
-    const { requestId } = RequestMetaSchema.parse(meta);
+    const { requestId } = AnswerMetaSchema.parse(meta);
     const by = this.#by(meta, verb.startsWith('owner-') ? 'ownerAction' : (verb as AskVerb));
     const store = this.#store;
     await store.receipts.once(by, requestId, digestOf(verb, [ref, payload]), async () => {
@@ -522,7 +522,8 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(summary === undefined ? {} : { summary }),
             ...harnessPromptFlag(full.raisedBy, full.raiseKey),
             ...requestFlag({ type, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
-            ...toldFlag({ type, state, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...(type === 'notice' && state === 'open' ? { version: full.version } : {}),
+            ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
             ...(state === 'open' || full.answeredBy === undefined ? {} : { answeredBy: full.answeredBy }),
           });
         }),
@@ -532,7 +533,10 @@ export class StubAsksV2 implements AsksApiV2 {
   }
 
   async show(ref: AskRef): Promise<AskFull | undefined> {
-    return this.#store.asks.get(ref)?.full;
+    const full = this.#store.asks.get(ref)?.full;
+    if (full === undefined) return undefined;
+    const { type, from, raisedBy, raiser, raiseKey } = full;
+    return { ...full, ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: raiseKey ?? null }) };
   }
 
   child(ref: AskRef, which: 'tabs', query?: AskChildQuery): Promise<Page<AskTab>>;

@@ -110,6 +110,7 @@ import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
+import { useSeenPage } from '../../hooks/use-seen-notices.ts';
 
 /** Where an answer stands on this page. */
 type Phase =
@@ -288,6 +289,7 @@ export function AskPage({
   );
   const refusal = refusals.findLast(each => each.daemonId === daemon && each.itemId === id);
   const shown = read.kind === 'ready' ? read.ask : undefined;
+  useSeenPage(runtime, shown);
   const subject = shown ?? row;
   const request = subject?.request === undefined ? undefined : ofRequest;
   const onBack = request?.leave ?? backToList;

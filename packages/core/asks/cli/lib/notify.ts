@@ -38,8 +38,10 @@ export interface NoticeFlags {
   readonly noAck?: boolean | undefined;
 }
 
-/** What a notice's `howToResolve` says: reading it is all it asks. */
-const CLEARS_WHEN = 'Read it in the agenda; opening it clears it.';
+/** What a notice's `howToResolve` says: reading it and one press are all it asks. */
+const CLEARS_WHEN = 'Read it, then press Got it.';
+/** The same for one that only tells (`--no-ack`). */
+const ONLY_TELLS = 'Only to read. It goes once you have seen it.';
 
 /** A trimmed value, or nothing when it was absent or blank. */
 function text(value: string | undefined): string | undefined {
@@ -82,7 +84,7 @@ export function composeNoticeRequest(words: readonly string[], flags: NoticeFlag
     kind: 'info',
     why: line,
     context: null,
-    howToResolve: CLEARS_WHEN,
+    howToResolve: flags.noAck === true ? ONLY_TELLS : CLEARS_WHEN,
     surface: true,
     notice: true,
     ...(flags.buzz === true ? { ping: true } : {}),

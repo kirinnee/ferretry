@@ -270,7 +270,7 @@ export default implementDaemon(manifest, {
               kind: 'notice',
               title: notice.title,
               why: notice.body,
-              howToResolve: 'Read it in the agenda; opening it clears it.',
+              howToResolve: 'Only to read. It goes once you have seen it.',
               urgency: 1,
               about: { kind: 'ferret', ref: notice.ferret },
               raisedBy: 'daemon',

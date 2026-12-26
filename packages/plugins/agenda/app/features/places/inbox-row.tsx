@@ -48,12 +48,15 @@ export function InboxRow({
   const topicWord =
     topic !== undefined && topic.title.trim().toLowerCase() !== row.title.trim().toLowerCase() ? topic : undefined;
   // Who answered says that it was answered: the word "Answered" is not said beside it.
-  const state = answeredBy === undefined && (row.state !== 'open' || row.snoozedUntil !== undefined);
+  const state =
+    answeredBy === undefined && (row.state !== 'open' || row.snoozedUntil !== undefined || row.noticeAs === 'seen');
   return (
     <li
       className="fy-ask-row fy-inbox-row"
       data-ask={row.id}
       data-held={held ? '' : undefined}
+      // A notice that only tells: seen once it was really on the screen (`use-seen-notices.ts`).
+      data-told={row.noticeAs === 'told' && !held ? row.version : undefined}
       data-urgency={row.urgency}
     >
       <div className="fy-inbox-row__main">

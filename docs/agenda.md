@@ -807,9 +807,29 @@ covered by the notification policy ([notifications.md](notifications.md)).
 ## Notices
 
 A notice is a plain notification: `notice: true` on the raise request. No ask, no answers, no steps, kind
-`info`, and **never anybody's turn** — it does not count as open in the session summary and chat cannot
+`info`; it does not count as open in the session summary and chat cannot
 reference it. `ping: true` asks for the phone to buzz and is only valid on a notice. `fy notify` raises one
-(the older `fy attention notify` still works, deprecated).
+and says its id ("It is on the agenda as ^A12").
+
+**A notice waits for the owner's Got it and counts** (owner, 25 Dec 2026: "anything that requires user action (including ack), should be
+(1) / unless notice doesn't require user ack"). It stands under **Needs you**, after the questions, and is in every number: the Inbox's filter
+and icon, the ferret's chip, "Needs you" on the first page and in the ferrets' list. `groupOf` (`app/lib/group-asks.ts`) is the one rule all of
+them ask.
+
+- **One that only tells** has nothing to press, is in no number, stands under **Updates** and goes once he has seen it. The machine says which
+  (`told` on the row, `contract/v2/told-rows.ts`), by who raised it and its raise key, never by its words: a ferret's own sent with
+  `fy notify --no-ack`, a word about a rule, and three of the Warden's (no provider answers, the load cannot be read, the line of the day). A
+  raiser that is not in the table counts. `--no-ack` is refused on anything but a notice and together with `--buzz`.
+- **Seen** means opened, or really on the screen under Updates (most of the row, the page in front), and then left; never by time alone, and
+  never a row that only stands further down. `POST /v1/agenda/notices` (`act: 'seen'`) needs the same right as a pressed Got it, and names each
+  notice with the version of the words that were drawn, so new words come back. A notice its raiser keeps current stays OPEN and the mark stands
+  beside it in `state/agenda/notices.json`; closed, it would come back as a new one at the raiser's next look. A ferret's own and a word about a
+  rule have one raise key for life and nobody who comes back, so being seen ends them, as an answer that is told to nobody. Both stand under
+  **Done** as "Seen".
+- **Older notices** are those raised before notices counted on this machine (`since` in the same file: written once, at the first start with this
+  rule, never moved, also not by switching the Agenda off and on). They count nowhere and stand under Updates below a heading that says how many,
+  with one press for all of them (`act: 'got-it'`). It ends exactly the rows that were drawn and says it to no ferret. One whose words change stays
+  under that heading until it is pressed.
 
 ## The machine agenda
 
