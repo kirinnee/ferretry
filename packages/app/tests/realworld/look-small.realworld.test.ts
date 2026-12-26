@@ -55,4 +55,32 @@ describe('three small looks', () => {
       expect(read.bar, 'the bar draws in the heading font').toBe(read.wanted);
       expect(run.errors).toEqual([]);
     }));
+
+  it('the number on the side toggle is not cut by the window (1440)', () =>
+    sceneHost.open({ width: 1440, scheme: 'dark' }, async (page, run) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await run.goto(`/d/ws/ferrets/zoe/chat?${LOOK}`);
+      await page.waitForSelector('[data-side-toggle]', { timeout: 60_000 });
+      await settled(page, { within: 30_000 });
+      // The fake machine has no ask waiting behind a closed column, so the real toggle gets the real number element: the CSS under test is the page's own.
+      const read = await page.evaluate(() => {
+        const toggle = document.querySelector('[data-side-toggle]');
+        const pill = document.createElement('span');
+        pill.className = 'fy-side-toggle__count';
+        pill.setAttribute('data-side-toggle-count', '');
+        pill.textContent = '12';
+        toggle?.append(pill);
+        const box = pill?.getBoundingClientRect();
+        return {
+          top: Math.round((box?.top ?? -99) * 10) / 10,
+          right: Math.round((box?.right ?? 9999) * 10) / 10,
+          width: window.innerWidth,
+        };
+      });
+      process.stdout.write(`LS toggle ${JSON.stringify(read)}\n`);
+      await run.shot(page, '1440-toggle');
+      expect(read.top, 'not cut at the top').toBeGreaterThanOrEqual(0);
+      expect(read.right, 'not cut at the right edge').toBeLessThanOrEqual(read.width);
+      expect(run.errors).toEqual([]);
+    }));
 });
