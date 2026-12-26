@@ -47,7 +47,7 @@
   margin: 0;
   font-size: var(--text-sm);
 }
-/* The stage holds the ground (what letting go does) and the card that slides over it. */
+/* The stage holds the pill (what letting go does) and the card that slides away from it. */
 .fy-deck__stage {
   position: relative;
 }
@@ -60,42 +60,40 @@
 .fy-deck__card {
   position: relative;
   z-index: 1;
-  transform: translate(var(--deck-dx, 0px), 0) rotate(var(--deck-tilt, 0deg));
+  transform: translate(var(--deck-dx, 0px), 0);
 }
-/* The ground: tinted, no outline, never a button. It shows where the card has moved away; the middle of it stays under the card. */
-.fy-deck__ground {
+/* THE PILL: what letting go does, one icon and one word, in the middle of the strip the card leaves free. It grows with the finger and fills
+   once letting go counts. Never a button. */
+.fy-deck__pill {
   position: absolute;
-  inset: 0;
+  top: 50%;
   z-index: 0;
-  display: flex;
-  /* The card is taller than the screen: the words sit at its top, where the finger is. */
-  align-items: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
   margin: 0;
-  padding: calc(var(--gap-lg) * 2) var(--gap-md) var(--gap-md);
-  border-radius: var(--radius-input);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--fg);
+  padding: var(--gap-xs) var(--gap-sm);
+  border: var(--border-width) solid var(--accent);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--accent);
   font-size: 1rem;
   font-weight: 600;
   line-height: 1.25;
-  /* One or two lines, cut at a word, never against the screen's edge. */
-  overflow-wrap: break-word;
-  text-wrap: balance;
-  padding-inline-end: max(var(--gap-md), env(safe-area-inset-right));
+  white-space: nowrap;
   pointer-events: none;
 }
-.fy-deck__ground[data-direction='left'] {
-  justify-content: flex-end;
-  text-align: end;
-  /* The words stay inside the strip the card has left bare (dx is negative here). */
-  padding-inline-start: calc(100% + var(--deck-dx, 0px));
+.fy-deck__pill[data-direction='left'] {
+  left: calc(100% + var(--deck-dx, 0px) / 2);
+  transform: translate(-50%, -50%) scale(calc(0.4 + 0.6 * var(--deck-pull, 1)));
 }
-.fy-deck__ground[data-direction='right'] {
-  justify-content: flex-start;
-  padding-inline-end: calc(100% - var(--deck-dx, 0px));
+.fy-deck__pill[data-direction='right'] {
+  left: calc(var(--deck-dx, 0px) / 2);
+  transform: translate(-50%, -50%) scale(calc(0.4 + 0.6 * var(--deck-pull, 1)));
 }
-.fy-deck__ground[data-committed] {
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
+.fy-deck__pill[data-committed] {
+  background: var(--accent);
+  color: var(--accent-fg);
 }
 .fy-deck__done {
   display: flex;
@@ -121,10 +119,10 @@
 .fy-deck .fy-ask-page__answers[data-listed] .kt-btn.fy-ask-choice {
   min-height: 2.75rem;
 }
-/* With motion off the card does not move: the ground (what letting go does) shows above it instead. */
-.fy-deck__stage[data-reduced] .fy-deck__ground {
-  position: static;
-  margin-bottom: var(--gap-xs);
+/* With motion off the card does not move: the pill stands over the middle of it instead, at its full size. */
+.fy-deck__stage[data-reduced] .fy-deck__pill {
+  left: 50%;
+  z-index: 2;
 }
 @media (prefers-reduced-motion: reduce) {
   .fy-deck__card {
