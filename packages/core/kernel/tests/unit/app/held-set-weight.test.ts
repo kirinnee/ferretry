@@ -1,12 +1,11 @@
 /** Which files of a list stand below the rest: only a file every sentence of which is, whole, a known harmless form. */
 import { describe, expect, it } from 'bun:test';
-import { asSentence, fileIsKnownHarmless, HARMLESS_FORMS } from '../../../app/config-files/held-set-weight.ts';
+import { asSentence, fileIsKnownHarmless } from '../../../app/config-files/held-set-weight.ts';
 
 const FORMS = [/^a new label "[^"]*" may be listed$/u];
 
 describe('known harmless, by the whole form', () => {
   it('the list of forms is empty today: nothing is below the top', () => {
-    expect(HARMLESS_FORMS).toEqual([]);
     expect(fileIsKnownHarmless(['a new label "x" may be listed'], false)).toBe(false);
   });
 

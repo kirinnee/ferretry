@@ -16,7 +16,7 @@
  */
 
 /** The whole-sentence forms known to be harmless: each a pattern anchored at both ends. None today. */
-export const HARMLESS_FORMS: readonly RegExp[] = [];
+const HARMLESS_FORMS: readonly RegExp[] = [];
 
 /** A file goes below the top group only when it is not a removal and EVERY sentence of it is, whole, a known harmless form. */
 export const fileIsKnownHarmless = (
