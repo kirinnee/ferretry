@@ -1042,3 +1042,74 @@ describe('a turn that ends as sent, sound or no sound (jazmyn 2026-12-26, rows 5
     expect(reader.retire(1_000_000)).toBe(true);
   });
 });
+
+describe('a long message goes by file: its pointer row pairs with the sent turn like his own row (castiel 2026-12-26, rows 7 and 8)', () => {
+  const ask = person('u1');
+  const pointer: LiveRow = {
+    id: 'p1',
+    kind: 'user',
+    text: 'Read the queued message file at /home/x/.ferretry/state/sessions/s1/channel/queued-aaa.md completely now, then follow every instruction inside it.',
+  };
+  const at = (now: number) => ({ ...LIVE, now }) as const;
+  const start = (): ReturnType<typeof createLiveReader> => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], at(1_000));
+    reader.observe([person('u0'), ask, ferret('<voice>On it.</voice>')], at(2_000));
+    return reader;
+  };
+  const before = [person('u0'), ask, ferret('<voice>On it.</voice>')];
+
+  test('row 7: a pointer row, `sent` 400 ms after it, then the answer: spoken', () => {
+    const reader = start();
+    reader.observe([...before, pointer], at(60_000));
+    // The pointer hushed nothing by itself: the old answer in hand is hushed (true), and the answer to the pointer is the new one.
+    expect(reader.retire(60_400)).toBe(true);
+    const looked = reader.observe([...before, pointer, ferret('<voice>The answer.</voice>', 'a2')], at(61_000));
+    expect(looked.lines.map(line => line.text)).toEqual(['The answer.']);
+    expect(looked.newTurn).toBeUndefined();
+  });
+
+  test('row 8: `sent` first, the pointer 400 ms later, then the answer: spoken', () => {
+    const reader = start();
+    expect(reader.retire(60_000)).toBe(true);
+    reader.observe([...before, pointer], at(60_400));
+    const looked = reader.observe([...before, pointer, ferret('<voice>The answer.</voice>', 'a2')], at(61_000));
+    expect(looked.lines.map(line => line.text)).toEqual(['The answer.']);
+    // Its pointer paired with that sent turn: a later short word is told apart again.
+    expect(reader.retire(90_000)).toBe(true);
+  });
+
+  test('row 9: a line of the old answer handed over, a pointer row, `sent`: the old answer is hushed and never offered again, also not at the end; the new answer is spoken', () => {
+    const reader = start();
+    const old = ferret('<voice>On it.</voice>\n\n<voice>Checking.</voice>');
+    reader.observe([...before.slice(0, 2), old, pointer], at(60_000));
+    expect(reader.retire(60_400)).toBe(true);
+    // Nothing of the old message is offered or read at the end.
+    const grown = ferret('<voice>On it.</voice>\n\n<voice>Checking.</voice>\n\n<voice>More.</voice>');
+    expect(reader.observe([...before.slice(0, 2), grown, pointer], at(60_500)).lines).toEqual([]);
+    expect(reader.unsaid({ markdown: grown.text, rows: [{ id: 'a1', text: grown.text }] })).toBe('');
+    const looked = reader.observe(
+      [...before.slice(0, 2), grown, pointer, ferret('<voice>The answer.</voice>', 'a2')],
+      at(61_000),
+    );
+    expect(looked.lines.map(line => line.text)).toEqual(['The answer.']);
+  });
+
+  test('row 10: a pointer row, the first line of the new answer handed over, then `sent`: nothing is hushed and its second block is spoken too', () => {
+    const reader = start();
+    const rows = [...before, pointer];
+    reader.observe(rows, at(60_000));
+    const answer = ferret('<voice>The answer.</voice>', 'a2');
+    expect(reader.observe([...rows, answer], at(60_200)).lines.map(line => line.text)).toEqual(['The answer.']);
+    expect(reader.retire(60_400)).toBe(false);
+    const grown = ferret('<voice>The answer.</voice>\n\n<voice>And more.</voice>', 'a2');
+    expect(reader.observe([...rows, grown], at(60_600)).lines.map(line => line.text)).toEqual(['And more.']);
+  });
+
+  test('a pointer that was already on the page at the first look is history and pairs with nothing', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0'), pointer], at(1_000));
+    reader.observe([person('u0'), pointer, ferret('<voice>On it.</voice>')], at(2_000));
+    expect(reader.retire(2_500)).toBe(true);
+  });
+});
