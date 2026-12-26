@@ -122,3 +122,82 @@ describe('Insights: what is left, all logins together', () => {
     expect(textOf(renderer.toJSON())).toContain('Reading your logins…');
   });
 });
+
+describe('Insights: Check now under a kind with no number (NOON round)', () => {
+  const none = (id: string): LoginView =>
+    sampleLogin(id, { store: 'ferretry', label: id, usage: { fiveHour: {}, weekly: {} } });
+
+  const press = async (renderer: ReactTestRenderer, kind: string, at = 0) => {
+    const buttons = renderer.root.findAll(node => node.type === 'button' && node.props['data-check-kind'] === kind);
+    await runAsync(async () => {
+      buttons[at]?.props.onClick();
+      await Promise.resolve();
+    });
+    for (let i = 0; i < 6; i += 1) await runAsync(async () => await Promise.resolve());
+  };
+
+  it('calls no check on opening, offers a button per computer, and a press reads only that computer', async () => {
+    const reads: string[] = [];
+    const checks: string[] = [];
+    const answered = new Set<string>();
+    const request = async (connection: { daemonId: string }) => {
+      reads.push(connection.daemonId);
+      return answered.has(connection.daemonId) ? list(claude('ada', 60)) : list(none('ada'));
+    };
+    const renderer = render(
+      <QuotaTogetherSection
+        checkLogin={async (connection, loginId) => {
+          checks.push(`${connection.daemonId}:${loginId}`);
+          answered.add(connection.daemonId);
+          return claude(loginId, 60);
+        }}
+        machines={[alpha, beta]}
+        now={() => new Date(NOW)}
+        request={request}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(checks).toEqual([]);
+    expect(
+      renderer.root.findAll(node => node.type === 'button' && node.props['data-check-kind'] === 'claude'),
+    ).toHaveLength(2);
+    const readsBefore = reads.length;
+    await press(renderer, 'claude', 1);
+    // Only the second computer (Loft box) was checked and read again.
+    expect(checks).toEqual(['daemon-b:ada']);
+    expect(reads.slice(readsBefore)).toEqual(['daemon-b']);
+    const text = textOf(renderer.toJSON());
+    expect(text).toContain('40%');
+    expect(
+      renderer.root.findAll(node => node.type === 'button' && node.props['data-check-kind'] === 'claude'),
+    ).toHaveLength(1);
+  });
+
+  it('says why no number came, with a link to Logins on that computer', async () => {
+    const renderer = render(
+      <QuotaTogetherSection
+        checkLogin={async (_connection, loginId) => none(loginId)}
+        machines={[alpha]}
+        now={() => new Date(NOW)}
+        request={async () => list(none('ada'))}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    await press(renderer, 'claude');
+    const said = renderer.root.findAll(node => node.props['data-check-said'] === 'claude');
+    expect(said.length).toBeGreaterThan(0);
+    expect(textOf(renderer.toJSON())).toContain('No number came back.');
+    const link = renderer.root.findAll(node => node.type === 'a');
+    expect(link.some(node => String(node.props.href).includes('/d/daemon-a/settings/logins'))).toBe(true);
+  });
+
+  it('offers no button where the page was given no way to check', async () => {
+    const text = await mount([alpha], async () => list(none('ada')));
+    expect(text).toContain('Not known yet. Check now in Logins reads it.');
+    expect(text).not.toContain('Checking…');
+  });
+});

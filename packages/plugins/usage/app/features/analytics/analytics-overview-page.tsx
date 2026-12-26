@@ -63,7 +63,7 @@ import {
   topSessionValue,
 } from './analytics-overview.ts';
 import { readMachineWindow } from './analytics-overview-load.ts';
-import { type LoginsRequest, QuotaTogetherSection } from './analytics-quota-together.tsx';
+import { type LoginCheck, type LoginsRequest, QuotaTogetherSection } from './analytics-quota-together.tsx';
 import {
   applyRefresh,
   EMPTY_LOADED,
@@ -171,6 +171,8 @@ export interface AnalyticsOverviewPageProps {
   readonly requestCost?: CostRequest;
   /** Reads one machine's logins (`GET /v1/logins`); absent, the overview does not say what is left. */
   readonly requestLogins?: LoginsRequest;
+  /** A person's "Check now" on one login of one machine (`POST /v1/logins/:loginId/check`); absent, no button is offered. */
+  readonly checkLogin?: LoginCheck;
   /** The IANA zone days are counted in; absent, UTC. The daemon is asked in the same zone. */
   readonly timeZone?: string;
 }
@@ -183,6 +185,7 @@ export function AnalyticsOverviewPage({
   requestCommands,
   requestCost,
   requestLogins,
+  checkLogin,
 }: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
@@ -338,6 +341,7 @@ export function AnalyticsOverviewPage({
           machines={machines}
           now={now}
           request={requestLogins}
+          {...(checkLogin === undefined ? {} : { checkLogin })}
           {...(timeZone === undefined ? {} : { timeZone })}
         />
       )}

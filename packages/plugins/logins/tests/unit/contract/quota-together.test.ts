@@ -625,3 +625,61 @@ describe('the words of the card (josey, pictures2)', () => {
     expect(PAUSED_COUNTED).toBe('Paused by your limit, counted');
   });
 });
+
+describe('Check now and who is missing (NOON round)', () => {
+  const signedOut = (id: string) => claude(id, id, {}, { status: SIGNED_OUT });
+
+  it('names who is missing from the count, the signed-out first', () => {
+    const kind = kindOf(
+      [claude('ada', 'ada', { used: 60, reset: NOW + DAY }), claude('cy', 'cy', {}), signedOut('bea')],
+      'claude',
+    );
+    expect(kind).toMatchObject({ counted: 1, of: 3, missing: '1 signed out, 1 not known yet' });
+    // The kind has a number, so there is nothing for a press to bring.
+    expect(kind.checkIds).toEqual([]);
+  });
+
+  it('says nobody is missing when everyone counts', () => {
+    expect(kindOf([claude('ada', 'ada', { used: 60, reset: NOW + DAY })], 'claude').missing).toBe('');
+  });
+
+  it('lists the logins a press reads: those of a kind with no number that nobody has measured', () => {
+    const kind = kindOf([claude('ada', 'ada', {}), claude('cy', 'cy', {}), signedOut('bea')], 'claude');
+    expect(kind.percent).toBeUndefined();
+    expect(kind.checkIds).toEqual(['ada', 'cy']);
+  });
+
+  it('never lists a key: an environment login can not be checked, so no button and nothing asked', () => {
+    const key = (id: string) => envLogin(id, 'GLM', 'zai-coding-plan', []);
+    const glm = kindOf([key('glm-a')], 'glm');
+    expect(glm.percent).toBeUndefined();
+    expect(glm.checkIds).toEqual([]);
+    // One key and one signed-in login of one kind: only the signed-in one is checked.
+    const claudeKind = kindOf(
+      [claude('ada', 'ada', {}), sampleLogin('api', { store: 'environment', provider: 'anthropic', label: 'api' })],
+      'claude',
+    );
+    expect(claudeKind.checkIds).toEqual(['ada']);
+  });
+
+  it('lists a login its own act says can not be checked as not checkable', () => {
+    const refused = claude('ada', 'ada', {}, { checkNow: { available: false, reason: 'nothing to check' } });
+    expect(kindOf([refused], 'claude').checkIds).toEqual([]);
+  });
+
+  it('lists none for a kind where only signed-out logins stand', () => {
+    expect(kindOf([signedOut('bea')], 'claude').checkIds).toEqual([]);
+  });
+
+  it('says two logins that refill in the same minute stand together, and why', () => {
+    const kind = kindOf(
+      [claude('ada', 'ada', { used: 60, reset: NOW + DAY }), claude('bea', 'bea', { used: 40, reset: NOW + DAY })],
+      'claude',
+    );
+    const first = kind.refreshes[0];
+    expect(first?.names).toEqual(['ada', 'bea']);
+    expect(first?.words).toContain('refill at the same time');
+    expect(first?.words).toContain(' and ');
+    expect(first?.words).not.toContain(' + ');
+  });
+});

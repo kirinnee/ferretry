@@ -4,11 +4,14 @@
  * signed-out lines).
  */
 import { daemonOfClient, daemonSettingsHref, HomeCard, viewerZoneName } from '@ferretry/app';
-import { LoginUsage, QuotaTogether, RouteLink, TogetherRowsHeading } from '@ferretry/app/ui';
+import { LoginUsage, QuotaTogether, RouteLink, TogetherRowsHeading, useTogetherCheck } from '@ferretry/app/ui';
 import { useState } from 'react';
+import { checkTogetherKind } from '../../contract/quota-check.ts';
 import { PAUSED_COUNTED, quotaTogether } from '../../contract/quota-together.ts';
 import { LEFT_VISIBLE, leftCard, type LeftRow, unmeasuredWords } from '../lib/home-logins-model.ts';
-import { type HomeLogins, type HomeLoginsClient, useHomeLogins } from '../lib/home-logins-store.ts';
+import { refusalSentence } from '../lib/client.ts';
+import { type HomeLogins, type HomeLoginsClient, homeLoginsOf, useHomeLogins } from '../lib/home-logins-store.ts';
+import { checkLogin } from '../lib/logins-api.ts';
 import { Button } from '../ui.ts';
 
 /** What stands under a login's name: its tighter five hours, and that it is the same sign-in as a row above. */
@@ -75,6 +78,37 @@ export function HomeLeftPanel({
   const daemon = daemonOfClient(client);
   const to = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'logins', 'logins');
   const link = to === undefined ? {} : { link: { label: 'Logins', to } };
+  // A person's press of "Check now" under a kind with no number: the logins of that kind are checked one after another, the list is
+  // read once more, and what is not a number is said with a link to Logins. Nothing here runs on opening the page.
+  const check = useTogetherCheck(async kindId => {
+    const latest = (store ?? homeLoginsOf(client)).snapshot();
+    const kind =
+      latest.kind === 'ready'
+        ? quotaTogether(latest.list.logins, now(), viewerZoneName()).kinds.find(each => each.id === kindId)
+        : undefined;
+    const said = await checkTogetherKind(kind?.checkIds ?? [], {
+      check: loginId => checkLogin(client, loginId),
+      said: refusalSentence,
+      now,
+    });
+    await (store ?? homeLoginsOf(client)).again();
+    if (said.kind === 'number') return {};
+    return {
+      said: (
+        <>
+          {said.words}
+          {said.kind === 'no-number' && to !== undefined ? (
+            <>
+              {' '}
+              <RouteLink className="fy-hm__link" to={to}>
+                Logins
+              </RouteLink>
+            </>
+          ) : null}
+        </>
+      ),
+    };
+  });
   if (read.kind === 'reading')
     return (
       <HomeCard title="What is left" {...link}>
@@ -139,7 +173,7 @@ export function HomeLeftPanel({
   };
   return (
     <HomeCard title="What is left" {...link}>
-      <QuotaTogether kinds={together.kinds} note={together.note} onlyNext />
+      <QuotaTogether check={check} kinds={together.kinds} note={together.note} onlyNext />
       {together.kinds.length === 0 || shown.length === 0 ? null : <TogetherRowsHeading />}
       {shown.length === 0 ? null : (
         <ul className="fy-hm__rows fy-hm__logins">

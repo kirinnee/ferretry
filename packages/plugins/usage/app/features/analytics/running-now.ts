@@ -58,9 +58,12 @@ export function runningNow(reads: readonly CostRead[]): RunningNow {
   return { ferrets, atLeastFerrets, usdMicros: known === 0 ? null : usd, atLeastCost, silent };
 }
 
-/** "Running now: 5 ferrets, ~$12.40 so far. They join the numbers below when they end." */
-export function runningNowLine(now: RunningNow, asked: number): string {
-  if (now.silent.length === asked) return 'Running now: not known, no machine answered.';
+/**
+ * "Running now: 5 ferrets, ~$12.40 so far. They join the numbers below when they end." No line at all where no machine answered: a line
+ * that says only "not known" is noise above the numbers a person came for.
+ */
+export function runningNowLine(now: RunningNow, asked: number): string | undefined {
+  if (now.silent.length === asked) return undefined;
   const quiet =
     now.silent.length === 0 ? '' : ` ${now.silent.join(', ')} did not answer, so its ferrets are not counted.`;
   if (now.ferrets === 0) return `Running now: ${now.atLeastFerrets ? 'none listed' : 'no ferrets'}.${quiet}`;
