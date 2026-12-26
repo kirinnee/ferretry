@@ -209,3 +209,10 @@
 .fy-speaker-mark__button[aria-expanded='true'] ~ .fy-speaker-mark__tip {
   display: none;
 }
+/* A narrow window: the lock is the icon alone (44 px on a finger), its word stays in the name, on hover and in the menu. The call's keys
+   share one row with + and Send, and the word does not fit there (`.fy-speaker-mark__word` is the class the dock's own row query hides too). */
+@media (max-width: 439px) {
+  .fy-speaker-mark__word {
+    display: none;
+  }
+}
