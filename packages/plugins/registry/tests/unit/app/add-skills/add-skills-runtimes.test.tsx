@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, mount, noteClientDaemon, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import { RuntimeCatalogSchema, type RuntimeView } from '@ferretry/plugin-runtimes/contract';
+import { RuntimeCatalogSchema, RuntimesChanged, type RuntimeView } from '@ferretry/plugin-runtimes/contract';
 import { type FunctionComponent } from 'react';
 import { accountSentence, PICK_A_PLACE } from '../../../../app/features/add-skills/add-skills-model.ts';
 import { readRuntimeChoices, useRuntimeChoices } from '../../../../app/lib/runtime-choices.ts';
@@ -51,7 +51,7 @@ describe('readRuntimeChoices', () => {
   });
 });
 
-function Probe({ client }: { readonly client: ReturnType<typeof answering> }) {
+function Probe({ client }: { readonly client: Parameters<typeof useRuntimeChoices>[0] }) {
   return (
     <p data-probe="">
       {useRuntimeChoices(client)
@@ -78,6 +78,44 @@ describe('useRuntimeChoices', () => {
     });
     expect(document.querySelector('[data-probe]')?.textContent).toBe('none');
     await refused.unmount();
+  });
+});
+
+describe('useRuntimeChoices follows new runtimes', () => {
+  it('offers a runtime that appears after the first read, once the machine says its runtimes moved (red before: read once)', async () => {
+    let now = registry(runtime('box'));
+    const heard: ((payload: unknown) => void)[] = [];
+    const calls: unknown[] = [];
+    const client = {
+      call: (async (route: string, init?: unknown) => {
+        expect(route).toBe('GET /v1/runtimes');
+        calls.push(init);
+        return now;
+      }) as never,
+      subscribe: ((event: { name: string }, listener: (payload: unknown) => void) => {
+        if (event.name === RuntimesChanged.name) heard.push(listener);
+        return () => undefined;
+      }) as never,
+    };
+    const read = await mount(<Probe client={client} />);
+    await settleUntil(() => document.querySelector('[data-probe]')?.textContent === 'box', 'the first read', interact);
+    now = registry(runtime('box'), runtime('desk'));
+    await interact(async () => {
+      for (const listener of heard) listener({ runtimes: [], profiles: [], modelSets: [] });
+    });
+    // Nothing moved in the runtimes (only a profile): no read.
+    expect(calls).toHaveLength(1);
+    await interact(async () => {
+      for (const listener of heard) listener({ runtimes: ['desk'], profiles: [], modelSets: [] });
+    });
+    await settleUntil(
+      () => document.querySelector('[data-probe]')?.textContent === 'box,desk',
+      'the new runtime',
+      interact,
+    );
+    // The background read is quiet: it never opens the passkey dialog.
+    expect(calls[1]).toEqual({ quiet: true });
+    await read.unmount();
   });
 });
 
