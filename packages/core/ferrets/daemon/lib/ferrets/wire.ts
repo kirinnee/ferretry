@@ -55,6 +55,8 @@ const StartBodySchema = z
     // Today's `fy new` refinement: `--auto` picks the runtime.
     if (value.auto === true && value.runtime !== undefined)
       context.addIssue({ code: 'custom', message: '--auto picks the runtime; do not name one', path: ['runtime'] });
+    if (value.auto === true && value.login !== undefined)
+      context.addIssue({ code: 'custom', message: '--auto picks the login too; do not name one', path: ['login'] });
   });
 
 const RenameBodySchema = z

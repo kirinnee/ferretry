@@ -65,7 +65,7 @@ export interface StartFlags extends StartNumericFlags {
   /** Only set when the caller passed `--secure-browser`: a fresh throwaway browser profile for every page. */
   readonly secureBrowser?: boolean;
   readonly harnessFlags?: readonly string[];
-  /** `fy new --auto`: the CLI refuses it today (nothing chooses yet), so it is never sent; the field stays for the coming choice. */
+  /** `fy new --auto`: asks the daemon to choose the runtime and model (the routing prompt's first ready model); sent as `auto: true`, never with a runtime or login. */
   readonly auto?: boolean;
   /** `fy new`'s temporary-folder check: `false` asks it, `true` is `--allow-scratch`; absent asks none. */
   readonly allowScratch?: boolean;

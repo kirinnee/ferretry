@@ -44,12 +44,18 @@ describe('the Topics instructions', () => {
       expect(TOGETHER).toContain(word);
   });
 
-  test('every command the texts name is a verb of Asks', () => {
+  test('every command the texts name is a verb of Asks or of Topics', () => {
     const at = new URL('../../../../core/asks/manifest/actions/', import.meta.url);
     const verbs = readdirSync(at)
       .filter(name => name.endsWith('.ts'))
       .flatMap(name => [...readFileSync(new URL(name, at), 'utf8').matchAll(/verb\('([a-z]+ [a-z-]+)/gu)])
       .map(match => match[1]);
+    // Topics' own verbs are declared in its manifest, one `verb('topic …` each.
+    verbs.push(
+      ...[
+        ...readFileSync(new URL('../../manifest.ts', import.meta.url), 'utf8').matchAll(/verb\('([a-z]+ [a-z-]+)/gu),
+      ].map(match => match[1]),
+    );
     const named = [...`${TOPICS}${TOGETHER}`.matchAll(/`fy ([a-z]+ [a-z-]+)/gu)].map(match => match[1]);
     expect(named.length).toBeGreaterThan(3);
     expect(named.filter(command => !verbs.includes(command))).toEqual([]);
