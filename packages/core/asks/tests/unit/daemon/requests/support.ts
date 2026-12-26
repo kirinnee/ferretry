@@ -16,6 +16,8 @@ export interface RequestsRig {
   readonly requests: RequestsService;
   /** The clock: set or move it. */
   at: number;
+  /** How far every READ of the clock moves it (0: it stands still). */
+  tick: number;
   iso(offsetMs?: number): string;
   send(method: string, path: string, who: object, body?: unknown): ReturnType<ReturnType<typeof routeDispatcher>>;
   /** A daemon restart: the database closes and opens again, and the services are made again over it. */
@@ -26,8 +28,11 @@ export interface RequestsRig {
 export async function requestsRig(
   options: { readonly applyDeadlineMs?: number; readonly topicsLive?: () => boolean } = {},
 ): Promise<RequestsRig> {
-  const state = { at: START };
-  const now = (): string => new Date(state.at).toISOString();
+  const state = { at: START, tick: 0 };
+  const now = (): string => {
+    state.at += state.tick;
+    return new Date(state.at).toISOString();
+  };
   const rig = await asksRig({ now, ...options });
   const wire = () => {
     const topics = new TopicsService({
@@ -73,6 +78,12 @@ export async function requestsRig(
     },
     set at(value: number) {
       state.at = value;
+    },
+    get tick() {
+      return state.tick;
+    },
+    set tick(value: number) {
+      state.tick = value;
     },
     iso: (offset = 0) => new Date(state.at + offset).toISOString(),
     send: (method, path, who, body) =>

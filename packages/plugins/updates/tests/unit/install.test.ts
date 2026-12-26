@@ -506,6 +506,58 @@ describe('parseNixProfileList', () => {
   });
 });
 
+describe('parseNixProfileList hands on where the entry came from', () => {
+  const MINE = '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ferretry-5.0.0';
+  const OTHER = '/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-ferretry-5.0.0';
+  const PREVIEW = 'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview';
+
+  it('finds the entry by its store path among several, whatever it is called', () => {
+    for (const name of ['v5', 'ferretry', 'my-fy']) {
+      const list = {
+        version: 3,
+        elements: {
+          other: { storePaths: [OTHER], originalUrl: 'github:someone/else' },
+          [name]: { storePaths: [MINE], originalUrl: PREVIEW },
+        },
+      };
+      should(update.parseNixProfileList(list, [`${MINE}/bin/fyd`])).deepEqual({
+        element: name,
+        originalUrl: PREVIEW,
+        homeManager: false,
+      });
+    }
+  });
+
+  it('with two Ferretry entries takes the one that holds the program, and its own address', () => {
+    const list = {
+      elements: {
+        old: { storePaths: [OTHER], originalUrl: 'github:kirinnee/ferretry' },
+        v5: { storePaths: [MINE], originalUrl: PREVIEW },
+      },
+    };
+    should(update.parseNixProfileList(list, [`${MINE}/bin/fyd`])).match({ element: 'v5', originalUrl: PREVIEW });
+    should(update.parseNixProfileList(list, [`${OTHER}/bin/fyd`])).match({
+      element: 'old',
+      originalUrl: 'github:kirinnee/ferretry',
+    });
+  });
+
+  it('gives none, never a guess, when the list has no originalUrl, a bad one, or the older array shape', () => {
+    should(update.parseNixProfileList({ elements: { v5: { storePaths: [MINE] } } }, [MINE])).deepEqual({
+      element: 'v5',
+      homeManager: false,
+    });
+    should(update.parseNixProfileList({ elements: { v5: { storePaths: [MINE], originalUrl: 7 } } }, [MINE])).deepEqual({
+      element: 'v5',
+      homeManager: false,
+    });
+    should(update.parseNixProfileList({ elements: [{ storePaths: [MINE] }] }, [MINE])).deepEqual({
+      element: '0',
+      homeManager: false,
+    });
+  });
+});
+
 describe('parseNixProfileList and the link chain', () => {
   const OUTER = '/nix/store/c2shzv960i5hnnspql90apvg2f2d7bah-ferretry';
   const INNER = '/nix/store/xlkmzv960i5hnnspql90apvg2f2d7bah-fyd-4.31.0';

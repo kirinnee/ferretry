@@ -29,6 +29,9 @@ describe("the first page's machine line uses the same rule", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]?.why).toBeUndefined();
   });
+  it('a topic is no line, a ferret’s or the machine’s own', () => {
+    expect(homeNeedLines([own(4, { type: 'topic' }), row(5, { type: 'topic' })], () => undefined)).toEqual([]);
+  });
   it('a notice with other words has two lines', () => {
     const lines = homeNeedLines(
       [own(2, { type: 'notice', title: 'Disk', summary: 'Only 2 GB left.' })],

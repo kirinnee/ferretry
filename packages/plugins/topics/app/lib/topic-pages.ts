@@ -10,13 +10,9 @@ import type { PageTab } from '../../contract/index.ts';
 import { DATA_TAB_TYPE, type DataPageRead, parseDataPage } from './topic-data.ts';
 import { parseTopicTab, type TopicTabId } from './topic-model.ts';
 
-/** `list` is the phone's list of pages (the "Pages" tab); it exists only while the topic has pages. */
 export type TopicTabKey =
   | { readonly kind: 'built-in'; readonly id: TopicTabId }
-  | { readonly kind: 'page'; readonly id: string }
-  | { readonly kind: 'list' };
-
-export const PAGES_ADDRESS = 'pages';
+  | { readonly kind: 'page'; readonly id: string };
 
 const PAGE_PREFIX = 'page:';
 
@@ -24,8 +20,7 @@ const PAGE_PREFIX = 'page:';
 export const pageAddress = (id: string): string => `${PAGE_PREFIX}${id}`;
 
 /** What the address carries for a tab key. */
-export const tabAddress = (key: TopicTabKey): string =>
-  key.kind === 'page' ? pageAddress(key.id) : key.kind === 'list' ? PAGES_ADDRESS : key.id;
+export const tabAddress = (key: TopicTabKey): string => (key.kind === 'page' ? pageAddress(key.id) : key.id);
 
 /** The tab an address names: a page that is there, a built-in tab, else Now (a page since removed is Now, never an empty tab). */
 export const readTabAddress = (value: string | null, pages: readonly PageTab[]): TopicTabKey => {
@@ -34,7 +29,6 @@ export const readTabAddress = (value: string | null, pages: readonly PageTab[]):
     if (pages.some(page => page.id === id)) return { kind: 'page', id };
     return { kind: 'built-in', id: 'now' };
   }
-  if (value === PAGES_ADDRESS && pages.length > 0) return { kind: 'list' };
   return { kind: 'built-in', id: parseTopicTab(value) };
 };
 

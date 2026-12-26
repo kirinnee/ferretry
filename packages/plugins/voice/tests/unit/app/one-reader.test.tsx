@@ -109,7 +109,44 @@ describe('two chats of the same ferret', () => {
     await settle();
     expect(r.synth.spoken).toHaveLength(1);
     expect(said(r)).toBe('The fix is in.');
-    expect(chips()).toBe(1);
+    // One reading, two Stop buttons (one per chat in view): the second is the same reading's (changed 2026-12-26: it used to draw nothing).
+    expect(chips()).toBe(2);
+  });
+
+  test('the second (silent) chat shows the Stop only while the first reads, and a press there stops the ONE reading', async () => {
+    const r = rig();
+    const both = (panel: ConversationAboveComposerProps): Chat[] => [
+      { key: 'under', subject: 'ferret-1', panel },
+      { key: 'box', subject: 'ferret-1', panel },
+    ];
+    mounted = await mount(tree(r, both(working([asked]))));
+    expect(chips()).toBe(0);
+    await mounted.render(tree(r, both(finished([asked, row('a1', 'assistant', 'The fix is in.', 9_000)]))));
+    await settle();
+    expect(r.controller.getState().status).toBe('reading');
+    const stopIn = (key: string): HTMLButtonElement | null =>
+      document.querySelector<HTMLButtonElement>(`[data-chat="${key}"] [data-auto-read] button`);
+    expect(stopIn('under')).not.toBeNull();
+    expect(stopIn('box')).not.toBeNull();
+    await interact(() => stopIn('box')?.click());
+    expect(r.controller.getState().status).toBe('stopped');
+    expect(r.synth.spoken).toHaveLength(1);
+    // Nothing reads and nothing is shown any more, in either chat.
+    await settle();
+    expect(chips()).toBe(0);
+  });
+
+  test('a chat of ANOTHER ferret shows nothing of this ferret’s reading', async () => {
+    const r = rig();
+    const chats = (panel: ConversationAboveComposerProps): Chat[] => [
+      { key: 'one', subject: 'ferret-1', panel },
+      { key: 'two', subject: 'ferret-2', panel: working([asked]) },
+    ];
+    mounted = await mount(tree(r, chats(working([asked]))));
+    await mounted.render(tree(r, chats(finished([asked, row('a1', 'assistant', 'The fix is in.', 9_000)]))));
+    await settle();
+    expect(document.querySelectorAll('[data-chat="two"] [data-auto-read]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-chat="one"] [data-auto-read]')).toHaveLength(1);
   });
 
   test('the first one goes: the second reads the NEXT reply, and not the last one again', async () => {

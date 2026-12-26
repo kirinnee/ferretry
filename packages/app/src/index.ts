@@ -106,7 +106,13 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
-export { useCloseOverlay, useOwnOverlayHead, usePageCovered } from './shell/overlay-layers.tsx';
+export {
+  useCloseOverlay,
+  useOverlayOwnChat,
+  useOverlayRoute,
+  useOwnOverlayHead,
+  usePageCovered,
+} from './shell/overlay-layers.tsx';
 export {
   type OpenedBy,
   type TabMenuGesture,
@@ -116,11 +122,13 @@ export {
 export {
   type AskRef,
   openRequest,
+  publishRequestCards,
   type RequestCard,
   type RequestCardHooks,
   type RequestKind,
   requestOpens,
   useRegisterRequestKind,
+  useRequestCardAsks,
   useRequestKinds,
 } from './shell/request-kinds.ts';
 
@@ -231,7 +239,7 @@ export {
 /** @public A panel acts on its host's one-shot request (`PanelIntent`), once per request id and only for the action it owns (§5.2). */
 export { usePanelIntent } from './shell/panel-intent.ts';
 /** @public A plugin's app-wide listener says a panel wants to be shown; the ferret's page shows it, or its row gets the dot (`panel-reveal.ts`, §5.2). */
-export { announcePanelReveal, type PanelRevealEvent, usePanelRevealMark } from './shell/panel-reveal.ts';
+export { announcePanelReveal, type PanelRevealEvent, showTopicHere, usePanelRevealMark } from './shell/panel-reveal.ts';
 export { forSubject } from './shell/for-subject.ts';
 /** @public A plugin's command bar entries (its app half's `shell.commands`), built per daemon by the bar (§5.1). */
 export {
@@ -281,6 +289,8 @@ export {
 /** @public §5.2: the app build this browser runs, and how it stands against the machine (the stop page's own compare), so Updates can say whether it matches. */
 export { useAppBuildStanding, useAppVersion } from './shell/context.tsx';
 export type { BuildStanding } from './shell/runtime.ts';
+/** @public docs/updating.md: the one press that puts the newest preview in, for Settings › Updates; the stop page draws the same. */
+export { UpdateNow, type UpdateDoorHold, updateNowWords, useUpdateDoor } from './shell/update-now.tsx';
 /** @public Where a per-daemon view is drawn — its machine, feed and authority — and how a control shows for it (§5.2; shell contract S1). */
 export {
   type Authority,

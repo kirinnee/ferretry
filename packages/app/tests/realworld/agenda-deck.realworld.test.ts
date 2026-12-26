@@ -155,9 +155,21 @@ const drag = async (selector: string, dx: number, dy: number, release = true): P
   if (release) await touch('touchEnd');
 };
 
+/** While the finger is down: one word in a small pill, wholly inside the side the card leaves free. */
+const pillSays = async (word: string): Promise<void> => {
+  const pill = page.locator('.fy-deck__pill');
+  expect((await pill.innerText()).trim()).toBe(word);
+  const at = await pill.boundingBox();
+  const card = await page.locator('[data-deck-card]').boundingBox();
+  if (at === null || card === null) throw new Error('no pill or no card');
+  if (word === 'Skip') expect(at.x).toBeGreaterThanOrEqual(card.x + card.width - 1);
+  else expect(at.x + at.width).toBeLessThanOrEqual(card.x + 1);
+  expect(at.height).toBeLessThanOrEqual(48);
+};
+
 const title = async (): Promise<string> =>
   (await page.locator('[data-deck] [data-ask-page] h1').first().innerText()).trim();
-const count = async (): Promise<string> => (await page.locator('[data-deck-count]').innerText()).trim();
+const count = async (): Promise<string> => (await page.locator('[data-deck-count] .sr-only').innerText()).trim();
 /** The head of the card: the one part that does not scroll, so a pull up or down on it is ours. */
 const HEAD = '[data-deck] .fy-ask-head';
 /** The meta line under the head: a place in the body that is no control. */
@@ -198,6 +210,12 @@ const closeBanners = async (): Promise<void> => {
   }
 };
 
+/** "Sort quickly" stands in the "…" of the Inbox's one line. */
+const sortQuickly = async (): Promise<void> => {
+  await page.locator('[data-agenda-more]').click();
+  await page.locator('[data-sort-quickly]').click();
+};
+
 const laterBar = () => page.locator('[data-deck-later]');
 
 test('a real touch swipe only skips or puts off, and a pressed answer leaves by itself', async () => {
@@ -205,15 +223,56 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
   await sleep(3_000);
   await closeBanners();
-  await page.locator('[data-sort-quickly]').click();
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   expect(await title()).toBe('Where the holiday photos live');
   expect(await count()).toBe('1 of 6');
   if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-390.jpg`, type: 'jpeg', quality: 80 });
+
+  // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
+  // message box stay in sight, and a finger that goes up on the words brings its last answer above the box.
+  await page.setViewportSize({ width: 360, height: 480 });
+  await sleep(700);
+  const places = () =>
+    page.evaluate(() => {
+      const at = (node: Element | null | undefined) => {
+        const box = node?.getBoundingClientRect();
+        return box === undefined ? null : { top: Math.round(box.top), bottom: Math.round(box.bottom) };
+      };
+      return {
+        screen: window.innerHeight,
+        head: at(document.querySelector('[data-deck] .fy-ask-head')),
+        box: at(document.querySelector('[data-deck] [data-ask-reply]')),
+        last: at([...document.querySelectorAll('[data-deck] .fy-ask-choice')].at(-1)),
+      };
+    });
+  const before = await places();
+  if (before.box === null || before.last === null || before.head === null) throw new Error('the item is not drawn');
+  expect(before.head.bottom - before.head.top, 'one line of head').toBeLessThanOrEqual(56);
+  expect(before.box.bottom - before.box.top, 'one line of message box').toBeLessThanOrEqual(64);
+  expect(before.box.bottom, 'the message box is on the screen').toBeLessThanOrEqual(before.screen);
+  expect(before.last.bottom, 'the item is longer than its place').toBeGreaterThan(before.box.top);
+  for (let pull = 0; pull < 4; pull += 1) {
+    const from = before.box.top - 30;
+    await touch('touchStart', 150, from);
+    // A thumb: up, and a little sideways.
+    for (let step = 1; step <= 10; step += 1) await touch('touchMove', 150 + step * 2, from - step * 14);
+    await touch('touchEnd');
+    await sleep(500);
+  }
+  const after = await places();
+  expect(after.last?.bottom, 'the last answer is above the message box').toBeLessThanOrEqual(after.box?.top ?? 0);
+  expect({ head: after.head, box: after.box }, 'the head and the box did not move').toEqual({
+    head: before.head,
+    box: before.box,
+  });
+  expect(await title()).toBe('Where the holiday photos live');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sleep(700);
 
   // The finger says what letting go does, and a short drag does nothing.
   await drag(BODY, -90, 0, false);
@@ -261,7 +320,9 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   await sleep(300);
 
   // ← is Skip: nothing is sent, the item stays open, the next card.
-  await drag(BODY, -200, 0);
+  await drag(BODY, -200, 0, false);
+  await pillSays('Skip');
+  await touch('touchEnd');
   await sleep(800);
   expect(await title()).toBe('Which day for the picnic');
   expect(
@@ -283,7 +344,9 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   expect(await title()).toBe('Which day for the picnic');
 
   // → is Later: sent at once, once. Undo brings the card back and the machine has it open again.
-  await drag(BODY, 200, 0);
+  await drag(BODY, 200, 0, false);
+  await pillSays('Later');
+  await touch('touchEnd');
   await laterBar().waitFor({ timeout: 10_000 });
   await sleep(1_500);
   expect(await laterBar().innerText()).toMatch(/back at/iu);
@@ -332,7 +395,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
 
   // X goes back to the list.
   await page.locator('[data-deck] [data-deck-close]').click();
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 20_000 });
+  await page.locator('[data-agenda-more]').waitFor({ timeout: 20_000 });
 });
 
 test('an item rewritten in the middle of a drag is not put off', async () => {
@@ -340,8 +403,8 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await raise('r', 'Fruit for the picnic', opts('Apples', 'Pears', 'Plums'));
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
-  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (let step = 0; step < 8 && (await title()) !== 'Fruit for the picnic'; step += 1) {
@@ -424,8 +487,8 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   await page.setViewportSize({ width: 390, height: 844 });
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
-  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (const [key, name] of [
@@ -474,10 +537,10 @@ for (const size of [
     await page.setViewportSize({ width: size.width, height: size.height });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: size.touch });
     await page.goto(agendaUrl());
-    await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+    await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
     await sleep(3_000);
     await closeBanners();
-    await page.locator('[data-sort-quickly]').click();
+    await sortQuickly();
     await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
     await sleep(2_000);
     await page.screenshot({ path: `${shots}/deck-${size.name}.jpg`, type: 'jpeg', quality: 80 });
@@ -525,7 +588,9 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   );
   const row = await inboxRow(title);
   await row.scrollIntoViewIfNeeded();
-  await row.getByRole('button', { name: 'Review' }).click();
+  // No button on its row: it has more than one answer, so a press on the row opens it.
+  expect(await row.locator('[data-row-answer]').count()).toBe(0);
+  await row.click();
   await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
   await sleep(1_500);
   if (shots !== undefined) await page.screenshot({ path: shots + '/review-page-390.jpg', type: 'jpeg', quality: 80 });
@@ -545,7 +610,9 @@ test('A held change offers only Open in Settings, and that opens Settings', asyn
     'config-held:' + hex(16),
   );
   const row = await inboxRow(title);
-  await row.getByRole('button', { name: 'Review' }).click();
+  // No button on its row: it has more than one answer, so a press on the row opens it.
+  expect(await row.locator('[data-row-answer]').count()).toBe(0);
+  await row.click();
   await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
@@ -583,8 +650,15 @@ const answerForm = async (): Promise<void> => {
 
 test('A form answered on the item page: the ferret gets exactly the picks', async () => {
   await raiseAgenda('fp', 'Settings form on the page', formAction);
+  // The pictures before this one left a mouse behind: this row is a phone again.
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   const row = await inboxRow('Settings form on the page');
-  await row.click();
+  // A thumb in the middle of the row, where its topic's name stands: it opens the item, never the topic.
+  await row.scrollIntoViewIfNeeded();
+  const at = await row.boundingBox();
+  if (at === null) throw new Error('no row');
+  await touch('touchStart', at.x + at.width / 2, at.y + at.height / 2);
+  await touch('touchEnd');
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/form-page-390.jpg', type: 'jpeg', quality: 80 });
@@ -600,10 +674,10 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
-  await page.locator('[data-sort-quickly]').click();
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   for (let step = 0; step < 14 && (await title()) !== 'Settings form in the deck'; step += 1) {
     await sleep(900);
@@ -710,10 +784,10 @@ test('An older form in the deck: the same lines, the same skipped, the same word
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
-  await page.locator('[data-sort-quickly]').click();
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   for (let step = 0; step < 14 && (await title()) !== 'Older form in the deck'; step += 1) {
     await sleep(900);
@@ -840,11 +914,10 @@ const MORE_ALL = [
   'Copy link',
   'Not needed',
 ];
-const MORE_SOME = ['Skip', 'Copy link', 'Not needed'];
 const EXPECTED = {
-  Menu: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
-  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_SOME, swipeMoves: false },
-  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_SOME, swipeMoves: true },
+  Menu: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
+  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_ALL, swipeMoves: false },
+  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: true },
 } as const;
 
 for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
@@ -855,10 +928,10 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await setMode(mode);
     await page.goto(agendaUrl());
-    await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+    await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
     await sleep(1_500);
     await closeBanners();
-    await page.locator('[data-sort-quickly]').click();
+    await sortQuickly();
     await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
     await sleep(1_500);
     const first = await title();
@@ -868,7 +941,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     wireItem = ids[item] ?? '';
 
     // The controls: exactly these in the header, exactly these in the card's "…".
-    expect(await page.locator('[data-deck-later-button]').count()).toBe(want.headerLater);
+    expect(await page.locator('[data-deck] [data-ask-later]').count()).toBe(want.headerLater);
     expect(await page.locator('[data-deck] button', { hasText: /^Skip$/u }).count()).toBe(want.headerSkip);
     await page.locator('[data-deck] [data-ask-more]').first().click();
     await sleep(600);
@@ -886,7 +959,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
       await sleep(500);
       await page.getByRole('menuitem', { name: /^Later: 1 hour$/u }).click();
     } else {
-      await page.locator('[data-deck-later-button]').click();
+      await page.locator('[data-deck] [data-ask-later]').click();
     }
     await laterBar().waitFor({ timeout: 15_000 });
     await sleep(1_500);
@@ -950,16 +1023,16 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await setMode('Swipe');
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
-  await page.locator('[data-sort-quickly]').click();
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(1_500);
   const first = await title();
   const key = KEY_OF[first];
   expect(key, 'the first card is a known item: ' + first).toBeDefined();
-  await page.locator('[data-deck-later-button]').click();
+  await page.locator('[data-deck] [data-ask-later]').click();
   await laterBar().waitFor({ timeout: 15_000 });
   await sleep(1_500);
   expect((await stateOf(key as string)).snoozed).toBe(true);

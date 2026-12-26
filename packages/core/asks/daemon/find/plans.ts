@@ -7,9 +7,10 @@ import {
   MAX_TITLE,
   MAX_WHY,
   queryHash,
+  REQUEST_ROW_SQL,
 } from '../../contract/v2/index.ts';
 import { type Plan, searchedId } from '../lib/store/queries.ts';
-import { ROW_COLUMNS } from '../lib/store/rows.ts';
+import { GOT_IT_ROUNDS, ROW_COLUMNS } from '../lib/store/rows.ts';
 
 /**
  * How much of an ask's `why` a read takes (characters), so the reader can mask it and THEN cut the summary from it. The
@@ -50,8 +51,8 @@ export const LIST_ROWS_PER_READ = rowsWithinCap(LIST_ROW_WORST_BYTES);
 export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
 export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
-/** The list columns plus the head of `why` that a masked summary is built from. */
-export const FIND_COLUMNS = `${ROW_COLUMNS}, ${headOf('why')} AS why_head`;
+/** The list columns, whether it is a Got it, and the head of `why` that a masked summary is built from. */
+export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${headOf('why')} AS why_head`;
 
 /** Where a walk stands inside one state's range: the last row served. */
 export interface Keyset {
@@ -100,6 +101,14 @@ interface Conditions {
 }
 
 /**
+ * The rows whose document names one of these tasks in its links (one parameter: the ids as a JSON list). An agenda's `about` is always the
+ * machine, so its tasks stand in `ask_objects.body_json` alone. The database looks into the documents and hands out rows, never a document;
+ * `json_each` throws on text that is not JSON, so a broken document counts as one with no links.
+ */
+const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.links.tasks') linked
+  WHERE o.ask_id = asks.id AND linked.value IN (SELECT value FROM json_each(?)))`;
+
+/**
  * The filters of a query that name an index range: kind, scope and key. A page adds its state; a delta adds none and
  * leaves out `me` (whether an ask waits on the owner is a state of the ask: the caller must hear that it stopped).
  */
@@ -114,7 +123,8 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
   if (scope === 'machine-own') where.push("about_kind = 'machine' AND from_ferret IS NULL");
   else if (scope === 'me') {
     if (!forDelta) {
-      where.push("waiting = 'owner' AND (snoozed_until IS NULL OR snoozed_until <= ?)");
+      // A topic asks for nothing, so it never waits on the owner, whatever its row says.
+      where.push("kind <> 'topic' AND waiting = 'owner' AND (snoozed_until IS NULL OR snoozed_until <= ?)");
       params.push(now);
     }
   } else if (scope !== undefined && scope !== 'machine') {
@@ -141,6 +151,7 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
     where.push('id IN (SELECT ask_id FROM raise_keys WHERE raiser = ? AND raise_key >= ? AND raise_key < ?)');
     params.push(caller, query.keyPrefix, `${query.keyPrefix}\u007f`);
   }
+  if (query.requests !== undefined) where.push(query.requests === 'only' ? REQUEST_ROW_SQL : `NOT ${REQUEST_ROW_SQL}`);
   return { where, params };
 }
 
@@ -157,7 +168,8 @@ function rangeConditions(query: AskFindParsed, state: AskState, caller: string, 
 /**
  * One state's range of a page: `limit` rows after `after`, in the asked order. Every shape names one index of
  * `daemon/lib/store/schema.ts` (a state range by time or urgency; a ferret, task or loop; the machine's own; one key;
- * one id), so the cost of a page is its size, not the size of the state or of the history behind it.
+ * one id), so the cost of a page is its size, not the size of the state or of the history behind it. With `tasks` only the rows
+ * whose document names one of them: that walks the state's range and looks into one document per row.
  */
 export function planRange(
   query: AskFindParsed,
@@ -166,6 +178,7 @@ export function planRange(
   now: string,
   after?: Keyset,
   limit: number = query.limit + 1,
+  tasks?: readonly string[],
 ): Plan {
   const { where, params } = rangeConditions(query, state, caller, now);
   const wanted = searchedId(query.search);
@@ -184,6 +197,10 @@ export function planRange(
       where.push('(urgency, raised_at, id) < (?, ?, ?)');
       params.push(after.urgency, after.at, after.id);
     }
+  }
+  if (tasks !== undefined) {
+    where.push(NAMES_A_TASK);
+    params.push(JSON.stringify(tasks));
   }
   const order = ORDER[query.sort];
   // Words are never matched here: that would search the RAW text (a prefix of a secret would find its ask). The reader

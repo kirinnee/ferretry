@@ -1409,21 +1409,33 @@ export class WardenAutoMoveService {
     this.nearTold.add(key);
     const held = this.hold(subject, memory, nowMs, 'near_no_room', detail);
     const resetAt = instantMs(subject.near?.resetsAt);
-    await this.toLead(subject.id, key, {
-      kind: 'cannot_move',
-      from: subject.agent,
-      because: becauseOf(subject),
-      why: {
-        code: 'no_login',
-        tried:
-          notMarked !== undefined
-            ? `Automatic moves are not allowed for ${notMarked}.`
-            : terminal === undefined
-              ? 'No other login has a fresh reading with room.'
-              : `No other login has a fresh reading with room; ${terminal} is the terminal's own sign-in, which a move never reads.`,
-      },
-      ...(resetAt === undefined || resetAt <= nowMs ? {} : resetFacts({ ...subject, resetAt }, config, nowMs)),
-    }).catch(() => undefined);
+    const resetPart =
+      resetAt === undefined || resetAt <= nowMs ? {} : resetFacts({ ...subject, resetAt }, config, nowMs);
+    // Where a login HAS room and only the marks are missing, "no login could take it" is untrue: say only that automatic moves are not allowed.
+    const cause: LeadCause =
+      notMarked !== undefined
+        ? {
+            kind: 'move_rejected',
+            from: subject.agent,
+            because: becauseOf(subject),
+            why: { code: 'refused', reason: `automatic moves are not allowed for ${notMarked}` },
+            ...resetPart,
+          }
+        : {
+            kind: 'cannot_move',
+            from: subject.agent,
+            because: becauseOf(subject),
+            why: {
+              code: 'no_login',
+              tried:
+                terminal === undefined
+                  ? 'No other login has a fresh reading with room.'
+                  : `No other login has a fresh reading with room; ${terminal} is the terminal's own sign-in, which a move never reads.`,
+            },
+            ...resetPart,
+          };
+    // The ferret still RUNS and nothing is cut yet: the owner is not asked. Without a lead the line stays unsent and never reaches their list.
+    await this.toLead(subject.id, key, cause, false, undefined, undefined, true).catch(() => undefined);
     return held;
   }
 

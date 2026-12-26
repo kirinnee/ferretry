@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { budgetNoticesOnAsks } from '../../../daemon/lib/budget/notices-asks.ts';
+import { AskConflictError } from '@ferretry/core-asks/contract/v2';
+import { budgetNoticesOnAsks, itemStands } from '../../../daemon/lib/budget/notices-asks.ts';
 import { parseNoticeRef, staleNoticeRefs } from '../../../daemon/lib/budget/notice-standing.ts';
 import type { LoginBudgetState } from '../../../daemon/lib/budget/state.ts';
 
@@ -179,5 +180,30 @@ describe('staleNoticeRefs', () => {
   it('should leave a key it does not know, and name the item of a login that has no budget', () => {
     should(staleNoticeRefs(['budget:strange'], new Map(), true, NOW)).eql([]);
     should(staleNoticeRefs([`${REF}:h6000`], new Map(), false, NOW)).eql([`${REF}:h6000`]);
+  });
+});
+
+describe('itemStands', () => {
+  it('should take a repeated raise that Asks refuses as another wording for the item that stands', async () => {
+    let calls = 0;
+    await itemStands(async () => {
+      calls += 1;
+      throw new AskConflictError('usage.budget:x');
+    });
+    should(calls).equal(1);
+  });
+
+  it('should let any other refusal through: nothing is told yet', async () => {
+    let seen: unknown;
+    await itemStands(async () => {
+      throw new Error('asks is down');
+    }).catch((error: unknown) => {
+      seen = error;
+    });
+    should((seen as Error).message).equal('asks is down');
+  });
+
+  it('should pass a raise that went through', async () => {
+    await itemStands(async () => 'A1');
   });
 });

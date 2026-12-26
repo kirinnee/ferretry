@@ -66,12 +66,35 @@ describe('a ferret’s agenda panel', () => {
     expect(root.querySelector('[data-asks-group="needs-you"] .fy-ask-row__from')?.textContent).toBe('Ms-98');
   });
 
+  it('says that more waits behind a long list, and reads on until the end', async () => {
+    const at = (n: number, next?: string) => page([row(n, { from: 'ferret-1' })], next);
+    const table = tableOf(
+      askWorld({ '': at(1, 'p2'), p2: at(2, 'p3'), p3: at(3, 'p4'), p4: at(4, 'p5'), p5: at(5) }),
+      DAEMON,
+    );
+    const Panel = createAgendaPanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    const count = () => root.querySelector('.fy-asks__count')?.textContent;
+    expect(count()).toBe('4+');
+    await click(root, '[data-asks-more]');
+    expect(count()).toBe('5');
+    expect(root.querySelector('[data-asks-more]')).toBeNull();
+  });
+
   it('opens an ask on its own page', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
     const Panel = createAgendaPanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
     await click(root, '[data-ask="A3"] button');
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
+  });
+
+  it('says “Nothing asked.” of a ferret that only keeps a topic: a topic is no item', async () => {
+    const topic = row(5, { type: 'topic', title: 'The garden', from: 'ferret-1', waiting: 'ferret' });
+    const Panel = createAgendaPanel(tableOf(askWorld({ '': page([topic]) }), DAEMON).runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    expect(root.querySelector('[data-agenda-tab-empty]')?.textContent).toBe('Nothing asked.');
+    expect(root.textContent).not.toContain('The garden');
   });
 
   it('says “Nothing asked.” of a ferret whose whole list is empty, and “Reading…” until it has read it all', async () => {
@@ -114,6 +137,29 @@ describe('the agenda chip above the composer', () => {
     expect((await draw(<Panel {...props(undefined)} />)).innerHTML).toBe('');
     await mounted?.unmount();
     expect((await draw(<Panel {...props('')} />)).innerHTML).toBe('');
+  });
+
+  it('is not drawn for a ferret that only keeps a topic, and never counts or lists a topic beside an item', async () => {
+    const topic = row(5, { type: 'topic', title: 'The garden', from: 'ferret-1', waiting: 'ferret' });
+    expect(line((await chipOf([topic])).root)).toBeNull();
+    await mounted?.unmount();
+    const { root } = await chipOf([topic, row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda: 1 needs you');
+    await click(root, '[data-agenda-line]');
+    expect(sheet(root)?.textContent).toContain('Pick a colour');
+    expect(sheet(root)?.textContent).not.toContain('The garden');
+  });
+
+  it('counts a Got it like a question and lists it after the questions, however urgent', async () => {
+    const { root } = await chipOf([
+      row(1, { title: 'The bus goes', from: 'ferret-1', gotIt: 'again', urgency: 3 }),
+      row(2, { title: 'Pick a colour', from: 'ferret-1' }),
+    ]);
+    expect(line(root)?.getAttribute('aria-label')).toContain('2 need you');
+    await click(root, '[data-agenda-line]');
+    expect([...(sheet(root)?.querySelectorAll('[data-ask]') ?? [])].map(each => each.getAttribute('data-ask'))).toEqual(
+      ['A2', 'A1'],
+    );
   });
 
   it('is a button that counts the list’s groups, and a tap opens the ferret’s LIST over the chat, never another page', async () => {
@@ -205,6 +251,10 @@ describe('the agenda chip above the composer', () => {
     await mounted?.unmount();
     const { root } = await chipOf([...MIXED], 'page-2');
     await click(root, '[data-agenda-line]');
+    expect([...(sheet(root)?.querySelectorAll('.fy-asks__count') ?? [])].map(each => each.textContent)).toEqual([
+      '2+',
+      '1+',
+    ]);
     await click(root, '[data-agenda-drawer-all]');
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });

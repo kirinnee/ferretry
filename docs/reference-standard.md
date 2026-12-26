@@ -379,7 +379,8 @@ still share a shell. No listing at all still proves nothing, and stays prose. In
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
 name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.skill` (Skills), `.terminal`
 (Terminals), `.browser` (Browsers) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
-and for a proof that reads one thing per key, want) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
+for a proof that reads one thing per key, want, and for a thing that can be shown beside the text, here: it is asked before the address and
+says whether it showed it, as a topic named in a chat opens in that chat's Topic tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
 proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go
 through the same layer as the other five) and spreads them into its one surface, so both readers, and code spans, prove
 alike. A kind nobody provides stays prose. Two cost rules hold, and each has a test that counts:

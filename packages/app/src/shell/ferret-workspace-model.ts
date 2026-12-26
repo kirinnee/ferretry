@@ -44,6 +44,7 @@ const KNOWN: Readonly<Record<string, { readonly label: string; readonly rank: nu
   terminals: { label: 'Terminals', rank: 3 },
   browser: { label: 'Browser', rank: 4 },
   files: { label: 'Files', rank: 5 },
+  topic: { label: 'Topic', rank: 6 },
   'ferret-agenda': { label: 'Agenda', rank: 6 },
   queue: { label: 'Queue', rank: 6 },
   'cards-of-ferret': { label: 'Tasks', rank: 6 },
@@ -75,6 +76,15 @@ const PANELESS_LABELS: Readonly<Record<string, string>> = { console: 'Agent proc
 /** The side panels a ferret can use: all of them, or without the ones that need a pane when it has none. */
 export const panelsOf = (panels: readonly PanelRef[], paneless: boolean): readonly PanelRef[] =>
   paneless ? panels.filter(panel => !PANE_ONLY_PANELS.includes(panel.id)) : panels;
+
+/**
+ * THE PANEL WHOSE TAB IS THERE FROM THE START, right after Chat: a ferret's topic, which the owner looks for beside the chat. The tab is the
+ * shell's own word: nothing is read for it until it is pressed (a panel that is not on show asks the machine nothing), so it is there
+ * whether or not the ferret has a topic, and it is left out where the machine does not run the plugin.
+ */
+export const STANDING_PANEL = { plugin: 'topics', id: 'topic' } as const;
+export const isStandingPanel = (panel: Pick<PanelRef, 'plugin' | 'id'>): boolean =>
+  panel.plugin === STANDING_PANEL.plugin && panel.id === STANDING_PANEL.id;
 
 /** The chip row: Chat first, then the panels the layout placed, v4's own first and the rest in the layout's order. */
 export function phoneTabs(placed: readonly PanelRef[], paneless = false): readonly PhoneTab[] {
@@ -165,37 +175,6 @@ export function newTabChoices(panels: readonly PanelRef[]): readonly NewTabChoic
 export const tabOrChat = (tabs: readonly PhoneTab[], key: string): string =>
   tabs.some(tab => tab.key === key) ? key : CHAT_TAB;
 
-/**
- * WHICH TABS A ROW OF A GIVEN WIDTH CAN SHOW WHOLE. A phone's row is one line and never shows half a label: the tabs that fit
- * stay (in order), the rest go behind a "More" button, and the tab on show is always among those drawn, taking the place of the
- * last one that fits (so choosing a tab from "More" puts it in the row). `widths` are the tabs' own widths, `gap` the space between
- * two, `room` the width the row has once the button (`more`, with its own gap) is reserved. A row not measured yet (`room` of 0
- * or less) shows every tab, and the first tab is never hidden.
- */
-export function fitTabs(
-  tabs: readonly PhoneTab[],
-  widths: ReadonlyMap<string, number>,
-  active: string,
-  { room, gap, more }: { readonly room: number; readonly gap: number; readonly more: number },
-): { readonly shown: readonly PhoneTab[]; readonly hidden: readonly PhoneTab[] } {
-  const widthOf = (tab: PhoneTab): number => widths.get(tab.key) ?? 0;
-  const span = (list: readonly PhoneTab[]): number =>
-    list.reduce((sum, tab) => sum + widthOf(tab), 0) + gap * Math.max(0, list.length - 1);
-  if (room <= 0 || span(tabs) <= room + more + gap) return { shown: tabs, hidden: [] };
-  const budget = room;
-  const chosen: PhoneTab[] = [];
-  for (const tab of tabs) {
-    if (chosen.length > 0 && span([...chosen, tab]) > budget) break;
-    chosen.push(tab);
-  }
-  const current = tabs.find(tab => tab.key === active);
-  if (current !== undefined && !chosen.includes(current)) {
-    while (chosen.length > 1 && span([...chosen, current]) > budget) chosen.pop();
-    chosen.push(current);
-  }
-  return { shown: chosen, hidden: tabs.filter(tab => !chosen.includes(tab)) };
-}
-
 /** WAI-ARIA tab keys over the chips. No wrap: the row has two real ends. */
 export function nextTab(tabs: readonly PhoneTab[], current: string, key: string): string | null {
   const index = tabs.findIndex(tab => tab.key === current);
@@ -246,7 +225,7 @@ export const addressNamesFile = (search: string): boolean => (new URLSearchParam
  */
 const GROUPS: readonly { readonly label: string; readonly panels: readonly string[] }[] = [
   { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files', 'phones'] },
-  { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'pack'] },
+  { label: 'Work', panels: ['topic', 'ferret-agenda', 'cards-of-ferret', 'queue', 'pack'] },
   {
     label: 'Setup',
     panels: ['ferret-info', 'ferret-runtime', 'ferret-warden', 'mcp-servers', 'skills', 'instructions'],

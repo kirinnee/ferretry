@@ -106,7 +106,7 @@ as a switch, not as an update.
 ## The rolling preview build
 
 A test build of 5.0 is the GitHub pre-release `v5-preview`, replaced each time the preview app of a newer green build goes live
-([CI/CD](standards/ci-cd/index.md#rolling-preview)). Install it, or update to the newest, by running the installer again:
+([CI/CD](standards/ci-cd/index.md#rolling-preview)). Install it with:
 
 ```bash
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash
@@ -115,11 +115,36 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 An Ubuntu desktop has no `curl`; there the same line starts with `wget -nv -O-` in place of `curl` and its options.
 
 - **After v5.0.0 exists** a preview machine reports 5.0.0 as well, and is offered 5.0.1: it moves to the release by running the release's install line once (the installer with `VERSION=v<version>`, as on the get-started page), because the preview is unsigned and not on any package manager.
-- **It updates by installer only.** It is unsigned, so the standalone updater refuses it (no signature, no trusted key), and the binaries report
-  `5.0.0`, which is not a pre-release version, so the daemon reads the stable list of its own major (a v4 release is another major, never offered).
+- **It takes the newest one by `fy update`, or by one press in the app** ([below](#one-press-on-the-preview)). The updater of releases is no part of
+  that: a preview has no signature for it to check, and the binaries report `5.0.0`, so it reads the stable list of its own major and finds nothing.
 - **No updater names it.** v4's checks read `releases/latest`, which never lists a pre-release (`parseGitHubLatestRelease` drops `prerelease: true`).
   The tag is not `v<semver>`, so the 5.0 readers (`parseGitHubNewestRelease`, `parseGitHubNewestTag`) skip it through `VersionSchema`.
 - **Which build you hold** is the commit the installer printed; `preview.txt` on the release page names the current one.
+
+### One press on the preview
+
+Every preview is `5.0.0`, so a version says nothing. Each program carries the time of the commit it was built from (`BUILD_TIME`), and
+`preview.txt` names the same number as `stamp=`: a computer is behind when that one is greater than its own.
+
+- **Who follows the preview:** a program built as one (`FY_RELEASE_TAG=v5-preview`, `PREVIEW_BUILD`), or a Nix profile entry whose own address names the
+  branch `rebuild/preview`. A release build never does, neither in the app nor in `fy update`.
+- **What it trusts:** GitHub over TLS and the checksums there, no signature. A Nix entry trusts the
+  commit the branch names, over TLS, and builds it itself; there is no checksum and no signature either. A release demands a signature
+  ([The standalone binary](#the-standalone-binary)).
+- **The look** is at start, then once an hour, and when a person opens the page. `FY_UPDATE_CHECK=off` switches it off. It never installs by itself.
+- **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
+  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Never
+  an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
+- **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
+  line names the folder the old ones are in (`~/.ferretry-before-<date>.programs`). After a good update that folder goes.
+- **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
+- **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
+  how to do it by hand.
+
+`GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
+(`packages/app/src/client/frozen-routes.ts`): an app of a newer build may call those six on a computer that is behind, where everything else is blocked,
+so the page of such a computer has the button too. Fields may be added; none may go. The read is answered while the computer is locked and holds no path;
+the press needs what every update needs, a person with `fleet.configure` and a fresh passkey.
 
 ## The real 5.0 by Nix
 
@@ -127,13 +152,13 @@ An Ubuntu desktop has no `curl`; there the same line starts with `wget -nv -O-` 
 `~/.ferretry` as usual ([INSTALLATION.md](../INSTALLATION.md#the-real-50-by-nix-linux-and-apple-silicon)). It is the `-preview` build
 without the test switch. Plain `github:kirinnee/ferretry` is the production build and still links to the version 4 app.
 The branch is `rebuild/preview` because the live app is built from that branch, and the app refuses a daemon whose plugin contracts differ.
-It is built and run on Intel Linux; `aarch64-linux` and `aarch64-darwin` are defined, not tried.
+It is built and run on Intel Linux. On ARM Linux the Nix install, the update and the way back ran on a GitHub ARM computer (Dec 25), and so did the installer line and its update. Not tried: a small ARM computer of a person, and the Mac (`aarch64-darwin`).
 Nix needs its `nix-command` and `flakes` features switched on for the install line to work.
 The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
 
-**fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
+**`fy update` (also spelled `fy daemon update`) takes the newest commit of the branch**, with a copy first ([One press on the preview](#one-press-on-the-preview)). An entry that follows anything else is updated by release numbers.
 
-- **Update to a newer commit of the branch:** one line that makes a copy first, see [Going back to an older build](#going-back-to-an-older-build).
+- **A build from before Dec 26, 2026 has no such `fy update`:** it needs one line once, see [Going back to an older build](#going-back-to-an-older-build).
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
 - **Go back:** putting the old programs back is not enough, see [Going back to an older build](#going-back-to-an-older-build).
 - **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
@@ -162,6 +187,7 @@ there; `kernel/identity.json` and `kernel/fence-departed/*.json` never say a for
 folder, a new folder with stored files, a new database, a database that is gone, or a changed `user_version` or schema is **changed**.
 A look that cannot be made, a missing or damaged first look, a program still holding a database open, or a daemon that would not
 stop are **unchecked**, and unchecked also stays. The known limit: **a new kind of value inside an old form is not seen**.
+When the only difference is something **added** (a new database, or the first file of a new kind), nothing old was changed, but the new programs still stay and the words say "new files were written since the update began", never "changed how your data is stored".
 
 What the guard does when the new one does not report in time:
 
@@ -748,6 +774,7 @@ around either. The agent hands the person the command instead:
 | `GET /v1/daemon/update`            | the `DaemonUpdateView`                                   |
 | `POST /v1/daemon/update`           | start an update (`now` / `when-idle`)                    |
 | `PATCH /v1/daemon/update/settings` | turn automatic install on or off                         |
+| `GET`, `POST /v1/update-door`      | the rolling preview: is a newer one there, and take it   |
 
 ## Declared GAPs
 

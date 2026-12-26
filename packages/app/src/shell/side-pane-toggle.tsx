@@ -93,7 +93,7 @@ export function SidePaneToggle({ daemon, subject, paneless = false }: SidePaneTo
       data-side-toggle=""
       data-waiting={count === 0 ? undefined : count}
       onClick={() => sidePaneOpen.set(!open)}
-      title={open ? 'Hide side panels' : 'Console, agenda, queue, tasks, terminals, files…'}
+      title={open ? 'Hide side panels' : 'Topic, console, agenda, queue, tasks, terminals, files…'}
       type="button"
     >
       <Icon aria-hidden="true" size={16} />
