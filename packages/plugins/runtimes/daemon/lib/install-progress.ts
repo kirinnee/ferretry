@@ -15,7 +15,7 @@ type Item = ToolInstallProgress['items'][number];
 export type InstallStage = Item['stage'];
 
 /** The bytes of a download are stored at most this often: a page that asks twice a second sees every one of them. */
-export const BYTES_EVERY_MS = 500;
+const BYTES_EVERY_MS = 500;
 
 export class InstallProgress {
   readonly #items = new Map<string, Item>();
