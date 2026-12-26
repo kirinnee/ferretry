@@ -1,7 +1,8 @@
 /**
  * NO READER EVER SEES THE WORD WE GIVE A FENCE FOR DURIAN (`contract/durian-fences.ts`). Durian's line scan finds a fence where Markdown
  * finds an indented block, a code span, or the inside of an HTML element, so the renamed word can end up in any string of a document.
- * Read here: every fence word in every place a fence line can stand, every document of this repository, and Durian's own fixtures.
+ * Read here: every fence word in every place a fence line can stand and round every kind of body, every document of this repository, and
+ * Durian's own fixtures.
  */
 import { describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -34,6 +35,17 @@ const PLACES: Readonly<Record<string, (word: string) => string>> = {
   'in an unknown container': word => `:::note\n${FENCE}${word}\n- a\n${FENCE}\n:::`,
 };
 
+/** What stands in such a fence in an old message: a change, a request, a picture, a diagram, data. */
+const BODIES = [
+  '- a\n+ b',
+  'GET /x HTTP/1.1\nHost: y',
+  '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>',
+  'flowchart LR\n  A --> B',
+  '{"a": [1, 2]}',
+  'x: 1\ny: [2, 3]',
+  '- id: a\n  title: b',
+];
+
 const drawn = (text: string, arriving = false): string =>
   JSON.stringify(readMessage(text, 'p-', arriving, undefined, true)?.doc ?? null);
 
@@ -58,7 +70,7 @@ describe('the word a fence is given for Durian', () => {
       createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
     );
     const texts = [
-      ...[...new Bun.Glob('{docs,packages}/**/*.md').scanSync({ cwd: root })]
+      ...[...new Bun.Glob('{*,{docs,packages,.claude}/**/*}.md').scanSync({ cwd: root, dot: true })]
         .filter(path => !path.includes('node_modules'))
         .map(path => join(root, path)),
       ...['format', 'hostile'].flatMap(kind =>
@@ -66,6 +78,10 @@ describe('the word a fence is given for Durian', () => {
       ),
     ].map(path => ({ path, text: readFileSync(path, 'utf8') }));
     expect(texts.length).toBeGreaterThan(200);
+    for (const word of [...WORDS, 'mermaid', 'mermaid title=x', 'ts title="a.ts"', 'text', ''])
+      BODIES.forEach((body, at) => {
+        texts.push({ path: `${word} ${at}`, text: `Before.\n\n${FENCE}${word}\n${body}\n${FENCE}\n\nAfter.` });
+      });
     const ours = texts.filter(({ text }) => !text.includes(HIDDEN));
     expect(ours.filter(({ text }) => drawn(text).includes(HIDDEN)).map(({ path }) => path)).toEqual([]);
     // And while such a text is still being written: cut inside the first word of a fence, after it, and inside the fence.

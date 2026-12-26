@@ -51,11 +51,26 @@ export function anyButEndings(css: string): string[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//gu, '').replace(/"[^"\n]*"|'[^'\n]*'/gu, '""');
   const found = [...text.matchAll(/([^{};]+)\{/gu)]
     .map(match => (match[1] ?? '').trim())
-    .filter(prelude => prelude.includes('.dh-doc') && !prelude.startsWith('@'))
+    .filter(prelude => !prelude.startsWith('@'))
     .flatMap(splitTop)
+    .filter(selector => selector.includes('.dh-doc'))
     .filter(selector =>
       /^\*?(?::[\w-]+(?:\(\))?)*:not\(\)(?::[\w-]+(?:\(\))?)*$/u.test(withoutArguments(lastStep(selector))),
     )
-    .map(selector => selector.replace(/\s*([>+~])\s*/gu, '$1').replace(/\s+/gu, ' '));
+    .map(selector =>
+      selector
+        .replace(/\s*([>+~])\s*/gu, '$1')
+        .replace(/\*:/gu, ':')
+        .replace(/\s+/gu, ' '),
+    );
   return [...new Set(found)];
 }
+
+/**
+ * The ones that stay, by name: a stack of steps, and the actors of an animation (not drawn here). The long chat was measured WITH them,
+ * and is as fast as before. A new one is measured the same way before it comes onto this list.
+ */
+export const KEPT_ANY_BUT: readonly string[] = [
+  '.dh-doc .stack>:not(.is-active)',
+  '.dh-doc .scn-ent.is-down>:not(.scn-x)',
+];

@@ -15,7 +15,7 @@ import * as pageMarkdown from '../../../app/hypermedia/durian-shims/page-markdow
 import * as textWidth from '../../../app/hypermedia/durian-shims/text-width.ts';
 import * as undrawnParts from '../../../app/hypermedia/durian-shims/undrawn-parts.ts';
 import { drawnStyles, partList, redirectedImport } from '../../../app/vite-durian.ts';
-import { anyButEndings } from '../../support/css-endings.ts';
+import { anyButEndings, KEPT_ANY_BUT } from '../../support/css-endings.ts';
 
 const root = dirname(
   createRequire(join(import.meta.dir, '../../../package.json')).resolve('durian-markdown/package.json'),
@@ -248,7 +248,7 @@ describe('drawnStyles', () => {
     ];
     expect(anyButEndings(`@media print { ${rules.join(', ')} { a: b } }`)).toEqual([
       '.dh-doc figure>:not(.dh-turn)',
-      '.dh-doc figure:is([a=""], [b])>*:not(.a, .b):not(:first-child)',
+      '.dh-doc figure:is([a=""], [b])>:not(.a, .b):not(:first-child)',
     ]);
   });
 
@@ -256,7 +256,6 @@ describe('drawnStyles', () => {
     const { buildCss } = (await import(join(root, 'scripts/build-css.ts'))) as { buildCss: () => string };
     const whole = buildCss();
     expect(anyButEndings(whole).some(each => each.endsWith('>:not(.dh-turn)'))).toBe(true);
-    // The one the release before had too: measured as fast.
-    expect(anyButEndings(drawnStyles(whole))).toEqual(['.dh-doc .stack>:not(.is-active)']);
+    expect(anyButEndings(drawnStyles(whole))).toEqual([...KEPT_ANY_BUT]);
   });
 });

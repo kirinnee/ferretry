@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { durianBuild } from '../../app/vite-durian.ts';
-import { anyButEndings } from '../support/css-endings.ts';
+import { anyButEndings, KEPT_ANY_BUT } from '../support/css-endings.ts';
 import { type BundleSize, measureBundle } from './support/bundle-size.ts';
 
 /**
@@ -193,7 +193,7 @@ describe('the transcript bundle', () => {
     expect(css).not.toContain('.gantt');
     // The block that made the browser style a whole chat again at every row (`HOLD_THEN_SHOW` in app/vite-durian.ts), and any like it.
     expect(css).not.toMatch(/data-dh-shown|dh-late|dh-show\b/u);
-    expect(anyButEndings(css)).toEqual(['.dh-doc .stack>:not(.is-active)']);
+    expect(anyButEndings(css)).toEqual([...KEPT_ANY_BUT]);
   });
 
   test('a fake +200 KB import fails the budget', async () => {
