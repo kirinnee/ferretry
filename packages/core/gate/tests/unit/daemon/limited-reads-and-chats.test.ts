@@ -29,6 +29,8 @@ const ANSWER_DOORS = [
   'POST /v1/requests/:id/end',
   'POST /v1/agenda/clear-agents',
   'POST /v1/lessons/proposals/:id',
+  // Whether a ferret's questions come to the agenda at all.
+  'PATCH /v1/ferrets/:ferretId/agenda-mode',
 ] as const;
 
 /** Of these, the doors a ferret uses with its own credential: it must be let in at each, as before (one row each below). */
@@ -36,7 +38,7 @@ const FERRET_DOORS = ANSWER_DOORS.filter(
   key => key !== 'POST /v1/machine/agenda' && key !== 'POST /v1/agenda/clear-agents',
 );
 
-test('exactly the thirteen answer doors say grantOnly, and no other route does', async () => {
+test('exactly the fourteen answer doors say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)

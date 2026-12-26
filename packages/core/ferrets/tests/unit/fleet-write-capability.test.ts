@@ -113,7 +113,6 @@ const STARTERS: Readonly<Record<string, readonly string[]>> = {
   'packages/plugins/warden/daemon/features/050-moves.feature.ts': ['POST /v1/warden/run'],
 };
 
-const AGENDA = 'agenda actions are gated by who acts (the human or a ferret), never by a capability (docs/grants.md)';
 const GAP = (proposed: string) => `GAP for the owner: not named by the ruling; proposed ${proposed}`;
 
 /**
@@ -121,7 +120,6 @@ const GAP = (proposed: string) => `GAP for the owner: not named by the ruling; p
  * fails when a listed route gains a capability (delete the entry) or disappears (delete the entry), so the list cannot rot.
  */
 const UNGOVERNED: Readonly<Record<string, string>> = {
-  'PATCH /v1/ferrets/:ferretId/agenda-mode': AGENDA,
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),
   'POST /v1/ferrets/:ferretId/attachments': GAP('fleet.use (an attachment is part of a send)'),

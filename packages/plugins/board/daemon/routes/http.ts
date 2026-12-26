@@ -1,5 +1,6 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
-import { CAPABILITIES, callerIsAgent, LIMITED_DEVICE_WORDS, parseActor } from '@ferretry/core-gate/contract';
+import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
+import { CAPABILITIES, callerIsAgent, describeGrantRefusal, parseActor } from '@ferretry/core-gate/contract';
 import type { ZodType } from 'zod';
 import { BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
 import { BoardSwitchUnavailableError } from '../lib/projects/index.ts';
@@ -44,18 +45,8 @@ export async function parseBody<T>(call: Pick<CallContext, 'request'>, schema: Z
  * Whether a governed device holds `fleet.configure`, the capability that starts ferrets (as `POST /v1/rounds/:task/start` asks). A caller Gate does
  * not govern, or one whose governance is not known, is recorded as before: only a device PROVED to lack it is marked (Work E6h item 6).
  */
-const mayStartFerrets = (governance: CallContext['governance']): boolean => {
-  if (governance?.governed !== true) return true;
-  const decision = governance.decide({ capability: CAPABILITIES.fleet, axis: 'configure' });
-  // A device that HOLDS the grant but has no fresh passkey is a full device (the passkey is asked where it is asked), not a limited one.
-  return decision.allowed || decision.refusal === 'step-up-required';
-};
-
-/** Refuses a device that only reads and chats: used where the Board's own handler decides, because the route's demand cannot name it. */
-export const refuseLimitedDevice = (caller: BoardCaller): void => {
-  if (caller.kind === 'owner' && caller.via === 'limited-device')
-    throw new ApiError(403, LIMITED_DEVICE_WORDS, 'forbidden');
-};
+const mayStartFerrets = (governance: CallContext['governance']): boolean =>
+  governance?.governed !== true || governance.decide({ capability: CAPABILITIES.fleet, axis: 'configure' }).allowed;
 
 /**
  * Who is writing, from the SERVER-DERIVED actor and credential, never from the body.
@@ -80,6 +71,19 @@ export const boardCaller = (call: Pick<CallContext, 'actor' | 'credential' | 'go
   if (credential?.tokenClass === 'device' || (parsed.kind === 'device' && parsed.id !== undefined && parsed.id !== ''))
     return mayStartFerrets(call.governance) ? { kind: 'owner' } : { kind: 'owner', via: 'limited-device' };
   throw new ApiError(403, 'only a ferret in its own pane or the owner may write to the board', 'forbidden');
+};
+
+/**
+ * Who gives the yes to a plan or says "more rounds": the Board's two answers. They ask the right every answering door asks (`ANSWER_RIGHT`: the
+ * grant, never a passkey), here because the route's demand cannot name it. A device without it is refused in words it can read; one that has it
+ * answers as the owner, also where a move of a task would still ask for a passkey.
+ */
+export const boardAnswerer = (call: Pick<CallContext, 'actor' | 'credential' | 'governance'>): BoardCaller => {
+  const caller = boardCaller(call);
+  if (caller.kind !== 'owner' || caller.via === 'admin-token' || call.governance?.governed !== true) return caller;
+  const { refusal } = call.governance.decide(ANSWER_RIGHT);
+  if (refusal !== 'granted') throw new ApiError(403, describeGrantRefusal(ANSWER_RIGHT, refusal, 'fy'), 'forbidden');
+  return { kind: 'owner' };
 };
 
 /** Re-raises a board refusal in the API's own terms; anything else propagates as the defect it is. */

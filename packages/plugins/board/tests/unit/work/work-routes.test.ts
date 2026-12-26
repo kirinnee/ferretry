@@ -1,5 +1,14 @@
 import { describe, it } from 'bun:test';
+import {
+  decideCapability,
+  DEFAULT_CAPABILITY_GRANTS,
+  FULL_DEVICE_GRANTS,
+  LIMITED_DEVICE_GRANTS,
+  LIMITED_DEVICE_WORDS,
+} from '@ferretry/core-gate/contract';
+import type { CapabilityDemand } from '@ferretry/kernel/contract';
 import should from 'should';
+import { startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
 import { triage } from './fixtures.ts';
 import { workRoutes, workSubsystem, type WorkSubsystem } from '../../../daemon/routes/work.ts';
 
@@ -136,49 +145,80 @@ describe('workSubsystem', () => {
   });
 });
 
-describe('a device that only reads and chats decides nothing on the Board', () => {
-  const device = (decide: () => { allowed: boolean; refusal: string }, body: unknown = { version: 2 }) =>
-    ({
+describe('what a paired device may do on the Board (the REAL grant rule)', () => {
+  const APPROVE = 'POST /v1/board/tasks/:taskId/spec/approve';
+  const HOLD = 'POST /v1/board/tasks/:taskId/hold';
+  const NO_CONFIGURE = { ...DEFAULT_CAPABILITY_GRANTS, fleet: { use: true, configure: false } };
+  /** A device with no fresh passkey, unless a row says otherwise. `everyAct`: the owner turned "ask again for each act" on. */
+  const device = (
+    { grants = FULL_DEVICE_GRANTS, machine = DEFAULT_CAPABILITY_GRANTS, everyAct = false, passkey = false } = {},
+    body: unknown = { version: 2 },
+  ) => {
+    const evaluation = {
+      grants: machine,
+      governed: true,
+      hostLocal: false,
+      stepUp: passkey,
+      useAsksStepUp: everyAct,
+      device: grants,
+    };
+    return {
       ...(call('F1', body) as object),
       credential: { tokenClass: 'device' },
       actor: 'device:d1',
-      governance: { governed: true, decide },
-    }) as never;
-  const limited = () => ({ allowed: false, refusal: 'device-not-granted' });
-  const needsPasskey = () => ({ allowed: false, refusal: 'step-up-required' });
-  const held = () => ({ allowed: true, refusal: 'granted' });
+      governance: { governed: true, decide: (demand: CapabilityDemand) => decideCapability(demand, evaluation) },
+    } as never;
+  };
+  const MORE_ROUNDS = { ask: 'loops.trip:F1:g1:2', choice: 'more-rounds' };
+  /** Whether the task the caller moved into work would be started by the scheduler. */
+  const starts = async (as: Parameters<typeof device>[0]): Promise<boolean> => {
+    calls.length = 0;
+    await routes['POST /v1/board/tasks/:taskId/stage'](device(as, { stage: 'work' }));
+    const actor = calls[0]?.args[2];
+    const history = [{ type: 'staged', to: 'work', actor }];
+    return startAuthorityRefusal({ id: 'F1', history } as never) === undefined;
+  };
 
   it('should refuse the yes and More rounds from a limited device with the words it can read, and write nothing', async () => {
-    for (const key of ['POST /v1/board/tasks/:taskId/spec/approve', 'POST /v1/board/tasks/:taskId/hold'] as const) {
-      calls.length = 0;
-      await should(
-        routes[key](
-          device(
-            limited,
-            key.endsWith('/hold') ? { ask: 'loops.trip:F1:g1:2', choice: 'more-rounds' } : { version: 2 },
-          ),
-        ),
-      ).rejectedWith({
-        status: 403,
-        message: 'This device can read and chat. Answer on another one, or at the computer.',
-      });
-      should(calls).have.length(0);
-    }
-  });
-
-  it('should let a full device through, also one that holds fleet.configure but has no fresh passkey yet', async () => {
-    for (const decide of [held, needsPasskey]) {
-      calls.length = 0;
-      const response = await routes['POST /v1/board/tasks/:taskId/spec/approve'](device(decide));
-      should(response.status).equal(200);
-      should(calls.map(made => made.args[2])).eql([{ kind: 'owner' }]);
-    }
-  });
-
-  it('should leave the other Board moves as they were: a limited device is still recorded, not refused, there', async () => {
     calls.length = 0;
-    const response = await routes['POST /v1/board/tasks/:taskId/stage'](device(limited, { stage: 'spec' }));
-    should(response.status).equal(200);
+    for (const everyAct of [false, true]) {
+      const refused = { status: 403, message: LIMITED_DEVICE_WORDS };
+      await should(routes[APPROVE](device({ grants: LIMITED_DEVICE_GRANTS, everyAct }))).rejectedWith(refused);
+      await should(routes[HOLD](device({ grants: LIMITED_DEVICE_GRANTS, everyAct }, MORE_ROUNDS))).rejectedWith(
+        refused,
+      );
+    }
+    should(calls).have.length(0);
+  });
+
+  it('should name the operator, not the device, when the right is off for the whole machine', async () => {
+    calls.length = 0;
+    await should(routes[APPROVE](device({ machine: NO_CONFIGURE }))).rejectedWith({
+      status: 403,
+      message: /^the operator of this machine has not granted/u,
+    });
+    should(calls).have.length(0);
+  });
+
+  it('should take the yes and More rounds of a full device as the owner’s, never asking a passkey', async () => {
+    for (const everyAct of [false, true]) {
+      calls.length = 0;
+      await routes[APPROVE](device({ everyAct }));
+      await routes[HOLD](device({ everyAct }, MORE_ROUNDS));
+      should(calls.map(made => made.args[2])).eql([{ kind: 'owner' }, { kind: 'owner' }]);
+    }
+  });
+
+  it('should start a task a full device moved into work only with a fresh passkey, as it was', async () => {
+    for (const everyAct of [false, true]) {
+      should(await starts({ everyAct })).equal(false);
+      should(await starts({ everyAct, passkey: true })).equal(true);
+    }
+    should(await starts({ machine: NO_CONFIGURE })).equal(false);
+  });
+
+  it('should record the other moves of a limited device, and start nothing by them', async () => {
+    should(await starts({ grants: LIMITED_DEVICE_GRANTS })).equal(false);
     should(calls.map(made => made.args[2])).eql([{ kind: 'owner', via: 'limited-device' }]);
   });
 });

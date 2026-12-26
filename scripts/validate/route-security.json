@@ -6001,8 +6001,17 @@
       "key": "PATCH /v1/ferrets/:ferretId/agenda-mode",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
