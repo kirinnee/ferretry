@@ -322,7 +322,10 @@ describe('a line about a moment', () => {
       await then(r);
       r.fakes.wakeRefusals = 0;
       await r.look(2);
-      return { typed: toLead(r).filter(line => line.includes('was not finished')).length, row: await rowOf(r, 'missed') };
+      return {
+        typed: toLead(r).filter(line => line.includes('was not finished')).length,
+        row: await rowOf(r, 'missed'),
+      };
     };
     const over = async (r: Rig) => void (await r.end());
     const newer = async (r: Rig) => {
@@ -332,7 +335,10 @@ describe('a line about a moment', () => {
 
     expect(await late(async () => undefined)).toMatchObject({ typed: 1, row: { done: true, noted: true } });
     for (const then of [over, newer])
-      expect(await late(then)).toMatchObject({ typed: 0, row: { noted: true, voided: 'the run it was about is over' } });
+      expect(await late(then)).toMatchObject({
+        typed: 0,
+        row: { noted: true, voided: 'the run it was about is over' },
+      });
   });
 
   test('to a reviewer that has ended is void', async () => {

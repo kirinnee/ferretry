@@ -188,7 +188,8 @@ export class OutboxDelivery {
       await ledger.progress(current, { noted: true });
     }
     if ((message.type !== 'text' || message.wake) && !entry.sent) {
-      if (await this.goesOnNoMore(entry)) return await ledger.progress(current, { voided: 'the run it was about is over' });
+      if (await this.goesOnNoMore(entry))
+        return await ledger.progress(current, { voided: 'the run it was about is over' });
       const sent = await wake.send(
         entry.recipient,
         this.sendId(entry),

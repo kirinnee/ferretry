@@ -1183,9 +1183,7 @@ export class RebuildEngine {
         ? [`If the owner meant the whole loop, end it: \`${SHOWN_COMMANDS.roundStop(run.task)}\`.`]
         : []),
       ...(wrote
-        ? [
-            `What the builder wrote is kept${goesOn ? ` as \`${tryRef(tryRunOf(run), round.n, 1)}\`` : ''}, unreviewed.`,
-          ]
+        ? [`What the builder wrote is kept${goesOn ? ` as \`${tryRef(tryRunOf(run), round.n, 1)}\`` : ''}, unreviewed.`]
         : []),
     ].join(' ');
     return await this.write(step, 'unfinished', { state: 'closed', missed: true, endedAt: this.deps.nowMs() }, [

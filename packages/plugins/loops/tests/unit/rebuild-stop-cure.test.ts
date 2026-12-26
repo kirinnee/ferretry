@@ -246,9 +246,7 @@ describe('a builder anything else stopped', () => {
     await r.tick();
 
     expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
-    expect((await r.told()).some(line => line.includes(why) && line.includes('unreviewed'))).toBe(
-      true,
-    );
+    expect((await r.told()).some(line => line.includes(why) && line.includes('unreviewed'))).toBe(true);
     expect(builder.told).toHaveLength(1);
     expect(r.fakes.seated.filter(each => each.round === 1)).toHaveLength(1);
   });
