@@ -12,6 +12,7 @@
 import { X } from 'lucide-react';
 import {
   createContext,
+  type CSSProperties,
   type ReactNode,
   useCallback,
   useContext,
@@ -30,6 +31,25 @@ import { stopOf } from './machine-stop.ts';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { routeDaemon } from './nav-targets.ts';
 import { ScreenView } from './views.tsx';
+
+/** The least height (px) the sheet needs under the chat's head to stand over its messages only. */
+const MIN_OWN_CHAT_ROOM = 360;
+
+/**
+ * An item opened over the chat of ITS OWN ferret (same computer): the sheet then covers only the chat's messages and box, below the chat's
+ * own head and tabs (version 4's look), instead of the whole page. The chat marks its message area `data-chat-of="<computer>/<ferret>"`.
+ */
+const overOwnChat = (under: HeldPage, over: OverlayRoute): boolean => {
+  const route = under.route;
+  const ferret = over.params.ferret;
+  return (
+    ferret !== undefined &&
+    route.kind === 'screen' &&
+    route.daemon === over.daemon &&
+    route.screen.id === 'chat' &&
+    route.params.ferret === ferret
+  );
+};
 
 /** The screen routes that are drawn over a page. */
 export type OverlayRoute = Extract<Route, { readonly kind: 'screen' }> & { readonly daemon: string };
@@ -76,6 +96,10 @@ const CloseOverlay = createContext<(() => void) | undefined>(undefined);
 export const CloseOverlayProvider = CloseOverlay.Provider;
 export const useCloseOverlay = (): (() => void) | undefined => useContext(CloseOverlay);
 
+/** The chat (`computer/ferret`) the sheet was opened over when it is an item of that chat's own ferret, null when not, undefined outside a sheet. */
+const OwnChat = createContext<string | null | undefined>(undefined);
+export const useOverlayOwnChat = (): string | null | undefined => useContext(OwnChat);
+
 /** Whether an overlay stands over the page this is drawn in (false in the overlay itself, and with none open). */
 const PageCovered = createContext(false);
 /** For a harness that draws a covered page without the frame. */
@@ -95,6 +119,12 @@ export function useLayers(): {
   readonly over: OverlayRoute | undefined;
   /** The overlay's own history entry (the page under it reads another). */
   readonly overKey: string;
+  /**
+   * The chat (`computer/ferret`) the sheet was OPENED over when it was an item of that chat's own ferret, else null. Fixed when the
+   * sheet opens and kept until it closes: the next item may belong to another ferret, and the sheet must not jump from the messages to
+   * the whole page then (it was opened over this chat, and its X leads back there).
+   */
+  readonly ownChat: string | null;
 } {
   const { route, entryKey, index } = useRouter();
   const held = useRef<HeldPage | undefined>(undefined);
@@ -104,18 +134,25 @@ export function useLayers(): {
     held.current = { route, entryKey, href, index };
   }
   const under = over === undefined ? (held.current as HeldPage) : underOf(over, held.current);
-  return { under, over, overKey: entryKey };
+  const opened = useRef<string | null | undefined>(undefined);
+  if (over === undefined) opened.current = undefined;
+  else if (opened.current === undefined) {
+    opened.current = overOwnChat(under, over) ? `${over.daemon}/${over.params.ferret ?? ''}` : null;
+  }
+  return { under, over, overKey: entryKey, ownChat: opened.current ?? null };
 }
 
 /** The overlay: closes by going back to the held page, taking the overlay's own history steps out. */
 export function OverlayFrame({
   over,
   overKey,
+  ownChat: chatKey,
   under,
   children,
 }: {
   readonly over: OverlayRoute;
   readonly overKey: string;
+  readonly ownChat: string | null;
   readonly under: HeldPage;
   readonly children?: ReactNode;
 }) {
@@ -128,6 +165,93 @@ export function OverlayFrame({
     else navigate(under.href, { replace: true });
   }, [go, index, navigate, under.href, under.index]);
   const { onKeyDown } = useDialogFocus(true, panel, close);
+  // THE LIST KEEPS ITS PLACE across an item and Back: the body's scroll is remembered per history entry (the entry the list had comes back
+  // with Back), and put back when that entry is shown again.
+  const body = useRef<HTMLDivElement | null>(null);
+  const places = useRef(new Map<string, number>());
+  const shown = useRef(overKey);
+  const remember = useCallback((): void => {
+    const element = body.current;
+    if (element !== null) places.current.set(shown.current, element.scrollTop);
+  }, []);
+  useLayoutEffect(() => {
+    shown.current = overKey;
+    const element = body.current;
+    if (element === null) return undefined;
+    const place = places.current.get(overKey) ?? 0;
+    element.scrollTop = place;
+    // The list may still be filling in: once more when the next frame has drawn it.
+    const frame = place === 0 ? undefined : requestAnimationFrame(() => (element.scrollTop = place));
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [overKey]);
+  // FOCUS GOES INTO THE NEW SCREEN: an item opened from the list takes the list's controls away, and focus would fall to the page.
+  // The container (the head's place), never the message box, so a phone's keyboard does not jump up.
+  const firstKey = useRef(overKey);
+  useLayoutEffect(() => {
+    if (overKey === firstKey.current) return;
+    const element = panel.current;
+    const active = document.activeElement;
+    if (element !== null && (active === null || active === document.body || !element.contains(active))) element.focus();
+  }, [overKey]);
+  // OVER ITS OWN CHAT: the sheet takes the rectangle of the chat's message area (below the chat's head and tabs, as wide as the messages,
+  // down to the foot where the chat's own box stands, which the item's box row then lies over). Measured from the chat, kept up to date.
+  const frame = useRef<HTMLDivElement | null>(null);
+  const [chatRect, setChatRect] = useState<{
+    readonly top: number;
+    readonly left: number;
+    readonly width: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const sheet = frame.current;
+    if (chatKey === null || sheet === null) {
+      setChatRect(null);
+      return undefined;
+    }
+    let watch: ResizeObserver | undefined;
+    let watched: Element | null = null;
+    const measure = (): void => {
+      const chat = document.querySelector(`[data-chat-of="${chatKey}"]`);
+      const columns = sheet.getBoundingClientRect();
+      if (chat === null) {
+        setChatRect(null);
+        return;
+      }
+      if (chat !== watched && typeof ResizeObserver !== 'undefined') {
+        watch?.disconnect();
+        watch = new ResizeObserver(measure);
+        watch.observe(chat);
+        watched = chat;
+      }
+      // The sheet is as wide as the whole page column (the chat's lines may be narrower), from the top of the chat's own area.
+      const box = chat.getBoundingClientRect();
+      // Too little height left under the chat's head (a phone's keyboard is open): the whole sheet again, so the item's X and its box stay in
+      // sight. (No layout at all, height 0, is not "too little".)
+      const room = columns.bottom - box.top;
+      if (room > 0 && room < MIN_OWN_CHAT_ROOM) {
+        setChatRect(null);
+        return;
+      }
+      const column = (chat.closest('.fy-main') ?? chat).getBoundingClientRect();
+      const next = {
+        top: Math.max(0, Math.round(box.top - columns.top)),
+        left: Math.max(0, Math.round(column.left - columns.left)),
+        width: Math.round(column.width),
+      };
+      setChatRect(previous =>
+        previous !== null && previous.top === next.top && previous.left === next.left && previous.width === next.width
+          ? previous
+          : next,
+      );
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      watch?.disconnect();
+    };
+  }, [chatKey]);
   // The overlay is about ITS computer, which may be another one than the page under it (an item of one computer over another's chat).
   // When that one does not answer, the overlay says so itself: a full stop page when nothing of it was ever drawn or it turned this
   // device away, else a thin bar over what it drew. The head and its X stay above both, so the overlay can always be closed.
@@ -139,51 +263,66 @@ export function OverlayFrame({
   return (
     <OwnHead.Provider value={setOwnHead}>
       <CloseOverlay.Provider value={closeAll}>
-        <div className="fy-overlay" data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}>
-          <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
+        <OwnChat.Provider value={chatKey}>
           <div
-            aria-label={title}
-            aria-modal="true"
-            className="fy-overlay__panel"
-            onKeyDown={onKeyDown}
-            ref={panel}
-            role="dialog"
-            tabIndex={-1}
+            className={chatRect === null ? 'fy-overlay' : 'fy-overlay fy-overlay--over-chat'}
+            data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}
+            ref={frame}
+            style={
+              chatRect === null
+                ? undefined
+                : ({
+                    '--fy-chat-top': `${chatRect.top}px`,
+                    '--fy-chat-left': `${chatRect.left}px`,
+                    '--fy-chat-width': `${chatRect.width}px`,
+                  } as CSSProperties)
+            }
           >
-            {ownHead ? null : (
-              <div className="fy-overlay__head">
-                <h2 className="fy-overlay__title">{title}</h2>
-                <button
-                  aria-label="Close"
-                  className="fy-overlay__close"
-                  data-overlay-close=""
-                  onClick={close}
-                  type="button"
-                >
-                  <X aria-hidden="true" size={18} />
-                </button>
-              </div>
-            )}
-            {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
-      box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
-            {stop === undefined && routeDaemon(under.route) !== over.daemon ? (
-              <DeadComputerBar daemon={over.daemon} />
-            ) : null}
-            <div className="fy-overlay__body">
-              {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
-              {stop === undefined ? (
-                <HeldRoute entryKey={overKey} route={over}>
-                  <PageCovered.Provider value={false}>
-                    <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
-                  </PageCovered.Provider>
-                </HeldRoute>
-              ) : (
-                <MachineStopPage daemon={over.daemon} facts={stop} />
+            <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
+            <div
+              aria-label={title}
+              aria-modal="true"
+              className="fy-overlay__panel"
+              onKeyDown={onKeyDown}
+              ref={panel}
+              role="dialog"
+              tabIndex={-1}
+            >
+              {ownHead ? null : (
+                <div className="fy-overlay__head">
+                  <h2 className="fy-overlay__title">{title}</h2>
+                  <button
+                    aria-label="Close"
+                    className="fy-overlay__close"
+                    data-overlay-close=""
+                    onClick={close}
+                    type="button"
+                  >
+                    <X aria-hidden="true" size={18} />
+                  </button>
+                </div>
               )}
+              {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
+      box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
+              {stop === undefined && routeDaemon(under.route) !== over.daemon ? (
+                <DeadComputerBar daemon={over.daemon} />
+              ) : null}
+              <div className="fy-overlay__body" onScroll={remember} ref={body}>
+                {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
+                {stop === undefined ? (
+                  <HeldRoute entryKey={overKey} route={over}>
+                    <PageCovered.Provider value={false}>
+                      <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
+                    </PageCovered.Provider>
+                  </HeldRoute>
+                ) : (
+                  <MachineStopPage daemon={over.daemon} facts={stop} />
+                )}
+              </div>
+              {children}
             </div>
-            {children}
           </div>
-        </div>
+        </OwnChat.Provider>
       </CloseOverlay.Provider>
     </OwnHead.Provider>
   );
