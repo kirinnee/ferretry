@@ -922,6 +922,8 @@ export function referenceTitle(reference: ResolvedReference): string {
         ? `Open project ${PROJECT_SIGIL}${reference.handle} (archived)`
         : `Open project ${PROJECT_SIGIL}${reference.handle}`;
     case 'surface':
+      // A proved file has its own name: a screen reader reads that, never a long id.
+      if (reference.label !== undefined) return `Open ${reference.label}`;
       return `Open this session's ${reference.surface} ${reference.key}`;
     case 'skill':
       return `Open the /${reference.name} skill`;

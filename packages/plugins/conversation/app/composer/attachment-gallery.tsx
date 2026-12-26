@@ -51,8 +51,9 @@ import {
 } from './attachments.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { LargeFileCard } from '../files/large-file-card.tsx';
+import type { StoredFile } from '../../contract/index.ts';
 import { openFileViewer } from '../files/file-viewer-store.ts';
-import { useStoredFileOf } from '../files/stored-file-lookup.ts';
+import { sharedFileList, useStoredFileOf } from '../files/stored-file-lookup.ts';
 import { storedFileOf } from '../files/stored-files.ts';
 import { type ConversationCaller, type DaemonConnection, daemonFerretScope } from './seam.ts';
 import {
@@ -233,7 +234,25 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
   const metadata = [attachmentTypeLabel(attachment.mime), formatAttachmentSize(attachment.size)]
     .filter(Boolean)
     .join(' · ');
-  const stored = useStoredFileOf(attachment.ferretId, attachment.attachmentId);
+  const client = useOptionalConversationClient();
+  const [unreadable, setUnreadable] = useState(false);
+  // The press waits for the chat's own list (it has the size: a message of the person's own often has none in its record). Only when
+  // that cannot be read are the card's own facts used, and never with no size: an empty file would be shown.
+  const openStored = async (): Promise<void> => {
+    setUnreadable(false);
+    const show = (file: StoredFile) => openFileViewer({ daemon: daemon.daemonId, ferret: attachment.ferretId, file });
+    try {
+      if (client === null) throw new Error('no client');
+      const listed = (await sharedFileList(client, attachment.ferretId)).find(
+        file => file.id === attachment.attachmentId,
+      );
+      if (listed !== undefined) return show(listed);
+    } catch {
+      // fall through to what the card itself knows
+    }
+    if (attachment.size === undefined || attachment.size <= 0) return setUnreadable(true);
+    show(storedFileOf(attachment));
+  };
   return (
     <div
       ref={host}
@@ -273,16 +292,18 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
                   type="button"
                   className={ACTION_CLASS}
                   aria-label={`Open ${attachment.filename}`}
-                  onClick={() =>
-                    openFileViewer({
-                      daemon: daemon.daemonId,
-                      ferret: attachment.ferretId,
-                      file: (stored.state === 'ready' ? stored.file : undefined) ?? storedFileOf(attachment),
-                    })
-                  }
+                  onClick={() => void openStored()}
                 >
                   <ExternalLink size={14} aria-hidden="true" /> Open
                 </button>
+              )}
+              {unreadable && (
+                <span className="flex flex-wrap items-center gap-1 text-warn" role="alert">
+                  This file could not be read.
+                  <button type="button" className={ACTION_CLASS} onClick={() => void openStored()}>
+                    Try again
+                  </button>
+                </span>
               )}
               {isBrowserOpenableAttachment(attachment.mime) &&
                 (src ? (

@@ -9,6 +9,8 @@ import type { StoredTranscriptAttachment, TranscriptImage } from '../../../../ap
 import { interact, mount, must, pressKey } from '@ferretry/app/testing';
 import { ensureDom } from '@ferretry/app/testing';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
+import { closeFileViewer, fileViewerTarget } from '../../../../app/files/file-viewer-store.ts';
+import { forgetFileLists } from '../../../../app/files/stored-file-lookup.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { fakeClient } from '../../../support/app/fake-client.ts';
@@ -174,6 +176,69 @@ describe('the attachment gallery', () => {
   });
 });
 
+describe('Open on a small card shows the file beside the chat', () => {
+  const clip = (overrides: Partial<StoredTranscriptAttachment> = {}) =>
+    attachment({ attachmentId: 'att-9', filename: 'rain.webm', mime: 'video/webm', ...overrides });
+  const listing = (size: number) => ({
+    files: [
+      {
+        id: 'att-9',
+        filename: 'rain.webm',
+        mime: 'video/webm',
+        size,
+        createdAt: '2026-12-26T00:00:00.000Z',
+        large: false,
+        present: true,
+      },
+    ],
+  });
+  const press = async (client: ReturnType<typeof fakeClient>, card: StoredTranscriptAttachment) => {
+    const restore = withBlindObserver();
+    closeFileViewer();
+    forgetFileLists(client as never);
+    try {
+      const view = await mount(
+        <ConversationClientProvider client={client as unknown as PluginClient}>
+          <TranscriptAttachmentGallery daemon={daemon} images={[card]} />
+        </ConversationClientProvider>,
+      );
+      expect(view.container.textContent).toContain('Video · ');
+      expect(view.container.textContent).not.toContain('video/webm');
+      await interact(() => byLabel(view.container, 'Open rain.webm').click());
+      await interact(() => Promise.resolve());
+      return view;
+    } finally {
+      restore();
+    }
+  };
+
+  it('waits for the chat’s list and shows the file with the size the list has, though the record had none', async () => {
+    const client = fakeClient({ 'GET /v1/ferrets/:ferretId/attachments': () => listing(4_800) });
+    const view = await press(client, clip({ size: undefined as never }));
+    expect(fileViewerTarget()?.file.size).toBe(4_800);
+    await view.unmount();
+    closeFileViewer();
+  });
+
+  it('when the list cannot be read, uses the card’s own size, and never an empty one', async () => {
+    const down = () => {
+      throw new Error('no answer');
+    };
+    const known = await press(fakeClient({ 'GET /v1/ferrets/:ferretId/attachments': down }), clip({ size: 6_000 }));
+    expect(fileViewerTarget()?.file.size).toBe(6_000);
+    await known.unmount();
+    closeFileViewer();
+    const unknown = await press(
+      fakeClient({ 'GET /v1/ferrets/:ferretId/attachments': down }),
+      clip({ size: undefined as never }),
+    );
+    expect(fileViewerTarget()).toBeUndefined();
+    expect(unknown.container.textContent).toContain('This file could not be read.');
+    expect(unknown.container.textContent).toContain('Try again');
+    await unknown.unmount();
+  });
+});
+
 describe('the document card', () => {
   it('waits for the bytes before offering Open and Download', async () => {
     const restore = withBlindObserver();
@@ -185,7 +250,7 @@ describe('the document card', () => {
         />,
       );
       expect(view.container.textContent).toContain('loading file…');
-      expect(view.container.textContent).toContain('PDF document · application/pdf · 4.0 KB');
+      expect(view.container.textContent).toContain('PDF document · 4.0 KB');
       expect(byLabel(view.container, 'Open spec.pdf').tagName).toBe('BUTTON');
       expect(byLabel(view.container, 'Download spec.pdf').tagName).toBe('BUTTON');
       await view.unmount();
