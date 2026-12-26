@@ -9,7 +9,7 @@ import { ensureDom, installManualClock, interact, type ManualClock, type Mounted
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { NOT_SURE } from '../../../../app/lib/answer-words.ts';
-import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { click, here, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { calledOn, placesWorld, type PlacesLists } from '../../../support/app/places-world.ts';
 import { page, row } from '../../../support/app/ask-world.ts';
 
@@ -675,7 +675,9 @@ describe('the Inbox', () => {
     expect(root.querySelector('[data-ask="A3"] [data-topic-chip]')).toBeNull();
     await click(root, '[data-inbox-filter="needs"]');
     await click(root, '[data-ask="A1"] [data-topic-chip]');
-    expect(opened.asks).toEqual(['lead/A40']);
+    // Beside its ferret's chat, never on a page by itself.
+    expect(here()).toEndWith('/ferrets/lead/chat?topic=A40');
+    expect(opened.asks).toEqual([]);
   });
 
   it('leaves the topic out of the quiet line when it is the item’s own title, and still reaches it from the row’s menu', async () => {
@@ -689,10 +691,11 @@ describe('the Inbox', () => {
     expect(root.querySelector('[data-ask="A1"] [data-topic-chip]')).toBeNull();
     await click(root, '[data-ask="A1"] [data-row-more]');
     await click(document, '[data-menu-key="topic"]');
-    expect(opened.asks).toEqual(['lead/A40']);
+    expect(here()).toEndWith('/ferrets/lead/chat?topic=A40');
+    expect(opened.asks).toEqual([]);
   });
 
-  it('says only "Open topic" in the menu of a row that has a topic, and nowhere else', async () => {
+  it('says only "Open topic" in the menu of a row that has a topic (the row says its name), and nowhere else', async () => {
     const topic = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
     const { root } = await draw({ open: OPEN, topics: [topic] }, world => {
       world.daemon.routes = {
@@ -700,8 +703,7 @@ describe('the Inbox', () => {
       };
     });
     await click(root, '[data-ask="A1"] [data-row-more]');
-    // Without the topic's name: the name is cut in a narrow menu, and the row already says it.
-    expect(document.querySelector('[data-menu-key="topic"]')?.textContent?.trim()).toBe('Open topic');
+    expect(document.querySelector('[data-menu-key="topic"]')?.textContent).toBe('Open topic');
     await click(document, '[data-menu-key="open"]');
     await click(root, '[data-ask="A6"] [data-row-more]');
     expect(document.querySelector('[data-menu-key="topic"]')).toBeNull();
@@ -769,6 +771,20 @@ describe('the search box', () => {
     ).toEqual(['Phone file speed']);
     await click(root, '[data-hit="ask:A40"] button');
     expect(opened.asks).toEqual(['lead/A40']);
+  });
+
+  it('a topic the search finds opens beside its ferret’s chat', async () => {
+    const topic = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
+    const { root, opened } = await draw({ open: OPEN, topics: [topic] }, world => {
+      world.daemon.routes = {
+        'GET /v1/topics/:id': init => ({ id: init.params?.id, agendas: [] }),
+        'GET /v1/search': () => answer([hit('A40', { title: 'Phone file speed', ferret: 'lead' })]),
+      };
+    });
+    await search(root, 'phone');
+    await click(root, '[data-hit="ask:A40"] button');
+    expect(here()).toEndWith('/ferrets/lead/chat?topic=A40');
+    expect(opened.asks).toEqual([]);
   });
 
   it('finds an archived topic once the closed filter is on, and opens it', async () => {

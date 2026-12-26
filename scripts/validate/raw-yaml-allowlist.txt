@@ -18,6 +18,9 @@ packages/std/src/yaml-text.ts::readConfigTextToEdit  <- *  # the same bounded re
 packages/std/src/yaml-text.ts::editConfigText  <- *  # bounded read, then a comment-preserving edit
 packages/std/src/yaml-text.ts::setConfigKey  <- *  # bounded read, then one key set
 
+packages/std/src/lost-words.ts  # splits a text into the lexer's marks to find words YAML would drop; it resolves no alias and builds no value, so its cost is the length of the text
+packages/std/src/lost-words.ts::lostWordsIn  <- packages/std/src/yaml-text.ts  # handed on beside the bounded reader; only fy asks it, on a document it has read through that reader
+
 packages/plugins/board/cli/lib/patch-document.ts  # CLI side: writes a patch document with the library's stringify and reads nothing with it; the text a person hands `fy card patch` is read through @ferretry/std/yaml
 
 packages/plugins/conversation/app/render/fy-render-chart-model.ts  # app side: a chart fence in a message, parsed in the viewer's own browser; never a file the daemon reads

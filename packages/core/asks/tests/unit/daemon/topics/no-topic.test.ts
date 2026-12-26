@@ -165,7 +165,7 @@ describe('a new item while topics are off', () => {
 
   test('one that names a page of a topic needs that topic', async () => {
     expect(why(await post('/v1/agendas', { item: item({ tabs: [{ id: 'p', 'from-topic': 'plan' }] }) }))).toContain(
-      'needs `topic: A12`',
+      'needs `topic: T12`',
     );
   });
 

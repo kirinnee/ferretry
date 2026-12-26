@@ -67,6 +67,8 @@ export {
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,
+  topicAddress,
+  TopicMark,
   useCloseOverlay,
   useOverlayOwnChat,
   useOwnOverlayHead,

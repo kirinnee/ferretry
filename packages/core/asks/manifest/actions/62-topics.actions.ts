@@ -6,7 +6,7 @@
 import { manifestFragment, verb } from '@ferretry/kernel/manifest';
 import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
 
-const ID: VerbArgDecl = { name: 'id', help: 'the topic or agenda, like A12' };
+const ID: VerbArgDecl = { name: 'id', help: 'the agenda, like A12' };
 const FILE: VerbOptionDecl = { flag: '-f, --file <path>', help: 'the document, YAML or JSON, or - for stdin' };
 const CHANGES: VerbOptionDecl = {
   flag: '--changes',

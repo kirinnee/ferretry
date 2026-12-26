@@ -98,6 +98,7 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
                   tab: page,
                   tabs: pages,
                   docKey: `item:${props.read.id}:topic:${tabId}`,
+                  lead: (state.kind === 'ready' ? state.value : last.current)?.lead,
                 } satisfies ItemTopicPageSlotProps),
               }}
               slot={ITEM_TOPIC_PAGE_SLOT}

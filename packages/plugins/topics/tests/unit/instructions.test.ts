@@ -20,10 +20,11 @@ describe('the Topics instructions', () => {
 
   test('a topic keeps what stays true, its headers are one short line, and it is split only on a yes', () => {
     for (const word of [
-      'facts, decisions and open questions',
+      'facts, decisions, open questions',
       '`premise` and `context` are headers: one short line each, never the news.',
       '`fy topic new --file t.yaml`',
-      '`fy topic put A12 --file t.yaml`',
+      '`fy topic put T12 --file t.yaml`',
+      'In a text `#T12`, in a command `T12`: a shell, and YAML without quotes, drops `#T12`',
       "only on the owner's yes",
     ])
       expect(TOPICS).toContain(word);
@@ -40,7 +41,7 @@ describe('the Topics instructions', () => {
   });
 
   test('the text for both says that an item names its topic', () => {
-    for (const word of ['`topic: A12`', '`newTopic: "<title>"`', '`newTopic: "Small questions"`'])
+    for (const word of ['`topic: T12`', '`newTopic: "<title>"`', '`newTopic: "Small questions"`'])
       expect(TOGETHER).toContain(word);
   });
 
