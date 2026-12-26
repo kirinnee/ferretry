@@ -61,6 +61,8 @@ const CANCELLED: JsonValue = { outcome: { outcome: 'cancelled' } };
 export class AskDesk {
   #line: AskLine;
   #tail: Promise<void> = Promise.resolve();
+  /** Steps handed to the port and not yet finished. */
+  #inFlight = 0;
   /** Bumped by every Stop and every end of a prompt or agent: an act that began before it must not go out after it. */
   #epoch = 0;
   /** The tools (the ferret's opaque ids) the agent has said are running: a second word of the same state is no news. */
@@ -113,9 +115,25 @@ export class AskDesk {
     return this.#tail;
   }
 
+  /**
+   * One step, in order. With nothing in flight the port is called AT ONCE, inside the call that changed the line: whoever gathers the
+   * steps of one line of the agent's output (the journal's one commit per line) then has this change with the line's own records, and a
+   * word that closes a card never lands a commit behind the place that was saved for its line.
+   */
   #commit(event: SessionEvent | undefined, line: AskLine): Promise<void> {
-    const done = this.#tail.then(() => this.ports.step(event, line));
-    this.#tail = done.catch(() => undefined);
+    let done: Promise<void>;
+    if (this.#inFlight === 0) {
+      try {
+        done = this.ports.step(event, line);
+      } catch (error) {
+        done = Promise.reject(error);
+      }
+    } else done = this.#tail.then(() => this.ports.step(event, line));
+    this.#inFlight += 1;
+    const finished = (): void => {
+      this.#inFlight -= 1;
+    };
+    this.#tail = done.then(finished, finished);
     return done;
   }
 

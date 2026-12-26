@@ -280,6 +280,17 @@ describe('an app call asks', () => {
     expect(r.log).toContain(`respond 1 ${cancelled}`);
   });
 
+  test('a word that closes a card hands its step to the port inside the same call when nothing is in flight', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await settle(r.desk);
+    const before = r.log.length;
+    r.desk.wentOn('key-t1', 'failed');
+    // Synchronously: the step is in the log before wentOn returns, not a microtask later.
+    expect(r.log.slice(before).filter(line => line.startsWith('step'))).toEqual(['step line ']);
+    await settle(r.desk);
+  });
+
   test('extensionEnded with no app question open does nothing', async () => {
     const r = rig();
     await ask(r, 1);
