@@ -530,15 +530,33 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       );
     };
 
-    it('should not move it, and stop nothing, when the owner has not allowed stopping jobs, naming the jobs', async () => {
+    it('should take the Yes, not move it, and stop nothing, when the owner has not allowed stopping jobs, naming the jobs', async () => {
       const w = worldWithJobs(false);
       w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
 
       const refusal = await approveFirst(w);
+      const status = await w.sweep();
 
-      should(refusal?.message).containEql('background jobs are still running');
-      should(refusal?.message).containEql('pid 4242 (bun)');
+      // The Yes is kept and answered, not refused: the row names the jobs and says when it moves
+      should(refusal).be.undefined();
+      const row = status.actions.find(action => action.detail.includes('Your Yes is taken'));
+      should(row?.detail).containEql('pid 4242 (bun)');
+      should(row?.detail).containEql('as soon as its background jobs end (at most 60 minutes)');
       should(w.ferrets.moves).eql([]);
+    });
+
+    it('should move it once without a second Yes when the jobs have ended', async () => {
+      const w = worldWithJobs(false);
+      w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
+      await approveFirst(w);
+      await w.sweep();
+      should(w.ferrets.moves).eql([]);
+
+      w.ferrets.setBackgroundJobs(ferretId('f1'), []);
+      await w.sweep();
+      await w.sweep();
+
+      should(w.ferrets.moves).have.length(1);
     });
 
     it('GAP: should hold for the jobs, naming them and stopping nothing, even when the owner turned force-stop on', async () => {
@@ -548,11 +566,10 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
 
       const refusal = await approveFirst(w);
+      const status = await w.sweep();
 
-      should(refusal?.message).containEql('background jobs are still running');
-      should(refusal?.message).containEql('pid 4242 (bun)');
-      should(refusal?.message).containEql("The Warden does not stop a ferret's background jobs yet");
-      should(refusal?.message).containEql('Approve it again once they have ended.');
+      should(refusal).be.undefined();
+      should(status.actions.some(action => action.detail.includes('pid 4242 (bun)'))).be.true();
       should(w.ferrets.moves).eql([]);
       should('stopBackgroundJobs' in w.ferrets).be.false();
     });

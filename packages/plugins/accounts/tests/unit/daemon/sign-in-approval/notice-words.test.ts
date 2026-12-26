@@ -119,7 +119,6 @@ describe('the words of an approval', () => {
       id: `dc_${'a'.repeat(24)}`,
       ...deviceCodeAskWords({ agentName: LONG_NAME, terminal: 'dev', program: 'aws', service: 'aws' } as never, label),
       agentName: LONG_NAME,
-      agendaContext: 'The code is in the window.',
     });
     const held = first(store);
     should(held?.title.length).be.belowOrEqual(50);

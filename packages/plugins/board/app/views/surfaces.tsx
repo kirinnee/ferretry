@@ -5,7 +5,7 @@
  * owner answers in the Agenda; the ask renderer draws that answer row's one plain reference to the task.
  */
 
-import { daemonOfClient, daemonTitle, usePairedDaemons } from '@ferretry/app';
+import { daemonOfClient, daemonTitle, useOptionalRouter, usePairedDaemons } from '@ferretry/app';
 import { Loading, RouteLink, useLayoutMode, useNow } from '@ferretry/app/ui';
 import type {
   AppComponent,
@@ -19,12 +19,13 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react
 import { TASK_ID_PATTERN, formatTaskRef, writtenProgressParts } from '../../contract/index.ts';
 import { type BoardMachine, useBoardTask, useTaskReferenceProof } from '../hooks/use-board.ts';
 import { useChatTask } from '../hooks/use-chat-task.ts';
+import { useWayBack } from '../hooks/use-way-back.ts';
 import { embedSpecOf } from '../lib/embed-lanes.ts';
 import { readChatTasksUrl } from '../lib/board-chat-url.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
-import { navigateTo, replaceTo } from '../lib/navigate.ts';
-import { boardPath, taskPagePath } from '../lib/paths.ts';
+import { navigateTo } from '../lib/navigate.ts';
+import { taskPagePath } from '../lib/paths.ts';
 import { BoardPage } from './board-page.tsx';
 import { createBoardSettings } from './board-settings.tsx';
 import { ChatTasks } from './chat-tasks.tsx';
@@ -127,7 +128,7 @@ function TaskPage({ runtime, id }: { readonly runtime: BoardRuntime; readonly id
       names={names}
       now={now}
       inline
-      onClose={() => navigateTo(boardPath())}
+      onClose={useWayBack()}
       onNavigate={navigateTo}
       phone
       projectName={projectName}
@@ -146,14 +147,16 @@ const taskScreen = (runtime: BoardRuntime): AppComponent<ScreenProps> =>
 
 /**
  * `/card/:id` — the address a link made before the rename still carries (transcripts and agenda text keep them): it
- * shows the task and moves the address to `/task/:id`.
+ * shows the task and moves the address to `/task/:id`. The shell's router moves it, so the entry keeps its place in the trail and a
+ * link opened cold still has nothing behind it.
  */
 const formerCardScreen = (runtime: BoardRuntime): AppComponent<ScreenProps> =>
   function FormerCardScreen({ params }: ScreenProps): ReactNode {
     const id = params.id ?? '';
+    const navigate = useOptionalRouter()?.navigate;
     useEffect(() => {
-      if (id !== '') replaceTo(taskPagePath(id));
-    }, [id]);
+      if (id !== '') navigate?.(taskPagePath(id), { replace: true });
+    }, [id, navigate]);
     return <TaskPage id={id} runtime={runtime} />;
   };
 

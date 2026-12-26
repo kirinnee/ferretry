@@ -20,6 +20,10 @@ const SIGN_IN = `si_${'c'.repeat(16)}`;
 const PROPOSAL = `rp_${'d'.repeat(16)}`;
 const APPROVAL = `pa_${'f'.repeat(24)}`;
 
+/** What an older build made beside a request: a small agenda (and its topic) that says the same again. */
+const oldTwin = async (asks: ReturnType<typeof world>['asks'], key: string) =>
+  await asks.oneOff({ key, title: 'The same again', premise: 'p', after: 'a' });
+
 /** Accounts' view of one machine's asks, with the closes it made kept for a test to read. */
 function world() {
   const store = new StubAsksV2Store();
@@ -144,7 +148,8 @@ describe('the accounts asks', () => {
     const raised = await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard(APPROVAL));
 
     should(raised).match({ ok: true });
-    should(store.asks.size).equal(2);
+    // said once: no small topic and no agenda beside it
+    should(store.asks.size).equal(1);
     should([...store.asks.values()][0]?.full).match({
       raiseKey: `accounts.phone-approval:${APPROVAL}`,
       type: 'notice',
@@ -173,56 +178,21 @@ describe('the accounts asks', () => {
     await adapter.close('s1', raised.id, 'source-gone');
     await adapter.close('s1', raised.id, 'answered');
 
-    should(closed.map(each => each.reason)).eql(['source-gone', 'source-gone', 'withdrawn']);
+    should(closed.map(each => each.reason)).eql(['source-gone', 'withdrawn']);
     should(closed.every(each => (each.note ?? '') !== '')).be.true();
   });
 
-  describe('the approval’s own small topic (D19, like a Vault input)', () => {
+  describe('what an older build made beside the approval', () => {
     const KEY = `accounts.phone-approval:${APPROVAL}`;
     const openAt = async (asks: ReturnType<typeof world>['asks'], key: string) =>
       (await asks.find({ key, state: ['open'], limit: 1 })).rows.length;
-
-    it('should make the approval its own one-off topic and agenda by the same key, once the notice is raised', async () => {
-      const { asks } = world();
-      const made: unknown[] = [];
-      const watching = {
-        ...asks,
-        oneOff: async (input: Parameters<NonNullable<AsksApiV2['oneOff']>>[0]) => {
-          made.push(input);
-          return await asks.oneOff(input);
-        },
-      };
-
-      const raised = await new PhoneApprovalAsksAdapter(watching).raise('s1', approvalCard(APPROVAL));
-
-      should(raised).match({ ok: true });
-      should(made).eql([
-        {
-          key: KEY,
-          title: 'Willow needs a phone approval',
-          premise: 'a sign-in waits',
-          context: 'c',
-          after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.',
-        },
-      ]);
-      should(await openAt(asks, oneOffKey(KEY))).equal(1);
-    });
-
-    it('should raise the notice even when a topic cannot be made, and make no topic for a refused raise', async () => {
-      const { asks, store } = world();
-      const failing = { ...asks, oneOff: () => Promise.reject(new Error('no topics')) };
-      should(await new PhoneApprovalAsksAdapter(failing).raise('s1', approvalCard(APPROVAL))).match({ ok: true });
-      should(await openAt(asks, oneOffKey(KEY))).equal(0);
-      const before = store.asks.size;
-      should(await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard('pa_1'))).match({ ok: false });
-      should(store.asks.size).equal(before);
-    });
 
     it('should close the approval’s own agenda with the notice, with the same reason and words', async () => {
       const { asks, closed } = world();
       const adapter = new PhoneApprovalAsksAdapter(asks);
       const raised = await adapter.raise('s1', approvalCard(APPROVAL));
       if (!raised.ok) throw new Error('not raised');
+      await oldTwin(asks, KEY);
 
       await adapter.close('s1', raised.id, 'expired');
 
@@ -238,6 +208,7 @@ describe('the accounts asks', () => {
       // the notice is dismissed on its own: the agenda is still open until the approval ends
       const first = await adapter.raise('s1', approvalCard(APPROVAL));
       if (!first.ok) throw new Error('not raised');
+      await oldTwin(asks, KEY);
       await asks.close(first.id as never, { reason: 'dismissed' }, { requestId: 'dismiss-notice' });
       should(await openAt(asks, oneOffKey(KEY))).equal(1);
       const agenda = (await asks.find({ key: oneOffKey(KEY), state: ['open'], limit: 1 })).rows[0]?.id as string;
@@ -247,6 +218,7 @@ describe('the accounts asks', () => {
       const other = `pa_${'1'.repeat(24)}`;
       const second = await adapter.raise('s1', approvalCard(other));
       if (!second.ok) throw new Error('not raised');
+      await oldTwin(asks, `accounts.phone-approval:${other}`);
       const otherAgenda = (await asks.find({ key: oneOffKey(`accounts.phone-approval:${other}`), state: ['open'] }))
         .rows[0];
       await asks.close(otherAgenda?.id as never, { reason: 'withdrawn' }, { requestId: 'close-agenda' });
@@ -283,6 +255,7 @@ describe('the accounts asks', () => {
     ];
     const raised = await Promise.all(ids.map((id, at) => first.raise(`s${at}`, approvalCard(id))));
     if (!raised.every(each => each.ok)) throw new Error('not raised');
+    for (const id of ids) await oldTwin(asks, KEY(id));
     const at = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0]?.id as never;
     // [1]: its notice was dismissed (only the agenda is left); [2]: its agenda closed (only the notice is left); [3]: ended whole
     await asks.close(await at(KEY(ids[1] as string)), { reason: 'dismissed' }, { requestId: 'd1' });
@@ -332,6 +305,7 @@ describe('the accounts asks', () => {
       const KEY = (id: string) => `accounts.phone-approval:${id}`;
       const old = new PhoneApprovalAsksAdapter(asks);
       await old.raise('gone', approvalCard(APPROVAL));
+      await oldTwin(asks, KEY(APPROVAL));
       let release = (): void => undefined;
       const hold = new Promise<void>(resolve => {
         release = resolve;
@@ -357,7 +331,10 @@ describe('the accounts asks', () => {
       await sweeping;
 
       const open = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0];
-      should([await open(KEY(live)), await open(oneOffKey(KEY(live)))].map(row => row !== undefined)).eql([true, true]);
+      should([await open(KEY(live)), await open(oneOffKey(KEY(live)))].map(row => row !== undefined)).eql([
+        true,
+        false,
+      ]);
       should([await open(KEY(APPROVAL)), await open(oneOffKey(KEY(APPROVAL)))]).eql([undefined, undefined]);
       // once the adapter ends it, the request is no longer held by it: a later sweep closes it
       await restarted.close('live', raised.id, 'withdrawn');
@@ -441,10 +418,9 @@ describe('a device code’s ask', () => {
     agentName: 'marlow',
     context: 'marlow ran gh in terminal dev.',
     howToResolve: 'Compare the code',
-    agendaContext: 'The code is in the window.',
   });
 
-  it('should be a notice AND an agenda that needs an answer, and ending it ends both', async () => {
+  it('should be one notice and nothing beside it, and ending it leaves nothing open', async () => {
     const { asks } = world();
     const adapter = new DeviceCodeAsksAdapter(asks);
     const open = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0];
@@ -453,9 +429,7 @@ describe('a device code’s ask', () => {
     if (!raised.ok) throw new Error('not raised');
 
     should((await open(KEY(CODE('a'))))?.type).equal('notice');
-    const agenda = await open(oneOffKey(KEY(CODE('a'))));
-    should(agenda).match({ title: 'Marlow needs a device sign-in', state: 'open' });
-    should(agenda?.type).not.equal('notice');
+    should(await open(oneOffKey(KEY(CODE('a'))))).be.undefined();
 
     await adapter.close(raised.id, 'expired', 'The code ran out of time.');
 
@@ -467,7 +441,10 @@ describe('a device code’s ask', () => {
     const { asks } = world();
     const before = new DeviceCodeAsksAdapter(asks);
     const ids = [CODE('a'), CODE('b'), CODE('c')] as const;
-    for (const id of ids) await before.raise('s1', codeCard(id));
+    for (const id of ids) {
+      await before.raise('s1', codeCard(id));
+      await oldTwin(asks, KEY(id));
+    }
     const at = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0]?.id as never;
     await asks.close(await at(KEY(ids[1])), { reason: 'dismissed' }, { requestId: 'd1' });
 
