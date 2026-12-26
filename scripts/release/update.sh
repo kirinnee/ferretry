@@ -19,6 +19,8 @@ set -euo pipefail
 #     The version that is here already is said to be the newest one, and nothing stops. `fy` never gets an older one than itself:
 #     an older program may not know what a newer one has stored.
 #   - No copy, no update; a copy gets its real name only when it is complete.
+#   - The programs from before stand beside the copy until the new ones run. An installer that broke off half way gets them put back;
+#     when all the new ones are in and do not run, the last line says where the old ones are.
 #   - Ferretry that was stopped by this script is started again, also after Ctrl-C, and the last line says what is true.
 #     One that was off before stays off.
 #   - It deletes nothing of yours.
@@ -52,6 +54,8 @@ main() {
   said="Nothing was changed."
   scratch="$(mktemp -d)"
   work=""
+  keep=""
+  back=no
   trap finish EXIT
   trap 'exit 130' INT
   trap 'exit 129' HUP
@@ -144,6 +148,7 @@ by_installer() {
   copy_folder "${copy}.part"
   still_stopped
   mv -T "${copy}.part" "${copy}"
+  keep_programs
   said="The installer did not finish. Your data is not lost: a copy of it from before is at ${copy}. Run this line again"
   # Every switch is named, whatever this terminal has set. No pairing: a browser that was paired stays paired.
   service=1
@@ -152,6 +157,27 @@ by_installer() {
     FY_INSTALL_SERVICE="${service}" FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
   said="Ferretry is updated. The copy from before is at ${copy}"
   [ "${off}" = yes ] || said="${said}. Now press Reload in the app"
+}
+
+# The release has only the newest programs, so these are the last ones of the build that runs here. They get their name when all are there.
+keep_programs() {
+  mkdir -m 700 "${work}/before"
+  for program in "${work}/programs"/*; do
+    program="$(basename "${program}")"
+    [ ! -f "${bin}/${program}" ] || cp -p "${bin}/${program}" "${work}/before/${program}" || fail "the copy of the programs failed"
+  done
+  sync -f "${work}/before"
+  mv -T "${work}/before" "${copy}.programs"
+  keep="${copy}.programs"
+}
+
+# Each one whole beside its place first: a ferret can be running the file that is replaced. The daemon of a new set starts last, so
+# a set that is not whole never touched the data.
+put_programs_back() {
+  for program in "${keep}"/*; do
+    program="$(basename "${program}")"
+    cp -p "${keep}/${program}" "${bin}/.${program}.back" && mv -f "${bin}/.${program}.back" "${bin}/${program}" || return 1
+  done
 }
 
 # Which build is the newest one, checked. Everything is put beside the folder and not in /tmp: that can be memory, and the whole
@@ -265,9 +291,10 @@ still_stopped() {
   fi
 }
 
-# Room for the copy and as much again left over (a full disk would stop Ferretry itself), and 2 GB for the new version on its way.
+# Room for the copy and as much again left over (a full disk would stop Ferretry itself), and 3 GB for the new version on its way
+# and the programs from before.
 need_space() {
-  needed="$({ du -sk "${home}" 2>/dev/null || true; } | awk '{ print $1 * 2 + 2097152 }')"
+  needed="$({ du -sk "${home}" 2>/dev/null || true; } | awk '{ print $1 * 2 + 3145728 }')"
   free="$(df -Pk "$(dirname "${home}")" | awk 'NR == 2 { print $4 }')"
   [ "${free}" -gt "${needed}" ] || fail "not enough free disk space: $((needed / 1024)) MB needed, $((free / 1024)) MB free"
 }
@@ -294,6 +321,12 @@ finish() {
   trap '' INT HUP TERM
   trap - EXIT
   set +e
+  if [ -n "${keep}" ] && [ "${status}" != 0 ] && ! same_programs; then
+    if put_programs_back; then
+      back=yes
+      said="The installer did not finish, so the programs from before are back. Your data was not changed, and a copy of it is at ${copy}. Run this line again"
+    fi
+  fi
   # After anything but a good end it is started again without a look first: a stop that Ctrl-C cut off goes on by itself, so a
   # Ferretry that still answers now can be off a second later.
   if [ "${stopped}" = yes ] && { [ "${status}" != 0 ] || ! runs_well; }; then
@@ -308,6 +341,9 @@ finish() {
       verdict="${verdict/✅/❌}"
       said="${said%.}. But Ferretry does not run as it should yet. Wait a minute and run fy daemon status. If it is off or outside its service, run fy daemon restart"
     fi
+  fi
+  if [ -n "${keep}" ]; then
+    if [ "${status}" = 0 ] || [ "${back}" = yes ]; then rm -rf "${keep}"; else said="${said%.}. The programs from before are at ${keep}"; fi
   fi
   if [ "${off}" = yes ] && ! is_running; then said="${said%.}. Ferretry was off before and still is: fy daemon restart starts it"; fi
   rm -rf "${scratch}" ${work:+"${work}"}

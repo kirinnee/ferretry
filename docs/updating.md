@@ -135,6 +135,8 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
   `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
+- **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
+  line names the folder the old ones are in (`~/.ferretry-before-<date>.programs`). After a good update that folder goes.
 - **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.

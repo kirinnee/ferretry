@@ -274,9 +274,42 @@ describe('installed with the install line', () => {
     expect(ran.code).toBe(1);
     expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED, 'fy daemon restart']);
     expect(ran.last).toMatch(
-      /^❌ NOT done\. The installer did not finish\. .*a copy of it from before is at .*-before-/u,
+      /^❌ NOT done\. The installer did not finish, so the programs from before are back\. .*a copy of it is at .*-before-/u,
     );
     expect(it.running()).toBe(true);
+  });
+
+  const kept = (it: ReturnType<typeof machine>): string[] => it.beside().filter(name => name.endsWith('.programs'));
+
+  test('the installer breaks off with half a program written: the programs from before are back and run', () => {
+    const it = machine({ installer: 'echo half >"$BIN_DIR/fy"; echo half >"$BIN_DIR/fyd"; exit 1' });
+    const ran = it.run();
+    expect(ran.code).toBe(1);
+    expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED, 'fy daemon restart']);
+    expect(ran.last).toStartWith(
+      '❌ NOT done. The installer did not finish, so the programs from before are back. Your data was not changed, and a copy of it is at ',
+    );
+    expect(it.build()).toBe('fyd old');
+    expect(it.running()).toBe(true);
+    expect(kept(it)).toEqual([]);
+  });
+
+  test('all the new programs are in but do not run: they stay, and the last line says where the old ones are', () => {
+    const it = machine({
+      installer: `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-preview/${ARCHIVE}" -C "$BIN_DIR"; printf '#!${BASH}\nexit 1\n' >"$BIN_DIR/fy"; cp "$BIN_DIR/fy" "$TMPDIR/programs/fy"; exit 1`,
+    });
+    const ran = it.run();
+    expect(ran.code).toBe(1);
+    expect(it.build()).toBe('fyd new');
+    expect(kept(it)).toHaveLength(1);
+    expect(ran.last).toEndWith(`The programs from before are at ${join(it.user, kept(it)[0] ?? '')}.`);
+  });
+
+  test('after a good update the programs from before are not kept: only the copy of the data is', () => {
+    const it = machine();
+    expect(it.run().code).toBe(0);
+    expect(it.beside()).toHaveLength(1);
+    expect(kept(it)).toEqual([]);
   });
 
   test('the copy fails: no installer, Ferretry runs again, and a half copy never has a good name', () => {

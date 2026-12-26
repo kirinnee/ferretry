@@ -187,6 +187,7 @@ describe('the door of a computer on the preview', () => {
     const { it, world } = updates();
     const both = await Promise.all([it.start(), it.start()]);
     expect(both.map(door => door.running)).toEqual([true, true]);
+    expect(world.asked).toBe(0); // a press waits for no look at GitHub
     expect((await it.start()).running).toBe(true);
     expect(world.launched).toBe(1);
   });

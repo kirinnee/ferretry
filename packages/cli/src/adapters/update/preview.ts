@@ -68,6 +68,10 @@ function previewDepsOf(machine: PreviewMachine, inputs: PreviewInputs): PreviewU
   };
 }
 
+/** `folder` first, and once: what this one starts keeps its `PATH` in the service, and every update would add one more. */
+const firstOnPath = (folder: string, path: string): string =>
+  [folder, ...path.split(':').filter(entry => entry !== folder)].join(':');
+
 /** Hands each whole line of `stream` to `say`. */
 async function lines(stream: ReadableStream<Uint8Array>, say: (line: string) => void): Promise<void> {
   const decoder = new TextDecoder();
@@ -102,7 +106,7 @@ export async function runPreviewScript(
     const clean = previewUpdateEnvironment(environment);
     const child = Bun.spawn(['bash', '-p', file, ...job.args], {
       cwd: folder,
-      env: { ...clean, ...job.variables, PATH: `${job.bin}:${clean.PATH ?? '/usr/bin:/bin'}` },
+      env: { ...clean, ...job.variables, PATH: firstOnPath(job.bin, clean.PATH ?? '/usr/bin:/bin') },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',

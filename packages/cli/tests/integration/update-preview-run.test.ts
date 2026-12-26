@@ -32,7 +32,7 @@ describe('runPreviewScript', () => {
       { script: 'update.sh', args: [], bin, variables: { FY_UPDATE_STAMP: '7' } },
       {
         HOME: home,
-        PATH: '/usr/bin:/bin',
+        PATH: `/usr/bin:${bin}:/bin:${bin}`,
         BASH_ENV: '/tmp/other',
         FY_INSTALL_RELEASES_URL: 'https://elsewhere.example',
         FY_DAEMON_BIN: '/tmp/other',

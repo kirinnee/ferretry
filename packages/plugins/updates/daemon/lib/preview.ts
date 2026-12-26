@@ -84,6 +84,10 @@ export class PreviewUpdates {
   async door(): Promise<UpdateDoor> {
     const way = await this.#found(LOOK_AGAIN_MS);
     if (way !== undefined) await this.#look(LOOK_AGAIN_MS);
+    return await this.#say(way);
+  }
+
+  async #say(way: PreviewWay | undefined): Promise<UpdateDoor> {
     const [run, report] = await Promise.all([this.#options.launcher.run(), this.#options.documents.readReport()]);
     return {
       door: 1,
@@ -104,7 +108,8 @@ export class PreviewUpdates {
       this.#starting = undefined;
     });
     await this.#starting;
-    return await this.door();
+    // Without another look at GitHub: a press is answered at once, before the daemon is stopped.
+    return await this.#say(way);
   }
 
   async #launch(): Promise<void> {
