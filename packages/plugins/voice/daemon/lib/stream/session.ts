@@ -24,6 +24,7 @@ import {
   type VoiceTurn,
   decodeSpeakerFrame,
   decodeUplinkUnit,
+  hasStopWord,
   isStopWordOnly,
   loneWords,
   LEVEL_DROP_CODE,
@@ -514,7 +515,10 @@ export class VoiceStream implements SocketHandler {
     if (this.spansHole()) return this.failTurn('engine_behind');
     this.seenLength = at;
     this.mutesSeen = mutes;
-    if (this.speaker.gating) this.speaker.liveQuiet(this.turn, this.samples.slice(this.turnStart, at));
+    if (this.speaker.gating) {
+      const saying = this.words?.turn === this.turn ? this.words.text : '';
+      this.speaker.liveQuiet(this.turn, this.samples.slice(this.turnStart, at), this.overReply, hasStopWord(saying));
+    }
     const last = spans[spans.length - 1];
     const spoken = last === undefined ? this.lastSpeechEnd : Math.max(this.lastSpeechEnd, from + last.end);
     this.lastSpeechEnd = this.speaker.limit(spoken, this.turnStart);
@@ -624,7 +628,7 @@ export class VoiceStream implements SocketHandler {
     }
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Sound far softer than the person's own turns of this call is no message, whoever made it (`level-gate.ts`): kept for "That was me".
-    if (this.speaker.tooQuiet(turn, text)) {
+    if (this.speaker.tooQuiet(turn, text, this.overReply)) {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: LEVEL_DROP_CODE });
     }

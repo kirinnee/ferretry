@@ -132,6 +132,14 @@ describe('the setting reaches the start record', () => {
     expect(q('[data-speaker-ask]')).toBeNull();
   });
 
+  test('with the lock off a far-too-quiet turn (the machine says "locked, other voice" for it) draws no "Locked to your voice"', async () => {
+    const r = rig({});
+    await begin(r);
+    await hear(r, { speaker: { lock: 'locked', verdict: 'other' } });
+    expect(q('[data-speaker-mark]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Locked to your voice');
+  });
+
   test('turned on in Settings ("Only my voice"): the stream starts with speaker "on"', async () => {
     const r = rig({ lockToMyVoice: true });
     await begin(r);

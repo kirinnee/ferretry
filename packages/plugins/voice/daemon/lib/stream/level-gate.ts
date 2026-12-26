@@ -3,7 +3,7 @@ import { UNIT_SAMPLES } from '../../../contract/index.ts';
 /**
  * THE LEVEL GATE (lori's order 2026-12-26, measured in `tests/realworld/voice-noise-pause`): sound far softer than the person's own turns
  * neither stops the answer nor becomes a message. It judges NO voice: it only compares loudness. The loudness of a turn is the mean of its
- * twelve loudest 40 ms units (its loudest half second); the reference is the median of the last {@link HISTORY} turns this call sent.
+ * five loudest 40 ms units (its loudest fifth of a second, so a short word is not made softer by the quiet before it); the reference is the median of the last {@link HISTORY} turns this call sent.
  * With none sent yet there is no limit, so the person's first words are never lost. Pure and total; logs nothing.
  */
 
@@ -11,13 +11,13 @@ import { UNIT_SAMPLES } from '../../../contract/index.ts';
 export const LEVEL_GATE_DB = 15;
 /** How many sent turns the reference is the median of. */
 export const HISTORY = 5;
-/** Units that make "the loudest half second". */
-const LOUDEST_UNITS = 12;
+/** Units that make "the loudest moment": 200 ms, so "No" or "Stop" (4 or 5 loud units) counts as loud as the sentence around it. */
+const LOUDEST_UNITS = 5;
 /** Quiet turns remembered for a claim. */
 const KEPT = 8;
 
-/** The loudest half second of `samples` (RMS of 40 ms units, mean of the twelve loudest); 0 for no sound. */
-export function loudestHalfSecond(samples: Float32Array): number {
+/** The loudest moment of `samples` (RMS of 40 ms units, mean of the five loudest); 0 for no sound. */
+export function loudestMoment(samples: Float32Array): number {
   const units: number[] = [];
   for (let at = 0; at + UNIT_SAMPLES <= samples.length; at += UNIT_SAMPLES) {
     let energy = 0;

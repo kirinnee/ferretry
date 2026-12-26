@@ -1,6 +1,12 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { type HeardWord, isStopWordOnly, type StreamStart, type TurnDecode } from '../../../contract/index.ts';
+import {
+  type HeardWord,
+  hasStopWord,
+  isStopWordOnly,
+  type StreamStart,
+  type TurnDecode,
+} from '../../../contract/index.ts';
 import { STREAM_SAMPLE_RATE } from '../../../contract/stream.ts';
 import {
   type ClaimOutcome,
@@ -28,7 +34,7 @@ import { ClaimLog } from '../speaker/claim-log.ts';
 import { EmbedLane } from '../speaker/embed-lane.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
 import { LEAD_IN, SECOND } from './samples.ts';
-import { LevelGate, loudestHalfSecond } from './level-gate.ts';
+import { LevelGate, loudestMoment } from './level-gate.ts';
 import { StopSeen } from './stop-seen.ts';
 import { TapCut } from './tap-cut.ts';
 import { bareStopFields, stopInOtherTurn, stopIsCallers } from './stop-verdict.ts';
@@ -102,7 +108,9 @@ export class SpeakerGate {
   /** Sound far softer than the person's own turns (`level-gate.ts`): what this call has sent, and the turn the live check calls too quiet. */
   private readonly level = new LevelGate();
   private quietTurn: number | undefined;
-  /** The loudest half second of the open turn at the last look (every tick while it is heard): what the turn's end is judged by, since a turn another voice ended early is cut short. */
+  /** The turn before this one was held as too quiet: this one is never held (never two in a row: a person who is not heard says it again). */
+  private lastHeld = false;
+  /** The loudest moment of the open turn at the last look (every tick while it is heard): what the turn's end is judged by, since a turn another voice ended early is cut short. */
   private turnLevel = 0;
   private audioMs = 0;
   /** The audio handed to the engine so far (ms): the clock the engine's words and the windows share. */
@@ -185,24 +193,34 @@ export class SpeakerGate {
    * calls it another voice's, so it makes no pause and its words stop nothing (the page's lock rules, `barge-speaker.ts`). The moment it is
    * louder the snapshot goes back to saying nothing of it, and it is an ordinary turn with all its words from the start.
    */
-  liveQuiet(turn: number, audio: Float32Array): void {
+  liveQuiet(turn: number, audio: Float32Array, overReply: boolean, stopWord: boolean): void {
     if (!this.reports) return;
-    this.turnLevel = loudestHalfSecond(audio);
-    this.quietTurn = this.level.quiet(this.turnLevel) ? turn : undefined;
+    this.turnLevel = loudestMoment(audio);
+    this.quietTurn = this.holds(overReply, stopWord, this.turnLevel) ? turn : undefined;
+  }
+
+  /**
+   * Whether a turn this loud is held back: only one that began over the answer (in silence the person is always heard: they may have moved
+   * away from the phone), not right after a held one, never one that says a stop word, and only when far softer than the person's own.
+   */
+  private holds(overReply: boolean, stopWord: boolean, level: number): boolean {
+    return overReply && !stopWord && !this.lastHeld && this.level.quiet(level);
   }
 
   /**
    * The turn has ended with words that would be sent. True when it is far softer than the person's own turns of this call: then it is
    * NOT sent and its words are kept for "That was me". Otherwise it counts as one of the person's. Logs the difference in dB, never a word.
    */
-  tooQuiet(turn: number, words: string): boolean {
+  tooQuiet(turn: number, words: string, overReply: boolean): boolean {
     if (!this.reports) return false;
     const level = this.turnLevel;
-    if (!this.level.quiet(level)) {
+    if (!this.holds(overReply, hasStopWord(words), level)) {
       this.quietTurn = undefined;
+      this.lastHeld = false;
       this.level.pass(level);
       return false;
     }
+    this.lastHeld = true;
     this.quietTurn = turn;
     this.level.keep(turn, level);
     this.dropped.keep(turn, words, []);

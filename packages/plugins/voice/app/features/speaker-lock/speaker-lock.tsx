@@ -90,7 +90,9 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
     [stream, ferretId],
   );
 
-  const view = speakerView(speaker, answered, relearning);
+  // The mark, the question and the note are about the voice lock: with this device's lock off they are never drawn (the machine's level
+  // gate reports a far-too-quiet turn as another voice's, which is no lock).
+  const view = speakerView(settings.lockToMyVoice ? speaker : undefined, answered, relearning);
   const ask = view.ask;
   // The question is spoken ONCE per id, by the phone's voice only (the machine's voice speaks it itself).
   useEffect(() => {

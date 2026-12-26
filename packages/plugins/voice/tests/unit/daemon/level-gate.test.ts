@@ -1,17 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { UNIT_SAMPLES } from '../../../contract/index.ts';
-import { HISTORY, LEVEL_GATE_DB, LevelGate, loudestHalfSecond } from '../../../daemon/lib/stream/level-gate.ts';
+import { HISTORY, LEVEL_GATE_DB, LevelGate, loudestMoment } from '../../../daemon/lib/stream/level-gate.ts';
 
 const units = (level: number, count: number): Float32Array =>
   Float32Array.from({ length: UNIT_SAMPLES * count }, (_, index) => (index % 2 === 0 ? level : -level));
 
-describe('loudestHalfSecond', () => {
-  test('is the mean of the twelve loudest 40 ms units; no sound is 0', () => {
-    expect(loudestHalfSecond(new Float32Array(0))).toBe(0);
-    expect(loudestHalfSecond(units(0, 30))).toBe(0);
+describe('loudestMoment', () => {
+  test('is the mean of the five loudest 40 ms units; no sound is 0', () => {
+    expect(loudestMoment(new Float32Array(0))).toBe(0);
+    expect(loudestMoment(units(0, 30))).toBe(0);
     const mixed = new Float32Array([...units(0.01, 20), ...units(0.2, 12)]);
-    expect(loudestHalfSecond(mixed)).toBeCloseTo(0.2, 5);
-    expect(loudestHalfSecond(units(0.1, 5))).toBeCloseTo(0.1, 5);
+    expect(loudestMoment(mixed)).toBeCloseTo(0.2, 5);
+    expect(loudestMoment(units(0.1, 5))).toBeCloseTo(0.1, 5);
   });
 });
 
