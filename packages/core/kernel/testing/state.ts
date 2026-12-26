@@ -18,7 +18,7 @@ import {
   type StateRead,
   type StateVersion,
 } from '../contract/ports.ts';
-import { scanJsonlWindow } from '../host/state/jsonl-scan.ts';
+import { assertRecordSize, scanJsonlWindow } from '../host/state/jsonl-scan.ts';
 import { checkedJsonlBytes } from '../host/state/checked-records.ts';
 import { damageOf } from '../host/state/format.ts';
 
@@ -194,6 +194,18 @@ function lenientLines<Shape>(file: StateFileDef<string, Shape>, text: string): J
 
 function stamp(file: StateFileDef, value: unknown): string {
   return JSON.stringify({ format: file.format, ...(value as object) });
+}
+
+/** The line an `appendAll` or `encodedBytes` makes of a record, refused as the real port refuses it: not its shape, or over the record cap. */
+function checkedLine(file: StateFileDef, value: unknown): string {
+  if (file.schema !== undefined) {
+    const { format: _own, ...bare } = value as Record<string, unknown>;
+    if (!file.schema.safeParse(bare).success && !file.schema.safeParse({ format: file.format, ...bare }).success)
+      throw new TypeError(`state ${file.name}: the value does not satisfy its schema`);
+  }
+  const line = stamp(file, value);
+  assertRecordSize(line);
+  return line;
 }
 
 function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFileDef[]): StatePort {
@@ -378,7 +390,7 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
           before = before.slice(0, start);
         }
       }
-      const text = entries.map(entry => `${stamp(file, entry)}\n`).join('');
+      const text = entries.map(entry => `${checkedLine(file, entry)}\n`).join('');
       folder.files.set(path, `${before}${text}`);
       if (text !== '') folder.landed();
       const begin = encoder.encode(before).byteLength;
@@ -386,7 +398,7 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
     },
     encodedBytes(file, entries) {
       if (file.store !== 'jsonl') throw new TypeError(`state ${file.name}: only a jsonl file is appended to`);
-      return entries.reduce((sum, entry) => sum + new TextEncoder().encode(stamp(file, entry)).byteLength + 1, 0);
+      return entries.reduce((sum, entry) => sum + new TextEncoder().encode(checkedLine(file, entry)).byteLength + 1, 0);
     },
     async *lines(file, name) {
       guard(file);
