@@ -187,6 +187,10 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
       );
   }
   spec.prepareHome?.(home);
+  // A machine WITH a font, unless a case says otherwise (FY_INSTALL_FONTS_ROOT): the older cases never meet the fonts question.
+  const fontsRoot = join(root, 'fonts-root');
+  mkdirSync(join(fontsRoot, 'usr', 'share', 'fonts'), { recursive: true });
+  writeFileSync(join(fontsRoot, 'usr', 'share', 'fonts', 'made-up.ttf'), 'x');
   const ttyFile = join(root, 'tty');
   if (spec.answers !== undefined) writeFileSync(ttyFile, spec.answers);
   const command = spec.realPty
@@ -215,6 +219,7 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
       FY_INSTALL_POLL_SECONDS: '0',
       // The older cases do not ask about git, Chrome or a sign-in window: a case that does sets this to 1 (and a stub shell).
       FY_INSTALL_EXTRAS: '0',
+      FY_INSTALL_FONTS_ROOT: fontsRoot,
       USER: 'tester',
       SHELL: spec.stdoutIsTerminal || spec.realPty ? shell : '/bin/zsh',
       LOG: log,
@@ -540,7 +545,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
   const STUB_SH = [
     'printf \'%s\\n\' "$2" >>"$LOG.extras"',
     "echo '@@begin'",
-    'for id in git chrome x11; do case "$2" in *"one $id "*|*"$id()"*) echo "@@start $id"; echo "@@ok $id" ;; esac; done',
+    'for id in git chrome x11 fonts; do case "$2" in *"one $id "*|*"$id()"*) echo "@@start $id"; echo "@@ok $id" ;; esac; done',
   ].join('\n');
   const EXTRAS = { FY_INSTALL_EXTRAS: '1', FY_INSTALL_EXTRAS_SH: '__TOOLS__/stub-sh' } as const;
   const root = { 'apt-get': 'exit 0', id: 'echo 0', 'stub-sh': STUB_SH, git: null } as const;
@@ -613,6 +618,57 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(result.code).toBe(0);
     expect(result.out).not.toContain('now?');
     expect(extrasLog(result.home)).toBe('');
+  });
+
+  const NO_FONTS = { ...EXTRAS, FY_INSTALL_FONTS_ROOT: '__TOOLS__/no-fonts' } as const;
+
+  test('no font anywhere: the ONE question names fonts too, and the text is the page’s own', async () => {
+    const result = await run({ stubs: { ...root }, answers: 'y\n', env: NO_FONTS });
+    expect(result.out.match(/Install .* now\?/g)).toHaveLength(1);
+    expect(result.out).toContain('Install git, Google Chrome, a sign-in window (Xvfb and x11vnc), fonts now?');
+    expect(extrasLog(result.home)).toBe(scriptFor('apt', ['git', 'chrome', 'x11', 'fonts']) ?? 'NO-SCRIPT');
+  });
+
+  test('only fonts are missing: asked about alone; a font in ~/.local/share/fonts or a fontconfig that names the Nix store counts as one', async () => {
+    const everythingElse = (home: string): void => {
+      for (const dir of ['.nix-profile/bin']) mkdirSync(join(home, dir), { recursive: true });
+      for (const name of ['tmux', 'git', 'google-chrome', 'Xvfb', 'x11vnc'])
+        writeExecutable(join(home, '.nix-profile', 'bin', name), 'exit 0');
+    };
+    const bare = await run({
+      stubs: { ...root, tmux: null },
+      answers: 'y\n',
+      env: NO_FONTS,
+      prepareHome: everythingElse,
+    });
+    expect(bare.out).toContain('Install fonts now?');
+    expect(extrasLog(bare.home)).toBe(scriptFor('apt', ['fonts']) ?? 'NO-SCRIPT');
+    const inHome = await run({
+      stubs: { ...root, tmux: null },
+      answers: 'y\n',
+      env: NO_FONTS,
+      prepareHome: home => {
+        everythingElse(home);
+        mkdirSync(join(home, '.local', 'share', 'fonts'), { recursive: true });
+        writeFileSync(join(home, '.local', 'share', 'fonts', 'mine.otf'), 'x');
+      },
+    });
+    expect(inHome.out).not.toContain('now?');
+    const viaNix = await run({
+      stubs: { ...root, tmux: null },
+      answers: 'y\n',
+      env: NO_FONTS,
+      prepareHome: home => {
+        everythingElse(home);
+        const conf = join(home, '..', 'tools', 'no-fonts', 'etc', 'fonts', 'conf.d');
+        mkdirSync(conf, { recursive: true });
+        writeFileSync(
+          join(conf, '50-nix.conf'),
+          '<fontconfig><dir>/nix/store/abc-fonts/share/fonts</dir></fontconfig>',
+        );
+      },
+    });
+    expect(viaNix.out).not.toContain('now?');
   });
 
   test('a Mac with Homebrew: git and Chrome in the one question, no sign-in window (there is none for a Mac), run as the person', async () => {

@@ -1,5 +1,5 @@
 /**
- * The text the installer runs for git, Chrome and a sign-in window is the text the app's Computer tools page runs for the same tools:
+ * The text the installer runs for git, Chrome, a sign-in window and fonts is the text the app's Computer tools page runs for the same tools:
  * ONE table (`tool-recipes.ts`), spelled again in `install.sh` because that is plain `sh` and cannot import it. This file runs the
  * installer's `tools_script`, manager by manager and for every set of tools, and requires exactly the table's text.
  */
@@ -41,6 +41,9 @@ const SETS: readonly (readonly ToolId[])[] = [
   ['git', 'x11'],
   ['chrome', 'x11'],
   ['git', 'chrome', 'x11'],
+  ['fonts'],
+  ['x11', 'fonts'],
+  ['git', 'chrome', 'x11', 'fonts'],
 ];
 
 describe('the installer runs the daemon’s own text for git, Chrome and a sign-in window', () => {
@@ -50,7 +53,7 @@ describe('the installer runs the daemon’s own text for git, Chrome and a sign-
     ['brew', 'brew'],
   ] as const) {
     for (const ids of SETS) {
-      if (manager === 'brew' && ids.includes('x11')) continue;
+      if (manager === 'brew' && (ids.includes('x11') || ids.includes('fonts'))) continue;
       test(`${manager}: ${ids.join(' + ')}`, () => {
         expect(installerText(library(), key, ids)).toBe(scriptFor(manager, ids) ?? 'NO-SCRIPT');
       });

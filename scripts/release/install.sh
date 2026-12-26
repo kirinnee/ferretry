@@ -152,6 +152,11 @@ tools_apt_x11() {
 one x11 $apt install -y xvfb x11vnc
 FY_TOOLS_EOF
 }
+tools_apt_fonts() {
+  cat <<'FY_TOOLS_EOF'
+one fonts $apt install -y fonts-liberation
+FY_TOOLS_EOF
+}
 tools_prelude_dnf() {
   cat <<'FY_TOOLS_EOF'
 exec </dev/null
@@ -186,6 +191,11 @@ tools_dnf_x11() {
 one x11 dnf install -y xorg-x11-server-Xvfb x11vnc
 FY_TOOLS_EOF
 }
+tools_dnf_fonts() {
+  cat <<'FY_TOOLS_EOF'
+one fonts dnf install -y liberation-fonts
+FY_TOOLS_EOF
+}
 tools_prelude_brew() {
   cat <<'FY_TOOLS_EOF'
 exec </dev/null
@@ -211,7 +221,7 @@ echo '@@end'
 FY_TOOLS_EOF
 }
 
-# The whole text for one manager (apt, dnf or brew) and some tool ids (git, chrome, x11), in the page's order.
+# The whole text for one manager (apt, dnf or brew) and some tool ids (git, chrome, x11, fonts), in the page's order.
 tools_script() {
   "tools_prelude_$1"
   for tool_id in $2; do
@@ -230,33 +240,50 @@ tool_here() {
   command -v "$1" >/dev/null 2>&1 || [ -x "${HOME}/.nix-profile/bin/$1" ] || [ -x "${HOME}/.local/bin/$1" ]
 }
 
-# Sets missing_git, missing_chrome and missing_x11 (1 = missing) and extra_ids ("git chrome x11", or fewer). These
-# three are recommended, never required: the install goes on without them. git is judged as git_is_usable does (a Mac's stub is never run).
+# Whether this Linux computer has any font a browser could draw text with: the same look as the app's (a font file below the usual
+# folders, or fontconfig naming the Nix store). FY_INSTALL_FONTS_ROOT moves every folder below another root, for the tests only.
+fonts_here() {
+  fonts_root="${FY_INSTALL_FONTS_ROOT:-}"
+  command -v find >/dev/null 2>&1 || return 0
+  grep -qs '<dir>/nix/store/' "${fonts_root}"/etc/fonts/conf.d/*.conf 2>/dev/null && return 0
+  for font_dir in "${fonts_root}/usr/share/fonts" "${fonts_root}/usr/local/share/fonts" "${fonts_root}/run/current-system/sw/share/X11/fonts" "${HOME}/.local/share/fonts" "${HOME}/.fonts"; do
+    [ -d "${font_dir}" ] || continue
+    [ -z "$(find -L "${font_dir}" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) 2>/dev/null | head -n 1)" ] || return 0
+  done
+  return 1
+}
+
+# Sets missing_git, missing_chrome, missing_x11 and missing_fonts (1 = missing) and extra_ids ("git chrome x11 fonts", or fewer). These
+# are recommended, never required: the install goes on without them. git is judged as git_is_usable does (a Mac's stub is never run).
 find_extras() {
   missing_git=0
   missing_chrome=0
   missing_x11=0
+  missing_fonts=0
   git_is_usable || missing_git=1
   if [ "${os}" = "darwin" ]; then
     [ -d "/Applications/Google Chrome.app" ] || tool_here google-chrome || missing_chrome=1
   else
     tool_here google-chrome || tool_here google-chrome-stable || tool_here chromium || tool_here chromium-browser || missing_chrome=1
     { tool_here Xvfb && tool_here x11vnc; } || missing_x11=1
+    fonts_here || missing_fonts=1
   fi
   extra_ids=""
   [ "${missing_git}" != 1 ] || extra_ids="git"
   [ "${missing_chrome}" != 1 ] || extra_ids="${extra_ids:+${extra_ids} }chrome"
   [ "${missing_x11}" != 1 ] || extra_ids="${extra_ids:+${extra_ids} }x11"
+  [ "${missing_fonts}" != 1 ] || extra_ids="${extra_ids:+${extra_ids} }fonts"
 }
 
-# Sets names_out to the plain names of tool ids ("git chrome x11") with ", " between them.
+# Sets names_out to the plain names of tool ids ("git chrome x11 fonts") with ", " between them.
 names_of() {
   names_out=""
   for tool_id in $1; do
     case "${tool_id}" in
     git) tool_name="git" ;;
     chrome) tool_name="Google Chrome" ;;
-    *) tool_name="a sign-in window (Xvfb and x11vnc)" ;;
+    x11) tool_name="a sign-in window (Xvfb and x11vnc)" ;;
+    *) tool_name="fonts" ;;
     esac
     names_out="${names_out:+${names_out}, }${tool_name}"
   done
@@ -288,11 +315,11 @@ find_extras_installer() {
   return 0
 }
 
-# The ids (git, chrome, x11) of what is missing that this manager has a recipe for.
+# The ids (git, chrome, x11, fonts) of what is missing that this manager has a recipe for.
 extras_for_pm() {
   extras_wanted=""
   for tool_id in ${extra_ids}; do
-    [ "${tool_id}" = "x11" ] && [ "${extras_pm}" = "brew" ] && continue
+    case "${tool_id}" in x11 | fonts) [ "${extras_pm}" = "brew" ] && continue ;; esac
     extras_wanted="${extras_wanted:+${extras_wanted} }${tool_id}"
   done
 }
@@ -335,11 +362,17 @@ x11_hint() {
   echo "ℹ️  A sign-in window (Xvfb and x11vnc) is optional: it is for websites that need a real window. Settings, Computer tools in the app shows how."
 }
 
+fonts_hint() {
+  [ "${missing_fonts:-0}" = 1 ] || return 0
+  echo "ℹ️  Fonts are optional: without one, browser pages are drawn empty. Settings, Computer tools in the app shows how."
+}
+
 extras_hint() {
   find_extras
   git_hint
   chrome_hint
   x11_hint
+  fonts_hint
 }
 
 # ---- asking -----------------------------------------------------------------------------------------------
