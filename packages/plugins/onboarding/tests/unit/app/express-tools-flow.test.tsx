@@ -12,6 +12,7 @@ import {
 import type { InstallJob, ToolsView } from '../../../contract/index.ts';
 import { ToolsViewSchema } from '../../../contract/index.ts';
 import { ExpressFlow } from '../../../app/features/express/express-flow.tsx';
+import { tmuxOf } from '../../../app/features/express/express-tools.ts';
 import { helloMachine } from '../../fixtures/express-machine.ts';
 
 ensureDom();
@@ -38,15 +39,19 @@ const dropView = async (): Promise<void> => {
 };
 const find = (selector: string): HTMLElement | null => view?.container.querySelector<HTMLElement>(selector) ?? null;
 const text = (): string => view?.container.textContent ?? '';
-/** Real turns of the loop with the page's clock moving a little each time. */
-const wait = (ms = 60): Promise<void> =>
-  interact(async () => {
+/** The page's clock moves in steps of 100 ms, each in its own act, so a timer that a render starts is really started before the clock goes on. */
+const wait = async (ms = 60): Promise<void> => {
+  const turns = async (): Promise<void> => {
     for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
-    for (let left = ms; left > 0; left -= 10) {
-      clock?.advance(Math.min(10, left));
-      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
-    }
-  });
+  };
+  await interact(turns);
+  for (let left = ms; left > 0; left -= 100) {
+    await interact(async () => {
+      clock?.advance(Math.min(100, left));
+      await turns();
+    });
+  }
+};
 const press = async (selector: string): Promise<void> => {
   await interact(() => {
     const target = find(selector);
@@ -111,32 +116,45 @@ const job = (state: InstallJob['state'], tools: InstallJob['tools'], more: Parti
 });
 
 type Call = ReturnType<typeof helloMachine>['client'];
-/** The made-up machine plus the programs routes: what the read says, what a press does. */
+interface Stand {
+  view: ToolsView | undefined;
+  presses: { tools: unknown; password: unknown }[];
+  onPress?: (body: { tools: string[] }) => InstallJob;
+  /** The press is not answered until this settles (the passkey question). */
+  holdPress?: Promise<void>;
+  /** The first read is not answered until this settles. */
+  holdRead?: Promise<void>;
+  /** A pause the machine keeps until this time (ms), then forgets (the job keeps saying "paused"). */
+  pauseEnds?: number;
+}
+/** The made-up machine plus the programs routes: it behaves like the daemon, which keeps its LAST finished job until the next press. */
 function machineWithTools(first: ToolsView | undefined) {
   const machine = helloMachine();
-  const state: {
-    view: ToolsView | undefined;
-    presses: { tools: unknown; password: unknown }[];
-    onPress?: (body: { tools: string[] }) => InstallJob;
-  } = {
-    view: first,
-    presses: [],
-  };
+  const state: Stand = { view: first, presses: [] };
   const client: Call = {
     ...machine.client,
     call: (async (route: string, init: { params?: object; body?: unknown } = {}) => {
       if (route === 'GET /v1/onboarding/tools') {
+        await state.holdRead;
         if (state.view === undefined) throw new Error('not served');
-        return state.view;
+        if (state.pauseEnds === undefined || state.view.password === undefined) return state.view;
+        const { pausedUntil: _gone, ...plain } = state.view.password;
+        return {
+          ...state.view,
+          password:
+            Date.now() < state.pauseEnds ? { ...plain, pausedUntil: new Date(state.pauseEnds).toISOString() } : plain,
+        };
       }
       if (route === 'POST /v1/onboarding/tools/install') {
         const body = init.body as { tools: string[]; password?: string };
         state.presses.push({ tools: body.tools, password: body.password });
+        await state.holdPress;
         const started =
           state.onPress?.(body) ??
           job(
             'running',
             body.tools.map(id => ({ id, state: 'waiting' }) as never),
+            { id: `tools-${state.presses.length}` },
           );
         if (state.view !== undefined) state.view = { ...state.view, job: started };
         return started;
@@ -412,5 +430,208 @@ describe('the working page (E4) and one line for you (E6)', () => {
     expect(find('[data-express-tasks]')?.textContent ?? '').not.toContain('Installing');
     expect(state.presses).toEqual([]);
     expect(machine.starts).toHaveLength(1);
+  });
+});
+
+const gateOf = (): { open: Promise<void>; release: () => void } => {
+  let release = (): void => {};
+  const open = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  return { open, release };
+};
+const installingJob = (id: string): InstallJob =>
+  job(
+    'running',
+    [
+      { id: 'tmux', state: 'installing' },
+      { id: 'git', state: 'waiting' },
+    ],
+    { id },
+  );
+
+describe('the machine keeps its LAST job until the next press (what the daemon does)', () => {
+  const asks = () => machineWithTools(viewOf(MISSING, { password: PASSWORD }));
+
+  it('a wrong password, then the right one: the old refused job is not sudo’s answer to the second press', async () => {
+    const { client, state } = asks();
+    state.onPress = () =>
+      state.presses.length === 1
+        ? job(
+            'finished',
+            MISSING.map(item => ({ id: item.id, state: 'failed' }) as never),
+            {
+              id: 'tools-1',
+              refused: 'wrong-password',
+              triesLeft: 2,
+            },
+          )
+        : installingJob('tools-2');
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await typeInto('wrong');
+    await pressLabel('Install');
+    expect(find('[data-tools-wrong-password]')?.textContent).toContain('2 tries left');
+    // the second press waits at the passkey question: the old refused job must not end the wait, nor the ten seconds start
+    const hold = gateOf();
+    state.holdPress = hold.open;
+    await typeInto('right');
+    await pressLabel('Install');
+    await wait(12_000);
+    expect(state.presses).toHaveLength(2);
+    expect(text()).toContain('Your computer’s password');
+    hold.release();
+    await wait(1_500);
+    expect(text()).toContain('What do you have?');
+    expect(find('[data-express-installing]')?.textContent).toBe('tmux and git are installing. You can go on.');
+  });
+
+  it('any older finished job is not an answer either, and the ten seconds start when the press is accepted', async () => {
+    const { client, state } = machineWithTools(
+      viewOf(MISSING, { password: PASSWORD, job: job('finished', [{ id: 'git', state: 'here' }], { id: 'tools-0' }) }),
+    );
+    await draw(client);
+    await press('[data-express-go="express"]');
+    const hold = gateOf();
+    state.holdPress = hold.open;
+    await typeInto('right');
+    await pressLabel('Install');
+    await wait(12_000);
+    expect(text()).toContain('Your computer’s password');
+    hold.release();
+    await wait(5_000);
+    // sudo has not said anything yet: still waiting
+    expect(text()).toContain('Your computer’s password');
+    await wait(6_000);
+    expect(text()).toContain('What do you have?');
+  });
+
+  it('after a pause the field comes back: once the machine says the pause is over the old "paused" job no longer counts', async () => {
+    const { client, state } = asks();
+    state.onPress = () => {
+      state.pauseEnds = Date.now() + 20_000;
+      return job(
+        'finished',
+        MISSING.map(item => ({ id: item.id, state: 'failed' }) as never),
+        {
+          id: 'tools-1',
+          refused: 'paused',
+        },
+      );
+    };
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await typeInto('wrong');
+    await pressLabel('Install');
+    await wait(1_000);
+    expect(find('[data-tools-paused]')).not.toBeNull();
+    expect(field()).toBeNull();
+    await wait(25_000);
+    expect(find('[data-tools-paused]')).toBeNull();
+    expect(field()).not.toBeNull();
+    // and a new press goes out
+    state.onPress = () => installingJob('tools-2');
+    await typeInto('right');
+    await pressLabel('Install');
+    await wait(1_500);
+    expect(state.presses).toHaveLength(2);
+    expect(text()).toContain('What do you have?');
+  });
+
+  it('from the working page back to the password and on again: the place keeps the company, the login and the key', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    const { client, state, machine } = asks();
+    state.onPress = () => installingJob('tools-1');
+    await draw(client);
+    await wait(500);
+    // nothing chosen in this tab, a password would do: the password page, not the line
+    expect(text()).toContain('Your computer’s password');
+    expect(find('[data-express-line]')).toBeNull();
+    expect(find('[data-express-restarted]')).toBeNull();
+    await typeInto('right');
+    await pressLabel('Install');
+    await wait(1_500);
+    expect(text()).not.toContain('What do you have?');
+    expect(find('[data-express-tasks]')).not.toBeNull();
+    expect(machine.starts).toHaveLength(0);
+    expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '{}')).toEqual(READY);
+  });
+});
+
+describe('the card, the press and the line', () => {
+  it('a press before the first read answered waits for it (at most three seconds) and installs nothing the card did not name', async () => {
+    const { client, state } = machineWithTools(viewOf(MISSING));
+    const hold = gateOf();
+    state.holdRead = hold.open;
+    await draw(client);
+    await press('[data-express-go="express"]');
+    expect(find('[data-express-tools-line]')?.textContent).toBe('Looking at this computer…');
+    expect(text()).toContain('Express or Advanced?');
+    hold.release();
+    await wait(200);
+    // the card now says what it would install; nothing was installed by the first press
+    expect(find('[data-express-tools-line]')?.textContent).toContain('Installs tmux, git and Chrome');
+    expect(state.presses).toEqual([]);
+    expect(text()).toContain('Express or Advanced?');
+  });
+
+  it('a machine that never answers the read: after three seconds Express goes on, as it always did', async () => {
+    const { client, state } = machineWithTools(viewOf(MISSING));
+    state.holdRead = gateOf().open;
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await wait(3_500);
+    expect(text()).toContain('What do you have?');
+    expect(state.presses).toEqual([]);
+  });
+
+  it('a double press on Express sends one request', async () => {
+    const { client, state } = machineWithTools(viewOf(MISSING));
+    const hold = gateOf();
+    state.holdPress = hold.open;
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await press('[data-express-go="express"]');
+    expect(state.presses).toHaveLength(1);
+    hold.release();
+    await wait(200);
+    expect(state.presses).toHaveLength(1);
+  });
+
+  it('One line for you with no line to run (no known package manager): the tools page’s own words, never "Run this" over nothing', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    sessionStorage.setItem(`${PLACE}:tools`, 'declined');
+    const { client } = machineWithTools(
+      ToolsViewSchema.parse({
+        platform: 'other',
+        manager: 'none',
+        tools: [
+          {
+            id: 'tmux',
+            label: 'tmux',
+            use: 'keeps your ferrets running',
+            need: 'required',
+            state: 'missing',
+            get: { byHand: 'Install tmux with your system’s package manager.' },
+          },
+        ],
+        prelude: [],
+        end: [],
+      }),
+    );
+    await draw(client);
+    await wait(500);
+    expect(text()).toContain('One line for you');
+    expect(text()).toContain('No ferret can start without tmux. Install tmux with your system’s package manager.');
+    expect(text()).not.toContain('Run this in a terminal');
+  });
+});
+
+describe('where tmux stands', () => {
+  it('a job that says tmux is here counts as here even when the row is still old', () => {
+    const old = viewOf([row('tmux', 'tmux', 'required', 'missing')], {
+      job: job('running', [{ id: 'tmux', state: 'here' }]),
+    });
+    expect(tmuxOf(old)).toBe('here');
   });
 });
