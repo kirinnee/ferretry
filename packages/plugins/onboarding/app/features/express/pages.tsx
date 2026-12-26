@@ -46,6 +46,7 @@ function Go({
   icon,
   title,
   line,
+  extra,
   pill,
   onPress,
 }: {
@@ -53,6 +54,8 @@ function Go({
   readonly icon?: ReactNode;
   readonly title: string;
   readonly line: string;
+  /** A second line, only when there is something to say (what Express installs). */
+  readonly extra?: string | undefined;
   readonly pill?: string;
   readonly onPress: () => void;
 }): ReactNode {
@@ -73,6 +76,11 @@ function Go({
           )}
         </span>
         <span className="fy-cc__line">{line}</span>
+        {extra === undefined ? null : (
+          <span className="fy-cc__line fy-ex-go__extra" data-express-tools-line="">
+            {extra}
+          </span>
+        )}
       </span>
       <ChevronRight className="fy-ex-go__arrow" size={20} aria-hidden="true" />
     </button>
@@ -85,34 +93,51 @@ export const LeftBehind = createContext<string | undefined>(undefined);
 /** The labels of the /start steps already walked, drawn in front of Express's own bar (empty: the bar is Express's three alone). */
 export const WalkedBefore = createContext<readonly string[]>([]);
 
-function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
+/** The quiet line under the first line of a page while programs install ("tmux, git and Chrome are installing. You can go on."): the pages after the first question say it. */
+export const ToolsNote = createContext<string | undefined>(undefined);
+
+export function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
   const login = useContext(LeftBehind);
+  const installing = useContext(ToolsNote);
   const progress = withWalkedSteps(props.progress, useContext(WalkedBefore));
+  const note =
+    login === undefined ? (
+      props.note
+    ) : (
+      <p role="status" className="m-0 text-cell leading-base text-muted" data-express-left={login}>
+        The login {login} is still on this computer. You can remove it under Accounts.
+      </p>
+    );
   return (
     <StepPageFrame
       {...props}
       {...(progress === undefined ? {} : { progress })}
-      {...(login === undefined
-        ? {}
-        : {
-            note: (
-              <p role="status" className="m-0 text-cell leading-base text-muted" data-express-left={login}>
-                The login {login} is still on this computer. You can remove it under Accounts.
-              </p>
-            ),
-          })}
-    />
+      {...(note === undefined ? {} : { note })}
+    >
+      {installing === undefined ? null : (
+        <p role="status" className="fy-ex-small" data-express-installing="">
+          {installing}
+        </p>
+      )}
+      {props.children}
+    </StepPageFrame>
   );
 }
 
 /** The first question, and the one page of Express that can be put off: after it, Back is the way out. */
 export function StartPage({
   machine,
+  toolsLine,
+  refused,
   onExpress,
   onAdvanced,
   onSkip,
 }: {
   readonly machine: string | undefined;
+  /** What a press on Express would install ("Installs tmux, git and Chrome. ..."); nothing when nothing is missing. */
+  readonly toolsLine?: string | undefined;
+  /** The press that would install them was refused: the sentence stands under the cards. */
+  readonly refused?: string | undefined;
   readonly onExpress: () => void;
   readonly onAdvanced: () => void;
   readonly onSkip: () => void;
@@ -133,6 +158,7 @@ export function StartPage({
           title="Express"
           pill="Recommended"
           line="Tell us one thing you have. We do the rest."
+          extra={toolsLine}
           onPress={onExpress}
         />
         <Go
@@ -142,6 +168,11 @@ export function StartPage({
           line="Choose the programs, logins and permissions yourself."
           onPress={onAdvanced}
         />
+        {refused === undefined ? null : (
+          <p role="alert" className="fy-ex-said m-0" data-tone="err" data-express-refused="">
+            {refused}
+          </p>
+        )}
       </div>
     </Page>
   );
@@ -516,12 +547,21 @@ export type KeyState =
   | { readonly kind: 'refused' }
   | { readonly kind: 'failed'; readonly words: string };
 
-function Problem({ words }: { readonly words: string }): ReactNode {
+function Problem({ words, onRetry }: { readonly words: string; readonly onRetry?: () => void }): ReactNode {
   return (
-    <p role="alert" className="fy-ex-said" data-tone="err" data-express-problem="">
-      <TriangleAlert size={20} aria-hidden="true" />
-      <span>{words}</span>
-    </p>
+    <div className="flex min-w-0 flex-col gap-2">
+      <p role="alert" className="fy-ex-said" data-tone="err" data-express-problem="">
+        <TriangleAlert size={20} aria-hidden="true" />
+        <span>{words}</span>
+      </p>
+      {onRetry === undefined ? null : (
+        <div>
+          <Button variant="primary" onClick={onRetry} data-express-retry="">
+            Try again
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -692,6 +732,7 @@ export function ReadyPage({
   answer,
   ferret,
   offers,
+  notes,
   onBack,
   onRetry,
   onStart,
@@ -705,6 +746,8 @@ export function ReadyPage({
   /** The name of the ferret that answered. */
   readonly ferret: string | undefined;
   readonly offers: readonly Offer[];
+  /** Quiet lines of the end page: what still installs behind the answer, what did not install and where to try again. */
+  readonly notes?: readonly string[];
   readonly onBack: () => void;
   readonly onRetry: () => void;
   readonly onStart: () => void;
@@ -720,12 +763,7 @@ export function ReadyPage({
       pose={works ? 'cheer' : problem === undefined ? 'think' : 'worried'}
       progress={progressAt(3)}
       {...(works ? {} : { back: { onClick: onBack, disabled: problem === undefined } })}
-      next={
-        works
-          ? { label: 'Start', onClick: onStart }
-          : { label: 'Try again', hidden: problem === undefined, onClick: onRetry }
-      }
-      {...(works ? { quiet: { label: 'Add another', onClick: onMore } } : {})}
+      next={works ? { label: 'Start', onClick: onStart } : NO_NEXT}
     >
       <div className="fy-ex-stack">
         {works ? (
@@ -735,7 +773,19 @@ export function ReadyPage({
         ) : (
           <Tasks tasks={tasks} />
         )}
-        {problem === undefined || works ? null : <Problem words={problem} />}
+        {problem === undefined || works ? null : <Problem words={problem} onRetry={onRetry} />}
+        {(notes ?? []).map(note => (
+          <p key={note} className="fy-ex-small" data-express-note="">
+            {note}
+          </p>
+        ))}
+        {works ? (
+          <div>
+            <Button variant="secondary" onClick={onMore} data-express-more="">
+              Add another
+            </Button>
+          </div>
+        ) : null}
         {works && offers.length > 0 ? (
           <section className="fy-ex-keys" aria-labelledby="fy-ex-offers">
             <h2 id="fy-ex-offers" className="fy-ex-heading">
