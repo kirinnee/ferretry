@@ -98,11 +98,14 @@ describe('a plugin own audit kinds', () => {
       { at: '2026-12-26T10:00:00.000Z', event: 'update.started', outcome: 'succeeded', actor: { kind: 'host' } },
       { at: '2026-12-26T10:00:01.000Z', event: 'security.changed', outcome: 'refused', actor: { kind: 'host' } },
     ];
-    const text = renderAudit({ records, kept: records, keptTotal: records.length, unreadable: 0 } as never);
-    expect(text).toContain('An update was started');
+    const text = renderAudit({ records, kept: [], keptTotal: 0, unreadable: 0 } as never);
+    const lines = text.split('\n');
     expect(text).not.toContain('update.started');
-    expect(text.match(/An update was started/gu)).toHaveLength(1);
-    expect(text).toContain('A security setting was changed');
+    expect(lines.filter(line => line.includes('An update was started') && line.includes('succeeded'))).toHaveLength(1);
+    expect(
+      lines.filter(line => line.includes('A security setting was changed') && line.includes('refused')),
+    ).toHaveLength(1);
+    expect(lines.filter(line => line.includes('An update was started'))).toHaveLength(1);
   });
 });
 

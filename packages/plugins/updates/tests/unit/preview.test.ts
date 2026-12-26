@@ -442,7 +442,15 @@ describe('who may use the door', () => {
     expect(exempt.map(route => route.key)).toEqual(['GET /v1/update-door', 'POST /v1/update-door']);
     const demands = manifest.actions.routes.map((route): readonly [string, unknown] => [route.key, route.capability]);
     expect(demands.filter(([, demand]) => JSON.stringify(demand)?.includes('grantOnly') === true)).toEqual([
-      ['POST /v1/update-door', { capability: 'fleet', axis: 'configure', grantOnly: true }],
+      [
+        'POST /v1/update-door',
+        {
+          capability: 'fleet',
+          axis: 'configure',
+          grantOnly: true,
+          limitedWords: 'This device can read and chat. Update from another one, or at the computer.',
+        },
+      ],
     ]);
   });
 });
