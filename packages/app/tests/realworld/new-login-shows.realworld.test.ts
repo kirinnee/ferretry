@@ -89,7 +89,19 @@ for (const [index, phase] of phases.entries()) {
 
     await addLogin(id);
 
-    await page.waitForSelector(phase.row(id), { timeout: 20_000 });
+    await page.waitForSelector(phase.row(id), { timeout: 20_000 }).catch(async (error: unknown) => {
+      const held = await page.evaluate(() => ({
+        url: location.pathname,
+        tiles: [...document.querySelectorAll('[data-runtime-tile]')].map(node =>
+          node.getAttribute('data-runtime-tile'),
+        ),
+        cards: [...document.querySelectorAll('[data-runtime-card]')].map(node =>
+          node.getAttribute('data-runtime-card'),
+        ),
+        text: document.body.innerText.slice(0, 400),
+      }));
+      throw new Error(`${id} did not show on ${phase.name}: ${JSON.stringify(held)} (${String(error).split('\n')[0]})`);
+    });
     expect(await page.evaluate(() => (window as unknown as { __stay?: number }).__stay)).toBe(1);
     const seen = reads();
     console.log(
