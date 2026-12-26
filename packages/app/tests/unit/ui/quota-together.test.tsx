@@ -129,7 +129,7 @@ describe('what is left, all logins together', () => {
       nothing: 'not-known',
       // A login a check could read: the line says where it is read, as no button is offered here.
       checkIds: ['a'],
-      leftOut: [{ id: 'a', name: 'main', words: 'not known yet' }],
+      leftOut: [{ id: 'a', name: 'main', words: 'not known yet', reason: 'not-measured' }],
       next: undefined,
       refreshes: [],
     });
@@ -368,7 +368,12 @@ describe('Check now, and the words of the NOON round', () => {
     expect(view.container.querySelector('.fy-together__stands')?.textContent).toBe(
       '4 of 6 logins counted, 2 signed out',
     );
-    expect(view.container.querySelector('.fy-together__out > li')?.getAttribute('data-reason')).toBe('signed-out');
+    // A signed-out login is on its own line (not in the list of the rest), in the text colour, name first.
+    expect(view.container.querySelector('.fy-together__signed > li')?.getAttribute('data-reason')).toBe('signed-out');
+    expect(view.container.querySelector('.fy-together__signed > li')?.textContent).toBe('ada: signed out');
+    expect([...view.container.querySelectorAll('.fy-together__out > li')].map(li => li.textContent)).not.toContain(
+      'adasigned out',
+    );
     await view.unmount();
   });
 
