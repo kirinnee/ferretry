@@ -11,7 +11,24 @@
  * `lib/ferret-view.ts`), re-exported here under today's names so the files that read them change no import.
  */
 
-export { Button, cn, ContextMenu, RouteLink, SelectBox, Textarea, useDialogFocus } from '@ferretry/app/ui';
+export {
+  browserClipboardWriter,
+  Button,
+  type ClipboardWriter,
+  cn,
+  ContextMenu,
+  type ContextMenuItem,
+  CopyButton,
+  PageTabs,
+  pagePanelId,
+  pageTabId,
+  RouteLink,
+  SelectBox,
+  Textarea,
+  useBackDismiss,
+  useDialogFocus,
+  useInputModality,
+} from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
   type ChangeReads,
@@ -23,7 +40,9 @@ export {
   databaseName,
   daemonFerretScope,
   daemonOfClient,
+  Markdown,
   NeedLine,
+  type OpenedBy,
   openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
@@ -33,6 +52,7 @@ export {
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
+  type TabMenuGesture,
   useAppHook,
   useLiveRead,
   useNeeds,
@@ -47,10 +67,15 @@ export {
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,
+  useCloseOverlay,
+  useOverlayOwnChat,
+  useOwnOverlayHead,
   useOptionalRouter,
   usePluginOff,
   useRouter,
   useScreenHref,
+  useSwallowLiftClick,
+  useTabMenuGesture,
 } from '@ferretry/app';
 
 export {

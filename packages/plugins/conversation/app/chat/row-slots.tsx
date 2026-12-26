@@ -149,11 +149,16 @@ export function RowBodySlot({
   id,
   text,
   onItsWay = false,
+  by,
+  frame,
   fallback,
 }: {
   readonly id: string;
   readonly text: string;
   readonly onItsWay?: boolean;
+  /** Who wrote the text when it is not the person (`ConversationRowBodyProps`). */
+  readonly by?: 'board';
+  readonly frame?: (body: ReactNode) => ReactNode;
   readonly fallback: ReactNode;
 }) {
   const place = useContext(RowSlotContext);
@@ -161,6 +166,8 @@ export function RowBodySlot({
   const props: Omit<ConversationRowBodyProps, 'fallback'> = {
     entry: { id, kind: 'user', text },
     ...(onItsWay ? { onItsWay: true } : {}),
+    ...(by === undefined ? {} : { by }),
+    ...(frame === undefined ? {} : { frame: frame as (body: unknown) => unknown }),
   };
   return (
     <PanelReplace

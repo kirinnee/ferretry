@@ -36,6 +36,7 @@ import {
 } from '../../../contract/index.ts';
 import { hostAssembly, runtimesDaemon, type RuntimesAssembly } from '../../../daemon/index.ts';
 import { GenericRuntimes } from '../../../daemon/lib/generic-runtime.ts';
+import { installFailureSentence } from '../../../app/features/import-kit/install-failure.ts';
 import { cleanupWorlds, fleetWorld } from '../support/fleet-world.ts';
 
 const hosts: TestHost[] = [];
@@ -794,6 +795,9 @@ test('login capability, sign-in and empty discovery prevent native launch, and i
 
 test('native runtime compatibility is checked before any login status or credential-store read', async () => {
   const f = await fixture();
+  // The daemon's own first reading of the runtimes (to tell the views what moves) is over before the reads are watched.
+  await f.host.settle();
+  await new Promise(resolve => setTimeout(resolve, 0));
   let reads = 0;
   const destinations: string[] = [];
   f.logins.get = async () => {
@@ -2396,4 +2400,23 @@ describe('native tools: a FIRST runtime file over another login’s own runtime 
     const applied = await f.apply(staged.json<{ id: string }>().id);
     expect([applied.status, applied.status === 403 ? 'asked' : '']).toEqual([200, '']);
   });
+});
+
+test('a blocked download, as the daemon words it, reaches the card as words a person can act on (both sides, one chain)', async () => {
+  for (const [raw, where, code] of [
+    ['getaddrinfo EAI_AGAIN storage.googleapis.com', 'storage.googleapis.com', 'EAI_AGAIN'],
+    ['ECONNREFUSED: Unable to connect. Is the computer able to access the url?', 'the download server', 'ECONNREFUSED'],
+  ] as const) {
+    const f = await fixture({ noInstall: true, installer: true, installerFails: raw });
+    f.installed(false);
+    const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+      body: { harnesses: ['fourth'] },
+    });
+    const outcome = answered.json<{ outcomes: Parameters<typeof installFailureSentence>[1][] }>().outcomes[0];
+    // The daemon's reason and its log line stay as they are: its own words in front of the raw error.
+    expect(outcome?.reason).toBe(`Fourth could not be installed: ${raw}`);
+    expect(installFailureSentence('Fourth', outcome as never, true)).toBe(
+      `Fourth could not be installed: this computer could not reach ${where}. Check its internet connection, or whether a firewall or proxy blocks that address, then try again. (${code})`,
+    );
+  }
 });

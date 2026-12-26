@@ -169,10 +169,17 @@ const AGY: HarnessView = {
 };
 
 describe('a tool that signs in through its own CLI on this machine', () => {
-  it('gets a row when it is ticked and installed, and not when it is missing', () => {
+  it('gets a row when it is ticked and installed, and a card row when it is missing', () => {
     expect(tickedKeys({ agentsOn: 'antigravity,codex' }, [AGY, CODEX])).toEqual(['antigravity', 'codex']);
     const missing: HarnessView = { ...AGY, install: { found: false, reason: 'no' } };
-    expect(tickedKeys({ agentsOn: 'antigravity' }, [missing])).toEqual([]);
+    expect(tickedKeys({ agentsOn: 'antigravity' }, [missing])).toEqual(['antigravity']);
+    // Never silent: a ticked tool that is not here has a row whose card installs it, and it holds Next until it is.
+    const rows = rowsOf([missing], { agentsOn: 'antigravity' }, list());
+    expect(rows.map(row => row.state.kind)).toEqual(['missing']);
+    expect(blocksNext(rows[0] as SignInRow)).toBe(true);
+    expect(holdWords(rows)).toBe('Install Antigravity, or press Skip for now.');
+    const unread: HarnessView = { key: 'antigravity', label: 'Antigravity', signIn: 'machine' };
+    expect(rowsOf([unread], { agentsOn: 'antigravity' }, list()).map(row => row.state.kind)).toEqual(['missing']);
     expect(tickedKeys({}, [AGY])).toEqual(['antigravity']);
   });
 
@@ -190,8 +197,10 @@ describe('a tool that signs in through its own CLI on this machine', () => {
   it('is shown on the page, but never holds Next (Ferretry cannot read the keyring) and is never named in the hold sentence', () => {
     const rows = rowsOf([AGY, CODEX], { agentsOn: 'antigravity,codex' }, list());
     expect(nothingToAsk(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
-    expect(blocksNext(rows[0] as SignInRow)).toBe(false);
-    expect(blocksNext(rows[1] as SignInRow)).toBe(true);
+    // Codex stands before Antigravity in the one tool order.
+    expect(rows.map(row => row.key)).toEqual(['codex', 'antigravity']);
+    expect(blocksNext(rows[0] as SignInRow)).toBe(true);
+    expect(blocksNext(rows[1] as SignInRow)).toBe(false);
     expect(holdWords(rows)).toBe('Sign in to Codex, or press Skip for now.');
     expect(rows.some(blocksNext)).toBe(true);
     expect(rowsOf([AGY], { agentsOn: 'antigravity' }, list()).some(blocksNext)).toBe(false);
@@ -210,12 +219,12 @@ describe('a tool that signs in through its own CLI on this machine', () => {
 describe('the built-in Ferretry row', () => {
   const FREE: HarnessView = {
     key: 'ferretry-free',
-    label: 'Ferretry (free)',
+    label: 'Ferretry Free',
     accepts: [...ACCEPTED_LOGINS],
     subscriptionRefusal: SUBSCRIPTION_REFUSAL,
     install: { found: true, version: 'built in' },
   };
-  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry (strict)' };
+  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry Strict' };
   const STUB: HarnessView = { ...FREE, install: { found: false, reason: 'not built yet' } };
   const BOTH = [CLAUDE, FREE, STRICT];
   const key = (id: string): LoginView =>
@@ -233,7 +242,12 @@ describe('the built-in Ferretry row', () => {
 
   it('is ONE row for both keys, named like the AI-tools row', () => {
     const rows = rowsOf(BOTH, { agentsOn: 'claude-code,ferretry-free,ferretry-strict' }, list());
-    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry (built in)']);
+    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry Free and Strict']);
+  });
+
+  it('stands where Ferretry Free stands in the one tool order, whatever order the registry gave', () => {
+    const rows = rowsOf([...BOTH].reverse(), { agentsOn: 'claude-code,ferretry-free,ferretry-strict' }, list());
+    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry Free and Strict']);
   });
 
   it('a not-offered row (the stub) has no row at all', () => {

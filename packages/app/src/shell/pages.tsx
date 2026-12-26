@@ -10,6 +10,7 @@ import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
 import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
+import { computerStateOf, livingOther, stateWords } from './dead-computer.tsx';
 import { SettingsNav } from './settings-nav.tsx';
 import { SettingsLines, settingsViewOf, useReopenedPage } from './settings-back.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
@@ -55,10 +56,17 @@ export function DaemonListPage() {
   // real selection goes straight to that machine. Reaching the list on purpose ("All daemons", the picker) pushes an
   // entry on top of another, so it is never bounced away from the list it asked for.
   const opened = router.previousPath === undefined;
+  // THE START COMPUTER IS DEAD: with a living one beside it the app opens that one; with only dead ones it shows the list (state and
+  // Remove on every row) instead of opening a page that can only wait. A single computer is still opened: its page says what is wrong.
+  // Dead means said so (silent past the grace, refused, replaced); a computer still connecting is not.
+  const startDead =
+    entry.kind === 'fleet' && ['silent', 'refused', 'replaced'].includes(computerStateOf(runtime, entry.daemonId).kind);
+  const living = entry.kind === 'fleet' && startDead ? livingOther(runtime, entry.daemonId) : undefined;
+  const crowdedStart = startDead && living === undefined && snapshot.daemons.length > 1;
   const sendTo =
     entry.kind === 'fleet'
-      ? opened
-        ? daemonHomeHref(entry.daemonId)
+      ? opened && !crowdedStart
+        ? daemonHomeHref(living?.daemon ?? entry.daemonId)
         : undefined
       : entry.kind === 'onboarding' && pair !== undefined
         ? routes.href(pair, {})
@@ -94,6 +102,8 @@ export function DaemonListPage() {
             {group.daemons.map(daemon => (
               <li key={daemon.daemon}>
                 <Link to={daemonHomeHref(daemon.daemon)}>{distinctDaemonName(daemon, snapshot.daemons)}</Link>
+                {' · '}
+                <span data-state-words="">{stateWords(computerStateOf(runtime, daemon.daemon), Date.now())}</span>
                 {' · '}
                 <Link to={daemonSettingsHref(daemon.daemon)}>Settings</Link>
               </li>

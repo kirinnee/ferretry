@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
+import { RuntimeCatalogSchema, RuntimeLabelSchema, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
+import { readRuntimes } from '../../../app/features/project-setup/read-defaults.ts';
+import { type Call, scripted } from './support/client.ts';
 import {
   MACHINE_DEFAULT,
   permissionModeOf,
@@ -45,9 +47,9 @@ describe('runtimeChoices', () => {
       MACHINE_DEFAULT,
     );
     expect(choices.map(choice => choice.label)).toEqual([
-      // The shared display rule names a machine-made runtime the way every other picker does.
-      'Machine default (Claude · signed in on this machine)',
-      'Claude · signed in on this machine',
+      // The one name of a runtime: every other picker says the same, and none says how it signed in.
+      'Machine default (Claude)',
+      'Claude',
       'dsh-deepseek',
       'codex-default',
     ]);
@@ -56,6 +58,45 @@ describe('runtimeChoices', () => {
       'Not installed',
       'Switched off for now',
     ]);
+  });
+
+  it('names the second "Claude 2" with the tool beside it when the FIRST of two logins is signed out', () => {
+    const logins = [
+      { id: 'login-claude-a', harness: 'claude-code', store: 'host' as const, email: 'a@example.test' },
+      { id: 'login-claude-b', harness: 'claude-code', store: 'host' as const, email: 'b@example.test' },
+    ];
+    const choices = runtimeChoices(
+      catalog(runtime('claude-a', { launch: { available: false, reason: 'Sign in first.' } }), runtime('claude-b')),
+      undefined,
+      MACHINE_DEFAULT,
+      logins,
+    );
+    expect(choices.map(choice => [choice.label, choice.hint])).toEqual([
+      ['Machine default', undefined],
+      ['Claude 2', 'Claude Code · b@example.test'],
+      ['Claude', 'Sign in first.'],
+    ]);
+  });
+
+  it('asks the daemon for the names the owner gave, so a renamed runtime is "Work" and the other is "Claude" as in Settings', async () => {
+    // The daemon as the real one answers: no names asked, no label in the answer. Two runtimes on one login.
+    const one = { id: 'login-one', store: 'host', status: 'ready' };
+    const rows = [
+      { ...runtime('claude-a'), credential: one, label: RuntimeLabelSchema.parse('Work') },
+      { ...runtime('claude-b'), credential: one },
+    ];
+    const client = scripted({
+      'GET /v1/runtimes': (call: Call) =>
+        RuntimeCatalogSchema.parse({
+          format: 'present',
+          runtimes: rows.map(row => (call.query?.names === WITH_NAMES.names ? row : { ...row, label: undefined })),
+        }),
+      'GET /v1/runtimes/machine': { defaultRuntime: 'claude-a' },
+      'GET /v1/logins': new Error('off'),
+    });
+    const read = await readRuntimes(client);
+    const choices = runtimeChoices(read.catalog, read.machineDefault, MACHINE_DEFAULT, read.logins);
+    expect(choices.map(choice => choice.label).slice(1)).toEqual(['Work', 'Claude']);
   });
 
   it('keeps a saved runtime that no longer exists, greyed, so the box never claims a choice it does not show', () => {

@@ -8,6 +8,7 @@ import { describe, expect, it } from 'bun:test';
 import type { AppHookProviders, ReferenceProof } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import app from '../../../app/index.ts';
+import { attentionProof } from '../../../app/reference-proof-hooks.ts';
 import { full } from '../../support/app/ask-world.ts';
 
 const HOOK = 'conversation.reference-proof.attention';
@@ -223,6 +224,30 @@ describe('conversation.reference-proof.attention', () => {
     world.changed('A3');
     await settle();
     expect(proof.prove('A3', { ferret: 'f1' })).toBeUndefined();
+  });
+
+  it('offers a topic, and only a topic, to the Topic tab of the chat it was pressed in, never from a page laid over it', async () => {
+    const world = scripted({ A3: full(3), A12: full(12, { type: 'topic', from: 'lead' }) });
+    const offered: unknown[] = [];
+    let taken = true;
+    const proof = attentionProof(world.client as never, 'd1', at => (offered.push(at), taken));
+    proof.watch({ ferret: 'zoe' });
+    proof.want?.(['A3', 'A12'], { ferret: 'zoe' });
+    await settle();
+    const over = {
+      closest: (wanted: string) => (wanted === '[data-overlay-screen]' ? {} : null),
+    } as unknown as HTMLElement;
+    const inChat = { closest: () => null } as unknown as HTMLElement;
+    expect(proof.here?.('A12', { ferret: 'zoe' }, inChat)).toBe(true);
+    expect(offered).toEqual([{ daemon: 'd1', ferret: 'zoe', topic: 'A12' }]);
+    expect(proof.here?.('A12', { ferret: 'zoe' }, over)).toBe(false);
+    expect(proof.here?.('A12', { ferret: undefined })).toBe(false);
+    expect(proof.here?.('A3', { ferret: 'zoe' })).toBe(false);
+    expect(proof.here?.('A9', { ferret: 'zoe' })).toBe(false);
+    expect(offered).toHaveLength(1);
+    taken = false;
+    expect(proof.here?.('A12', { ferret: 'zoe' })).toBe(false);
+    expect(proof.href?.('A12', { ferret: 'zoe' })).toBe('/d/d1/agenda/lead/A12');
   });
 
   it('reads every ask held again when the feed comes back live, as the agenda runtime does (B1)', async () => {

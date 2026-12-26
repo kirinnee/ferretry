@@ -58,6 +58,22 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
+/* One way to update: its question, what it does, its line with the copy. A quiet rule between ways, no card inside the card. */
+.fy-stop__way {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: var(--border-width) solid var(--border);
+}
+.fy-stop__wayhead {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: var(--weight-heading);
+  line-height: 1.3;
+}
 .fy-stop__main {
   margin-top: 8px;
 }
@@ -89,4 +105,9 @@
   .fy-stop__main {
     width: 100%;
   }
+}
+/* Since when it has not answered: one plain line under the why. */
+.fy-stop__since {
+  margin: 0;
+  color: var(--fg);
 }

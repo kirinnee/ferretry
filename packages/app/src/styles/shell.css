@@ -1039,8 +1039,9 @@
 .fy-page-fill {
   display: contents;
 }
-/* Only inside `.fy-main`: the same screen drawn in the drawer or the side bar has its own slot and height, and stays as it is. */
-.fy-main .fy-page-fill {
+/* Only inside `.fy-main` (and an overlay's body, which has a height of its own, so an item's head and message box stay in sight): the same screen drawn in the drawer or the side bar has its own slot and height, and stays as it is. */
+.fy-main .fy-page-fill,
+.fy-overlay__body .fy-page-fill {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

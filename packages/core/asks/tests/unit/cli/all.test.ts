@@ -615,7 +615,7 @@ describe('what the daemon really gives, and what is left out', () => {
     );
     expect(page).toContain('A699');
     expect((page.match(/ANSWERED by him, your turn/gu) ?? []).length).toBe(4);
-    expect(page).toContain('…and 4 more answered by him, not listed: fy topic agenda ls --topic A400 --state answered');
+    expect(page).toContain('…and 4 more answered by him, not listed: fy topic items A400 --state answered');
     expect(page).toContain('Done with an answered item? `fy agenda done <id> --result "<what came out>"`.');
     expect(page).not.toContain('fy topic agenda put');
   });
@@ -629,7 +629,7 @@ describe('what the daemon really gives, and what is left out', () => {
     }));
     const page = await agendaAll(world(topic(answeredItems)).client, options());
     expect(page).not.toContain('more open');
-    expect(page).toContain('…and 2 more answered by him, not listed: fy topic agenda ls --topic A400 --state answered');
+    expect(page).toContain('…and 2 more answered by him, not listed: fy topic items A400 --state answered');
   });
 
   test('older closed items are pointed to with the command that lists them', async () => {
@@ -638,7 +638,7 @@ describe('what the daemon really gives, and what is left out', () => {
       moreClosed: '2026-12-01T00:00:00.000Z~A12',
     }));
     const page = await agendaAll(more, options());
-    expect(page).toContain('older closed items are not listed: fy topic agenda ls --topic A400 --state closed');
+    expect(page).toContain('older closed items are not listed: fy topic items A400 --state closed');
   });
 
   /** A client that answers like the daemon but leaves the reads `hangs` names without an answer, and ends the deadline soon after. */
@@ -1144,12 +1144,12 @@ describe('items that no topic holds (topics off, or an item that stands on none)
   const run = (topics: Fake['topics'], extra: Parameters<typeof world>[2]) =>
     agendaAll(world(topics, undefined, extra).client, options());
 
-  test('an open item the owner replied to is said to be your turn', async () => {
+  test('an item that sleeps after its answer is said to owe nothing, on a topic and on none', async () => {
     const page = await run([], {
       topicsOff: true,
-      own: [{ id: 'A330', title: 'The owner wrote back', waiting: 'ferret' }],
+      own: [{ id: 'A330', title: 'The door is painted', waiting: 'ferret' }],
     });
-    expect(page).toContain('the owner replied, your turn');
+    expect(page).toContain('answered by him, your result stands on it: nothing is owed');
   });
 
   test('more open items on no topic than the page can hold are counted, and the answered ones are counted too', async () => {

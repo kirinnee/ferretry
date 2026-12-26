@@ -4,6 +4,7 @@
  * Each is its own call so one that fails says so on its own and never hides the others.
  */
 import { z } from 'zod';
+import { loginsFrom, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
 import { WorktreeListResponseSchema } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
@@ -17,15 +18,18 @@ const MachineSchema = z.looseObject({ defaultRuntime: z.string().nullable().opti
 
 /** The runtimes catalog and the name of the machine's default runtime (`undefined` when it names none). */
 export const readRuntimes = async (client: ProjectsClient) => {
-  const [catalog, machine] = await Promise.all([
-    client.call<unknown>('GET /v1/runtimes', { quiet: true }).then(readCatalog),
+  const [catalog, machine, logins] = await Promise.all([
+    // The names the owner gave are sent only to a reader that asks, and this one names the runtimes.
+    client.call<unknown>('GET /v1/runtimes', { quiet: true, query: WITH_NAMES }).then(readCatalog),
     client.call<unknown>('GET /v1/runtimes/machine', { quiet: true }).then(
       answer => MachineSchema.safeParse(answer).data?.defaultRuntime ?? undefined,
       () => undefined,
     ),
+    // Logins' list, read loosely and only for names: a read that fails names every runtime from the runtime itself.
+    client.call<unknown>('GET /v1/logins', { quiet: true }).then(loginsFrom, () => undefined),
   ]);
   if (catalog === undefined) throw new Error('The daemon answered with a runtimes list this screen cannot read.');
-  return { catalog, machineDefault: machine };
+  return { catalog, machineDefault: machine, logins };
 };
 
 /** The runtime this project already names (`''` for none): a file this screen cannot read says so, as the settings API words it. */

@@ -11,7 +11,7 @@ import { Button, SelectBox, Spinner, useHeldLoading } from '@ferretry/app/ui';
 import { daemonSettingsHref } from '@ferretry/app';
 import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RuntimeCatalog } from '@ferretry/plugin-runtimes/contract';
+import type { RuntimeCatalog, WordsLogin } from '@ferretry/plugin-runtimes/contract';
 import type { ProjectInfo } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import { adoptWorktree } from '../../worktrees/worktrees-api.ts';
@@ -41,6 +41,8 @@ export interface DefaultsSectionProps {
   /** The runtime picked (`''` is the machine's default). */
   readonly value: string;
   readonly onChange: (runtime: string) => void;
+  /** The name the picked choice shows, once the choices are read (`''` before): a page after this one says the same name. */
+  readonly onChosenName?: (name: string) => void;
   /** The runtime the project already names, once read: the page saves only what differs from it. */
   readonly onLoaded: (saved: string) => void;
   /** How many worktrees were adopted in all, after each one. */
@@ -53,7 +55,12 @@ export interface DefaultsSectionProps {
 type Runtimes =
   | { readonly phase: 'reading' }
   | { readonly phase: 'failed'; readonly message: string }
-  | { readonly phase: 'ready'; readonly catalog: RuntimeCatalog; readonly machineDefault: string | undefined };
+  | {
+      readonly phase: 'ready';
+      readonly catalog: RuntimeCatalog;
+      readonly machineDefault: string | undefined;
+      readonly logins: readonly WordsLogin[] | undefined;
+    };
 
 type Strays =
   | { readonly phase: 'reading' }
@@ -75,6 +82,7 @@ export function DefaultsSection({
   daemon,
   value,
   onChange,
+  onChosenName,
   onLoaded,
   onAdopted,
   onBusy,
@@ -92,8 +100,8 @@ export function DefaultsSection({
   const ticket = useRef(0);
 
   // The page's callbacks are read when an answer arrives, so a new function from the page never starts a new read.
-  const latest = useRef({ onChange, onLoaded });
-  latest.current = { onChange, onLoaded };
+  const latest = useRef({ onChange, onLoaded, onChosenName });
+  latest.current = { onChange, onLoaded, onChosenName };
 
   const readAll = useCallback(() => {
     const mine = ++ticket.current;
@@ -171,9 +179,17 @@ export function DefaultsSection({
   const remaining = adoptable.filter(stray => rows[stray.path]?.phase !== 'done');
 
   const choices = useMemo(
-    () => (runtimes.phase === 'ready' ? runtimeChoices(runtimes.catalog, runtimes.machineDefault, value) : []),
+    () =>
+      runtimes.phase === 'ready'
+        ? runtimeChoices(runtimes.catalog, runtimes.machineDefault, value, runtimes.logins)
+        : [],
     [runtimes, value],
   );
+  const chosenName = choices.find(choice => choice.value === value)?.label ?? '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the page's callback is read when the name changes, never a trigger
+  useEffect(() => {
+    latest.current.onChosenName?.(chosenName);
+  }, [chosenName]);
   const permission = harness === undefined ? undefined : mode[harness];
   const worktreeRoot = root !== null && 'path' in root ? worktreeRootOf(root.path, project) : undefined;
 

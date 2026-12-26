@@ -54,6 +54,7 @@ import {
   type PlanState,
   ReadyPage,
   StartPage,
+  WalkedBefore,
 } from './pages.tsx';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
@@ -101,16 +102,22 @@ export interface ExpressFlowProps {
   readonly onSkip: () => void;
   /** Express is over: this ferret answered; go to this address. */
   readonly onDone: (href: string, ferret: string) => void;
+  /** The steps walked in the /start stepper, held by the setup since it opened: the bar counts them in front of Express's three. */
+  readonly walked?: readonly string[];
 }
 
-export function ExpressFlow(props: ExpressFlowProps): ReactNode {
+export function ExpressFlow({ walked = NONE_WALKED, ...props }: ExpressFlowProps): ReactNode {
   const [left, setLeft] = useState<string>();
   return (
-    <LeftBehind.Provider value={left}>
-      <Pages {...props} stays={setLeft} />
-    </LeftBehind.Provider>
+    <WalkedBefore.Provider value={walked}>
+      <LeftBehind.Provider value={left}>
+        <Pages {...props} stays={setLeft} />
+      </LeftBehind.Provider>
+    </WalkedBefore.Provider>
   );
 }
+
+const NONE_WALKED: readonly string[] = [];
 
 function Pages({
   client,

@@ -84,6 +84,8 @@ import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
 
 /** The ONE row's words for a question left standing because it is not on the short list (the existing `refuse_command` row, outcome `held`). */
 const LEFT_FOR_YOU_NOTE = 'Left for you: not on the short list.';
+/** The same row for a command that IS on the short list but whose screen the Warden may not press Yes on (cursor, rule line, height). */
+const LEFT_SCREEN_NOTE = 'Left for you: on the short list, but the screen is not one it may press Yes on.';
 
 /** The ONE row's words for a dangerous question left standing because the Warden's No has reached one of its two ends. */
 const LEFT_AFTER_NOS_NOTE = 'Left for you: the Warden has said no to this ferret too often.';
@@ -989,7 +991,15 @@ export class WardenCommandPrompts {
     // Under the three answers a doubt about a Yes is never a No: the question is left standing, like anything not on the short list.
     if (result === 'unproven' && driven) return this.theOwners(sessionId, episode, next);
     if (result === 'unproven') {
-      this.ports.acted(sessionId, 'refuse_command', 'held', LEFT_FOR_YOU_NOTE, judged.by === 'jev' ? 'jev' : undefined);
+      // A command that IS on the short list but whose screen fails the Yes checks (the cursor is on No, a rule line, a tall command)
+      // must not say it is "not on the short list". No key is pressed either way, as before.
+      this.ports.acted(
+        sessionId,
+        'refuse_command',
+        'held',
+        judged.safe ? LEFT_SCREEN_NOTE : LEFT_FOR_YOU_NOTE,
+        judged.by === 'jev' ? 'jev' : undefined,
+      );
       return this.theOwners(sessionId, episode, next);
     }
     if (result === 'held' && !driven) {

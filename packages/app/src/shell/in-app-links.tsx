@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
+import { overlayOf } from './overlay-layers.tsx';
 import type { RouteTable } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { useShell } from './context.tsx';
@@ -82,7 +83,10 @@ export function InAppLinks(): null {
       );
       if (to === null) return;
       event.preventDefault();
-      ask(() => current.navigate(to));
+      // An overlay opens over the page: the page and its forms stay, so there is nothing to ask about.
+      const { pathname } = new URL(to, window.location.origin);
+      if (overlayOf(table.parse(pathname)) !== undefined) current.navigate(to);
+      else ask(() => current.navigate(to));
     };
     document.addEventListener('click', onClick);
     return () => document.removeEventListener('click', onClick);

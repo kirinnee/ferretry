@@ -503,7 +503,7 @@ export interface ScreenProps {
 export interface PanelIntent {
   readonly id: number;
   readonly action: string;
-  /** What the act is about, when it is about one thing (`show-page`: the page id). */
+  /** What the act is about, when it is about one thing (`show-page`: the page id; `show-topic`: the topic's). */
   readonly target?: string;
 }
 /** Whether a thing a panel opened is still going (`running`) or has finished and only waits to be cleared (`ended`). */

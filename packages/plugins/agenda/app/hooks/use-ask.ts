@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { AskFull, AskRow } from '../../contract/index.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AGENDA_QUERY, readAsk } from '../lib/ask-find.ts';
+import { aheadOf } from '../lib/read-ahead.ts';
 
 type AskRead =
   | { readonly kind: 'reading' }
@@ -29,6 +30,12 @@ const failureStatus = (failure: unknown): number | undefined =>
     ? (failure as { status: number }).status
     : undefined;
 
+/** What a page draws on its first frame: the ask as it was read ahead of a press, or nothing yet. */
+const firstRead = (client: object, id: string): AskRead => {
+  const { ask } = aheadOf(client, id);
+  return ask === undefined ? { kind: 'reading' } : { kind: 'ready', ask };
+};
+
 /** How often an ask is read again when the client has no event stream to say it moved. */
 const ASK_REFRESH_MS = 30_000;
 
@@ -45,7 +52,7 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
   const [held, setRead] = useState<{ readonly client: typeof client; readonly id: string; readonly read: AskRead }>({
     client,
     id,
-    read: { kind: 'reading' },
+    read: firstRead(client, id),
   });
   const read: AskRead = held.client === client && held.id === id ? held.read : { kind: 'reading' };
   const [turn, setTurn] = useState(0);

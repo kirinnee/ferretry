@@ -12,6 +12,7 @@ import {
   LoginHealth,
   type LoginHealthPorts,
 } from './health.ts';
+import { isKind } from '../shared/harness.ts';
 import { liveFerretsOn } from './live-ferrets.ts';
 import { CODEX_LIFE_FALLBACK_MS } from './renewal.ts';
 import { RefreshLeases } from './refresh-leases.ts';
@@ -26,7 +27,7 @@ const LOGIN_HEALTH_FIRST_JOB = 'logins.health-first';
 /** The services `build` made, which the health job reads through: nothing here is a new authority. */
 export interface HealthDeps {
   readonly catalog: Pick<FleetCredentialCatalog, 'entries' | 'entry'>;
-  readonly status: Pick<CredentialStatusService, 'healthRead'>;
+  readonly status: Pick<CredentialStatusService, 'healthRead' | 'hostClaudeHealth'>;
   /** Renews one login with its harness's own command, to its end, and says what it came to (`renewAhead`): shares the per-credential lock. */
   readonly renew: (id: string, signal: AbortSignal, canStart?: () => boolean) => Promise<RenewOutcome>;
   /** Drops the kept logins list, so the next read shows the counter and ended level just stored. */
@@ -45,6 +46,10 @@ export interface RegisteredHealth {
 
 const ownedStore = (entry: CredentialEntry): boolean =>
   entry.resolution.store === 'ferretry' && !('unavailable' in entry.resolution);
+
+/** A Claude login kept in the terminal's own folder: looked at (read only, for the mark), never owned. */
+const terminalClaudeStore = (entry: CredentialEntry): boolean =>
+  entry.resolution.store === 'host' && isKind(entry.resolution.harness, 'claude');
 
 /**
  * Registers THE refresher loop (`logins.health`: every minute, on the housekeeping lane, 45 s per pass — one loop, never a
@@ -71,6 +76,15 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
         (await deps.catalog.entries()).entries
           .filter(ownedStore)
           .map(entry => ({ id: entry.id, harness: entry.resolution.harness })),
+      terminal: {
+        logins: async (): Promise<readonly HealthLogin[]> =>
+          (await deps.catalog.entries()).entries
+            .filter(terminalClaudeStore)
+            .map(entry => ({ id: entry.id, harness: entry.resolution.harness })),
+        // On a Mac the real sign-in is in the keychain and an old file can lie beside it: the file proves nothing there.
+        look: async () =>
+          kernel.selfCounters.platform === 'darwin' ? { kind: 'unseen' } : await deps.status.hostClaudeHealth(),
+      },
       read: async (id): Promise<HealthReading | undefined> => {
         const entry = await entryOf(id);
         if (entry === undefined) return undefined;

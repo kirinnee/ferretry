@@ -23,12 +23,12 @@ const openPanel = async (harness?: 'claude-code') => {
 };
 
 describe('the Add a login page', () => {
-  it('keeps other tools and API keys behind one closed fold, under the Claude and Codex choice', async () => {
+  it('keeps API keys and providers behind one closed fold, under the Claude and Codex choice', async () => {
     const view = await openPanel();
     const fold = view.container.querySelector<HTMLDetailsElement>('[data-add-login-more]');
     expect(fold).not.toBeNull();
     expect(fold?.open).toBe(false);
-    expect(fold?.querySelector('summary')?.textContent).toBe('Other tools and API keys');
+    expect(fold?.querySelector('summary')?.textContent).toBe('API keys and providers');
     // The tool choice is above the fold, not inside it.
     expect(fold?.textContent).not.toContain('Anthropic’s coding agent');
     expect(view.container.textContent).toContain('Anthropic’s coding agent');

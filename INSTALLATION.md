@@ -307,23 +307,32 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 The address and `VERSION=` name the release to install; change `5.0.0` for another 5.x. Do not use `releases/latest`: while 5.x is held it is still version 4, and the installer's own default (`latest`) installs version 4 too.
 
 Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the line says `curl: command not found`): run
-`sudo apt install curl` first.
+`sudo apt install curl` first, or use the same line with `wget`, which an Ubuntu desktop has:
+
+```bash
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5.0.0/install.sh | VERSION=v5.0.0 sh
+```
 
 What it may change on your machine, and only after a yes:
 
-- **curl and tmux, when missing.** One question, `Install tmux now? [Y/n]` (only the names that are missing). The
-  answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
-  installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
-  (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
-  before it goes on. On a Mac, tmux comes from Homebrew when you have it (the installer does not install Homebrew, and never
+- **Packages, in ONE question.** `curl` and `tmux` when missing (the install cannot go on without them) and, on a first
+  install only, the recommended ones: `git`, Google Chrome, and, on Linux only, a sign-in window (Xvfb and x11vnc) and fonts. For
+  example `Install tmux, git, Google Chrome now? [Y/n]` (only the names that are missing). One line before it says where they
+  come from (this computer's own packages; Chrome from Google's signed source, dl.google.com), and the commands are printed in
+  full before anything asks for a password: they are the same text the app's Computer tools page runs. The
+  answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no. A no to
+  `curl` or `tmux` prints the command to run yourself and stops; a no when only the recommended ones were asked lets the
+  install go on. On yes it runs your package manager in plain view — `apt-get`
+  (after `apt-get update`) or `dnf` for the recommended ones; `apt-get`, `dnf`, `yum`, `pacman`, `zypper` or `apk` for tmux — with `sudo` unless you are root, and checks again
+  before it goes on. On a Mac, tmux and the recommended ones come from Homebrew when you have it (the installer does not install Homebrew, and never
   runs it with `sudo`). With no
-  `sudo`, no known package manager or no terminal, it only prints the lines. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told to ask whoever looks after the computer to run one exact line, then run the installer again.
+  `sudo`, no known package manager or no terminal, it only prints the lines. A computer with Nix is only told the line: nothing is installed behind its configuration. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told to ask whoever looks after the computer to run one exact line, then run the installer again.
 - **The `PATH` line.** If `BIN_DIR` is not on `PATH`, `Add it to ~/.bashrc now? [Y/n]` (the file for your shell; fish uses
   `fish_add_path`). The line is added once: only a file that already holds exactly that line is left alone (other `PATH` lines are never read, and a second entry is harmless).
   Open a new terminal afterwards.
-- `FY_INSTALL_YES=1` answers both questions yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
+- `FY_INSTALL_YES=1` answers every question yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
   With no terminal and no `FY_INSTALL_YES=1`, no package is installed and no startup file is edited (the `fy` programs themselves are still installed).
-- **git is never asked for.** It is optional: only branches, worktrees and pull requests need it, and projects, the board and chat work without it. When it is missing, the last lines say so and offer (never run) the command of the package manager found on your computer: `brew`, `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk` or `nix`; a Mac with none of them is pointed to Homebrew, or to `xcode-select --install` said as what it is (several hundred megabytes). On a Mac that means no wait for Apple's Command Line Tools and no window from Apple (the installer never runs the stub `/usr/bin/git`, which is what opens it).
+- **The recommended ones never stop the install, and an update does not ask again.** `git`, Chrome, the sign-in window and fonts are optional: only branches, worktrees and pull requests need git, and projects, the board and chat work without it. `FY_INSTALL_EXTRAS=0` never asks about them; a run that is an update (Ferretry is already installed there), a Nix computer, an unknown package manager, no `sudo` and no terminal never ask either. In every such case the last lines say what is missing and, for git, offer (never run) the command of the package manager found on your computer: `brew`, `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk` or `nix`; a Mac with none of them is pointed to Homebrew, or to `xcode-select --install` said as what it is (several hundred megabytes). On a Mac that means no wait for Apple's Command Line Tools and no window from Apple (the installer never runs the stub `/usr/bin/git`, which is what opens it).
 - It refuses a tmux older than 3.2 (see [First run](#first-run)), including the one it has just installed from an old distribution release: then it says so and asks for a newer tmux.
 
 Or grab a specific archive manually from the
@@ -345,15 +354,15 @@ On an Ubuntu desktop, which has `wget` and no `curl`, use this line; the install
 wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
-It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
+It prints the commit it installed. It is **unsigned** (checksums only). To take the next build, run `fy update`, or press **Update now** in the app; on a Mac run the command again.
 It is never GitHub's "latest", so no Ferretry 4 machine, package manager or updater is offered it, and it touches no Homebrew cask, apt or yum
 package. Use a fresh machine: nothing carries over from 4.x. The design is [docs/updating.md](docs/updating.md#the-rolling-preview-build).
 
 ### The real 5.0 by Nix (Linux and Apple silicon)
 
 For real use of 5.0 today, not for testing: an empty machine, passkey on, `~/.ferretry` as usual.
-The output is defined for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. It has been built and run on Intel Linux only; the other two are
-defined, not tried, until somebody has seen them work.
+The output is defined for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. It has been built and run on Intel Linux. On ARM Linux the Nix install, the update and the way back ran on a GitHub ARM computer (Dec 25), and so did the installer line and its update.
+Not tried: a small ARM computer of a person, and the Mac (`aarch64-darwin`): both are defined, not tried, until somebody has seen them work.
 
 ```bash
 nix profile install github:kirinnee/ferretry/rebuild/preview#v5
@@ -557,7 +566,7 @@ and transcripts, stored secrets and paired devices — after listing what will g
 fy daemon reset
 ```
 
-The landing page's `/get-started` guide (`packages/pwa/get-started/index.html`) shows commands from
-this document. Every command it shows must appear here, in a fenced block, exactly as written —
-`scripts/validate/cli-contracts.sh installation-parity` refuses one that does not, so change a
-command here first.
+The app's `/start` stepper (one question at a time: which computer, install, start, pair) shows the install lines of this
+document, and so does the static `/get-started/` page, which only forwards to it. Both read ONE owner,
+`packages/std/src/install-lines.ts`, so a line changes there and here together. Every command the stepper shows must appear here, in a fenced block, exactly as
+written — `scripts/validate/cli-contracts.sh installation-parity` refuses one that does not, so change a command here first.

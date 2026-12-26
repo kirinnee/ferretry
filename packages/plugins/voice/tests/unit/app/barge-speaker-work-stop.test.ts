@@ -24,6 +24,7 @@ function rig() {
     pause: () => effects.push('pause'),
     resume: () => effects.push('resume'),
     stop: () => effects.push('stop'),
+    retire: () => undefined,
     interruptWork: () => effects.push('interruptWork'),
   });
   let units = 0;

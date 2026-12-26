@@ -225,7 +225,7 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
         // The chat is sent once (the person's message arrives in the chat), and the words are the clip's.
         try {
           const sentBy = Date.now() + 40_000;
-          while (!sent.some(item => item.sendId === 'real:1')) {
+          while (!sent.some(item => item.sendId === 'real-1')) {
             if (Date.now() > sentBy) throw new Error('the utterance was not sent within 40 s');
             await tab.waitForTimeout(100);
           }
@@ -264,7 +264,7 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
         // The fake microphone starts with the stream: 1 s of silence, then the clip. Speech ended that long after the first unit.
         const speechEndedAt = firstAudioAt + 1_000 + (clip.length / 16_000) * 1_000;
         // Nothing is sent when voice mode begins: the one send is the first utterance, which carries the ON marker.
-        const utterance = sent.filter(item => item.sendId === 'real:1');
+        const utterance = sent.filter(item => item.sendId === 'real-1');
         console.log('speech ended → utterance sent (ms)', Math.round((utterance[0]?.at ?? 0) - speechEndedAt));
         expect(started).toEqual([
           {

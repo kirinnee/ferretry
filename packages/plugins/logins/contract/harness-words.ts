@@ -28,8 +28,6 @@ export interface HarnessWords {
   readonly blurb: string;
   /** The stored word and the key of this harness's half in a login, a preset and a model catalog (`claude`, `codex`). */
   readonly half: string;
-  /** What a sign-in made inside Ferretry is called: "Claude.ai sign-in" (the same words a runtime on it uses). */
-  readonly signIn: string;
   /** What the account behind that sign-in is called, which is how a login is named: "ChatGPT". */
   readonly account: string;
   /** What its waiting sign-in shows a person to do: a code on the provider's page (`code`) or the address bar of a page that will not load (`address`). */
@@ -44,7 +42,6 @@ const HARNESS_WORDS = {
     commandWord: 'claude',
     blurb: 'Anthropic’s coding agent',
     half: 'claude',
-    signIn: 'Claude.ai sign-in',
     account: 'Claude',
     demo: 'code',
   },
@@ -54,7 +51,6 @@ const HARNESS_WORDS = {
     commandWord: 'codex',
     blurb: 'OpenAI’s coding agent',
     half: 'codex',
-    signIn: 'ChatGPT sign-in',
     account: 'ChatGPT',
     demo: 'address',
   },

@@ -534,7 +534,13 @@ export function SessionChatPage({
   );
 
   const chat = (
-    <div className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col" data-chat-width={chatWidth} ref={chatSurface}>
+    <div
+      className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col"
+      data-chat-width={chatWidth}
+      // The shell's overlay reads this rectangle when an item of THIS ferret opens over it (it then covers only the messages and box).
+      {...(ask === undefined && !embedded ? { 'data-chat-of': `${daemonId}/${ferretId}` } : {})}
+      ref={chatSurface}
+    >
       {conversationSearch !== undefined && searchOpen ? (
         <ChatSearch
           agentName={agentName}
@@ -690,6 +696,10 @@ export function SessionChatPage({
                   // Said in the shut box itself, so nothing moves when the first read answers.
                   {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
                   {...(shutUnderAsk ? { placeholder: `Closed until ${agentName} runs again` } : {})}
+                  // Under an item the box says whom the reply goes to (version 4: "Reply to Nova…").
+                  {...(askId !== undefined && !undecided && !shutUnderAsk
+                    ? { placeholder: `Reply to ${agentName}…` }
+                    : {})}
                   {...(askId === undefined ? {} : { onSending, onSendFailed })}
                   {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}
                   onSent={onSent}

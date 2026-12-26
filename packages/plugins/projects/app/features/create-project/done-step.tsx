@@ -14,6 +14,8 @@ export interface DoneStepProps {
   readonly daemon?: string;
   /** The runtime chosen in Defaults, `''` for the machine's default. */
   readonly runtime?: string;
+  /** The name the picked runtime was shown by on the Defaults step; the page says this, and sends `runtime`. */
+  readonly runtimeName?: string;
   /** How many worktrees were adopted on the Defaults step. */
   readonly adopted?: number;
   readonly projectHref?: (projectId: string) => string;
@@ -42,6 +44,7 @@ export function DoneStep({
   progress,
   daemon,
   runtime = '',
+  runtimeName,
   adopted = 0,
   projectHref,
   onNavigate,
@@ -75,7 +78,7 @@ export function DoneStep({
             {project.path}
           </Line>
           <Line label="Runtime" mark="data-done-runtime">
-            {runtime === '' ? 'Machine default' : runtime}
+            {runtime === '' ? 'Machine default' : (runtimeName ?? runtime)}
           </Line>
           {adopted === 0 ? null : <Line label="Worktrees" mark="data-done-worktrees">{`${adopted} adopted`}</Line>}
         </dl>

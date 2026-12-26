@@ -1,0 +1,59 @@
+/* THE PAGES OF ONE THING AS A ROW OF TABS (`page-tabs.tsx`). Tokens only. One line, always: what does not fit is behind More. A tab is a
+   finger's height on every screen, because the same row stands in a narrow panel beside a chat and on a phone. */
+.kt-page-tabs {
+  position: relative;
+  display: flex;
+  column-gap: var(--gap-xs);
+  min-width: 0;
+  border-bottom: var(--stroke) solid var(--border-soft);
+}
+/* One name too many by a few pixels: closer together, not a menu for one. */
+.kt-page-tabs[data-close] {
+  column-gap: 0;
+}
+.kt-page-tabs__list {
+  display: flex;
+  column-gap: inherit;
+  min-width: 0;
+}
+.kt-page-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--gap-xs);
+  max-width: 14rem;
+  min-height: 2.75rem;
+  padding: 0 var(--gap-sm);
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--fg-soft);
+  font-family: var(--font-ui);
+  font-size: max(14px, var(--text-sm));
+  white-space: nowrap;
+  cursor: pointer;
+}
+.kt-page-tab__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kt-page-tab[aria-selected='true'] {
+  color: var(--fg);
+  font-weight: var(--weight-strong);
+  border-bottom-color: var(--accent);
+}
+/* Every name at its widest (the chosen one is bold), out of sight and out of the layout: what the row measures. */
+.kt-page-tabs__ruler {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  column-gap: var(--gap-xs);
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.kt-page-tabs__ruler .kt-page-tab {
+  font-weight: var(--weight-strong);
+}

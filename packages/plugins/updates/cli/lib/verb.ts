@@ -16,7 +16,15 @@ export function parseView(raw: unknown): DaemonUpdateView {
 export function viewLines(view: DaemonUpdateView): string[] {
   const lines = [`daemon    ${view.current}`, `installed ${describeInstallMethod(view.method)}`];
   const latest = knownLatestRelease(view.check);
-  if (view.check.state === 'never') lines.push('latest    not checked yet');
+  if (view.previewBehind !== undefined)
+    lines.push(
+      view.previewBehind === null
+        ? 'preview   could not see yet whether a newer one is there'
+        : view.previewBehind
+          ? 'preview   a newer one is there: fy update puts it in'
+          : 'preview   the newest one',
+    );
+  else if (view.check.state === 'never') lines.push('latest    not checked yet');
   else if (isNoReleaseYet(view)) lines.push(`latest    none yet (${noReleaseYetSentence(view.current)})`);
   else if (view.check.state === 'failed')
     lines.push(

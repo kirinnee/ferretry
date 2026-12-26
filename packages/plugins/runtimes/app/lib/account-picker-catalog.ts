@@ -26,7 +26,7 @@ import {
 } from '../../contract/index.ts';
 import { isSupportedHarnessKey, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
 import { notChosen } from './chosen-runtimes.ts';
-import { type RuntimeWords, runtimeWords } from './runtime-words.ts';
+import { type RuntimeWords, runtimeWords } from '../../contract/index.ts';
 import type { RuntimesClient } from './client.ts';
 import type { PickerModel } from './picker-model.ts';
 

@@ -135,3 +135,32 @@ test('a pressed Commit it says whose changes are meant, before what he wrote; no
   );
   expect(said('leave-it')).toBe('The owner answered ^A8 (Seed labels tidied): chose\nleave-it');
 });
+
+test('a pick with its label says the label first and the id behind it; the order for a press still follows from the id', () => {
+  expect(
+    deliveryText(
+      '^A3',
+      'Budget',
+      { effect: 'choose', choice: 'option-1' },
+      'host',
+      undefined,
+      undefined,
+      '500 dollars',
+    ),
+  ).toBe('The owner answered ^A3 (Budget): chose\n500 dollars (option-1)');
+  const press = deliveryText(
+    '^A3',
+    'Result',
+    { effect: 'choose', choice: 'commit-it' },
+    'host',
+    undefined,
+    undefined,
+    'Commit it',
+  );
+  expect(press).toContain('Commit it (commit-it)');
+  expect(press).toContain('Commit what you changed');
+  // A label that is the id itself is not said twice.
+  expect(deliveryText('^A3', 'Pick', { effect: 'choose', choice: 'Blue' }, 'host', undefined, undefined, 'Blue')).toBe(
+    'The owner answered ^A3 (Pick): chose\nBlue',
+  );
+});

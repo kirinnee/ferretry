@@ -144,6 +144,9 @@ export function useDialogFocus(
       // completely alone — not even `stopPropagation`, or the top layer's own
       // handler could be starved depending on who registered first.
       if (!isTopEscapeLayer(token)) return;
+      // A control INSIDE the dialog already used this Escape (a suggestion list shutting, a vim mode leaving its typing mode): it asked
+      // for exactly that and no more, so the dialog stays and what was typed with it.
+      if (event.defaultPrevented) return;
       // The dialog already handled Escape. Do not also deliver a platform close request to a
       // full-screen dialog underneath (or close two layers from this one keystroke).
       event.preventDefault();

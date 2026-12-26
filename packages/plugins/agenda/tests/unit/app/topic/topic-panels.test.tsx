@@ -35,6 +35,23 @@ describe('Decisions', () => {
     expect(root.querySelector('[data-empty="decisions"]')).not.toBeNull();
   });
 
+  it('shows what came of an answer apart, as a link and never as something that waits', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2), summary(3, { waiting: 'ferret', title: 'Colour for the door' })] });
+    world.agendas = { A2: openAgenda(2) };
+    const root = await draw(world, { tab: 'decisions' });
+    expect(root.querySelectorAll('[data-decisions] [data-agenda]')).toHaveLength(1);
+    const told = root.querySelector('[data-new-answers]') as HTMLElement;
+    expect(told.textContent).toBe('Colour for the doorNew answer');
+    expect(told.querySelector('a')?.getAttribute('href')).toContain('A3');
+    expect(told.querySelector('button')).toBeNull();
+    await mounted?.unmount();
+    world.topic = topicRead({ agendas: [summary(3, { waiting: 'ferret' })] });
+    const alone = await draw(world, { tab: 'decisions' });
+    expect(alone.querySelector('[data-empty="decisions"]')).not.toBeNull();
+    expect(alone.querySelector('[data-new-answers]')).not.toBeNull();
+  });
+
   it('draws each waiting agenda with where it stands, the recommendation and its reason', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2, { urgency: 3 }), summary(3)] });
@@ -162,14 +179,19 @@ describe('Decisions', () => {
     expect(reads()).toBeGreaterThan(before);
   });
 
-  it('words a call that never got an answer', async () => {
+  it('a call that never got an answer refuses nothing: it is on this device, says so, and is not sent as a second one', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2)] });
     world.agendas = { A2: openAgenda(2) };
     world.answer = { status: 0 };
     const root = await draw(world, { tab: 'decisions' });
     await click(root, { text: 'Yes' });
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The machine did not take that answer.');
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(root.querySelector('[data-agenda="A2"] [role="status"]')?.textContent).toBe('Sent.');
+    expect([...root.querySelectorAll<HTMLButtonElement>('[data-agenda="A2"] button')].every(b => b.disabled)).toBe(
+      true,
+    );
+    expect(world.runtime.answers.outbox.snapshot()).toHaveLength(1);
   });
 
   it('draws a form as a note to answer it with the CLI, and a got-it as its button', async () => {

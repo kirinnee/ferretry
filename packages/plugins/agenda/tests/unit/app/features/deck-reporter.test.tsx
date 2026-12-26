@@ -30,7 +30,7 @@ describe('the reporter of an item to its deck', () => {
     async until => {
       calls.push(`${tag}:${until}`);
       if (outcome === 'refuse') throw new Error('refused');
-      return 'sent';
+      return { kept: true, outcome: Promise.resolve('sent') };
     };
   const setup = (first: LaterAct | null) => {
     const facts: DeckFact[] = [];

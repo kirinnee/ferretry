@@ -38,7 +38,7 @@ function useSilent(daemon: string): boolean {
 function NotAnswering() {
   const { runtime } = useShell();
   return (
-    <div className="fy-hm" role="status">
+    <div className="fy-home-card" role="status">
       {/* Its own board: this line is not one of "Needs you" and takes no place there. */}
       <NeedsBoard>
         <NeedLine

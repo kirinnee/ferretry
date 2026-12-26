@@ -204,7 +204,7 @@ describe('what is left on a login', () => {
     await until(() => groupOf(c, 'two') === 'claude-code', 'the card among the good ones');
   });
 
-  it('takes only the numbers in the background: no card moves, appears or goes under a person', async () => {
+  it('takes only the numbers of the cards shown in the background: none moves or changes under a person, and a new login is added', async () => {
     const page = await byHand();
     await page.answer(0, used(10));
     await until(() => page.shows().includes('10% used'), 'the card');
@@ -221,7 +221,8 @@ describe('what is left on a login', () => {
       used(1, { id: 'another', harness: 'codex', harnesses: ['codex'] }),
     );
     await until(() => page.shows().includes('44% used'), 'the numbers');
-    expect(cards()).toEqual(before);
+    // The login the page did not hold is added after the others (nobody was in the middle of it); the shown card stays where it was.
+    expect(cards()).toEqual([...before, 'codex:1']);
     expect(page.view.container.querySelector('[data-login-row]')).toBe(card);
     expect(page.shows()).not.toContain('Needs sign-in');
   });

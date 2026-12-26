@@ -685,6 +685,15 @@ describe('a dismiss replay, a bare done and a finished update', () => {
     expect((await done(G, id, { note: 'not needed any more' })).status).toBe(200);
   });
 
+  test('an item of the older kind takes no ack: the sentence says how the owner sees it', async () => {
+    const id = await raise(G, { subject: 'Older kind with ack' });
+    const refused = await done(G, id, { result: 'It broke.', ack: true });
+    expect([refused.status, JSON.stringify(refused.body)]).toEqual([
+      400,
+      expect.stringContaining('fy agenda add --file f'),
+    ] as never);
+  });
+
   test('a finished item stays after a bare done retry; a stale Tidy-style withdraw leaves it too', async () => {
     const id = await raise(G, { subject: 'Finish then retry' });
     expect((await done(G, id, { result: 'It went out.' })).status).toBe(200);

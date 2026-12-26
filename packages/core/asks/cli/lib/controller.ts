@@ -207,11 +207,13 @@ export class AsksController {
     const response = parseAnswer(options);
     const note = text(options.reason) ?? text(options.note);
     const result = text(options.result);
+    if (options.ack === true && options.noAck === true) throw new Error('say --ack or --no-ack, not both');
     const snapshot = await this.gateway.apply(this.#target(options), {
       action: 'resolve',
       id,
       ...(note === undefined ? {} : { note }),
       ...(result === undefined ? {} : { result }),
+      ...(options.ack === true || options.noAck === true ? { ack: options.ack === true } : {}),
       ...(response === undefined ? {} : { response }),
     });
     const closed = snapshot.resolved.find(item => item.id === id);

@@ -63,6 +63,8 @@ import {
   ConversationStage,
   Runners,
   RUNTIME_START_KEY,
+  START_CHOOSE_KEY,
+  StartChoose,
   RuntimeStart,
   SitrepLines,
   StartDecide,
@@ -81,6 +83,7 @@ import { logFirstTaskRecovery, logOwedFirstTask } from './lib/ferrets/first-task
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
 import { deadlineOn, startModelRefusal } from './lib/ferrets/model-refusal.ts';
+import { AUTO_NO_CHOOSER, AUTO_NO_PREVIEW } from './lib/ferrets/auto-words.ts';
 import { FerretsService, type FerretsPorts } from './lib/ferrets/service.ts';
 import { helperDecision, noHelperAdmission } from './lib/ferrets/helper-admission.ts';
 import { stopUnconfirmedIn } from './lib/ferrets/restart-guards.ts';
@@ -784,6 +787,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     defaultRuntime: async () => {
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
       return found === 'unavailable' ? undefined : await found.defaultRuntime?.();
+    },
+    // Which runtime, model and effort a `--auto` start runs on: Packs alone answers; with no provider the start is refused,
+    // never put on the machine's default runtime.
+    chooseStart: async input => {
+      const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
+      return found === 'unavailable' ? { ok: false, sentence: AUTO_NO_CHOOSER } : await found.choose(input);
+    },
+    previewStart: async input => {
+      const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
+      return found === 'unavailable'
+        ? { ready: true, sentence: AUTO_NO_PREVIEW, unknown: true }
+        : await found.preview(input);
     },
     // Whether a login named with no runtime may be spent: Runtimes alone answers, the same check a runtime's login passes.
     loginStart: async (login, harness) => {

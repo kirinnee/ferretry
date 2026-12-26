@@ -194,9 +194,12 @@ describe('usage parity · the app half', () => {
     expect(view.container.querySelector('[aria-label="Global insights"]')).not.toBeNull();
     expect(view.container.textContent).toContain('this machine');
     expect(client.calls.length).toBeGreaterThan(0);
-    expect(client.calls.every(call => call.route === INSIGHTS || call.route === COMMANDS || call.route === COST)).toBe(
-      true,
-    );
+    expect(
+      client.calls.every(
+        call =>
+          call.route === INSIGHTS || call.route === COMMANDS || call.route === COST || call.route === 'GET /v1/logins',
+      ),
+    ).toBe(true);
     await view.unmount();
   });
 });

@@ -1825,6 +1825,8 @@ export const AgendaActionRequestSchema = z
       response: AgendaResponseSchema.optional(),
       /** `done --result`: the ferret that raised the item finished it; it becomes this result and a Got it. */
       result: z.string().trim().min(1).max(1_200).optional(),
+      /** With `result`: whether the owner has to press Got it on it (`ItemDocument.ack`): `true` when it could not be done, `false` for what they decided. */
+      ack: z.boolean().optional(),
       /** The response picks one of the attached task gate's options, not one of the thread's own answers. */
       gate: z.literal(true).optional(),
       /**

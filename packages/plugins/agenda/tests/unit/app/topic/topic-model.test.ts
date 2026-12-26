@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { isWaiting } from '@ferretry/core-asks/contract/v2';
+import { isTold, isWaiting } from '@ferretry/core-asks/contract/v2';
 import { answerChoices, endedAgendas, rankedWaiting, waitingAgendas } from '../../../../app/lib/topic-model.ts';
 import { NO_RANKING } from '../../../../app/lib/topic-read.ts';
 import { summary } from '../../../support/app/topic-world.ts';
@@ -22,6 +22,13 @@ describe('which agendas wait on the owner', () => {
     expect(isWaiting(parked)).toBe(false);
     expect(waitingAgendas([parked, summary(7)]).map(each => String(each.id))).toEqual(['A7']);
     expect(endedAgendas([parked])).toEqual([]);
+  });
+
+  it('leaves an answered agenda with its ferret’s new words out of both lists: it asks nothing, and it has not ended', () => {
+    const told = summary(8, { waiting: 'ferret' });
+    expect([isWaiting(told), isTold(told), isTold(summary(9))]).toEqual([false, true, false]);
+    expect(waitingAgendas([told, summary(9)]).map(each => String(each.id))).toEqual(['A9']);
+    expect(endedAgendas([told])).toEqual([]);
   });
 
   it('lists the ended ones newest first', () => {

@@ -33,7 +33,7 @@ describe('defaults', () => {
       replyOnPhone: false,
       pauseStyle: 'quick',
       replyRoute: 'direct',
-      speakerLock: true,
+      lockToMyVoice: false,
       whatToRead: 'last',
     });
     expect(LIVE_VOICE_SETTINGS_KEY).toBe('fy:voice:live-settings');
@@ -79,9 +79,26 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       replyOnPhone: true,
       pauseStyle: 'thinker',
       replyRoute: 'loopback',
-      speakerLock: false,
+      lockToMyVoice: true,
     } as const;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
+  });
+
+  test('the old speakerLock key is ignored: a stored true is OFF now, and a rewrite drops the old key', () => {
+    expect(DEFAULT_LIVE_VOICE_SETTINGS.lockToMyVoice).toBe(false);
+    const stored = JSON.stringify({ ...DEFAULT_LIVE_VOICE_SETTINGS, speakerLock: true, rate: 1.4 });
+    const parsed = parseLiveVoiceSettings(stored);
+    expect(parsed.lockToMyVoice).toBe(false);
+    expect(parsed.rate).toBe(1.4);
+    expect('speakerLock' in parsed).toBe(false);
+    const area = memory({ [LIVE_VOICE_SETTINGS_KEY]: stored });
+    const store = new LiveVoiceSettingsStore(area);
+    expect(store.get().lockToMyVoice).toBe(false);
+    store.update({ rate: 1.5 });
+    const written = JSON.parse(area.data.get(LIVE_VOICE_SETTINGS_KEY) ?? '{}');
+    expect(written.format).toBe(1);
+    expect('speakerLock' in written).toBe(false);
+    expect(written.lockToMyVoice).toBe(false);
   });
 
   test('each bad field falls back by itself and the good ones are kept', () => {
@@ -143,6 +160,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(Object.keys(parsed).sort()).toEqual([
       'autoRead',
       'format',
+      'lockToMyVoice',
       'maxSeconds',
       'pauseStyle',
       'rate',
@@ -150,7 +168,6 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       'replyOnPhone',
       'replyRoute',
       'speakProgress',
-      'speakerLock',
       'voiceId',
       'voiceModeSounds',
       'whatToRead',

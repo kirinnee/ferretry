@@ -11,9 +11,11 @@
  *   - THE TICK RULE: a tool is ticked iff it is installed (`install.found === true`), until the person chooses. A tool whose
  *     `install` is still absent is "Checking…" and ticked by nothing; the page asks once more shortly after, so the tick arrives with
  *     the fact. Signed in or not only changes the row's words.
- *   - FERRETRY (BUILT IN) is ONE row that covers both of its harness keys (`ferretry-free`, `ferretry-strict`): there is nothing to
- *     install, so ticking it installs nothing. It is ticked by default iff no other tool is installed (and none is still being
+ *   - FERRETRY FREE and FERRETRY STRICT (`ferretry-free`, `ferretry-strict`) are TWO rows, each ticked on its own: there is nothing to
+ *     install, so ticking one installs nothing. Both are ticked by default iff no other tool is installed (and none is still being
  *     checked, so the tick never flips a moment later); installed tools keep the tick rule above.
+ *   - ONE LIST, ONE ORDER: every tool stands in the order logins/contract/tool-order.ts owns; installed or not changes only what the
+ *     row says, never its place.
  *   - A tool that is not installed is pickable only when Ferretry can install it (the machine scan's plan is runnable);
  *     otherwise the row says how to get it and is left alone. A row says HOW it gets here (a pinned copy: "Downloads the official release, checked first"; a manager plan: the command it runs), and
  *     "(pinned)" when it is Ferretry's own pinned, verified download (the plan's `pinned` fact).
@@ -21,7 +23,7 @@
  *     Each ticked provider then asks "Which harness runs it?", offering only the harnesses that have an offered half for it.
  *   - The answer is memory of this run (two comma lists of plugin ids) and nothing else.
  */
-import { loginWayOf } from '@ferretry/plugin-logins/contract';
+import { inToolOrder, loginWayOf } from '@ferretry/plugin-logins/contract';
 import type { ToolInstallPlan } from '@ferretry/plugin-runtimes/contract';
 import type { ToolModel } from '@ferretry/plugin-runtimes/import-kit';
 import { z } from 'zod';
@@ -33,14 +35,12 @@ import type { HarnessView } from '../../../contract/index.ts';
  */
 export type Harness = HarnessView;
 
-/** The harness setup leads with and recommends: the one the product is built around. */
+/** The harness setup recommends: the one the product is built around. */
 const LEADING_HARNESS = 'claude-code';
 
-/** The registry's harnesses in the order the page lists them and the run walks them: Claude Code first, the rest as the registry gave them. */
-export const listedHarnesses = (installed: readonly Harness[]): readonly Harness[] => [
-  ...installed.filter(harness => harness.key === LEADING_HARNESS),
-  ...installed.filter(harness => harness.key !== LEADING_HARNESS),
-];
+/** The registry's harnesses in the order the page lists them and the run walks them: the one tool order, tools it does not name after, as the registry gave them. */
+export const listedHarnesses = (installed: readonly Harness[]): readonly Harness[] =>
+  inToolOrder(installed, harness => harness.key);
 
 /**
  * The two harness keys of Ferretry's own agent. The ferretry-harness contract owns them (`HARNESS_KEYS`); they are spelled here
@@ -48,12 +48,6 @@ export const listedHarnesses = (installed: readonly Harness[]): readonly Harness
  * wire carries no `source` yet, so the key is what says "built in". A declared GAP until the wire carries the source.
  */
 const BUILTIN_KEYS: readonly string[] = ['ferretry-free', 'ferretry-strict'];
-
-/** The id of the ONE page row that stands for both built-in keys. */
-export const BUILTIN_ROW = 'ferretry';
-
-/** The row's title: the product's own agent, with nothing to install. */
-export const BUILTIN_TITLE = 'Ferretry (built in)';
 
 /** Whether a harness is Ferretry's own, built-in agent. */
 export const isBuiltin = (harness: { readonly key: string }): boolean => BUILTIN_KEYS.includes(harness.key);
@@ -64,8 +58,12 @@ export const isInstalled = (harness: Harness): boolean => harness.install?.found
 /** A built-in harness the machine can run: offered and ticked only when its own install fact says found (the stub says not built yet). */
 export const isOffered = (harness: Harness): boolean => isBuiltin(harness) && isInstalled(harness);
 
-/** Whether the daemon has not yet said (its own cached check is still running). */
-export const isChecking = (harness: Harness): boolean => harness.install === undefined;
+/** The daemon's own reason when its look at a tool failed: it is not an answer, so the page asks again. */
+const COULD_NOT_CHECK = /could not be checked/iu;
+
+/** Whether the page does not yet KNOW if the tool is here: no fact yet, or the fact says the look failed. It keeps asking while any row is so. */
+export const isUnchecked = (harness: Harness): boolean =>
+  harness.install === undefined || (!harness.install.found && COULD_NOT_CHECK.test(harness.install.reason));
 
 /** Whether a harness is the recommended one. */
 export const isRecommended = (harness: Harness): boolean => harness.key === LEADING_HARNESS;
@@ -125,32 +123,16 @@ export function defaultPick(installed: readonly Harness[]): Pick {
   const found = others.filter(isInstalled).map(harness => harness.key);
   // Ferretry is ticked only when no other tool is installed AND none is still being checked.
   const builtIn =
-    found.length === 0 && !others.some(isChecking) ? listed.filter(isOffered).map(harness => harness.key) : [];
+    found.length === 0 && !others.some(isUnchecked) ? listed.filter(isOffered).map(harness => harness.key) : [];
   return { ticked: [...found, ...builtIn], others: {} };
 }
 
-/** The built-in row and the harness keys it covers, or nothing when the registry lists neither key. */
-export function builtinRowOf(
-  installed: readonly Harness[],
-): { readonly id: string; readonly keys: readonly string[] } | undefined {
-  const keys = listedHarnesses(installed)
-    .filter(isOffered)
-    .map(harness => harness.key);
-  return keys.length === 0 ? undefined : { id: BUILTIN_ROW, keys };
-}
-
-/** The ids of the page rows that are ticked: a harness by its key, both built-in keys as the one built-in row. */
-export function tickedRows(pick: Pick, installed: readonly Harness[]): readonly string[] {
-  const builtin = builtinRowOf(installed);
-  const all = builtin !== undefined && builtin.keys.every(key => pick.ticked.includes(key));
-  return [...pick.ticked.filter(key => !BUILTIN_KEYS.includes(key)), ...(all ? [BUILTIN_ROW] : [])];
-}
-
-/** The pick after the page's ticked rows changed: the built-in row ticks or unticks both of its keys together. */
-export function withTickedRows(pick: Pick, rows: readonly string[], installed: readonly Harness[]): Pick {
-  const builtin = rows.includes(BUILTIN_ROW) ? (builtinRowOf(installed)?.keys ?? []) : [];
-  return { ...pick, decided: true, ticked: [...rows.filter(id => id !== BUILTIN_ROW), ...builtin] };
-}
+/** The pick after the page's ticked rows changed: every row is one harness, so the ids are the keys. */
+export const withTickedKeys = (pick: Pick, keys: readonly string[]): Pick => ({
+  ...pick,
+  decided: true,
+  ticked: [...keys],
+});
 
 /** The pick as the page shows it: the person's own choice when they made one, otherwise the tick rule over the facts known now. */
 export const resolvedPick = (pick: Pick, installed: readonly Harness[]): Pick =>
@@ -261,6 +243,12 @@ const wayWords = (harness: Harness): string =>
 /** A sentence that names a place on disk (`/home/…`, `~/…`, `C:\…`) is never shown to a person here. */
 const namesAPath = (words: string): boolean => /(^|[\s"'(=])~?\/[\w.-]|\b[A-Za-z]:\\/u.test(words);
 
+/** What each built-in agent is, true by docs/ferretry-harness.md: Free is one tool (the shell) under a short description, Strict a fixed tool set under the full prompt. */
+const BUILTIN_DIFFERENCE: Readonly<Record<string, string>> = {
+  'ferretry-free': 'Short instructions and one tool, the terminal.',
+  'ferretry-strict': 'Full instructions and a fixed set of tools.',
+};
+
 type RowStatus = 'ready' | 'needs-sign-in' | 'not-installed';
 
 /** One row of the page: the words, the pill, and whether it can be ticked at all. */
@@ -277,10 +265,17 @@ export interface RowFacts {
 
 /** What one registry harness says, from the daemon's own install fact and the scan's plan. */
 export function rowFacts(harness: Harness, host: HostTool | undefined, installing: boolean): RowFacts {
-  // Built in: no download, no package manager, nothing to plan, whatever the install fact says.
-  if (isBuiltin(harness))
-    return { status: 'ready', statusLabel: 'Built in', value: 'Nothing to install', disabled: false };
   const fact = harness.install;
+  if (isUnchecked(harness) && !isBuiltin(harness)) return { value: 'Checking…', disabled: false };
+  // Built in: no download, no package manager, nothing to plan. Each of the two says how it differs from the other (docs/ferretry-harness.md),
+  // and a build that says it is not there says why instead.
+  if (isBuiltin(harness) && fact?.found !== false)
+    return {
+      status: 'ready',
+      statusLabel: 'Built in',
+      value: `${BUILTIN_DIFFERENCE[harness.key] ?? 'Ferretry\u2019s own agent.'} Nothing to install.`,
+      disabled: false,
+    };
   if (fact === undefined) return { value: 'Checking…', disabled: false };
   if (fact.found) {
     if (host === undefined)
@@ -343,12 +338,14 @@ export function statusLine(
     .filter(
       harness =>
         on.includes(harness.key) &&
+        // A tool that is not here signs in next only when Next installs it (a runnable plan); an unread one, or one with no plan, does not.
+        (isInstalled(harness) || hosts[harness.key]?.install?.kind === 'runnable') &&
         signsIn(harness) &&
         hosts[harness.key] !== undefined &&
         hosts[harness.key]?.stage !== 'ready',
     )
     .map(harness => harness.label);
-  const head = `${new Set(on.map(key => (BUILTIN_KEYS.includes(key) ? BUILTIN_ROW : key))).size} selected`;
+  const head = `${on.length} selected`;
   if (signIn.length === 0) return head;
   const names =
     signIn.length === 1 ? (signIn[0] ?? '') : `${signIn.slice(0, -1).join(', ')} and ${signIn.at(-1) ?? ''}`;

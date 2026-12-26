@@ -69,8 +69,8 @@ function rig() {
   return { said, quiets, stops, controller, voiceMode, sink, tree };
 }
 
-describe('the person’s next message never hushes what the voice still had to say', () => {
-  test('a new message from the person does not hush the live lines of the turn before it (no plain hush: nothing is dropped)', async () => {
+describe('the person’s next message stops what the voice still had to say (owner 2026-12-24, replaces 2026-12-20)', () => {
+  test('a new message from the person hushes the live lines of the turn before it once (a plain hush), and its own line follows', async () => {
     const r = rig();
     await interact(() => r.voiceMode.start('ferret-1', 'desk'));
     r.voiceMode.attachLive('ferret-1', r.sink);
@@ -92,7 +92,7 @@ describe('the person’s next message never hushes what the voice still had to s
         ),
       ),
     );
-    expect(r.quiets).toEqual([]);
+    expect(r.quiets).toEqual([1]);
     expect(r.said.map(line => line.text)).toEqual(['On it.', 'Both.']);
   });
 

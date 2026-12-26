@@ -184,7 +184,7 @@ describe("P1-5: a held turn's send never clears a stop the machine still owes", 
     // the half sentence goes once as its own turn, and the stop reaches the ferret exactly once as the stop and wait
     expect(r.sent.filter(each => each.includes('So the thing is'))).toHaveLength(1);
     expect(stops(r)).toHaveLength(1);
-    expect(r.sentIds.filter(id => id.includes(':stop:'))).toHaveLength(1);
+    expect(r.sentIds.filter(id => id.includes('-stop-'))).toHaveLength(1);
   });
 });
 

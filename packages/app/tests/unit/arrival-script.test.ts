@@ -142,6 +142,13 @@ describe('public/arrival.js', () => {
     expect(exposed(run)).not.toContain('FAKEFAKE');
   });
 
+  test('/start takes NO link: a pairing link that lands on the stepper is stripped and dropped, never held', () => {
+    const run = boot(`/start${FAKE}`);
+    expect(run.window.location.hash).toBe('');
+    expect(taken(run)).toBeUndefined();
+    expect(exposed(run)).not.toContain('FAKEFAKE');
+  });
+
   test('a pairing-shaped fragment on ANY other path is stripped and dropped AT ONCE, with no hand-off at all', () => {
     for (const href of [
       `/app/${FAKE}`,

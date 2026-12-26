@@ -1,15 +1,44 @@
 /**
- * THE TOPIC PAGE'S PURE PARTS (Work E16): the five built-in tabs, how long since the topic moved, and where the rest of its open items go
+ * THE TOPIC PAGE'S PURE PARTS (Work E16): the five built-in tabs and which of them hold something, how long since the topic moved, and where the rest of its open items go
  * on from. Plain values in, plain values out: no read, no clock, no DOM.
  */
 
-import type { AgendaSummaryRead } from '../../contract/index.ts';
+import type { AgendaSummaryRead, MoreOpen, TopicHolds, TopicReadView } from '../../contract/index.ts';
 
 export const TOPIC_TABS = ['now', 'tasks', 'decisions', 'watches', 'log'] as const;
 export type TopicTabId = (typeof TOPIC_TABS)[number];
 
 /** The tab a `?tab=` names; anything else is Now. */
 export const parseTopicTab = (value: string | null): TopicTabId => TOPIC_TABS.find(tab => tab === value) ?? 'now';
+
+/**
+ * The built-in tabs a topic has: those among `tabs` that hold something, and the one that is open (a link may name an empty one, and nobody is
+ * moved off a tab because it ran empty). What the board has not said yet (`holds`) is not there yet, so a tab comes and never blinks away.
+ */
+export const heldTabs = ({
+  tabs,
+  open,
+  read,
+  agendas,
+  more,
+  holds,
+}: {
+  readonly tabs: readonly TopicTabId[];
+  readonly open: TopicTabId | null;
+  readonly read: Pick<TopicReadView, 'agendas' | 'moreClosed'>;
+  readonly agendas: readonly AgendaSummaryRead[];
+  readonly more: MoreOpen;
+  readonly holds: TopicHolds | undefined;
+}): readonly TopicTabId[] => {
+  const holding: Readonly<Record<TopicTabId, boolean>> = {
+    now: true,
+    tasks: holds?.tasks === true,
+    decisions: more !== 'none' || agendas.some(agenda => agenda.state === 'open'),
+    watches: holds?.watches === true,
+    log: holds?.tasks === true || read.moreClosed !== undefined || read.agendas.some(agenda => agenda.state !== 'open'),
+  };
+  return tabs.filter(tab => holding[tab] || tab === open);
+};
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;

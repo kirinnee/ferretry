@@ -53,6 +53,7 @@ export {
   Segmented,
   SettingSwitch,
   type Reference,
+  usePageCovered,
 } from '@ferretry/app';
 
 // ─── the daemon this half talks to ────────────────────────────────────────────────────────────────────────────────

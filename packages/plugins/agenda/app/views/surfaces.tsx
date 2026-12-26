@@ -5,6 +5,7 @@
 
 import type { AppComponent, PanelProps, PluginClient, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { AgendaFleet, fleetIn } from '../lib/agenda-fleet.ts';
+import { createAgendaMessagePanel } from './agenda-message-panel.tsx';
 import { createAgendaAskScreen } from './agenda-ask-screen.tsx';
 import { createTopicDecisionsPanel, createTopicLogPanel } from './agenda-topic-panels.tsx';
 import { createAgendaHomeNeedsPanel } from './agenda-home-needs-panel.tsx';
@@ -24,6 +25,7 @@ export interface AgendaSurfaces {
     readonly 'ferret-agenda': AppComponent<PanelProps>;
     readonly 'ferret-agenda-line': AppComponent<PanelProps>;
     readonly 'ferret-agenda-mode': AppComponent<PanelProps>;
+    readonly 'agenda-message': AppComponent<PanelProps>;
     readonly 'home-needs': AppComponent<PanelProps>;
     readonly 'topic-decisions': AppComponent<PanelProps>;
     readonly 'topic-log': AppComponent<PanelProps>;
@@ -47,6 +49,7 @@ export const createSurfaces = (client: PluginClient, holder?: object): AgendaSur
       'ferret-agenda': createAgendaPanel(runtime),
       'ferret-agenda-line': createAgendaLinePanel(runtime),
       'ferret-agenda-mode': createAgendaModePanel(runtime),
+      'agenda-message': createAgendaMessagePanel(runtime),
       'home-needs': createAgendaHomeNeedsPanel(runtime),
       'topic-decisions': createTopicDecisionsPanel(runtime),
       'topic-log': createTopicLogPanel(runtime),

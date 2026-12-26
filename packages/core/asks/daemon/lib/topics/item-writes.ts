@@ -21,6 +21,7 @@ import {
   AskForbiddenError,
   AskNotFoundError,
   AskRefusedError,
+  type AnswerInput,
   type AskRef,
   type RequestMeta,
   RequestMetaSchema,
@@ -47,7 +48,7 @@ import {
 import { clipAtWord } from './clip-at-word.ts';
 import { idNumber, idText } from '../store/rows.ts';
 import { storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
-import { MAX_OPEN_PER_FERRET } from '../store/statements.ts';
+import { COUNTS_AS_OPEN, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 import { type ObjectDb, type ObjectWrite, planObject, tickPage, wordingOfObject } from './statements.ts';
 import {
   reused,
@@ -64,6 +65,16 @@ import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './wri
 import { createTopic, nearTopics, nearOpen } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
+import {
+  asksTheOwner,
+  inOwnWords,
+  lastAnswered,
+  planWordsAtRound,
+  questionOf,
+  sleepsWithWords,
+  turnAfter,
+  waitsForThem,
+} from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import {
   NAME_THE_ITEMS_TOPIC,
@@ -72,6 +83,11 @@ import {
   requireNoneAllowed,
   requireSameTopic,
 } from './no-topic.ts';
+
+/** A `got-it` with no `need` asks nothing of the owner, so it is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
+const SAY_THE_NEED = 'if there is an answer or a result to read, say it in need ("Press Got it.")';
+const ASKS_NOTHING = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: ${SAY_THE_NEED}.`;
+const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_THE_NEED}.`;
 
 /**
  * Creates an item: a topic when it names `newTopic` (one request makes both: the topic under an id derived from the request id, so a repeat
@@ -132,11 +148,18 @@ async function itemCreatedOf(
     const stored = await ctx.deps.store.one<ObjectDb>(planObject(idNumber(made.id)));
     return { ...made, topic: stored?.topic_id == null ? made.id : idText(stored.topic_id) };
   }
+  if (
+    who.raisedBy === 'agent' &&
+    !isOwner(by) &&
+    item.type === 'got-it' &&
+    (item.need === NOT_NEEDED || item.ack === false)
+  )
+    throw new AskRefusedError(off ? ASKS_NOTHING : ASKS_NOTHING_BUT_A_TOPIC, 'invalid');
   if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
   if (newTopic !== undefined) {
     // Before the topic exists: the ferret's cap of open asks and the stored size are checked, so a refusal never leaves an empty topic behind.
     const counted = await ctx.deps.store.rows<{ n: number }>({
-      sql: "SELECT count(*) AS n FROM asks WHERE from_ferret = ? AND state = 'open' AND kind <> 'topic' LIMIT 1",
+      sql: `SELECT count(*) AS n FROM asks WHERE from_ferret = ? AND ${COUNTS_AS_OPEN} LIMIT 1`,
       params: [who.from ?? by],
     });
     if (who.raisedBy === 'agent' && (counted[0]?.n ?? 0) >= MAX_OPEN_PER_FERRET)
@@ -263,13 +286,14 @@ async function itemCreatedOf(
 /**
  * `done --result` on an agenda the caller raised: the item becomes a Got it holding the result, written through the one door
  * ({@link replaceItem}) under the etag just read. An open round he has not answered is replaced in place; an answered one stays, with his
- * answer, and the Got it is the next round. A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
+ * answer, and the Got it is the next round; whether it waits for his press is `new-need.ts`'s to say (`ack`: he must see it). A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
  */
 export async function finishAgenda(
   ctx: TopicsContext,
   ref: AskRef,
   result: string,
   meta: RequestMeta & { readonly by: string },
+  ack?: boolean,
 ): Promise<{ readonly finished: boolean }> {
   const text = result.trim();
   if (text === '') throw new AskRefusedError('say what came out: --result "<a line or two>"', 'invalid');
@@ -307,7 +331,9 @@ export async function finishAgenda(
   // result again is nothing, and a different one rewrites only the result.
   const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
   const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
-  const lead = kept ?? (answered ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
+  // A Got it written after their reply ("I look it up") asks nothing, so nothing was left unanswered. A question asked since is.
+  const replied = answered || (last?.action.type === 'got-it' && lastAnswered(read.agenda.rounds) > 0);
+  const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
   const words = `${lead}${text}`;
   const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
   // A result that does not fit in a line keeps every word in a page of the item.
@@ -320,6 +346,7 @@ export async function finishAgenda(
     need: NOT_NEEDED,
     tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
     after: 'Nothing is asked of you: it is finished.',
+    ...(ack === undefined ? {} : { ack }),
     links: read.agenda.links,
   };
   // The same words again: already a Got it saying this (a long result is compared whole, from its page).
@@ -329,6 +356,44 @@ export async function finishAgenda(
   if (kept !== undefined && (storedWords ?? read.agenda.whereWeAre) === words) return { finished: false };
   await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
   return { finished: true };
+}
+
+/** What a ferret does with an item the owner answered: the same words wherever the same question is refused. */
+const WHAT_CAME_OF_IT = (ref: AskRef, answer: AnswerInput | undefined): string =>
+  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it could not be done: add \`--ack\`; they decided it in words: \`--no-ack\`), or put something NEW you need on this same item${
+    inOwnWords(answer)
+      ? '. If their words asked you something back, answer it in `where` and say in `need` what is still open'
+      : ''
+  }`;
+
+/**
+ * Whether a sleeping item now asks what the owner already answered BEFORE the results written since: compared with the words that stood when
+ * they answered. Words the store no longer holds are no proof, so the question passes: a real one is never swallowed.
+ */
+async function askedBefore(
+  ctx: TopicsContext,
+  id: number,
+  stored: StoredAgenda,
+  action: AgendaRound['action'],
+  now: Parameters<typeof questionOf>[1],
+): Promise<boolean> {
+  const at = lastAnswered(stored.rounds);
+  const was = await ctx.deps.store.one<{ content_json: string }>(planWordsAtRound(id, at));
+  if (was === undefined) return false;
+  const words = JSON.parse(was.content_json) as {
+    title: string;
+    document: { whereWeAre: string; page?: { need?: string } };
+  };
+  const then = { title: words.title, where: words.document.whereWeAre, need: words.document.page?.need };
+  const { action: answered, reply } = stored.rounds[at - 1] as AgendaRound;
+  return askedAgain(
+    {
+      type: answered.type,
+      question: questionOf(answered.type, then, reply?.answer),
+      options: optionsOf(answered),
+    },
+    { type: action.type, question: questionOf(action.type, now, reply?.answer), options: optionsOf(action) },
+  );
 }
 
 /**
@@ -403,10 +468,17 @@ export async function replaceItem(
       if (merged.problems.length > 0) throw new AskRefusedError(merged.problems.join('; '), 'invalid');
       // His order: the status of the list stays across rewrites. The same list may come back while a step of it is still open; all ticked and sent, it is asked again.
       const stepsOpen = (projection.page.steps ?? []).some(step => !Object.hasOwn(merged.ticks.done, step.id));
-      // A choice's question is its title and its need ("Paint the door?", then "Paint the window?", with the same Yes / No: two questions); a to-do is its steps and a form its fields.
-      const questionOf = (title: string, need: string | undefined): string => `${title}\n${need ?? ''}`;
-      const wasQuestion = questionOf(row.title, stored.page?.need);
-      const nowQuestion = questionOf(item.title, item.need === NOT_NEEDED ? undefined : item.need);
+      // The answer that stands on the last answered round: the row's while it is answered, else the one filed with its round.
+      const theirs =
+        answered && row.answer_json !== null
+          ? (JSON.parse(row.answer_json) as AnswerInput)
+          : stored.rounds[lastAnswered(stored.rounds) - 1]?.reply?.answer;
+      const then = { title: row.title, where: stored.whereWeAre, need: stored.page?.need };
+      const now = {
+        title: item.title,
+        where: projection.whereWeAre,
+        need: item.need === NOT_NEEDED ? undefined : item.need,
+      };
       if (
         answered &&
         !stepsOpen &&
@@ -415,20 +487,28 @@ export async function replaceItem(
           askedAgain(
             {
               type: last.action.type,
-              question: last.action.type === 'choice' ? wasQuestion : undefined,
+              question: questionOf(last.action.type, then, theirs),
               options: optionsOf(last.action),
             },
             {
               type: current.action.type,
-              question: current.action.type === 'choice' ? nowQuestion : undefined,
+              question: questionOf(current.action.type, now, theirs),
               options: optionsOf(current.action),
             },
           ))
       )
         throw new AskRefusedError(
           (projection.page.steps?.length ?? 0) > 0
-            ? 'the owner already answered this list: write the next question, or close the item. If it is the same job a second time, give each step a new id'
-            : 'the owner already answered this: write the next question, or close the item',
+            ? `the owner already answered this list, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}. If it is the same job a second time, give each step a new id`
+            : `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
+          'invalid',
+        );
+      // Asleep with a result on it, or back for a Got it they have not pressed: the question of before is answered either way.
+      const told =
+        sleepsWithWords(row) || (!answered && last.action.type === 'got-it' && lastAnswered(stored.rounds) > 0);
+      if (told && (await askedBefore(ctx, row.id, stored, current.action, now)))
+        throw new AskRefusedError(
+          `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
           'invalid',
         );
       const written: readonly AgendaRoundWrite[] = [
@@ -481,7 +561,13 @@ export async function replaceItem(
           );
       }
       const parent = answered ? await ctx.deps.store.ask(object.topic_id as number) : undefined;
-      return { write, reopen: answered, wake: parent?.kind === 'topic' ? parent.id : undefined, pageChanged };
+      return {
+        write,
+        reopen: answered,
+        turn: turnAfter(row, waitsForThem(asksTheOwner(current.action, page), theirs, item.ack)),
+        wake: parent?.kind === 'topic' ? parent.id : undefined,
+        pageChanged,
+      };
     },
   );
   return {

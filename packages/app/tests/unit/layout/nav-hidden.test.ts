@@ -55,6 +55,74 @@ describe('a layout that never names hidden', () => {
   });
 });
 
+/** The machine of the one Inbox: Asks' overlay page and its stand-in, the Agenda's Inbox, and a Board that has no nav entry any more. */
+const oneInbox = (agendaOn: boolean) =>
+  viewsOf([
+    ...(agendaOn
+      ? [plugin('agenda', { screens: [{ id: 'agenda', path: 'agenda', nav: nav('Inbox', 11, 'inbox') }] })]
+      : []),
+    plugin('asks', {
+      screens: [
+        { id: 'asks', path: 'asks', layer: 'overlay' },
+        {
+          id: 'inbox',
+          path: 'inbox',
+          layer: 'overlay',
+          nav: { ...nav('Inbox', 11, 'inbox'), insteadOf: 'agenda.agenda' },
+        },
+      ],
+    }),
+    plugin('ferrets', { screens: [{ id: 'ferrets', path: 'ferrets', nav: nav('Ferrets', 5, 'paw') }] }),
+    plugin('board', { screens: [{ id: 'board', path: 'board' }] }),
+    plugin('projects', { screens: [{ id: 'projects', path: 'projects', nav: nav('Projects', 35) }] }),
+  ]);
+const keysOn = (items: readonly string[], on: boolean, hidden?: readonly string[]) =>
+  planFrame(
+    resolveLayout(layoutWith({ items, ...(hidden === undefined ? {} : { hidden }) }), 'wide'),
+    oneInbox(on),
+  ).nav.entries.map(entry => (entry.kind === 'shell' ? entry.item : `${entry.screen.plugin}.${entry.screen.id}`));
+
+describe('a saved layout from before the one Inbox', () => {
+  for (const hidden of [undefined, []] as const)
+    test(`names agenda, asks and board by short and long names: one Inbox, no Board, the rest in the saved order (hidden ${hidden === undefined ? 'unset' : 'empty'})`, () => {
+      const got = keysOn(['ferrets', 'agenda', 'asks', 'asks.asks', 'board', 'board.board', 'projects'], true, hidden);
+      expect(got.filter(key => key === 'agenda.agenda')).toHaveLength(1);
+      expect(got).not.toContain('asks.asks');
+      expect(got).not.toContain('board.board');
+      expect(got.indexOf('ferrets.ferrets')).toBeLessThan(got.indexOf('agenda.agenda'));
+      expect(got.indexOf('agenda.agenda')).toBeLessThan(got.indexOf('projects.projects'));
+    });
+
+  test('names asks but not agenda: the Inbox is still there, once, where asks stood', () => {
+    const got = keysOn(['ferrets', 'asks', 'projects'], true);
+    expect(got.filter(key => key === 'agenda.agenda')).toHaveLength(1);
+    expect(got.indexOf('agenda.agenda')).toBeGreaterThan(got.indexOf('ferrets.ferrets'));
+    expect(got.indexOf('agenda.agenda')).toBeLessThan(got.indexOf('projects.projects'));
+  });
+
+  test('with the Agenda off the one entry is the page without an Agenda, whether it names asks or agenda', () => {
+    for (const items of [
+      ['ferrets', 'agenda', 'asks', 'board', 'projects'],
+      ['ferrets', 'asks', 'projects'],
+    ]) {
+      const got = keysOn(items, false);
+      expect(got.filter(key => key === 'asks.inbox')).toHaveLength(1);
+      expect(got).not.toContain('asks.asks');
+      expect(got).not.toContain('board.board');
+    }
+  });
+});
+
+describe('a layout that names a screen that has no nav', () => {
+  test('draws nothing for it: no second entry and no entry without an icon (a saved layout from before the one Inbox)', () => {
+    expect(keys(layoutWith({ items: ['move', 'board', 'ferrets'] }))).toEqual([
+      'board.board',
+      'ferrets.ferrets',
+      'settings',
+    ]);
+  });
+});
+
 describe('a layout that names hidden', () => {
   test('items are an order; every other nav place follows by its declared order, Settings last', () => {
     expect(keys(layoutWith({ items: ['board'], hidden: [] }))).toEqual([

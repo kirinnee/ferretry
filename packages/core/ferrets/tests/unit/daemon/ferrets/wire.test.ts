@@ -38,6 +38,11 @@ test('--auto and a named runtime together are refused naming the runtime', () =>
   expect(error.validationIssues).toEqual([{ path: ['runtime'], message: '--auto picks the runtime; do not name one' }]);
 });
 
+test('--auto and a named login together are refused naming the login', () => {
+  const error = refused(() => parseStartBody({ auto: true, login: 'x', folder: '/work' }));
+  expect(error.validationIssues).toEqual([{ path: ['login'], message: '--auto picks the login too; do not name one' }]);
+});
+
 test('a start with no folder is refused with the folder sentence', () => {
   const error = refused(() => parseStartBody({ name: 'sam' }));
   expect(error.status).toBe(400);

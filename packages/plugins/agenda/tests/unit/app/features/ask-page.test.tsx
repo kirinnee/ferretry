@@ -1,5 +1,5 @@
 /**
- * ONE ASK'S PAGE (G1): the answer buttons its kind offers, an answer sent through `runtime.answers.give` (it says Sent, or the
+ * ONE ASK'S PAGE (G1): the answer buttons its kind offers, an answer sent through `runtime.answers.post` (it says Sent, or the
  * machine's own refusal, or that the machine may already have had it), and the owner's own part drawn by RAISER.
  */
 
@@ -294,7 +294,7 @@ describe('answering an ask', () => {
 
   it('says so in plain words when a refusal has no words of its own', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = async () => {
+    (table.runtime.answers as { post: unknown }).post = async () => {
       throw 'nope';
     };
     const root = await open(table);
@@ -304,7 +304,10 @@ describe('answering an ask', () => {
 
   it('says the machine may already have had it when it settled the answer elsewhere', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = async () => 'maybe';
+    (table.runtime.answers as { post: unknown }).post = async () => ({
+      kept: false,
+      outcome: Promise.resolve('maybe'),
+    });
     const root = await open(table);
     await click(root, { text: 'Done' });
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent — the machine may already have had it.');
@@ -312,7 +315,7 @@ describe('answering an ask', () => {
 
   it('shows Sending… while the answer is on its way', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = () => new Promise(() => undefined);
+    (table.runtime.answers as { post: unknown }).post = () => new Promise(() => undefined);
     const root = await open(table);
     await click(root, { text: 'Done' });
     expect(root.textContent).toContain('Sending…');
@@ -321,7 +324,7 @@ describe('answering an ask', () => {
   it('spins only the pressed button while the answer is on its way, sends once, and stops spinning on a refusal', async () => {
     const table = setup({ from: 'ferret-1' });
     const gives: { reject: (failure: unknown) => void }[] = [];
-    (table.runtime.answers as { give: unknown }).give = () =>
+    (table.runtime.answers as { post: unknown }).post = () =>
       new Promise((_resolve, reject) => void gives.push({ reject }));
     const root = await open(table);
     const buttons = () => [
@@ -408,20 +411,15 @@ describe('answering an ask', () => {
     expect(posts(table)).toHaveLength(4);
   });
 
-  it('says "Back at" only after a definite yes: a Later nobody knows about keeps the page, with its sentence', async () => {
+  it('says "Back at" only after a definite yes: a Later nobody knows about says so, and so does an answer', async () => {
     const table = setup({ from: 'ferret-1' });
     table.world.daemon.answer = { status: 409, code: 'outcome_unknown', message: 'maybe' };
-    let left = 0;
-    const root = await open(table, 'A1', () => {
-      left += 1;
-    });
+    const root = await open(table, 'A1');
     await click(root, '[data-ask-later]');
     expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
     expect(root.querySelector('[data-ask-later-note]')?.textContent).toContain('Not sure');
-    // An answer nobody knows about does not take the owner away either.
     await click(root, { text: 'Done' });
-    expect(left).toBe(0);
-    expect(root.querySelector('[data-ask-sent]')?.textContent).toContain('may already have had it');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('Not sure this arrived.');
   });
 
   it('"Why" stands under the pick: directly under a short row, naming it, and inside its button in a list', async () => {
@@ -780,7 +778,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(other.textContent).toContain('Where we are');
   });
 
-  it('draws a held change with no "After you reply" line, since nothing is replied', async () => {
+  it('draws a held change with no line of what follows, since nothing is replied', async () => {
     const world = askWorld();
     world.daemon.asks.A9 = full(9, {
       type: 'agenda',
@@ -791,10 +789,37 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     } as never);
     world.daemon.agendas.A9 = SPEC_ROUND;
     const root = await open(tableOf(world), 'A9');
-    expect(root.textContent).not.toContain('After you reply');
+    expect(root.querySelector('[data-agenda-after]')).toBeNull();
     expect(labels(root)).toEqual(['Open in Settings']);
     const board = await open(setup(), 'A9');
-    expect(board.textContent).toContain('After you reply');
+    expect(board.querySelector('[data-agenda-after]')?.textContent).toMatch(/^Then: /u);
+  });
+
+  it('says nothing of what follows when nothing does', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda' });
+    world.daemon.agendas.A9 = {
+      ...SPEC_ROUND,
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'got-it' }, after: 'Nothing more.' }] },
+      action: { type: 'got-it' },
+    } as never;
+    const root = await open(tableOf(world), 'A9');
+    expect(labels(root)).toEqual(['Got it']);
+    expect(root.textContent).not.toContain('Nothing more');
+    expect(root.querySelector('[data-agenda-after]')).toBeNull();
+  });
+
+  it('says what follows also where nothing but words answers', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', howToResolve: undefined } as never);
+    world.daemon.agendas.A9 = {
+      ...SPEC_ROUND,
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'words' }, after: 'I start the work.' }] },
+      action: { type: 'words' },
+    } as never;
+    const root = await open(tableOf(world), 'A9');
+    expect(labels(root)).toEqual([]);
+    expect(root.querySelector('[data-ask-answer] [data-agenda-after]')?.textContent).toBe('Then: I start the work.');
   });
 
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
@@ -811,7 +836,14 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-recommend]')?.textContent).toContain(
       'Approve starts the work when you say yes.',
     );
-    expect(root.querySelector('[data-agenda-after]')?.textContent).toContain('Not now parks it');
+    const then = root.querySelector('[data-agenda-after]') as HTMLElement;
+    expect(then.textContent).toContain('Not now parks it');
+    // The item lies flat on its sheet: no card in it (only Sort quickly has one).
+    expect(root.querySelector('.fy-ask-sheet')?.classList.contains('kt-panel')).toBe(false);
+    // What follows is read before the buttons, and nothing stands below them.
+    const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
+    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(root.querySelector('.fy-ask-parts')?.lastElementChild).toBe(root.querySelector('[data-ask-answer]'));
     expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
     expect(root.querySelector('[data-agenda-tasks]')?.textContent).toContain('F1');
     // The owner reads what the spec is for BEFORE the choices he is asked to make.
@@ -981,7 +1013,9 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('This question is already closed.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe(
+      'This question was closed before your answer arrived.',
+    );
     expect(root.querySelector('[data-ask-sent]')).toBeNull();
   });
 
@@ -1003,13 +1037,13 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(mounted.container.querySelector('[data-agenda-tasks] [data-probe-input-form]')).not.toBeNull();
   });
 
-  it('lets the owner press the same button again after a refused answer: busy is in flight only', async () => {
+  it('lets the owner press the same button again after a refused answer: held is in flight only', async () => {
     const table = setup();
-    table.world.daemon.answer = { status: 503, code: 'unavailable', message: 'The machine is busy.' };
+    table.world.daemon.answer = { status: 403, code: 'refused', message: 'Not from this device.' };
     const root = await open(table, 'A9');
 
     await click(root, '[data-answer="approve"]');
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('The machine is busy.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('Not from this device.');
     expect(answers(table)).toHaveLength(1);
 
     table.world.daemon.answer = { status: 200 };

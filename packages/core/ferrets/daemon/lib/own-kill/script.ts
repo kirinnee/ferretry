@@ -77,7 +77,7 @@ is_shell() { case $COMM in sh|bash|zsh|dash|ash|ksh|mksh|fish|csh|tcsh|nu|pwsh) 
 
 # ---- who this ferret is: this script's own slice step, from its own cgroup ----
 nogroup() {
-  say "$name: this ferret has no group of its own on this computer (limits are off, or this is not Linux), so nothing was sent. If a process really has to end, name its number to the person and ask."
+  say "$name: this ferret has no group of its own on this computer (limits are off, this is not Linux, or tmux moved it out; fy doctor says which), so nothing was sent. If a process really has to end, name its number to the person and ask."
   exit 1
 }
 own_slice || nogroup
