@@ -550,6 +550,24 @@ describe('no number yet (right after an update every login of the computer itsel
     expect(kind.leftOut.map(out => out.reason)).toEqual(['not-measured', 'signed-out']);
   });
 
+  it('one login refilled and not read since, or not read lately, is "not known" too: a press can read it', () => {
+    const refilled = kindOf([claude('ada', 'ada', { used: 90, reset: NOW - 3 * HOUR })], 'claude');
+    expect(refilled).toMatchObject({ nothing: 'not-known', checkIds: ['ada'] });
+    expect(refilled.leftOut[0]?.reason).toBe('refilled-not-read');
+    const old = kindOf([claude('ada', 'ada', { used: 10, at: NOW - 9 * DAY - HOUR })], 'claude');
+    expect(old).toMatchObject({ nothing: 'not-known', checkIds: ['ada'] });
+    expect(old.leftOut[0]?.reason).toBe('not-read-recently');
+  });
+
+  it('signed out alone, switched off alone and no weekly number alone stay "other": nothing a press could bring', () => {
+    expect(kindOf([claude('ada', 'ada', {}, { status: SIGNED_OUT })], 'claude').nothing).toBe('other');
+    expect(
+      kindOf([claude('ada', 'ada', { used: 0, reset: NOW + DAY }, { disabled: { source: 'login' } })], 'claude')
+        .nothing,
+    ).toBe('other');
+    expect(kindOf([claude('ada', 'ada', { five: 10, fiveReset: NOW + HOUR })], 'claude').nothing).toBe('other');
+  });
+
   it('no login of the kind is not known yet: no "Not known yet" (nothing), the rows say why', () => {
     const signedOnly = kindOf([claude('bea', 'bea', {}, { status: SIGNED_OUT })], 'claude');
     expect(signedOnly.nothing).toBe('other');
