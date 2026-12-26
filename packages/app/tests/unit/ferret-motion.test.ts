@@ -52,3 +52,37 @@ describe('the landing ferrets live inside their own svg', () => {
     expect(ferretMotionCss('f-peek-plum.svg', 'peek')).toContain('animation:peek');
   });
 });
+
+describe('the picture a touch swaps in', () => {
+  const resting = pictures.filter(name => !name.endsWith('-tap.svg'));
+  test('every resting picture has a touched twin with the same slow life and one move of its own parts on top', () => {
+    expect(resting.length).toBeGreaterThan(15);
+    for (const name of resting) {
+      const twin = readFileSync(join(landing, name.replace(/\.svg$/, '-tap.svg')), 'utf8');
+      const base = readFileSync(join(landing, name), 'utf8');
+      expect(twin, name).toContain('tapEar');
+      expect(base, name).not.toContain('tapEar');
+      // the pace is the file's own, so the swap does not change the rhythm
+      const pace = (svg: string) => /\[data-m="earL"\]\{animation:twitch ([\d.]+s)/.exec(svg)?.[1];
+      expect(pace(twin), name).toBe(pace(base));
+    }
+  });
+
+  test('a touch moves the ears, an eye and a free paw, never the whole body', () => {
+    const touched = (name: string, pose: 'wave' | 'cheer' | 'sit') => ferretMotionCss(name, pose, true);
+    expect(touched('f-sit.svg', 'sit')).toContain('tapEar');
+    expect(touched('f-sit.svg', 'sit')).toContain('tapBlink');
+    expect(touched('f-wave.svg', 'wave')).toContain('tapWave');
+    expect(touched('f-cheer.svg', 'cheer')).toContain('tapCheerR');
+    for (const pose of ['wave', 'cheer', 'sit'] as const) {
+      const css = touched(`f-${pose}.svg`, pose);
+      expect(css, pose).not.toMatch(/\[data-m="all"\]\{[^}]*tap/);
+      expect(css, pose).not.toMatch(/\[data-m="body"\]\{[^}]*tap/);
+    }
+  });
+
+  test('a cheering ferret no longer jumps by itself', () => {
+    expect(ferretMotionCss('f-cheer.svg', 'cheer')).not.toContain('hop');
+    expect(ferretMotionCss('f-cheer.svg', 'cheer')).toContain('[data-m="armR"]');
+  });
+});
