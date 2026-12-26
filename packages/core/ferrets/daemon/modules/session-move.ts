@@ -156,7 +156,7 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
   const inspect = async (id: SessionId, { config, state }: MoveSubject, requesterPid?: number) => {
     // A harness with no family is refused by name BEFORE anything is read or touched, as a preflight refusal: the route
     // answers it as a stated 409 and the replay slot stays free, never a 500 that a destroyed pane would have earned.
-    const harness = transcriptHarnessOf(id, config.harness, parts.preflight.knows(config.harness));
+    const harness = transcriptHarnessOf(id, config.harness, preflightKnows(parts.preflight, config.harness));
     return await parts.preflight.inspect(
       {
         sessionId: id,
@@ -404,6 +404,10 @@ function blockersOf(described: {
  * frees the slot and a fresh request id is evaluated, instead of the unplaceable error a destroyed pane would be.
  */
 type TranscriptHarness = Parameters<MoveTranscriptTail['tail']>[0]['harness'];
+
+/** Whether a harness plugin answers for the key. A stand-in preflight with no `knows` (a test's) answers no. */
+const preflightKnows = (preflight: MovePreflight, harness: string): boolean =>
+  typeof preflight.knows === 'function' && preflight.knows(harness);
 
 function transcriptHarnessOf(id: SessionId, harness: string, known: boolean): TranscriptHarness | undefined {
   try {

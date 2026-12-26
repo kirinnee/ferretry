@@ -93,6 +93,8 @@ export class DirectRuntimeControlService {
 
   /** Whether `control` would take the request, decided without touching the agent or spending an id. A busy ferret passes. */
   async check(request: RuntimeControlRequest): Promise<void> {
+    this.#offered(request);
+    await this.models();
     const view = await this.#view();
     const refused = documentRefusal(view, this.ports.clientName, 'public');
     if (refused !== undefined) throw refused;
@@ -108,6 +110,9 @@ export class DirectRuntimeControlService {
   }
 
   async control(request: RuntimeControlRequest, requestId: string): Promise<FerretView> {
+    // What this control does not offer, and a runtime that lists nothing, are said before anything about the ferret is read.
+    this.#offered(request);
+    await this.models();
     const fingerprint = runtimeRequestFingerprint(request);
     const replay = await this.#replay(fingerprint, requestId, request);
     if (replay !== undefined) return replay;
@@ -236,7 +241,8 @@ export class DirectRuntimeControlService {
    * ferret already runs exactly that. Refuses what the runtime does not serve, a level the model does not take, and what this
    * control does not offer (speed, compacting, opening a picker the agent does not have).
    */
-  async #judge(view: FerretView, request: RuntimeControlRequest): Promise<DirectChange | undefined> {
+  /** What this control offers: a model and a thinking level, chosen from the list. */
+  #offered(request: RuntimeControlRequest): void {
     if (request.action === 'fast' || request.action === 'compact')
       throw new SessionRuntimeError(
         'unsupported',
@@ -244,6 +250,10 @@ export class DirectRuntimeControlService {
       );
     if (request.action === 'model' && request.model === undefined)
       throw new SessionRuntimeError('unsupported', 'this agent has no picker of its own: choose a model from the list');
+  }
+
+  async #judge(view: FerretView, request: RuntimeControlRequest): Promise<DirectChange | undefined> {
+    this.#offered(request);
     const served = await this.models();
     const model = request.action === 'model' ? request.model : undefined;
     const effort = request.effort;

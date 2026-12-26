@@ -79,16 +79,16 @@ test('the route and the tool are declared, audited and idempotent, and the tool 
   );
 });
 
-test('a person changing a ferret whose harness offers no switch is told so, in words, on the route and the tool alike', async () => {
+test('a person changing the model of a ferret whose runtime lists none is told so, in words, on the route and the tool alike', async () => {
   const host = await boot();
   const viaRoute = await host.request('POST', '/v1/ferrets/f2/settings', { body: { model: 'haiku' } });
-  expect(viaRoute.status).toBe(422);
-  expect(viaRoute.json<{ code: string }>().code).toBe('runtime_control_unsupported');
+  expect(viaRoute.status).toBe(503);
+  expect(viaRoute.json<{ code: string }>().code).toBe('runtime_catalog_unavailable');
   const message = viaRoute.json<{ error?: string; message?: string }>();
   const viaTool = await host.tool('ferret_settings', { model: 'haiku', ferret: 'f2' });
   expect(viaTool.isError).toBe(true);
   expect(viaTool.text).toBe(message.error ?? message.message ?? '');
-  expect(viaTool.text).toContain('cannot have its model, effort or fast mode changed');
+  expect(viaTool.text).toContain('does not list any model');
   await host.stop();
 });
 
