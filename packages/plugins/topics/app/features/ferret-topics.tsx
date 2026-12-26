@@ -31,6 +31,11 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
   useEffect(() => {
     if (asked !== undefined) setPicked(asked);
   }, [asked]);
+  // The one topic drawn by itself is what the reader has open from then on: a second one the ferret starts does not put the list in its place.
+  const only = state.kind === 'ready' && state.value.rows.length === 1 ? state.value.rows[0]?.id : undefined;
+  useEffect(() => {
+    if (only !== undefined) setPicked(held => held ?? { topic: only });
+  }, [only]);
   if (state.kind === 'reading')
     return (
       <p className="fy-ferret-topics__line" role="status">
@@ -47,7 +52,7 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
       </p>
     );
   const { rows, cut } = state.value;
-  const topic = picked === undefined ? (rows.length === 1 ? rows[0]?.id : undefined) : picked.topic;
+  const topic = picked === undefined ? only : picked.topic;
   const past = earlier.kind === 'ready' ? earlier.value.rows : [];
   if (topic !== undefined)
     return (

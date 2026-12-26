@@ -87,6 +87,25 @@ describe('the tab', () => {
     expect(root.querySelector('[data-tab="page:status"]')?.textContent).toBe('Status');
   });
 
+  it('keeps the one topic on show, its page too, when the ferret starts another or ends this one', async () => {
+    const { world, client, changed } = machine([row(1)]);
+    const root = await draw(client);
+    await click(root, '[data-tab="page:status"]');
+    world.open = [row(2), row(1)];
+    await interact(() => changed());
+    await spin();
+    expect(rowsOf(root)).toEqual([]);
+    expect(root.querySelector('[data-topic="A1"]')).not.toBeNull();
+    expect(root.querySelector('[data-tab="page:status"]')?.getAttribute('aria-selected')).toBe('true');
+    world.open = [row(2)];
+    world.archived = [row(1)];
+    await interact(() => changed());
+    await spin();
+    expect(root.querySelector('[data-topic="A1"]')).not.toBeNull();
+    await click(root, '[data-ferret-topics-list]');
+    expect(rowsOf(root)).toEqual(['A2', 'A1']);
+  });
+
   it('lists more than one first, opens the one pressed, and goes back to the list', async () => {
     const { client } = machine([row(1), row(2)]);
     const root = await draw(client);
