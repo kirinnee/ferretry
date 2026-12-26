@@ -7,6 +7,7 @@
  * It decides nothing: `lib/agenda-clear-agents.ts` talks to each machine's daemon.
  */
 
+import { MoreHorizontal } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useDialogFocus } from '../../shell.ts';
 import {
@@ -192,7 +193,7 @@ function ClearDialog({
         tabIndex={-1}
       >
         <h2 className="text-ui font-semibold" id="clear-agents-title">
-          {phase.kind === 'done' ? 'Agent ferrets cleared' : 'Clear all from agent ferrets'}
+          {phase.kind === 'done' ? 'Agent ferrets cleared' : 'Close what background ferrets asked'}
         </h2>
         <DialogBody phase={phase} />
         <DialogActions onClose={onClose} onConfirm={onConfirm} phase={phase} />
@@ -202,14 +203,17 @@ function ClearDialog({
 }
 
 export interface ClearAgentsControlProps {
+  /** "Sort quickly": offered in the same menu while there are rows to sort. */
+  readonly sort?: { readonly rows: number; readonly onSort: () => void } | undefined;
   /** The machines the clear may reach: every one the Inbox shows rows from. */
   readonly targets: readonly ClearTarget[];
   readonly port: ClearPort;
 }
 
-/** The button under the Agents filter, and the confirm and result it opens. */
-export function ClearAgentsControl({ targets, port }: ClearAgentsControlProps) {
+/** The "…" menu at the head of the Inbox with its one entry, and the confirm and result it opens. */
+export function ClearAgentsControl({ targets, port, sort }: ClearAgentsControlProps) {
   const [phase, setPhase] = useState<ClearPhase>({ kind: 'idle' });
+  const menu = useRef<HTMLDetailsElement | null>(null);
   const begin = (): void => {
     setPhase({ kind: 'reading' });
     void previewClearAgents(targets, port).then(preview => setPhase({ kind: 'confirm', preview }));
@@ -220,9 +224,39 @@ export function ClearAgentsControl({ targets, port }: ClearAgentsControlProps) {
   };
   return (
     <div className="fy-attn-inbox__bulk" data-agenda-clear-agents="">
-      <button className="kt-btn" data-agenda-clear-agents-button="" onClick={begin} type="button">
-        Clear all from agent ferrets
-      </button>
+      <details className="fy-more-menu" ref={menu}>
+        <summary aria-label="More" data-agenda-more="">
+          <MoreHorizontal aria-hidden="true" size={20} />
+        </summary>
+        <div className="fy-more-menu__list" role="menu">
+          {sort === undefined || sort.rows === 0 ? null : (
+            <button
+              className="kt-btn"
+              data-sort-quickly=""
+              onClick={() => {
+                menu.current?.removeAttribute('open');
+                sort.onSort();
+              }}
+              role="menuitem"
+              type="button"
+            >
+              Sort quickly
+            </button>
+          )}
+          <button
+            className="kt-btn"
+            data-agenda-clear-agents-button=""
+            onClick={() => {
+              menu.current?.removeAttribute('open');
+              begin();
+            }}
+            role="menuitem"
+            type="button"
+          >
+            Close what background ferrets asked
+          </button>
+        </div>
+      </details>
       <ClearDialog onClose={() => setPhase({ kind: 'idle' })} onConfirm={confirm} phase={phase} />
     </div>
   );

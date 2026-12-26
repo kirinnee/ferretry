@@ -1,6 +1,6 @@
 /**
  * THE NEXT ITEM THAT NEEDS THE OWNER (Kirin, 2026-12-25: "it should close on move on to the next agenda immediately"): the one after the
- * item just answered, in the order of the Inbox, then from the top. A Request is never next: it is no agenda item and stands on its own page.
+ * item just answered, in the order of the Inbox, then from the top. A Request is never next: it is no agenda item and stands in its own group.
  */
 
 import type { AskRow } from '../../contract/index.ts';

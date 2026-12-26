@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { WithAppHooks, type Mounted, mount, must, noteClientDaemon, interact } from '@ferretry/app/testing';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
-import { RequestsScreen } from '../../../app/features/requests/requests-screen.tsx';
+import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import { headlineOf, sinceLabel, untilLabel } from '../../../app/features/asks/asks-model.ts';
 import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
 
@@ -118,7 +118,7 @@ describe('the cards', () => {
     // Act
     mounted = await mount(
       <WithAppHooks provided={{}}>
-        <RequestsScreen client={w.client} daemon="alpha" />
+        <WaitingScreen client={w.client} daemon="alpha" />
       </WithAppHooks>,
     );
     await settle();

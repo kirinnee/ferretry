@@ -1,5 +1,5 @@
 /**
- * THE REQUESTS PAGE'S READ: one core route (`GET /v1/requests/rows`, the owner's), so the page works with the Agenda off and calls no
+ * THE READ OF THE REQUESTS for the Inbox without an Agenda: one core route (`GET /v1/requests/rows`, the owner's), so it works with the Agenda off and calls no
  * route of a plugin. A Request is what the MACHINE marks as one (`request` on the row, `request-rows.ts`); this file never decides it.
  *
  * A read is QUIET (it never raises a passkey prompt); a refusal that wants the step-up is the caller's to show.

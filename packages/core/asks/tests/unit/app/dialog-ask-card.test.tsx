@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { reportHarnessPromptCard } from '@ferretry/app';
 import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
-import { RequestsScreen } from '../../../app/features/requests/requests-screen.tsx';
+import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import { headingOf, headlineOf } from '../../../app/features/asks/asks-model.ts';
 import {
   harnessCardShowsAsk,
@@ -309,7 +309,7 @@ describe('the Inbox card of a dialog wait', () => {
 
     mounted = await mount(
       <WithAppHooks provided={{}}>
-        <RequestsScreen client={w.client} daemon="alpha" />
+        <WaitingScreen client={w.client} daemon="alpha" />
       </WithAppHooks>,
     );
     await settle();
