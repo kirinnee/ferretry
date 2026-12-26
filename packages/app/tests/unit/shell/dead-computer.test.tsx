@@ -1,0 +1,277 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
+import { DEVICE_SETTINGS_HREF, HOME_HREF } from '../../../src/router/routes.ts';
+import { DaemonReplacedError } from '../../../src/session/session-error.ts';
+import { RelaySessionError } from '../../../src/session/session-client.ts';
+import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
+import { App } from '../../../src/shell/app.tsx';
+import type { ShellWindow } from '../../../src/shell/context.tsx';
+import { removeConsequence, silentLine } from '../../../src/shell/dead-computer.tsx';
+import { QuietBook } from '../../../src/shell/quiet.ts';
+import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { memoryStore } from '../../../src/storage/records.ts';
+import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
+import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { interact, mount } from '../../support/dom.ts';
+import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
+
+/**
+ * THE APP IS NEVER STUCK BEHIND A COMPUTER THAT DOES NOT ANSWER (card F14225; the owner, Dec 25: "the app should not be blocked when
+ * the only daemon doesn't work. it should give us route to remove it (go to settings and remove it). it should allow us to see
+ * other daemon, or pair other daemons"). One group per way a computer dies, each proved on the page a person sees:
+ *   a. stopped, b. no way to it, c. it turned this device away / is another machine now, d. it answers nothing for ever, e. its
+ *   version does not fit the app. Every one carries the three ways on (try again, another or a new computer, remove), and
+ *   Remove asks once, says it is this device only, and needs nothing from the dead computer.
+ */
+
+const browser: ShellWindow = {
+  matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+  document: { documentElement: document.documentElement },
+};
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+};
+
+const go = (path: string): void => window.history.replaceState({}, '', path);
+afterEach(() => go('/'));
+
+// A failed or refused read is asked again on a timer, so every pairing is removed after its test.
+const openedLists: DaemonList[] = [];
+afterEach(() => {
+  for (const daemons of openedLists.splice(0))
+    for (const paired of daemons.snapshot().daemons) daemons.remove(paired.daemon);
+});
+
+type Answer = ConstructorParameters<typeof FakeTransport>[0];
+
+/** How one computer behaves: an answer for every request, or `none` (no way to open a session at all). */
+type Behaviour = { readonly answer: Answer } | 'none';
+
+const ALIVE: Behaviour = {
+  answer: request =>
+    request.path === '/v1/plugins' ? json(inventoryOf(CORE)) : json({ protocol: 1, version: '5.0.0' }),
+};
+const STOPPED: Behaviour = {
+  answer: () => {
+    throw new RelaySessionError('there is no daemon behind this address', RELAY_CLOSE_CODES.daemonAbsent);
+  },
+};
+const TURNED_AWAY: Behaviour = {
+  answer: () => {
+    throw new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
+  },
+};
+const REPLACED: Behaviour = {
+  answer: () => {
+    throw new DaemonReplacedError('replaced');
+  },
+};
+/** Accepts every request and never answers one: the request stays open for ever. */
+const HANGS: Behaviour = { answer: () => new Promise(() => {}) };
+/** An older daemon than the app: it answers, but its version does not fit. */
+const OLDER: Behaviour = {
+  answer: request =>
+    request.path === '/v1/plugins' ? json(inventoryOf(CORE)) : json({ protocol: 1, version: '4.0.0', build: 1 }),
+};
+
+const NOW = 1_800_000_000_000;
+
+async function render(options: {
+  /** The computers, in the order they were paired (the last one is the one the app opens on). */
+  readonly computers: readonly { readonly id: string; readonly name: string; readonly behaviour: Behaviour }[];
+  readonly path: string;
+}) {
+  const storage = memoryStore();
+  const daemons = new DaemonList({ storage, now: () => NOW });
+  openedLists.push(daemons);
+  const transports = new Map<string, FakeTransport | undefined>();
+  for (const computer of options.computers) {
+    daemons.add({
+      daemon: computer.id,
+      machine: computer.name,
+      deviceId: `dev-${computer.id}`,
+      address: 'http://127.0.0.1:40245',
+    });
+    transports.set(
+      computer.id,
+      computer.behaviour === 'none' ? undefined : new FakeTransport(computer.behaviour.answer),
+    );
+  }
+  const runtime = new ShellRuntime({
+    appVersion: '5.0.0',
+    appBuild: 9,
+    surfaces: [...CORE],
+    daemons,
+    connect: async paired => transports.get(paired.daemon),
+    openingGraceMs: 0,
+    // The grace is the test's own: a computer silent for any time at all is "long".
+    quietGraceMs: 0,
+    now: () => NOW,
+  });
+  go(options.path);
+  const view = await mount(
+    <App
+      runtime={runtime}
+      themes={new ThemePreferenceStore(storage)}
+      layouts={new DeviceLayoutStore(storage)}
+      browser={browser}
+      scroll={new ScrollMemory(null)}
+    />,
+  );
+  await settle();
+  return { view, runtime, daemons };
+}
+
+const ways = (view: { container: HTMLElement }) => ({
+  root: view.container.querySelector('[data-dead-ways]'),
+  remove: view.container.querySelector<HTMLButtonElement>('[data-dead-remove]'),
+  pair: [...view.container.querySelectorAll('a')].find(link => link.textContent === 'Pair another computer'),
+  choose: view.container.querySelector<HTMLButtonElement>('[data-dead-choose]'),
+});
+
+/** Every stop carries the three ways on, drawn as a stop page (`data-machine-stop`). */
+function expectThreeWays(view: { container: HTMLElement }, kind: string): void {
+  expect(view.container.querySelector('[data-machine-stop]')?.getAttribute('data-machine-stop')).toBe(kind);
+  const found = ways(view);
+  expect(found.root).not.toBeNull();
+  expect(found.remove?.textContent).toBe('Remove this computer');
+  expect(found.pair?.getAttribute('href')).toBeTruthy();
+}
+
+describe('every way a computer can be dead leaves the three ways on, on the page', () => {
+  test('a. the daemon is stopped', async () => {
+    const { view } = await render({ computers: [{ id: 'd1', name: 'Maple', behaviour: STOPPED }], path: '/d/d1' });
+    expect(view.container.querySelector('[data-machine-stop]')).not.toBeNull();
+    expect(ways(view).remove?.textContent).toBe('Remove this computer');
+    expect(ways(view).pair).toBeDefined();
+    await view.unmount();
+  });
+
+  test('b. no way to it at all (no network, no carrier)', async () => {
+    const { view } = await render({ computers: [{ id: 'd1', name: 'Maple', behaviour: 'none' }], path: '/d/d1' });
+    expectThreeWays(view, 'no-key');
+    await view.unmount();
+  });
+
+  test('c. it turned this device away, and another machine at the address', async () => {
+    const turned = await render({ computers: [{ id: 'd1', name: 'Maple', behaviour: TURNED_AWAY }], path: '/d/d1' });
+    expectThreeWays(turned.view, 'refused');
+    await turned.view.unmount();
+    const replaced = await render({ computers: [{ id: 'd1', name: 'Maple', behaviour: REPLACED }], path: '/d/d1' });
+    expectThreeWays(replaced.view, 'replaced');
+    await replaced.view.unmount();
+  });
+
+  test('d. it answers nothing for ever: after the grace the page stops waiting, says which and since when', async () => {
+    const { view } = await render({ computers: [{ id: 'd1', name: 'Maple', behaviour: HANGS }], path: '/d/d1' });
+    expectThreeWays(view, 'silent');
+    expect(view.container.querySelector('[data-stop-since]')?.textContent).toBe(silentLine('Maple', NOW, NOW));
+    expect(view.container.querySelector('h1')?.textContent).toBe("Maple isn't answering");
+    // A page that only waits is gone: no loader stands on it.
+    expect(view.container.querySelector('[data-loading]')).toBeNull();
+    await view.unmount();
+  });
+
+  test('e. its version does not fit the app', async () => {
+    const { view } = await render({ computers: [{ id: 'd1', name: 'Maple', behaviour: OLDER }], path: '/d/d1' });
+    expectThreeWays(view, 'needs-update');
+    await view.unmount();
+  });
+});
+
+describe('Remove: this device only, asked once, and it needs nothing from the dead computer', () => {
+  test('asks once with the plain sentence, forgets the pairing, and the last one leads to the start page', async () => {
+    const { view, daemons } = await render({
+      computers: [{ id: 'd1', name: 'Maple', behaviour: HANGS }],
+      path: '/d/d1',
+    });
+    await interact(async () => ways(view).remove?.click());
+    const ask = view.container.querySelector('[data-remove-ask]');
+    expect(ask?.textContent).toContain(removeConsequence('Maple'));
+    // Asking changed nothing yet.
+    expect(daemons.get('d1')).toBeDefined();
+    await interact(async () => view.container.querySelector<HTMLButtonElement>('[data-remove-cancel]')?.click());
+    expect(view.container.querySelector('[data-remove-ask]')).toBeNull();
+    expect(daemons.get('d1')).toBeDefined();
+    await interact(async () => ways(view).remove?.click());
+    await interact(async () => view.container.querySelector<HTMLButtonElement>('[data-remove-confirm]')?.click());
+    await settle();
+    expect(daemons.get('d1')).toBeUndefined();
+    expect(window.location.pathname).toBe(HOME_HREF);
+    await view.unmount();
+  });
+});
+
+describe('two computers, one dead', () => {
+  const two = [
+    { id: 'live', name: 'Birch', behaviour: ALIVE },
+    // Paired last, so it is the one the app opens on.
+    { id: 'dead', name: 'Maple', behaviour: HANGS },
+  ];
+
+  test('the dead start computer offers the living one, which then works', async () => {
+    const { view, daemons } = await render({ computers: two, path: '/d/dead' });
+    expect(view.container.querySelector('[data-machine-stop]')?.getAttribute('data-machine-stop')).toBe('silent');
+    const choose = ways(view).choose;
+    expect(choose?.textContent).toBe('Open Birch');
+    await interact(async () => choose?.click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/live');
+    expect(view.container.querySelector('[data-machine-stop]')).toBeNull();
+    expect(daemons.snapshot().selected).toBe('live');
+    await view.unmount();
+  });
+
+  test('removing the dead one leaves the living one, and opens it', async () => {
+    const { view, daemons } = await render({ computers: two, path: '/d/dead' });
+    await interact(async () => ways(view).remove?.click());
+    await interact(async () => view.container.querySelector<HTMLButtonElement>('[data-remove-confirm]')?.click());
+    await settle();
+    expect(daemons.get('dead')).toBeUndefined();
+    expect(daemons.get('live')).toBeDefined();
+    expect(window.location.pathname).toBe('/d/live');
+    await view.unmount();
+  });
+});
+
+describe('Settings opens with no computer answering, lists every computer with its state, and removes one', () => {
+  test('the bare Settings page stays (it does not send a person into the dead computer) and lists both', async () => {
+    const { view, daemons } = await render({
+      computers: [
+        { id: 'live', name: 'Birch', behaviour: ALIVE },
+        { id: 'dead', name: 'Maple', behaviour: HANGS },
+      ],
+      path: DEVICE_SETTINGS_HREF,
+    });
+    expect(window.location.pathname).toBe(DEVICE_SETTINGS_HREF);
+    const rows = [...view.container.querySelectorAll('[data-computer]')];
+    expect(rows.map(row => row.getAttribute('data-computer')).sort()).toEqual(['dead', 'live']);
+    const dead = view.container.querySelector('[data-computer="dead"]');
+    expect(dead?.getAttribute('data-state')).toBe('silent');
+    expect(dead?.textContent).toContain('Not answering since');
+    await interact(async () => dead?.querySelector<HTMLButtonElement>('[data-computer-remove]')?.click());
+    await interact(async () => view.container.querySelector<HTMLButtonElement>('[data-remove-confirm]')?.click());
+    await settle();
+    expect(daemons.get('dead')).toBeUndefined();
+    expect(daemons.get('live')).toBeDefined();
+    await view.unmount();
+  });
+});
+
+describe('the ledger of silence', () => {
+  test('a silence has a start, an answer ends it, and it is long only past the grace', () => {
+    let now = 1000;
+    const book = new QuietBook(() => now, 5000);
+    expect(book.of('d')).toBeUndefined();
+    expect(book.note('d', false)).toBe(true);
+    expect(book.note('d', false)).toBe(false);
+    expect(book.of('d')).toEqual({ since: 1000, long: false });
+    expect(book.graceLeft('d')).toBe(5000);
+    now = 6000;
+    expect(book.of('d')).toEqual({ since: 1000, long: true });
+    expect(book.note('d', true)).toBe(false);
+    expect(book.of('d')).toBeUndefined();
+  });
+});

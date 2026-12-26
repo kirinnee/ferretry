@@ -1,0 +1,71 @@
+/**
+ * SINCE WHEN A COMPUTER HAS NOT ANSWERED (the dead-computer rule: the app is never stuck behind a computer that does not
+ * answer). One small ledger, pure over a clock: the runtime tells it, on every change, whether each computer answers right
+ * now, and it remembers the instant the silence began. A computer that answers again forgets its silence; one that was never
+ * asked is not quiet.
+ *
+ * "Quiet" is a fact about THIS page's dealings with one computer. It says nothing about why (stopped, no network, hung): the
+ * words for each cause are `machine-stop.ts`'s. It never reads a plugin's state and never touches the pairing.
+ */
+
+/** How long a computer may take to answer before the page stops waiting for it and says so. */
+export const QUIET_GRACE_MS = 5_000;
+
+export interface Quiet {
+  /** When the silence began (epoch ms): the page was opened on it, or it stopped answering. */
+  readonly since: number;
+  /** Whether it has lasted past the grace: from here the page says so and offers the three ways on. */
+  readonly long: boolean;
+}
+
+export class QuietBook {
+  readonly #since = new Map<string, number>();
+  readonly #now: () => number;
+  readonly #graceMs: number;
+
+  constructor(now: () => number, graceMs: number = QUIET_GRACE_MS) {
+    this.#now = now;
+    this.#graceMs = graceMs;
+  }
+
+  /**
+   * Records one reading: `answers` true ends any silence, false starts one when none is running. Returns whether a silence
+   * has just begun, so the caller can arm a timer for the grace.
+   */
+  note(daemon: string, answers: boolean): boolean {
+    if (answers) {
+      this.#since.delete(daemon);
+      return false;
+    }
+    if (this.#since.has(daemon)) return false;
+    this.#since.set(daemon, this.#now());
+    return true;
+  }
+
+  /** The silence of one computer, or `undefined` when it answers (or was never read). */
+  of(daemon: string): Quiet | undefined {
+    const since = this.#since.get(daemon);
+    return since === undefined ? undefined : { since, long: this.#now() - since >= this.#graceMs };
+  }
+
+  /** The milliseconds left of the grace for a silence that has begun (0 once long); `undefined` for none. */
+  graceLeft(daemon: string): number | undefined {
+    const since = this.#since.get(daemon);
+    return since === undefined ? undefined : Math.max(0, this.#graceMs - (this.#now() - since));
+  }
+
+  /** A computer unpaired or replaced: its silence goes with it. */
+  forget(daemon: string): void {
+    this.#since.delete(daemon);
+  }
+}
+
+/** The words for a moment: `5:41 PM` for today, with the day when it is another one. Local time of the reader. */
+export function sinceWords(since: number, now: number): string {
+  const at = new Date(since);
+  const clock = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const today = new Date(now);
+  const sameDay =
+    at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() && at.getDate() === today.getDate();
+  return sameDay ? clock : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${clock}`;
+}

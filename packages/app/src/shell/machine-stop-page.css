@@ -90,3 +90,8 @@
     width: 100%;
   }
 }
+/* Since when it has not answered: one plain line under the why. */
+.fy-stop__since {
+  margin: 0;
+  color: var(--fg);
+}

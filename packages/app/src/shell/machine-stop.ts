@@ -36,7 +36,9 @@ export type StopKind =
   /** The machine is newer than the app (or the same version, a different build): reloading gets the new app. */
   | 'needs-reload'
   /** The address names a machine this browser holds no pairing for. */
-  | 'not-paired';
+  | 'not-paired'
+  /** Nothing has answered for the grace and nothing was drawn before: the page stops waiting and says so. */
+  | 'silent';
 
 /** What the page's one main button does. */
 type StopAction = 'pair-again' | 'reload' | 'look' | 'pair-new';
@@ -55,6 +57,8 @@ export interface StopFacts {
   readonly placesTaken?: true;
   /** The status the machine answered, for `turned-away`. */
   readonly status?: number;
+  /** Since when the machine has not answered (epoch ms), when it is known: said on the page as its own line. */
+  readonly since?: number;
   /**
    * For `needs-reload` (and the command of `needs-update`): the version BOTH sides report when they are equal. Then the direction is unknowable (every 5.0
    * preview build is `5.0.0`), so the page must not claim the machine is newer: an older machine would loop on Reload.
@@ -289,6 +293,14 @@ export function describeStop(facts: StopFacts): MachineStop {
         primary: { action: 'reload', label: 'Reload' },
         reference: buildReference(facts.detail),
       };
+    case 'silent':
+      return {
+        kind: 'silent',
+        headline: `${name} isn't answering`,
+        why: `The app stopped waiting for it. It may be switched off, asleep or out of reach. You can try again, use another computer, or remove this one from this device.`,
+        primary: { action: 'retry', label: 'Try again' },
+        reference: 'Reference: no answer within the wait.',
+      };
     case 'not-paired':
       return {
         kind: 'not-paired',
@@ -312,7 +324,13 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
   if (runtime.isReplaced(daemon)) return { kind: 'replaced', machine };
   if (runtime.isRefused(daemon)) return { kind: 'refused', machine };
   const connection = runtime.connection(daemon);
-  if (connection.kind === 'unreachable') return { kind: 'no-key', machine };
+  const quiet = runtime.quiet(daemon);
+  const since = quiet === undefined ? {} : { since: quiet.since };
+  if (connection.kind === 'unreachable') return { kind: 'no-key', machine, ...since };
+  // Dialling, or connected with no plugin list read or remembered: nothing was ever drawn, and the grace has run out. The page stops
+  // waiting and says so; a machine with something drawn keeps its page and gets the thin bar instead.
+  if (quiet?.long === true && !runtime.drawable(daemon) && runtime.wholeDaemonLine(daemon) === undefined)
+    return { kind: 'silent', machine, since: quiet.since };
   if (connection.kind !== 'connected') return undefined;
   if (runtime.wholeDaemonLine(daemon) === undefined) return undefined;
   const inventory = connection.client.inventory;
