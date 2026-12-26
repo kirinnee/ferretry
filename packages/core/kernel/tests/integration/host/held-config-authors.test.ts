@@ -24,6 +24,7 @@ import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 const homes: string[] = [];
 const running: RunningHost[] = [];
 afterEach(async () => {
+  opened.splice(0);
   for (const host of running.splice(0)) await host.stop();
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
@@ -119,6 +120,7 @@ const asksPlugin = definePlugin({
 });
 
 /** Callers by `x-test-caller`: a ferret by id (`wren`, `mallory`) or the owner. */
+const opened: string[] = [];
 function admission(): Admission {
   const decide = (request: ApiRequest, anyone: boolean): AdmissionDecision => {
     if (anyone) return { outcome: 'admitted', standing: {} as unknown as CallStanding, actor: 'owner-tools' };
@@ -149,6 +151,10 @@ function admission(): Admission {
     readmit: () => true,
     inventory: (_request: ApiRequest, entries: unknown) => entries,
     judgeConfigAccess: () => ({ allowed: true, mayLoosen: false }),
+    openConfigSetAct: (input: { readonly subject: string }) => {
+      opened.push(input.subject);
+      return { allowed: true, end: () => undefined };
+    },
   } as unknown as Admission;
 }
 
@@ -161,7 +167,7 @@ const board = implementDaemon(
   { build: () => ({}) },
 );
 
-async function boot() {
+async function boot(heldSets: 'off' | { readonly quietMs: number; readonly maxWaitMs: number } = 'off') {
   const parent = await mkdtemp(`${tmpdir()}/fy-held-authors-`);
   homes.push(parent);
   const home = `${parent}/home`;
@@ -171,7 +177,7 @@ async function boot() {
     version: '5.0.0',
     adapters: realAdapters(home, () => {}, { binary: 'fy' }),
     // These rows are about WHO made an edit and what an Allow covers, one edit at a time; a ferret's files as ONE item is the set tests' subject.
-    heldSets: 'off',
+    heldSets,
     implementations: [
       implementDaemon(gate, { build: () => ({ provides: { admission: admission() } }) }),
       implementDaemon(asksPlugin, { build: () => ({ provides: { asksV2: asks.api } }) }),
@@ -394,5 +400,52 @@ describe('asking again (blocker 3)', () => {
     await settle();
     expect(asks.asks).toHaveLength(2);
     expect(asks.asks[1]?.state).toBe('open');
+  });
+});
+
+describe('one item and one touch for what one ferret made (one approval)', () => {
+  const together = { quietMs: 0, maxWaitMs: 0 } as const;
+  const confirmSet = async (host: RunningHost, items: readonly { readonly path: string; readonly etag: string }[]) =>
+    json(await host.dispatch(call('POST', '/v1/config/confirm-set', { items }, 'owner')));
+
+  test('two files of one ferret are ONE item, both say which set they are in, and the owner confirms both with ONE act', async () => {
+    const { host, asks } = await boot(together);
+    await ferretWrites(host, 'wren', 'voice.yaml', 'limit: 50\n');
+    await settle();
+    await ferretWrites(host, 'wren', 'warden.yaml', 'command: ok\n');
+    await settle();
+    expect(asks.asks).toHaveLength(1);
+    expect(asks.asks[0]?.raiseKey.startsWith('config-held-set:')).toBe(true);
+    const held = await pending(host);
+    expect(held.map(item => item.path).sort()).toEqual(['voice.yaml', 'warden.yaml']);
+    expect(new Set(held.map(item => (item as { readonly set?: string }).set)).size).toBe(1);
+    const answer = await confirmSet(
+      host,
+      held.map(item => ({ path: item.path, etag: item.etag })),
+    );
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.startsWith('confirm-set:v1:')).toBe(true);
+    expect([...((answer.confirmed ?? []) as string[])].sort()).toEqual(['voice.yaml', 'warden.yaml']);
+    expect(await pending(host)).toEqual([]);
+    await settle();
+    expect(asks.asks.map(ask => ask.state)).toEqual(['dismissed']);
+  });
+
+  test('one file that changed after the owner looked is "changed", still held, and the other is confirmed', async () => {
+    const { host } = await boot(together);
+    await ferretWrites(host, 'wren', 'voice.yaml', 'limit: 50\n');
+    await ferretWrites(host, 'wren', 'warden.yaml', 'command: ok\n');
+    await settle();
+    const seen = await pending(host);
+    await ferretWrites(host, 'wren', 'warden.yaml', 'command: rm-everything\n');
+    await settle();
+    const answer = await confirmSet(
+      host,
+      seen.map(item => ({ path: item.path, etag: item.etag })),
+    );
+    const results = (answer.results ?? []) as { readonly path: string; readonly outcome: string }[];
+    expect(results.find(row => row.path === 'warden.yaml')?.outcome).toBe('changed');
+    expect(results.find(row => row.path === 'voice.yaml')?.outcome).toBe('confirmed');
+    expect((await pending(host)).map(item => item.path)).toEqual(['warden.yaml']);
   });
 });
