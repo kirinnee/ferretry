@@ -337,7 +337,7 @@ export function RuntimeModelControls({
         if (model) onModelSent?.(model, effort);
         line.answer(
           picker === 'direct'
-            ? `${model ?? 'The model'} is now set.`
+            ? `${(model === undefined ? undefined : catalog?.choices.find(choice => choice.value === model)?.label) ?? model ?? 'The model'} is now set.`
             : 'Model command sent. The bar names it as sent; Claude does not echo the model back.',
         );
       }
