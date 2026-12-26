@@ -44,7 +44,7 @@ const surfaces = [
   // The Projects screen the default layout's nav lists (its real manifest: path 'projects', nav order 35).
   plugin('projects', { screens: [{ id: 'projects', path: 'projects', nav: { label: 'Projects', order: 35 } }] }),
   plugin('usage', {
-    screens: [{ id: 'insights', path: 'insights' }],
+    screens: [{ id: 'insights', path: 'insights', nav: { label: 'Insights', order: 60 } }],
     panels: [
       { id: 'usage', slot: 'ferret.side', order: 65 },
       { id: 'context', slot: 'ferret.side', order: 66 },

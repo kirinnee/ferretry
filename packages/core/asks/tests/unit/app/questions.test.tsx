@@ -409,6 +409,19 @@ describe('what a task asks, with Agenda off', () => {
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing is waiting on you.');
   });
 
+  it('draws no "Requests 0" group and no empty sentence when a read failed and nothing else stands', async () => {
+    const w = await board();
+    const { call } = w.client;
+    w.client.call = async (route, init) => {
+      if (route === 'GET /v1/questions') throw Object.assign(new Error('the machine is busy'), { status: 500 });
+      return await call(route, init);
+    };
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
+    expect(root.querySelector('[data-asks-empty]')).toBeNull();
+    expect(root.querySelector('section[aria-label="Requests"]')).toBeNull();
+    expect(root.textContent).toContain('Could not read the questions for you');
+  });
+
   it('a machine that wants the passkey shows one button on a page with both lists, and the questions after it', async () => {
     const w = await board();
     await w.raise('f1', CHOICE);

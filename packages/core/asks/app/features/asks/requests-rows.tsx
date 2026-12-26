@@ -136,7 +136,7 @@ export function RequestRows({ asks, questions, ferretLink }: RequestRowsProps) {
     q.status === 'failed' ? `Could not read the questions for you: ${q.message}` : '',
   ].filter(line => line !== '');
   // "Nothing is waiting on you" is said only when BOTH lists were read and nothing was left unread, never while one is still coming.
-  const bothRead = a.status === 'ready' && q.status === 'ready' && a.unread.length === 0;
+  const bothRead = a.status === 'ready' && q.status === 'ready' && a.unread.length === 0 && !q.more;
   const now = new Date();
   const entries: Entry[] = [
     ...(q.status === 'ready' ? q.questions : []).map(
@@ -173,6 +173,11 @@ export function RequestRows({ asks, questions, ferretLink }: RequestRowsProps) {
         <p className="m-0 min-w-0 text-cell leading-base text-muted" data-asks-empty="">
           Nothing is waiting on you.
         </p>
+      ) : entries.length === 0 ? (
+        // The questions are still being read (or their passkey is being tried again) and nothing else stands: neither a sentence nor an empty group.
+        q.status === 'loading' || (q.status === 'confirm' && confirmQuestions === null) ? (
+          <Loading kind="page" compact label="Reading what waits on you" />
+        ) : null
       ) : (
         <section aria-label="Requests" className="flex min-w-0 flex-col gap-2 rounded-panel p-2" style={GROUND}>
           <h2 className="m-0 text-sm font-semibold uppercase tracking-wide">
