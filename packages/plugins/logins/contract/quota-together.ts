@@ -36,7 +36,13 @@ const DAY_MS = 24 * HOUR_MS;
 const WEEK_READING_MS = 7 * DAY_MS;
 const FIVE_HOUR_READING_MS = 5 * HOUR_MS;
 
-export type LeftOutReason = 'signed-out' | 'switched-off' | 'not-measured' | 'refilled-not-read' | 'not-read-recently';
+export type LeftOutReason =
+  | 'signed-out'
+  | 'switched-off'
+  | 'not-measured'
+  | 'no-week'
+  | 'refilled-not-read'
+  | 'not-read-recently';
 
 /** A login of a kind that does not count, and why, in words a person reads after its name. */
 export interface LeftOut {
@@ -45,6 +51,8 @@ export interface LeftOut {
   readonly name: string;
   readonly reason: LeftOutReason;
   readonly words: string;
+  /** Only for `signed-out`: what it needs, so a view says 'Sign in' or 'Add key' (a key has nothing to sign in to). */
+  readonly needs?: 'sign-in' | 'key';
 }
 
 /** A login that counts. */
@@ -76,7 +84,7 @@ export interface Refresh {
   /** Inside the kind's block: labels only ("ember"), the full name where a login has no label of its own. */
   readonly names: readonly string[];
   readonly points: number;
-  /** For a screen reader, in full: "Sunday 10:00 AM · Claude · work · gives back 17%". */
+  /** For a screen reader, in full: "Sunday 10:00 AM · Claude · work · room back 17%". */
   readonly words: string;
 }
 
@@ -94,10 +102,20 @@ export interface KindTogether {
   readonly members: readonly Counted[];
   readonly leftOut: readonly LeftOut[];
   /**
-   * Why the kind has no number (absent where it has one): `not-known` when EVERY login of it is only not measured yet (the view then
-   * says one calm line and no list of names for one login), `other` when something else (signed out, switched off, not read) is in it too.
+   * Why the kind has no number (absent where it has one): `not-known` when AT LEAST ONE login of it is one a check could bring a number
+   * for (not measured yet, its week refilled and not read since, not read lately: `CHECKABLE`), so the view says "Not known yet" with
+   * the button where a check can reach one, and the row keeps its own reason; `other` when none is (signed out, switched off, no weekly
+   * number: no line, the rows say why). A kind with no number never has neither a line nor a row.
    */
   readonly nothing?: 'not-known' | 'other';
+  /**
+   * The logins a press of "Check now" reads: those of this kind that have no number only because nobody measured (or read) them AND
+   * that a check can reach (`checkNow.available`; a key never). Empty where the kind has a number, or where what is missing is not
+   * something a check can bring (signed out, switched off, a key).
+   */
+  readonly checkIds: readonly string[];
+  /** Who is missing from the count, in words: "1 signed out", "1 signed out, 1 not known yet". Empty when everyone counts. */
+  readonly missing: string;
   /** A login that is the same sign-in as one that counts (every store: host login of one tool): counted once, said here. */
   readonly sameSignIn: readonly { readonly id: string; readonly as: string }[];
   /** The first refresh that gives points back. */
@@ -274,6 +292,9 @@ function verdictOf(entry: Entry, now: number, zone: string | undefined): Verdict
   if (login.status.word === 'needs_sign_in')
     return { counts: false, reason: 'signed-out', words: login.store === 'environment' ? 'needs a key' : 'signed out' };
   if (login.disabled !== undefined) return { counts: false, reason: 'switched-off', words: 'switched off' };
+  // Read, but this kind has no week to read (a one-window plan): said as it is, and nothing a press could change.
+  if (facts.left === undefined && facts.fiveLeft !== undefined)
+    return { counts: false, reason: 'no-week', words: 'no weekly number' };
   if (facts.left === undefined) return { counts: false, reason: 'not-measured', words: NOT_KNOWN_YET };
   if (facts.resetsAt !== undefined && facts.resetsAt <= now)
     return {
@@ -335,6 +356,7 @@ function refreshesOf(
     const points = after - before;
     before = after;
     const full = group.rows.map(row => names.get(row.entry.login.id) ?? row.entry.login.id);
+    const together = full.length > 1 ? `${full.join(' and ')} refill at the same time` : full.join('');
     const who = group.rows.map(row => shorts.get(row.entry.login.id) ?? row.entry.login.id);
     const when = quotaWhen(group.at, now, zone);
     return {
@@ -343,7 +365,7 @@ function refreshesOf(
       whenShort: quotaWhen(group.at, now, zone, 'short'),
       names: who,
       points,
-      words: `${when} · ${full.join(' + ')} · gives back ${String(points)}%`,
+      words: `${when} · ${together} · room back ${String(points)}%`,
     };
   });
 }
@@ -369,6 +391,10 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     group.push({ login, name, facts });
     block.groups.set(key, group);
   });
+  // A key (any environment login) can never be checked: the route answers "nothing to check", so a press never asks it.
+  const canCheck = new Map(
+    logins.map(login => [login.id as string, login.checkNow.available && login.store !== 'environment']),
+  );
   const kinds: KindTogether[] = [];
   for (const [id, block] of byKind) {
     const counted: Row[] = [];
@@ -388,6 +414,9 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
           name: shorts.get(entry.login.id) ?? entry.name,
           reason: why.reason,
           words: why.words,
+          ...(why.reason === 'signed-out'
+            ? { needs: entry.login.store === 'environment' ? ('key' as const) : ('sign-in' as const) }
+            : {}),
         });
         continue;
       }
@@ -434,8 +463,13 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       ...(counted.length > 0
         ? {}
         : {
-            nothing: leftOut.every(out => out.reason === 'not-measured') ? ('not-known' as const) : ('other' as const),
+            nothing: leftOut.some(out => CHECKABLE.has(out.reason)) ? ('not-known' as const) : ('other' as const),
           }),
+      checkIds:
+        counted.length > 0
+          ? []
+          : leftOut.filter(out => CHECKABLE.has(out.reason) && canCheck.get(out.id) === true).map(out => out.id),
+      missing: missingWords(leftOut),
       sameSignIn,
       ...(next === undefined ? {} : { next }),
       refreshes,
@@ -447,6 +481,35 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
   };
   kinds.sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
   return { kinds, note: noteOf(kinds) };
+}
+
+/** What a person's check can bring: the login is signed in and on, nobody has measured or read it (lately). */
+const CHECKABLE: ReadonlySet<LeftOutReason> = new Set(['not-measured', 'refilled-not-read', 'not-read-recently']);
+
+const MISSING_WORDS: Readonly<Record<LeftOutReason, string>> = {
+  'signed-out': 'signed out',
+  'switched-off': 'switched off',
+  'not-measured': NOT_KNOWN_YET,
+  'no-week': 'no weekly number',
+  'refilled-not-read': 'not read since its refill',
+  'not-read-recently': 'not read lately',
+};
+
+/** "1 signed out, 2 not known yet": who is missing from "4 of 7 logins counted", by reason, the signed-out first. */
+function missingWords(leftOut: readonly LeftOut[]): string {
+  const order: readonly LeftOutReason[] = [
+    'signed-out',
+    'switched-off',
+    'not-measured',
+    'no-week',
+    'refilled-not-read',
+    'not-read-recently',
+  ];
+  return order
+    .map(reason => ({ reason, count: leftOut.filter(out => out.reason === reason).length }))
+    .filter(each => each.count > 0)
+    .map(each => `${String(each.count)} ${MISSING_WORDS[each.reason]}`)
+    .join(', ');
 }
 
 function noteOf(kinds: readonly KindTogether[]): string {

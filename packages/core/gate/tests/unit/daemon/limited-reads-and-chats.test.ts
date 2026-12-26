@@ -48,12 +48,15 @@ const OWNERS_ALONE: readonly string[] = [
 ];
 const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 
-test('exactly the seventeen answer doors say grantOnly, and no other route does', async () => {
+/** The one door that is no answer: "Update now" (`update-press.test.ts` holds what it lets in). */
+const UPDATE_PRESS = 'POST /v1/update-door';
+
+test('exactly the seventeen answer doors and "Update now" say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)
     .sort();
-  expect(said).toEqual([...ANSWER_DOORS].sort());
+  expect(said).toEqual([...ANSWER_DOORS, UPDATE_PRESS].sort());
   for (const key of ANSWER_DOORS)
     expect((await declaredRoute(key)).capability).toMatchObject({
       capability: 'fleet',
