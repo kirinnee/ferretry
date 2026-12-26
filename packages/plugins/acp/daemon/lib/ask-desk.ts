@@ -93,6 +93,7 @@ export class AskDesk {
   /**
    * After a join: whether the head's answer was on its way (the card says "not sure your answer arrived"), then answerable again.
    * The tool of that card is remembered: when it goes on, that is the agent going on after OUR answer, never a yes nobody gave.
+   * A question an MCP App's call caused leaves the line (answered cancelled): that call ended with the daemon it was made to.
    */
   reopen(): boolean {
     const head = this.#line.head;
@@ -102,6 +103,8 @@ export class AskDesk {
     for (const open of this.#line.all())
       if (this.#running.size < MAX_TOOLS_SEEN) this.#running.add(open.request.toolKey);
     this.#line = this.#line.reopen(NOT_SURE_ARRIVED);
+    // The app call that caused a question died with the old daemon: nobody waits for that card any more.
+    this.extensionEnded();
     return unsure;
   }
 

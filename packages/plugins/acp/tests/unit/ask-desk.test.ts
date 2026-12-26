@@ -267,6 +267,19 @@ describe('an app call asks', () => {
     expect(r.log.at(-1)).toBe('step line card-2');
   });
 
+  test('after a join a question an app call caused is answered cancelled and leaves; the others stay', async () => {
+    const saved = (rpcId: number, requestId: string, forExtension: boolean): SavedAsk => ({
+      request: holdRequest(rpcId, requestId, params(`t${rpcId}`), 'fake-acp', text => text, `key-t${rpcId}`),
+      forExtension,
+      answering: false,
+    });
+    const r = rig([saved(1, 'card-1', true), saved(2, 'card-2', false)]);
+    expect(r.desk.reopen()).toBe(false);
+    await settle(r.desk);
+    expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-2']);
+    expect(r.log).toContain(`respond 1 ${cancelled}`);
+  });
+
   test('extensionEnded with no app question open does nothing', async () => {
     const r = rig();
     await ask(r, 1);
