@@ -265,6 +265,7 @@ describe('the surfaces', () => {
       'ferret-agenda',
       'ferret-agenda-line',
       'ferret-agenda-mode',
+      'agenda-message',
       'home-needs',
       'topic-decisions',
       'topic-log',
