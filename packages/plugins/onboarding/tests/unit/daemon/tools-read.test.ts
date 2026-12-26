@@ -36,10 +36,10 @@ const row = (view: Awaited<ReturnType<typeof read>>['view'], id: string) => view
 describe('readTools: the password field', () => {
   test('where sudo asks, the tools get their command AND the view names the field; where it asks nothing there is no field at all', async () => {
     const asks = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'asks' });
-    expect(row(asks.view, 'tmux')?.get).toMatchObject({ command: expect.stringContaining('tmux') });
+    const got = row(asks.view, 'tmux')?.get;
+    expect(got !== undefined && 'command' in got ? got.command : '').toContain('tmux');
     expect(asks.view.password).toEqual({ computer: 'this computer', user: 'this user' });
-    const parsed = ToolsViewSchema.safeParse(asks.view);
-    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(ToolsViewSchema.safeParse(asks.view).success).toBe(true);
     for (const privilege of ['free', 'root', 'unknown'] as const) {
       const other = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege });
       expect(other.view.password).toBeUndefined();
