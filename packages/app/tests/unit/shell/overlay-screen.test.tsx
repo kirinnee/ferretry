@@ -23,6 +23,7 @@ const manifest = manifestOf('notes', {
   ui: {
     screens: [
       { id: 'page', path: 'page' },
+      { id: 'chat', path: 'ferrets/:ferret/chat' },
       { id: 'list', path: 'agenda', layer: 'overlay', nav: { label: 'Agenda', order: 5 } },
       { id: 'item', path: 'agenda/:ferret/:ask', layer: 'overlay' },
     ],
@@ -32,6 +33,16 @@ const half = provideToShell(
   implementApp(manifest, {
     build: () => ({
       screens: {
+        chat: () => (
+          <div data-chat-of="d1/f1" data-testid="chat">
+            <a data-testid="open-own-item" href="/d/d1/agenda/f1/A3">
+              own
+            </a>
+            <a data-testid="open-other-ferret-item" href="/d/d1/agenda/f2/A4">
+              other ferret
+            </a>
+          </div>
+        ),
         page: () => {
           useReportUnsaved(true);
           return (
@@ -96,6 +107,11 @@ const boot = async (path: string, machines = ['d1']) => {
 describe('an overlay screen', () => {
   test('opens OVER the page, which stays the same element with its draft, and X closes it back to the address', async () => {
     await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(overlay()?.className, 'over an ordinary page the whole sheet stands').not.toContain('fy-overlay--over-chat');
+    await interact(() => window.history.back());
+    await settle();
     const draft = must(q('draft'), 'the draft') as HTMLTextAreaElement;
     draft.value = 'half a thought';
     await interact(() => must(q('open-list'), 'the link').click());
@@ -190,6 +206,20 @@ describe('an overlay screen', () => {
     await settle();
     expect(q('list')).not.toBeNull();
     expect(must(document.querySelector<HTMLElement>('.fy-overlay__body'), 'the body again').scrollTop).toBe(120);
+  });
+
+  test("an item of the chat's OWN ferret covers only that chat's messages (version 4's look); another ferret's item, and any other page, keep the whole sheet", async () => {
+    await boot('/d/d1/ferrets/f1/chat');
+    await interact(() => must(q('open-own-item'), 'the link').click());
+    await settle();
+    expect(overlay()?.className).toContain('fy-overlay--over-chat');
+    expect(q('chat'), 'the chat stays mounted under it').not.toBeNull();
+    await interact(() => window.history.back());
+    await settle();
+    expect(overlay()).toBeNull();
+    await interact(() => must(q('open-other-ferret-item'), 'the other ferret link').click());
+    await settle();
+    expect(overlay()?.className).not.toContain('fy-overlay--over-chat');
   });
 
   test('Escape that only shuts a suggestion list does not close the Agenda, and the words stay; the next Escape closes it', async () => {

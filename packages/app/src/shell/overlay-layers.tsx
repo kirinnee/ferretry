@@ -12,6 +12,7 @@
 import { X } from 'lucide-react';
 import {
   createContext,
+  type CSSProperties,
   type ReactNode,
   useCallback,
   useContext,
@@ -25,6 +26,22 @@ import type { Route } from '../router/routes.ts';
 import { HeldRoute, useRouter } from '../router/router.tsx';
 import { useDialogFocus } from '../ui/hooks/use-dialog-focus.ts';
 import { ScreenView } from './views.tsx';
+
+/**
+ * An item opened over the chat of ITS OWN ferret (same computer): the sheet then covers only the chat's messages and box, below the chat's
+ * own head and tabs (version 4's look), instead of the whole page. The chat marks its message area `data-chat-of="<computer>/<ferret>"`.
+ */
+export const overOwnChat = (under: HeldPage, over: OverlayRoute): boolean => {
+  const route = under.route;
+  const ferret = over.params.ferret;
+  return (
+    ferret !== undefined &&
+    route.kind === 'screen' &&
+    route.daemon === over.daemon &&
+    route.screen.id === 'chat' &&
+    route.params.ferret === ferret
+  );
+};
 
 /** The screen routes that are drawn over a page. */
 export type OverlayRoute = Extract<Route, { readonly kind: 'screen' }> & { readonly daemon: string };
@@ -153,12 +170,75 @@ export function OverlayFrame({
     const active = document.activeElement;
     if (element !== null && (active === null || active === document.body || !element.contains(active))) element.focus();
   }, [overKey]);
+  // OVER ITS OWN CHAT: the sheet takes the rectangle of the chat's message area (below the chat's head and tabs, as wide as the messages,
+  // down to the foot where the chat's own box stands, which the item's box row then lies over). Measured from the chat, kept up to date.
+  const frame = useRef<HTMLDivElement | null>(null);
+  const ownChat = overOwnChat(under, over);
+  const chatKey = `${over.daemon}/${over.params.ferret ?? ''}`;
+  const [chatRect, setChatRect] = useState<{
+    readonly top: number;
+    readonly left: number;
+    readonly width: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const sheet = frame.current;
+    if (!ownChat || sheet === null) {
+      setChatRect(null);
+      return undefined;
+    }
+    let watch: ResizeObserver | undefined;
+    let watched: Element | null = null;
+    const measure = (): void => {
+      const chat = document.querySelector(`[data-chat-of="${chatKey}"]`);
+      const columns = sheet.getBoundingClientRect();
+      if (chat === null) {
+        setChatRect(null);
+        return;
+      }
+      if (chat !== watched && typeof ResizeObserver !== 'undefined') {
+        watch?.disconnect();
+        watch = new ResizeObserver(measure);
+        watch.observe(chat);
+        watched = chat;
+      }
+      const box = chat.getBoundingClientRect();
+      const next = {
+        top: Math.max(0, Math.round(box.top - columns.top)),
+        left: Math.max(0, Math.round(box.left - columns.left)),
+        width: Math.round(box.width),
+      };
+      setChatRect(previous =>
+        previous !== null && previous.top === next.top && previous.left === next.left && previous.width === next.width
+          ? previous
+          : next,
+      );
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      watch?.disconnect();
+    };
+  }, [ownChat, chatKey]);
   const title = over.screen.label;
   const closeAll = useMemo(() => close, [close]);
   return (
     <OwnHead.Provider value={setOwnHead}>
       <CloseOverlay.Provider value={closeAll}>
-        <div className="fy-overlay" data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}>
+        <div
+          className={chatRect === null ? 'fy-overlay' : 'fy-overlay fy-overlay--over-chat'}
+          data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}
+          ref={frame}
+          style={
+            chatRect === null
+              ? undefined
+              : ({
+                  '--fy-chat-top': `${chatRect.top}px`,
+                  '--fy-chat-left': `${chatRect.left}px`,
+                  '--fy-chat-width': `${chatRect.width}px`,
+                } as CSSProperties)
+          }
+        >
           <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
           <div
             aria-label={title}

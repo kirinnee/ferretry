@@ -534,7 +534,13 @@ export function SessionChatPage({
   );
 
   const chat = (
-    <div className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col" data-chat-width={chatWidth} ref={chatSurface}>
+    <div
+      className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col"
+      data-chat-width={chatWidth}
+      // The shell's overlay reads this rectangle when an item of THIS ferret opens over it (it then covers only the messages and box).
+      {...(ask === undefined && !embedded ? { 'data-chat-of': `${daemonId}/${ferretId}` } : {})}
+      ref={chatSurface}
+    >
       {conversationSearch !== undefined && searchOpen ? (
         <ChatSearch
           agentName={agentName}

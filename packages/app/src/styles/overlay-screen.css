@@ -16,6 +16,18 @@
 .fy-overlay__panel:focus-visible {
   outline: none;
 }
+/* OVER ITS OWN CHAT (version 4's look): the sheet covers only the chat's messages and box, below the chat's head and tabs; those stay in sight, and a
+   press on them (or anywhere beside the sheet) closes the item through the scrim. */
+.fy-overlay--over-chat .fy-overlay__scrim {
+  background: transparent;
+}
+.fy-overlay--over-chat .fy-overlay__panel {
+  position: absolute;
+  top: var(--fy-chat-top);
+  bottom: 0;
+  left: var(--fy-chat-left);
+  width: var(--fy-chat-width);
+}
 .fy-overlay__scrim {
   position: absolute;
   inset: 0;
