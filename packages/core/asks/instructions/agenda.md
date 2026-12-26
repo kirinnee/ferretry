@@ -27,7 +27,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   after: "Nothing more."
   ```
 - There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Fields you left as they were and that still hold: `--still-true about,need`. Another question: `add --new --reason "<why>"`.
-- The file: `type`, `title`, `about`, `where`, `need`, `tabs: [{id, title, body}]`, `after` (what happens once they reply), and what its type owns:
+- The file: the fields above, `tabs: [{id, title, body}]`, `after` (what happens once they reply), and what its type owns:
   - `got-it`: nothing; it never asks ("shall I?"), its `need` is never `not-needed`. `todo`: `steps: [{id, text}]`, only what THEY must do.
   - `choice`: `options: [{label, detail}]` (2 or 3, a label up to 12 characters), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
