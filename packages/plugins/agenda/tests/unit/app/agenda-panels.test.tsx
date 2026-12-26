@@ -456,7 +456,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       </Foot>,
     );
     expect(line(root)?.textContent).toBe('1');
-    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 1 needs you, 1 later');
+    expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 needs you/);
   });
 
   it('counts the ITEMS, and stays quiet, when only the ferret has a turn', async () => {

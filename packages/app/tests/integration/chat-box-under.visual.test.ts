@@ -174,10 +174,17 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
               `<button class="fy-voice-talk" type="button" aria-label="${l}" style="min-width:44px;min-height:44px"></button>`,
           )
           .join('');
-      dock.insertBefore(group, start);
-      return [...document.querySelectorAll('.fy-composer-dock button')].map(
-        b => `${b.getAttribute('aria-label')}|${getComputedStyle(b).display}`,
-      );
+      // The real group stands where the Start button stood.
+      start.parentElement?.insertBefore(group, start);
+      const chain: string[] = [];
+      for (let el: Element | null = group; el !== null && el !== dock.parentElement; el = el.parentElement)
+        chain.push(`${el.tagName.toLowerCase()}.${el.className}`);
+      return [
+        chain.join(' < '),
+        ...[...document.querySelectorAll('.fy-composer-dock button')].map(
+          b => `${b.getAttribute('aria-label')}|${getComputedStyle(b).display}`,
+        ),
+      ];
     });
 
   for (const cell of CELLS)
@@ -290,8 +297,11 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
           await mic.click({ timeout: 5_000 }).catch(() => undefined);
           await settled(page);
           const r = await read(page);
-          expect(new Set(r.buttons.map(b => Math.round(b.y))).size, 'dictation open: one row of buttons').toBe(1);
           await run.shot(page, `look-${width}-dictation`);
+          process.stdout.write(
+            `DICTATION ${width}: ${await mic.getAttribute('aria-label')}; buttons y ${r.buttons.map(b => Math.round(b.y)).join(',')} x ${r.buttons.map(b => Math.round(b.x)).join(',')}\n`,
+          );
+          expect(new Set(r.buttons.map(b => Math.round(b.y))).size, 'dictation open: one row of buttons').toBe(1);
         } else process.stdout.write(`LOOK ${width}: no dictation button found\n`);
       }));
 
