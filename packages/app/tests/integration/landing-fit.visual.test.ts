@@ -242,3 +242,24 @@ describe('short windows', () => {
       for (const high of seen.buttonHeights) expect(high).toBeGreaterThanOrEqual(44);
     });
 });
+
+describe('200 percent zoom', () => {
+  // 200 % browser zoom is the same page at half the width: a 390 phone becomes 195 CSS px, a 1280 laptop 640.
+  for (const width of [195, 640])
+    test(`${width} CSS px wide (200 % zoom of ${width * 2}): nothing sideways, no line cut, no word on a ferret`, async () => {
+      const browser = await sharedChromium();
+      const context = await browser.newContext({ viewport: { width, height: 450 }, reducedMotion: 'reduce' });
+      try {
+        const page = await context.newPage();
+        await page.goto(`${server.url.origin}/`);
+        await page.waitForLoadState('load');
+        await page.waitForTimeout(400);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(wide, 'sideways scrolling').toBeLessThanOrEqual(0);
+        const found = await page.evaluate(sweep);
+        expect([...new Set(found)]).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+});

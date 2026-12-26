@@ -2379,3 +2379,31 @@
 .ch .lead b {
   box-shadow: inset 0 -0.35em 0 #f3c97199;
 }
+
+/* Review fixes, round 4 */
+.c-fan .pts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 640px) {
+  .c-fan .pts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sc .btn {
+  border: 0;
+  font: inherit;
+  font-family: Av, Georgia, serif;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sc .btn.alt.sm {
+  box-shadow: inset 0 0 0 2px #23264f;
+  outline-offset: 3px;
+}
+.hub .tag b {
+  display: block;
+}
+#observe-example,
+#change-example {
+  scroll-margin-top: 90px;
+}
