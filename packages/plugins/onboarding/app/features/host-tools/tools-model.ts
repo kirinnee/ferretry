@@ -8,7 +8,6 @@ import {
   type InstallJob,
   type JobTool,
   type ToolId,
-  type ToolNeed,
   type ToolRow,
   type ToolsView,
 } from '../../../contract/index.ts';
@@ -66,12 +65,6 @@ export function titleOf(view: ToolsView, phase: Phase = 'idle', failed = 0): str
   return missing === 1 ? 'One tool is missing' : 'A few tools are missing';
 }
 
-/** Whether the machine still lacks tmux: no ferret can start without it. */
-export const lacksTmux = (view: ToolsView): boolean =>
-  view.tools.some(row => row.id === 'tmux' && row.state === 'missing');
-
-export const NO_TMUX_WORDS = 'Without tmux no ferret can start yet.';
-
 /** The one line under the heading: only what is true for this machine. Nothing for a failed install (the rows say why). */
 export function lineOf(view: ToolsView, phase: Phase = 'idle', machine?: string): string | undefined {
   if (phase === 'running') return 'This can take a few minutes. You can leave this page; it goes on.';
@@ -88,18 +81,23 @@ export function lineOf(view: ToolsView, phase: Phase = 'idle', machine?: string)
   const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row));
   if (tickable && byHand)
     return 'Ferretry can get some of them for you. For the rest it shows one line to run in your own terminal.';
-  if (tickable) return 'Ferretry gets them for you.';
+  // Nothing is said under the heading while Ferretry can get them: the list says it all.
+  if (tickable) return undefined;
   if (view.manager === 'none')
     return 'Ferretry does not know which package manager this computer uses. Install these yourself, then press Check again.';
   return `Open a terminal on ${machine ?? 'this computer'} and paste this line, then press Check again.`;
 }
 
-/** The group heading each need is listed under. */
-export const GROUP_WORDS: Readonly<Record<ToolNeed, string>> = {
-  required: 'Needed to start ferrets',
-  recommended: 'Recommended',
-  extra: 'Extras',
-};
+/** The reason of a tool that did not install when the daemon sent none: we keep nothing of what the package manager said. */
+export const FAILED_WORDS = 'It did not install.';
+export const FAILED_WITH_LINE_WORDS = 'It did not install. Its line under Do it yourself shows why.';
+
+/** Tool names in running text: the first letter small, except a brand ("Google Chrome"); joined with commas. */
+export function sentenceNames(names: readonly string[]): string {
+  return names
+    .map(name => (name.startsWith('Google ') ? name : `${name.charAt(0).toLowerCase()}${name.slice(1)}`))
+    .join(', ');
+}
 
 export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
   waiting: 'Waiting',
@@ -108,12 +106,20 @@ export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
   failed: 'Not installed',
 };
 
-/** The word on a row of a tool that is not there and nothing was pressed for it yet. */
-export const MISSING_WORD = 'Not installed';
+/**
+ * The rows of the ONE list, in the page's order: every tool that is here (it says "Installed", no tick) and every missing one Ferretry can
+ * get (a tick). `extras` picks the extras (gh, jq), which stand in one closed line apart; a missing tool only a terminal line can get is
+ * not in it (it has its own line below).
+ */
+export const listedRows = (view: ToolsView, extras: boolean): readonly ToolRow[] =>
+  view.tools.filter(row => (row.need === 'extra') === extras && (row.state === 'present' || isTickable(row)));
 
-/** The tickable tools of one need, in the page's order. */
-export const rowsOfNeed = (view: ToolsView, need: ToolNeed): readonly ToolRow[] =>
-  view.tools.filter(row => row.need === need && isTickable(row));
+/** Where a tool comes from, in a word or two, said on its row: Chrome from Google's own source, the rest from the way chosen. */
+export function sourceOf(view: ToolsView, row: ToolRow, viaNix: boolean): string {
+  if (row.id === 'chrome') return 'Google';
+  if (viaNix) return 'Nix';
+  return { apt: 'apt', dnf: 'dnf', brew: 'Homebrew', nix: 'Nix', none: '' }[view.manager];
+}
 
 /** The tools that only have a line for the person's own terminal, with that line. */
 export function byHandRows(
@@ -171,7 +177,7 @@ export const failedIds = (job: InstallJob): readonly ToolId[] =>
   job.tools.filter(tool => tool.state === 'failed').map(tool => tool.id);
 
 /** Fixed words of the password part (the daemon never writes them, no ferret can). */
-export const PASSWORD_WORDS = 'Your password goes to sudo on this computer once and is not kept.';
+export const PASSWORD_WORDS = 'Goes to sudo once. Not kept.';
 export const PASSWORD_LABEL = 'Password';
 export const OWN_TERMINAL_WORDS = 'Or paste this into your own terminal';
 export const PAUSED_WORDS = 'Too many wrong passwords. Try again a little later, or use your own terminal.';
