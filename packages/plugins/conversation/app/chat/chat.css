@@ -2359,6 +2359,25 @@ button.fy-context-ring::after {
   flex: 0 0 auto;
   margin-left: auto;
 }
+/* J23: a Ferretry note that has more to say ("Show") is ONE quiet line: its first line is cut after the line with an ellipsis, the label and
+   "Show" never leave it, and "Show" opens the WHOLE text below. A note that is only its headline wraps as it always did: nothing is hidden
+   that has no way to be read. */
+.fy-system-text:has(> .fy-system-details) {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0 0.4em;
+}
+.fy-system-text:has(> .fy-system-details) > :not(.fy-system-line) {
+  flex: none;
+}
+.fy-system-text:has(> .fy-system-details) > .fy-system-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* A Ferretry message's remaining lines sit in the text column, under the line they continue, clear of the next row. */
 .fy-system-detail[data-ferretry-detail] {
   margin-bottom: 6px;
