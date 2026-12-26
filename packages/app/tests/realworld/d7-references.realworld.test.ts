@@ -23,6 +23,8 @@ const linkedKinds = (page: import('puppeteer-core').Page) =>
     const refs = [...document.querySelectorAll('[data-fy-reference]')];
     return refs
       .filter(el => {
+        // A link below the fold is not covered: bring it into view first, as a press does.
+        el.scrollIntoView({ block: 'center' });
         const box = el.getBoundingClientRect();
         if (box.width === 0) return false;
         const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
