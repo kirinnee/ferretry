@@ -727,7 +727,9 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).not.toContain('Not read in time');
     expect(page).not.toContain('could not be read in time');
     // What was left with its title on purpose says so, with the command that reads one.
-    expect(page).toMatch(/\d+ items? on the topics further down are? shown by title only, to keep this page short: /u);
+    expect(page).toMatch(
+      /\d+ items? on the topics further down (?:is|are) shown by title only, to keep this page short: /u,
+    );
   });
 
   test('the item reads go through ONE pool of eight, what he answered first, and a read that fails leaves its title and the page stands', async () => {
