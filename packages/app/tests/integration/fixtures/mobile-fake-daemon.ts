@@ -2109,6 +2109,14 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     projects: [{ id: ROW_PROJECT, name: 'invented-project', path: '/work/invented' }],
     current: null,
   }),
+  // The reads of Home's "Needs you" for the machine's own Requests (a code to type, a sign-in to approve, an SSH key to allow, a held setting):
+  // each KIND of card is read on its own, and a kind this fake machine did not answer made Home say "Could not check your requests". None are waiting.
+  'GET /v1/input-requests': () => ({ requests: [] }),
+  'GET /v1/sign-in-grants': () => ({ cards: [] }),
+  'GET /v1/sign-in-stops': () => ({ cards: [] }),
+  'GET /v1/password-changes': () => ({ cards: [], running: [] }),
+  'GET /v1/ssh-grants': () => ({ cards: [] }),
+  'GET /v1/config/status': () => ({ directory: '/home/invented/.ferretry/config', files: [], issues: [], pending: [] }),
 };
 
 const FERRET_PATH = /^\/v1\/ferrets\/([^/]+)(\/.*)?$/u;
