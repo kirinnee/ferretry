@@ -18,7 +18,7 @@ import {
 } from '../index.ts';
 import type { ListenerProverPort, ProcessTreePort } from './listener-prover.ts';
 import type { BrowserLoginChild, BrowserLoginRuntime } from './login-window.ts';
-import { processIsAlive, readSingletonLock } from './singleton-lock.ts';
+import { processIsAlive, readSingletonLock } from './profile-store.ts';
 
 // Permanent per-file exemption (DECISIONS-2 #20): the display cookie and the one-shot VNC password are private files
 // (0600 in a 0700 folder, written by rename) that Xvfb and x11vnc read by path, which no kernel port writes; spawns and time already go through
