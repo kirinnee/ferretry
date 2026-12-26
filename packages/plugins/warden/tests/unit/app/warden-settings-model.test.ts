@@ -308,6 +308,7 @@ describe('wardenEfforts', () => {
     id: 'rt',
     wrapper: 'claude-glm',
     displayName: 'claude-glm',
+    toolName: 'Claude Code',
     kind: 'claude',
     credentialId: 'glm',
     defaultModel: 'glm-5.3',
