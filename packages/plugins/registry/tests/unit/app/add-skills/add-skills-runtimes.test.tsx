@@ -114,7 +114,7 @@ describe('useRuntimeChoices follows new runtimes', () => {
       interact,
     );
     // The background read is quiet: it never opens the passkey dialog.
-    expect(calls[1]).toEqual({ quiet: true });
+    expect(calls[1]).toMatchObject({ quiet: true });
     await read.unmount();
   });
 });

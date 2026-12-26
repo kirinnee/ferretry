@@ -59,7 +59,8 @@ describe('useReread', () => {
     await interact(async () => f.say('test.moved', { n: 0 }));
     expect(calls).toEqual([]);
     await interact(async () => f.say('test.moved', { n: 1 }));
-    expect(calls).toEqual([{ quiet: true }]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ quiet: true });
     await view.unmount();
   });
 

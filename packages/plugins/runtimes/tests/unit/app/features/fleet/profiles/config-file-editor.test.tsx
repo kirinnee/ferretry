@@ -320,6 +320,8 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
     const calls: Call[] = [];
     const script: Script = {};
     let online: (value: boolean) => void = () => undefined;
+    // ONE client for the whole test: a new one on every render would itself start a read.
+    const client = configClient(script, calls);
     function Place() {
       const [on, setOn] = useState(true);
       online = setOn;
@@ -334,7 +336,7 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
             press: act => act(),
           }}
         >
-          <ConfigFileEditor client={configClient(script, calls)} path={PATH} onClose={() => {}} onChanged={() => {}} />
+          <ConfigFileEditor client={client} path={PATH} onClose={() => {}} onChanged={() => {}} />
         </WithViewPlace>
       );
     }
