@@ -24,6 +24,7 @@ import {
   LANE_COUNTS_SQL,
   lanePageSql,
 } from '../../../daemon/adapters/store/sqlite-task-store.ts';
+import { FERRET_TASK_IDS_SQL, readFerretTaskIds } from '../../../daemon/adapters/store/ferret-task-ids.ts';
 import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-db.ts';
 import { CountsReader, FindReader, MAX_BATCHES } from '../../../daemon/find/index.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
@@ -66,6 +67,38 @@ const seed = async (rig: BoardDbRig, count: number, make: (n: number) => Partial
 
 const query = (input: FindQueryInput) => FindQuerySchema.parse({ project: PROJECT, ...input });
 const ids = (page: { readonly tasks: readonly { readonly id: string }[] }): string[] => page.tasks.map(task => task.id);
+
+describe('the ids of a ferret’s tasks', () => {
+  it('should give all it owns or works on, each once and closed ones too, but no archived one and nobody else’s', async () => {
+    // Arrange: F1 to F120 are owned by the lead, F120 is its own to do as well; F121 it only does, F122 is another's.
+    const { rig } = await open();
+    await seed(rig, 122, n => ({
+      owner: n <= 120 ? 'lead' : 'other',
+      ...(n === 120 || n === 121 ? { assignee: 'lead' } : {}),
+      ...(n === 7 ? { laneId: 'done' as const } : {}),
+    }));
+    const archived = await rig.db.mutate({
+      request: { caller: 'test', requestId: 'archive-f9', digest: 'x', result: '{}' },
+      statements: [{ sql: "UPDATE tasks SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?", params: ['F9'] }],
+    });
+    should(archived.ok).be.true();
+
+    // Act
+    const lead = await readFerretTaskIds(rig.db, 'lead');
+    const nobody = await readFerretTaskIds(rig.db, 'nobody');
+
+    // Assert
+    const wanted = Array.from({ length: 121 }, (_, at) => `F${String(at + 1)}`).filter(id => id !== 'F9');
+    should([...lead].toSorted()).eql(wanted.toSorted());
+    should(nobody).eql([]);
+  });
+
+  it('should say it when the board cannot be read, never "no task"', async () => {
+    const down = { read: async () => ({ ok: false, error: { kind: 'busy' } }) } as never;
+    const refused = await readFerretTaskIds(down, 'lead').catch((error: unknown) => error);
+    should(refused).be.an.Error();
+  });
+});
 
 describe('a lane page', () => {
   it('should refuse a cursor made for another lane or another filter', async () => {
@@ -328,6 +361,7 @@ describe('EXPLAIN QUERY PLAN', () => {
       ['children', childPageSql(true, 26), ['F1', 'F2']],
       ['children, first', childPageSql(false, 26), ['F1']],
       ['ferrets', ferretPageSql(2, true, 26), ['a', 'b', 'F1', 'a', 'b', 'F1']],
+      ['ferret task ids', FERRET_TASK_IDS_SQL, ['a']],
       ['lane counts', LANE_COUNTS_SQL, [PROJECT]],
       ['delta rows', cardsByIdSql(3), ['F1', 'F2', 'F3']],
       ['delta archived', archivedAmongSql(3), ['F1', 'F2', 'F3']],
@@ -350,6 +384,7 @@ describe('EXPLAIN QUERY PLAN', () => {
     should(used.children).containEql('tasks_parent');
     should(used.ferrets).containEql('tasks_owner');
     should(used.ferrets).containEql('tasks_assignee');
+    should(used['ferret task ids']).containEql('INDEX tasks_owner').and.containEql('INDEX tasks_assignee');
     // The sorts that remain are the named ones: a ferret's few ids united (a project's lanes are grouped in index order).
     for (const name of [
       'lane page',
@@ -360,6 +395,7 @@ describe('EXPLAIN QUERY PLAN', () => {
       'delta archived',
       'delta ids',
       'lane counts',
+      'ferret task ids',
     ])
       should({ name, sorts: /TEMP B-TREE/u.test(used[name] ?? '') }).eql({ name, sorts: false });
   });
