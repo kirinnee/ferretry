@@ -199,9 +199,12 @@
   outline-offset: 2px;
 }
 @media (pointer: coarse) {
-  .fy-speaker-mark__button {
+  .fy-speaker-mark__button,
+  .fy-composer .fy-composer-row button.fy-speaker-mark__button {
+    height: 44px;
     min-height: 44px;
     min-width: 44px;
+    width: auto;
   }
 }
 /* The menu itself is the app's own ContextMenu, drawn in the browser's top layer; the tooltip steps aside while it is open. */
