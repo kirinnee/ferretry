@@ -127,6 +127,20 @@ export function createMemoryHostFs(clock: () => number = () => 0): MemoryHostFs 
       put(path, `${current}${prefix}${line}\n`, existing === undefined ? mode : existing.mode & mode);
       return { offset: encoder.encode(current).byteLength + prefix.length, length: encoder.encode(line).byteLength };
     },
+    async appendLines(path, lines, mode) {
+      const existing = files.get(path);
+      let current = existing === undefined ? '' : decoder.decode(existing.bytes);
+      let prefix = '';
+      if (current !== '' && !current.endsWith('\n')) {
+        const start = current.lastIndexOf('\n') + 1;
+        if (isCompleteRecord(encoder.encode(current.slice(start)))) prefix = '\n';
+        else current = current.slice(0, start);
+      }
+      const text = `${prefix}${lines.map(line => `${line}\n`).join('')}`;
+      put(path, `${current}${text}`, existing === undefined ? mode : existing.mode & mode);
+      const begin = encoder.encode(current).byteLength;
+      return { offset: begin + prefix.length, end: begin + encoder.encode(text).byteLength };
+    },
     async appendText(path, text, mode) {
       const existing = files.get(path);
       const current = existing === undefined ? '' : decoder.decode(existing.bytes);
