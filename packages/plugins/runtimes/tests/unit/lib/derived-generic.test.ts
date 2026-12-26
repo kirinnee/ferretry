@@ -1,0 +1,87 @@
+/**
+ * E0: a ready row BY ITSELF for the agents outside the account model. Derived at read time from the logins and the installed
+ * agents; the person's file wins; a login Claude Code or Codex takes is left to `deriveRuntimes`; a machine sign-in derives nothing.
+ */
+import { describe, expect, it } from 'bun:test';
+import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import type { RuntimeFile } from '../../../contract/index.ts';
+import { deriveGenericRuntimes, type GenericAgent } from '../../../daemon/lib/account/derived-generic.ts';
+
+const kiro: GenericAgent = { key: 'kiro', installed: true, machine: false };
+const opencode: GenericAgent = { key: 'opencode', installed: true, machine: false };
+const agy: GenericAgent = { key: 'antigravity', installed: true, machine: true };
+const nothing = new Map<string, RuntimeFile>();
+const login = (id: string, harnesses: readonly string[], more: Record<string, unknown> = {}) =>
+  sampleLogin(id, { harness: harnesses[0] as HarnessKey, harnesses: harnesses as HarnessKey[], ...more });
+const derive = (logins: ReturnType<typeof login>[], extra: Partial<Parameters<typeof deriveGenericRuntimes>[0]> = {}) =>
+  deriveGenericRuntimes({ logins, agents: [kiro, opencode, agy], explicit: nothing, withoutRuntime: [], ...extra });
+
+describe('deriveGenericRuntimes', () => {
+  it('gives a ready row to a login only another agent takes, named by the login id', () => {
+    const rows = derive([login('kiro-key', ['kiro'])]);
+    expect([...rows.keys()]).toEqual(['kiro-key']);
+    expect(rows.get('kiro-key')).toEqual({ harness: 'kiro', login: 'kiro-key', profile: 'plain-kiro' });
+  });
+
+  it('gives ONE row to a key several agents take: the first it is offered for that is installed', () => {
+    const both = login('open-key', ['kiro', 'opencode']);
+    expect(derive([both]).get('open-key')?.harness).toBe('kiro');
+    expect(derive([both], { agents: [{ ...kiro, installed: false }, opencode] }).get('open-key')?.harness).toBe(
+      'opencode',
+    );
+    expect(
+      derive([login('open-key', ['kiro', 'opencode'], { offeredFor: ['opencode'] })]).get('open-key')?.harness,
+    ).toBe('opencode');
+    expect(derive([both]).size).toBe(1);
+  });
+
+  it('gives nothing when no agent the login is offered for is installed', () => {
+    expect(derive([login('kiro-key', ['kiro'])], { agents: [{ ...kiro, installed: false }] }).size).toBe(0);
+    expect(derive([login('kiro-key', ['kiro'])], { agents: [] }).size).toBe(0);
+  });
+
+  it('leaves a login Claude Code or Codex takes to the account side, installed or not', () => {
+    expect(derive([login('glm', ['claude-code', 'opencode'])]).size).toBe(0);
+    expect(derive([login('openai', ['codex'])]).size).toBe(0);
+  });
+
+  it("never derives for a machine sign-in's agent", () => {
+    expect(derive([login('agy-key', ['antigravity'])]).size).toBe(0);
+  });
+
+  it("keeps the person's own file: a login a runtime already names gets no second row", () => {
+    const explicit = new Map<string, RuntimeFile>([
+      ['mine', { harness: 'kiro', login: 'kiro-key', profile: 'p' } as RuntimeFile],
+    ]);
+    expect(derive([login('kiro-key', ['kiro'])], { explicit }).size).toBe(0);
+  });
+
+  it('keeps a removed login without a row, and a signed-out one too', () => {
+    expect(derive([login('kiro-key', ['kiro'])], { withoutRuntime: ['kiro-key'] }).size).toBe(0);
+    const out = login('kiro-key', ['kiro'], {
+      status: {
+        word: 'needs_sign_in',
+        label: 'Needs sign-in',
+        reason: 'access_current',
+        explanation: 'x',
+        lastCheckInconclusive: false,
+      },
+    });
+    expect(derive([out]).size).toBe(0);
+  });
+
+  it('names a row after its login unless an explicit runtime holds the name, then by a suffix of the id alone', () => {
+    const taken = new Map<string, RuntimeFile>([
+      ['kiro-key', { harness: 'kiro', login: 'other', profile: 'p' } as RuntimeFile],
+    ]);
+    const rows = derive([login('kiro-key', ['kiro'])], { explicit: taken });
+    expect(rows.size).toBe(1);
+    expect([...rows.keys()][0]).not.toBe('kiro-key');
+    expect([...rows.keys()][0]?.startsWith('kiro-key-')).toBe(true);
+  });
+
+  it('gives two keys two rows', () => {
+    expect([...derive([login('a', ['kiro']), login('b', ['kiro'])]).keys()].sort()).toEqual(['a', 'b']);
+  });
+});

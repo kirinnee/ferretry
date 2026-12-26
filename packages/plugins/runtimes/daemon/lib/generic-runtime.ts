@@ -60,6 +60,7 @@ import { type ApplyAct, assertRequestLive } from './service/apply-bracket.ts';
 import { nativeModelPlan } from './native-model-profile.ts';
 import { nativeSettingsEdit } from './native-machine-settings.ts';
 import { WITHOUT_RUNTIME_WORDS } from './service/mutations.ts';
+import { deriveGenericRuntimes } from './account/derived-generic.ts';
 
 type RuntimeApi = ReturnType<typeof createRuntimesApi>;
 type NativeChange = Extract<
@@ -108,6 +109,9 @@ const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
 const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
+/** Why a row nobody made cannot be edited in place. */
+const DERIVED_ROW_SENTENCE =
+  'This runtime is made by itself from its login and has no file to change: add a runtime of your own on the same login to change it, or remove it';
 /** What a row says of a machine sign-in's account: the harness's own CLI keeps it, and none of them tells its account name without a sign-in. */
 const MACHINE_SIGN_IN_WORDS = "this computer's sign-in";
 /** A path on this machine inside a sentence: a downloads folder or a temp path is never shown to a browser. */
@@ -161,6 +165,8 @@ function overlay<T extends object>(base: T, overrides: Partial<T>): T {
 /** One opt-in path for every registered harness outside the legacy account model. */
 export class GenericRuntimes {
   readonly #changes: FleetProposalStore<Staged, NativeChange>;
+  /** The rows nobody made (E0): derived from the logins at each entry, never written. An explicit file of the same name wins. */
+  #derived: ReadonlyMap<string, RuntimeFile> = new Map();
   /** What the install now running is doing, for `GET …/tools/install/progress`. */
   readonly #progress = new InstallProgress();
   constructor(
@@ -254,7 +260,40 @@ export class GenericRuntimes {
     };
   }
   private file(name: string): RuntimeFile | undefined {
-    return this.deps.kernel.config.collection(runtimeItems).get(name);
+    return this.deps.kernel.config.collection(runtimeItems).get(name) ?? this.#derived.get(name);
+  }
+  /** Whether this name is a derived row only (no file of the person's holds it). */
+  private derivedOnly(name: string): boolean {
+    return !this.deps.kernel.config.collection(runtimeItems).has(name) && this.#derived.has(name);
+  }
+  /**
+   * Reads the logins and the installed agents again and keeps the rows they derive (`deriveGenericRuntimes`). Called at the start of
+   * every entry that answers about a runtime, so a login added, signed out or removed is seen at once. A failure to read the logins
+   * leaves the last answer: a row never appears or goes because a read failed.
+   */
+  private async derive(): Promise<void> {
+    let logins: Awaited<ReturnType<LoginsApi['list']>>['logins'];
+    try {
+      logins = (await this.deps.logins.list()).logins;
+    } catch {
+      return;
+    }
+    const agents = await Promise.all(
+      this.registrations().map(async item => ({
+        key: item.key,
+        machine: item.runtime.signIn === 'machine',
+        installed: await item.runtime.detect().then(
+          found => found.found,
+          () => false,
+        ),
+      })),
+    );
+    this.#derived = deriveGenericRuntimes({
+      logins,
+      agents,
+      explicit: new Map(this.deps.kernel.config.collection(runtimeItems)),
+      withoutRuntime: this.withoutRuntime(),
+    });
   }
   /** The logins nothing is derived for (`runtimes.yaml` `withoutRuntime`). */
   private withoutRuntime(): readonly string[] {
@@ -396,6 +435,8 @@ export class GenericRuntimes {
     if (this.deps.kernel.config.fileState(runtimeItems, name).state === 'invalid')
       return refused(`Runtime ${name} could not be read`);
     if (file.shell !== undefined) return unsupported(registered.label);
+    // A derived row names no profile file: its model is the agent's own default.
+    plainProfile ||= this.derivedOnly(name);
     const machine = registered.runtime.signIn === 'machine';
     let login: Awaited<ReturnType<LoginsApi['get']>> | undefined;
     if (!machine) {
@@ -511,7 +552,9 @@ export class GenericRuntimes {
   }
   private async views(notices: string[] = []): Promise<readonly RuntimeView[]> {
     const rows: RuntimeView[] = [];
-    for (const [name, file] of this.deps.kernel.config.collection(runtimeItems)) {
+    await this.derive();
+    const explicit = [...this.deps.kernel.config.collection(runtimeItems)];
+    for (const [name, file] of [...explicit, ...this.#derived]) {
       if (file.harness === undefined || supportedKindOfKey(file.harness) !== undefined) continue;
       // Unregistered files are set aside and reported by the legacy config reader.
       if (this.registered(file.harness) === undefined) continue;
@@ -584,12 +627,16 @@ export class GenericRuntimes {
       )) as RuntimeId | undefined;
     return {
       ...base,
-      get: async name => (this.nativeFile(name) ? (await list()).find(row => row.id === name) : await base.get(name)),
+      get: async name => {
+        await this.derive();
+        return this.nativeFile(name) ? (await list()).find(row => row.id === name) : await base.get(name);
+      },
       list,
       listFor: async logins => {
+        await this.derive();
         const ids = new Set(logins.map(login => login.id as string));
         const generic: RuntimeSummary[] = [];
-        for (const [name, file] of this.deps.kernel.config.collection(runtimeItems)) {
+        for (const [name, file] of [...this.deps.kernel.config.collection(runtimeItems), ...this.#derived]) {
           if (!this.nativeFile(name) || !ids.has(file.login) || this.registered(file.harness ?? '') === undefined)
             continue;
           const label = this.registered(file.harness ?? '')?.label ?? file.harness ?? name;
@@ -605,6 +652,7 @@ export class GenericRuntimes {
       },
       default: standing,
       resolve: async (name, harness) => {
+        await this.derive();
         name ??= await standing();
         if (name === undefined || !this.nativeFile(name)) return await base.resolve(name, harness);
         try {
@@ -629,6 +677,7 @@ export class GenericRuntimes {
     return {
       ...base,
       resolve: async (name, harness, mode) => {
+        await this.derive();
         // A machine sign-in runtime spends no login record: Runtimes answers alone, and the answer names none.
         if (this.machineFile(name)) {
           try {
@@ -658,6 +707,7 @@ export class GenericRuntimes {
         }
       },
       catalog: async name => {
+        await this.derive();
         if (!this.nativeFile(name)) return await base.catalog?.(name);
         const row = await this.read(name);
         return {
@@ -678,8 +728,9 @@ export class GenericRuntimes {
     return {
       ...base,
       layers: async id => {
+        await this.derive();
         const file = this.file(id);
-        if (this.nativeFile(id) && file !== undefined)
+        if (this.nativeFile(id) && file !== undefined && !this.derivedOnly(id))
           this.profile(file.profile, this.require(file.harness ?? '').label);
         return await base.layers(id);
       },
@@ -697,7 +748,9 @@ export class GenericRuntimes {
     };
   }
   async decide(input: StartDecideInput): Promise<HookDecision | undefined> {
-    if (input.runtime === undefined || !this.nativeFile(input.runtime)) return undefined;
+    if (input.runtime === undefined) return undefined;
+    await this.derive();
+    if (!this.nativeFile(input.runtime)) return undefined;
     try {
       const row = await this.read(input.runtime);
       if (!row.summary.launch.available) return { allow: false, reason: row.summary.launch.reason };
@@ -860,6 +913,14 @@ export class GenericRuntimes {
     return this.view(record);
   }
   private async propose(change: AccountChange): Promise<AccountChangeView> {
+    await this.derive();
+    // A row made by itself has no file to edit: it can be removed, or the person adds a runtime of their own on its login (which then wins).
+    if (
+      (change.kind === 'runtime.put' && !change.create) ||
+      change.kind === 'runtime.label' ||
+      change.kind === 'runtime.channel'
+    )
+      if (this.derivedOnly(change.name)) return refused(DERIVED_ROW_SENTENCE);
     if (change.kind === 'runtime.channel') return this.proposeChannel(change);
     if (change.kind === 'machine.settings') return this.proposeSettings(change);
     if (change.kind === 'runtime.label') return this.proposeLabel(change);
@@ -959,7 +1020,9 @@ export class GenericRuntimes {
               },
             };
     }
-    documents.unshift({ def: runtimeItems, name: change.name, edit, ifMatch: revision });
+    // A derived row has no file: removing one writes none (it stays removed through `withoutRuntime`, below).
+    if (!(change.kind === 'runtime.remove' && this.derivedOnly(change.name)))
+      documents.unshift({ def: runtimeItems, name: change.name, edit, ifMatch: revision });
     // What `runtimes.yaml` changes with it: no default left on the runtime, and the logins nothing is derived for.
     const settings: Record<string, unknown> = {};
     const consequences: string[] = [];

@@ -134,7 +134,7 @@ const defaultProfileName = (harness: HarnessKind): string => `ferretry-${harness
  * ferrets on that login lost their runtime the moment the login ended, so nothing could say "this login ended" about them and
  * the Warden never moved one (a real login with no runtime file of its own, the usual case, never fired).
  */
-const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_in' || login.ended !== undefined;
+export const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_in' || login.ended !== undefined;
 
 /**
  * The CLI a login's derived runtime runs: the first it drives (Claude first) that is installed here. `undefined` when the
