@@ -629,6 +629,14 @@ export class ShellRuntime {
   }
 
   /**
+   * The client the passkey prompt confirms over. A machine of another build blocks Access, yet the press on its update asks for a
+   * passkey: then it is the client that lets the frozen routes through and nothing else (`client/frozen-routes.ts`).
+   */
+  passkeyClient(daemon: string, packageId: string): ShellPluginClient | undefined {
+    return this.client(daemon, packageId) ?? this.#clientFor(daemon, packageId, 'ordinary');
+  }
+
+  /**
    * One plugin's reader of its own rows on every paired daemon (S2), per client origin: the identity context hands it
    * out (`plugin-identity.tsx`), never a hook that takes a package id.
    */
