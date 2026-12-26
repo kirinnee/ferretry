@@ -477,7 +477,7 @@ describe('ToolsList in the first run', () => {
       // Back: the list again, ticks kept, the field gone
       await interact(() => lastAct(harness.calls)?.quiet?.onClick());
       expect(field()).toBeNull();
-      expect(view.container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+      expect(view.container.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)')?.checked).toBe(true);
       expect(lastAct(harness.calls)?.label).toBe('Install 1 tool');
     });
 
