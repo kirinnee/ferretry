@@ -28,8 +28,11 @@ interface Week {
   readonly reset?: number;
   readonly five?: number;
   readonly fiveReset?: number;
+  /** When the reading was taken (`usage.at`). */
+  readonly at?: number;
 }
 const usage = (week: Week): LoginView['usage'] => ({
+  ...(week.at === undefined ? {} : { at: iso(week.at) }),
   fiveHour: {
     ...(week.five === undefined ? {} : { usedPercent: week.five }),
     ...(week.fiveReset === undefined ? {} : { resetsAt: iso(week.fiveReset) }),
@@ -147,6 +150,11 @@ describe('what does not count is named, never 0', () => {
     expect(kind.leftOut).toEqual([{ id: 'bea', name: 'Claude · bea', reason: 'signed-out', words: 'signed out' }]);
   });
 
+  it('a login that is a key says "needs a key", as the signed-out lines do', () => {
+    const key = envLogin('glm-one', 'Z.AI GLM', 'zai-coding-plan', [], { status: SIGNED_OUT });
+    expect(kindOf([key], 'glm').leftOut[0]).toMatchObject({ reason: 'signed-out', words: 'needs a key' });
+  });
+
   it('a login that is switched off', () => {
     const off = claude('bea', 'bea', { used: 0, reset: NOW + DAY }, { disabled: { source: 'login' } });
     const kind = kindOf([ok, off], 'claude');
@@ -198,6 +206,77 @@ describe('what does not count is named, never 0', () => {
       { status: SIGNED_OUT, disabled: { source: 'login' } },
     );
     expect(kindOf([both], 'claude').leftOut[0]?.reason).toBe('signed-out');
+  });
+});
+
+describe('an old reading is not believed', () => {
+  it('drops the five-hour line when its reset has passed: that window is full again', () => {
+    const past = claude('ada', 'ada', { used: 10, reset: NOW + DAY, five: 92, fiveReset: NOW - HOUR });
+    expect(kindOf([past], 'claude').members[0]?.fiveHour).toBeUndefined();
+    const edge = claude('ada', 'ada', { used: 10, reset: NOW + DAY, five: 92, fiveReset: NOW });
+    expect(kindOf([edge], 'claude').members[0]?.fiveHour).toBeUndefined();
+  });
+
+  it('does not count a week with no reset time that was read more than 7 days ago, and says how long', () => {
+    const old = claude('ada', 'ada', { used: 10, at: NOW - 9 * DAY - HOUR });
+    const kind = kindOf([claude('bea', 'bea', { used: 50, reset: NOW + DAY }), old], 'claude');
+    expect(kind).toMatchObject({ percent: 50, counted: 1, of: 2 });
+    expect(kind.leftOut[0]).toMatchObject({ id: 'ada', reason: 'not-read-recently', words: 'not read for 9 days' });
+  });
+
+  it('counts a week with no reset time that was read 7 days ago or less, or whose age is not known', () => {
+    expect(kindOf([claude('ada', 'ada', { used: 10, at: NOW - 7 * DAY })], 'claude').percent).toBe(90);
+    expect(kindOf([claude('ada', 'ada', { used: 10 })], 'claude').percent).toBe(90);
+  });
+
+  it('does not age a week that has a reset time ahead: the reset is the clock', () => {
+    const kind = kindOf([claude('ada', 'ada', { used: 10, reset: NOW + DAY, at: NOW - 30 * DAY })], 'claude');
+    expect(kind.percent).toBe(90);
+  });
+
+  it('drops a five-hour line with no reset time that is older than 5 hours, keeps a newer one', () => {
+    const old = claude('ada', 'ada', { used: 10, reset: NOW + DAY, five: 95, at: NOW - 6 * HOUR });
+    const fresh = claude('bea', 'bea', { used: 10, reset: NOW + DAY, five: 95, at: NOW - 4 * HOUR });
+    const unknown = claude('cy', 'cy', { used: 10, reset: NOW + DAY, five: 95 });
+    const kind = kindOf([old, fresh, unknown], 'claude');
+    expect(kind.members.map(m => m.fiveHour)).toEqual([undefined, '5 h: 5% left', '5 h: 5% left']);
+  });
+
+  it('reads the age of a provider reading from the provider, not from the login row', () => {
+    const old = envLogin('glm-one', 'Z.AI GLM', 'zai-coding-plan', [{ label: 'week', usedPercent: 20 }], {});
+    const stale = {
+      ...old,
+      usage: { ...old.usage, provider: { ...old.usage.provider!, at: iso(NOW - 9 * DAY) } },
+    } as LoginView;
+    expect(kindOf([stale], 'glm').leftOut[0]).toMatchObject({
+      reason: 'not-read-recently',
+      words: 'not read for 9 days',
+    });
+  });
+
+  it('takes the percent and the reset from the same window', () => {
+    const mixed = claude(
+      'ada',
+      'ada',
+      { used: 40 },
+      {
+        usage: {
+          fiveHour: {},
+          weekly: { usedPercent: 40 },
+          provider: {
+            source: 'none',
+            via: 'endpoint',
+            windows: [{ label: 'week', usedPercent: 70, resetsAt: iso(NOW + DAY) }],
+            exhausted: false,
+            unverified: false,
+            at: iso(NOW),
+          },
+        },
+      },
+    );
+    const kind = kindOf([mixed], 'claude');
+    expect(kind.percent).toBe(60);
+    expect(kind.refreshes).toEqual([]);
   });
 });
 
