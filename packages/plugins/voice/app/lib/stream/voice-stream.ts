@@ -10,6 +10,7 @@ import {
   type ReplyState,
   type SampleCut,
   type SpeakerAnswer,
+  type SpeakerLevel,
   STREAM_CLOSES,
   StreamProtocolError,
   type StreamSnapshot,
@@ -25,6 +26,7 @@ import {
   encodeSpeakFrame,
   encodeClaimFrame,
   encodeInterruptedFrame,
+  encodeLevelFrame,
   encodeSpeakerFrame,
   encodeUplinkUnit,
   fitSpeakText,
@@ -200,6 +202,8 @@ export interface VoiceStreamHandle {
   answerSpeaker(ask: number, answer: SpeakerAnswer): void;
   /** "That was me": the person says the turn the speaker lock dropped was theirs (`speaker.ts`). Sent only while the stream is open. */
   claimTurn(turn: number): void;
+  /** How strict the speaker lock is from now on (`speaker.ts`): the machine judges the next window at this level. Sent only while the stream is open. */
+  lockLevel(level: SpeakerLevel): void;
   /** The page interrupted the ferret's work for the words of spoken turn `turn`: the machine sends that turn's stop plain (one interrupt per turn). */
   interruptedTurn(turn: number): void;
   /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
@@ -291,6 +295,9 @@ export function openVoiceStream(
   let voicedTurn: number | undefined;
   /** Whether the start record has gone: a line spoken before then waits in `held`, since the transport drops it. */
   let opened = false;
+  /** The level the person last asked for and the one the start record carried: a change made before the stream opened goes out once it has. */
+  let wantedLevel: SpeakerLevel | undefined;
+  const startedLevel: SpeakerLevel = 'speakerLevel' in start ? (start.speakerLevel ?? 'normal') : 'normal';
   let held: { readonly id: number; readonly text: string }[] = [];
   let replyState: ReplyState | undefined;
   const words = new WordsAssembler();
@@ -420,6 +427,8 @@ export function openVoiceStream(
       transmit(JSON.stringify({ ...start, timeline: 1, behind: 1 }));
       whenRouteReady(options.player, () => {
         opened = !ended;
+        if (opened && wantedLevel !== undefined && wantedLevel !== startedLevel)
+          transmit(encodeLevelFrame({ t: 'level', level: wantedLevel }));
         for (const line of opened ? held.splice(0) : []) sendLine(line.id, line.text);
       });
       mic.markHeard?.(() => replyHeard(options.player)); // at capture: a lagging encoder cannot move a "yes" into the reply
@@ -557,6 +566,10 @@ export function openVoiceStream(
     },
     claimTurn: turn => {
       if (opened && !ended) transmit(encodeClaimFrame({ t: 'claim', turn }));
+    },
+    lockLevel: level => {
+      wantedLevel = level;
+      if (opened && !ended) transmit(encodeLevelFrame({ t: 'level', level }));
     },
     interruptedTurn: turn => {
       if (opened && !ended) transmit(encodeInterruptedFrame({ t: 'interrupted', turn }));
