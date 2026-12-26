@@ -26,6 +26,7 @@ import { session } from './sweep-harness.ts';
 import { StopsFileSchema } from '../../contract/stops-state.ts';
 import { StateStops } from '../../daemon/adapters/stops-store.ts';
 import { wardenState } from '../support/kernel.ts';
+import { WARDEN_STOP_CHAINS, WARDEN_STOPS } from '../../contract/index.ts';
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-12-24T20:00:00.000Z');
@@ -1637,12 +1638,7 @@ describe('the chain facts live in their own file: stops.json keeps the shape of 
   test('C: a stop-chains.json that is rubbish never holds up a stop: it is opened, asked and climbs, with one line in the journal', async () => {
     const { state, notes, store } = world();
     await store().write(EMPTY_STOPS as never);
-    for (const [path] of state.folder.files)
-      if (path.endsWith('stop-chains.json')) state.folder.files.set(path, 'rubbish');
-    state.folder.files.set(
-      [...state.folder.files.keys()][0]?.replace(/[^/]*$/u, 'stop-chains.json') ?? 'stop-chains.json',
-      'rubbish',
-    );
+    state.folder.plant(WARDEN_STOP_CHAINS, 'rubbish');
     const r = rig(LINE, store());
 
     await r.service.report(chainStop());
@@ -1695,8 +1691,7 @@ describe('the chain facts live in their own file: stops.json keeps the shape of 
     const live = JSON.parse(JSON.stringify(open({}, EMPTY_STOPS, T0)));
     live.next = 7;
     expect(StopsFileSchema.safeParse(live).success).toBe(true);
-    const path = [...state.folder.files.keys()][0]?.replace(/[^/]*$/u, 'stops.json') ?? 'stops.json';
-    state.folder.files.set(path, JSON.stringify(live));
+    state.folder.plant(WARDEN_STOPS, JSON.stringify(live));
 
     const read = parseStopsMemory(await store().read());
     expect(read.next).toBe(7);
