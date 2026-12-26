@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { writeFileSync } from 'node:fs';
 
 const target = process.env.FY_COUNT_CALLERS;
-const SAMPLE = 50;
+const SAMPLE = 25;
 const NONE = '(no timer: a request, an event or the start)';
 const scope = new AsyncLocalStorage<string>();
 let open = false;
@@ -47,7 +47,7 @@ export function countCall(operation: string): void {
   row[operation] = (row[operation] ?? 0) + 1;
   seen += 1;
   if (seen % SAMPLE !== 0) return;
-  const stack = `${name} | ${operation} | ${frames(1, 8)}`;
+  const stack = `${name} | ${operation} | ${frames(1, 26)}`;
   stacks[stack] = (stacks[stack] ?? 0) + 1;
 }
 

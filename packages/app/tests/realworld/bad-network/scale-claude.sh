@@ -57,6 +57,9 @@ while :; do
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   user "${esc}"
   case "${line}" in
+  rest*)
+    endturn "noted"
+    ;;
   work*)
     i=0
     while :; do

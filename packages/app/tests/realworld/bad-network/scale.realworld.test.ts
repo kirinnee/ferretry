@@ -250,9 +250,17 @@ test(
         const settleMin = Number(process.env.SCALE_COUNT_SETTLE_MIN ?? 10);
         const totalS = Number(process.env.SCALE_COUNT_S ?? 600);
         const mode = process.env.SCALE_COUNT_PROFILE === '0' ? 'off' : 'counted';
+        if (process.env.SCALE_WITH_FILE === '1') {
+          const ids = upIds.length > 0 ? upIds : all;
+          for (let i = 0; i < ids.length; i += 10) await Promise.all(ids.slice(i, i + 10).map(async id => await harness.withPath(async () => await call('POST', `/v1/ferrets/${id}/send`, { message: 'rest one' }))));
+          say(`with file: sent 'rest one' to ${ids.length} ferrets`);
+          await sleep(20_000);
+          say(`states after the typed line: ${JSON.stringify(await listState())}`);
+        }
         say(`count row (${mode}): settling ${settleMin} min, then ${totalS} s`);
         await sleep(settleMin * 60_000);
         const stretches: Record<string, unknown>[] = [];
+        say(`states at the start of the count: ${JSON.stringify(await listState())}`);
         const stretch = async (label: string, seconds: number, withProfile: boolean): Promise<void> => {
           const a = snapshot(daemon.pid, root);
           if (!withProfile) await sleep(seconds * 1000);
