@@ -38,15 +38,19 @@ wait behind what was read its numbers say `n+` and it ends in Show more.
 
 **Where the old places went.** _Requests_ and _Inbox_ are the two groups above. _Topics_ is no place of this page: a topic is reached from a row's topic word (a mouse or the
 keyboard; with a finger it is plain words and the row takes the press), "Open topic: <name>" in a row's menu, the search (it filters by topic), an item's own page and the Topic tab
-beside a ferret's chat; the list of followed topics with its per-device "changed" dot is gone from this page. _Log_: closed items are the **Done** filter (a row says its state, not who answered);
+beside a ferret's chat; the list of followed topics with its per-device "changed" dot is gone from this page. _Log_: closed items are the **Done** filter (a row names who answered when it was not the owner: "answered by Mira", "answered for you" while no name is known);
 the security log is Settings › machine › Security log, task history is the Board's, archived topics are read through the search (closed) and the Topics plugin; the Warden and rule-answer records of the old Log are not shown here.
 
-- **Requests.** A row is a sign, the title (two lines at most), one quiet line (the ferret's NAME and how long ago) and ONE button at its right, **Open** (**Enter** for a password) that only OPENS the request (the ONE Requests modal the shell owns, `openRequest`, or its own page), never answers it, and a press anywhere on the row does the same. The app draws no second modal. A Request the modal does not take (anything but a secure entry) opens its own page. A row is a Request
-  when it is open, on your turn, and either a secure entry or interrupt-now (urgency 3). The fields that will say so outright
-  (expiry, default, place) are not stored yet: `lib/places.ts` is the one file that changes when they are.
-  **Declared gap:** the modal lists only the kinds registered with it (today the vault input), and no agenda Request kind exists
-  yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
-  an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
+- **Requests.** A row is a sign, the title (two lines at most), one quiet line (the ferret's NAME and how long ago) and ONE button at its right, **Open** (**Enter** for a password) that only OPENS the request (the ONE Requests modal the shell owns, `openRequest`, or its own page), never answers it, and a press anywhere on the row does the same. The app draws no second modal. A Request the modal does not draw opens its own page, and its X leads back here. A row is a Request
+  when it is open, on your turn, and carries `request`: the machine marks a row it raised itself as an approval, a code or password, a
+  sign-in (a login that ended is always one), a command to allow or a held setting. The one table is
+  `packages/core/asks/contract/v2/request-rows.ts` (kind, or raiser and raise key); a ferret's words, a `request` block it wrote or its
+  urgency never make one. `own` is the Request, `twin` the small agenda or topic an older build made beside it, shown only when the Request itself is
+  gone. A list asks for `requests=only` or `requests=none`. Nothing is stored for it.
+  **Declared gap:** the modal draws only the kinds registered with it (a password or code, an approval on the phone, held settings). Any other Request,
+  such as a command to allow, is answered on its own page, not in the modal.
+  Its "…" menu holds Later, and Put away where the machine lets the owner end it himself; the ones he put off stand in a closed fold under the group,
+  **Requests for later (n)**, with Bring back. When the list could not be read the page says so and never "All done". With the Agenda off the same acts stand under the opened row.
 - **Inbox.** A row is ONE line of the grid: the title (two lines at most), under it one quiet line ("Nova · 7m · Phone file speed": who, how long ago, the
   topic as plain words, left out when it is the item's own title), and at its right the answer button and the "…" menu. **Only a plain "Got it" is a button.** An item with more than one
   answer (a choice, an approval, a plan, a to-do, a form) has no button and a press anywhere on the row opens it (the topic word is only words under a finger, and a mouse or the keyboard
@@ -164,9 +168,12 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
   one). So a ferret's question is never lifted into the Requests, and the owner's yes to it never marks the part's raise `covered`. A ferret's raise waits at most 24 hours (`expiresAt` is kept there), so a stale
   row of its own holds nothing for long.
 - **Expiry.** The sweep is the job that already wakes snoozes (`asks-wake`, every 30 s); there is no second timer. In the ask's own queue and ONE
-  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`), moves the
-  agenda to the Inbox (`place: inbox`, `expired` on the read) and marks it applied, so a crash leaves all of it or none and a second sweep does
-  nothing. The agenda stays open: **the owner can still answer it in the Inbox.**
+  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`) and marks it applied
+  (`expired` on the read), so a crash leaves all of it or none and a second sweep does nothing.
+  - **A Request the program raised is closed** (close reason `expired`): it stays a Request, marked ended, and waits for nobody. A late press is refused
+    with "This request has ended: its time ran out. Nothing was done." One that an older build ended and left open in the Inbox is closed the same way at
+    the first sweep, with no word to anybody. What waits until it is settled (a held setting, an ended login) has no expiry and never ends by the clock.
+  - **A ferret's own row with request fields is an item**: it moves to the Inbox (`place: inbox`) and stays open, and the owner can still answer it there.
 - **Nothing says yes for the owner.** A choice round names its yes options (`yes`), a default can never be one, and the rule is re-checked on EVERY write of the
   round (a promotion, the raiser's whole write, the round after a reply): a round that drops an option the Request names is refused. The sweep skips a Request
   whose round is answering (the owner's answer is still being applied), so a default never follows a yes and a stuck row never holds the head of the sweep; a round
@@ -175,7 +182,7 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
 - **Only the owner answers one.** A lead cannot answer or snooze a Request (one in the Requests, or one whose default already ran), even one it promoted:
   `403 A lead cannot answer a Request`. A lead cannot promote an expired one either (`409`: its default was already applied: raise it again), and cannot
   close or dismiss a promoted or expired one (`403 A lead cannot close a Request`): that is the owner's, and the raiser keeps `end`.
-- **A late Allow asks again.** The owner may still answer an expired Request in the Inbox, but it offers no yes: a late yes is recorded for the raiser as
+- **A late Allow asks again.** The owner may still answer a ferret's expired row in the Inbox, but it offers no yes: a late yes is recorded for the raiser as
   `effect: ask-again` (never a second act after the default), and the raiser raises a fresh Request. A late refusal is a plain answer.
 - **Ends with its cause.** `endRequest(ref, reason)` (`POST /v1/requests/:id/end`) closes it with `ended: reset | signed-in-elsewhere | resolved | cleared` and answers
   `{ended: true}`. An ANSWERED Request is not closed but **stops covering and joining**: a new cause with the same key raises its own Request and is never
@@ -577,6 +584,10 @@ is off their list: a `fy agenda put` with the answer in `where` (a `-k info` ite
 - `fy agenda done <id> --result "<what came out>"` — finish it: it becomes a Got it. `done <id>` on an item the owner answered and `dismiss <id>` close it, once nothing more is expected.
 
 A human's edit never changes whose turn it is.
+
+## A device that only reads and chats
+
+A device paired with `fy pair --limited` reads the whole agenda and chats, and answers nothing: the answer doors are refused with "This device can read and chat. Answer on another one, or at the computer." (see [grants.md](grants.md)), also for Later and Dismiss. Its queued answers stop with that reason and are not retried. The page does not hide the buttons yet; it shows the refusal when one is pressed.
 
 ## Chatting about items
 

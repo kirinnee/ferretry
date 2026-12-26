@@ -1,9 +1,13 @@
 /**
- * THE INBOX WITHOUT AN AGENDA, AS ROWS: only what stops a ferret and waits on the owner (a password, a permission, a ferret's own question), each as
+ * THE INBOX WITHOUT AN AGENDA, AS ROWS: only what stops a ferret or this machine and waits on the owner (a password, a permission, a held setting, a login that ended, a ferret's own question), each as
  * ONE calm row in the same tinted group the Agenda's Inbox puts its Requests in: a sign, the title (two lines at most), under it one quiet line (the
  * ferret and how long ago), and a button at the right. A press opens the row's answer controls in place (the card each kind always had), so a
  * ferret that waits is never hidden. Nothing here speaks of agendas.
+ *
+ * Two lists feed it: the ferrets' asks and questions, and the machine's own Requests (`use-request-rows.ts`), which also know what is on no ferret's
+ * board. Each thing stands once. One with a card on top (a password, an approval on the phone) opens that card with its button.
  */
+import { openRequest } from '@ferretry/app';
 import { Button, ConfirmToSee, Loading } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { OpenQuestion } from '../../../contract/v2/index.ts';
@@ -12,6 +16,9 @@ import { type WaitingAsk, controlOf, headingOf, newestFirst } from './asks-model
 import { QuestionCard } from './question-card.tsx';
 import type { AsksView } from './use-asks.ts';
 import type { QuestionsView } from './use-questions.ts';
+import { RequestAbout, RequestFolds } from '../requests/request-parts.tsx';
+import { whoAsks } from '../requests/requests-who.ts';
+import type { RequestRowsView } from '../requests/use-request-rows.ts';
 
 const CONFIRM_LINE = 'This machine asks for your passkey before it shows what is waiting on you.';
 const TWO_LINES = {
@@ -39,11 +46,15 @@ const agoOf = (instant: string, now: Date): string => {
 
 interface Entry {
   readonly key: string;
+  /** The ask it is (`A3`); a question has none. */
+  readonly ask?: string;
   readonly at: string;
   readonly kind: 'secret' | 'permission' | 'question';
   readonly title: string;
   readonly who: string | undefined;
   readonly card: ReactNode;
+  /** Opens the card on top; absent: the button opens the row. */
+  readonly onCard?: (() => void) | undefined;
 }
 
 /** A sign for what is asked (drawn here, so the core needs no icon package): a key, a shield, a speech mark. */
@@ -74,7 +85,7 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
   const [open, setOpen] = useState(false);
   const ago = agoOf(entry.at, now);
   return (
-    <li className="kt-panel min-w-0" data-request-row="" data-request-kind={entry.kind}>
+    <li className="kt-panel min-w-0" data-request={entry.ask} data-request-kind={entry.kind} data-request-row="">
       <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 pl-3 pr-2">
         <span aria-hidden="true" className="inline-flex text-fg-soft">
           <Sign kind={entry.kind} />
@@ -94,8 +105,13 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
               .join(' · ')}
           </span>
         </button>
-        <Button data-request-open="" onClick={() => setOpen(was => !was)} size="sm" type="button">
-          {open ? 'Close' : WORDS[entry.kind]}
+        <Button
+          data-request-open=""
+          onClick={() => (entry.onCard === undefined ? setOpen(was => !was) : entry.onCard())}
+          size="sm"
+          type="button"
+        >
+          {open && entry.onCard === undefined ? 'Close' : WORDS[entry.kind]}
         </Button>
       </div>
       {/* The card stays in the page (shut), so what answers it is always there to be found; opening shows it under the row. */}
@@ -109,36 +125,80 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
 export interface RequestRowsProps {
   readonly asks: AsksView;
   readonly questions: QuestionsView;
+  readonly requests: RequestRowsView;
+  /** The asks that have a card on top. */
+  readonly cards: ReadonlySet<string>;
+  readonly daemon: string | undefined;
   /** The ferret's name as a link to its chat (the list across ferrets names each). */
   readonly ferretLink: (ask: WaitingAsk) => ReactNode;
 }
 
-export function RequestRows({ asks, questions, ferretLink }: RequestRowsProps) {
+/** A list refused although the asks were read: it is read again quietly once, and asks for the passkey itself only when it is refused still. */
+function useRefusedStill<Read extends { readonly status: string }>(
+  waits: boolean,
+  view: { readonly read: Read; readonly refresh: (loud: boolean) => void },
+): boolean {
+  const { read, refresh } = view;
+  const [retried, setRetried] = useState<Read | null>(null);
+  useEffect(() => {
+    if (waits) return setRetried(null);
+    if (read.status !== 'confirm' || retried !== null) return;
+    setRetried(read);
+    refresh(false);
+  }, [waits, read, retried, refresh]);
+  return read.status === 'confirm' && retried !== null && retried !== read;
+}
+
+/** Not read yet, or refused and tried again by itself. */
+const coming = (read: { readonly status: string }): boolean => read.status === 'loading' || read.status === 'confirm';
+
+export function RequestRows({ asks, questions, requests, cards, daemon, ferretLink }: RequestRowsProps) {
   const a = asks.read;
   const q = questions.read;
-  // The asks ask for the passkey first; the questions then read again quietly, and ask themselves only when refused still.
-  const [retried, setRetried] = useState<typeof q | null>(null);
-  useEffect(() => {
-    if (a.status === 'confirm' || a.status === 'loading') return setRetried(null);
-    if (q.status !== 'confirm' || retried !== null) return;
-    setRetried(q);
-    questions.refresh(false);
-  }, [a.status, q, retried, questions]);
+  const r = requests.read;
+  // The asks ask for the passkey first; the other two then read again quietly.
+  const asksFirst = a.status === 'confirm' || a.status === 'loading';
+  const questionsRefused = useRefusedStill(asksFirst, questions);
+  const requestsRefused = useRefusedStill(asksFirst, requests);
   if (a.status === 'confirm') return <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => asks.refresh(true)} />;
-  // The questions were refused even after the asks were read: their own button stands above the rows, and the rows still show.
-  const confirmQuestions =
-    q.status === 'confirm' && retried !== null && retried !== q ? (
-      <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => questions.refresh(true)} />
+  // Refused even after the asks were read: one button stands above the rows, and the rows still show.
+  const confirmRest =
+    questionsRefused || requestsRefused ? (
+      <ConfirmToSee
+        line={CONFIRM_LINE}
+        onConfirm={() => {
+          if (questionsRefused) questions.refresh(true);
+          if (requestsRefused) requests.refresh(true);
+        }}
+      />
     ) : null;
   if (a.status === 'loading') return <Loading kind="page" compact label="Reading what waits on you" />;
   const failures = [
     a.status === 'failed' ? `Could not read your asks: ${a.message}` : '',
     q.status === 'failed' ? `Could not read the questions for you: ${q.message}` : '',
+    r.status === 'failed' ? `Could not read your requests: ${r.message}` : '',
   ].filter(line => line !== '');
-  // "Nothing is waiting on you" is said only when BOTH lists were read and nothing was left unread, never while one is still coming.
-  const bothRead = a.status === 'ready' && q.status === 'ready' && a.unread.length === 0 && !q.more;
+  // "Nothing is waiting on you" is said only when ALL THREE lists were read and nothing was left unread, never while one is still coming.
+  const allRead =
+    a.status === 'ready' && q.status === 'ready' && r.status === 'ready' && a.unread.length === 0 && !q.more;
   const now = new Date();
+  const onCard = (id: string): (() => void) | undefined =>
+    daemon !== undefined && cards.has(id) ? () => openRequest({ daemon, ask: id }) : undefined;
+  const onBoards = new Set<string>(a.status === 'ready' ? a.asks.map(ask => ask.item.id) : []);
   const entries: Entry[] = [
+    // What is on no ferret's board: the machine's own Requests (a held setting, a login that ended, an approval on the phone).
+    ...(r.status === 'ready' ? r.open.filter(row => !onBoards.has(row.id)) : []).map(
+      (row): Entry => ({
+        key: `r/${row.id}`,
+        ask: row.id,
+        at: row.at,
+        kind: row.type === 'input' ? 'secret' : 'permission',
+        title: row.title,
+        who: whoAsks(row, requests.names),
+        card: <RequestAbout row={row} view={requests} />,
+        onCard: onCard(row.id),
+      }),
+    ),
     ...(q.status === 'ready' ? q.questions : []).map(
       (question: OpenQuestion): Entry => ({
         key: `q/${question.read.id}`,
@@ -153,29 +213,31 @@ export function RequestRows({ asks, questions, ferretLink }: RequestRowsProps) {
       const control = controlOf(ask.item);
       return {
         key: `a/${ask.ferret.id}/${ask.item.id}`,
+        ask: ask.item.id,
         at: ask.item.waitingSince,
         kind: control.kind === 'reply' ? 'secret' : control.kind === 'permission' ? 'permission' : 'question',
         title: headingOf(ask.item),
         who: ask.ferret.name,
         card: <AskCard answer={asks.answer} ask={ask} ferretLink={ferretLink(ask)} />,
+        onCard: onCard(ask.item.id),
       };
     }),
   ].sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
   return (
     <div className="flex min-w-0 flex-col gap-2" data-asks-list="" data-questions="">
-      {confirmQuestions}
+      {confirmRest}
       {failures.map(line => (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-err" key={line} role="alert">
           {line}
         </p>
       ))}
-      {entries.length === 0 && failures.length === 0 && confirmQuestions === null && bothRead ? (
+      {entries.length === 0 && failures.length === 0 && confirmRest === null && allRead ? (
         <p className="m-0 min-w-0 text-cell leading-base text-muted" data-asks-empty="">
           Nothing is waiting on you.
         </p>
       ) : entries.length === 0 ? (
-        // The questions are still being read (or their passkey is being tried again) and nothing else stands: neither a sentence nor an empty group.
-        q.status === 'loading' || (q.status === 'confirm' && confirmQuestions === null) ? (
+        // A list is still being read (or its passkey is being tried again) and nothing else stands: neither a sentence nor an empty group.
+        confirmRest === null && (coming(q) || coming(r)) ? (
           <Loading kind="page" compact label="Reading what waits on you" />
         ) : null
       ) : (
@@ -195,7 +257,8 @@ export function RequestRows({ asks, questions, ferretLink }: RequestRowsProps) {
           Some asks could not be read — {a.unread.join('; ')}
         </p>
       ) : null}
-      {q.status === 'ready' && q.more ? (
+      <RequestFolds view={requests} />
+      {(q.status === 'ready' && q.more) || (r.status === 'ready' && r.moreOpen) ? (
         <p className="m-0 text-cell leading-base text-muted">Older ones wait too. They show when these are answered.</p>
       ) : null}
     </div>

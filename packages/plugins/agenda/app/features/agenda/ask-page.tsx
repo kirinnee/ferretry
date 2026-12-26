@@ -137,6 +137,11 @@ export interface AskPageProps {
   readonly onSkip?: (() => void) | undefined;
   /** What the X is called: where it goes ("Back to the chat"). */
   readonly closeLabel?: string;
+  /**
+   * Where the page of a REQUEST goes, after its answer and by its X, and what that X is called. A Request is no agenda item (Kirin, 2026-12-25:
+   * "make sure requests and agendas are two different things"), so its page never goes on to an item of the Agenda or to its list.
+   */
+  readonly ofRequest?: { readonly leave: () => void; readonly label: string } | undefined;
 }
 
 /** What the ask's words may link to: the ferrets this machine names, the projects it holds and, for an ask from a ferret, that ferret's files. */
@@ -207,10 +212,11 @@ interface LaterState {
 export function AskPage({
   runtime,
   ask: id,
-  onBack,
-  onAnswering,
+  onBack: backToList,
+  onAnswering: goOn,
   onSkip,
-  closeLabel = 'Back to the agenda',
+  closeLabel: listLabel = 'Back to the agenda',
+  ofRequest,
   deck,
 }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
@@ -283,6 +289,10 @@ export function AskPage({
   const refusal = refusals.findLast(each => each.daemonId === daemon && each.itemId === id);
   const shown = read.kind === 'ready' ? read.ask : undefined;
   const subject = shown ?? row;
+  const request = subject?.request === undefined ? undefined : ofRequest;
+  const onBack = request?.leave ?? backToList;
+  const onAnswering = useMemo(() => (request === undefined ? goOn : () => request.leave), [request, goOn]);
+  const closeLabel = request?.label ?? listLabel;
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
   /** An agenda ask (an E7a object, whoever raised it) is answered in its own round, never with the generic Done row. */
   const agenda = subject?.type === 'agenda';

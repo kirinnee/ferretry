@@ -111,6 +111,29 @@
 .fy-inbox-row__meta > .fy-ask-row__state + *::before {
   content: none;
 }
+/* The quiet line is ONE line: the topic takes what the rest leaves and gives way first (it starts from nothing, so the others are never squeezed by
+   a hair and cut to "…"), then the time, then the name; the state and who answered stay whole. */
+.fy-inbox-row__meta {
+  flex-wrap: nowrap;
+}
+.fy-inbox-row__meta > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* No wider than its words: beside them the row takes the press. */
+.fy-inbox-row__meta > .fy-topic-text {
+  flex: 1 1 0;
+  max-width: max-content;
+}
+.fy-inbox-row__meta > .fy-ask-row__age {
+  flex-shrink: 100;
+}
+.fy-inbox-row__meta > :is(.fy-ask-row__state, .fy-ask-row__by) {
+  flex-shrink: 0;
+  max-width: 100%;
+}
 .fy-topic-text {
   background: none;
   border: 0;
@@ -249,29 +272,31 @@
 .fy-requests-group__count {
   font-weight: var(--weight-medium);
 }
-.fy-requests-group .fy-request-row {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--gap-xs);
   padding-inline-start: var(--gap-md);
   overflow: hidden;
 }
-.fy-requests-group .fy-request-row > * {
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row > * {
   grid-column: auto;
 }
-.fy-requests-group .fy-request-row .fy-ask-row__open {
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row .fy-ask-row__open {
   padding-inline-start: var(--gap-xs);
 }
-/* A Request row too: the sign and the space beside the words open it as well; only the button keeps its own press. */
-.fy-requests-group .fy-request-row {
+/* A Request row too: the sign and the space beside the words open it as well; only the button, the "…" and what they open keep their own press. */
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row {
   position: relative;
 }
-.fy-requests-group .fy-request-row .fy-ask-row__open::after {
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row .fy-ask-row__open::after {
   content: '';
   position: absolute;
   inset: 0;
 }
-.kt-btn.fy-request-row__act {
+.kt-btn.fy-request-row__act,
+.fy-request-row > .fy-ask-row__more,
+.fy-request-row > .fy-ask-row__below {
   position: relative;
   z-index: 1;
 }
@@ -282,6 +307,19 @@
 .kt-btn.fy-request-row__act {
   min-height: 2rem;
   margin-inline-end: var(--gap-sm);
+}
+/* What stands under a Request's row (the time to pick, what the machine said) takes the whole width. */
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-ask-row__below {
+  grid-column: 1 / -1;
+}
+/* The Requests put off: a quiet closed fold, not in the count. */
+.fy-requests-later > summary {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--muted);
 }
 /* "Agenda": the heading of the agenda items, shown above the search and the filters only when Requests stand above it. */
 .fy-places__heading {

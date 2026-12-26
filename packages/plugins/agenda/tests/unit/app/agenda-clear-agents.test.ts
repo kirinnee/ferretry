@@ -93,6 +93,27 @@ describe('clearAgentsEverywhere', () => {
   });
 });
 
+describe('a machine that refuses this device', () => {
+  const WORDS = 'This device can read and chat. Answer on another one, or at the computer.';
+  it('is listed with its own sentence, in the count and in the result, and is not asked to clear', async () => {
+    const { port, calls } = portFor(host =>
+      host.startsWith('a')
+        ? json({ error: WORDS, code: 'grant_device_not_granted' }, 403)
+        : json({ cleared: 2, ferrets: 1 }),
+    );
+    const preview = await previewClearAgents([target('a', 'Workshop'), target('b', 'Laptop')], port);
+    expect(preview.rows[0]).toEqual({ kind: 'refused', name: 'Workshop', said: WORDS });
+    calls.length = 0;
+    expect(await clearAgentsEverywhere(preview, port)).toEqual({
+      cleared: 2,
+      ferrets: 1,
+      unreachable: [],
+      refused: [{ kind: 'refused', name: 'Workshop', said: WORDS }],
+    });
+    expect(calls.map(call => new URL(call.url).hostname)).toEqual(['b.example.test']);
+  });
+});
+
 describe('a machine this half has no client for', () => {
   it('is listed as unreachable and is never asked through another machine’s client', async () => {
     const { port, calls } = portFor(() => json({ cleared: 1, ferrets: 1 }));

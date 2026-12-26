@@ -145,13 +145,13 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const clockOf = (at: Date): string => {
   const hour = at.getHours() % 12 === 0 ? 12 : at.getHours() % 12;
-  return `${hour}:${String(at.getMinutes()).padStart(2, '0')} ${at.getHours() < 12 ? 'am' : 'pm'}`;
+  return `${hour}:${String(at.getMinutes()).padStart(2, '0')} ${at.getHours() < 12 ? 'AM' : 'PM'}`;
 };
 
 const dayNumber = (at: Date): number => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / 86_400_000;
 
 /**
- * When an ask began waiting, short: today "7:39 pm", yesterday "Yesterday, 7:39 pm", this year "10 Dec, 7:39 pm",
+ * When an ask began waiting, short: today "7:39 PM", yesterday "Yesterday, 7:39 PM", this year "10 Dec, 7:39 PM",
  * another year "10 Dec 2025". Days are the reader's own calendar days. An unreadable instant gives "".
  */
 export const sinceLabel = (instant: string, now: Date): string => {
@@ -162,4 +162,14 @@ export const sinceLabel = (instant: string, now: Date): string => {
   if (daysAgo === 1) return `Yesterday, ${clockOf(at)}`;
   const date = `${at.getDate()} ${MONTHS[at.getMonth()]}`;
   return at.getFullYear() === now.getFullYear() ? `${date}, ${clockOf(at)}` : `${date} ${at.getFullYear()}`;
+};
+
+/** When a parked Request comes back, in the same words as {@link sinceLabel}: "Today, 9:00 AM", "Tomorrow, 9:00 AM", "28 Dec, 9:00 AM". */
+export const untilLabel = (instant: string, now: Date): string => {
+  const at = new Date(instant);
+  if (Number.isNaN(at.getTime())) return '';
+  const days = dayNumber(at) - dayNumber(now);
+  if (days === 0) return `Today, ${clockOf(at)}`;
+  if (days === 1) return `Tomorrow, ${clockOf(at)}`;
+  return `${at.getDate()} ${MONTHS[at.getMonth()]}, ${clockOf(at)}`;
 };

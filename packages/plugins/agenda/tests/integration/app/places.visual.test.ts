@@ -6,7 +6,7 @@ const scene = visualScene({ entry: 'fixtures/places-scene.tsx', from: import.met
 
 /**
  * THE ONE INBOX checks (requests first, one line of options, the agenda under its heading, full width; the old Topics and Log addresses; a full
- * list). They live INSIDE the phone case below, as steps, so the browser tests stay as many as the cap allows; with `FY_INBOX_SHOTS_DIR` set the
+ * list; who answered under Done). They live INSIDE the phone case below, as steps, so the browser tests stay as many as the cap allows; with `FY_INBOX_SHOTS_DIR` set the
  * scene is also photographed (390 and 1280, light and dark).
  */
 const checks: Array<() => Promise<unknown>> = [];
@@ -119,6 +119,47 @@ for (const width of [390, 1280]) {
     );
   }
 }
+check(
+  'under Done the quiet line says who answered for him, whole and on one line at 390, however long the topic is',
+  () =>
+    scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&place=inbox&answered=1');
+      await page.waitForSelector('[data-inbox-filter="done"]');
+      await page.click('[data-inbox-filter="done"]');
+      await page.waitForSelector('[data-ask="A30"] [data-answered-by]');
+      await page.waitForFunction(() => document.querySelector('[data-ask="A30"] .fy-topic-text') !== null);
+      await settled(page);
+      const lines = await page.$$eval('[data-ask] .fy-inbox-row__meta', nodes =>
+        nodes.map(node => {
+          const by = node.querySelector<HTMLElement>('[data-answered-by]');
+          const age = node.querySelector<HTMLElement>('.fy-ask-row__age');
+          // By the hair: a box a fraction of a pixel too narrow already draws "…".
+          const cut = (part: HTMLElement | null) => {
+            if (part === null) return false;
+            const words = document.createRange();
+            words.selectNodeContents(part);
+            return words.getBoundingClientRect().right > part.getBoundingClientRect().right + 0.01;
+          };
+          return {
+            by: by?.textContent ?? null,
+            whole: !cut(by) && !cut(age),
+            oneLine: node.getBoundingClientRect().height < 40,
+            inside: node.scrollWidth <= node.clientWidth + 1,
+          };
+        }),
+      );
+      expect(lines.map(line => line.by?.toLowerCase() ?? null)).toEqual([
+        'answered by mira',
+        null,
+        'answered by warden',
+        'answered for you',
+        null,
+      ]);
+      expect(lines.filter(line => !line.whole || !line.oneLine || !line.inside)).toEqual([]);
+      await run.shot(page, 'done-who-answered-paint-390-light');
+      expect(run.errors).toEqual([]);
+    }),
+);
 check('without any Request there is no second heading', () =>
   scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
     await run.goto('/?theme=studio-light&place=inbox&norequests=1');

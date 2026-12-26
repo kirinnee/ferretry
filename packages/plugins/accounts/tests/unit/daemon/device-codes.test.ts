@@ -263,11 +263,9 @@ describe('device codes: sign_in { tool, terminal }', () => {
       state: 'waiting',
     });
     should(request?.amber).equal('program');
-    // The notice and its agenda are every ferret's to read: they name who and what, and hold neither the code, the address nor the account.
-    should(open().filter(ask => ask.full.type !== 'notice')).not.be.empty();
+    // One notice and nothing beside it. It is every ferret's to read: it names who and what, and holds neither the code, the address nor the account.
+    should(open().map(ask => ask.full.type)).eql(['notice']);
     const words = JSON.stringify(open());
-    // The agenda's own page shows no code, so it says where the code is.
-    should(words).containEql('The code is in the window that opens by itself');
     for (const secret of ['QBTH', 'amazonaws', 'Prod AWS']) should(words).not.containEql(secret);
     should(words).containEql('marlow');
     should(words).containEql('AWS');

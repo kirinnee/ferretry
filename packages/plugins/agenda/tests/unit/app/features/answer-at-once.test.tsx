@@ -48,11 +48,14 @@ interface Slow {
   readonly say: (index: number, refusal?: { status: number; code: string; message: string }) => Promise<void>;
 }
 
-const slowWorld = (asks: readonly ReturnType<typeof full>[]): Slow => {
+const slowWorld = (
+  asks: readonly ReturnType<typeof full>[],
+  unlisted: readonly ReturnType<typeof full>[] = [],
+): Slow => {
   const world = askWorld({
     '': page(asks.map(({ id, type, title, from }) => row(Number(id.slice(1)), { type, title, from }))),
   });
-  for (const each of asks) world.daemon.asks[each.id] = each;
+  for (const each of [...asks, ...unlisted]) world.daemon.asks[each.id] = each;
   const table = tableOf(world, DAEMON);
   const waits: ((refusal?: { status: number; code: string; message: string }) => void)[] = [];
   const sent: { route: string; body: unknown; id: string | undefined }[] = [];
@@ -145,6 +148,20 @@ describe('a press while the machine has not answered', () => {
     await click(root, '[data-ask-close]');
     // Without a chat plugin a chat is the Agenda page: the way back never is the last item.
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('goes to the Inbox after a Request, never on to an item of the Agenda', async () => {
+    const request = choice(9, { raisedBy: 'daemon', request: 'own' });
+    for (const press of ['[data-answer="choice-0"]', '[data-ask-later]']) {
+      // The Agenda's own list holds two items that need the owner; the Request is in none of its lists.
+      const slow = slowWorld([choice(1), choice(2)], [request]);
+      const root = await open(slow, item(9));
+      await click(root, press);
+      expect(slow.sent, press).toHaveLength(1);
+      expect(here(), press).toBe(`/d/${DAEMON}/agenda`);
+      await mounted?.unmount();
+      mounted = null;
+    }
   });
 
   it('is the list with the line, and no answered row in it, after the last one', async () => {
