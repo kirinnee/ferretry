@@ -91,6 +91,10 @@ const CloseOverlay = createContext<(() => void) | undefined>(undefined);
 export const CloseOverlayProvider = CloseOverlay.Provider;
 export const useCloseOverlay = (): (() => void) | undefined => useContext(CloseOverlay);
 
+/** The chat (`computer/ferret`) the sheet was opened over when it is an item of that chat's own ferret, null when not, undefined outside a sheet. */
+const OwnChat = createContext<string | null | undefined>(undefined);
+export const useOverlayOwnChat = (): string | null | undefined => useContext(OwnChat);
+
 /** Whether an overlay stands over the page this is drawn in (false in the overlay itself, and with none open). */
 const PageCovered = createContext(false);
 /** For a harness that draws a covered page without the frame. */
@@ -248,55 +252,57 @@ export function OverlayFrame({
   return (
     <OwnHead.Provider value={setOwnHead}>
       <CloseOverlay.Provider value={closeAll}>
-        <div
-          className={chatRect === null ? 'fy-overlay' : 'fy-overlay fy-overlay--over-chat'}
-          data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}
-          ref={frame}
-          style={
-            chatRect === null
-              ? undefined
-              : ({
-                  '--fy-chat-top': `${chatRect.top}px`,
-                  '--fy-chat-left': `${chatRect.left}px`,
-                  '--fy-chat-width': `${chatRect.width}px`,
-                } as CSSProperties)
-          }
-        >
-          <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
+        <OwnChat.Provider value={chatKey}>
           <div
-            aria-label={title}
-            aria-modal="true"
-            className="fy-overlay__panel"
-            onKeyDown={onKeyDown}
-            ref={panel}
-            role="dialog"
-            tabIndex={-1}
+            className={chatRect === null ? 'fy-overlay' : 'fy-overlay fy-overlay--over-chat'}
+            data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}
+            ref={frame}
+            style={
+              chatRect === null
+                ? undefined
+                : ({
+                    '--fy-chat-top': `${chatRect.top}px`,
+                    '--fy-chat-left': `${chatRect.left}px`,
+                    '--fy-chat-width': `${chatRect.width}px`,
+                  } as CSSProperties)
+            }
           >
-            {ownHead ? null : (
-              <div className="fy-overlay__head">
-                <h2 className="fy-overlay__title">{title}</h2>
-                <button
-                  aria-label="Close"
-                  className="fy-overlay__close"
-                  data-overlay-close=""
-                  onClick={close}
-                  type="button"
-                >
-                  <X aria-hidden="true" size={18} />
-                </button>
+            <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
+            <div
+              aria-label={title}
+              aria-modal="true"
+              className="fy-overlay__panel"
+              onKeyDown={onKeyDown}
+              ref={panel}
+              role="dialog"
+              tabIndex={-1}
+            >
+              {ownHead ? null : (
+                <div className="fy-overlay__head">
+                  <h2 className="fy-overlay__title">{title}</h2>
+                  <button
+                    aria-label="Close"
+                    className="fy-overlay__close"
+                    data-overlay-close=""
+                    onClick={close}
+                    type="button"
+                  >
+                    <X aria-hidden="true" size={18} />
+                  </button>
+                </div>
+              )}
+              <div className="fy-overlay__body" onScroll={remember} ref={body}>
+                {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
+                <HeldRoute entryKey={overKey} route={over}>
+                  <PageCovered.Provider value={false}>
+                    <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
+                  </PageCovered.Provider>
+                </HeldRoute>
               </div>
-            )}
-            <div className="fy-overlay__body" onScroll={remember} ref={body}>
-              {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
-              <HeldRoute entryKey={overKey} route={over}>
-                <PageCovered.Provider value={false}>
-                  <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
-                </PageCovered.Provider>
-              </HeldRoute>
+              {children}
             </div>
-            {children}
           </div>
-        </div>
+        </OwnChat.Provider>
       </CloseOverlay.Provider>
     </OwnHead.Provider>
   );
