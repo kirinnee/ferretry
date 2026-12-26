@@ -354,6 +354,7 @@ describe('the install line, below the update line', () => {
       await v.unmount();
     }
     globalThis.localStorage.setItem(KEY, '1');
+    forgetInstallAnswer();
     v = await page(held('browser', true).holder);
     await settle();
     expect(lines(v)).toEqual([]);
