@@ -60,6 +60,7 @@ import { BoardIndex, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
 import { requireLicence } from './licence.ts';
 import { decideAskedBy } from './origin.ts';
+import { WORK_OFF_REFUSAL } from './work-off.ts';
 import type {
   ActivityDeriver,
   TaskAskLinkSource,
@@ -151,6 +152,8 @@ export interface BoardServiceDependencies {
   readonly helpers?: HelperDirectory;
   /** What the owner said to a session, for deciding whether a task's ask is theirs. Absent, no ask matches. */
   readonly ownerWords?: OwnerWords;
+  /** Whether work is on for a ferret (its own switch; a helper follows its lead). Off: its own new task is refused. Absent, work is on. */
+  readonly workOn?: (ferret: string) => Promise<boolean>;
   /**
    * The board is opt-in (`opt-in.ts`): whether a ferret may make a task where its board is off. Absent, every
    * board reads as on, as it did before the switch.
@@ -451,6 +454,8 @@ export class BoardService {
    */
   async create(request: TaskCreateRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
     await this.refuseSubFerret(caller, 'create tasks');
+    if (caller.kind === 'ferret' && !((await this.ports.workOn?.(caller.ferret)) ?? true))
+      throw new BoardError('forbidden', WORK_OFF_REFUSAL);
     // A retried create (the same request id and body) answers the first one's task before anything is judged again.
     const stamp = requestId === undefined ? undefined : writeStamp(caller, requestId, { create: request });
     const made = stamp === undefined ? undefined : await this.ports.store.answered(stamp);

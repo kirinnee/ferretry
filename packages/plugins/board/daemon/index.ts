@@ -28,6 +28,8 @@ import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
+import { StateModeStore, type defineModesState } from '@ferretry/plugin-conversation/contract';
+import { workModeRoutes, workModeService, workOnFor } from './work-mode.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
@@ -96,6 +98,9 @@ export default implementDaemon(manifest, {
       loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
+    // Work mode (per ferret): its own small file; a helper follows its lead; a switch that cannot be read counts as on.
+    const workModes = new StateModeStore(kernel.state, stateOf('modes') as ReturnType<typeof defineModesState>);
+    const workOn = workOnFor(workModes, ctx.needs.ferrets);
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
     let kickPlanner = (): void => undefined;
     const world = assemble({
@@ -112,6 +117,7 @@ export default implementDaemon(manifest, {
       roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
       course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
       defs,
+      workOn,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
       // Rounds are in use while Loops contributes its live round ferrets through `board.round-roles` (the same question as the gate of a skipped review asks): only then is a make spec refused for what the rounds cannot read.
@@ -326,6 +332,14 @@ export default implementDaemon(manifest, {
     });
     const projects = boardProjectRoutes(world.projectBoards, world.switches, needsRead.reader);
 
+    const workMode = workModeService(
+      workModes,
+      ctx.needs.ferrets,
+      () => String(kernel.clock.now()),
+      () => ctx.uses.conversation.current(),
+      message => kernel.log.warn(message),
+    );
+
     const writeProgress: ToolHandler = async (call, input) => {
       const asked = TaskProgressToolInputSchema.safeParse(input);
       if (!asked.success) return { text: 'task_progress takes a task and any of now, doneSoFar, next', isError: true };
@@ -340,6 +354,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
+        ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
         ...workRoutes(workSubsystem(world.work, world.spec)),
         ...findRoutes({
           page: query => world.find.page(query),

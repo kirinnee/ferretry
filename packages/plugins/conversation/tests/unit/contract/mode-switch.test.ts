@@ -1,0 +1,75 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  AGENDA_SWITCH,
+  ModeSwitchError,
+  ModeSwitchService,
+  TOPICS_SWITCH,
+  WORK_SWITCH,
+} from '../../../contract/mode-switch.ts';
+import { isCarriedNote, partOfNote } from '@ferretry/core-mailbox/contract';
+
+const make = (lines = WORK_SWITCH, name = 'Work mode') => {
+  let enabled = true;
+  const told: string[] = [];
+  const service = new ModeSwitchService(
+    {
+      facts: async ferret => (ferret === 'nobody' ? undefined : { enabled, running: true }),
+      write: async (_ferret, next) => {
+        enabled = next;
+      },
+      now: () => '2026-12-26T10:00:00.000Z',
+      tell: async (_ferret, line) => {
+        told.push(line);
+        return true;
+      },
+    },
+    lines,
+    name,
+  );
+  return { service, told };
+};
+
+describe('ModeSwitchService', () => {
+  test('off, on, off tells the part its own sentence each time and says so in words', async () => {
+    const { service, told } = make();
+    const first = await service.set('f1', false);
+    await service.set('f1', true);
+    await service.set('f1', false);
+    expect(told).toEqual([WORK_SWITCH.off, WORK_SWITCH.on, WORK_SWITCH.off]);
+    expect(first.note).toBe('Work mode is off, from your next message on.');
+    expect(first.restartRequired).toBe(false);
+  });
+
+  test('a press that changes nothing tells nobody', async () => {
+    const { service, told } = make();
+    expect((await service.set('f1', true)).note).toBe('Work mode was already on.');
+    expect(told).toEqual([]);
+  });
+
+  test('a ferret that does not exist is a refusal in the domain words', async () => {
+    const { service } = make();
+    await expect(service.get('nobody')).rejects.toBeInstanceOf(ModeSwitchError);
+  });
+});
+
+describe('the three sentences', () => {
+  test('each is a carried note and names its own part, so two parts never wipe out each other', () => {
+    expect([AGENDA_SWITCH.off, WORK_SWITCH.off, TOPICS_SWITCH.off].map(partOfNote)).toEqual([
+      'Agenda',
+      'Work',
+      'Topics',
+    ]);
+    for (const line of [
+      ...Object.values(AGENDA_SWITCH),
+      ...Object.values(WORK_SWITCH),
+      ...Object.values(TOPICS_SWITCH),
+    ])
+      expect(isCarriedNote(line)).toBe(true);
+  });
+
+  test('the old Agenda "on" sentence is still taken off a stored message', () => {
+    const old = 'Agenda is now ON for you. The agenda part of your instructions holds again, from this message on.';
+    expect(isCarriedNote(old)).toBe(true);
+    expect(partOfNote(old)).toBe('Agenda');
+  });
+});

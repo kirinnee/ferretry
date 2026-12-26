@@ -143,6 +143,8 @@ export interface BoardWiringNeeds {
   /** Whoever takes part in a task beside its own ferret (`board.course`); empty: nobody. */
   readonly course: () => readonly TaskCourse[];
   readonly defs: BoardDefs;
+  /** Whether work is on for a ferret (`work-mode`); absent, on. */
+  readonly workOn?: (ferret: string) => Promise<boolean>;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
   /** Whether rounds are in use (Loops is on): a make spec the rounds cannot read is then refused when it is written. Absent: off. */
@@ -391,6 +393,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     adoption: { adopt: async ferret => await adoption.adopt(ferret) },
     helpers,
     optIn,
+    ...(needs.workOn === undefined ? {} : { workOn: needs.workOn }),
     // What the owner said to a ferret, read through Conversation (strict for a ferret's private choice, F-0001).
     ownerWords: new ConversationOwnerWords(needs.conversation),
     threads: new AsksThreads(asks),
@@ -605,8 +608,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     const read = await messages.tail(ferret, limit);
     return read.kind === 'read' ? read.events : [];
   };
+  // The one place the turn-end check and the built-first service ask: a ferret whose work is off is not nudged about tasks it may not make.
   const boardOn = async (ferret: string): Promise<boolean> =>
-    await switches.isOn(await projectBoards.projectOf(ferret));
+    (await (needs.workOn?.(ferret) ?? true)) && (await switches.isOn(await projectBoards.projectOf(ferret)));
   const readable = async (): Promise<boolean> => needs.conversation() !== undefined;
   const checkSend = async (ferret: string, sendId: string, message: string): Promise<void> => {
     await messages.send(ferret, message, sendId);

@@ -29,7 +29,15 @@ import {
   SitrepLines,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
-import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import {
+  CONVERSATION_MODES_SLOT,
+  ConversationPort,
+  defineModesState,
+  ReferenceCatalog,
+  SearchSources,
+  TurnEnded,
+} from '@ferretry/plugin-conversation/contract';
+import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
@@ -42,6 +50,7 @@ import {
   workLoosenings,
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
+  WORK_MODE_CHANGED_AUDIT,
   TASK_STARTED_AUDIT,
   TOPIC_SPLIT_AUDIT,
   TaskProgressToolInputSchema,
@@ -95,6 +104,7 @@ const ANSWERS = defineState({
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 /** `state/board/planning-skill/ferretry-planning/SKILL.md`: the planning skill's folder, written from the text in the binary and shared with every launch. Opaque to the kernel. */
+const MODES = defineModesState();
 const PLANNING_SKILL = defineState({ name: 'planning-skill', path: 'planning-skill/*', store: 'opaque', format: 1 });
 
 const BOARD_CONFIG = defineConfig({
@@ -153,6 +163,22 @@ export default definePlugin({
 
   actions: {
     routes: [
+      // Work mode: whether a ferret may make tasks of its own (the switch Agenda has, beside it in the ferret's Options).
+      route('GET /v1/ferrets/:ferretId/work-mode', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of one switch' },
+        guard: { none: 'a boolean and a sentence' },
+      }),
+      route('PATCH /v1/ferrets/:ferretId/work-mode', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: ANSWER_RIGHT,
+        noStore: true,
+        audit: { record: WORK_MODE_CHANGED_AUDIT },
+        guard: { none: 'a boolean and a sentence' },
+      }),
       route('GET /v1/board', {
         minimum: 'operator',
         caller: 'any',
@@ -592,6 +618,11 @@ export default definePlugin({
           { flag: '--project <name>', help: "the project's name or id; default: the board of the calling session" },
           { flag: '--json', help: 'print the daemon response as JSON' },
         ],
+      }),
+      verb('task mode', {
+        summary: 'switch work mode for a ferret: whether it may make tasks of its own',
+        args: [{ name: 'mode', help: 'on or off', optional: true }],
+        options: [{ flag: '--ferret <id>', help: 'the ferret to read or switch' }],
       }),
       verb('task new', {
         summary: 'make a task',
@@ -1102,6 +1133,7 @@ export default definePlugin({
     ],
     panels: [
       panel('ferret.side', { id: 'cards-of-ferret', order: 20 }),
+      panel(CONVERSATION_MODES_SLOT, { id: 'ferret-work-mode', order: 20 }),
       panel('card.detail', { id: 'card-progress', order: 10 }),
       // The Agenda's topic page (Work E16): the topic's tasks in the nine lanes, and its health line (`app/views/topic-tasks.tsx`).
       panel(TOPIC_TASKS_SLOT, { id: 'topic-tasks', order: 10 }),
@@ -1120,7 +1152,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL, MODES],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
