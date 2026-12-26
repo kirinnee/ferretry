@@ -43,6 +43,9 @@ describe('the Asks instructions', () => {
       'Only a sign-in or a setting they asked for is pressed in the chat.',
       'What is still weak stands on it too.',
       // An answered item wakes for a new question only, and that question is never a second item.
+      // Two related questions: the test is whether they serve better in one look, not whether the subject is the same.
+      '**Two answers that serve them better TOGETHER, in one look, are ONE item** ("What is A?", later "and what about B?")',
+      'The same subject alone is no reason.',
       'An answered item sleeps.',
       // Whether a Got it on it waits for a press: they asked, or it could not be done; not what they decided, by button or in words.
       '`ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live")',
