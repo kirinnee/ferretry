@@ -1632,15 +1632,6 @@ button.fy-receipt {
   margin: 0;
   min-width: 0;
 }
-.fy-composer-quota {
-  align-items: center;
-  display: inline-flex;
-  flex: 0 0 auto;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  gap: 5px;
-  white-space: nowrap;
-}
 .fy-composer-error {
   color: var(--err);
   margin: 8px 0 0;
@@ -1748,7 +1739,6 @@ button.fy-receipt {
    unmount, so an open chip keeps its state. */
 @media (pointer: coarse), (max-width: 767px) {
   html[data-keyboard='open'] .fy-composer-status-chrome .fy-context-ring,
-  html[data-keyboard='open'] .fy-composer-status-chrome .fy-composer-quota,
   html[data-keyboard='open']
     .fy-composer-status-chrome
     .fy-runtime-chip[data-runtime-chip]:not([data-runtime-chip='model']) {
@@ -2165,8 +2155,7 @@ button.fy-receipt {
   min-width: 0;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer__runtime-row > .fy-composer__runtime:not(:first-child),
-.fy-composer[data-composer-layout='phone'] .fy-context-ring,
-.fy-composer[data-composer-layout='phone'] .fy-composer-quota {
+.fy-composer[data-composer-layout='phone'] .fy-context-ring {
   flex: 0 0 auto;
 }
 

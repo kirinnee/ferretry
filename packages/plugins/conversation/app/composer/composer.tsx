@@ -4,7 +4,8 @@ import {
   ComposerDraftProvider,
   type ComposerEnterKeyPreference,
   composerEnterAction,
-  ContextRing,
+  ComposerRingsProvider,
+  ContextRingFallback,
   continueList,
   daemonOfClient,
   type DraftEdit,
@@ -1640,15 +1641,16 @@ export function Composer({
           {/* The session's readouts. On a phone with the keyboard up they step aside (CSS, never an
             unmount, so an open chip keeps its state), leaving the transcript the room. */}
           <span className="fy-composer-status-chrome" data-composer-status-chrome="">
-            {statusSlot}
-            {statusTools}
-            {context === undefined ? null : (
-              <ContextRing
-                context={context}
-                {...(compacting === undefined ? {} : { compacting })}
-                {...(onOpenContext === undefined ? {} : { onOpen: onOpenContext })}
-              />
-            )}
+            <ComposerRingsProvider
+              {...(context === undefined ? {} : { context })}
+              {...(compacting === undefined ? {} : { compacting })}
+              {...(onOpenContext === undefined ? {} : { onOpenContext })}
+            >
+              {statusSlot}
+              {statusTools}
+              {/* The three rings are Usage's panel; with Usage off the context ring stands here alone. */}
+              <ContextRingFallback />
+            </ComposerRingsProvider>
           </span>
           <span className="fy-composer-spacer" />
           {/* T3: the place for the agenda number (Agenda draws its button here by a portal): empty, it takes no room. */}
