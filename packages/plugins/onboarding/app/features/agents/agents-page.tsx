@@ -68,6 +68,8 @@ const RECHECK_MS = 1500;
 /** How long Next looks for a ticked tool it knows nothing about, and how often it asks meanwhile. */
 const LOOK_MS = 20_000;
 const LOOK_STEP_MS = 400;
+/** After its fact says "not installed", how long Next waits for the scan to bring the tool's plan before it goes on (a tool installed by hand has none). */
+const PLAN_MS = 5_000;
 
 /** What a read came to: still reading, failed, or the answer. */
 type Read<T> =
@@ -260,6 +262,7 @@ export function AgentsPage({
   onRecheck,
   recheckMs = RECHECK_MS,
   lookMs = LOOK_MS,
+  planMs = PLAN_MS,
   progressMs = PROGRESS_MS,
   slowMs = SLOW_MS,
 }: {
@@ -278,6 +281,8 @@ export function AgentsPage({
   readonly recheckMs?: number;
   /** How long Next looks for a ticked tool it does not know about before it says so. */
   readonly lookMs?: number;
+  /** How long Next waits for the plan of a ticked tool that is known to be missing, before it goes on without installing it. */
+  readonly planMs?: number;
   readonly progressMs?: number;
   /** How long an install may stay on the same step, or its progress stay unreadable, before Next is free (the install itself is never given up on). */
   readonly slowMs?: number;
@@ -440,8 +445,21 @@ export function AgentsPage({
     .filter(harness => pick.ticked.includes(harness.key) && isUnchecked(harness))
     .map(harness => harness.key)
     .join('|');
+  /** Ticked tools that are KNOWN to be missing but whose plan the scan has not brought yet: Next must wait for the plan, never go on without installing. */
+  const planKey = installed
+    .filter(
+      harness =>
+        pick.ticked.includes(harness.key) &&
+        harness.install?.found === false &&
+        !isUnchecked(harness) &&
+        hosts[harness.key] === undefined,
+    )
+    .map(harness => harness.key)
+    .join('|');
   const wanted = useRef(targets);
   wanted.current = targets;
+  const hostsNow = useRef(hosts);
+  hostsNow.current = hosts;
   /** ONE way to install, for Next and for Retry: the same request, the same answers (the busy refusal = another install runs, found by the next read). */
   const runInstall = useCallback(
     async (run: readonly InstallTarget[]): Promise<{ readonly kind: Answer['kind']; readonly error?: unknown }> => {
@@ -472,14 +490,14 @@ export function AgentsPage({
   const holding = useRef(false);
   // WHAT Next does is read from the latest render at the moment it is pressed; WHETHER Next is held is the only thing registered with the frame. The
   // frame's registration therefore changes only when the hold itself does, so a press can never land between two registrations and be lost.
-  const holdKind = empty ? 'empty' : targetKey === '' && lookKey === '' ? null : 'work';
+  const holdKind = empty ? 'empty' : targetKey === '' && lookKey === '' && planKey === '' ? null : 'work';
   const saveNow = useRef<(() => Promise<void>) | null>(null);
   saveNow.current = (() => {
     const save = empty
       ? async () => {
           throw new Error(emptyWords);
         }
-      : targetKey === '' && lookKey === ''
+      : targetKey === '' && lookKey === '' && planKey === ''
         ? null
         : async () => {
             setRetryWords(undefined);
@@ -531,6 +549,34 @@ export function AgentsPage({
               const sentence = `Could not check whether ${left.map(harness => harness.label).join(' and ')} is on this computer. Press Next to go on: you can install it on the sign-in page.`;
               setRetryWords(sentence);
               throw new SaidOnPage(sentence);
+            }
+            // A ticked tool that is missing but has no plan yet (the registry says so a moment before the scan brings the plan): Next waits for it,
+            // with words, and installs as soon as it is there. No plan after planMs (a tool that is installed by hand): go on, the sign-in page has its card.
+            const planless = (): readonly Harness[] =>
+              installedNow.current.filter(
+                harness =>
+                  pickNow.current.ticked.includes(harness.key) &&
+                  harness.install?.found === false &&
+                  !isUnchecked(harness) &&
+                  hostsNow.current[harness.key] === undefined,
+              );
+            const planStarted = Date.now();
+            try {
+              while (planless().length > 0 && Date.now() - planStarted < planMs) {
+                setLookWords(
+                  `Looking at how to install ${planless()
+                    .map(harness => harness.label)
+                    .join(' and ')}…`,
+                );
+                recheckNow.current?.();
+                await listHarnesses.current().then(
+                  list => setHarnessRead({ kind: 'ready', value: list }),
+                  () => undefined,
+                );
+                await new Promise<void>(resolve => setTimeout(resolve, LOOK_STEP_MS));
+              }
+            } finally {
+              setLookWords(undefined);
             }
             if (wanted.current.length === 0) return;
             const done = await runInstall(wanted.current);
