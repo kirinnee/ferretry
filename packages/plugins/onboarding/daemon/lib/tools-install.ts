@@ -22,6 +22,7 @@ import {
   isPlainPath,
   NIX_LEFT_OUT_WORDS,
   HOME_ELSEWHERE,
+  NIX_BY_HAND,
   ODD_HOME,
   type NixLeftOutWord,
   nixIdsOf,
@@ -258,9 +259,17 @@ export class ToolsInstaller {
       nixState = { state: 'left-out', why: NO_WAY };
     }
     const carried = useNix ? nixIdsOf(missing) : [];
+    // Nix there, but this home cannot use it: what Nix carries is never pressed and never goes to apt/dnf; only the Nix line by hand.
+    const homeUsable = (await nixGear?.fyHome().catch(() => undefined)) !== undefined;
+    const byHandNix: readonly ToolId[] =
+      look?.there === true && !useNix && (nixGear === undefined || !homeUsable || nixState?.state === 'left-out')
+        ? nixIdsOf(missing)
+        : [];
     // What root gets: the tools the system manager carries (everything when Nix is left out), and Nix itself when it must be installed.
     const needsInstall = useNix && look?.there !== true;
-    const rootIds = missing.filter(id => !carried.includes(id) && commandOf(view.manager, id) !== undefined);
+    const rootIds = missing.filter(
+      id => !carried.includes(id) && !byHandNix.includes(id) && commandOf(view.manager, id) !== undefined,
+    );
     const rootWork = needsInstall || rootIds.length > 0;
     const privilege =
       rootWork && needsRoot(view.manager) ? await this.deps.privilege().catch((): Privilege => 'unknown') : 'root';
@@ -276,6 +285,7 @@ export class ToolsInstaller {
         const row = view.tools.find(entry => entry.id === id);
         if (row?.state === 'present') return { id, state: 'here' };
         if (row?.state !== 'missing') return { id, state: 'failed', why: COULD_NOT_TELL };
+        if (byHandNix.includes(id)) return { id, state: 'failed', why: NIX_BY_HAND, byHand: byHandOf('nix', id) };
         if (carried.includes(id)) {
           // Through Nix as the person, no root: unless Nix itself still has to be installed (root, so the password).
           const runs = !needsInstall || canRoot;

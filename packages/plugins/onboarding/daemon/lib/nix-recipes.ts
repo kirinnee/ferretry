@@ -62,6 +62,10 @@ export const ODD_HOME =
 export const HOME_ELSEWHERE =
   'This Ferretry keeps its files in a folder of its own, so the system’s own packages are used.';
 
+/** Nix is already here but this Ferretry cannot use it for itself (another or odd home): no press, the Nix line by hand, never apt. */
+export const NIX_BY_HAND =
+  'Nix is already on this computer, but this Ferretry cannot install through it from its own folder. Run the Nix line yourself.';
+
 /** Whether a folder or file name can stand inside our fixed text (a home with a blank or an @ cannot: that is the system way). */
 export const isPlainPath = (path: string): boolean => SAFE_PATH.test(path);
 

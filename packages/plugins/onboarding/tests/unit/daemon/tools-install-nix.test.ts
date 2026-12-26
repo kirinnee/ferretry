@@ -327,3 +327,57 @@ describe('a daemon whose home is not the default folder', () => {
     expect(w.runs.every(run => !run.text.includes('nixgo') && !run.text.includes('profile install'))).toBe(true);
   });
 });
+
+describe('Nix is on the computer but this Ferretry has no usable home: never apt', () => {
+  const probeOf = (programs: ReadonlySet<string>): HostProbe => ({
+    platform: 'linux',
+    which: async name => (programs.has(name) ? `/x/${name}` : name === 'apt-get' ? '/x/apt-get' : undefined),
+    cloudflared: async () => 'absent',
+    isDirectory: async () => false,
+    home: () => '/home/sam',
+    commandLineTools: async () => 'installed',
+  });
+  const readOf = (programs: Set<string>) => async () =>
+    await readTools({
+      probe: probeOf(programs),
+      privilege: async () => 'free',
+      fonts: async () => 'present',
+      nix: async () => ({ look: { ...LOOK, there: true, way: 'nix' }, elsewhere: true }),
+    });
+
+  test('the read: tmux and git get no press, only the Nix line by hand; the sentence does not say system packages are used', async () => {
+    const view = await readOf(new Set())();
+    const tmux = view.tools.find(tool => tool.id === 'tmux');
+    expect(tmux?.get).toEqual({ byHand: expect.stringContaining('nixpkgs') });
+    expect(tmux?.hand).toContain('nix');
+    expect(JSON.stringify(tmux)).not.toContain('apt-get');
+    expect(view.nix?.reason).toContain('Nix is already on this computer');
+    expect(view.nix?.reason).not.toContain('system’s own packages');
+  });
+
+  test('the press: those tools fail with the Nix line by hand, root and apt never run', async () => {
+    const w = world({ root: () => [] });
+    const installer = new ToolsInstaller({
+      now: () => instantFromEpochMs(1_800_000_000_000),
+      start: (program, args): InstallChild => {
+        w.runs.push({ program, text: args.at(-1) ?? '' });
+        return { stdout: stream([]), stderr: stream([]), exited: Promise.resolve(0) };
+      },
+      read: readOf(new Set()),
+      privilege: async () => 'free',
+      audit: async () => {},
+      nix: {
+        download: async () => undefined,
+        cleanup: async () => {},
+        switchLink: async () => 'failed' as const,
+        fontsLink: async () => {},
+        note: async () => {},
+        fyHome: async () => undefined,
+      },
+    });
+    const job = await finished(installer, await installer.start(['tmux', 'git'], BY, undefined, 'nix'));
+    expect(job.tools.map(tool => tool.state)).toEqual(['failed', 'failed']);
+    expect(job.tools[0]?.byHand).toContain('nix');
+    expect(w.runs).toEqual([]);
+  });
+});

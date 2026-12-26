@@ -14,6 +14,7 @@ import {
   isPlainPath,
   NIX_CHROMIUM_MB,
   HOME_ELSEWHERE,
+  NIX_BY_HAND,
   ODD_HOME,
   NIX_PACKAGES,
   nixCarries,
@@ -139,12 +140,20 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
       : {
           ...seen.look,
           // A home whose name our fixed text cannot hold: Nix does not fit, with one sentence, and nothing reaches the text.
-          ...(oddHome ? { fits: false, reason: elsewhere ? HOME_ELSEWHERE : ODD_HOME, way: 'system' as const } : {}),
+          ...(oddHome
+            ? {
+                fits: false,
+                reason: seen?.look.there === true ? NIX_BY_HAND : elsewhere ? HOME_ELSEWHERE : ODD_HOME,
+                way: 'system' as const,
+              }
+            : {}),
           prelude: [...(rootText?.prelude ?? [])],
           end: [...(rootText?.end ?? [])],
         };
   // Nix was THERE before: Chrome is then only OFFERED (never by itself). Where no system manager has Chrome, Chromium from Nix is offered.
   const nixWay = nix?.way === 'nix';
+  // Nix is THERE but this home cannot use it: what Nix carries gets no press and no apt, only the Nix line by hand.
+  const nixByHand = oddHome && seen?.look.there === true;
   const tools: ToolRow[] = states.map(({ id, state }) => {
     const info = TOOL_INFO[id];
     const row = { id, label: info.label, use: info.use, need: info.need, state } as const;
@@ -154,6 +163,16 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     const offered = id === 'chrome' && ((nix?.there === true && nixWay) || from.system === undefined);
     // Through Nix the command is the Nix lines of that tool (the same text that runs); a tool Nix does not carry keeps its system way.
     const viaNix = nixWay && nixCarries(id) ? nixLinesOf(id) : undefined;
+    if (nixByHand && nixCarries(id)) {
+      const line = nixLinesOf(id).join('\n');
+      return {
+        ...row,
+        get: { byHand: line },
+        hand: byHandOf('nix', id),
+        from,
+        ...(offered ? { offered: true as const } : {}),
+      };
+    }
     const nixGet =
       nix === undefined
         ? undefined
