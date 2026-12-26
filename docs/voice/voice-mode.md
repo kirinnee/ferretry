@@ -197,7 +197,16 @@ one `for await` over `subscribe(ferretId, 'end')`, started once the stream has c
   interrupt work: it records only while nothing is spoken.
 - **After a cut, nothing of that turn is said.** Talking over the voice, speech while the ferret works, or Mute reply voice drops every line still waiting for good
   (`dropped`, on the machine's voice and the phone's own), no later line of that turn is said (the page's reader and the machine's tail reader both stop), and the
-  end-of-turn reading of it is silent. The person's next message (typed or spoken) stops the voice of the turn before it and starts a clean one.
+  end-of-turn reading of it is silent.
+- **Only the newest message speaks (owner 2026-12-24; replaces "every voice block is spoken, once" of 2026-12-13/20 and "the turn before keeps its place").** A
+  MESSAGE is one assistant row (followed by its `speechId`, else its id); several voice blocks of the SAME message are all said, in order. The moment the first
+  closed voice line of a NEWER message is there, everything of the older ones stops with a plain hush (`contract/voice-reader.ts`: `looked.newer`; the page's
+  `use-live-voice-lines.ts` calls the sink's `quiet()` and stops the page's reading): the sound playing, the page's queue and the machine's, the end-of-turn
+  reading and what it had queued. The person's own new message (spoken, sent or typed) does the same at once (`looked.newTurn`), so a block that closes in the same
+  look as it is never said. A new message with no voice line stops nothing. A stop by a newer message is a hush only: the ferret is told nothing (the "cut after"
+  note is only for the person cutting in). The daemon's tail reader (`daemon/lib/stream/tail-speak.ts`) follows the same rule: it takes back every line of the older
+  message the machine still holds; a line whose first sound already went down cannot be recalled from the phone's player and stays heard (the cut note reports it).
+  The end-of-turn reading then covers only the newest message, and only what of it was not said live.
 
 ### Barge-in: talking over a reply
 
@@ -510,11 +519,12 @@ The owner's words: "dont make it immediately reply \"ok\", that's kinda annoying
   (up to 6 sentences). The opener is **spoken** (owner 2026-12-13: "reply first … before doing their search so it doesn't feel so long, or ask
   for clarification"): the app never holds the first line of a turn. "I've put it in our chat" stays for
   anything visual.
-- **Speak progress** (Settings › Voice › Voice mode, this device, **off by default**; `speakProgress` in the live-voice settings). Off:
-  while the ferret is `working` the FIRST line of the turn (its opener, or the clarifying question it stops on) is said as it closes, the lines
-  after it are held, a tool the ferret uses after one **drops nothing**, and never takes a block out of the machine's queue (owner rule: every `<voice>` block is spoken, once), and what is held when the turn
-  ends (the narration and the answer, in order) is said then. On: every line is said as it closes, as before (`app/hooks/use-live-voice-lines.ts`). The cost of off is that
-  the lines after the opener start when the turn ends, not when they close.
+- **Speak progress** (Settings › Voice › Voice mode, this device, **off by default**; `speakProgress` in the live-voice settings). **Nothing is held any more**
+  (owner 2026-12-24: "when the text is already there, the speaking lags quite awhile"; the old hold, which kept every line after the opener until the turn was
+  PROVEN over, up to `HELD_SETTLE_MS` 5 s later, is gone): a line is said as it closes. Off leaves out only this: a line whose message a tool call already followed
+  when the line lands (narration, never the answer). It is never said and never read at the end of the turn; the first line of the turn (the opener) is never left out.
+  On: every line is said (`app/hooks/use-live-voice-lines.ts`). Not measured: the 300 ms wait the owner allowed for a transcript that brings the text and its tool call a
+  moment apart; it is left out, and such a narration line is then said once (the tool call after it comes too late).
 
 The gate table below is the **earlier** wording ("first output must be …"), kept as the record of that measurement. **The new wording is
 not measured** on a real ferret yet: a gap, to run with the next gate.
