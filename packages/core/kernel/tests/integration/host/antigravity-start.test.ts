@@ -17,7 +17,7 @@ const real = (id: string) => {
   return found;
 };
 
-test('the real Ferrets + Runtimes start an Antigravity runtime on the machine sign-in, with no login record and one runtime per machine', async () => {
+test('the real Ferrets + Runtimes start an Antigravity runtime on the machine sign-in, with no login record, and a second runtime on the same sign-in starts too', async () => {
   const specs: RunSpec[] = [];
   const runner = new (class extends FakeRunner {
     override async start(spec: RunSpec) {
@@ -66,7 +66,10 @@ test('the real Ferrets + Runtimes start an Antigravity runtime on the machine si
     fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
     config: {
       'harness-antigravity.yaml': { binary: FAKE_AGY },
-      runtimes: { agy: { harness: 'antigravity', login: 'antigravity', profile: 'plain', channel: 'typed' } },
+      runtimes: {
+        agy: { harness: 'antigravity', login: 'antigravity', profile: 'plain', channel: 'typed' },
+        'agy-two': { harness: 'antigravity', login: 'antigravity', profile: 'plain', channel: 'typed' },
+      },
       profiles: { plain: { contents: [] } },
     },
     spawn: program => {
@@ -94,12 +97,24 @@ test('the real Ferrets + Runtimes start an Antigravity runtime on the machine si
     expect(specs[0]?.command).toContain('--dangerously-skip-permissions');
     expect(specs[0]?.command.join(' ')).toContain('--model gemini-3.8-flash-medium');
     expect(JSON.stringify(started.body)).not.toContain('"login"');
-    // One runtime per machine: a second proposal names the first.
+    // Several runtimes may use the one sign-in of this computer: the hand-written second one starts, on the same harness, with no login.
+    const before = (await host.request('GET', '/v1/config/file?path=runtimes/agy-two.yaml')).text;
+    const again = await start({ runtime: 'agy-two', name: 'fern2' });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(specs).toHaveLength(2);
+    expect(specs[1]?.harness).toBe('antigravity');
+    expect(JSON.stringify(again.body)).not.toContain('"login"');
+    // The sign-in stays the computer's own: no copy of it was made for the second runtime, and its file is as it was written.
+    expect(
+      host.rootText('agent-homes', 'fern2/home/.gemini/antigravity-cli/antigravity-oauth-token-unified'),
+    ).toBeUndefined();
+    expect((await host.request('GET', '/v1/config/file?path=runtimes/agy-two.yaml')).text).toBe(before);
+    // A second runtime is also an ordinary proposal now, and its row says whose account it uses, not which program it ran through.
     const second = await host.request('POST', '/v1/runtimes/proposals', {
       body: {
         change: {
           kind: 'runtime.put',
-          name: 'agy-two',
+          name: 'agy-three',
           credential: 'antigravity',
           profile: 'plain',
           harness: 'antigravity',
@@ -107,8 +122,15 @@ test('the real Ferrets + Runtimes start an Antigravity runtime on the machine si
         },
       },
     });
-    expect(second.status).toBe(409);
-    expect(JSON.stringify(second.body)).toContain('use runtime agy instead');
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    const rows = (await host.request('GET', '/v1/runtimes')).json<{
+      runtimes: { name: string; credential: { id: string; label?: string } }[];
+    }>().runtimes;
+    for (const name of ['agy', 'agy-two'])
+      expect(rows.find(row => row.name === name)?.credential).toMatchObject({
+        id: 'antigravity',
+        label: "this computer's sign-in",
+      });
   } finally {
     await host.stop();
   }

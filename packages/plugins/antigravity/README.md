@@ -29,8 +29,8 @@ in `resolveChannel` (the current daemon wiring assumes on; see the declared gap 
   `AGY_CLI_DISABLE_AUTO_UPDATE`).
 - So per-ferret **account** isolation cannot exist. The plugin is honest about that:
   - the harness declares `signIn: 'machine'` (a kit fact on its runtime descriptor): Ferretry stores **no token copy**, a runtime
-    of it names **no login record**, and at most **one Antigravity runtime exists per machine** — a second is refused with
-    "Antigravity signs in once for the whole machine … use runtime X instead";
+    of it names **no login record**, and **several Antigravity runtimes may share it** (their rows say "this computer's sign-in";
+    the new-runtime form says "A and B will both use this account and share its limits"; limits and budgets count on the one login id);
   - the runtime row says "Signed in on this machine through agy", status "checking" (Ferretry cannot read the keyring);
   - a start that names a Ferretry login is refused. Logins mints opaque kernel capabilities for the host's sign-in files;
     the harness receives them only at launch, with no file contents or caller-selected host path.

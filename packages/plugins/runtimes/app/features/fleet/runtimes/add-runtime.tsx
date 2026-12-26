@@ -36,6 +36,7 @@ import {
   type PickableLogin,
   profileFit,
   sameLoginAndProfile,
+  sharedAccountWords,
   suggestedRuntimeName,
 } from './runtimes-model.ts';
 
@@ -203,6 +204,9 @@ export function AddRuntimeForm({
   const name = draft.name ?? (credential === undefined ? '' : freshName(kept, loginName(credential)));
   const typed = name.trim();
   const taken = nameTaken(kept, typed);
+  // A machine sign-in other runtimes already use: the new one shares that account, so it says so beside its name.
+  const sharing =
+    credential?.machine === undefined ? [] : runtimes.filter(runtime => runtime.credential.id === credential.id);
 
   const set = (patch: Partial<Draft>): void => {
     changes.clear();
@@ -406,6 +410,11 @@ export function AddRuntimeForm({
               {typed} is already the name of another runtime.
             </p>
           ) : null}
+          {sharing.length === 0 || typed === '' ? null : (
+            <p className="m-0 text-ui text-muted" data-add-runtime-shared-account="">
+              {sharedAccountWords([...sharing.map(runtime => words.get(runtime.name)?.name ?? runtime.name), typed])}
+            </p>
+          )}
         </Field>
       )}
 
