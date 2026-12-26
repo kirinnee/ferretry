@@ -31,11 +31,11 @@ import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
-import { queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
+import { AGENDA_NOTES, queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
 import { memoryStatePort } from '../../support/state.ts';
-import { wardenStandIn } from '../../support/warden-plugin.ts';
+import { agendaStandIn, wardenStandIn } from '../../support/warden-plugin.ts';
 
 /**
  * The #45 send path through the real daemon half: the turn document a send goes by (BG-051), the send tracker that
@@ -262,7 +262,7 @@ async function conversation(
     },
   } as typeof mailboxDaemon;
   const host = await testHost({
-    plugins: [mailbox, implementation, wardenStandIn],
+    plugins: [mailbox, implementation, wardenStandIn, agendaStandIn],
     fakes: { ferrets, asks: new StubAsksV2() },
     clock,
     secrets,
@@ -271,6 +271,8 @@ async function conversation(
   const api = () => host.provided(ConversationPort);
   /** The port as Ferretry's Warden holds it: the only consumer that may speak as the Warden or press a pane. */
   const warden = () => host.provided(ConversationPort, 'warden');
+  /** The port as Ferretry's Agenda holds it: the only consumer that may leave a note for the next message. */
+  const agenda = () => host.provided(ConversationPort, 'agenda');
   const row = async (sendId: string) => (await api().sends(F1)).sends.find(entry => entry.sendId === sendId);
   /**
    * The row as the ledger holds it, read WITHOUT asking the tracker for a look (a read through the API does ask for one).
@@ -287,7 +289,7 @@ async function conversation(
       await settle();
     }
   };
-  return { host, ferrets, api, warden, state, clock, built, row, stored, advance };
+  return { host, ferrets, api, warden, agenda, state, clock, built, row, stored, advance };
 }
 
 const long = (length: number): string => 'x'.repeat(length);
@@ -340,6 +342,62 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
     } finally {
       await second.host.stop();
       await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test('a note of the Agenda is typed by nobody, passes over a command and stands under the next message', async () => {
+    const w = await conversation();
+    try {
+      const note = (words: string, sendId: string) =>
+        w.agenda().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: words, sendId });
+      for (const [words, id] of [
+        [AGENDA_NOTES.off, 'm1'],
+        [AGENDA_NOTES.on, 'm2'],
+        [AGENDA_NOTES.off, 'm3'],
+      ] as const)
+        expect(await note(words, id)).toMatchObject({ ok: true, value: { fate: 'delivered' } });
+      expect(await note(AGENDA_NOTES.off, 'm3'), 'the same press again').toMatchObject({ ok: true });
+      expect(w.ferrets.typed).toEqual([]);
+      const typed = () => w.ferrets.documents.map(entry => entry.document).join('\n');
+      await w.api().send(F1, { kind: 'owner' }, { message: '/model', sendId: 'command' });
+      expect(typed()).toContain('/model');
+      expect(typed()).not.toContain('Agenda is');
+      await w.api().send(F1, { kind: 'owner' }, { message: 'and the next one', sendId: 'next' });
+      expect(typed().split('Agenda is OFF for you.')).toHaveLength(2);
+      expect(typed()).not.toContain('now ON');
+      expect(await w.stored('next')).toMatchObject({ message: 'and the next one', passiveNotices: ['m1', 'm2', 'm3'] });
+      await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
+      expect(typed().split('Agenda is OFF for you.'), 'said once').toHaveLength(2);
+      expect(
+        await w.api().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: AGENDA_NOTES.off, sendId: 'm4' }),
+        'nobody else may leave one',
+      ).toMatchObject({ ok: false });
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('turned off, stopped, turned on, started by a message: the line from before the stop is never told', async () => {
+    const w = await conversation(ferrets => ferrets.add({ id: F3 }));
+    try {
+      const note = async (words: string, sendId: string) =>
+        expect(
+          await w.agenda().send(F3, { kind: 'agenda', delivery: 'with-next' }, { message: words, sendId }),
+        ).toMatchObject({ ok: true, value: { fate: 'delivered' } });
+      await note(AGENDA_NOTES.off, 'm1');
+      w.ferrets.setState(F3, 'stopped');
+      await note(AGENDA_NOTES.on, 'm2');
+      expect(w.ferrets.resumed, 'a line starts nobody').toEqual([]);
+      await w.api().send(F3, { kind: 'owner' }, { message: 'wake up', sendId: 'wake' });
+      expect(w.ferrets.resumed.map(each => each.message)).toEqual(['wake up']);
+      w.ferrets.setState(F3, 'idle');
+      await w.api().send(F3, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
+      expect(await w.stored('more', 'f3')).toMatchObject({ passiveNotices: ['m1', 'm2'] });
+      const typed = [...w.ferrets.typed, ...w.ferrets.documents.map(entry => entry.document)].join('\n');
+      expect(typed).toContain(AGENDA_NOTES.on);
+      expect(typed).not.toContain('Agenda is OFF');
+    } finally {
+      await w.host.stop();
     }
   });
 

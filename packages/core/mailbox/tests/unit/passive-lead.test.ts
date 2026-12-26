@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { AGENDA_NOTES } from '../../contract/index.ts';
 import {
   carriedFields,
+  keepForNext,
   liveLeadTarget,
   passiveBlock,
   passiveReceipt,
@@ -43,6 +45,45 @@ describe('passive lead inbox', () => {
     for (const fate of ['withdrawn', 'cancelled', 'unaccounted', 'timed_out'] as const)
       expect(passiveBlock([receipt, { ...normal, fate }]).notices).toEqual(['incident']);
     expect(passiveBlock([receipt, { ...normal, fate: 'accepted' }]).notices).toEqual([]);
+  });
+  test('a note for the next message is kept and nothing else; of several only the newest goes, under the Warden’s notices, and all count as carried', async () => {
+    const kept: SendRecord[] = [];
+    const ledger = {
+      accept: async (_ferret: unknown, record: SendRecord) => {
+        kept.push(record);
+        return { created: true, record };
+      },
+    } as never;
+    for (const [n, words] of [AGENDA_NOTES.off, AGENDA_NOTES.on, AGENDA_NOTES.off].entries())
+      expect(await keepForNext(ledger, 'f1' as never, `mode-${String(n)}`, words, '2026-12-26T20:00:00.000Z')).toEqual({
+        ferret: 'f1' as never,
+        disposition: 'delivered',
+        sendId: `mode-${String(n)}`,
+        fate: 'delivered',
+      });
+    expect(kept[0]).toMatchObject({ passive: true, by: { kind: 'ferretry', feature: 'Agenda' } });
+    const note = `\n\nFrom Ferretry, not from the owner: ${AGENDA_NOTES.off}`;
+    await expect(
+      keepForNext(ledger, 'f1' as never, 'x', 'Any other words.', '2026-12-26T20:00:00.000Z'),
+    ).rejects.toThrow('no note');
+    expect(kept).toHaveLength(3);
+    expect(passiveBlock(kept)).toEqual({ block: note, notices: ['mode-0', 'mode-1', 'mode-2'] });
+    const both = passiveBlock([...kept, receipt]);
+    expect(both.block.startsWith('\n\nPassive Warden notices')).toBe(true);
+    expect(both.block.endsWith(`notice${note}`)).toBe(true);
+    const carrier: SendRecord = {
+      ...receipt,
+      passive: undefined,
+      sendId: 'next',
+      passiveNotices: ['mode-0', 'mode-1', 'mode-2'],
+    };
+    expect(passiveBlock([...kept, carrier]).block).toBe('');
+  });
+  test('a slash or a shell command carries nothing', () => {
+    for (const words of ['/model', '  /compact now', '!ls'])
+      expect(passiveBlock([receipt], words)).toEqual({ block: '', notices: [] });
+    for (const words of ['hello', 'see /tmp/a', 'go!'])
+      expect(passiveBlock([receipt], words).notices).toEqual(['incident']);
   });
   test('a legacy nonpassive row is never an inbox receipt', () => {
     expect(passiveBlock([{ ...receipt, passive: undefined }])).toEqual({ block: '', notices: [] });

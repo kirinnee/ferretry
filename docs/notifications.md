@@ -531,11 +531,10 @@ Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options
   while it is on.
 - **Flipping it from a ferret:** `fy notify agenda` reads the mode, `fy notify agenda on|off` switches it,
   over `GET`/`PATCH /v1/ferrets/:ferretId/agenda-mode` (operator scope; no capability, like the Pack switch).
-  `PATCH` answers `{ view, restartRequired, note }` like the Hypermedia and Pack switches: a running ferret
-  reads its instructions once, at launch, so the change takes effect when the ferret next starts.
-- **The nudge names the agenda in both modes.** The turn-end check (the safety net for a reply that asks the owner to act
-  but raised nothing) names `fy agenda add …`, with the mode off too: while the Agenda plugin runs, no ferret is sent to a notice.
-  With the mode off, an answer that stands only in the chat gets no reminder.
+  `PATCH` answers `{ ferret, enabled, restartRequired, note }`. It holds from the ferret's next message on, so `restartRequired` is true only
+  when the line could not be left for it. The contract is [agenda.md § Agenda mode is a switch](agenda.md#agenda-mode-is-a-switch).
+- **The nudge names the agenda, never a notice,** and it is for a ferret whose agenda is on: with the mode off nothing reminds it at the end of a
+  turn (the owner, 2026-12-26: "allow disabling agenda mode per ferret").
 - **Size:** [pack-mode.md](pack-mode.md) has the whole instruction budget (its Size table).
 
 ## Migration

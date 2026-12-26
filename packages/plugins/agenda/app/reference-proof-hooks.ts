@@ -26,6 +26,7 @@ import {
 } from '@ferretry/app';
 import type { AgendaCall } from './lib/agenda-call.ts';
 import { askTargetPath } from './lib/agenda-link.ts';
+import { ferretOf } from './lib/ask-answer.ts';
 import { readAsk } from './lib/ask-find.ts';
 import type { DaemonId } from './lib/machine.ts';
 
@@ -36,11 +37,6 @@ interface ProofClient extends AgendaCall {
   ) => () => void;
   readonly feed?: AskedProofOptions<unknown>['feed'];
 }
-
-const ferretOf = (ask: {
-  readonly from?: string | undefined;
-  readonly about: { readonly kind: string; readonly ref?: string };
-}) => ask.from ?? (ask.about.kind === 'ferret' ? ask.about.ref : undefined);
 
 /** One daemon's proof of its asks. `showTopic` is how a topic is shown beside the chat (the shell's; a test hands its own). */
 export const attentionProof = (

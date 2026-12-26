@@ -37,7 +37,7 @@ and a question a ferret asks through its own tool; it has no agenda item and say
 wait behind what was read its numbers say `n+` and it ends in Show more.
 
 **Where the old places went.** _Requests_ and _Inbox_ are the two groups above. _Topics_ is no place of this page: a topic is reached from a row's topic word (a mouse or the
-keyboard; with a finger it is plain words and the row takes the press), "Open topic: <name>" in a row's menu, the search (it filters by topic), an item's own page and the Topics tab
+keyboard; with a finger it is plain words and the row takes the press), "Open topic" in a row's menu, the search (it filters by topic), an item's own page and the Topics tab
 beside a ferret's chat; the list of followed topics with its per-device "changed" dot is gone from this page. _Log_: closed items are the **Done** filter (a row names who answered when it was not the owner: "answered by Mira", "answered for you" while no name is known);
 the security log is Settings › machine › Security log, task history is the Board's, archived topics are read through the search (closed) and the Topics plugin; the Warden and rule-answer records of the old Log are not shown here.
 
@@ -65,7 +65,7 @@ the security log is Settings › machine › Security log, task history is the B
   A row with no button draws no slot, so its words have the whole width.
   **Every row says where it stands, in words** (Needs you, New answer, With the ferret, Later until a time, To read, Answered, Not needed;
   `lib/row-state.ts`), **and has a menu**: "…" at its end, a right-click or a held finger, the same in the Inbox, in a ferret's list and in the
-  list above the message box (`features/agenda/row-menu.tsx`). It offers Open, **Open topic: <name>** where the row has a topic (the way to a topic from a phone), the one-press answer where the row does not show it already,
+  list above the message box (`features/agenda/row-menu.tsx`). It offers Open, **Open topic** (without the name) where the row has a topic (the way to a topic from a phone), the one-press answer where the row does not show it already,
   Later or Bring back now, Copy reference, Copy link and Not needed, and only what works for that row (`lib/row-acts.ts`). Nothing is read until
   something is chosen. A list the device only holds (a locked machine) is read-only and its rows have no menu. Not needed asks once more with the title the item has at that moment, and closes only the version it read.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
@@ -286,9 +286,20 @@ the wire contract is `packages/protocol/src/lib/agenda.ts`. This page says what 
 A ferret keeps an agenda only while its **Agenda mode** switch is on. It is a recorded per-session setting
 like Hypermedia and Pack mode (`config.agenda`, `sessionAgendaEnabled`; absent means OFF, but a new ferret records ON
 from the machine default below), switched from the
-ferret's **Actions › Agenda mode** toggle or `fy notify agenda on|off`, and it takes effect at the ferret's
-next launch. With it off the ferret is told only the notify rule and the session summary carries no
-`agendaMode`, so the chat draws no agenda chip. With it on, the chip above the composer says how many of the ferret's
+ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mode on|off --ferret <id>`. **It holds at once, with no restart:**
+
+- A running ferret hears it with its **next message**, whoever sends it: one line of Ferretry's stands under those words in the same delivery and
+  starts no turn ([message-delivery.md](message-delivery.md#a-note-that-goes-with-the-next-message)). A ferret that starts with it off reads the
+  same line at the end of its instructions; the agenda's own text is chosen for the whole machine and still stands above it. A stopped ferret is
+  left the line too, so one from before the stop is never told as the newest. After a compaction the page of `fy agenda all` says how the switch
+  stands now (`agendaMode` of `GET /v1/agendas?ferret=`), because the words of the start stand again then.
+- From the press on, also in the middle of a turn, the ferret's **own new item is refused** (409 `agenda_off`) and it is told to say all of it in
+  the chat. Its open items stay: they may be rewritten and finished. A notice, a value to type, an approval and a Request are never refused, and
+  neither is anything the owner, the Warden or the machine raises.
+- Off, nothing reminds the ferret of an agenda at the end of a turn. Its open items keep their place in the chat and in the Inbox, and an answer
+  on one still reaches it; one it leaves unanswered is still called to mind.
+
+With it on, the chip above the composer says how many of the ferret's
 items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
 of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
 (`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission prompt or a dialog
@@ -615,7 +626,7 @@ when nothing more is expected." It never says it is the ferret's turn to hand th
 
 **An answer to the owner never stands only in the chat** (the turn-end check, `daemon/lib/turn-nudge.ts`). Only the agenda is sure to reach the owner,
 so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, `task spec`, an ask tool;
-a `notify` is no answer), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
+a `notify` is no answer, and it never counts for a question the reply asks; it is a word to the owner, so a turn that ended with nothing else is left alone), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
 the send ledger (a "Read the file" pointer names its send or its turn; a turn no send started is read from its turn document). A ferret's,
 a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a slash command, an unknown author, a helper, an auto ferret's first
 prompt and a turn that ended on a limit say nothing; an owner's `[re ^A5 …]` keeps its own line above. Gap: Board, Lessons and Voice send in the owner's name, so only their words tell a notice from the owner.
@@ -814,9 +825,32 @@ covered by the notification policy ([notifications.md](notifications.md)).
 ## Notices
 
 A notice is a plain notification: `notice: true` on the raise request. No ask, no answers, no steps, kind
-`info`, and **never anybody's turn** — it does not count as open in the session summary and chat cannot
+`info`; it does not count as open in the session summary and chat cannot
 reference it. `ping: true` asks for the phone to buzz and is only valid on a notice. `fy notify` raises one
-(the older `fy attention notify` still works, deprecated).
+and says its id ("It is on the agenda as ^A12").
+
+**A notice waits for the owner's Got it and counts** (owner, 25 Dec 2026: "anything that requires user action (including ack), should be
+(1) / unless notice doesn't require user ack"). It stands under **Needs you**, after the questions, and is in every number: the Inbox's filter
+and icon, the ferret's chip, "Needs you" on the first page and in the ferrets' list. `groupOf` (`app/lib/group-asks.ts`) is the one rule all of
+them ask. A bare Got it is recorded and wakes no ferret; one with words is told to it.
+
+- **One that only tells** has nothing to press, is in no number, stands under **Updates** and goes once he has seen it. The machine says which
+  (`told` on the row, `contract/v2/told-rows.ts`), by who raised it and its raise key, never by its words: a ferret's own sent with
+  `fy notify --no-ack`, a word about a rule, and three of the Warden's (no provider answers, the load cannot be read, the line of the day). A
+  raiser that is not in the table counts. `--no-ack` is refused on anything but a notice and together with `--buzz`.
+- **Seen** means opened, or really on the screen under Updates (most of the row, the page in front), and then left; never by time alone, and
+  never a row that only stands further down. `POST /v1/agenda/notices` (`act: 'seen'`) needs the same right as a pressed Got it, and names each
+  notice with the version of the words that were drawn, so new words come back. A notice its raiser keeps current stays OPEN and the mark stands
+  beside it in `state/agenda/notices.json`; closed, it would come back as a new one at the raiser's next look. A ferret's own and a word about a
+  rule have one raise key for life and nobody who comes back, so being seen ends them, as an answer that is told to nobody. Both stand under
+  **Done** as "Seen".
+- **Older notices** are those of FERRETS whose last words are from before notices counted on this machine (`since` in the same file: written once,
+  at the first start with this rule, never moved, also not by switching the Agenda off and on). They count nowhere and stand under Updates as one
+  closed row ("3 older notices") with one press for all of them (`act: 'got-it'`). It ends exactly the rows that were drawn and says it to no
+  ferret. New words, or an item finished since, are news and count (`saidAt` on the row, read from the version the words were kept with). A notice of
+  the computer is never older: whoever raised it ends it once it no longer holds, so one that still stands counts. More than five of the Warden's about single ferrets are one row too ("Warden: 6 ferrets to look at") and count
+  as one; there the press for all stands only in the opened list.
+- The file keeps 500 marks. The marks of notices that are over go first, so one that still stands stays seen.
 
 ## The machine agenda
 
@@ -1870,7 +1904,7 @@ its old name until a later release renames it; its files are [on disk](#on-disk)
 "only on receipt (the harness receive the 'item reply'), then it can be considered 'DONE', else it surfaces
 back as an item again".
 
-A bare **Got it** (or Done with no words) on an `info` item is never delivered: it resolves the item quietly, for the ferret to see in `fy agenda ls`, and starts no turn. Words the owner typed, a dismiss and every other kind still go through the steps below.
+A bare **Got it** (or Done with no words) on an `info` item or a notice is never delivered: it resolves the item quietly, for the ferret to see in `fy agenda ls`, and starts no turn. Words the owner typed, a dismiss and every other kind still go through the steps below.
 
 1. **Held.** The action goes to the ferret's outbox (`agenda-replies.json`, beside the agenda's own
    file). It is due **10 seconds after the last item action**: every further action on that ferret's items

@@ -1,5 +1,5 @@
 import { promptOfAssignedTask } from '@ferretry/core-ferrets/contract';
-import type { QueueAuthor, QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { type QueueAuthor, type QueuedMessage, withoutCarriedNotes } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import { withoutAttachmentSection } from '../../attachments/lib/initial-attachments.ts';
 import type { SessionId } from '../../seams/ferret-id.ts';
@@ -77,7 +77,8 @@ export const openedByFerretry = (text: string): boolean => OPENINGS.some(pattern
  * The owner's part of a message with no recorded sender: `null` for a ferret's, and otherwise every paragraph but
  * Ferretry's notices, which a busy ferret is handed in the same delivery as the owner's next message.
  */
-export const ownerPartOf = (text: string): string | null => {
+export const ownerPartOf = (delivered: string): string | null => {
+  const text = withoutCarriedNotes(delivered);
   if (FROM_FERRET.test(firstLine(text))) return null;
   const kept = text
     .split(/\n[ \t]*\n/u)
@@ -117,7 +118,8 @@ const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): st
  * check of the rules reads only the message (left on, the heading is read as a heading that is no plain label and nothing under it counts).
  * Every other document (a send's, a revive's) is read as it is; a message in the queue never goes through here.
  */
-const documentWords = (text: string): string => {
+const documentWords = (delivered: string): string => {
+  const text = withoutCarriedNotes(delivered);
   const prompt = promptOfAssignedTask(text);
   return prompt === undefined ? text : withoutAttachmentSection(prompt);
 };

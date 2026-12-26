@@ -31,6 +31,8 @@ const ANSWER_DOORS = [
   'POST /v1/requests/:id/later',
   'POST /v1/requests/:id/put-away',
   'POST /v1/agenda/clear-agents',
+  // A look at a notice that only tells, and one Got it for the older ones: both end or put away what waits for the owner.
+  'POST /v1/agenda/notices',
   'POST /v1/lessons/proposals/:id',
   // Whether a ferret's questions come to the agenda at all.
   'PATCH /v1/ferrets/:ferretId/agenda-mode',
@@ -40,6 +42,7 @@ const ANSWER_DOORS = [
 const OWNERS_ALONE: readonly string[] = [
   'POST /v1/machine/agenda',
   'POST /v1/agenda/clear-agents',
+  'POST /v1/agenda/notices',
   'POST /v1/requests/:id/later',
   'POST /v1/requests/:id/put-away',
 ];
@@ -48,7 +51,7 @@ const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 /** The one door that is no answer: "Update now" (`update-press.test.ts` holds what it lets in). */
 const UPDATE_PRESS = 'POST /v1/update-door';
 
-test('exactly the sixteen answer doors and "Update now" say grantOnly, and no other route does', async () => {
+test('exactly the seventeen answer doors and "Update now" say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)
