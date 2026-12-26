@@ -351,6 +351,28 @@ describe('the voice stream: the reply voice', () => {
     expect(r.fake.spoken).toEqual(['Hello there.']);
   });
 
+  test('the first sound after a silence goes down at once, not at the next tick; a line made while sound plays still waits for its tick', async () => {
+    const text = 'Hello there, this is a test now';
+    const r = await rig();
+    await r.run(400);
+    const before = r.frames.length;
+    // 3.1 s = 77.5 frames. Nothing is playing and nothing is queued: the first unit with sound goes out in this very turn.
+    r.speak(0, text);
+    r.speak(1, text);
+    await settle();
+    expect(r.frames.length).toBe(before + 1);
+    expect(r.audio()).toHaveLength(1);
+    expect(r.audio()[0]?.samples).toBe(REPLY_AUDIO_SAMPLES);
+    // The second line is made while the first plays: its first sound is not early, it goes with the ticks.
+    await r.run(200);
+    expect(r.frames.length).toBe(before + 1 + 1);
+    // The ticks go on as ever: the sound of both lines is whole and in order.
+    await r.run(6_400);
+    const audio = r.audio();
+    expect(audio.reduce((sum, unit) => sum + unit.samples, 0)).toBe(2 * text.length * 1_600);
+    r.stream.close();
+  });
+
   test('a long line is made in pieces, and its sound is packed so no slot but the last is part empty', async () => {
     const logged: string[] = [];
     const r = await rig({ logged });
@@ -566,7 +588,8 @@ describe('the voice stream: the reply voice', () => {
     await r.run(600);
     try {
       expect(r.fake.spoken).toEqual([
-        'I looked through the logs and the build failed',
+        'I looked through the logs',
+        'and the build failed',
         'because one dependency was missing.',
       ]);
       expect(r.audio().some(unit => unit.samples > 0)).toBe(true);

@@ -108,6 +108,9 @@ const none = (id: number, failed?: string): Outgoing => ({
  */
 const OWN_LINE_ID_BASE = 2_000_000_000;
 
+/** How much of a line's first piece is encoded (and queued) before the rest: one second, 25 frames. */
+const FIRST_HEAD_SAMPLES = 25 * UNIT_SAMPLES;
+
 /**
  * How long after the first sound of a run went down the phone may still not be playing it (the downlink, its decoder and its
  * output). Speech that starts inside it may have begun before the person heard anything, so it is never counted as overlap.
@@ -146,6 +149,11 @@ export interface ReplyOutHost {
   readonly backlogLimitBytes: () => number;
   /** The audio area of this stream's downlink unit, in bytes: the packets of one unit never exceed it. */
   readonly areaBytes: () => number;
+  /**
+   * The FIRST sound of a reply is ready and nothing is playing: send a unit now instead of at the next 200 ms tick (the tick that
+   * follows goes on as ever, so the unit's shape and the downlink's cadence do not change; only the wait of up to 200 ms does).
+   */
+  readonly soundReady?: () => void;
 }
 
 export class ReplyOut {
@@ -216,6 +224,12 @@ export class ReplyOut {
    */
   playingAt(atMs: number): boolean {
     return this.runs.some(run => atMs >= run.start + PLAY_START_MARGIN_MS && atMs <= run.end - PLAY_END_MARGIN_MS);
+  }
+
+  /** Whether sound that went down is still playing on the phone now (a hush ends it where it is). */
+  private playingNow(): boolean {
+    const run = this.runs.at(-1);
+    return run !== undefined && !run.hushed && this.host.clock.nowMs() < run.end;
   }
 
   /** A unit of `samples` of sound went down now, carrying `room`: the run is extended and what the unit says is remembered as heard. */
@@ -648,9 +662,12 @@ export class ReplyOut {
       joined.set(samples, carry.length);
       const whole = last ? joined.length : joined.length - (joined.length % UNIT_SAMPLES);
       carry = joined.slice(whole);
+      // The FIRST piece of a line is encoded in two parts, its first second alone, so its first sound does not wait for the rest of
+      // the piece to be encoded (55 to 180 ms measured). The second part has four ticks (800 ms) to be ready: it takes far less.
+      const head = index === 0 && whole >= FIRST_HEAD_SAMPLES * 2 ? FIRST_HEAD_SAMPLES : whole;
       let packets: Uint8Array[] = [];
       try {
-        if (whole > 0) packets = await this.host.encode(joined.subarray(0, whole));
+        if (head > 0) packets = await this.host.encode(joined.subarray(0, head));
       } catch (error) {
         this.speakFailed(hushes, id, index, codeOf(error));
         return;
@@ -675,17 +692,32 @@ export class ReplyOut {
       heldText = heldText === '' ? piece : `${heldText} ${piece}`;
       if (whole > 0 || last) {
         const said = heldText;
+        // Nothing queued and nothing playing: this is the first sound after a silence, so it does not wait for the tick.
+        const early = index === 0 && this.outgoing.length === 0 && !this.playingNow();
         this.queueSound({
           id,
           packets,
-          samples: whole,
+          samples: head,
           at: 0,
-          last,
+          last: last && head === whole,
           said,
           ...(held === undefined ? {} : { caption: held }),
         });
         held = undefined;
         heldText = '';
+        if (early && head > 0) this.host.soundReady?.();
+      }
+      if (head < whole) {
+        let rest: Uint8Array[];
+        try {
+          rest = await this.host.encode(joined.subarray(head, whole));
+        } catch (error) {
+          // Its first part is queued already: this failure is the line's second, not its first.
+          this.speakFailed(hushes, id, index + 1, codeOf(error));
+          return;
+        }
+        if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
+        this.queueSound({ id, packets: rest, samples: whole - head, at: 0, last });
       }
       if (last) this.made += 1;
     }
