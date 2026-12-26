@@ -144,7 +144,13 @@ test('the Inbox entry stays, and the open page follows the Agenda switch on -> o
 
   // THE PAGE IS OPEN while the switch is thrown: it becomes the plain list by itself.
   await switchAgenda('off');
-  await page.waitForSelector(WITHOUT_AGENDA, { timeout: 90_000 });
+  await page.waitForSelector(WITHOUT_AGENDA, { timeout: 45_000 }).catch(async error => {
+    // Say what the page shows instead, so a red run names the state it was in.
+    const said = await page.evaluate(() => document.body.innerText.slice(0, 600));
+    console.log(`AFTER OFF the page says: ${said}\nURL ${page.url()}`);
+    if (shots !== undefined) await page.screenshot({ path: `${shots}/switch-2-failed.png` });
+    throw error;
+  });
   expect((await page.locator('h1').first().innerText()).trim()).toBe('Inbox');
   expect(await page.locator(WITH_AGENDA).count()).toBe(0);
   await sleep(1_000);
