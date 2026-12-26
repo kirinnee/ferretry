@@ -20,14 +20,14 @@ describe('the topic page tabs', () => {
 });
 
 describe('which tabs hold something', () => {
-  const empty = {
+  const empty: Parameters<typeof heldTabs>[0] = {
     tabs: TOPIC_TABS,
     open: null,
     read: { agendas: [] },
     agendas: [],
     more: 'none',
     holds: undefined,
-  } as const;
+  };
   it('has only Now while nothing is on the topic, and the empty one that is open', () => {
     expect(heldTabs(empty)).toEqual(['now']);
     expect(heldTabs({ ...empty, holds: { tasks: false, watches: false } })).toEqual(['now']);

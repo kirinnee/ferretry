@@ -1,12 +1,14 @@
 /**
  * THE PAGES OF ONE THING AS A ROW OF TABS: a topic's own page and an item of the agenda draw the same row, so it is learned once. Each page
  * stands by its own name; the ones that do not fit are behind "More", never cut in half and never on a second line, and the page on show is
- * always in the row (`lib/fit-tabs.ts`). One page alone is no choice: then there is no row at all.
+ * always in the row (`lib/fit-tabs.ts`). Where all the names fit without the space between them, they stand closer
+ * together: a menu for the one page left over is a press for nothing. One page alone is no choice: then there is no row at all.
  *
  * Real tabs (WAI-ARIA): one of them is in the Tab order, the arrow keys, Home and End move along the ones in the row. The panel is the
  * caller's: `pageTabId` and `pagePanelId` name the pair.
  */
 
+import { ChevronDown } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { ContextMenu, type MenuAnchor } from './context-menu.tsx';
 import { fitTabs } from './lib/fit-tabs.ts';
@@ -50,6 +52,13 @@ const same = (a: Measured, b: Measured): boolean =>
 const stepOf = (key: string, at: number, count: number): number | undefined =>
   ({ ArrowRight: (at + 1) % count, ArrowLeft: (at - 1 + count) % count, Home: 0, End: count - 1 })[key];
 
+const MoreWords = () => (
+  <>
+    More
+    <ChevronDown aria-hidden="true" size={16} />
+  </>
+);
+
 export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTabsProps) {
   const row = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
@@ -64,7 +73,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
     const measure = (): void => {
       const cells = [...names.children] as HTMLElement[];
       const more = cells.pop()?.offsetWidth ?? 0;
-      const gap = Number.parseFloat(getComputedStyle(box).columnGap) || 0;
+      const gap = Number.parseFloat(getComputedStyle(names).columnGap) || 0;
       const widths = new Map(cells.map(cell => [cell.dataset.width ?? '', cell.offsetWidth]));
       const next = { room: box.clientWidth === 0 ? 0 : box.clientWidth - more - gap, gap, more, widths };
       setSize(held => (same(held, next) ? held : next));
@@ -76,7 +85,10 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
     return () => observer.disconnect();
   }, [tabs]);
   if (tabs.length < 2) return null;
-  const { shown, hidden } = fitTabs(tabs, size.widths, current, size);
+  const fit = fitTabs(tabs, size.widths, current, size);
+  const names = [...size.widths.values()].reduce((sum, width) => sum + width, 0);
+  const close = fit.hidden.length > 0 && names <= size.room + size.gap + size.more;
+  const { shown, hidden } = close ? { shown: tabs, hidden: [] } : fit;
   const move = (event: KeyboardEvent<HTMLButtonElement>, at: number): void => {
     const to = stepOf(event.key, at, shown.length);
     const next = to === undefined ? undefined : shown[to];
@@ -87,10 +99,10 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
   };
   const openMenu = (): void => {
     const at = trigger.current?.getBoundingClientRect();
-    setMenu({ x: at?.left ?? 0, y: (at?.bottom ?? 0) + 4 });
+    setMenu({ x: at?.left ?? 0, y: (at?.bottom ?? 0) + 4, end: at?.right ?? 0 });
   };
   return (
-    <div className="kt-page-tabs" ref={row}>
+    <div className="kt-page-tabs" data-close={close ? '' : undefined} ref={row}>
       <div aria-label={label} className="kt-page-tabs__list" role="tablist">
         {shown.map((tab, at) => (
           <button
@@ -121,7 +133,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
           ref={trigger}
           type="button"
         >
-          More
+          <MoreWords />
         </button>
       )}
       <ContextMenu
@@ -145,7 +157,9 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
             {tab.badge}
           </span>
         ))}
-        <span className="kt-page-tab">More</span>
+        <span className="kt-page-tab">
+          <MoreWords />
+        </span>
       </div>
     </div>
   );

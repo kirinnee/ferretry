@@ -32,7 +32,7 @@ const tab = (root: HTMLElement, id: string): HTMLElement =>
   root.querySelector<HTMLElement>(`[data-tab="${id}"]`) as HTMLElement;
 
 describe('reading the topic', () => {
-  it('says Reading, then draws the topic with its title, id and how long ago it moved', async () => {
+  it('says Reading, then draws the topic with its title and how long ago it moved, and not its number', async () => {
     const world = topicWorld();
     world.topic = topicRead({
       agendas: [summary(2, { state: 'answered', at: '2026-12-01T09:00:00.000Z' })],
@@ -40,7 +40,7 @@ describe('reading the topic', () => {
     });
     const root = await draw(world);
     expect(root.querySelector('h1')?.textContent).toBe('Ship the topic page');
-    expect(root.textContent).toContain('A1');
+    expect(root.textContent).not.toContain('A1');
     expect(root.textContent).toContain('Updated 3 h ago');
     expect(world.asked[0]).toMatchObject({ route: 'GET /v1/topics/:id', init: { params: { id: 'A1' } } });
   });

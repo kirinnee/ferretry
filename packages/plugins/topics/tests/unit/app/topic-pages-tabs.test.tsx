@@ -89,12 +89,15 @@ describe('the topic with pages', () => {
   });
 
   it('keeps a page called "log" apart from the Log tab, in the address and on the screen', async () => {
-    const root = await draw(worldWith(), { tab: 'page:log' });
+    const world = worldWith();
+    world.topic = { ...topicRead(), ...world.topic, agendas: [summary(2, { state: 'answered' })] };
+    const root = await draw(world, { tab: 'page:log' });
     expect(panel(root).getAttribute('data-page')).toBe('log');
     expect(root.querySelector('[data-tab="log"]')?.getAttribute('aria-selected')).toBe('false');
     await mounted?.unmount();
-    const built = await draw(worldWith(), { tab: 'log' });
+    const built = await draw(world, { tab: 'log' });
     expect(panel(built).getAttribute('data-page')).toBeNull();
+    expect(built.querySelector('[data-tab="log"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
   it('opens on Now for the address of a page that is not there', async () => {

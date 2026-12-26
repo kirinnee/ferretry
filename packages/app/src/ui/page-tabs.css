@@ -7,6 +7,10 @@
   min-width: 0;
   border-bottom: var(--stroke) solid var(--border-soft);
 }
+/* One name too many by a few pixels: closer together, not a menu for one. */
+.kt-page-tabs[data-close] {
+  column-gap: 0;
+}
 .kt-page-tabs__list {
   display: flex;
   column-gap: inherit;
@@ -43,6 +47,7 @@
   position: absolute;
   inset: 0 auto auto 0;
   display: flex;
+  column-gap: var(--gap-xs);
   width: 0;
   height: 0;
   overflow: hidden;

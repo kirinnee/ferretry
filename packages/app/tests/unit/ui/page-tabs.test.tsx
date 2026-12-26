@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { useState } from 'react';
 import { PageTabs, type PageTabSpec, pagePanelId, pageTabId } from '../../../src/ui/page-tabs.tsx';
-import { ensureDom, interact, type Mounted, mount } from '../../support/dom.ts';
+import { interact, type Mounted, mount, registerDom } from '../../support/dom.ts';
 
-ensureDom();
+registerDom();
 
 const TABS: readonly PageTabSpec[] = ['Now', 'Plan', 'Costs', 'Route', 'Log'].map(title => ({
   key: title.toLowerCase(),
@@ -82,6 +82,17 @@ describe('a row of pages', () => {
     expect(picked).toEqual(['log']);
     expect(names(root)).toEqual(['Now', 'Plan', 'Log']);
     expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  test('one page too many by the spaces alone stands closer, with no menu for one', async () => {
+    const css = document.head.appendChild(document.createElement('style'));
+    css.textContent = '.kt-page-tabs__ruler { column-gap: 10px }';
+    room = 410;
+    const { root } = await draw();
+    expect(names(root)).toHaveLength(5);
+    expect(root.querySelector('[data-page-tabs-more]')).toBeNull();
+    expect(root.querySelector('.kt-page-tabs')?.hasAttribute('data-close')).toBe(true);
+    css.remove();
   });
 
   test('draws them all where nothing is laid out yet, and nothing at all for one page', async () => {
