@@ -38,6 +38,9 @@ const squash = (value: string): string => value.normalize('NFC').replace(/\s+/gu
 /** The person's own words of a chat row: what they said, without the voice notes in front. */
 const wordsOf = (text: string): string => squash(readVoiceMessage(text)?.words ?? text);
 
+/** Whether a send id is this turn's: `<streamId>-<turn>`, or `<streamId>:<turn>` of a machine not updated yet. */
+const isOfTurn = (sendId: string, turn: number): boolean => sendId.endsWith(`-${turn}`) || sendId.endsWith(`:${turn}`);
+
 /**
  * The lines whose message is in the chat, by turn.
  *
@@ -79,9 +82,9 @@ const landedTurns = (
         !taken.has(index) &&
         row.kind === 'user' &&
         row.peer === undefined &&
-        // A row tied to a send counts only for a line that never learned its own send id, and only when that send is this turn's (`<streamId>-<turn>`):
+        // A row tied to a send counts only for a line that never learned its own send id, and only when that send is this turn's (`isOfTurn`):
         // a line that knows its id is proved by the id, so an older stream's row with the same words (turns count from 0 again) is never taken for it.
-        (row.send === undefined || (draft.sendId === undefined && row.send.sendId.endsWith(`-${draft.turn}`))) &&
+        (row.send === undefined || (draft.sendId === undefined && isOfTurn(row.send.sendId, draft.turn))) &&
         row.at !== undefined &&
         row.at >= from &&
         row.text !== undefined &&

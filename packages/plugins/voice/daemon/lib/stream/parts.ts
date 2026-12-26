@@ -18,10 +18,7 @@ export interface StreamParts extends ContextPart {
   readonly engine: Pick<VoiceEngineApi, 'openTurn' | 'detectSpeech'>;
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
   readonly downstream: SocketDownstream;
-  /**
-   * Names this stream inside every send id (`<streamId>-<turn>`). Lower case, digits and dashes only: a long message to a busy ferret goes
-   * by a file named after its send id, and an id that cannot name a file (a colon) is held in the queue until the ferret is free.
-   */
+  /** Names this stream inside every send id (`<streamId>-<turn>`, `send-id.ts`). */
   readonly streamId: string;
   /** 16 lowercase hex characters, unguessable. */
   readonly nonce: () => string;

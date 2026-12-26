@@ -98,6 +98,15 @@ describe('a grey line goes the moment its message is in the chat', () => {
     expect(lines()).toEqual(['Okay.']);
   });
 
+  test('a machine not updated yet names the send with a colon: its row takes the line the same way', async () => {
+    const drafts = [draft(1, 'Okay.')];
+    const row = (sendId: string) => [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId } })];
+    mounted = await mount(tree({ drafts, rows: row('stream-1:1'), sends: [] }));
+    expect(lines()).toEqual([]);
+    await mounted.render(tree({ drafts, rows: row('stream-1:7'), sends: [] }));
+    expect(lines()).toEqual(['Okay.']);
+  });
+
   test('a line already tied to its own message takes no second one: the second sentence keeps its line', async () => {
     const drafts = [draft(1, 'Okay.', { sendId: 's-1' }), draft(2, 'Okay.', { sendId: 's-2', seenAt: T0 + 5_000 })];
     mounted = await mount(

@@ -8,6 +8,7 @@ import {
 import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { KEPT_WORDS_MAX_BYTES, type KeptFragment, type KeptWords, utf8Bytes } from '../../../contract/index.ts';
 import type { StreamRegistry } from './registry.ts';
+import { sendIdOf } from './send-id.ts';
 import type { SendMessage } from './send-now.ts';
 
 /**
@@ -205,7 +206,7 @@ function sendKeptRoute(deps: KeptDeps): RouteHandler {
     let accepted = false;
     try {
       const message = formatSpokenTurn(entry.words, undefined, announce);
-      accepted = (await send(ferretId, message, `${entry.streamId}-${entry.turn}`)).ok;
+      accepted = (await send(ferretId, message, sendIdOf(entry.streamId, entry.turn))).ok;
     } catch {
       accepted = false;
     }

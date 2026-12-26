@@ -2,6 +2,7 @@ import { formatCutOnlyTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import { noteText, PROOF_WINDOW_MS, TICK_MS } from '../../../contract/index.ts';
 import type { DeliverHost } from './deliver.ts';
+import { sendIdOf } from './send-id.ts';
 import type { StopNote } from './stop-note.ts';
 
 /**
@@ -86,7 +87,7 @@ export class StopAlone {
       .send(
         ferretId,
         formatCutOnlyTurn(noteText([])),
-        `${parts.streamId}-stop-${turn}`,
+        sendIdOf(parts.streamId, turn, 'stop'),
         now ? { now: true } : undefined,
       )
       .catch(() => undefined)
