@@ -164,6 +164,55 @@ describe('the card of many secrets', () => {
     expect(root.querySelector('[data-input-row="b"] input[type="password"]')).not.toBeNull();
   });
 
+  it('should say above the button that a row was not saved, name it and not a value, and offer to send without it', async () => {
+    const half = setRequest({
+      results: [
+        { id: 'a', status: 'saved' },
+        { id: 'b', status: 'refused', sentence: 'A value with this name exists and "Replace it" was not ticked.' },
+      ],
+    });
+    const { mounted } = await card(half);
+    const root = mounted.container;
+
+    const line = q(root, '[data-input-failure]');
+    expect(line.getAttribute('role')).toBe('alert');
+    expect(line.textContent).toBe('1 saved. DEMO_BRAVO was not saved: tick Replace and type it again.');
+    expect(q(root, '[data-input-send]').textContent).toBe('Send without it');
+    // Typing it again turns the button back to a save, and the line stays until the answer.
+    await typeInto(q(root, '[data-input-field="b"]'), BRAVO);
+    expect(q(root, '[data-input-send]').textContent).toBe('Save 1');
+    expect(root.querySelector('[data-input-failure]')).not.toBeNull();
+    expect(root.innerHTML).not.toContain(BRAVO);
+  });
+
+  it('should name several unsaved rows, say nothing when none was refused, and nothing once every row is written', async () => {
+    const two = await card(
+      setRequest({
+        results: [
+          { id: 'b', status: 'refused', sentence: 'exists' },
+          { id: 'c', status: 'refused', sentence: 'the store said no' },
+        ],
+      }),
+    );
+    expect(q(two.mounted.container, '[data-input-failure]').textContent).toBe(
+      'DEMO_BRAVO and DEMO_CHARLIE were not saved: type them again, ticking Replace where it shows.',
+    );
+    expect(q(two.mounted.container, '[data-input-send]').textContent).toBe('Send without them');
+
+    const clean = await card(setRequest({ results: [{ id: 'a', status: 'saved' }] }));
+    expect(clean.mounted.container.querySelector('[data-input-failure]')).toBeNull();
+
+    const written = await card(
+      setRequest({
+        results: [
+          { id: 'a', status: 'saved' },
+          { id: 'b', status: 'replaced' },
+        ],
+      }),
+    );
+    expect(written.mounted.container.querySelector('[data-input-failure]')).toBeNull();
+  });
+
   it('should keep the same press id after a lost answer, and take a new one after the daemon refused', async () => {
     const lost = Object.assign(new Error('the carrier closed'), { status: 0, code: 'carrier_closed', carrier: true });
     const refused = Object.assign(new Error('refused'), { status: 403, code: 'forbidden' });

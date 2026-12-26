@@ -69,6 +69,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
     [results],
   );
   const nodes = useRef(new Map<string, HTMLInputElement>());
+  const formRef = useRef<HTMLFormElement>(null);
   const [filled, setFilled] = useState<Readonly<Record<string, boolean>>>({});
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [answers, setAnswers] = useState<Readonly<Record<string, string>>>({});
@@ -108,6 +109,30 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
   const answeredAny = Object.values(answers).some(text => text !== '');
   const left = secretRows.filter(row => !written.has(row.id)).length;
   const nothingToDo = !typedAny && !answeredAny && written.size === 0;
+  // A row the daemon refused and that is not written: after a half-done press nothing else near the button says it, and a second press
+  // with its box empty would end the card without it.
+  const refusedRows = secretRows.filter(
+    row => !written.has(row.id) && results.find(result => result.id === row.id)?.status === 'refused',
+  );
+  const notSaved =
+    refusedRows.length === 0
+      ? null
+      : notSavedWords(
+          written.size,
+          refusedRows.map(row => ({
+            name: row.name,
+            exists: facts?.find(fact => fact.id === row.id)?.exists === true,
+          })),
+        );
+  const leftEmpty = refusedRows.filter(row => filled[row.id] !== true);
+  const refusedKey = refusedRows.map(row => row.id).join(',');
+  useEffect(() => {
+    // The refused row comes into view; the line above the button is where the next press is.
+    if (refusedKey === '') return;
+    formRef.current
+      ?.querySelector(`[data-input-row="${refusedKey.split(',')[0]}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [refusedKey]);
   const off = sending || request.observed === undefined;
 
   const pending = useRef<string | null>(null);
@@ -179,6 +204,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
       aria-label="Secrets for a ferret"
       className="flex min-w-0 flex-col gap-3"
       data-input-secret-set=""
+      ref={formRef}
       onSubmit={event => void send(event)}
     >
       {embedded === true ? null : <h2 className="m-0 text-ui font-semibold text-fg">{who} needs secrets</h2>}
@@ -220,9 +246,9 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
           ),
         )}
       </ul>
-      {failure === null && fresh === null ? null : (
+      {failure === null && fresh === null && notSaved === null ? null : (
         <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
-          {failure ?? fresh}
+          {failure ?? fresh ?? notSaved}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -248,11 +274,28 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
             ? 'Send'
             : typedAny
               ? `Save ${secretRows.filter(r => !written.has(r.id) && filled[r.id] === true).length}`
-              : 'Send'}
+              : leftEmpty.length === 0
+                ? 'Send'
+                : leftEmpty.length === 1
+                  ? 'Send without it'
+                  : 'Send without them'}
         </Button>
       </div>
     </form>
   );
+}
+
+/** The one line above the button after a half-done press: how many were saved and which were not, by name, never a value. */
+function notSavedWords(saved: number, refused: readonly { readonly name: string; readonly exists: boolean }[]): string {
+  const names = refused.map(row => row.name);
+  const joined = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  const them = names.length === 1 ? 'it' : 'them';
+  const how = refused.every(row => row.exists)
+    ? `tick Replace and type ${them} again`
+    : refused.some(row => row.exists)
+      ? `type ${them} again, ticking Replace where it shows`
+      : `type ${them} again`;
+  return `${saved === 0 ? '' : `${saved} saved. `}${joined} ${names.length === 1 ? 'was' : 'were'} not saved: ${how}.`;
 }
 
 function statusLine(

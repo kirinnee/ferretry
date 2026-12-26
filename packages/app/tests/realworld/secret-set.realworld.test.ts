@@ -11,7 +11,8 @@
  * Every name and value is made up. With FY_SECRET_SET_SHOTS_DIR set it saves pictures (390 px, the Paint look).
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
-import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
@@ -92,17 +93,43 @@ const filesUnder = async (dir: string): Promise<string[]> => {
   }
   return found;
 };
-const standingIn = async (values: readonly string[]): Promise<string[]> => {
-  const hits: string[] = [];
-  for (const path of await filesUnder(world.daemon.home)) {
-    const bytes = await readFile(path).catch(() => undefined);
-    if (bytes === undefined) continue;
-    const text = bytes.toString('latin1');
-    const base = Buffer.from(bytes).toString('base64');
-    for (const value of values)
-      if (text.includes(value) || base.includes(Buffer.from(value).toString('base64'))) hits.push(`${path}`);
+/**
+ * Every form a value can STAND in inside a file: itself, and its base64 and base64url as they land at each of the three byte
+ * alignments (only the characters the neighbours cannot change are kept). The FILE is read as plain text and these forms are
+ * looked for in it; a file that holds the value already in base64 is found, which turning the file into base64 never does.
+ */
+const formsOf = (value: string): string[] => {
+  const forms = new Set<string>([value]);
+  for (const lead of [0, 1, 2]) {
+    const bytes = Buffer.from(`${'\0'.repeat(lead)}${value}`);
+    const whole = bytes.toString('base64').replace(/=+$/u, '');
+    const part = whole.slice([0, 2, 3][lead], bytes.length % 3 === 0 ? whole.length : whole.length - 1);
+    forms.add(part);
+    forms.add(part.replaceAll('+', '-').replaceAll('/', '_'));
   }
-  return hits;
+  return [...forms];
+};
+interface Found {
+  readonly hits: string[];
+  readonly unreadable: string[];
+  readonly read: number;
+}
+/** Searches every file under `dir` for `values`; a file that cannot be read is counted and named, never skipped in silence. */
+const standingIn = async (values: readonly string[], dir: string = world.daemon.home): Promise<Found> => {
+  const found: Found = { hits: [], unreadable: [], read: 0 };
+  for (const path of await filesUnder(dir)) {
+    const bytes = await readFile(path).catch(() => undefined);
+    if (bytes === undefined) {
+      found.unreadable.push(path.slice(dir.length));
+      continue;
+    }
+    found.read += 1;
+    const text = bytes.toString('latin1');
+    for (const value of values)
+      for (const form of formsOf(value))
+        if (text.includes(form)) found.hits.push(`${path.slice(dir.length)} (${form === value ? 'plain' : 'encoded'})`);
+  }
+  return found;
 };
 
 /** A notice may stand over the page (the passkey offer); it is waved off by its quiet button, never by a close button that could be the card's own. */
@@ -218,6 +245,14 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
   await fillBox('e', VALUES.e);
   await card$().locator('[data-input-row="region"] [role="radio"]').first().click();
   await card$().locator('[data-input-row="note"] input').fill(NOTE);
+  // A typed secret stands as dots, never as its letters.
+  await card$().locator('[data-input-row="a"]').scrollIntoViewIfNeeded();
+  expect(
+    await card$()
+      .locator('[data-input-field="a"]')
+      .evaluate(box => (box as HTMLInputElement).type),
+  ).toBe('password');
+  await shot('card-390-typed-dots');
   // THE POINT: with the keyboard still open (the box has focus), scroll to Send and prove it is whole inside the window.
   const send = card$().locator('[data-input-send]');
   await send.scrollIntoViewIfNeeded();
@@ -236,7 +271,20 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
   // The boxes are empty and no typed value stands anywhere on the page.
   const html = await page.evaluate(() => document.body.innerHTML);
   for (const value of Object.values(VALUES)) expect(html).not.toContain(value);
+  // The refused row is brought into view, and the line above the button names it (names only) and says what to do.
+  const refusedBox = await card$().locator('[data-input-row="b"]').boundingBox();
+  expect(refusedBox !== null && refusedBox.y + refusedBox.height > 0 && refusedBox.y < 500).toBe(true);
   await shot('card-390-half-done');
+  await card$().locator('[data-input-send]').scrollIntoViewIfNeeded();
+  const line = card$().locator('[data-input-failure]');
+  expect((await line.textContent())?.trim()).toBe(
+    '3 saved. DEMO_SMS_TOKEN was not saved: tick Replace and type it again.',
+  );
+  expect(await line.getAttribute('role')).toBe('alert');
+  const lineBox = await line.boundingBox();
+  expect(lineBox !== null && lineBox.y >= 0 && lineBox.y + lineBox.height <= 500).toBe(true);
+  expect((await card$().locator('[data-input-send]').textContent())?.trim()).toBe('Send without it');
+  await shot('card-390-half-done-send');
   // The ferret has been told nothing yet.
   const waited = await asFerret('POST', '/v1/agent/tools', {
     tool: 'input_wait',
@@ -273,8 +321,15 @@ test('the second press saves at once, the ferret is told, and no typed value sta
   expect(outside).toEqual([]);
   // THE SEARCH: the whole home, every file, as text and as base64 — a value anywhere but the Vault's own encrypted store is a leak.
   const where = await standingIn(Object.values(VALUES));
-  console.log(`HOME SEARCH: ${(await filesUnder(world.daemon.home)).length} files read, ${where.length} hits`);
-  expect(where).toEqual([]);
+  console.log(
+    `HOME SEARCH: ${where.read} files read, ${where.unreadable.length} unreadable (${where.unreadable.join(', ')}), ${where.hits.length} hits`,
+  );
+  expect(where.unreadable).toEqual([]);
+  expect(where.hits).toEqual([]);
+  // THE CONTROL: the same function finds the ordinary answer, which the ferret was given and which does stand in the home.
+  const control = await standingIn([NOTE]);
+  console.log(`CONTROL: "${NOTE}" found in ${control.hits.length} place(s): ${control.hits.slice(0, 4).join(', ')}`);
+  expect(control.hits.length).toBeGreaterThan(0);
 }, 600_000);
 
 test.skipIf(keep === undefined)(
@@ -298,3 +353,25 @@ test.skipIf(keep === undefined)(
   },
   120_000,
 );
+
+test('the search itself finds a value that stands plain, in base64 at each alignment and in base64url, and names a file it cannot read', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ms-search-'));
+  const value = 'made-up-control-0001';
+  const files: Record<string, string> = {
+    'plain.txt': `token=${value}`,
+    'aligned.txt': Buffer.from(`id=${value};`).toString('base64'),
+    'one-in.txt': Buffer.from(`k${value};`).toString('base64'),
+    'two-in.txt': Buffer.from(`kk${value};`).toString('base64'),
+    'url.txt': Buffer.from(`kk${value}??>>`).toString('base64').replaceAll('+', '-').replaceAll('/', '_'),
+    'absent.txt': 'nothing of it here',
+  };
+  for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
+  await writeFile(join(dir, 'locked.txt'), 'x');
+  await chmod(join(dir, 'locked.txt'), 0o000);
+  const found = await standingIn([value], dir);
+  await chmod(join(dir, 'locked.txt'), 0o600);
+  await rm(dir, { recursive: true, force: true });
+  const names = found.hits.map(hit => hit.split(' ')[0]);
+  expect(new Set(names)).toEqual(new Set(['/plain.txt', '/aligned.txt', '/one-in.txt', '/two-in.txt', '/url.txt']));
+  expect(found.unreadable).toEqual(['/locked.txt']);
+}, 60_000);
