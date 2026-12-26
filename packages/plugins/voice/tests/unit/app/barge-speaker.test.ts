@@ -22,6 +22,7 @@ function rig() {
     pause: () => effects.push('pause'),
     resume: () => effects.push('resume'),
     stop: () => effects.push('stop'),
+    retire: () => undefined,
     interruptWork: () => effects.push('interruptWork'),
   });
   let units = 0;
@@ -313,6 +314,7 @@ describe('barge-in while locked', () => {
       pause: () => effects.push('pause'),
       resume: () => effects.push('resume'),
       stop: () => effects.push('stop'),
+      retire: () => undefined,
       interruptWork: () => effects.push('interruptWork'),
     });
     for (let at = 0; at < 75; at += 1) wiring.unit(ROOM, false, true);
@@ -330,6 +332,7 @@ function workRig() {
     pause: () => effects.push('pause'),
     resume: () => effects.push('resume'),
     stop: () => effects.push('stop'),
+    retire: () => undefined,
     interruptWork: () => effects.push('interruptWork'),
   });
   for (let at = 0; at < 75; at += 1) wiring.unit(ROOM, false, true);
