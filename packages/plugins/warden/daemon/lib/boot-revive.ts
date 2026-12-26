@@ -17,6 +17,7 @@ interface BootHold {
 }
 
 const DAY_MS = 24 * 60 * 60_000;
+const SWITCH_UNREADABLE = 'the Auto-resume switch could not be read, so nothing is started yet; the Warden looks again';
 const UNCERTAIN = 'Warden was starting it when the daemon stopped, and cannot tell whether it did';
 
 /** Owed -> starting -> settled, or owed/starting -> telling -> settled. Never erase an unsettled outcome. */
@@ -91,6 +92,23 @@ export class BootRevive {
       await mark?.();
       await this.close(row);
     }
+  }
+
+  /**
+   * The Auto-resume switch could not be read, so nothing starts and the row stays owed (it is tried again every look). The lead is
+   * told once for the row, never an owner card each: the row is not closed, so the key only keeps the word from being said twice.
+   */
+  async switchUnreadable(row: BootRecoveryRow): Promise<void> {
+    await this.ports.lead?.({
+      sessionId: row.ferret,
+      causeKey: `${row.ferret}@${row.token}@switch-unreadable`,
+      cause: {
+        kind: 'died',
+        dying: 'was running when the machine restarted',
+        outcome: { status: 'left', why: { code: 'refused', reason: SWITCH_UNREADABLE } },
+      },
+      ownerFallback: false,
+    });
   }
 
   async end(row: BootRecoveryRow, key: string, reason: string, mark?: () => Promise<void>): Promise<void> {

@@ -297,6 +297,20 @@ export class WardenReviveService {
     if (switched !== true) {
       if (switched === false)
         for (const row of await this.bootRecovery.rows()) if (row.phase === 'owed') await this.bootRecovery.close(row);
+      // Unreadable (not off): the rows stay owed and nothing starts; each owed ferret's lead hears it once.
+      if (switched === undefined) {
+        let revive = none.revive;
+        for (const row of await this.bootRecovery.rows()) {
+          const said = `switch-unread:${row.ferret}@${row.token}`;
+          if (row.phase !== 'owed' || revive.refused[said] !== undefined) continue;
+          revive = { ...revive, refused: { ...revive.refused, [said]: at } };
+          // Written down first: a daemon that stops between the two says it at most once, never twice.
+          await persist(revive, []);
+          none = { ...none, revive };
+          await this.bootRecovery.switchUnreadable(row);
+        }
+        input = { ...input, revive };
+      }
       // Switched off (not merely unreadable): remember it, so a death that happens while it is off is not brought back
       // by switching it on. Written once; the next sweeps find it already there.
       const before = input.revive ?? EMPTY_REVIVE_STATE;
@@ -424,7 +438,12 @@ export class WardenReviveService {
     // A death held for a minute by a busy computer is said once: Recent actions and its lead (remembered in the state).
     for (const subject of fresh) {
       const said = `busy:${deathKey(subject)}`;
-      const busy = (subject.busyMs ?? 0) >= BUSY_WORD_AFTER_MS;
+      const reboot = subject.cause.kind === 'reboot';
+      // After a restart of the computer a hold by the CPU alone lets a start through (startGate says free), so "busy" is said
+      // only while the hold really stops it.
+      const busy =
+        (subject.busyMs ?? 0) >= BUSY_WORD_AFTER_MS &&
+        (!reboot || (this.ports.startsHeld?.() === true && this.ports.startsCpuOnly?.() !== true));
       if ((!busy && (subject.offMs ?? 0) < BUSY_WORD_AFTER_MS) || state.refused[said] !== undefined) continue;
       if (plan.refused.some(entry => entry.subject.id === subject.id)) continue;
       state = { ...state, refused: { ...state.refused, [said]: at } };
@@ -435,7 +454,7 @@ export class WardenReviveService {
         by: 'warden',
         actor: 'auto',
         outcome: 'held',
-        detail: `Crashed at ${pacificOf(instantMs(subject.diedAt) ?? nowMs)}, waits because ${busy ? 'the computer is busy' : 'the internet is down'}; goes on by itself.`,
+        detail: `${reboot ? 'Ended when the computer restarted at' : 'Crashed at'} ${pacificOf(instantMs(subject.diedAt) ?? nowMs)}, waits because ${busy ? 'the computer is busy' : 'the internet is down'}; goes on by itself.`,
       };
       actions.push(row);
       await persist(state, [row]);
@@ -680,7 +699,15 @@ export class WardenReviveService {
     // Read once per run, and only if a death needs it.
     const bootNow = (async () => await this.ports.boot?.bootId().catch((): undefined => undefined))();
     const at = isoFromMs(input.nowMs);
-    const subjects: ReviveSubject[] = [...bootSubjects];
+    // settle() has no state, so a boot-recovery ferret comes without the time it waited: the held time of its death is added here
+    // (the same record the ordinary deaths read below, keyed by the ferret and its finish time).
+    const subjects: ReviveSubject[] = bootSubjects.map(subject => {
+      const finishedAt = input.fleet.find(entry => entry.config.id === subject.id)?.state.finishedAt;
+      const waited = finishedAt === undefined ? undefined : state.held?.[`${subject.id}@${finishedAt}`];
+      return waited === undefined
+        ? subject
+        : { ...subject, busyMs: waited.busy ?? 0, awayMs: waited.gap ?? 0, offMs: waited.off ?? 0 };
+    });
     const ended: EndedDeath[] = [];
     let next = state;
     for (const view of input.fleet) {
