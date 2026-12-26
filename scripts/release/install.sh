@@ -337,7 +337,7 @@ tools_progress() {
 
 # Shows the text first, then runs it once as root (sudo asks for its password itself, on its own terminal). Whether it worked is
 # decided by looking at the computer again (find_extras), never by what the text said.
-install_extras() {
+extras_show() {
   case "${extras_pm}" in
   apt-get) tools_manager="apt" ;;
   dnf) tools_manager="dnf" ;;
@@ -347,6 +347,26 @@ install_extras() {
   echo "   The commands, the same as the app's Computer tools page shows:"
   printf '%s\n' "${tools_text}" | sed 's/^/   | /'
   echo "   \$ ${extras_elevate:+${extras_elevate} }${EXTRAS_SH} -c <the commands above>"
+}
+
+# Says in ONE line where the software comes from, before the question: the computer's own packages, and for Chrome Google's signed source.
+extras_from() {
+  case "${extras_pm}" in
+  brew) echo "ℹ️  From Homebrew." ;;
+  *)
+    from_pm="apt"
+    [ "${extras_pm}" = "dnf" ] && from_pm="dnf"
+    from_line="From this computer's own packages (${from_pm})"
+    case " ${extras_wanted} " in
+    *" chrome "*) from_line="${from_line}; Google Chrome from Google's signed source, dl.google.com" ;;
+    esac
+    echo "ℹ️  ${from_line}."
+    ;;
+  esac
+}
+
+# Runs the text shown by extras_show, once, as root.
+install_extras() {
   # shellcheck disable=SC2086 # extras_elevate is empty or the one word sudo
   ${extras_elevate} "${EXTRAS_SH}" -c "${tools_text}" </dev/null | tools_progress || true
 }
@@ -594,7 +614,8 @@ preflight() {
   # other manager and a run with nobody to ask only hear the line at the end.
   extras_ok=0
   extras_wanted=""
-  if [ -n "${extra_ids}" ] && find_extras_installer && { [ "${ASSUME_YES}" = "1" ] || open_terminal; }; then
+  # An UPDATE (Ferretry is already installed here) does not ask about the recommended tools again: the closing lines still say what is missing.
+  if [ "${update_run}" != 1 ] && [ -n "${extra_ids}" ] && find_extras_installer && { [ "${ASSUME_YES}" = "1" ] || open_terminal; }; then
     extras_for_pm
     [ -z "${extras_wanted}" ] || extras_ok=1
   fi
@@ -618,6 +639,7 @@ preflight() {
     wanted="${missing_names}"
     required_names="${missing_names}"
     if [ "${extras_ok}" = 1 ]; then
+      extras_from
       names_of "${extras_wanted}"
       echo "ℹ️  Also missing, and recommended (the install goes on without): ${names_out}."
       wanted="${wanted:+${wanted}, }${names_out}"
@@ -663,6 +685,8 @@ preflight() {
   fi
   if [ "${extras_ok}" = 1 ]; then
     extras_go=1
+    # The whole text is on the screen BEFORE sudo asks for anything.
+    extras_show
     if [ "${extras_elevate}" = "sudo" ] && open_terminal; then
       echo '   $ sudo -v'
       if ! sudo -v </dev/null; then
@@ -950,6 +974,9 @@ main() {
   tty_open=0
   no_admin=0
   installed_now=0
+  # Ferretry is already installed here: this run is an update.
+  update_run=0
+  [ ! -x "${BIN_DIR}/${BINARY}" ] || update_run=1
 
   # Where the release files come from. Only a test changes this.
   RELEASES_URL="${FY_INSTALL_RELEASES_URL:-https://github.com/${REPO}/releases}"

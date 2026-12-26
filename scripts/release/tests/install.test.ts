@@ -671,6 +671,49 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(viaNix.out).not.toContain('now?');
   });
 
+  test('before the question ONE line says where it all comes from; the whole text stands before sudo asks for anything', async () => {
+    const result = await run({ stubs: { ...root, id: 'echo 1000', sudo: 'exit 0' }, answers: 'y\n', env: EXTRAS });
+    const from = "From this computer's own packages (apt); Google Chrome from Google's signed source, dl.google.com.";
+    expect(result.out).toContain(from);
+    expect(result.out.indexOf(from)).toBeLessThan(result.out.indexOf('now?'));
+    expect(result.out.indexOf('| one git $apt install -y git')).toBeGreaterThan(-1);
+    expect(result.out.indexOf('| one git $apt install -y git')).toBeLessThan(result.out.indexOf('$ sudo -v'));
+  });
+
+  test('without Chrome among them the line names only the computer’s own packages; on a Mac it says Homebrew', async () => {
+    const home = (dir: string): void => {
+      mkdirSync(join(dir, '.nix-profile', 'bin'), { recursive: true });
+      writeExecutable(join(dir, '.nix-profile', 'bin', 'google-chrome'), 'exit 0');
+    };
+    const noChrome = await run({ stubs: { ...root }, answers: 'y\n', env: EXTRAS, prepareHome: home });
+    expect(noChrome.out).toContain("From this computer's own packages (apt).");
+    expect(noChrome.out).not.toContain('dl.google.com');
+    const mac = await run({
+      os: 'Darwin',
+      arch: 'arm64',
+      stubs: { brew: 'exit 0', 'stub-sh': STUB_SH, git: null },
+      answers: 'y\n',
+      env: { ...EXTRAS, FY_INSTALL_MAC_GIT_SHIM: '/nonexistent/git' },
+    });
+    expect(mac.out).toContain('From Homebrew.');
+  });
+
+  test('an UPDATE by the line (Ferretry is already installed here) does not ask about the recommended ones again, only says what is missing at the end', async () => {
+    const result = await run({ stubs: { ...root }, already: 'same', answers: 'y\n', env: EXTRAS });
+    expect(result.out).not.toContain('now?');
+    expect(extrasLog(result.home)).toBe('');
+    expect(result.out).toContain('Google Chrome is optional');
+    // a first install asks (the cases above), and a missing REQUIRED tool is asked as ever, update or not
+    const required = await run({
+      stubs: { ...root, tmux: null, 'apt-get': 'exit 0' },
+      already: 'same',
+      answers: 'n\n',
+      env: EXTRAS,
+    });
+    expect(required.out).toContain('Install tmux now?');
+    expect(required.out).not.toContain('Also missing, and recommended');
+  });
+
   test('a Mac with Homebrew: git and Chrome in the one question, no sign-in window (there is none for a Mac), run as the person', async () => {
     const result = await run({
       os: 'Darwin',

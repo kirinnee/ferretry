@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ToolId } from '../../../packages/plugins/onboarding/contract/index.ts';
-import { scriptFor } from '../../../packages/plugins/onboarding/daemon/lib/tool-recipes.ts';
+import { scriptFor, TOOL_INFO } from '../../../packages/plugins/onboarding/daemon/lib/tool-recipes.ts';
 
 const SCRIPT = join(import.meta.dir, '..', 'install.sh');
 const SH = Bun.which('dash') ?? '/bin/sh';
@@ -45,6 +45,25 @@ const SETS: readonly (readonly ToolId[])[] = [
   ['x11', 'fonts'],
   ['git', 'chrome', 'x11', 'fonts'],
 ];
+
+/**
+ * EVERY tool of the app's table is accounted for here: handled by this installer, asked apart (tmux, the required one, has its own
+ * logic), or left out ON PURPOSE (the extras). A tool the app adds that is in none of the three lists fails this test.
+ */
+const HANDLED = ['git', 'chrome', 'x11', 'fonts'] as const;
+const ASKED_APART = ['tmux'] as const;
+const LEFT_OUT_ON_PURPOSE = ['gh', 'jq', 'cloudflared'] as const;
+
+describe('the installer knows every required and recommended tool of the app', () => {
+  test('each tool of the table is handled, asked apart or left out on purpose, and no recommended one is left out', () => {
+    const known: readonly string[] = [...HANDLED, ...ASKED_APART, ...LEFT_OUT_ON_PURPOSE];
+    expect(Object.keys(TOOL_INFO).filter(id => !known.includes(id))).toEqual([]);
+    for (const [id, info] of Object.entries(TOOL_INFO)) {
+      if (info.need === 'extra') expect(LEFT_OUT_ON_PURPOSE as readonly string[], id).toContain(id);
+      else expect([...HANDLED, ...ASKED_APART] as readonly string[], id).toContain(id);
+    }
+  });
+});
 
 describe('the installer runs the daemon’s own text for git, Chrome and a sign-in window', () => {
   for (const [manager, key] of [
