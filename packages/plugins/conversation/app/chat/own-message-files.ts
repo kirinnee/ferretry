@@ -16,7 +16,7 @@
 import { parseMessageAttachments } from '@ferretry/core-mailbox/contract';
 
 /** One file of the message: fetchable when it has an `attachmentId`, a named chip otherwise. */
-export interface OwnMessageFile {
+interface OwnMessageFile {
   readonly filename: string;
   readonly mime: string;
   readonly attachmentId?: string;
