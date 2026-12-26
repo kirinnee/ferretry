@@ -27,7 +27,7 @@ import {
 } from '../components/runtime-controls.tsx';
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
-import { modelDisplayName, RuntimesChanged } from '../../contract/index.ts';
+import { modelWords, RuntimesChanged } from '../../contract/index.ts';
 import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
 import { callFailure, type LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
@@ -400,7 +400,7 @@ export const createRuntimePicker = (
       },
     };
     const modelName = (id: string): string =>
-      modelDisplayName(
+      modelWords(
         id,
         (labels?.choices ?? []).map(choice => ({ id: choice.value, label: choice.label })),
       );
