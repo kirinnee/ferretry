@@ -112,7 +112,7 @@ const formsOf = (value: string): string[] => {
 interface Found {
   readonly hits: string[];
   readonly unreadable: string[];
-  readonly read: number;
+  read: number;
 }
 /** Searches every file under `dir` for `values`; a file that cannot be read is counted and named, never skipped in silence. */
 const standingIn = async (values: readonly string[], dir: string = world.daemon.home): Promise<Found> => {
