@@ -17,7 +17,7 @@ describe('what Access contributes for pairing', () => {
     expect(manifest.ui?.settings?.some(tab => tab.id === 'devices')).toBe(true);
   });
 
-  it('the shell registers /pair from the daemon-less factory and only that', () => {
+  it('the shell registers /pair and /start from the daemon-less factory and only those', () => {
     const entry = {
       id: 'access',
       title: 'Access',
@@ -36,7 +36,7 @@ describe('what Access contributes for pairing', () => {
       },
     } as unknown as DaemonlessPorts);
     expect(registered.failures).toEqual([]);
-    expect([...registered.views.keys()]).toEqual(['access.pair']);
+    expect([...registered.views.keys()]).toEqual(['access.pair', 'access.start']);
   });
 
   it('builds a half per machine whose panels and tab are drawn from its own client', () => {
@@ -48,7 +48,7 @@ describe('what Access contributes for pairing', () => {
     });
     expect(Object.keys(built.panels ?? {})).toContain('new-devices');
     expect(Object.keys(built.settings ?? {})).toEqual(['devices', 'grants', 'security', 'audit']);
-    expect(Object.keys(built.screens ?? {})).toEqual(['pair']);
+    expect(Object.keys(built.screens ?? {})).toEqual(['pair', 'start']);
   });
 });
 

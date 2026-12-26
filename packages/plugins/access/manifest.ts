@@ -296,7 +296,11 @@ export default definePlugin({
   ui: {
     // Daemon-less on purpose: the page a pairing link opens on a device that has no daemon yet (first contact is direct).
     // `chrome: 'none'`: drawn alone like the first run it is reached from (no drawer, bars or side column); the page carries its own Back.
-    screens: [screen('pair', { path: '/pair', daemonless: true, chrome: 'none' })],
+    screens: [
+      screen('pair', { path: '/pair', daemonless: true, chrome: 'none' }),
+      // The stepper that takes a person from "which computer" to a paired browser, where the static get-started page used to be. It takes no link: a pairing link goes to `/pair`.
+      screen('start', { path: '/start', daemonless: true, chrome: 'none' }),
+    ],
     settings: [
       settingsTab('devices', { icon: 'smartphone', group: 'devices-access', label: 'Devices', order: 20 }),
       // v4's order: Devices, then the limits that explain a refused control, then passkeys, then the log.

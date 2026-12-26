@@ -7,6 +7,7 @@ import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { Spinner } from '@ferretry/app/ui';
 import { Check, ChevronRight, ExternalLink, Lock, SlidersHorizontal, TriangleAlert, Zap } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useId, useRef, useState } from 'react';
+import { withWalkedSteps } from '../setup-flow/walked-steps.ts';
 import {
   type ExpressTool,
   type Have,
@@ -73,11 +74,16 @@ function Go({
 /** The login an earlier try had to leave on the computer, if any: every page of Express says it under its content. */
 export const LeftBehind = createContext<string | undefined>(undefined);
 
+/** The labels of the /start steps already walked, drawn in front of Express's own bar (empty: the bar is Express's three alone). */
+export const WalkedBefore = createContext<readonly string[]>([]);
+
 function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
   const login = useContext(LeftBehind);
+  const progress = withWalkedSteps(props.progress, useContext(WalkedBefore));
   return (
     <StepPageFrame
       {...props}
+      {...(progress === undefined ? {} : { progress })}
       {...(login === undefined
         ? {}
         : {
