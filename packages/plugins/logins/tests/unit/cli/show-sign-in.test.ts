@@ -82,4 +82,12 @@ describe('fy show sign-in', () => {
     expect(`${said}${String(refused)}`).not.toContain('@');
     expect(String((await run(['x'])).refused)).toContain('There is no login yet.');
   });
+
+  it("passes an address a ferret was given on to the person's screen: its own list holds no email, the screen's does", async () => {
+    const { refused, said } = await run(['ada@studio.example'], login({ email: undefined }));
+    expect(refused).toBeUndefined();
+    expect(said).toBe(
+      'Asked on the screen: this chat shows the person the login called "ada@studio.example", if there is one.',
+    );
+  });
 });

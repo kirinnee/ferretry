@@ -60,6 +60,10 @@ export interface ScreenName {
   readonly also?: string;
 }
 
+/** A screen name in one line, where a line is all there is room for: "ada@studio.example · Studio Co". */
+export const screenTitle = (name: ScreenName): string =>
+  [name.name, name.own, name.also].filter((part): part is string => part !== undefined).join(' · ');
+
 /**
  * The screen names of a list of logins, in the same order. Two logins of one program with one email are told apart by a quiet second
  * tag (the person's label, else "2", "3"); one with a label of its own and an email keeps it small beside the email.

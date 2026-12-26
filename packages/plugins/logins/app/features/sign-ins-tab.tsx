@@ -24,7 +24,7 @@ import {
   loginExplanation,
   loginGroups,
   loginHarnesses,
-  loginTitles,
+  loginScreenTitles,
   loginUse,
   plural,
   refusedKey,
@@ -691,7 +691,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
     );
 
   const { list } = state;
-  const titles = loginTitles(list);
+  const titles = loginScreenTitles(list);
   const login = detail === null ? undefined : list.logins.find(item => item.id === detail);
   if (login !== undefined)
     return (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { chipNames, planOfHarness, screenNames } from '../../../contract/login-names.ts';
+import { chipNames, planOfHarness, screenNames, screenTitle } from '../../../contract/login-names.ts';
 import type { LoginView } from '../../../contract/wire.ts';
 
 /** Only what a name is made of: the rest of a login is never read. */
@@ -109,5 +109,13 @@ describe('screenNames: the name a person reads on a screen', () => {
   it('names a program that has no words of its own by its allowance', () => {
     expect(chipNames([login({ harness: 'antigravity' }), login({ harness: 'kiro' })])).toEqual(['Antigravity', 'Kiro']);
     expect(planOfHarness('dsh')).toBe('dsh');
+  });
+});
+
+describe('screenTitle: a screen name on one line', () => {
+  it("joins the email with the person's own word, or with the second tag", () => {
+    expect(screenTitle({ name: 'kim@example.com' })).toBe('kim@example.com');
+    expect(screenTitle({ name: 'kim@example.com', own: 'laptop' })).toBe('kim@example.com · laptop');
+    expect(screenTitle({ name: 'kim@example.com', also: 'Studio Co' })).toBe('kim@example.com · Studio Co');
   });
 });
