@@ -267,6 +267,32 @@ describe('the deck', () => {
     }
   });
 
+  it('in that sheet a menu over the item keeps the arrow keys, and Escape on "All sorted" closes the deck alone', async () => {
+    const restore = wide();
+    try {
+      let closed = 0;
+      const root = await open(worldOf(choice(1), choice(2)), () => {
+        closed += 1;
+      });
+      root.setAttribute('role', 'dialog');
+      await click(root, '[data-ask-more]');
+      await key(root, 'ArrowLeft');
+      expect(count(root), 'the menu is open: its keys').toBe('1 of 2');
+      await click(document.body, { text: 'Skip' });
+      await settle();
+      await key(root, 'ArrowLeft');
+      expect(root.querySelector('[data-deck-done]')).not.toBeNull();
+      const pressed = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      await interact(() => void root.querySelector('[data-deck]')?.dispatchEvent(pressed));
+      expect(closed).toBe(1);
+      // Used up here: the sheet around it leaves such an Escape alone, so the Agenda stays open.
+      expect(pressed.defaultPrevented).toBe(true);
+      root.removeAttribute('role');
+    } finally {
+      restore();
+    }
+  });
+
   it('shows one card at a time, "1 of 2", and the card is the ask page', async () => {
     const root = await open(worldOf(choice(1), choice(2)));
     expect(count(root)).toBe('1 of 2');
