@@ -114,7 +114,10 @@ test('only the exact start/restart descriptors waive fleet.configure step-up; ev
         text: async () => '',
       },
     });
-    if (['POST /v1/restarts', 'POST /v1/ferrets'].includes(descriptor.key)) expect(decision.outcome).toBe('admitted');
+    // A route whose whole demand is the grant (a device that only reads and chats answers nothing) asks a connector nothing more.
+    if (descriptor.capability?.grantOnly === true) expect(decision.outcome).toBe('admitted');
+    else if (['POST /v1/restarts', 'POST /v1/ferrets'].includes(descriptor.key))
+      expect(decision.outcome).toBe('admitted');
     else
       expect(decision).toMatchObject({
         outcome: 'refused',

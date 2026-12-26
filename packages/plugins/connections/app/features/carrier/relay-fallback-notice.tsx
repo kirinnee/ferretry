@@ -79,15 +79,17 @@ export function relayFallbackLine(line: string, daemons: readonly PairedDaemon[]
 /**
  * A background view, mounted once per paired daemon where Connections may run: it draws the line while that daemon is
  * carried by the paired direct address, and nothing otherwise. It follows the router, so the line goes the moment the
- * relay answers again. It speaks only on a settings screen (where connection matters); on every other page the
- * connection simply works and the page stays clean. With no router mounted (a harness) it speaks.
+ * relay answers again. J6 (UI pass, 26 Dec 2026): it draws NO banner in Settings or anywhere else: the connection works, so it
+ * is no news, and the same sentence was stacked up to twice over the first lines of Settings. Home's foot line and Settings ›
+ * Connection (its card says the sentence itself) still tell it; a computer that does NOT answer has its own lines
+ * (the dead-computer bar, the offline line), which this view never covered. With no router mounted (a harness) it speaks.
  */
 export function relayFallbackView(router: () => Pick<CarrierRouter, 'subscribe' | 'relayFallback'> | undefined) {
   return function RelayFallbackWatcher({ daemon }: BackgroundViewProps) {
     const held = router();
     const daemons = usePairedDaemons();
     const where = useOptionalRouter()?.route.kind;
-    const matters = where === undefined || where === 'device-settings' || where === 'daemon-settings';
+    const matters = where === undefined;
     const read = () => held?.relayFallback(daemon);
     const measured = useSyncExternalStore(listener => held?.subscribe(listener) ?? (() => undefined), read, read);
     const line = relayLineToSay(measured, daemons, daemon);

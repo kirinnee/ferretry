@@ -1,7 +1,12 @@
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { type BrowserEngine as BrowserEngineId, DEFAULT_BROWSER_ENGINE } from '../../contract/index.ts';
 import type { BrowserHost } from '../adapters/host.ts';
-import { agentBrowserArguments, BrowserControlError, selectChromeExecutable } from './control/index.ts';
+import {
+  agentBrowserArguments,
+  BrowserControlError,
+  findChromeProgram,
+  selectChromeExecutable,
+} from './control/index.ts';
 
 /**
  * THE ENGINE SEAM: what the launcher needs from a browser engine, and nothing else of it.
@@ -24,15 +29,33 @@ export interface BrowserEngine {
   command: typeof agentBrowserArguments;
 }
 
+/** Where this host looks for a Chrome: the home folder, the PATH and the package managers it has, from the environment a launch is given. */
+const chromeSearchOf = (
+  host: Pick<BrowserHost, 'which'>,
+  environment: Readonly<Record<string, string | undefined>>,
+) => ({
+  home: environment.HOME,
+  path: environment.PATH,
+  available: (command: string) => host.which(command, environment.PATH) !== undefined,
+});
+
+/**
+ * Whether a launch right now would find a Chrome program: the SAME look, with the same environment (`FY_CHROME_BIN`, `PATH`), as the
+ * launch itself. Read at the moment it is asked, never kept.
+ */
+export function chromeIsHere(
+  host: Pick<BrowserHost, 'platform' | 'exists' | 'which'>,
+  environment: Readonly<Record<string, string | undefined>>,
+): boolean {
+  const search = chromeSearchOf(host, environment);
+  return findChromeProgram(host.platform, environment.FY_CHROME_BIN, host.exists, search) !== undefined;
+}
+
 /** Google Chrome before Chromium, or `FY_CHROME_BIN`: the one engine the machine has always run. */
 export const chromiumEngine: BrowserEngine = {
   id: 'chromium',
   executable: (host, environment) =>
-    selectChromeExecutable(host.platform, environment.FY_CHROME_BIN, host.exists, {
-      home: environment.HOME,
-      path: environment.PATH,
-      available: command => host.which(command, environment.PATH) !== undefined,
-    }),
+    selectChromeExecutable(host.platform, environment.FY_CHROME_BIN, host.exists, chromeSearchOf(host, environment)),
   version: async (spawn, executable) => {
     const ran = await spawn.run(executable, ['--version']);
     const version = ran.stdout.trim();
