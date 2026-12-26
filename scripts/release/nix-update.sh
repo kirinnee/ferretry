@@ -45,6 +45,11 @@ main() {
   trap 'exit 129' HUP
   trap 'exit 143' TERM
   case "${mode}" in update | back) ;; *) fail "say what to do at the end of the line: update, or back" ;; esac
+  # The time of the commit of the programs this one comes from: only digits, or the line is refused before it starts.
+  if [ -n "${FY_UPDATE_STAMP+x}" ]; then
+    case "${FY_UPDATE_STAMP}" in '' | 0* | *[!0-9]*) fail "FY_UPDATE_STAMP must be a time in seconds, digits only, not ${FY_UPDATE_STAMP}" ;; esac
+    [ "${#FY_UPDATE_STAMP}" -le 12 ] || fail "FY_UPDATE_STAMP must be a time in seconds, digits only, not ${FY_UPDATE_STAMP}"
+  fi
 
   home="${FY_HOME:-${HOME}/.ferretry}"
   refusal="this is not a Nix install of Ferretry 5"
@@ -85,6 +90,16 @@ main() {
 entry_fact() {
   FY_JSON="${scratch}/profile.json" FY_ENTRY="${entry}" nix eval --impure --raw --expr \
     "let e = (builtins.fromJSON (builtins.readFile (builtins.getEnv \"FY_JSON\"))).elements.\${builtins.getEnv \"FY_ENTRY\"}; in $1" 2>/dev/null || true
+}
+
+# When the newest version of the flake was made (its commit's time), read by nix itself. Empty when it cannot be read, and also when
+# GitHub did not answer and nix took what it knew before: an old answer must never say "you have the newest".
+newest_made() {
+  warning="$(nix flake metadata --refresh --json "$1" 2>&1 >"${scratch}/flake.json")" || return 0
+  ! grep -E 'using cached version|continuing with the most recent version' >/dev/null <<<"${warning}" || return 0
+  made="$(FY_JSON="${scratch}/flake.json" nix eval --impure --raw --expr \
+    'toString (builtins.fromJSON (builtins.readFile (builtins.getEnv "FY_JSON"))).lastModified' 2>/dev/null || true)"
+  case "${made}" in '' | *[!0-9]*) ;; *) printf %s "${made}" ;; esac
 }
 
 # The program the profile holds at this moment.
@@ -210,6 +225,16 @@ update() {
 
   # Built BEFORE anything stops: a failing build costs nothing, and the pause is short.
   flake="$(entry_fact e.originalUrl)#$(entry_fact e.attrPath)"
+  # Never backwards: asked to move on from programs of a known time, it takes only a version made AFTER it, and looks before the build.
+  if [ -n "${FY_UPDATE_STAMP:-}" ]; then
+    newest="$(newest_made "${flake%%#*}")"
+    [ -n "${newest}" ] || fail "could not read when the newest version was made, so nobody knows whether it is newer than yours"
+    if [ "${newest}" -le "${FY_UPDATE_STAMP}" ]; then
+      is_running || off=yes
+      said="You already have the newest version of ${flake}. Nothing was changed."
+      return 0
+    fi
+  fi
   built="$(nix build --no-link --print-out-paths --refresh "${flake}")"
   if [ "${built}" = "${held}" ]; then
     # So it is after a run that was cut off (power, a closed window) between the upgrade and the start.
