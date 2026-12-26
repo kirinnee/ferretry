@@ -194,12 +194,19 @@ describe.skipIf(!on)('the dead-computer walk', () => {
       }, fragment);
       step = 'press Connect';
       await page.getByRole('button', { name: 'Connect' }).click({ timeout: 30_000 });
+      step = 'wait for the page to leave /pair';
+      // A pairing lands on the paired toast or on onboarding; either way the path leaves /pair. A passkey offer may stand first.
       const offer = page.locator('[data-first-passkey-offer]');
-      step = 'wait for the passkey offer or the paired toast';
-      await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 40_000 });
-      if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
-      step = 'wait for the paired toast';
-      await page.locator('[data-paired-toast]').waitFor({ timeout: 40_000 });
+      const deadline = performance.now() + 60_000;
+      while (new URL(page.url()).pathname === '/pair' && performance.now() < deadline) {
+        if (await offer.isVisible().catch(() => false))
+          await page
+            .getByRole('button', { name: 'Not now' })
+            .click({ timeout: 10_000 })
+            .catch(() => undefined);
+        await sleep(250);
+      }
+      if (new URL(page.url()).pathname === '/pair') throw new Error('the page never left /pair');
     } catch (error) {
       const words = await page
         .evaluate(() => document.body.innerText.replace(/\s+/gu, ' ').slice(0, 300))
@@ -296,10 +303,17 @@ describe.skipIf(!on)('the dead-computer walk', () => {
               // The living one is paired FIRST so the dead one is the one the app opens on (the newest pairing).
               if (two) living = await boot({ name: 'Birch', version: app, registry });
               dead = await boot({ name: 'Maple', version, registry });
-              context = await browser.newContext({ ...VIEWPORTS[vp], serviceWorkers: 'block' });
+              context = await browser.newContext({ ...VIEWPORTS[vp], serviceWorkers: 'allow' });
               const setup = await context.newPage();
               if (living !== undefined) await pair(siteOrigin, setup, living);
               await pair(siteOrigin, setup, dead);
+              // The worker installs the whole release before it takes over: the app then opens from this device whatever the machine does.
+              await setup
+                .waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
+                  timeout: 180_000,
+                  polling: 500,
+                })
+                .catch(() => undefined);
               await setup.close();
               const page = await context.newPage();
               const start = performance.now();
