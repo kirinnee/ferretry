@@ -31,6 +31,7 @@ import {
   nearLimitSubjects,
   nearNoRoomWords,
   nearTargets,
+  pickMostRoomNear,
 } from './auto-move-near.ts';
 import type { AgentJob, FleetRuntimeView, PackFleetFacts } from './foreign.ts';
 import {
@@ -134,6 +135,14 @@ const isTerminalLogin = (runtime: FleetRuntimeView, facts: PackFleetFacts): bool
 const askable = (runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts): readonly FleetRuntimeView[] =>
   runtimes.filter(runtime => !isTerminalLogin(runtime, facts));
 
+/** The targets a ferret of `source` may be moved to by itself: a marked pair, never the terminal's own sign-in. Nothing here asks for a number. */
+const markedPairs = (
+  runtimes: readonly FleetRuntimeView[],
+  facts: PackFleetFacts,
+  source: string,
+): readonly FleetRuntimeView[] =>
+  runtimes.filter(runtime => !isTerminalLogin(runtime, facts) && allowedMove(facts, source, runtime) !== undefined);
+
 /**
  * The targets a move can use right now: a marked pair (the ferret's login and the target), never the terminal's own sign-in, and a number
  * that is there (no `noFreshReading`). One login whose read fails must not hold back the one that has a good number.
@@ -143,12 +152,7 @@ const usableNow = (
   facts: PackFleetFacts,
   source: string,
 ): readonly FleetRuntimeView[] =>
-  runtimes.filter(
-    runtime =>
-      !isTerminalLogin(runtime, facts) &&
-      allowedMove(facts, source, runtime) !== undefined &&
-      noFreshReading(runtime, facts) === undefined,
-  );
+  markedPairs(runtimes, facts, source).filter(runtime => noFreshReading(runtime, facts) === undefined);
 
 /** What a ferret of an ended login is told while the ask for numbers is paused for the hour and no marked login has a number. */
 const HOLD_WORDS =
@@ -1172,29 +1176,46 @@ export class WardenAutoMoveService {
       const untried = ready.filter(runtime => !hasFailed(failed, runtime));
       // A marked target with a fresh number comes first (and the spread is among THEM): one login whose number stays old, because its
       // read fails, must neither hold the others back (the pause below) nor be picked for the room its old number shows (a question).
-      const usable = subject.near === undefined ? usableNow(untried, facts, subject.agent) : [];
+      // Near the limit the target was already judged by its OWN 90 s rule (`nearTargets`): usableNow's 30 s rule would put a marked login
+      // whose number is a minute old behind an unmarked one, and an unmarked one is a question. So the marked pairs come first here too.
+      const usable =
+        subject.near === undefined
+          ? usableNow(untried, facts, subject.agent)
+          : markedPairs(untried, facts, subject.agent);
+      // No marked pair can take it now. Nothing is asked (an unmarked login must not turn it into a question) when a marked login
+      // with room (1) is held back only because it took another ferret in this sweep: the next look moves this one; or (2) has a
+      // number that is only too old because the ask for numbers is paused for the MINUTE: the next look asks for it. The pause of the
+      // HOUR leaves the question as it is.
+      if (subject.near !== undefined && usable.length === 0) {
+        const markedWaiting = markedPairs(
+          nearTargets(askable(ranked.ready, facts), facts, subject, config, new Set()).filter(
+            runtime => !hasFailed(failed, runtime),
+          ),
+          facts,
+          subject.agent,
+        );
+        const markedOld =
+          asked.paused === 'minute'
+            ? markedPairs(
+                ranked.ready.filter(runtime => nearNumberOld(runtime, facts) === true),
+                facts,
+                subject.agent,
+              )
+            : [];
+        if (markedWaiting.length > 0 || markedOld.length > 0) return { memory, moved: false };
+      }
       const first =
         usable.length > 0
-          ? pickSpread(usable, facts, wave?.placed ?? this.lookPlaced)
+          ? subject.near === undefined
+            ? pickSpread(usable, facts, wave?.placed ?? this.lookPlaced)
+            : pickMostRoomNear(usable, facts)
           : untried.length > 0
             ? pickSpread(untried, facts, wave?.placed ?? this.lookPlaced)
             : untriedFirst(ready, failed)[0];
       if (first === undefined) {
-        // A login that took another ferret in this sweep is a wait for the next sweep's fresh reading, not "no room".
+        // (A marked login that took another ferret in this sweep, or whose number is only too old for the minute, is a wait for the
+        // next look, not "no room": that is decided above, before any login is picked.)
         if (subject.near !== undefined) {
-          if (nearTargets(askable(ranked.ready, facts), facts, subject, config, new Set()).length > 0)
-            return { memory, moved: false };
-          // The number of a marked login is only too old because the ask is paused for a minute: say nothing, the next look asks.
-          if (
-            asked.paused === 'minute' &&
-            ranked.ready.some(
-              runtime =>
-                !isTerminalLogin(runtime, facts) &&
-                facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true &&
-                nearNumberOld(runtime, facts) === true,
-            )
-          )
-            return { memory, moved: false };
           // The terminal's own sign-in is never read before a move, so without a number that is there it is no target: no move, and
           // ONE line to the lead (no question to the owner) that says why.
           const terminal = ranked.ready.find(runtime => isTerminalLogin(runtime, facts));
