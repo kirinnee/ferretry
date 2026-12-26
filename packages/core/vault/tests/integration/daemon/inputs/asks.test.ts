@@ -276,6 +276,33 @@ describe('InputAsksAdapter: a request is said once', () => {
   });
 });
 
+describe('InputAsksAdapter: when Asks holds no card, or cannot take a word', () => {
+  it('a waiting request whose card is gone gets a new one at the start, and the new card is the one remembered', async () => {
+    const { asks } = vaultAsks();
+    const remembered: string[] = [];
+    const adapter = new InputAsksAdapter(asks, {
+      promptOf: async () => undefined,
+      currentCard: async () => ({ sessionId: 'f1', card: card('request1'), id: 'A9' as AgendaId, pending: true }),
+      rememberCard: async state => void remembered.push(state.id),
+    });
+    expect(await adapter.reconcile('request1')).toBe('A1' as AgendaId);
+    expect(remembered).toEqual(['A1']);
+  });
+
+  it('a hand-over whose notice is refused is swallowed: it resolves, after one try', async () => {
+    let attempts = 0;
+    const down = {
+      notify: async () => {
+        attempts += 1;
+        throw new Error('asks is down');
+      },
+    } as unknown as AsksApiV2;
+    const adapter = new InputAsksAdapter(down, { promptOf: async () => undefined });
+    await expect(adapter.handOver('f1', 'key-1', 'Ferretry stopped asking for codes.')).resolves.toBeUndefined();
+    expect(attempts).toBe(1);
+  });
+});
+
 describe('InputAsksAdapter.sweep: a restart closes the requests that ended while the daemon was down', () => {
   const states = async (asks: AsksApiV2, ids: readonly string[]) =>
     await Promise.all(ids.map(async id => (await asks.show(id as never))?.state));
