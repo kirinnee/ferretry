@@ -201,3 +201,13 @@ export class LazyJournals implements RunJournals {
 
 /** The disk the holder's output takes is given back in batches of about this much, and at rest (only up to what is settled). */
 export const ERASE_EVERY_BYTES = 1024 * 1024;
+
+/** The updates that are the agent at work: only these are a sign that it has read a prompt (the rest it says by itself, at any time). */
+export const WORK_UPDATES: ReadonlySet<string> = new Set([
+  'user_message_chunk',
+  'agent_message_chunk',
+  'agent_thought_chunk',
+  'tool_call',
+  'tool_call_update',
+  'plan',
+]);

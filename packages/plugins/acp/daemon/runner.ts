@@ -60,6 +60,7 @@ import {
   type HeldDeps,
   SAID,
   withoutPrompt,
+  WORK_UPDATES,
 } from './held-runs.ts';
 import type { ChildLedger } from './adapters/children.ts';
 import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
@@ -865,11 +866,16 @@ export class AcpRunner implements Runner, AcpApi {
     }
     const envelope = UpdateParamsSchema.safeParse(params);
     if (!envelope.success || envelope.data.sessionId !== live.sessionId) return;
-    live.sign = true;
+    // Only words of WORK are a sign: an agent sends its commands, mode and usage by itself, before it has read any prompt.
+    const spoken = WORK_UPDATES.has((envelope.data.update as { sessionUpdate?: string }).sessionUpdate ?? '');
+    if (spoken) live.sign = true;
     // The agent has spoken since the prompt: the run remembers it (in this line's own commit), so no restart ever doubts the prompt again.
-    live.steps?.change(run =>
-      run.prompt === undefined || run.prompt.heard === true ? run : { ...run, prompt: { ...run.prompt, heard: true } },
-    );
+    if (spoken)
+      live.steps?.change(run =>
+        run.prompt === undefined || run.prompt.heard === true
+          ? run
+          : { ...run, prompt: { ...run.prompt, heard: true } },
+      );
     const meta = metaOf(params, envelope.data.update);
     // During the handshake only a numbered update counts: a resumed agent re-sends what a restart cut off, nothing else is expected.
     if (live.starting && meta.seq === undefined) return;

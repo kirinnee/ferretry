@@ -338,3 +338,38 @@ describe('a long prompt is never doubted after a clean restart', () => {
     expect(errorsOf(journals).some(record => record.message.includes('cut off'))).toBe(true);
   });
 });
+
+describe('only words of work are a sign that a prompt arrived', () => {
+  test('a commands update read after the join is no sign: "not sure it arrived" is said', async () => {
+    const { w, journals } = await open(undefined, 150);
+    const handle = await started(w, {
+      prompts: [
+        [
+          { update: { sessionUpdate: 'available_commands_update', availableCommands: [] } },
+          { wait: 4_000 },
+          { end: 'end_turn' },
+        ],
+      ],
+    });
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(() => journals.steps.some(step => step.run.prompt?.sent === false));
+    // The disk as it was when the daemon died: the prompt committed, nothing after it.
+    const at = journals.steps.findIndex(step => step.run.prompt?.sent === false);
+    const kept = journals.steps.slice(0, at + 1);
+    await w.runner.shutdown();
+    journals.runs.set(FERRET, {
+      ...(kept.at(-1) as (typeof kept)[number]).run,
+      prompt: { ...(kept.at(-1)?.run.prompt as never) },
+    });
+    journals.chat.set(
+      FERRET,
+      kept.flatMap(step => [...step.records]),
+    );
+    const next = w.restarted();
+    next.boot();
+    await next.attach(handle, undefined, undefined, FERRET);
+    await until(() =>
+      (journals.chat.get(FERRET) ?? []).some(record => record.kind === 'error' && record.message.includes('not sure')),
+    );
+  });
+});
