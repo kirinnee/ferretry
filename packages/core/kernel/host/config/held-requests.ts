@@ -729,6 +729,8 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
           continue;
         }
         const kept = setTracked.get(named.ferret);
+        // A second pass over the SAME open item (Asks failed half way at boot): it is the one kept, never ended.
+        if (kept?.id === row.id) continue;
         if (kept !== undefined && kept.n >= named.n) {
           await end(asks, entry, 'cleared');
           continue;
@@ -1009,11 +1011,13 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
             mine.filter(result => outcomes.includes(result.outcome)).map(result => result.path);
           const approved = say(['confirmed']);
           const refused = say(['discarded']);
-          const waiting = say(['changed', 'gone', 'alone', 'cannot', 'refused']);
+          const waiting = say(['changed', 'alone', 'cannot', 'refused']);
+          const gone = say(['gone']);
           const parts = [
             approved.length === 0 ? '' : `approved ${String(approved.length)} (${approved.join(', ')})`,
             refused.length === 0 ? '' : `refused ${String(refused.length)} (${refused.join(', ')})`,
             waiting.length === 0 ? '' : `left ${String(waiting.length)} waiting (${waiting.join(', ')})`,
+            gone.length === 0 ? '' : `${String(gone.length)} no longer held (${gone.join(', ')})`,
           ].filter(part => part !== '');
           const text = `The owner decided on the ${String(mine.length)} held changes you made: ${parts.join('; ')}. Read them with config_read before you rely on them.`;
           const lines = mine

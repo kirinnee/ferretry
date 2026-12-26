@@ -269,6 +269,37 @@ describe('who made it survives a restart', () => {
     expect(second.raiser.about({ path: 'logins/b.yaml', etag: 'e-b' }).set).toBe('f-wren');
   });
 
+  test('a sweep that fails half way and runs again does not end the open item it already kept', async () => {
+    const first = harness();
+    first.raiser.start();
+    for (const name of ['a', 'b']) await first.write(ferret('f-wren'), `logins/${name}.yaml`, `e-${name}`);
+    for (const name of ['c', 'd']) await first.write(ferret('f-otter'), `logins/${name}.yaml`, `e-${name}`);
+    await first.advance(SET_QUIET_MS + 1);
+    expect(first.fake.asks.map(ask => ask.state)).toEqual(['open', 'open']);
+    // The daemon restarts and Asks fails once while the second item is read: the first pass stops half way, the next one runs again.
+    const real = first.fake.api.show.bind(first.fake.api);
+    let failed = false;
+    (first.fake.api as { show: typeof real }).show = async ref => {
+      if (ref === 'A2' && !failed) {
+        failed = true;
+        throw new Error('Asks is busy');
+      }
+      return await real(ref);
+    };
+    const second = harness({ kept: [...first.kept], shared: first.fake, held: [...first.held] });
+    second.raiser.start();
+    await second.settle();
+    await second.advance(120_000);
+    await second.settle();
+    expect(failed).toBe(true);
+    // Both items are still the open ones, none ended as cleared.
+    expect(first.fake.asks.map(ask => [ask.state, ask.ended])).toEqual([
+      ['open', undefined],
+      ['open', undefined],
+    ]);
+    expect(first.fake.asks).toHaveLength(2);
+  });
+
   test('a file of makers that cannot be read leaves each file alone, its maker not known', async () => {
     const h = harness({
       keptBroken: true,
