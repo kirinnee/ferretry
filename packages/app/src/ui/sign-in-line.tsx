@@ -168,7 +168,7 @@ export function SignInLine({
       {/* The words on the left and the two buttons on the right in ONE line; on a phone the buttons go under, half the width each. */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <p className="m-0 min-w-0 flex-1 basis-56 text-ui leading-base text-fg">{words}</p>
-        <div className="flex w-full gap-2 sm:w-auto" data-sign-in-line-buttons="">
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto" data-sign-in-line-buttons="">
           {refusal !== undefined ? (
             <Button type="button" variant="secondary" onClick={onRetry} data-sign-in-try-again="">
               Try again
@@ -178,7 +178,7 @@ export function SignInLine({
               <Button
                 type="button"
                 variant={opened ? 'secondary' : 'primary'}
-                className="min-w-0 flex-1 sm:flex-none"
+                className="flex-auto sm:flex-none"
                 icon={<ExternalLink size={16} />}
                 busy={busy}
                 busyLabel={busyLabel}
@@ -190,7 +190,7 @@ export function SignInLine({
               <Button
                 type="button"
                 variant="secondary"
-                className="min-w-0 flex-1 sm:flex-none"
+                className="flex-auto sm:flex-none"
                 icon={copied ? <Check size={16} /> : <Link2 size={16} />}
                 busy={busy}
                 busyLabel={busyLabel}

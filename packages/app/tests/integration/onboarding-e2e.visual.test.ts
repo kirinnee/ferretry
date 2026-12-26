@@ -63,6 +63,18 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
         worst = Math.max(worst, bottom - box.getBoundingClientRect().bottom);
       }
     }
+    // The whole CARD: its lower edge stands above the top of the foot (Next), and nothing inside the card's list is cut by its own box.
+    const list = document.querySelector<HTMLElement>('.fy-cl__list');
+    if (list !== null) {
+      worst = Math.max(worst, list.scrollHeight - list.clientHeight);
+      worst = Math.max(worst, list.getBoundingClientRect().bottom - next.getBoundingClientRect().top);
+    }
+    // A button's icon stands INSIDE its box (never on the edge, half outside).
+    for (const button of document.querySelectorAll<HTMLElement>('[data-sign-in-open], [data-sign-in-copy-link]')) {
+      const icon = button.querySelector<HTMLElement>('.kt-btn__lead')?.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      if (icon !== undefined) worst = Math.max(worst, box.left - icon.left, icon.right - box.right);
+    }
     return Math.ceil(worst);
   });
   if (shotsDir !== '') {
