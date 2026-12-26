@@ -65,7 +65,8 @@ const PASSWORD_PAUSE = minutes(15);
 const PAUSED = (until: Instant, now: Instant): string =>
   `Too many wrong passwords. Try again in ${Math.max(1, Math.ceil((epochMs(until) - epochMs(now)) / 60_000))} minutes.`;
 /** What sudo says (LC_ALL=C) when the password it was given is wrong; any other refusal is not counted. */
-const WRONG_PASSWORD_SAID = /incorrect password attempt|Sorry, try again/i;
+const WRONG_PASSWORD_SAID =
+  /incorrect password attempt|incorrect authentication attempt|Sorry, try again|Authentication failed/i;
 const SUDO_REFUSED = 'The system did not let the install start. Nothing was changed.';
 const COULD_NOT_TELL = 'Ferretry could not tell whether it is here.';
 

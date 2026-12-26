@@ -20,12 +20,17 @@ press**.
   route is `noStore` and is never kept by the kernel for a replay. The byte buffer the daemon built is overwritten as soon as
   sudo has begun (or at the child's end). **Declared GAP:** the request body's JavaScript string cannot be overwritten; it
   lives in the daemon's memory until the garbage collector frees it, as any request body does.
-- **Wrong passwords.** Said plainly; three wrong ones start a 15-minute pause counted in the daemon. Another refusal (not
+- **One line is one guess.** A password with a line break, a carriage return or a NUL is refused before anything starts (it would give sudo several tries in one press).
+- **Wrong passwords.** Said plainly (sudo and sudo-rs words both); three wrong ones start a 15-minute pause counted in the daemon, which the page states as a clock time and ends by reading the machine again. Another refusal (not
   in the sudoers file, a password is not wanted) is not counted and shows only the line for the person's own terminal.
 - **The field.** Uncontrolled (the page never holds the text), emptied on Send, when the page goes to the background, when
   it goes away and after two minutes without an answer.
 - **The other way.** Beside the field, always: "Or paste this into your own terminal" with the one line and Copy.
 
-A marker-password test (`tests/sit/tools-password.sit.test.ts`) types a made-up password into a real daemon with a stand-in
-`sudo` and searches the child's `/proc` entries, the whole home, the log and the answers for it.
+A marker-password test (`tests/sit/tools-password.sit.test.ts`) runs the real installer and the real system adapter over a REAL
+child process with a stand-in `sudo`, types a made-up password, and searches the child's `/proc` entries, the folders it ran in, the
+answers and the security-log entries for it. The same file also starts a real daemon with a stand-in `sudo` and `apt-get` and says
+the same of its home, log and answers; **on a computer with Nix that daemon shows no password field and never starts sudo** (Nix wins:
+it only says the line), so there that half proves only that nothing leaks and not the field. The real sudo's own words (sudo,
+sudo-rs, Debian, Fedora) were asked on real systems and are held by rows of `tools-install.test.ts`.
 Agent programs still never use sudo ([account model §8.6](../design/account-model.md)).

@@ -2,6 +2,7 @@
  * WHAT THE TOOLS PAGE DECIDES from one read of the machine and the install job (pure: no React, no clock). The same decisions draw
  * the first-run page and the Settings tab, so the two never say different things.
  */
+import { zonedWords } from '@ferretry/std';
 import {
   byHandAll,
   type InstallJob,
@@ -173,7 +174,10 @@ export const failedIds = (job: InstallJob): readonly ToolId[] =>
 export const PASSWORD_WORDS = 'Your password goes to sudo on this computer once and is not kept.';
 export const PASSWORD_LABEL = 'Password';
 export const OWN_TERMINAL_WORDS = 'Or paste this into your own terminal';
-export const PAUSED_WORDS = 'Too many wrong passwords. You can try again in 15 minutes, or use your own terminal.';
+export const PAUSED_WORDS = 'Too many wrong passwords. Try again a little later, or use your own terminal.';
+/** The pause with the clock time it ends at, in the app's own time words (never "in 15 minutes": that is false ten minutes later). */
+export const pausedWords = (untilMs: number, zone: string): string =>
+  `Too many wrong passwords. You can try again at ${zonedWords(untilMs, zone)}, or use your own terminal.`;
 export const TIMED_OUT_WORDS = 'Ended after two minutes without an answer. Nothing was changed.';
 /** After this long with the field open and nothing sent, it is emptied and closed. */
 export const PASSWORD_IDLE_MS = 120_000;

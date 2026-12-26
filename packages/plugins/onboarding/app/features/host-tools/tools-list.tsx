@@ -38,6 +38,7 @@ import {
   PASSWORD_LABEL,
   PASSWORD_WORDS,
   PAUSED_WORDS,
+  pausedWords,
   SUDO_LINE,
   TIMED_OUT_WORDS,
   wrongPasswordWords,
@@ -275,10 +276,24 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
   // Stable between renders (the frame's button effect depends on it): it changes only when the machine's read or the ticks change.
   const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked)), [view, ticked]);
   const finished = job?.state === 'finished' ? job : undefined;
-  const paused = view?.password?.pausedUntil !== undefined || finished?.refused === 'paused';
-  /** The field is there when sudo asks for a password, something can be pressed and no pause or running job stands in the way. */
+  /** The pause is the DAEMON's: only what the machine's reading says ends it (and a job that says "paused" is a reason to read again). */
+  const pausedUntil = view?.password?.pausedUntil;
+  const pauseSaid = finished?.refused === 'paused';
+  const paused = pausedUntil !== undefined || pauseSaid;
+  /** What a press would send right now: the ticked tools, or the failed ones of the last job; only tools Ferretry has a command for. */
+  const hasCommand = (id: ToolId): boolean => {
+    const get = view?.tools.find(row => row.id === id)?.get;
+    return get !== undefined && 'command' in get;
+  };
+  const sendable: readonly ToolId[] = finished !== undefined ? failedIds(finished).filter(hasCommand) : pick;
+  /** The field (and its words and its two minutes) exist only where there is something to press. */
   const fieldShown =
-    view?.password !== undefined && !paused && !timedOut && (job === undefined || finished !== undefined) && !running;
+    view?.password !== undefined &&
+    !paused &&
+    !timedOut &&
+    sendable.length > 0 &&
+    (job === undefined || finished !== undefined) &&
+    !running;
   const needsSecret = fieldShown && !filled;
   const phase: Phase =
     view === undefined
@@ -303,6 +318,42 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       clear();
     };
   }, []);
+  // A pause the page was told of by a job but not yet by the machine: read once more (once per job). A pause with its end time: read again
+  // when that moment comes, and the field is back.
+  const pauseRead = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!pauseSaid || pausedUntil !== undefined || finished === undefined || pauseRead.current === finished.id) return;
+    pauseRead.current = finished.id;
+    read().then(
+      next => setResult({ kind: 'view', view: next }),
+      () => undefined,
+    );
+  }, [pauseSaid, pausedUntil, finished, read]);
+  useEffect(() => {
+    if (pausedUntil === undefined) return;
+    const timer = setTimeout(
+      () => {
+        read().then(
+          next => {
+            setResult({ kind: 'view', view: next });
+            // the pause is over: the job's old "paused" no longer hides the field
+            if (next.password?.pausedUntil === undefined)
+              setJob(old => {
+                if (old === undefined) return old;
+                const cleaned = { ...old };
+                delete cleaned.refused;
+                delete cleaned.triesLeft;
+                return cleaned;
+              });
+          },
+          () => undefined,
+        );
+      },
+      Math.max(0, Date.parse(pausedUntil) - Date.now()) + 300,
+    );
+    return () => clearTimeout(timer);
+  }, [pausedUntil, read]);
+
   const restartIdle = useCallback((): void => {
     clearTimeout(idle.current);
     idle.current = setTimeout(() => {
@@ -358,7 +409,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       </div>
     );
 
-  const runs = whatRuns(view, ticked);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const runs = whatRuns(view, finished !== undefined ? failedIds(finished) : ticked);
   /** The one line for the person's own terminal that does the same as the press. */
   const ownLine = byHandAll(view, pick);
   const missingAny = view.tools.some(row => row.state === 'missing');
@@ -516,7 +568,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       ) : null}
       {paused ? (
         <p className="m-0 text-cell text-err" role="alert" data-tools-paused="">
-          {PAUSED_WORDS}
+          {pausedUntil === undefined ? PAUSED_WORDS : pausedWords(Date.parse(pausedUntil), zone)}
         </p>
       ) : null}
       {timedOut ? (
@@ -527,8 +579,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       {fieldShown && view.password !== undefined ? (
         <div className="flex min-w-0 flex-col gap-2" data-tools-password="">
           <p className="m-0 text-cell text-fg">
-            These commands run on <strong>{view.password.computer}</strong> as <strong>{view.password.user}</strong>,
-            through sudo. {PASSWORD_WORDS}
+            sudo on <strong>{view.password.computer}</strong> asks for the password of{' '}
+            <strong>{view.password.user}</strong>. The commands below then run as root. {PASSWORD_WORDS}
           </p>
           <label className="text-cell font-medium text-fg" htmlFor="tools-password-field">
             {PASSWORD_LABEL}
@@ -568,7 +620,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
           )}
         </div>
       ) : null}
-      {runs === undefined || job !== undefined ? null : (
+      {runs === undefined || (job !== undefined && !fieldShown) ? null : (
         <details className="min-w-0" data-tools-what-runs="" open={fieldShown || undefined}>
           <summary className="cursor-pointer text-cell text-muted">What runs</summary>
           <div className="mt-2 flex min-w-0 flex-col gap-2">

@@ -106,7 +106,13 @@ export const ToolsInstallRequestSchema = z.strictObject({
    * The computer's password, only when `GET` said sudo asks. It goes into the stdin of ONE sudo and nowhere else: never trimmed
    * (no `.trim()`, no transform), never stored, logged, audited or answered back.
    */
-  password: z.string().min(1).max(1024).optional(),
+  password: z
+    .string()
+    .min(1)
+    .max(1024)
+    // ONE guess per press: a line break would give sudo two or three tries in one request. The sentence names no value.
+    .refine(value => !/[\n\r\0]/u.test(value), 'A password is one line.')
+    .optional(),
 });
 export type ToolsInstallRequest = z.infer<typeof ToolsInstallRequestSchema>;
 
