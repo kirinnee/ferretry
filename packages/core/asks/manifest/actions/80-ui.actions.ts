@@ -11,6 +11,8 @@ export default manifestFragment({
       screen('inbox', {
         path: 'inbox',
         title: 'Inbox',
+        // An overlay like the Agenda's page it stands in for: the same frame, head and way back, with the Agenda on or off.
+        layer: 'overlay',
         nav: { label: 'Inbox', icon: 'inbox', order: 11, insteadOf: 'agenda.agenda' },
       }),
     ],

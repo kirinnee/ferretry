@@ -2,7 +2,7 @@
  * THE ONE INBOX WHILE THE AGENDA IS SWITCHED, in a real phone-sized Chrome over the real daemon: the Inbox entry stays where it is, the page under it
  * changes by itself (the Agenda's list with Requests first -> the plain list of what waits on the owner -> the Agenda's list again), with no reload.
  *
- * The words are made up. With FY_INBOX_SWITCH_SHOTS_DIR set it also saves a picture of each of the three states at 390.
+ * The words are made up. With FY_INBOX_SWITCH_SHOTS_DIR set it also saves a picture of each of the three states at 390 and at 1280, in the look the app opens on.
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
@@ -36,11 +36,17 @@ const closeBanners = async (): Promise<void> => {
   }
 };
 
+/** A picture of the page as it stands, at 390 and then at 1280 (the viewport goes back to the phone's). */
 const shot = async (name: string): Promise<void> => {
   if (shots === undefined) return;
   await closeBanners();
   await sleep(600);
-  await page.screenshot({ path: `${shots}/${name}.png` });
+  await page.screenshot({ path: `${shots}/${name}-390.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await sleep(1_200);
+  await page.screenshot({ path: `${shots}/${name}-1280.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sleep(800);
 };
 
 /** Switches the Agenda plugin and, when the daemon asks to take its dependents (or needs) along, says yes. */
@@ -101,8 +107,18 @@ afterAll(async () => {
 const WITH_AGENDA = '[data-asks-page]';
 const WITHOUT_AGENDA = '[data-waiting-on-you]';
 
-/** The Inbox entry of the menu (the drawer on a phone): where it leads, read with the drawer open and shut again. */
+/** Goes to another page of the app WITHOUT loading the document again (the router listens to the history). */
+const goInApp = async (path: string): Promise<void> => {
+  await page.evaluate(target => {
+    window.history.pushState({}, '', target);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+  await sleep(1_500);
+};
+
+/** The Inbox entry of the menu (the drawer on a phone): where it leads, read from the ferret list with the drawer open and shut again. */
 const inboxEntry = async (): Promise<string | null> => {
+  await goInApp(`/d/${encodeURIComponent(world.daemonId)}/ferrets`);
   await page.click('button[aria-label="Menu"]');
   await page.waitForSelector('nav[data-nav="dock"] .fy-nav__item', { timeout: 30_000 });
   const entry = page.locator('nav[data-nav="dock"] .fy-nav__item', { hasText: 'Inbox' });
@@ -112,12 +128,7 @@ const inboxEntry = async (): Promise<string | null> => {
   return href;
 };
 
-const openInbox = async (): Promise<void> => {
-  await page.click('button[aria-label="Menu"]');
-  await page.locator('nav[data-nav="dock"] .fy-nav__item', { hasText: 'Inbox' }).first().click();
-};
-
-test('the Inbox entry stays, and its page follows the Agenda switch on -> off -> on with no reload', async () => {
+test('the Inbox entry stays, and the open page follows the Agenda switch on -> off -> on with no reload', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(inboxUrl());
   await page.locator('[data-ask]').first().waitFor({ timeout: 90_000 });
@@ -126,28 +137,20 @@ test('the Inbox entry stays, and its page follows the Agenda switch on -> off ->
   await page.waitForSelector(WITH_AGENDA, { timeout: 60_000 });
   expect((await page.locator('.fy-asks__title').first().innerText()).trim()).toBe('Inbox');
   await shot('switch-1-agenda-on');
-  const entryOn = await inboxEntry();
-  expect(entryOn).toMatch(/\/agenda$/u);
   // A marker that a reload would clear: the pages change under it, the document is never loaded again.
   await page.evaluate(() => {
     (window as unknown as { __noReload: boolean }).__noReload = true;
   });
 
+  // THE PAGE IS OPEN while the switch is thrown: it becomes the plain list by itself.
   await switchAgenda('off');
-  // The entry stays (one Inbox) and now leads to the plain list; the menu follows the switch by itself.
-  await sleep(2_000);
-  let entryOff = await inboxEntry();
-  for (let tries = 0; tries < 20 && !/\/inbox$/u.test(entryOff ?? ''); tries += 1) {
-    await sleep(3_000);
-    entryOff = await inboxEntry();
-  }
-  expect(entryOff, 'the entry leads to the Inbox without an Agenda').toMatch(/\/inbox$/u);
-  await openInbox();
-  await page.waitForSelector(WITHOUT_AGENDA, { timeout: 60_000 });
+  await page.waitForSelector(WITHOUT_AGENDA, { timeout: 90_000 });
   expect((await page.locator('h1').first().innerText()).trim()).toBe('Inbox');
   expect(await page.locator(WITH_AGENDA).count()).toBe(0);
   await sleep(1_000);
   await shot('switch-2-agenda-off');
+  // The one menu entry stays and leads to the page without an Agenda.
+  expect(await inboxEntry()).toMatch(/\/inbox$/u);
 
   await switchAgenda('on');
   let entryBack = await inboxEntry();
@@ -156,7 +159,7 @@ test('the Inbox entry stays, and its page follows the Agenda switch on -> off ->
     entryBack = await inboxEntry();
   }
   expect(entryBack, "the entry leads to the Agenda's Inbox again").toMatch(/\/agenda$/u);
-  await openInbox();
+  await goInApp(`/d/${encodeURIComponent(world.daemonId)}/agenda`);
   await page.waitForSelector(WITH_AGENDA, { timeout: 60_000 });
   expect(await page.locator(WITHOUT_AGENDA).count()).toBe(0);
   await sleep(1_000);
