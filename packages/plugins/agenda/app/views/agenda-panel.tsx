@@ -8,21 +8,19 @@ import { useCallback } from 'react';
 import { AskRowView } from '../features/agenda/ask-row.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
-import { useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
 import { ferretLabel } from '../lib/ferret-names.ts';
 import { groupAsks } from '../lib/group-asks.ts';
-import { useRouter } from '../shell.ts';
+import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 
 function FerretAsks({ runtime, ferret }: { readonly runtime: AgendaRuntime; readonly ferret: string }) {
-  const { navigate } = useRouter();
-  const links = useAgendaLinks();
+  const { open: openItem } = useAgendaOverlay();
   const daemon = runtime.connection.daemonId;
   const { list, names } = useAskList(runtime, ferretQuery(ferret));
   const open = useCallback(
-    (row: { readonly id: string }, board: string) => navigate(links.askInChat(daemon, board, row.id)),
-    [navigate, links, daemon],
+    (row: { readonly id: string }, board: string) => openItem({ daemon, ferret: board, ask: row.id, alone: true }),
+    [openItem, daemon],
   );
   // A refused read is said, never drawn as an empty agenda: "nothing asked" and "could not read" are different facts.
   if (list.failed && list.rows.length === 0)

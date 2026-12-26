@@ -14,6 +14,8 @@ export interface AgendaOpenTarget {
   /** With `ask`: the ferret whose item it is. */
   readonly ferret?: string;
   readonly ask?: string;
+  /** With `ask`: the item and nothing behind it but the page (Back from it leads to the chat, not to the list). */
+  readonly alone?: true;
 }
 
 export function useAgendaOverlay(): {
@@ -30,7 +32,7 @@ export function useAgendaOverlay(): {
     (target: AgendaOpenTarget): void => {
       if (target.ask !== undefined && target.ferret !== undefined) {
         // From a list already open the item is one step on; from anywhere else the list goes first, so Back leads to it.
-        if (!inside) navigate(links.agenda(target.daemon));
+        if (!inside && target.alone !== true) navigate(links.agenda(target.daemon));
         navigate(links.ask(target.daemon, target.ferret, target.ask), onItem ? { replace: true } : {});
       } else if (!inside) navigate(links.agenda(target.daemon));
     },

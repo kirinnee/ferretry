@@ -75,6 +75,8 @@ describe('the agenda items that rest on their ferret', () => {
         row({ id: 'a5', ref: '^A5', type: 'topic' }),
         row({ id: 'a6', ref: '^A6', raisedBy: 'daemon' }),
         row({ id: 'a7', ref: '^A7', from: undefined }),
+        // Answered, with its ferret's result on it: it sleeps, and nobody is told that it is stuck.
+        row({ id: 'a8', ref: '^A8', type: 'agenda' }),
       ]),
       new NoticeEntries(),
     );

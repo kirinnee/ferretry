@@ -59,6 +59,15 @@ describe('useAgendaOverlay', () => {
     expect(window.location.pathname, 'from the list, Back is the list, not the page').toBe('/d/d1/agenda');
   });
 
+  it('opens an item ALONE when asked: one Back step is the page, not the list', async () => {
+    const hook = await draw();
+    await interact(() => hook().open({ daemon: 'd1', ferret: 'f1', ask: 'A3', alone: true }));
+    expect(window.location.pathname).toBe('/d/d1/agenda/f1/A3');
+    await interact(() => window.history.back());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(window.location.pathname).toBe('/d/d1/page');
+  });
+
   it('goes from item to item without piling up steps: the next item replaces the open one', async () => {
     const hook = await draw();
     await interact(() => hook().open({ daemon: 'd1', ferret: 'f1', ask: 'A3' }));

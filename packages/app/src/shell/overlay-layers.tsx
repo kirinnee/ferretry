@@ -46,6 +46,8 @@ const underOf = (over: OverlayRoute, held: HeldPage | undefined): HeldPage =>
 
 /** Closes the overlay it is drawn in (nothing outside one). */
 const CloseOverlay = createContext<(() => void) | undefined>(undefined);
+/** For a harness that draws an overlay's content without the frame: what close does. */
+export const CloseOverlayProvider = CloseOverlay.Provider;
 export const useCloseOverlay = (): (() => void) | undefined => useContext(CloseOverlay);
 
 /**

@@ -1,6 +1,6 @@
 /**
- * THE TWO PANELS BESIDE A FERRET'S CHAT (G1): its agenda grouped by whose turn it is, and the one line above the composer
- * that counts what needs the owner and opens the oldest such ask.
+ * THE TWO PANELS BESIDE A FERRET'S CHAT (G1): its agenda grouped by whose turn it is, and the chip above the composer that counts
+ * that list's groups and opens the list upward out of itself, over the messages.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -99,8 +99,15 @@ describe('a ferret’s agenda panel', () => {
   });
 });
 
-describe('the agenda line above the composer', () => {
+describe('the agenda chip above the composer', () => {
   const line = (root: HTMLElement) => root.querySelector('[data-agenda-line]');
+  const sheet = (root: HTMLElement) => root.querySelector('[data-agenda-drawer]');
+  const chipOf = async (rows: readonly ReturnType<typeof row>[]) => {
+    const table = tableOf(askWorld({ '': page([...rows]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    return { table, root: await draw(<Panel {...props('ferret-1')} />) };
+  };
 
   it('draws nothing without a ferret, or for an empty one', async () => {
     const Panel = createAgendaLinePanel(tableOf(askWorld({ '': page(MIXED) }), DAEMON).runtime);
@@ -109,16 +116,122 @@ describe('the agenda line above the composer', () => {
     expect((await draw(<Panel {...props('')} />)).innerHTML).toBe('');
   });
 
-  it('counts what needs the owner, and a tap opens the OLDEST such ask on its own page', async () => {
+  it('is a button that counts the list’s groups, and a tap opens the ferret’s LIST over the chat, never another page', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(line(root)?.textContent).toBe('Agenda · 2 need you');
-    // The ferret's own list, no names read for a line that never says them.
+    const chip = line(root) as HTMLButtonElement;
+    expect(chip.tagName).toBe('BUTTON');
+    expect(chip.textContent).toBe('Agenda · 2 need you');
+    expect(chip.getAttribute('aria-label')).toBe('Agenda: 2 need you, 1 with the ferret');
+    expect(chip.getAttribute('data-tone')).toBe('needs');
+    // The ferret's own list, read ONCE, and no names for a chip that never says them.
+    expect(listRequests(table)).toBe(1);
     expect(table.routes).not.toContain('GET /v1/ferrets');
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+    expect(sheet(root)).toBeNull();
+    const before = here();
     await click(root, '[data-agenda-line]');
+    expect(sheet(root)?.id).toBe(chip.getAttribute('aria-controls') ?? 'none');
+    expect(sheet(root)?.querySelector('h2')?.textContent).toBe('Agenda2 need you');
+    expect(here(), 'the chat’s own address').toBe(before);
+    expect(chip.getAttribute('aria-expanded')).toBe('true');
+    // The list draws what the chip counted: it asks the machine for nothing more.
+    expect(listRequests(table)).toBe(1);
+    await click(root, '[data-agenda-line]');
+    expect(sheet(root)).toBeNull();
+  });
+
+  it('lists every row it counted, group by group, what waits longest first, and a row opens its item', async () => {
+    const { root } = await chipOf([
+      ...MIXED,
+      row(7, { title: 'Water runs', from: 'ferret-1', waiting: 'ferret' }),
+      row(8, { title: 'Put off', from: 'ferret-1', waiting: 'snoozed', snoozedUntil: '2026-12-10T17:00:00.000Z' }),
+      row(9, { title: 'For you to know', from: 'ferret-1', type: 'notice' }),
+      row(10, { title: 'It wrote back', from: 'ferret-1', type: 'agenda', waiting: 'ferret' }),
+      row(11, { title: 'Now, please', from: 'ferret-1', urgency: 3, at: '2026-12-09T11:00:00.000Z' }),
+    ]);
+    expect(line(root)?.textContent).toBe('Agenda · 3 need you, 1 urgent · 1 new answer');
+    await click(root, '[data-agenda-line]');
+    const drawn = [...(sheet(root)?.querySelectorAll('[data-asks-group]') ?? [])].map(group => [
+      group.getAttribute('data-asks-group'),
+      group.querySelector('.fy-asks__count')?.textContent,
+      [...group.querySelectorAll('.fy-ask-row__title')].map(title => title.textContent),
+    ]);
+    expect(drawn).toEqual([
+      ['needs-you', '3', ['Now, please', 'Pick a size', 'Pick a colour']],
+      ['answers', '1', ['It wrote back']],
+      ['waiting', '2', ['Water runs', 'Build runs']],
+      ['later', '1', ['Put off']],
+      ['info', '1', ['For you to know']],
+    ]);
+    await click(root, '[data-agenda-drawer] [data-ask="A2"] button');
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A2`);
+  });
+
+  it('closes by its X, by Escape and by a press above the message box, never by a press on the message box', async () => {
+    const { root } = await chipOf([MIXED[0] as never]);
+    const press = (clientY: number) =>
+      interact(() => {
+        const event = new Event('pointerdown', { bubbles: true });
+        Object.assign(event, { clientY });
+        document.body.dispatchEvent(event);
+      });
+    const openList = async () => {
+      await click(root, '[data-agenda-line]');
+      expect(sheet(root)).not.toBeNull();
+    };
+    await openList();
+    // One group has no heading of its own.
+    expect(root.querySelector('.fy-asks__group-title')).toBeNull();
+    await click(root, '[data-agenda-drawer-close]');
+    expect(sheet(root)).toBeNull();
+    await openList();
+    await interact(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(sheet(root)).toBeNull();
+    expect(document.activeElement, 'focus is back on the chip').toBe(line(root));
+    await openList();
+    await press(10_000);
+    expect(sheet(root)).not.toBeNull();
+    await press(-1);
+    expect(sheet(root)).toBeNull();
+  });
+
+  it('says so in the list when nothing in it needs the owner', async () => {
+    const { root } = await chipOf([MIXED[2] as never]);
+    await click(root, '[data-agenda-line]');
+    expect(sheet(root)?.querySelector('h2')?.textContent).toBe('AgendaNothing needs you');
+  });
+
+  it('starts closed on another ferret, and does not spring open again after its last item was done', async () => {
+    const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    await click(root, '[data-agenda-line]');
+    expect(sheet(root)).not.toBeNull();
+    let clear = (): void => undefined;
+    await interact(() => {
+      clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
+    });
+    expect(line(root)).toBeNull();
+    expect(sheet(root)).toBeNull();
+    await interact(() => clear());
+    expect(line(root)).not.toBeNull();
+    expect(sheet(root)).toBeNull();
+  });
+
+  it('says an urgent item in words, not by colour alone', async () => {
+    const table = tableOf(
+      askWorld({ '': page([row(1, { from: 'ferret-1', urgency: 3 }), MIXED[1] as never]) }),
+      DAEMON,
+    );
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    expect(line(root)?.textContent).toBe('Agenda · 2 need you, 1 urgent');
+    expect(line(root)?.getAttribute('data-tone')).toBe('urgent');
   });
 
   it('says “1 needs you” for one', async () => {
@@ -129,14 +242,16 @@ describe('the agenda line above the composer', () => {
     expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
   });
 
-  it('counts what is open, and opens the first, when only the ferret has a turn', async () => {
-    const table = tableOf(askWorld({ '': page([MIXED[2] as never]) }), DAEMON);
+  it('counts the ITEMS, and stays quiet, when only the ferret has a turn', async () => {
+    const table = tableOf(
+      askWorld({ '': page([MIXED[2] as never, row(7, { from: 'ferret-1', waiting: 'ferret' }) as never]) }),
+      DAEMON,
+    );
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(line(root)?.textContent).toBe('Agenda · 1 open');
-    await click(root, '[data-agenda-line]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
+    expect(line(root)?.textContent).toBe('Agenda · 2 with the ferret');
+    expect(line(root)?.getAttribute('data-tone')).toBe('quiet');
   });
 
   // A ferret waiting on a harness dialog has the harness's own card in its chat WHILE that card is shown; only then does the line
@@ -172,9 +287,6 @@ describe('the agenda line above the composer', () => {
     try {
       const root = await draw(<Panel {...props('ferret-1')} />);
       expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
-      // A tap opens the oldest ask that is NOT the dialog's.
-      await click(root, '[data-agenda-line]');
-      expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1`);
     } finally {
       await interact(() => clear());
     }

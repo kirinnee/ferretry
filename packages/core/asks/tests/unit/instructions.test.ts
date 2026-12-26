@@ -41,7 +41,10 @@ describe('the Asks instructions', () => {
       'is a rule: `fy agenda rule add "<their whole sentence>"`',
       'What you learn from a correction is a lesson.',
       'Only a sign-in or a setting they asked for is pressed in the chat.',
-      'What you know is still weak stands on it too.',
+      'What is still weak stands on it too.',
+      // An answered item wakes for a new question only, and that question is never a second item.
+      'An answered item sleeps, a result never wakes it.',
+      'Ask anew on that same item (`put`), not beside it.',
       'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',
       'Before you end the turn',
