@@ -14,6 +14,7 @@ import type { PairedDaemon } from '../daemons/daemon-list.ts';
 import { isFetchedMethod, ownPath } from '../loading/path-guard.ts';
 import type { FetchedPluginPort } from '../loading/wall.ts';
 import { type PasskeyHandler, type PasskeyNeed, type PromptOrigin, requestOrigin } from '../passkey/passkey.ts';
+import { FROZEN_ROUTES } from './frozen-routes.ts';
 import { backoffKey, StepUpBackoff } from './step-up-backoff.ts';
 import { confirmedSocket } from './confirmed-socket.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
@@ -1116,6 +1117,12 @@ export class DaemonClient {
     }, wait);
   }
 
+  /** Blocked only because the two sides are different builds: the plugin is there and on. */
+  #otherBuild(id: string): boolean {
+    const standing = this.standing(id);
+    return standing.state === 'blocked' && (standing.reason === 'different' || standing.reason === 'core');
+  }
+
   #allowed(id: string): boolean {
     return this.standing(id).state === 'allowed';
   }
@@ -1130,7 +1137,14 @@ export class DaemonClient {
    * of them can hold it up. A background read that waited steps back until the others have been sent; it is checked after that.
    * A background WRITE keeps its place: a press that came after a kept message must not reach the machine before it.
    */
-  async #admit(caller: string, owner: string, introduces = false, atOnce = false, stepsBack = false): Promise<void> {
+  async #admit(
+    caller: string,
+    owner: string,
+    route: string,
+    introduces = false,
+    atOnce = false,
+    stepsBack = false,
+  ): Promise<void> {
     const listed = (): boolean => this.#inventory !== undefined && !this.#provisional;
     // A list that could not be read says nothing either: its next read may need the same carrier.
     const early = introduces && caller === owner && (!listed() || saidNothing(this.#inventory));
@@ -1144,7 +1158,9 @@ export class DaemonClient {
     // A machine that refused this device, or is not the one paired, is not asked again, whatever list was held.
     if (this.#refused) throw deviceRefused();
     if (early) return;
-    for (const id of new Set([caller, owner])) if (!this.#allowed(id)) throw paused(id, this.standing(id));
+    for (const id of new Set([caller, owner]))
+      if (!this.#allowed(id) && !(FROZEN_ROUTES.has(route) && this.#otherBuild(id)))
+        throw paused(id, this.standing(id));
   }
 
   async #call<Answer>(
@@ -1215,7 +1231,7 @@ export class DaemonClient {
     // Every write, a background one too: its sender knows that it failed and tries again (the chat's outbox), and one that hung
     // could not be taken back. And a read a person pressed for.
     const atOnce = requestOrigin(method) !== 'background' || (!background && init.quiet === false);
-    await this.#admit(caller, owner, init.introduces, atOnce, background && !atOnce);
+    await this.#admit(caller, owner, route, init.introduces, atOnce, background && !atOnce);
     // The outbox tries again by its own clock, up to once a second: a dial each time would spend the relay's count for this page.
     if (atOnce && background && this.#away)
       throw new DaemonCallError(0, CARRIER_OUTAGE_CODE, CARRIER_OUTAGE_SENTENCE, undefined, true, undefined, 'unsent');
@@ -1255,7 +1271,7 @@ export class DaemonClient {
       origin,
       unasked && read && !exempt && this.#lockedAnswer !== undefined ? this.#lockedAnswer : await this.#sent(request),
       async () => {
-        await this.#admit(caller, owner, init.introduces, atOnce);
+        await this.#admit(caller, owner, route, init.introduces, atOnce);
         return await this.#sent(request);
       },
       init.signal,

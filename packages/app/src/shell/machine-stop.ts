@@ -71,7 +71,7 @@ export interface StopFacts {
 
 /** One way to update: a question the reader answers by knowing how they installed, what it does, and the one line. */
 export interface StopWay {
-  readonly id: 'installer' | 'nix';
+  readonly id: 'installer' | 'nix' | 'here';
   /** When this way is the right one, e.g. "You installed with Nix". */
   readonly heading: string;
   /** What the line does, in plain words (and nothing the line does not do). */
@@ -132,12 +132,17 @@ export function nixWay(name: string, entry: string): StopWay {
       command: nixUpdateWithCopy(entry),
     };
   } catch {
-    return {
-      id: 'nix',
-      heading: 'You installed with Nix',
-      note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
-    };
+    return nixSteps(name);
   }
+}
+
+/** The Nix way in words, where no ready line fits. */
+function nixSteps(name: string): StopWay {
+  return {
+    id: 'nix',
+    heading: 'You installed with Nix',
+    note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
+  };
 }
 
 /**
@@ -346,6 +351,41 @@ export function describeStop(facts: StopFacts): MachineStop {
         reference: 'Reference: no pairing for this address.',
       };
   }
+}
+
+/** Whether this page is about a machine that is, or may be, behind: only there its update door is asked. */
+export const mayBeBehind = (facts: StopFacts): boolean =>
+  facts.kind === 'needs-update' && facts.sameVersion !== undefined;
+
+/**
+ * The ways to show once the machine's update door has said how it was installed: the one that fits, instead of a question. A machine that
+ * can be updated by a press (and so has `fy update`) shows that command under the button. Without a door, or one that names no way the
+ * page knows, both ways stay as they were.
+ */
+export function waysOfDoor(
+  stop: MachineStop,
+  name: string | undefined,
+  door: { readonly can: string; readonly way: string } | undefined,
+): MachineStop {
+  if (door === undefined || stop.ways === undefined) return stop;
+  const { check: _check, ...known } = stop;
+  const rest = { ...known, reference: stop.reference.replace(`${ENTRY_NAME_HINT} `, '') };
+  if (door.can === 'press')
+    return {
+      ...rest,
+      ways: [
+        {
+          id: 'here',
+          heading: 'Or in a terminal',
+          note: `The same on ${the(name)} itself:`,
+          command: UPDATE_DAEMON_COMMAND,
+        },
+      ],
+    };
+  if (door.way === 'mac') return { ...rest, ways: stop.ways.filter(way => way.id === 'installer') };
+  // The Nix line is for Linux: a Mac gets the steps in words.
+  if (door.way === 'mac-nix') return { ...rest, ways: [nixSteps(the(name))] };
+  return stop;
 }
 
 /**

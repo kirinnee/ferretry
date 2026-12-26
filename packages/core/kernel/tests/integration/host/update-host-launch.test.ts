@@ -56,6 +56,55 @@ describe('updateHostFor with the real detached spawn', () => {
     expect((await stat(log)).mode & 0o777).toBe(0o600);
   });
 
+  test('a preview update gets only the listed variables, and is known to the next daemon by its own process until it ends', async () => {
+    const home = await scratch();
+    const bin = await scratch();
+    await writeFile(
+      `${bin}/fy`,
+      '#!/bin/bash\necho "args:$*"\nenv\nuntil [ -e "$FY_HOME/end" ]; do sleep 0.05; done\n',
+    );
+    await chmod(`${bin}/fy`, 0o755);
+    const daemon = () =>
+      updateHostFor({
+        home,
+        binary: 'fy',
+        release: '5.0.0',
+        process: {
+          argv0: `${bin}/fyd`,
+          execPath: `${bin}/fyd`,
+          main: '/$bunfs/root/fyd',
+          workingDirectory: '/',
+          platform: 'linux',
+        },
+        environment: {
+          PATH: '/usr/bin:/bin',
+          HOME: '/home/anna',
+          FY_INSTALL_RELEASES_URL: 'https://elsewhere.example',
+          FY_DAEMON_BIN: '/tmp/other',
+          BASH_ENV: '/tmp/other',
+          NIX_CONFIG: 'x',
+        },
+      })('updates', FILES);
+    expect(await daemon().previewRun()).toBeUndefined();
+    expect(await daemon().launchPreview()).toEqual({ kind: 'started' });
+    // Another daemon, as the one that comes up while the script still works: it holds no child and knows it all the same.
+    const next = daemon();
+    expect((await next.previewRun())?.alive).toBe(true);
+    const log = `${home}/state/updates/update.log`;
+    await until(async () => (await readFile(log, 'utf8').catch(() => '')).includes('FY_HOME='));
+    const text = await readFile(log, 'utf8');
+    expect(text).toContain(`args:update --run --yes --report ${home}/state/updates/update/report.json\n`);
+    expect(text).toContain('HOME=/home/anna');
+    expect(text).not.toMatch(/elsewhere|FY_DAEMON_BIN|BASH_ENV|NIX_CONFIG/u);
+    await writeFile(`${home}/end`, '');
+    await until(async () => (await next.previewRun())?.alive === false);
+    // The number alone is not the process: one that is used again is another one.
+    const run = `${home}/state/updates/update/preview-run.json`;
+    const at = (JSON.parse(await readFile(run, 'utf8')) as { at: string }).at;
+    await writeFile(run, JSON.stringify({ pid: process.pid, start: '1', at }));
+    expect(await next.previewRun()).toEqual({ at, alive: false });
+  });
+
   test("a restart starts the client's own daemon restart as a real detached child, logged privately; no client beside it is a failed launch", async () => {
     const home = await scratch();
     const bin = await scratch();

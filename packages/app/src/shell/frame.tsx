@@ -235,7 +235,7 @@ export function Frame() {
                         <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
                       </PluginLayoutHost>
                     ) : (
-                      <MachineStopPage daemon={daemon} facts={stop} />
+                      <MachineStopPage key={`${daemon ?? ''}:${stop.kind}`} daemon={daemon} facts={stop} />
                     )}
                   </PageScrollRegion>
                 </main>

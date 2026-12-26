@@ -87,8 +87,26 @@ export const copiesSentence = (copies: { readonly count: number; readonly kiloby
     ? undefined
     : `${copies.count === 1 ? 'There is 1 copy' : `There are ${String(copies.count)} copies`} of your data now, ${size(copies.kilobytes)}${copies.count === 1 ? '' : ' together'}. Nothing deletes ${copies.count === 1 ? 'it' : 'them'}.`;
 
-/** The last line of either script is its verdict: `✅ …`, or `❌ NOT done. …`. */
-const VERDICT = /^[✅❌]\s*(?:NOT done\.\s*)?(.+)$/u;
+/**
+ * What both scripts say at their end: `✅ <what is true now>`, or `❌ NOT done. <what is true now>` after a `❌ <why>`. The report holds
+ * the reason and the last word.
+ */
+class Verdict {
+  #why: string | undefined;
+  #last: string | undefined;
+
+  read(line: string): void {
+    const said = /^[✅❌]\s*(.+)$/u.exec(line.trim())?.[1];
+    if (said === undefined) return;
+    const end = /^NOT done\.\s*(.*)$/u.exec(said)?.[1];
+    if (end === undefined && line.trim().startsWith('❌')) this.#why = said.replace(/[.\s]+$/u, '');
+    else this.#last = end ?? said;
+  }
+
+  words(): string | undefined {
+    return this.#why === undefined ? this.#last : `${this.#why}. ${this.#last ?? ''}`.trim();
+  }
+}
 
 export async function updatePreview(
   way: PreviewWay,
@@ -145,11 +163,11 @@ export async function updatePreview(
     }
   }
 
-  let verdict: string | undefined;
+  const verdict = new Verdict();
   let code: number;
   try {
     code = await deps.run(jobFor(way, own.stamp), line => {
-      verdict = VERDICT.exec(line.trim())?.[1] ?? verdict;
+      verdict.read(line);
       deps.out(line);
     });
   } catch (error) {
@@ -159,6 +177,6 @@ export async function updatePreview(
   }
   const copies = copiesSentence(await deps.copies().catch(() => ({ count: 0, kilobytes: 0 })));
   if (copies !== undefined) deps.out(copies);
-  const said = verdict ?? (code === 0 ? 'Ferretry is updated.' : 'The update ended without saying how.');
+  const said = verdict.words() ?? (code === 0 ? 'Ferretry is updated.' : 'The update ended without saying how.');
   return await end(code === 0, copies === undefined ? said : `${said} ${copies}`);
 }

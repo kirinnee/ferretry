@@ -1,0 +1,167 @@
+import { describe, expect, test } from 'bun:test';
+import { describeStop, waysOfDoor } from '../../../src/shell/machine-stop.ts';
+import { UpdateDoorStore } from '../../../src/shell/update-door.ts';
+import { updateNowWords } from '../../../src/shell/update-now.tsx';
+
+const door = (over: object = {}): object => ({
+  door: 1,
+  can: 'press',
+  way: 'installer',
+  behind: true,
+  running: false,
+  last: null,
+  ...over,
+});
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+};
+
+/** A machine whose answers a test changes, and a clock that moves only when the test looks again. */
+function page(first: unknown) {
+  const world = { answer: first, pressAnswer: door({ running: true }) as unknown, pressed: 0, now: 0 };
+  let next: (() => void) | undefined;
+  const answer = async (value: unknown): Promise<unknown> => {
+    if (value instanceof Error) throw value;
+    return value;
+  };
+  const store = new UpdateDoorStore({
+    read: async () => await answer(world.answer),
+    press: async () => {
+      world.pressed += 1;
+      return await answer(world.pressAnswer);
+    },
+    later: work => {
+      next = work;
+      return () => {
+        next = undefined;
+      };
+    },
+    now: () => world.now,
+  });
+  store.start();
+  const look = async (after = 3_000): Promise<void> => {
+    world.now += after;
+    const work = next;
+    next = undefined;
+    work?.();
+    await settle();
+  };
+  return { store, world, look, waiting: () => next !== undefined };
+}
+const GONE = new Error('not reachable');
+
+describe('one press on a machine that is behind', () => {
+  test('press, the machine goes away, another daemon answers, and its report is the end', async () => {
+    const { store, world, look, waiting } = page(door({ last: { ok: false, ended: 'yesterday' } }));
+    await settle();
+    expect(store.view()).toMatchObject({ phase: 'open', door: { behind: true } });
+    await store.press();
+    expect(store.view()).toMatchObject({ phase: 'updating', down: false });
+    world.answer = GONE;
+    await look();
+    expect(store.view()).toMatchObject({ phase: 'updating', down: true });
+    // The new daemon answers before the script has ended: still updating.
+    world.answer = door({ running: true, behind: false, last: null });
+    await look();
+    expect(store.view()).toMatchObject({ phase: 'updating', down: false });
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await look();
+    expect(store.view().phase).toBe('done');
+    expect(waiting()).toBe(false);
+  });
+
+  test('an old report is never taken for the end of this press', async () => {
+    const { store, world, look } = page(door({ last: { ok: true, ended: 'yesterday' } }));
+    await settle();
+    await store.press();
+    world.answer = door({ last: { ok: true, ended: 'yesterday' } });
+    await look();
+    expect(store.view().phase).toBe('updating');
+    world.answer = door({ last: { ok: false, ended: 'now' } });
+    await look();
+    expect(store.view().phase).toBe('failed');
+    await store.press();
+    expect(world.pressed).toBe(2);
+  });
+
+  test('a page loaded in the middle of an update follows it', async () => {
+    const { store } = page(door({ running: true }));
+    await settle();
+    expect(store.view().phase).toBe('updating');
+  });
+
+  test('a passkey that was not given starts nothing and says so; the button is there again', async () => {
+    const { store, world } = page(door());
+    await settle();
+    world.pressAnswer = Object.assign(new Error('confirm'), { code: 'grant_step_up_required' });
+    await store.press();
+    expect(store.view()).toMatchObject({
+      phase: 'open',
+      note: 'You did not confirm that it is you, so nothing was changed.',
+    });
+    world.pressAnswer = new Error('this computer is updated by hand.');
+    await store.press();
+    expect(store.view().note).toBe('The update did not start: this computer is updated by hand.');
+  });
+
+  test('five minutes without an end is said, and it goes on looking', async () => {
+    const { store, world, look, waiting } = page(door());
+    await settle();
+    await store.press();
+    world.answer = GONE;
+    await look(4 * 60_000);
+    expect(store.view().slow).toBe(false);
+    await look(2 * 60_000);
+    expect(updateNowWords(store.view())).toStartWith('This takes longer than usual.');
+    expect(waiting()).toBe(true);
+  });
+
+  test('a machine with no door, or with an answer this app cannot read, has no button', async () => {
+    for (const answer of [GONE, { door: 2 }, 'x', undefined]) {
+      const { store, waiting } = page(answer);
+      await settle();
+      expect([store.view().phase, waiting()]).toEqual(['closed', false]);
+    }
+  });
+
+  test('a later daemon may say more, and the app reads what it knows', async () => {
+    const { store } = page(door({ way: 'flatpak', size: 12, last: { ok: true, ended: 'x', why: 'y' } }));
+    await settle();
+    expect(store.view().phase).toBe('open');
+  });
+
+  test('the new version is not there yet: no button is active, and the page looks again by itself', async () => {
+    const { store, world, look } = page(door({ behind: false }));
+    await settle();
+    expect(updateNowWords(store.view())).toStartWith('This computer has the newest version.');
+    world.answer = door();
+    await look(30_000);
+    expect(store.view().door?.behind).toBe(true);
+  });
+});
+
+describe('the ways on the page of a machine that is behind', () => {
+  const stop = describeStop({ kind: 'needs-update', machine: 'office', sameVersion: '5.0.0' });
+  const ids = (way: { can: string; way: string } | undefined) => waysOfDoor(stop, 'office', way).ways?.map(it => it.id);
+
+  test('no door: both lines as before', () => {
+    expect(ids(undefined)).toEqual(['nix', 'installer']);
+    expect(ids({ can: 'line', way: 'other' })).toEqual(['nix', 'installer']);
+  });
+
+  test('a press: only the short command stays under the button', () => {
+    const page = waysOfDoor(stop, 'office', { can: 'press', way: 'nix' });
+    expect(page.ways).toEqual([
+      { id: 'here', heading: 'Or in a terminal', note: 'The same on office itself:', command: 'fy update' },
+    ]);
+    expect(page.check).toBeUndefined();
+    expect(page.reference).not.toContain('nix profile list');
+  });
+
+  test('a Mac: its own line, and with Nix the steps in words, because that line is for Linux', () => {
+    expect(ids({ can: 'line', way: 'mac' })).toEqual(['installer']);
+    const nix = waysOfDoor(stop, 'office', { can: 'line', way: 'mac-nix' }).ways;
+    expect(nix).toHaveLength(1);
+    expect([nix?.[0]?.id, nix?.[0]?.command]).toEqual(['nix', undefined]);
+  });
+});

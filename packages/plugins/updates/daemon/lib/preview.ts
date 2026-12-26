@@ -43,7 +43,9 @@ export interface PreviewUpdatesOptions {
  */
 export class PreviewUpdates {
   readonly #options: PreviewUpdatesOptions;
-  #way: Promise<PreviewWay | undefined> | undefined;
+  #way: PreviewWay | undefined;
+  #finding: Promise<void> | undefined;
+  #soughtAt = Number.NEGATIVE_INFINITY;
   #newest: PreviewBuild | undefined;
   #lookedAt = Number.NEGATIVE_INFINITY;
   #looking: Promise<void> | undefined;
@@ -52,24 +54,34 @@ export class PreviewUpdates {
     this.#options = options;
   }
 
-  /** The way of this install; `undefined` when it does not follow the preview, and then nothing here does anything. */
-  async way(): Promise<PreviewWay | undefined> {
-    this.#way ??= this.#findWay();
-    return await this.#way;
+  /**
+   * The way of this install; `undefined` when it does not follow the preview, and then nothing here does anything. Only an answer that
+   * is there is kept: `nix profile list` can be too slow on a small computer that is just starting, so none is asked for again.
+   */
+  async #found(age: number): Promise<PreviewWay | undefined> {
+    if (this.#way === undefined && this.#options.clock.now() - this.#soughtAt >= age) {
+      this.#finding ??= this.#findWay().then(way => {
+        this.#way = way;
+        this.#soughtAt = this.#options.clock.now();
+        this.#finding = undefined;
+      });
+      await this.#finding;
+    }
+    return this.#way;
   }
 
   /** The scheduled look, at most once an hour. */
   async tick(): Promise<void> {
-    if ((await this.way()) !== undefined) await this.#look(LOOK_EVERY_MS);
+    if ((await this.#found(LOOK_EVERY_MS)) !== undefined) await this.#look(LOOK_EVERY_MS);
   }
 
   /** Whether a newer preview is known, without asking anybody. `undefined` off the preview. */
   async behind(): Promise<boolean | null | undefined> {
-    return (await this.way()) === undefined ? undefined : this.#behind();
+    return (await this.#found(LOOK_EVERY_MS)) === undefined ? undefined : this.#behind();
   }
 
   async door(): Promise<UpdateDoor> {
-    const way = await this.way();
+    const way = await this.#found(LOOK_AGAIN_MS);
     if (way !== undefined) await this.#look(LOOK_AGAIN_MS);
     const [run, report] = await Promise.all([this.#options.launcher.run(), this.#options.documents.readReport()]);
     return {
@@ -84,7 +96,7 @@ export class PreviewUpdates {
 
   /** Starts the update. A press while one runs starts nothing: the answer says that it runs. */
   async start(): Promise<UpdateDoor> {
-    const way = await this.way();
+    const way = await this.#found(LOOK_AGAIN_MS);
     if (way === undefined || way.kind === 'line')
       throw new DaemonUpdateRefusal(DAEMON_UPDATE_CODES.notSelfUpdatable, 'this computer is updated by hand');
     if ((await this.#options.launcher.run())?.alive !== true) {

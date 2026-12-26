@@ -6,8 +6,16 @@ import { useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { PAIR_SCREEN } from './first-run.ts';
 import { Link } from './link.tsx';
-import { describeStop, STOP_SETTINGS_HREF, type StopFacts, waitsForNewerApp } from './machine-stop.ts';
+import {
+  describeStop,
+  mayBeBehind,
+  STOP_SETTINGS_HREF,
+  type StopFacts,
+  waitsForNewerApp,
+  waysOfDoor,
+} from './machine-stop.ts';
 import { type AppSite, browserAppSite, type NewerApp, type NewerAppWatch, watchForNewerApp } from './newer-app.ts';
+import { UpdateNow, type UpdateDoorCalls, useUpdateDoor } from './update-now.tsx';
 import './machine-stop-page.css';
 
 /**
@@ -44,7 +52,21 @@ export function MachineStopPage({
     watch.current = watching;
     return () => watching.stop();
   }, [waits, site]);
-  const stop = describeStop(waits && newerApp !== 'unknown' ? { ...facts, newerApp } : facts);
+  // The machine's own door is asked once per page: the one route that answers across builds.
+  const [calls] = useState((): UpdateDoorCalls | undefined => {
+    const connection = daemon === undefined || !mayBeBehind(facts) ? undefined : runtime.connection(daemon);
+    return connection?.kind === 'connected' ? connection.client.forPackage('updates') : undefined;
+  });
+  const hold = useUpdateDoor(calls);
+  const updated = hold.view.phase === 'done';
+  useEffect(() => {
+    if (updated) window.location.reload();
+  }, [updated]);
+  const stop = waysOfDoor(
+    describeStop(waits && newerApp !== 'unknown' ? { ...facts, newerApp } : facts),
+    facts.machine,
+    hold.view.door,
+  );
   // Focus follows the headline, not every render: a machine that moves from one stop to another is a new page, and so is
   // "needs a reload" that turns into "not here yet" once the site has answered.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stop.headline` IS the trigger.
@@ -78,6 +100,7 @@ export function MachineStopPage({
         </h1>
         <p className="fy-stop__why">{stop.why}</p>
         {stop.next === undefined ? null : <p className="fy-stop__why">{stop.next}</p>}
+        {hold.view.door?.can === 'press' ? <UpdateNow hold={hold} /> : null}
         {stop.command === undefined ? null : (
           // ONE copy button copies ALL of the line, exactly (the text is the same string the code shows). The line wraps inside the card
           // (`.fy-stop__command`), so the page never scrolls sideways.
@@ -119,7 +142,7 @@ export function MachineStopPage({
         <button
           type="button"
           className="kt-btn fy-stop__main"
-          data-variant="primary"
+          data-variant={hold.view.door?.can === 'press' ? undefined : 'primary'}
           data-device-refused-pair={stop.primary.action === 'pair-again' ? '' : undefined}
           onClick={main}
         >
