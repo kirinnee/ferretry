@@ -112,7 +112,7 @@ describe('Voice mode belongs to one ferret', () => {
         // Home does NOT end it: the stream stays, the microphone stays, the call bar is drawn.
         await go('home');
         await tab.locator('[data-call-bar]').waitFor({ state: 'visible' });
-        expect(await released()).toEqual([0, 0]);
+        expect(JSON.stringify(await released())).toBe('[0,0]');
         expect(await overflow()).toBeLessThanOrEqual(0);
 
         // Another ferret's chat ends it there and then, and the new page says so.
@@ -121,7 +121,7 @@ describe('Voice mode belongs to one ferret', () => {
         await tab.locator('[data-voice-mode-notice]').waitFor({ state: 'visible' });
         expect(await tab.locator('[data-voice-mode-notice]').innerText()).toContain(SENTENCE);
         await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.micStopped === 1);
-        expect(await released()).toEqual([1, 1]);
+        expect(JSON.stringify(await released())).toBe('[1,1]');
         expect(await count('[data-call-bar]')).toBe(0);
         expect(await count('[data-voice-mode-controls]')).toBe(0);
         expect((await fake()).starts).toHaveLength(1);
