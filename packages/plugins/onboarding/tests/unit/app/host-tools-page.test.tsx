@@ -53,10 +53,10 @@ const present = (id: ToolId, need: ToolRow['need'] = 'recommended'): ToolRow => 
   need,
   state: 'present',
 });
-const viewOf = (tools: readonly ToolRow[], job?: InstallJob): ToolsView =>
+const viewOf = (tools: readonly ToolRow[], job?: InstallJob, manager: ToolsView['manager'] = 'apt'): ToolsView =>
   ToolsViewSchema.parse({
     platform: 'linux',
-    manager: 'apt',
+    manager,
     tools,
     prelude: PRELUDE,
     end: END,
@@ -364,6 +364,61 @@ describe('ToolsList in the first run', () => {
       title: 'Installed',
       line: 'Google Chrome is not installed. You can get it later in Settings, Computer tools.',
     });
+  });
+
+  it('no known package manager: the sentence is WORDS: no code block, no copy button, never joined', async () => {
+    const harness = stepHarness();
+    const words = 'Install tmux with your system’s package manager. Ferretry does not know which one this system uses.';
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () =>
+          viewOf(
+            [
+              tool({ id: 'tmux', need: 'required', get: { byHand: words } }),
+              tool({
+                id: 'git',
+                get: {
+                  byHand:
+                    'Install git with your system’s package manager. Ferretry does not know which one this system uses.',
+                },
+              }),
+            ],
+            undefined,
+            'none',
+          )
+        }
+        install={async () => job('running', [])}
+      />,
+    );
+    expect(text()).toContain(words);
+    expect(view.container.querySelector('pre, code')).toBeNull();
+    expect(view.container.querySelector('[aria-label^="Copy"]')).toBeNull();
+    expect(text()).not.toContain(' ; ');
+  });
+
+  it('"Without tmux no ferret can start yet." stands whenever tmux is missing and nothing runs, also after a job that did not get it', async () => {
+    const harness = stepHarness();
+    const failed = job('finished', [
+      {
+        id: 'tmux',
+        state: 'failed',
+        why: 'The system did not let the install start. Nothing was changed.',
+        byHand: 'sudo apt-get install -y tmux',
+      },
+    ]);
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () => viewOf([tmux], failed)}
+        install={async () => failed}
+        pollMs={10}
+      />,
+    );
+    await interact(() => lastAct(harness.calls)?.onClick());
+    await wait(60);
+    expect(lastAct(harness.calls)?.label).toBe('Try again');
+    expect(text()).toContain('Without tmux no ferret can start yet.');
   });
 
   describe('the daemon restarted while a job ran (the new daemon has no job)', () => {

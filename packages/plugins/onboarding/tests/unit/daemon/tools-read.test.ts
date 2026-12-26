@@ -141,6 +141,10 @@ describe('readTools', () => {
     const bare = await read({ platform: 'linux' });
     const line = row(bare.view, 'tmux')?.get;
     expect(line !== undefined && 'byHand' in line ? line.byHand : '').toContain('package manager');
+    // words, not a command: nothing for the page to join with " ; " or to offer a copy button for
+    expect(row(bare.view, 'tmux')?.hand).toBeUndefined();
+    expect(bare.view.handFirst).toBeUndefined();
+    expect(byHandAll(bare.view, ['tmux', 'git'])).toBe('');
   });
 
   test('gh and jq are looked up by name', async () => {

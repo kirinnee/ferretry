@@ -49,7 +49,8 @@ describe('the script that runs is the text the page shows', () => {
     test(`${manager}: every shown line sits in the script verbatim, in the page's order, and it begins and ends with the markers`, () => {
       const ids = toolsFor(manager === 'brew' ? 'darwin' : 'linux');
       const script = scriptFor(manager, [...ids].reverse()) ?? '';
-      expect(script.startsWith("exec </dev/null\necho '@@begin'\n")).toBe(true);
+      // a closed output pipe (Ferretry restarted while this runs) ends nothing: the second line ignores SIGPIPE
+      expect(script.startsWith("exec </dev/null\ntrap '' PIPE\necho '@@begin'\n")).toBe(true);
       expect(script.endsWith("echo '@@end'\n")).toBe(true);
       let at = 0;
       for (const id of ids) {
@@ -60,6 +61,13 @@ describe('the script that runs is the text the page shows', () => {
         at = found + shown.command.length;
       }
       for (const line of preludeOf(manager)) expect(script).toContain(line);
+    });
+  }
+  for (const manager of RUNNABLE) {
+    test(`${manager}: the package manager's output goes nowhere, so a closed pipe cannot end an install that outlives Ferretry`, () => {
+      const script = scriptFor(manager, [...toolsFor(manager === 'brew' ? 'darwin' : 'linux')]) ?? '';
+      expect(script).toContain('one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then');
+      if (manager === 'apt') expect(script).toContain('$apt update >/dev/null 2>&1');
     });
   }
   test('a request cannot add to the text: only known ids are used and the same ids give the same text', () => {
@@ -87,6 +95,12 @@ describe('Chrome comes only from Google’s own signed package source', () => {
       '[ -e /etc/apt/sources.list.d/google-chrome.list ] || rm -f /etc/apt/keyrings/google-chrome.asc',
     );
   });
+  test('dnf says "checked for that source", without "only": rpm keeps an accepted key for every source', () => {
+    const from = commandOf('dnf', 'chrome')?.from.join(' ') ?? '';
+    expect(from).toContain('checked for that source (gpgcheck=1)');
+    expect(from).not.toContain('that source only');
+  });
+
   test('dnf: gpgcheck=1 with the key of that source', () => {
     const text = commandOf('dnf', 'chrome')?.command ?? '';
     expect(text).toContain('gpgcheck=1');
