@@ -53,6 +53,8 @@ export function MachineStopPage({
     headline.current?.focus({ preventScroll: true });
   }, [stop.headline]);
   const pair = views.screens.get(PAIR_SCREEN);
+  // The ONE page load of this page: asking the network again after a machine stopped answering, a fresh document on purpose.
+  const reload = (): void => window.location.reload();
   const main = (): void => {
     switch (stop.primary.action) {
       case 'pair-again':
@@ -62,7 +64,7 @@ export function MachineStopPage({
         watch.current?.lookNow();
         return;
       case 'reload':
-        window.location.reload();
+        reload();
         return;
       case 'retry':
         if (daemon !== undefined) runtime.tryAgain(daemon);
@@ -138,7 +140,7 @@ export function MachineStopPage({
           <DeadWays
             daemon={daemon}
             machine={facts.machine}
-            again={() => window.location.reload()}
+            again={reload}
             showTry={stop.primary.action === 'pair-again'}
           />
         )}

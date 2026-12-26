@@ -156,7 +156,7 @@ describe('every machine the browser cannot use at all is one full page', () => {
             ).toBeLessThanOrEqual(0);
             // The page with both lines is taller than a phone: it scrolls DOWN (the shot is the full page), so the main button is only held inside sideways there.
             for (const selector of ['h1', 'button.kt-btn']) {
-              const box = await tab.locator(selector).boundingBox();
+              const box = await tab.locator(selector).first().boundingBox();
               expect(box, selector).not.toBeNull();
               expect(
                 (box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width,
@@ -198,8 +198,8 @@ describe('every machine the browser cannot use at all is one full page', () => {
             }
             if (state === 'needs-update-same') {
               // The page scrolls inside the frame: the last line and the main button are reachable by scrolling, never cut off.
-              await tab.locator('button.kt-btn').scrollIntoViewIfNeeded();
-              const reached = await tab.locator('button.kt-btn').boundingBox();
+              await tab.locator('button.kt-btn').first().scrollIntoViewIfNeeded();
+              const reached = await tab.locator('button.kt-btn').first().boundingBox();
               expect((reached?.y ?? -1) >= 0 && (reached?.y ?? 0) + (reached?.height ?? 0) <= viewport.height).toBe(
                 true,
               );
