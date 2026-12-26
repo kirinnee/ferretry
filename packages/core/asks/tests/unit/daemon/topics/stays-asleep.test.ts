@@ -277,6 +277,27 @@ describe('a Got it that waits for a press', () => {
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
   });
 
+  test('finished after such a line it says "Finished", never that they did not answer; a new question left open still says so', async () => {
+    const finish = async (id: string) =>
+      await topics.finishAgenda(id as never, 'The paint is here.', { requestId: `lead-${id}`, by: LEAD });
+    const where = async (id: string) =>
+      (jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { agenda: { whereWeAre: string } }).agenda.whereWeAre;
+    const { id, title } = await askedBack();
+    await ok(put(id, { ...got(title, 'I look it up.'), ack: false }));
+    await finish(id);
+    expect(await where(id)).toBe('Finished: The paint is here.');
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    const again = await askedBack();
+    await ok(
+      put(
+        again.id,
+        pick('Paint the ceiling instead?', { where: 'The wall is too wet.', need: 'Choose for the ceiling.' }),
+      ),
+    );
+    await finish(again.id);
+    expect(await where(again.id)).toStartWith('You did not answer this: Paint the ceiling instead?');
+  });
+
   test('`ack: true`: what they decided by a press could not be done, so they see it', async () => {
     const { id, title } = await answered();
     await ok(put(id, { ...got(title, 'The shop is closed: it is not painted.'), ack: true }));

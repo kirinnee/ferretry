@@ -331,7 +331,9 @@ export async function finishAgenda(
   // result again is nothing, and a different one rewrites only the result.
   const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
   const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
-  const lead = kept ?? (answered ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
+  // A Got it written after their reply ("I look it up") asks nothing, so nothing was left unanswered. A question asked since is.
+  const replied = answered || (last?.action.type === 'got-it' && lastAnswered(read.agenda.rounds) > 0);
+  const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
   const words = `${lead}${text}`;
   const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
   // A result that does not fit in a line keeps every word in a page of the item.
