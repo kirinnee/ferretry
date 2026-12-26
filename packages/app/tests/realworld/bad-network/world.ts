@@ -95,6 +95,7 @@ export interface World {
   /** A fresh phone-shaped context. */
   phone(): Promise<{ readonly context: BrowserContext; readonly page: Page }>;
   adminCall(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }>;
+  talkAgain?(): Promise<number>;
   stop(): Promise<void>;
 }
 
@@ -161,6 +162,7 @@ export const startWorld = async (options: {
         version: generated.generated.appVersion,
         workOn: true,
         meterRoutes: true,
+        tailHost: true,
         seed: seedHome,
       });
     // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY
@@ -268,7 +270,7 @@ export const startWorld = async (options: {
               };
               const ref = await port.raise(
                 { ...input, about: { kind: 'machine' }, raisedBy: 'daemon' },
-                { requestId, raiseKey },
+                { requestId, raiseKey, ...((input.kind as string) === 'notice' ? { mode: 'standing' } : {}) },
               );
               return typeof ref === 'string' ? ref : JSON.stringify(ref);
             },
@@ -299,6 +301,25 @@ export const startWorld = async (options: {
         daemon.routeMeter?.reset();
       },
       adminCall,
+      talkAgain: async () => {
+        const stopped = await adminCall('POST', `/v1/ferrets/${TALK_FERRET}/stop`, {});
+        console.log('WALK stop', stopped.status, stopped.text.slice(0, 300));
+        for (let wait = 0; wait < 60; wait += 1) {
+          const state = (JSON.parse((await adminCall('GET', `/v1/ferrets/${TALK_FERRET}`)).text) as { state?: string }).state;
+          if (state === 'stopped') break;
+          await new Promise(done => setTimeout(done, 500));
+        }
+        return await (harness as FakeHarness).withPath(async () => {
+          const again = await adminCall('POST', `/v1/ferrets/${TALK_FERRET}/resume`, {});
+          console.log('WALK resume', again.status, again.text.slice(0, 300));
+          for (let wait = 0; wait < 100 && again.status === 200; wait += 1) {
+            const state = (JSON.parse((await adminCall('GET', `/v1/ferrets/${TALK_FERRET}`)).text) as { state?: string }).state;
+            if (state === 'working' || state === 'idle') break;
+            await new Promise(done => setTimeout(done, 200));
+          }
+          return again.status;
+        });
+      },
       pairTarget: async () => {
         const minted = await adminCall('POST', '/v1/pair/code', {});
         if (minted.status !== 200 && minted.status !== 201)
