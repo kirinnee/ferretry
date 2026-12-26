@@ -33,6 +33,8 @@ export interface TogetherLeftOutView {
   readonly words: string;
   /** Why it is left out ("signed-out", "switched-off", …): a signed-out login is said a little stronger. */
   readonly reason?: string;
+  /** Only for a signed-out login: "key" has nothing to sign in to, so its link says "Add key". */
+  readonly needs?: 'sign-in' | 'key';
 }
 
 export interface TogetherKindView {
@@ -79,6 +81,8 @@ export interface QuotaTogetherProps {
   readonly computer?: string;
   /** Offer "Check now" under a kind with nothing to show; absent: the kind sends a person to Logins in words. */
   readonly check?: TogetherCheck;
+  /** The address of ONE login's page where it is signed in (Insights): a signed-out line then carries "Sign in" ("Add key" for a key). Absent: no link (the first page has its own button). */
+  readonly signInTo?: (loginId: string) => string | undefined;
 }
 
 /** "4 of 6 logins counted, 1 signed out" where something is left out (who, when it is said), else how many. */
@@ -93,6 +97,45 @@ export const standsOn = (counted: number, of: number, missing = ''): string =>
 const NOT_KNOWN_LINE = 'Not known yet. Check now in Logins reads it.';
 /** Where the button stands under it, or where no login of the kind can be checked (a key): nothing is promised. */
 const NOT_KNOWN_ALONE = 'Not known yet.';
+
+/** Signed-out lines drawn on their own, one each; the rest are said once ("and 3 more signed out"). */
+const SIGNED_OUT_LINES = 2;
+
+/** The logins of a kind that are signed out (or need a key), each on a line of its own: name first, then what it is. */
+function SignedOut({
+  kind,
+  signInTo,
+}: {
+  readonly kind: TogetherKindView;
+  readonly signInTo?: (loginId: string) => string | undefined;
+}) {
+  const out = kind.leftOut.filter(each => each.reason === 'signed-out');
+  if (out.length === 0) return null;
+  const more = out.length - SIGNED_OUT_LINES;
+  return (
+    <ul aria-label={`${kind.label}: signed out`} className="fy-together__signed">
+      {out.slice(0, SIGNED_OUT_LINES).map(each => {
+        const to = signInTo?.(each.id);
+        return (
+          <li data-reason="signed-out" key={each.id}>
+            <span className="fy-together__signed-words">
+              <span className="fy-together__signed-name" title={each.name}>
+                {each.name}
+              </span>
+              {`: ${each.words}`}
+            </span>
+            {to === undefined ? null : (
+              <RouteLink className="fy-together__signin" to={to}>
+                {each.needs === 'key' ? 'Add key' : 'Sign in'}
+              </RouteLink>
+            )}
+          </li>
+        );
+      })}
+      {more > 0 ? <li data-reason="signed-out-more">{`and ${String(more)} more signed out`}</li> : null}
+    </ul>
+  );
+}
 
 /** The refreshes to draw, the next one first. */
 const rowsOf = (kind: TogetherKindView, onlyNext: boolean): readonly TogetherRefreshView[] => {
@@ -139,22 +182,27 @@ function Kind({
   kind,
   onlyNext,
   check,
+  signInTo,
 }: {
   readonly kind: TogetherKindView;
   readonly onlyNext: boolean;
   readonly check?: TogetherCheck;
+  readonly signInTo?: (loginId: string) => string | undefined;
 }) {
   const checkable = check !== undefined && (kind.checkIds?.length ?? 0) > 0;
   const running = check?.running === kind.id;
   const said = check?.said?.[kind.id];
   const percent = kind.percent === undefined ? undefined : wholeLeft(kind.percent);
+  // Signed-out logins have their own lines. The rest are listed, except the one login the "Not known yet" line already is.
+  const lone = kind.nothing === 'not-known' && kind.leftOut.filter(out => out.reason === 'not-measured').length === 1;
+  const others = kind.leftOut.filter(out => out.reason !== 'signed-out' && !(lone && out.reason === 'not-measured'));
   return (
     <section
       aria-label={
         percent === undefined
           ? kind.nothing === 'not-known'
             ? `${kind.label}: not known yet`
-            : `${kind.label}: no login counts`
+            : kind.label
           : `${kind.label} ${String(percent)}% left`
       }
       className="fy-together__kind"
@@ -175,16 +223,12 @@ function Kind({
           </div>
         )}
       </div>
-      {percent === undefined ? (
+      {percent === undefined && kind.nothing === 'not-known' ? (
         // The button stands at the RIGHT of the line that says nothing is known, to keep the height small; where the two do not fit
         // side by side (a narrow phone) it drops under the words, never over them.
         <div className="fy-together__nothingrow">
           <p className="fy-together__none">
-            {kind.nothing === 'not-known'
-              ? checkable || (kind.checkIds?.length ?? 0) === 0
-                ? NOT_KNOWN_ALONE
-                : NOT_KNOWN_LINE
-              : 'No login of this kind counts right now.'}
+            {checkable || (kind.checkIds?.length ?? 0) === 0 ? NOT_KNOWN_ALONE : NOT_KNOWN_LINE}
           </p>
           {checkable ? (
             <button
@@ -200,15 +244,16 @@ function Kind({
           ) : null}
         </div>
       ) : null}
-      {percent === undefined && checkable && said !== undefined && !running ? (
+      {percent === undefined && kind.nothing === 'not-known' && checkable && said !== undefined && !running ? (
         <p className="fy-together__said" data-check-said={kind.id} role="status">
           {said}
         </p>
       ) : null}
       <Refreshes label={kind.label} rows={rowsOf(kind, onlyNext)} />
-      {kind.leftOut.length === 0 || (kind.nothing === 'not-known' && kind.of < 2) ? null : (
+      <SignedOut kind={kind} {...(signInTo === undefined ? {} : { signInTo })} />
+      {others.length === 0 ? null : (
         <ul aria-label={`${kind.label}: not counted`} className="fy-together__out">
-          {kind.leftOut.map(out => (
+          {others.map(out => (
             <li data-reason={out.reason} key={out.id}>
               <span className="fy-together__out-name" title={out.name}>
                 {out.name}
@@ -265,7 +310,7 @@ export function TogetherRowsHeading() {
 }
 
 /** The kinds' numbers and refreshes, one block each, and the line under them. Draws nothing when there is no kind. */
-export function QuotaTogether({ kinds, note, onlyNext = false, computer, check }: QuotaTogetherProps) {
+export function QuotaTogether({ kinds, note, onlyNext = false, computer, check, signInTo }: QuotaTogetherProps) {
   const [all, setAll] = useState(false);
   if (kinds.length === 0) return null;
   const collapsed = onlyNext && !all;
@@ -280,7 +325,13 @@ export function QuotaTogether({ kinds, note, onlyNext = false, computer, check }
       )}
       <div className="fy-together__kinds">
         {kinds.map(kind => (
-          <Kind key={kind.id} kind={kind} onlyNext={collapsed} {...(check === undefined ? {} : { check })} />
+          <Kind
+            key={kind.id}
+            kind={kind}
+            onlyNext={collapsed}
+            {...(check === undefined ? {} : { check })}
+            {...(signInTo === undefined ? {} : { signInTo })}
+          />
         ))}
       </div>
       {collapsed && total > shown ? (

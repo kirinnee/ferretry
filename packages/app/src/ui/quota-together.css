@@ -234,7 +234,35 @@
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
-/* A signed-out login stays named under its kind, and its reason is read in the text colour, not muted. */
-.fy-together__out > li[data-reason='signed-out'] .fy-together__out-why {
+/* A signed-out login is on a line of its own, name first, in the text colour and not small: it is something to do, not a footnote. */
+.fy-together__signed {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
   color: var(--fg);
+  font-size: max(14px, var(--text-md));
+}
+.fy-together__signed > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding-block: 2px;
+}
+.fy-together__signed-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-together__signed-name {
+  font-weight: var(--weight-medium);
+}
+.fy-together__signin {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-inline-start: auto;
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
 }

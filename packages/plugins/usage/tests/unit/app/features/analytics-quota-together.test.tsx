@@ -195,6 +195,43 @@ describe('Insights: Check now under a kind with no number (NOON round)', () => {
     expect(link.some(node => String(node.props.href).includes('/d/daemon-a/settings/logins'))).toBe(true);
   });
 
+  it('a login of the kind signed out: "Sign in" to THAT login, and the answer to a press does not send to Logins again', async () => {
+    const atlas = sampleLogin('atlas', {
+      store: 'ferretry',
+      label: 'atlas',
+      usage: { fiveHour: {}, weekly: {} },
+      status: {
+        word: 'needs_sign_in',
+        label: 'Needs sign-in',
+        reason: 'not_signed_in',
+        explanation: 'x',
+        lastCheckInconclusive: false,
+      },
+    });
+    const renderer = render(
+      <QuotaTogetherSection
+        checkLogin={async (_connection, loginId) => none(loginId)}
+        machines={[alpha]}
+        now={() => new Date(NOW)}
+        request={async () => list(none('ember'), atlas)}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    const signIn = renderer.root.findAll(node => node.type === 'a' && textOf(node.children) === 'Sign in');
+    expect(signIn).toHaveLength(1);
+    expect(signIn[0]?.props.href).toBe('/d/daemon-a/settings/logins/logins#machines/daemon-a/sign-ins/atlas');
+    expect(textOf(renderer.toJSON())).toContain('atlas: signed out');
+    expect(textOf(renderer.toJSON())).not.toContain('No login of this kind');
+    await press(renderer, 'claude');
+    const text = textOf(renderer.toJSON());
+    expect(text).toContain('No number came. Try again later.');
+    expect(text).not.toContain('sign in again in Logins');
+    const said = renderer.root.findAll(node => node.props['data-check-said'] === 'claude');
+    expect(said.flatMap(node => node.findAll(inner => inner.type === 'a'))).toHaveLength(0);
+  });
+
   it('offers no button where the page was given no way to check', async () => {
     const text = await mount([alpha], async () => list(none('ada')));
     expect(text).toContain('Not known yet. Check now in Logins reads it.');

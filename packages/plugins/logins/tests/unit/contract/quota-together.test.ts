@@ -153,12 +153,18 @@ describe('what does not count is named, never 0', () => {
     const kind = kindOf([ok, claude('bea', 'bea', { used: 0, reset: NOW + DAY }, { status: SIGNED_OUT })], 'claude');
     expect(kind.percent).toBe(50);
     expect(kind).toMatchObject({ counted: 1, of: 2 });
-    expect(kind.leftOut).toEqual([{ id: 'bea', name: 'bea', reason: 'signed-out', words: 'signed out' }]);
+    expect(kind.leftOut).toEqual([
+      { id: 'bea', name: 'bea', reason: 'signed-out', words: 'signed out', needs: 'sign-in' },
+    ]);
   });
 
   it('a login that is a key says "needs a key", as the signed-out lines do', () => {
     const key = envLogin('glm-one', 'Z.AI GLM', 'zai-coding-plan', [], { status: SIGNED_OUT });
-    expect(kindOf([key], 'glm').leftOut[0]).toMatchObject({ reason: 'signed-out', words: 'needs a key' });
+    expect(kindOf([key], 'glm').leftOut[0]).toMatchObject({
+      reason: 'signed-out',
+      words: 'needs a key',
+      needs: 'key',
+    });
   });
 
   it('a login that is switched off', () => {
@@ -538,9 +544,16 @@ describe('no number yet (right after an update every login of the computer itsel
     expect(result.note).toBe('');
   });
 
-  it('something else in the kind (a login signed out) says it is not only unknown', () => {
+  it('one login not known yet is enough for "Not known yet", with a login signed out beside it', () => {
     const kind = kindOf([hostOf('main', 'claude'), claude('bea', 'bea', {}, { status: SIGNED_OUT })], 'claude');
-    expect(kind.nothing).toBe('other');
+    expect(kind.nothing).toBe('not-known');
+    expect(kind.leftOut.map(out => out.reason)).toEqual(['not-measured', 'signed-out']);
+  });
+
+  it('no login of the kind is not known yet: no "Not known yet" (nothing), the rows say why', () => {
+    const signedOnly = kindOf([claude('bea', 'bea', {}, { status: SIGNED_OUT })], 'claude');
+    expect(signedOnly.nothing).toBe('other');
+    expect(signedOnly.leftOut).toHaveLength(1);
   });
 
   it('a kind with a number says no reason, and the note stands again', () => {

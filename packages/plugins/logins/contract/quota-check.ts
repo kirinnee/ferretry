@@ -24,9 +24,16 @@ import type { LoginView } from './wire.ts';
  */
 export const NO_NUMBER_WORDS = 'No number came. Try again later, or sign in again in Logins.';
 
+/**
+ * The same, where a login of the kind is KNOWN signed out: its own line already says to sign in, so the sentence does not send a person
+ * to Logins a second time.
+ */
+export const NO_NUMBER_WORDS_SIGNED_OUT = 'No number came. Try again later.';
+
 export type QuotaCheckSaid =
   | { readonly kind: 'number' }
-  | { readonly kind: 'no-number'; readonly words: string }
+  /** `linked: false`: the words name no place, so no link to Logins is added at their end. */
+  | { readonly kind: 'no-number'; readonly words: string; readonly linked?: false }
   | { readonly kind: 'failed'; readonly words: string };
 
 export interface QuotaCheckHands {
@@ -54,7 +61,12 @@ export const aboutThisLoginOnly = (error: unknown): boolean => {
  * a failure that would be the same for every login (must unlock, may not, no answer) stops the press at once. A number from any is
  * a number; else the first failure's sentence; else no number. An empty list checks nothing and says there is no number.
  */
-export async function checkTogetherKind(loginIds: readonly string[], hands: QuotaCheckHands): Promise<QuotaCheckSaid> {
+export async function checkTogetherKind(
+  loginIds: readonly string[],
+  hands: QuotaCheckHands,
+  /** `signedOut`: a login of this kind is known signed out (its own line says so). */
+  options: { readonly signedOut?: boolean } = {},
+): Promise<QuotaCheckSaid> {
   const checked: LoginView[] = [];
   let failure: string | undefined;
   for (const loginId of loginIds) {
@@ -71,7 +83,10 @@ export async function checkTogetherKind(loginIds: readonly string[], hands: Quot
     const why = knownReason(login);
     return why === undefined ? [] : [`${chipNames([login])[0] ?? ''}: ${why}`];
   });
-  return { kind: 'no-number', words: known.length === 0 ? NO_NUMBER_WORDS : known.join(' ') };
+  if (known.length > 0) return { kind: 'no-number', words: known.join(' ') };
+  return options.signedOut === true
+    ? { kind: 'no-number', words: NO_NUMBER_WORDS_SIGNED_OUT, linked: false }
+    : { kind: 'no-number', words: NO_NUMBER_WORDS };
 }
 
 /**

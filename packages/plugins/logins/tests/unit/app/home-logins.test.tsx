@@ -688,6 +688,25 @@ describe('Check now under a kind with no number (home.left, NOON round)', () => 
     await run.view.unmount();
   });
 
+  it('a login of the kind signed out: its own line with no link here, and the answer to a press does not send to Logins again', async () => {
+    const run = await setup([own('ember', { store: 'host' }), out('atlas')], {
+      ember: own('ember', { store: 'host' }),
+    });
+    const lines = [...run.view.container.querySelectorAll('.fy-together__signed > li')].map(li => li.textContent);
+    expect(lines).toEqual(['atlas: signed out']);
+    expect(run.view.container.querySelector('.fy-together__signed a')).toBeNull();
+    expect(run.text()).not.toContain('No login of this kind');
+    expect(run.text()).toContain('Not known yet.');
+    // Only ember is asked: atlas is signed out and a press cannot read it.
+    await interact(() => run.buttons()[0]?.click());
+    await settle();
+    expect(run.checked).toEqual(['ember']);
+    const said = run.view.container.querySelector('[data-check-said="claude"]');
+    expect(said?.textContent).toBe('No number came. Try again later.');
+    expect(said?.querySelector('a')).toBeNull();
+    await run.view.unmount();
+  });
+
   it('says a refusal the way the Logins button does, with no number invented', async () => {
     const refused = Object.assign(new Error('Unlock this computer with your passkey first.'), {
       status: 403,

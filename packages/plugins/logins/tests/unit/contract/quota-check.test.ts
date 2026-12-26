@@ -5,7 +5,12 @@
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { LoginView } from '../../../contract/index.ts';
-import { aboutThisLoginOnly, checkTogetherKind, NO_NUMBER_WORDS } from '../../../contract/quota-check.ts';
+import {
+  aboutThisLoginOnly,
+  checkTogetherKind,
+  NO_NUMBER_WORDS,
+  NO_NUMBER_WORDS_SIGNED_OUT,
+} from '../../../contract/quota-check.ts';
 import { sampleLogin } from '../../../contract/testing/index.ts';
 
 const NOW = Date.parse('2026-11-01T18:00:00.000Z');
@@ -55,6 +60,16 @@ describe('checking the logins of one kind', () => {
     const said = await checkTogetherKind(['main'], hands({ main: unmeasured('main', 'host') }));
     expect(said).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS });
     expect(NO_NUMBER_WORDS).toBe('No number came. Try again later, or sign in again in Logins.');
+  });
+
+  it('names Logins only where no login of the kind is known signed out: else it says no more than "try again later"', async () => {
+    const said = await checkTogetherKind(['main'], hands({ main: unmeasured('main', 'host') }), { signedOut: true });
+    expect(said).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS_SIGNED_OUT, linked: false });
+    expect(NO_NUMBER_WORDS_SIGNED_OUT).toBe('No number came. Try again later.');
+    expect(NO_NUMBER_WORDS_SIGNED_OUT).not.toContain('Logins');
+    // Said the other way round: nobody signed out, the sentence still sends a person to Logins, with its link.
+    const plain = await checkTogetherKind(['main'], hands({ main: unmeasured('main', 'host') }), { signedOut: false });
+    expect(plain).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS });
   });
 
   it('says the reason the program KNOWS as itself: a login that is not ready says why in its own words', async () => {

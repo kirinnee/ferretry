@@ -51,6 +51,8 @@ export interface LeftOut {
   readonly name: string;
   readonly reason: LeftOutReason;
   readonly words: string;
+  /** Only for `signed-out`: what it needs, so a view says 'Sign in' or 'Add key' (a key has nothing to sign in to). */
+  readonly needs?: 'sign-in' | 'key';
 }
 
 /** A login that counts. */
@@ -100,8 +102,9 @@ export interface KindTogether {
   readonly members: readonly Counted[];
   readonly leftOut: readonly LeftOut[];
   /**
-   * Why the kind has no number (absent where it has one): `not-known` when EVERY login of it is only not measured yet (the view then
-   * says one calm line and no list of names for one login), `other` when something else (signed out, switched off, not read) is in it too.
+   * Why the kind has no number (absent where it has one): `not-known` when AT LEAST ONE login of it is only not measured yet (the view
+   * then says "Not known yet", with the button where a check can reach one; the others stand on their own lines), `other` when none is
+   * (signed out, switched off, not read: no line, the rows say why). A kind with no number never has neither a line nor a row.
    */
   readonly nothing?: 'not-known' | 'other';
   /**
@@ -410,6 +413,9 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
           name: shorts.get(entry.login.id) ?? entry.name,
           reason: why.reason,
           words: why.words,
+          ...(why.reason === 'signed-out'
+            ? { needs: entry.login.store === 'environment' ? ('key' as const) : ('sign-in' as const) }
+            : {}),
         });
         continue;
       }
@@ -456,7 +462,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       ...(counted.length > 0
         ? {}
         : {
-            nothing: leftOut.every(out => out.reason === 'not-measured') ? ('not-known' as const) : ('other' as const),
+            nothing: leftOut.some(out => out.reason === 'not-measured') ? ('not-known' as const) : ('other' as const),
           }),
       checkIds:
         counted.length > 0
