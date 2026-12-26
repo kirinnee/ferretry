@@ -146,6 +146,54 @@ function CopyCode({ code, write }: { readonly code: string; readonly write: Clip
   );
 }
 
+/** "Why" is one of the quiet buttons of the way-out row (same height, same gap as Start over and Use a key instead); its words open under the row. */
+function DeviceWhy({
+  busy,
+  onUseLink,
+  onStartOver,
+  extra,
+}: {
+  readonly busy: boolean;
+  readonly onUseLink: () => void;
+  readonly onStartOver: (() => void) | undefined;
+  readonly extra: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <WayOut
+        busy={busy}
+        onStartOver={onStartOver}
+        onCancel={undefined}
+        extra={extra}
+        lead={
+          <Button
+            type="button"
+            variant="quiet"
+            aria-expanded={open}
+            onClick={() => setOpen(value => !value)}
+            data-sign-in-why-toggle=""
+          >
+            Why
+          </Button>
+        }
+      />
+      <div hidden={!open} className="text-meta leading-base text-muted" data-sign-in-why="">
+        <p className="m-0">
+          ChatGPT finishes on its own, so there is nothing to paste back. If a website or another person gave you a
+          code, stop.
+        </p>
+        <p className="m-0 mt-1" data-codex-login-use-link="">
+          Device code didn’t work?{' '}
+          <button type="button" className="fy-inline-action" onClick={onUseLink} disabled={busy}>
+            Sign in with a link instead
+          </button>
+        </p>
+      </div>
+    </>
+  );
+}
+
 export function CodexLoginPanel({
   accountLabel,
   loginId,
@@ -260,22 +308,7 @@ export function CodexLoginPanel({
             <p className="m-0 text-meta leading-base text-muted" role="status">
               Only if you started this sign-in yourself. Waiting for ChatGPT…
             </p>
-            <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-              <details className="text-meta leading-base text-muted" data-sign-in-why="">
-                <summary className="cursor-pointer">Why</summary>
-                <p className="m-0 mt-1">
-                  ChatGPT finishes on its own, so there is nothing to paste back. If a website or another person gave
-                  you a code, stop.
-                </p>
-                <p className="m-0 mt-1" data-codex-login-use-link="">
-                  Device code didn’t work?{' '}
-                  <button type="button" className="fy-inline-action" onClick={onUseLink} disabled={busy}>
-                    Sign in with a link instead
-                  </button>
-                </p>
-              </details>
-              <WayOut busy={busy} onStartOver={onStartOver} onCancel={undefined} extra={extra} />
-            </div>
+            <DeviceWhy busy={busy} onUseLink={onUseLink} onStartOver={onStartOver} extra={extra} />
           </div>
         ) : null}
 

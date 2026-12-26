@@ -67,7 +67,9 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
     const list = document.querySelector<HTMLElement>('.fy-cl__list');
     if (list !== null) {
       worst = Math.max(worst, list.scrollHeight - list.clientHeight);
-      worst = Math.max(worst, list.getBoundingClientRect().bottom - next.getBoundingClientRect().top);
+      // The card's lower border (its last pixel) stands above the top of the foot, not only above Next.
+      const foot = document.querySelector<HTMLElement>('[data-step-footer]') ?? next;
+      worst = Math.max(worst, list.getBoundingClientRect().bottom - foot.getBoundingClientRect().top);
     }
     // A button's icon stands INSIDE its box (never on the edge, half outside).
     for (const button of document.querySelectorAll<HTMLElement>('[data-sign-in-open], [data-sign-in-copy-link]')) {
