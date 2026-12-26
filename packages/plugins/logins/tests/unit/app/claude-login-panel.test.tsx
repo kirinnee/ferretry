@@ -85,7 +85,7 @@ describe('ClaudeLoginPanel', () => {
       must(view.container.querySelector<HTMLButtonElement>('[data-sign-in-copy-link]'), 'Copy').click(),
     );
     expect(copied[0]).toContain('code_challenge_method=S256');
-    expect(text(view.container)).toContain('Paste the code Claude showed you');
+    expect(text(view.container)).toContain('Paste it here');
     // The old panel asked for "the complete redirected URL" against a daemon localhost callback that does
     // not exist in this flow. Asking for it again would ask for something a person never sees.
     expect(text(view.container)).not.toContain('redirected');

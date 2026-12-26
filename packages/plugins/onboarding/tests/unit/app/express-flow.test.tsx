@@ -335,9 +335,10 @@ describe('Express, as the person meets it', () => {
       expect(text()).not.toContain('claude.example.test');
       expect(world.pages).toEqual([]);
       expect((find('[data-step-next]') as HTMLButtonElement).disabled).toBe(true);
-      expect(find('[data-express-missing]')?.textContent).toBe('Paste the code first.');
+      expect(find('[data-express-missing]')?.textContent).toBe('Open Claude first.');
       await press('[data-sign-in-open]');
       await turns();
+      expect(find('[data-express-missing]')?.textContent).toBe('Paste the code first.');
       expect(world.pages).toEqual(['https://claude.example.test/oauth']);
       // A refused code: the sentence at the field, the sign-in still there; the new paste is a new request.
       await paste('wrong#x');

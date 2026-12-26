@@ -424,7 +424,7 @@ describe('LoginSignIn', () => {
     await wait(40);
     expect(only(calls, FLOW_GET)).toHaveLength(1);
     expect(state(view.container)).toBe('awaiting-approval');
-    expect(text(view.container, '[data-sign-in-code-said]')).toBe('This machine lost the sign-in.');
+    expect(text(view.container, '[role="alert"]')).toBe('This machine lost the sign-in.');
     expect(signedIn).toEqual([]);
     await view.unmount();
   });
