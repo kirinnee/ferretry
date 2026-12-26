@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { queuedMessageInstruction, turnFileInstruction } from '@ferretry/core-mailbox/contract';
+import { carriedNoteId, queuedMessageInstruction, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
 import { timedRow } from '../../../support/chat-log-rows.ts';
 import {
@@ -36,6 +36,19 @@ const user = (id: string, text: string, atOffset?: number, extra: Partial<Transc
 /** What the reader sees: each row's id and the send it wears, if any. */
 const shape = (rows: readonly TranscriptEntry[]) =>
   rows.map(row => ({ id: row.id, kind: row.kind, send: row.send?.sendId ?? row.ledger?.sendId }));
+
+describe('a note of Ferretry’s that goes with the next message', () => {
+  const note = (by: LedgerSendRecord['by']): LedgerSendRecord =>
+    send({ sendId: carriedNoteId('agenda-mode-f1', iso(0)), message: 'Agenda is OFF for you.', fate: 'delivered', by });
+
+  test('is no row of its own in the chat; a message somebody else sends under such an id is', () => {
+    const drawn = (by: LedgerSendRecord['by']) =>
+      shape(placeLedgerRows([user('a', 'earlier', -60_000)], [note(by)], T0));
+    expect(drawn({ kind: 'ferretry', feature: 'Agenda' })).toEqual([{ id: 'a', kind: 'user', send: undefined }]);
+    expect(drawn({ kind: 'ferret', name: 'torrey' })).toHaveLength(2);
+    expect(drawn(undefined)).toHaveLength(2);
+  });
+});
 
 describe('a send that has landed in the transcript before the daemon confirmed it', () => {
   test('is worn by the row it became, under the same key its bubble had, and is not drawn twice', () => {

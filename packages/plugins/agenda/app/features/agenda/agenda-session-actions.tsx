@@ -116,9 +116,7 @@ export function AgendaModeSwitch({
       />
       <ListTodo size={15} aria-hidden="true" />
       Agenda
-      <span className="text-meta text-muted">
-        {known ? (on ? 'On: answers and questions go on the agenda' : 'Off: this ferret answers in its chat') : ''}
-      </span>
+      <span className="text-meta text-muted">{known ? (on ? 'On' : 'Off') : ''}</span>
     </label>
   );
 }

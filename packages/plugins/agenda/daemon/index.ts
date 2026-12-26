@@ -13,7 +13,7 @@ import {
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { RequestReminderSchema } from '@ferretry/plugin-logins/contract';
-import { withoutCarriedNotes } from '@ferretry/plugin-conversation/contract';
+import { carriedNoteId, withoutCarriedNotes } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   AGENDA_CONFIG,
@@ -132,7 +132,7 @@ export default implementDaemon(manifest, {
           ?.send(
             ferret as FerretId,
             { kind: 'agenda', delivery: 'with-next' },
-            { message: line, sendId: `agenda-mode-${ferret}-${at}` },
+            { message: line, sendId: carriedNoteId(`agenda-mode-${ferret}`, at) },
           );
         if (kept?.ok === false)
           warn(`agenda could not leave ${ferret} the line about its switch: ${kept.error.message}`);

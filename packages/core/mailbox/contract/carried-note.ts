@@ -12,3 +12,14 @@ export const carriedNote = (words: string): string => `${OPENING}${words.replace
 
 /** A delivered message without the notes under it. */
 export const withoutCarriedNotes = (text: string): string => text.replace(AT_THE_END, '');
+
+const NOTE_SEND = 'with-next-';
+
+/** The send id of such a note: what it is for, and when. */
+export const carriedNoteId = (what: string, at: string): string => `${NOTE_SEND}${what}-${at}`;
+
+/** Whether a row of the send record is such a note: Ferretry's own, under such an id (a sender may choose its id, never that Ferretry wrote it). */
+export const isCarriedNoteSend = (row: {
+  readonly sendId: string;
+  readonly by?: { readonly kind: string } | undefined;
+}): boolean => row.by?.kind === 'ferretry' && row.sendId.startsWith(NOTE_SEND);
