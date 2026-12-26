@@ -28,7 +28,7 @@ export default fragment({
         none: 'a turn number, a stream id and a ferret name in; a state out; the kept words are never returned',
       },
       naturallyIdempotent:
-        "sends under the turn's original id <streamId>-<turn>, so the Mailbox ledger makes a repeat one message; a state already sent answers sent again",
+        "sends under the turn's original id <streamId>:<turn>, so the Mailbox ledger makes a repeat one message; a state already sent answers sent again",
     }),
     route('POST /v1/voice/kept/:turn/drop', {
       minimum: 'operator',
