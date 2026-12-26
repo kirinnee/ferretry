@@ -58,5 +58,8 @@ export default definePlugin({
 
   hooks,
 
+  // Where the owner reads while this plugin runs; with it off, Asks says it (`instructions/chat.md` there). The first text of all.
+  instructions: [{ id: 'agenda', text: 'instructions/agenda.md', when: { role: 'lead' }, order: 0 }],
+
   doctor: ['agenda-buzz'],
 });

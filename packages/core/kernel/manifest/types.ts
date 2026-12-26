@@ -240,6 +240,8 @@ export interface InstructionDecl {
   /** A path inside the package: `instructions/board.md`. */
   readonly text: string;
   readonly when?: InstructionWhen;
+  /** Where it stands among all texts: lower is read first, default 50; equal ones stand in the order their plugins start. */
+  readonly order?: number;
 }
 
 /** Which half a step configures: the machine (recorded on the daemon) or this browser (recorded on the device). */
