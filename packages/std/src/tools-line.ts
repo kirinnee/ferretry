@@ -41,7 +41,7 @@ export function toolsLine(answer: unknown): ToolsLine | undefined {
     why:
       names.length === 0
         ? 'Settings, Computer tools installs it, or shows the line to run.'
-        : `${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} missing too. Settings, Computer tools installs them, or shows the lines to run.`,
+        : `${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} missing too. Settings, Computer tools installs them.`,
     ...(hands.length === 0 ? {} : { hand: hands.join(' ; ') }),
   };
 }
