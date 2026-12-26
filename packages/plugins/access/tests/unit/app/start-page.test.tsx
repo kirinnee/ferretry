@@ -185,7 +185,7 @@ describe('step 1, Which computer', () => {
     expect(view?.container.querySelectorAll('.fy-cc__icon')).toHaveLength(0);
     // the words of a one-line card stand in the middle of its height: a rule on this page's own wrapper, not in the shared cards
     const wrapper = view?.container.querySelector('[data-start-cards]');
-    expect(wrapper?.className).toContain('[&_.fy-cc__card]:justify-center');
+    expect(wrapper?.className).toContain('[&_[data-choice]]:justify-center');
     expect(wrapper?.querySelectorAll('.fy-cc__card')).toHaveLength(4);
     expect(progressText()).toBe('Step 1 of 3 · Computer — next: Install');
   });

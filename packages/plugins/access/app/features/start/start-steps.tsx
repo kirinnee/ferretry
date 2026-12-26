@@ -153,7 +153,7 @@ export function ComputerStep({ progress, back, computer, nix, onComputer, onNix,
     >
       <div className="flex min-w-0 flex-col gap-3">
         {/* The words of a card with one line stand in the middle of its height; the rule is this page's own, the shared cards are untouched. */}
-        <div className="min-w-0 [&_.fy-cc__card]:justify-center" data-start-cards="">
+        <div className="min-w-0 [&_[data-choice]]:justify-center" data-start-cards="">
           <ChoiceCards
             label="Computer"
             value={computer}
