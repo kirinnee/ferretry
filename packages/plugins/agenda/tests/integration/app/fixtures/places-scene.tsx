@@ -129,6 +129,10 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     return { answered: true };
   }
   if (route === 'GET /v1/audit') return { records: [], kept: [], keptTotal: 0, unreadable: 0 };
+  if (route === 'GET /v1/search' && full) {
+    const closed = query?.state === 'closed';
+    return { hits: [{ kind: 'ask', id: closed ? 'A42' : 'A41', ferret: 'lead', title: closed ? 'Old login sweep' : 'Release 5.0', state: closed ? 'closed' : 'open', standing: closed ? 'closed' : 'open', match: { line: 'invented' } }], total: 1, indexed: { cards: 0, asks: 1 } };
+  }
   if (route === 'GET /v1/search')
     return {
       hits: [
@@ -177,6 +181,8 @@ const runtime = {
   clearPort: { clientFor: () => undefined },
 } as unknown as AgendaRuntime;
 
+const opened: string[] = [];
+(window as unknown as { __opened: string[] }).__opened = opened;
 const root = document.getElementById('root');
 if (root !== null)
-  createRoot(root).render(<PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />);
+  createRoot(root).render(<PlacesPage onOpen={row => void opened.push(row.id)} onOpenCard={() => undefined} runtime={runtime} />);
