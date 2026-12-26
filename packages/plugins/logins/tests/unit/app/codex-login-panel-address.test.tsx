@@ -114,12 +114,12 @@ describe('C59 O11 R4: Codex draws the sign-in the way Claude does', () => {
     await view.unmount();
   });
 
-  it('draws the link as Open Codex and Copy link in its line, never as text with a toggle', async () => {
+  it('draws the link as Open ChatGPT and Copy link in its line, never as text with a toggle', async () => {
     const copied: string[] = [];
     const view = await mount(panel({ copy: async text => void copied.push(text) }));
     expect(view.container.querySelector('[data-sign-in-link]')).toBeNull();
     expect(view.container.querySelector('[data-sign-in-link-toggle]')).toBeNull();
-    expect(must(view.container.querySelector('[data-sign-in-open]'), 'Open').textContent).toBe('Open Codex');
+    expect(must(view.container.querySelector('[data-sign-in-open]'), 'Open').textContent).toBe('Open ChatGPT');
     await interact(() =>
       must(view.container.querySelector<HTMLButtonElement>('[data-sign-in-copy-link]'), 'Copy').click(),
     );

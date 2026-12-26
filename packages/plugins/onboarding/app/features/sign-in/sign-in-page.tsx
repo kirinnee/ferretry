@@ -219,7 +219,7 @@ export function SignInPage({
   const prepared = useRef<Set<string>>(new Set());
   // biome-ignore lint/correctness/useExhaustiveDependencies: `press` only reads what this effect already holds; the set makes it once per tool.
   useEffect(() => {
-    if (currentRow === undefined || !needsLogin(currentRow)) return;
+    if (currentRow === undefined || !needsLogin(currentRow) || currentRow.state.kind === 'checking') return;
     if (prepared.current.has(currentRow.key)) return;
     prepared.current.add(currentRow.key);
     if (offersSignIn(currentRow)) press(currentRow);
@@ -243,7 +243,7 @@ export function SignInPage({
     const open = current === row.key && needsLogin(row);
     const idle = state.kind !== 'checking';
     // THE OPEN ROW SAYS ONLY ITS NAME (its lines say the rest); another row is one low line: its name, and Ready with the account or nothing.
-    const showsState = !open && (state.kind === 'ready' || state.kind === 'checking');
+    const showsState = (!open && state.kind === 'ready') || state.kind === 'checking' || state.kind === 'fixed';
     return {
       id: row.key,
       title: row.label,

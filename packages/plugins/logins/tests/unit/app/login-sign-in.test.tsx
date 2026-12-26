@@ -721,7 +721,7 @@ describe('LoginSignIn with a Codex link', () => {
     expect(button(view.container, 'Sign in with a link instead').getAttribute('data-variant')).toBeNull();
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
     expect(button(view.container, 'Sign in with a link instead').getAttribute('data-variant')).toBeNull();
-    expect(button(view.container, 'Start over').getAttribute('data-variant')).toBeNull();
+    expect(button(view.container, 'Start over').getAttribute('data-variant')).toBe('quiet');
     await view.unmount();
   });
 });
@@ -897,8 +897,11 @@ describe('LoginSignIn in the setup (the button rule)', () => {
         [FLOW_DELETE]: claudeFlow('failed'),
         [FLOW_POST]: { outcome: 'accepted', flow: claudeFlow('complete') },
       },
-      { login: NEEDS, setup: true },
+      { login: NEEDS, setup: true, openWindow: () => ({ go: () => undefined, close: () => undefined }) },
     );
+    // Start over stands only after something was opened, failed or ran out.
+    expect(view.container.querySelector('[data-sign-in-start-over]')).toBeNull();
+    await click(button(view.container, 'Open Claude'), 'Open Claude');
     await click(button(view.container, 'Start over'), 'Start over');
     const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
     await type(field, 'abc123#fixture');

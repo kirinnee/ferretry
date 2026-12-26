@@ -97,7 +97,7 @@ describe('CodexLoginPanel', () => {
 
     expect(view.root.findByProps({ 'data-codex-login': 'awaiting-approval' })).toBeDefined();
     // The link is two buttons in its line (Open, Copy link), never text on the page.
-    expect(buttonNamed(view, 'Open Codex')).toBeDefined();
+    expect(buttonNamed(view, 'Open ChatGPT')).toBeDefined();
     expect(buttonNamed(view, 'Copy link')).toBeDefined();
     expect(texts(view)).not.toContain(CODEX_URL);
     expect(view.root.findByProps({ 'data-codex-login-user-code': '' }).children.join('')).toBe(CODEX_CODE);
