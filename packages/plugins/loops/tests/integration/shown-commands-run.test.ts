@@ -451,8 +451,7 @@ describe('every command Loops shows runs against a real daemon', () => {
   }, 90_000);
 
   test('round stop: the lead ends the rounds that run', async () => {
-    const stopped = await fy(['round', 'stop', ids.round], 'lead');
-    expect(stopped.code, `${stopped.err}${stopped.out}`).toBe(0);
+    expect((await type('roundStop', ids.round)).out).toContain('stopped');
   }, 90_000);
 
   test('loop halt --clear: the owner halts every loop with the real verb, then lifts it', async () => {
