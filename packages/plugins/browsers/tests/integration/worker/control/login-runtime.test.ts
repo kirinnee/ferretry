@@ -704,7 +704,7 @@ describe('NodeBrowserLoginRuntime', () => {
     should(chosen).equal(override);
     should(discovered).equal('/usr/bin/chromium');
     should(missing).throw(
-      'Chrome is not installed on this machine: install Google Chrome or Chromium, or set FY_CHROME_BIN to the path of a Chrome or Chromium program named one of "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "Google Chrome", "Chromium".',
+      'Chrome is not installed on this machine: open Settings, Computer tools and press Install, or install Google Chrome or Chromium, or set FY_CHROME_BIN to the path of a Chrome or Chromium program named one of "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "Google Chrome", "Chromium".',
     );
   });
 
