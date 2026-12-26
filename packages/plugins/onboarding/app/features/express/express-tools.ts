@@ -77,8 +77,8 @@ export type TmuxState = 'here' | 'installing' | 'missing' | 'failed' | 'unknown'
 export function tmuxOf(view: ToolsView | undefined): TmuxState {
   if (view === undefined) return 'unknown';
   const row = view.tools.find(item => item.id === 'tmux');
-  if (row === undefined || row.state === 'present') return 'here';
   const tool = view.job?.tools.find(item => item.id === 'tmux');
+  if (row === undefined || row.state === 'present' || tool?.state === 'here') return 'here';
   if (tool !== undefined && view.job?.state === 'running' && WORKING.includes(tool.state)) return 'installing';
   if (tool?.state === 'failed') return 'failed';
   return 'missing';
