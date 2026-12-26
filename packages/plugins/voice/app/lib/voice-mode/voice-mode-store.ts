@@ -128,7 +128,9 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       // Ending the call with the person's last words not yet a message (the machine was late with them, holds them, or has not
       // finished the sentence): they are not sent, and the notice says so. Final words with no send id are in the act of being
       // sent: "may not have been". Words with a send id are a message already, and a greyed other voice is not the person's.
-      const said = notice ?? (current?.active === true ? lastWordsNotice(current) : undefined);
+      // A sentence the caller gives (the machine closed it, the ferret stopped, the microphone was refused) stands first; the words come after.
+      const words = current?.active === true ? lastWordsNotice(current) : undefined;
+      const said = notice === undefined ? words : words === undefined ? notice : `${notice} ${words}`;
       set(
         ferretId,
         said === undefined

@@ -69,9 +69,15 @@ describe('ending a call says what happened to the last words', () => {
     expect(store.get('ferret-1').notice).toBe(NOT_SENT);
   });
 
-  test('a notice the caller gives is kept as it is', () => {
+  test('a sentence the caller gives stands first, and the last words come after it; with no words in doubt it is alone', () => {
     const store = call([draft()]);
-    store.end('ferret-1', 'Something else.');
-    expect(store.get('ferret-1').notice).toBe('Something else.');
+    store.end('ferret-1', 'The machine closed the call.');
+    expect(store.get('ferret-1').notice).toBe(`The machine closed the call. ${NOT_SENT}`);
+    const sending = call([draft({ final: true })]);
+    sending.end('ferret-1', 'This ferret is stopped.');
+    expect(sending.get('ferret-1').notice).toBe(`This ferret is stopped. ${MAY_NOT}`);
+    const quiet = call([draft({ final: true, sendId: 'vm-1:1' })]);
+    quiet.end('ferret-1', 'Something else.');
+    expect(quiet.get('ferret-1').notice).toBe('Something else.');
   });
 });
