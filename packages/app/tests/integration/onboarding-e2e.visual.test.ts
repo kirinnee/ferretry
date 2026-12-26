@@ -38,6 +38,16 @@ const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
 
+/** A picture of a sign-in state, kept only when a pictures folder is asked for (fake data only). A desktop picture is taken at 1280x720. */
+const signShot = async (tab: Page, variant: Variant, name: string): Promise<void> => {
+  if (shotsDir === '') return;
+  const before = tab.viewportSize();
+  if (variant.width >= 600) await tab.setViewportSize({ width: 1280, height: 720 });
+  await new Promise(resolve => setTimeout(resolve, 400));
+  await tab.screenshot({ path: `${shotsDir}/sign-in-${variant.width}-${name}.png` });
+  if (before !== null) await tab.setViewportSize(before);
+};
+
 /**
  * Waits until `test` holds in the page, moving the page's clock on by 250 ms between looks, so a wait that is only the page's own poll interval
  * (Codex's device grant, read again every `SIGN_IN_POLL_MS`) takes the time the work takes and not the interval. The PAGE time moved is capped
@@ -437,12 +447,31 @@ describe('the first run, end to end', () => {
         await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
         expect(await tab.locator('[data-sign-in-open]').count(), 'Open is a button in the line').toBe(1);
         expect(await tab.locator('[data-sign-in-copy-link]').count(), 'Copy link is a button beside it').toBe(1);
+        await signShot(tab, variant, '1-claude-ready');
+        // Open is a real press: the page the link leads to opens beside this one, and the line says "Open again" afterwards.
+        const [popup] = await Promise.all([
+          tab.context().waitForEvent('page'),
+          tab.locator('[data-sign-in-open]').click(),
+        ]);
+        await popup.close();
+        await tab.locator('[data-sign-in-open]', { hasText: 'Open again' }).waitFor();
+        await signShot(tab, variant, '2-claude-opened');
         expect(
           await tab
             .locator('[data-step-progress] button, [data-step-footer] button')
             .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
           'Back and Skip for now stay enabled while a sign-in runs; Next is dark',
         ).toEqual([false, false, true]);
+        // A wrong code: the sentence is at the field, the field is empty, line 1 is open again; nothing was made.
+        await tab.locator('[data-claude-login-code] input').fill('WRONG-0000#fake');
+        await tab.locator('[data-sign-in-check]').click();
+        await tab.locator('[data-sign-in-code-said]:not(:empty)').waitFor();
+        expect(await tab.locator('[data-sign-in-code-said]').innerText(), 'the refusal is said at the field').toContain(
+          'did not accept',
+        );
+        expect(await tab.locator('[data-claude-login-code] input').inputValue(), 'the field is emptied').toBe('');
+        expect((await daemonOf(tab, A)).runtimesMade, 'a wrong code makes nothing').toEqual([]);
+        await signShot(tab, variant, '3-claude-wrong-code');
         await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001#fake');
         await tab.locator('[data-sign-in-check]').click();
         await tab.waitForFunction(
@@ -454,9 +483,12 @@ describe('the first run, end to end', () => {
         );
         expect((await daemonOf(tab, A)).runtimesMade, 'the sign-in made Claude its one runtime').toHaveLength(1);
         await tab.locator('[data-choice="claude-code"] .fy-cl__pill[data-status="ready"]').waitFor();
+        await signShot(tab, variant, '4-claude-accepted');
         // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
         await tab.locator('[data-choice="codex"]').click();
         await tab.locator('[data-sign-in-way="sign-in"]').click();
+        await tab.locator('[data-codex-login-user-code]').waitFor({ state: 'visible' });
+        await signShot(tab, variant, '5-codex-device-code');
         // Codex's device grant is polled on the page's own clock: the clock is moved on while waiting, so the wait is the work, not the poll interval.
         await movingUntil(
           tab,

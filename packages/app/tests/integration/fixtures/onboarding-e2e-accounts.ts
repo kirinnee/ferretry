@@ -177,6 +177,9 @@ export class FakeAccounts {
         return json(this.flowOf(login, login.ready ? 'complete' : 'awaiting'));
       }
       if (method === 'POST') {
+        // A made-up wrong code (it starts with WRONG) is refused the way the daemon words it, and the sign-in goes on waiting.
+        if (String((request.body as { code?: string } | undefined)?.code ?? '').startsWith('WRONG'))
+          return json({ outcome: 'refused', reason: 'Claude did not accept that code. Copy all of it.' });
         this.signIn(login);
         return json({ outcome: 'accepted', flow: this.flowOf(login, 'complete') });
       }
