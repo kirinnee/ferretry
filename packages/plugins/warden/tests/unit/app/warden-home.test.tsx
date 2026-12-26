@@ -13,6 +13,7 @@ import { createWardenFootPanel, createWardenNeedsPanel } from '../../../app/view
 import { createWardenHomeStore, wardenHomeStore } from '../../../app/lib/warden-home-read.ts';
 import { FLAG_CHIPS } from '../../../app/features/warden/warden-vocabulary.ts';
 import { wardenAction, wardenConfig, wardenFlag, wardenStatus } from '../../support/app/warden.ts';
+import { wardenNeedsYouFerrets } from '../../../app/features/warden/warden-status-model.ts';
 
 ensureDom();
 const NOW = Date.parse('2026-07-31T12:00:00.000Z');
@@ -96,8 +97,67 @@ describe('wardenHomeNeeds', () => {
   });
 
   it('says a held action waits for the owner’s OK', () => {
-    const lines = wardenHomeNeeds(wardenStatus({ actions: [wardenAction({ outcome: 'held' })] }));
+    const lines = wardenHomeNeeds(
+      wardenStatus({
+        flags: [wardenFlag({ kind: 'dead_monitor' })],
+        actions: [wardenAction({ outcome: 'held', anomalyKind: 'dead_monitor' })],
+      }),
+    );
     expect(lines[0]?.title).toBe('A ferret waits for your OK');
+  });
+
+  describe('a held row says "waits for your OK" only while a flag of the same ferret AND kind stands', () => {
+    const revive = wardenAction({
+      outcome: 'held',
+      action: 'revive',
+      detail: 'Crashed at 9:00 PM, waits because the computer is busy; goes on by itself.',
+    });
+    const notMoved = wardenAction({
+      outcome: 'held',
+      action: 'failover',
+      detail: 'Automatic moves off claude-1 stay off because the move approval is still unanswered.',
+    });
+
+    it('does not ask for an OK for a revive that waits because the computer is busy (no kind, goes on by itself)', () => {
+      const status = wardenStatus({ flags: [wardenFlag()], actions: [revive] });
+      expect(wardenHomeNeeds(status).map(line => line.title)).toEqual(['A ferret looks stuck']);
+      expect(wardenHomeNeeds(wardenStatus({ actions: [revive] }))).toEqual([]);
+    });
+
+    it('does not ask for an OK for a move that was not made (no kind)', () => {
+      expect(wardenHomeNeeds(wardenStatus({ actions: [notMoved] }))).toEqual([]);
+    });
+
+    it('does not ask for an OK for a ferret that has ended (no flag stands for it)', () => {
+      const status = wardenStatus({
+        flags: [wardenFlag({ ferret: 'alive', kind: 'dead_monitor' })],
+        actions: [wardenAction({ ferret: 'gone', outcome: 'held', anomalyKind: 'dead_monitor' })],
+      });
+      expect(wardenNeedsYouFerrets(status)).toEqual(['alive']);
+      expect(wardenHomeNeeds(status).map(line => line.title)).toEqual(['A ferret looks stuck']);
+    });
+
+    it('does not ask for an OK when the flag standing now is of another kind than the held act', () => {
+      const status = wardenStatus({
+        flags: [wardenFlag({ kind: 'dead_monitor' })],
+        actions: [wardenAction({ outcome: 'held', anomalyKind: 'rate_limited' })],
+      });
+      expect(wardenHomeNeeds(status).map(line => line.title)).toEqual(['A ferret looks stuck']);
+    });
+
+    it('still asks for the OK of a real held act on a standing flag', () => {
+      const status = wardenStatus({
+        flags: [wardenFlag({ kind: 'dead_monitor' })],
+        actions: [wardenAction({ action: 'stop', outcome: 'held', anomalyKind: 'dead_monitor' }), revive],
+      });
+      expect(wardenHomeNeeds(status)).toMatchObject([
+        {
+          kind: 'ferret',
+          title: 'A ferret waits for your OK',
+          why: 'The Warden wants to act on it, and needs you to say yes.',
+        },
+      ]);
+    });
   });
 
   it('draws an open notice that wants the owner, and only that', () => {
