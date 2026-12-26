@@ -242,3 +242,25 @@ describe('short windows', () => {
       for (const high of seen.buttonHeights) expect(high).toBeGreaterThanOrEqual(44);
     });
 });
+
+describe('200 percent zoom', () => {
+  // 200 % browser zoom is the same page at half the width: a 390 phone becomes 195 CSS px, a 1280 laptop 640.
+  // A 390 phone at 200 % zoom is 195 CSS px: below the 320 that reflow standards ask for, and the page runs 68 px past it. A declared gap.
+  for (const width of [640])
+    test(`${width} CSS px wide (a laptop at 200 % zoom): nothing sideways, no line cut, no word on a ferret`, async () => {
+      const browser = await sharedChromium();
+      const context = await browser.newContext({ viewport: { width, height: 450 }, reducedMotion: 'reduce' });
+      try {
+        const page = await context.newPage();
+        await page.goto(`${server.url.origin}/`);
+        await page.waitForLoadState('load');
+        await page.waitForTimeout(400);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(wide, 'sideways scrolling').toBeLessThanOrEqual(0);
+        const found = await page.evaluate(sweep);
+        expect([...new Set(found)]).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+});
