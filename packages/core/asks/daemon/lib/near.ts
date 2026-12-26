@@ -108,7 +108,7 @@ const pointsAt = (text: string): readonly string[] =>
  * "Merge PR 5144?", "Delete the backup" is not "Delete the old backup"), and not one title about two things (each ask points at tasks or
  * pull requests and they share none). No score: a reworded repeat gets through, a real new question is never refused for its likeness.
  */
-export function sameQuestion(left: NearText, right: NearText): boolean {
+function sameQuestion(left: NearText, right: NearText): boolean {
   const words = wordsOf(left.title);
   if (words.length === 0 || !sameSet(words, wordsOf(right.title))) return false;
   if (!sameSet(namesOf(left.title), namesOf(right.title))) return false;
