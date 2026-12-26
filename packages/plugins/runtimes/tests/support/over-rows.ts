@@ -1,0 +1,100 @@
+/**
+ * The five whole-way rows of "a helper's turn ended without done", the same for every harness (`over-without-done*.sit.test.ts`).
+ * The first four run side by side, each with a helper of its own; the fifth restarts the daemon, so it runs alone, after them.
+ * Waiting times are the product's own (a 5 s settling time, a look every 2 to 10 s): nothing is made shorter for the test.
+ *
+ *   1. a helper answers and says no `done`: ONE question reaches the model, `fy wait` ends with 4 and prints the answer's words,
+ *      and the helper still runs.
+ *   2. the helper answers the question with `fy signal done`: `fy wait` ends with 0.
+ *   3. a background command still runs: no question while it does; then one question.
+ *   4. `fy send` after exit 4, a second `fy wait`: one NEW question, and not before the new turn ended.
+ *   5. the daemon restarted between the question and its answer: no second question.
+ */
+import { expect, test } from 'bun:test';
+import { BACKGROUND_SECONDS, eventually, type OverWorld } from './over-world.ts';
+
+/** Nothing more is asked in this time: twice the 5 s after which an idle helper is asked. */
+const QUIET_MS = 10_000;
+
+/** What every harness must do: ask once, hear "done", and ask again after new work. */
+export function overRows(world: () => { readonly world: OverWorld; readonly lead: string }, skip = false): void {
+  const row = test.concurrent.skipIf(skip);
+  row('asks ONCE, and fy wait ends with 4 and the words of the answer; the helper still runs', async () => {
+    const { world: w, lead } = world();
+    const id = await w.ferret('HELPER-1', 'say hi', lead);
+    const ended = await w.fy('wait', id).done(120_000);
+    await w.endedWith(4, id, ended);
+    expect(ended.err).toContain('of HELPER-1');
+    expect(w.model.questionsOf('HELPER-1')).toBe(1);
+    // Nothing more is asked of a helper that is left alone.
+    await Bun.sleep(QUIET_MS);
+    expect(w.model.questionsOf('HELPER-1')).toBe(1);
+    expect(await w.isRunning(id)).toBe(true);
+  });
+
+  row('is told "done" by the helper itself: fy wait ends with 0', async () => {
+    const { world: w, lead } = world();
+    w.model.modes.set('HELPER-2', 'done');
+    const id = await w.ferret('HELPER-2', 'say hi', lead);
+    const ended = await w.fy('wait', id).done(180_000);
+    await w.endedWith(0, id, ended);
+    expect(w.model.questionsOf('HELPER-2')).toBe(1);
+  });
+
+  row('asks again after fy send, and only once the new turn has ended', async () => {
+    const { world: w, lead } = world();
+    const id = await w.ferret('HELPER-4', 'say hi', lead);
+    const first = await w.fy('wait', id).done(180_000);
+    await w.endedWith(4, id, first);
+    expect(w.model.kindsOf('HELPER-4')).toEqual(['first', 'question']);
+    const sent = await w.fy('send', id, 'GO_ON please').done(60_000);
+    expect(sent.code, `${sent.out}\n${sent.err}`).toBe(0);
+    const second = await w.fy('wait', id).done(180_000);
+    await w.endedWith(4, id, second);
+    // The new question comes after the answer to the message, never before.
+    expect(w.model.kindsOf('HELPER-4')).toEqual(['first', 'question', 'again', 'question']);
+  });
+}
+
+/** What does not hang on the harness beyond its word of the background, so one harness proves it: other work of the helper, and a restart. */
+export function overRowsOfTheDaemon(world: () => { readonly world: OverWorld; readonly lead: string }): void {
+  test.concurrent('waits while a background command runs, then asks once', async () => {
+    const { world: w, lead } = world();
+    const id = await w.ferret('HELPER-3', 'BG_GO', lead);
+    const wait = w.fy('wait', id);
+    // The turn's own end: the answer that follows the command's start.
+    await eventually(
+      'the command started and the turn answered',
+      () => w.model.kindsOf('HELPER-3').length >= 2,
+      () => w.model.story(),
+    );
+    await Bun.sleep((BACKGROUND_SECONDS - 5) * 1_000);
+    expect(w.model.questionsOf('HELPER-3'), 'a question came while the command was still running').toBe(0);
+    const ended = await wait.done(150_000);
+    await w.endedWith(4, id, ended);
+    expect(w.model.questionsOf('HELPER-3')).toBe(1);
+  });
+
+  test('is not asked a second time when the daemon restarts between the question and its answer', async () => {
+    const { world: w, lead } = world();
+    w.model.modes.set('HELPER-5', 'hold');
+    const id = await w.ferret('HELPER-5', 'say hi', lead);
+    const early = w.fy('wait', id);
+    await eventually(
+      'the question reached the model',
+      () => w.model.questionsOf('HELPER-5') >= 1,
+      () => w.model.story(),
+    );
+    await w.daemon.restart();
+    early.end();
+    await early.done(10_000);
+    // The answer comes only now, so its turn ends, and is reported, under the new daemon.
+    expect(await w.isRunning(id)).toBe(true);
+    const wait = w.fy('wait', id);
+    w.model.release();
+    const ended = await wait.done(240_000);
+    await w.endedWith(4, id, ended);
+    await Bun.sleep(QUIET_MS);
+    expect(w.model.questionsOf('HELPER-5')).toBe(1);
+  });
+}
