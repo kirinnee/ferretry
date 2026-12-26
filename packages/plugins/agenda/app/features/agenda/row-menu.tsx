@@ -10,7 +10,8 @@
  * - **Not needed** is asked once more, under the row, with the title the item has NOW: it is read at the press, and closing it names the version
  *   that was read, so an item rewritten since refuses instead of being closed unseen.
  * - A list this device only HELD (a locked machine) is read-only: its rows have no menu at all, a tap still opens one (owner ruling, 5.0).
- * - What the machine refuses, or nobody knows it took, is said under the row.
+ * - What the machine refuses, or nobody knows it took, is said under the row, once: a list whose rows tell the kept refusal themselves
+ *   (`rowsTell`, the Inbox) is not told it a second time here.
  */
 
 import { Ellipsis } from 'lucide-react';
@@ -61,6 +62,7 @@ export function useRowMenu({
   held,
   onOpen,
   answerOf,
+  rowsTell = false,
 }: {
   readonly runtime: AgendaRuntime;
   /** The list is what this device held: its rows have no menu until the machine has answered. */
@@ -68,6 +70,8 @@ export function useRowMenu({
   readonly onOpen: (row: AskRow) => void;
   /** The one-tap answer of a row, for a list whose rows do not carry it on their face. */
   readonly answerOf?: ((row: AskRow) => AskAnswer | undefined) | undefined;
+  /** The rows of this list say by themselves why the last answer to them was not taken. */
+  readonly rowsTell?: boolean;
 }): { readonly doorOf: (row: AskRow) => RowMenuDoor | undefined; readonly menu: ReactNode } {
   const daemon = runtime.connection.daemonId;
   const links = useAgendaLinks();
@@ -102,10 +106,14 @@ export function useRowMenu({
     sending.current.add(row.id);
     setAsking(null);
     say(row.id, undefined);
+    // Kept on this device before it is heard here, so the row already stands there with the same sentence.
+    const tell = (words: string): void => {
+      if (!rowsTell || runtime.answers.refusalOf(daemon, row.id)?.message !== words) say(row.id, words);
+    };
     try {
-      if ((await run()) === 'maybe') say(row.id, NOT_SURE);
+      if ((await run()) === 'maybe') tell(NOT_SURE);
     } catch (failure) {
-      say(row.id, wordsOf(failure));
+      tell(wordsOf(failure));
     } finally {
       sending.current.delete(row.id);
     }
