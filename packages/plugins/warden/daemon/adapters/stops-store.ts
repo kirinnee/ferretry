@@ -1,9 +1,15 @@
-import type { StatePort } from '@ferretry/kernel/contract';
+import type { StateDamage, StatePort } from '@ferretry/kernel/contract';
 import { WARDEN_STOP_CHAINS, WARDEN_STOPS } from '../../contract/index.ts';
 import type { StopChainsFile } from '../../contract/stops-state.ts';
 import type { StopsMemory } from '../lib/stop-points.ts';
 
 type Entries = StopChainsFile['entries'];
+
+/**
+ * What is wrong with the file itself, for good: it is made again. An `io` fault may pass by itself, and a `higher_format` file is a newer
+ * build's after a step back, so those two are left alone and only said.
+ */
+const MENDABLE: ReadonlySet<StateDamage['reason']> = new Set(['unparsable', 'no_format', 'schema']);
 
 /**
  * The open points of "every stop needs somebody who takes it over", kept in `state/warden/stops.json`, and the two chain facts of a stop
@@ -17,6 +23,34 @@ export class StateStops {
     /** One line for the journal when the small file could not be read or written. */
     private readonly note: (message: string) => void = () => undefined,
   ) {}
+
+  /** Whether a line was said since the file was last fine: then no other is (a standing fault is one fact, not one line every ten seconds). */
+  private said = false;
+
+  private say(message: string): void {
+    if (this.said) return;
+    this.said = true;
+    this.note(message);
+  }
+
+  /**
+   * The small file only holds facts a plugin brings again with its next report of a stop, so a file that is damaged for good is removed and
+   * made again (the port never writes over a damaged file). True when it is gone and the caller may try again.
+   */
+  private async mend(damage: StateDamage): Promise<boolean> {
+    if (!MENDABLE.has(damage.reason)) {
+      this.say(damage.sentence);
+      return false;
+    }
+    try {
+      await this.state.remove(WARDEN_STOP_CHAINS);
+      this.say(`${damage.sentence} It is made again; a stop gets its chain facts back with its next report.`);
+      return true;
+    } catch (error) {
+      this.say(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }
 
   /** What is stored, the facts put back; a file that cannot be read THROWS, so nothing reads as "no stop" by mistake while it is damaged. */
   async read(): Promise<unknown> {
@@ -39,10 +73,13 @@ export class StateStops {
     }
     // The facts of the stops that are still here, first: a cut between the two writes leaves an entry with no stop, which is harmless.
     try {
-      const chains = await this.state.update(WARDEN_STOP_CHAINS, () => ({ format: 1 as const, entries }));
-      if (!chains.ok) this.note(chains.error.sentence);
+      const put = () => this.state.update(WARDEN_STOP_CHAINS, () => ({ format: 1 as const, entries }));
+      let chains = await put();
+      if (!chains.ok && (await this.mend(chains.error))) chains = await put();
+      if (chains.ok) this.said = false;
+      else this.say(chains.error.sentence);
     } catch (error) {
-      this.note(error instanceof Error ? error.message : String(error));
+      this.say(error instanceof Error ? error.message : String(error));
     }
     const written = await this.state.update(WARDEN_STOPS, () => ({ ...memory, points }) as never);
     if (!written.ok) throw new Error(written.error.sentence);
@@ -55,10 +92,12 @@ export class StateStops {
     let entries: Entries = {};
     try {
       const chains = await this.state.read(WARDEN_STOP_CHAINS);
-      if (chains.ok) entries = chains.value?.entries ?? {};
-      else this.note(chains.error.sentence);
+      if (chains.ok) {
+        entries = chains.value?.entries ?? {};
+        this.said = false;
+      } else await this.mend(chains.error);
     } catch (error) {
-      this.note(error instanceof Error ? error.message : String(error));
+      this.say(error instanceof Error ? error.message : String(error));
     }
     const points = Object.fromEntries(
       Object.entries(file.points).map(([key, point]) => {
