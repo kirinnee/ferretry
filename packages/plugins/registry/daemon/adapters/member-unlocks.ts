@@ -21,6 +21,9 @@ const documentSchema = (owner: z.ZodType<string>) =>
     unlocks: z.array(z.strictObject({ deviceId: owner, unlockedAt: InstantSchema })).max(10_000),
   });
 
+/** The document this file holds (named by `scripts/validate/store-schemas.ts`). */
+export const MemberUnlocksDocumentSchema = documentSchema(RegistryMemberKeyIdSchema);
+
 /** The unlock ledger could not be read as unlocks. */
 class UnlockLedgerDamaged extends Error {
   constructor(message: string) {
@@ -37,7 +40,7 @@ export class StateUnlockLedger implements UnlockLedgerPort {
     private readonly file: StateFileDef,
     private readonly daemonId: () => string,
   ) {
-    this.schema = documentSchema(RegistryMemberKeyIdSchema);
+    this.schema = MemberUnlocksDocumentSchema;
   }
 
   async read(): Promise<ReadonlyMap<string, number>> {

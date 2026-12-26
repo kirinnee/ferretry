@@ -9,8 +9,8 @@ access:grant-audit.jsonl	jsonl	1	0	386cb362e64f135cc6f6304af95e4618ac92f3982ba45
 access:passkeys.json	json	1	0	d58746350c61685d7b38cdbdaeea0ff8887f61a4196fbad5b790a5c4679a3ad0	initial
 access:push.json	json	1	0	5f6cfb86af98a509e328b9b48ef955718f770433b99f973a5c09114b2faa1df5	initial
 access:unlocks.json	json	1	0	74b608135f0431f26828d2d09353e3f0aefad97081e8d7ce44382645d61a5dfc	initial
-accounts:accounts.json	uncovered	0	0	-	a json file with no zod schema on its def
-accounts:copy-rules.json	uncovered	0	0	-	a json file with no zod schema on its def
+accounts:accounts.json	json	1	0	967339e7592940d5dfc011828ec85522f30bec0ae7af6e0fcd98d678763dfdd0	initial
+accounts:copy-rules.json	json	1	0	69502b5f006e96defbc863f5dbdee6963eafae27827f7a15f36499eaad5a9d2f	initial
 accounts:identity-links.json	json	1	0	bc75674e8ff9916eee04aa8e0f5c313a7d8073239da7267bab920c683097e358	initial
 accounts:sign-in-rules.json	json	1	0	511356a937a0e5e58975eafda5934e3f4a7939f2467c6078117ad4ea6393dedb	initial
 acp:children/*.json	json	1	0	bd41bef5474a3a586624097adc614374afdfea6022bd46a6e1ea61879813e1e4	initial
@@ -37,7 +37,7 @@ board:modes.json	json	1	0	86d6fdccc6a0f51b748d1580d1886c3d00f9ed4916d5807cd231a6
 board:reviews.json	json	1	0	e55c8550b6fb57f75930397609b7cda58da3e3f883669bc79747938fe302600c	initial
 board:sweep.json	json	1	0	1de34ad956874fcb9587c2f521e60ec564d2d0fd552d7ca146a74ceed4eb6ef8	initial
 browsers:captcha-spend.json	json	1	0	5053823045b4244f3682974418d6b22bb1d150173fee1e0dcdc9a4fead646733	initial
-browsers:data.json	uncovered	0	0	-	a json file with no zod schema on its def
+browsers:data.json	uncovered	0	0	-	declared, but no code reads or writes it through the def: no shape to protect
 browsers:proxy-last.json	json	1	0	10bf7e97edf8d49bf53673f9116e86043f0175432df2c55b63805fc4fc97d321	initial
 chatgpt-signin:accounts.json	json	1	0	731f7238bc4c76cf14d77fa9b04f6300e93d319eb9a8d5ce35bd5728fa7130a7	initial
 claude-code:discovery.json	json	1	0	3a4a3865738f651780856913f039495d5e9827ddd971adc0f5d256d34a2235a0	initial
@@ -46,8 +46,8 @@ codex:discovery.json	json	1	0	04f8059416a29e0c4c765d680c5091b67f0f69ffee71931a31
 codex:fast-catalog.json	json	1	0	78220a49adddf0af04e759bfcde936d44952e3103be37c7a624864ead9c19e45	initial
 codex:launch-settings/*.json	json	1	0	f4bb7649d3d05273f635e109dec92fd7effedb65778e7c2e6dc01d777764ee9a	initial
 codex:rollouts/*.json	json	1	0	f3282ac65edd8ba0ed3f9272c82156a76ff49c6008d6bc5ee8de8e49913fbe67	initial
-connections:advertisement.json	uncovered	0	0	-	a json file with no zod schema on its def
-connections:tunnel.json	uncovered	0	0	-	a json file with no zod schema on its def
+connections:advertisement.json	uncovered	0	0	-	declared, but no code reads or writes it through the def: no shape to protect
+connections:tunnel.json	json	1	0	6bc76ea1c764d7b256b5c32648eaaccae2e98bcc5ea789c249c98694a8a47341	initial
 connector:calls.1.jsonl	jsonl	1	0	56903d9897f0783cec7fd33b71ed309501b64cb8ad3aee07079734618b22a20f	initial
 connector:calls.jsonl	jsonl	1	0	56903d9897f0783cec7fd33b71ed309501b64cb8ad3aee07079734618b22a20f	initial
 connector:connector.json	json	1	0	cde282c3fd4dd3f3f4754f0e0c593180cc532315aac6858d16cf4553db9e28ab	initial
@@ -87,17 +87,17 @@ ferrets:*/start-queue.json	json	1	0	251c9062e1a1f1741709052c8da01dcfb03fb688f31c
 ferrets:*/state.json	json	1	0	5de4c255a0ddd2a9ac015bb506e577a3a485cb420eeca1f62e018a40b297039c	initial
 ferrets:*/waiting.json	json	1	0	db7e5fb6264c889521a94fd7fa2a7b54f8cebc2c663c1ce0da6b7202d6993c88	initial
 ferrets:agent-pins.json	json	1	0	59e3fd5f17bd31119f379345c981c1c88a900812510200ee3f98bd03b6315ca8	initial
-ferrets:auto-resume-summary.json	uncovered	0	0	-	a json file with no zod schema on its def
-ferrets:auto-resume.json	uncovered	0	0	-	a json file with no zod schema on its def
+ferrets:auto-resume-summary.json	json	1	0	7c54c4e24361d97c51df4a359fde7513d0950f517094923e46fbfdd14963fa35	initial
+ferrets:auto-resume.json	json	1	0	c982e4169267be107cde07c1ebaf0a681dce645c7ea0eff18b4015043215aaeb	initial
 ferrets:health.jsonl	jsonl	1	0	59dc170fe3179e5646d530bc4094e4f631ab6d2a13e59c02a3efd9d1336df7dd	initial
-ferrets:limits-applied.json	uncovered	0	0	-	a json file with no zod schema on its def
+ferrets:limits-applied.json	uncovered	0	0	-	declared, but no code reads or writes it through the def: no shape to protect
 ferrets:lineage.sqlite	sqlite	1	3	2aea24a9becb3b5ebb37e61473fcd8506f4dd84ed5b616f95aece8719caf46f8	initial
-ferrets:monitor-tick.json	uncovered	0	0	-	a json file with no zod schema on its def
-ferrets:moves/*.json	uncovered	0	0	-	a json file with no zod schema on its def
+ferrets:monitor-tick.json	uncovered	0	0	-	rewritten at every tick, nothing kept; written from a JSON text, read by no schema
+ferrets:moves/*.json	uncovered	0	0	-	declared, but no code reads or writes it through the def (the move report is move-inflight.md, opaque)
 ferrets:names.json	json	1	0	e0109e389d1e8d12f814cc718bcd30e43615f41936340858373b1e12d2440036	initial
 ferrets:relocation-stubs.json	json	1	0	a3e81d791623fbd714b7057dfd6fbcc8a9c483dac69ad7289e680fa0b76e3fcf	initial
 ferrets:reservations.sqlite	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
-ferrets:restarts.json	uncovered	0	0	-	a json file with no zod schema on its def
+ferrets:restarts.json	json	1	0	23f81d56a7744a755b0a349e0042a0eada51cb5903ec28b8b3fa9fff7e486296	initial
 ferrets:scratch.json	json	1	0	9de8999ff8a67d42ebe6536d7c4ab5b199ecf2b073cdde80f8d0d602f0f539ec	initial
 ferrets:self-restart.json	json	1	0	ae3e30a595897c4170c2ed976c3ae1f9089fbe5aa68693fdb1242b60e78f4778	initial
 ferrets:system-callsigns.json	json	1	0	dc6a2a636f27a555d59f2e0704c80850b3021f974cad3a176b44b6a6db1e3e17	initial
@@ -161,17 +161,17 @@ pulls:webhooks.json	json	1	0	194f3798ac2e4c9662abdb6773d9357b79f87c00987caad4ef4
 registry-mcp:cache-head.json	json	1	0	1a0efa385304629dbdb3565297f30a4c3699f5e2173c27685bfaaf0e994d03a6	initial
 registry-mcp:cache/*.json	json	1	0	d2ccab417e2e9a579aadecf7add29a9ca863b138ae11806b11a7ece66b2af666	initial
 registry-mcp:switch.json	json	1	0	a402c405012fcde370f86d259c411a01f1acec2079a0101b813053da28600134	initial
-registry:first-seen.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:install-prefs.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:installs.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:links.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:member-passkeys.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:member-unlocks.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:members.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:pulls.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:registries.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:shares.json	uncovered	0	0	-	a json file with no zod schema on its def
-registry:sites.json	uncovered	0	0	-	a json file with no zod schema on its def
+registry:first-seen.json	json	1	0	5d394f46fed4bf2987f557de0c7e89a49ef1ab3af7b258995f21c6721ef84084	initial
+registry:install-prefs.json	json	1	0	08823276e855a758dcf50e769c50674c09831038872133154fcbeb5b8acb33ec	initial
+registry:installs.json	json	1	0	1b2539f89c8a3b8df3627246f21dadf32864ecae0e4cf44c185fedf104b9c4fe	initial
+registry:links.json	json	1	0	e0089285a9fdf1799c51a7fde863e7dad53c423f6df1f407d29d6785a2c08599	initial
+registry:member-passkeys.json	json	1	0	8a7cb66018b1ff07385a8679248101a6db43bc0b228c484b5da9370bd8e3aa29	initial
+registry:member-unlocks.json	json	1	0	bc86b13b7450fc683a0bf04407347e82611d34e4abdd4e83880f222f987e0d82	initial
+registry:members.json	json	1	0	05d15b01519d3f9e8627b649e9d08aed0494044b1df00d422d87289debc98943	initial
+registry:pulls.json	json	1	0	b3e6b0c30c7d13226686c9fad18a597dc7aa00cc2316a6356cc11ba39236e1a6	initial
+registry:registries.json	json	1	0	00af4fcd4f1edf507ed4af25301d8607c332c912be0cbeef33a9c3dab6be81d9	initial
+registry:shares.json	json	1	0	68f9db682ff11724fc0fce75de3e084fd24e41f386789c09403080adcaa57bfe	initial
+registry:sites.json	json	1	0	6b8fc29ac8f440fac303b262478ebd8c154fe4a3c7416ed54e8a4c0f49d2f331	initial
 relocate:moved.json	json	1	0	efefdd9481adff566d711670a56a15ef2e3410235b6048924294965d8678e47e	initial
 relocate:received.json	json	1	0	d1c0ffaeb1f13da693015e665183ee11fce7b0bc0b87e374323fdaf7f3af0f1e	initial
 runtimes:starter-pins.json	json	1	0	62fe1b71f318016db80ea2eec5585f7d86c8c0df6efc9350397c7620c095ebc6	initial
