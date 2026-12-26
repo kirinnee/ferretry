@@ -17,6 +17,7 @@ const manifest = manifestOf('inbox', {
       { id: 'inbox', path: 'inbox', nav: { label: 'Inbox', order: 1 } },
       { id: 'thread', path: 'thread/:ferret', nav: { label: 'Thread', order: 2 } },
       { id: 'projects', path: 'projects', nav: { label: 'Projects', order: 3 } },
+      { id: 'mailbox', path: 'mailbox', nav: { label: 'Mailbox', order: 5 } },
       { id: 'item', path: 'item', nav: { label: 'Item', order: 4 } },
     ],
   },
@@ -27,10 +28,11 @@ const inbox = entryOf(
     implementApp(manifest, {
       build: () => ({
         screens: {
-          inbox: () => (
+          inbox: () => <p>inbox page</p>,
+          mailbox: () => (
             <div>
-              <h1 className="sr-only">Inbox</h1>
-              <p>inbox page</p>
+              <h1 className="sr-only">Mailbox</h1>
+              <p>mailbox page</p>
             </div>
           ),
           thread: () => <p>thread page</p>,
@@ -77,7 +79,7 @@ describe('the phone title bar', () => {
     view = app.view;
     expect(q('#own-title')?.hasAttribute('data-phone-title-duplicate')).toBe(false);
     await view.unmount();
-    const other = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/inbox', viewport: 'phone' });
+    const other = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/mailbox', viewport: 'phone' });
     view = other.view;
     expect(q('h1.sr-only')?.hasAttribute('data-phone-title-duplicate')).toBe(false);
   });
