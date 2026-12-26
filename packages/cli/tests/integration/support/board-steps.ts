@@ -252,7 +252,7 @@ async function aTaskNamesNoLoop(fy: RealDaemon['fy'], scratch: string): Promise<
     '--ask',
     'Round the corner of the badge.',
     '--ask-source',
-    'https://example.test/chat/5',
+    'the owner',
     '--assignee',
     'fx-lead',
     '--json',
