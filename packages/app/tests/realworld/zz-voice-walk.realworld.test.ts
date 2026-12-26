@@ -1,0 +1,403 @@
+/**
+ * THROWAWAY WALK (never merged): Kirin's six voice points in real Chrome, over the built app, a real COMPILED daemon with the real
+ * speech and reply models, a stand-in `claude`, and a microphone made in the page. Sound is measured where the page hands it to the
+ * browser: every started AudioBufferSourceNode, less what was stopped or paused. Lines `WALK|<step>|<width>|...`.
+ */
+import { afterAll, beforeAll, describe, setDefaultTimeout, test } from 'bun:test';
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { type Browser, type BrowserContext, chromium, type Page } from 'playwright-core';
+import { chatUrl } from './bad-network/chat.ts';
+import { ANSWER_FERRET } from './bad-network/seed.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+import { pageSettled } from '../support/browser/index.ts';
+
+setDefaultTimeout(3_000_000);
+const MODELS = process.env.FY_VOICE_E2E_MODELS ?? '';
+const DAEMON = process.env.FY_VOICE_E2E_FYD ?? '';
+const SHOTS = process.env.WALK_SHOTS ?? '';
+const ONLY = (process.env.WALK_ONLY ?? '').split(',').filter(Boolean);
+const TIMES = Number(process.env.WALK_TIMES ?? '8');
+const CLIP = join(import.meta.dir, '../../../plugins/voice/tests/realworld/dev/speed-bench/clip-5s.wav');
+const LONG =
+  'First I looked at the garden gate and the lock was loose. Then I oiled the hinge and tried it ten times. After that I painted the left side green and the right side blue. The paint needs two hours to dry before anybody leans on it. I also moved the bench under the tree because the sun was too strong there. At the end I swept the path and put the tools back into the shed.';
+
+const pcmB64 = async (): Promise<string> => {
+  const wav = new Uint8Array(await readFile(CLIP));
+  const at = Buffer.from(wav).indexOf('data') + 8;
+  return Buffer.from(wav.slice(at)).toString('base64');
+};
+
+const script = (b64: string): string => `
+(() => {
+  const NativeContext = window.AudioContext;
+  const ctx = new NativeContext({ sampleRate: 16000 });
+  const dest = ctx.createMediaStreamDestination();
+  const bin = atob(${JSON.stringify(b64)});
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 1);
+  navigator.mediaDevices.getUserMedia = async () => dest.stream;
+  window.__say = async (seconds) => {
+    await ctx.resume();
+    const n = seconds ? Math.min(pcm.length, Math.round(seconds * 16000)) : pcm.length;
+    const buffer = ctx.createBuffer(1, n, 16000);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < n; i += 1) data[i] = pcm[i] / 32768;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer; source.__mic = true; source.connect(dest); source.start();
+  };
+  // What the page plays: [context, from, to] in that context's time.
+  const live = new Set(); window.__log = []; window.__browserVoice = 0;
+  const start = AudioBufferSourceNode.prototype.start, stop = AudioBufferSourceNode.prototype.stop;
+  AudioBufferSourceNode.prototype.start = function (when = 0, offset, duration) {
+    if (!this.__mic && this.buffer && this.buffer.duration > 0.004) {
+      const from = Math.max(when, this.context.currentTime);
+      live.add({ node: this, ctx: this.context, from, to: from + this.buffer.duration });
+    }
+    return offset === undefined ? start.call(this, when) : duration === undefined ? start.call(this, when, offset) : start.call(this, when, offset, duration);
+  };
+  AudioBufferSourceNode.prototype.stop = function (when = 0) {
+    for (const each of live) if (each.node === this) { const at = Math.max(when, this.context.currentTime); if (at < each.to) each.to = at; }
+    return stop.call(this, when);
+  };
+  if (window.speechSynthesis) { const speak = speechSynthesis.speak.bind(speechSynthesis); speechSynthesis.speak = u => { if (u && u.text && u.text.trim()) { window.__browserVoice += 1; window.__log.push([Date.now(), 'BROWSER-VOICE']); } return speak(u); }; }
+  const now = () => { let on = false; for (const e of live) { if (e.ctx.state !== 'running') { continue; } const t = e.ctx.currentTime; if (t >= e.from && t < e.to) on = true; else if (t >= e.to) live.delete(e); } return on; };
+  window.__sounding = now;
+  window.__soundLog = []; let was = false;
+  setInterval(() => { const on = now(); if (on !== was) { was = on; window.__soundLog.push([Date.now(), on]); } }, 10);
+})();
+`;
+
+let world: World;
+let browser: Browser;
+let agendaId = '';
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const say = (line: string): void => console.log(`WALK|${line}`);
+const widths = [
+  { name: '390', width: 390, height: 844, touch: true },
+  { name: '1280', width: 1280, height: 900, touch: false },
+] as const;
+type Size = (typeof widths)[number];
+type Call = (method: string, path: string, body: unknown, ferret: string) => Promise<{ status: number; text: string }>;
+
+const transcript = async (): Promise<string> => await readFile(world.talk?.transcript.file() as string, 'utf8');
+const personLines = async (): Promise<string[]> =>
+  (await transcript())
+    .split('\n')
+    .filter(line => line.includes('"type":"user"'))
+    .map(line => {
+      try {
+        const content = (JSON.parse(line) as { message?: { content?: unknown } }).message?.content;
+        return typeof content === 'string' ? content : JSON.stringify(content);
+      } catch {
+        return line.slice(0, 200);
+      }
+    });
+const reply = (words: string): void => world.talk?.transcript.append([`<voice>${words}</voice>`]);
+
+const newPage = async (size: Size): Promise<{ context: BrowserContext; page: Page; problems: string[] }> => {
+  const context = await browser.newContext({
+    viewport: { width: size.width, height: size.height },
+    deviceScaleFactor: 1,
+    isMobile: size.touch,
+    hasTouch: size.touch,
+    serviceWorkers: 'allow',
+    permissions: ['microphone'],
+  });
+  await context.addInitScript({ content: script(await pcmB64()) });
+  const page = await context.newPage();
+  const problems: string[] = [];
+  page.on('pageerror', error => problems.push(error.message));
+  const target = await world.pairTarget();
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
+    timeout: 240_000,
+    polling: 500,
+  });
+  return { context, page, problems };
+};
+const press = async (page: Page, size: Size, selector: string): Promise<void> => {
+  const target = page.locator(selector).first();
+  await target.waitFor({ state: 'visible', timeout: 30_000 });
+  if (size.touch) await target.tap({ timeout: 10_000 });
+  else await target.click({ timeout: 10_000 });
+};
+const startCall = async (page: Page, size: Size): Promise<void> => {
+  await page.goto(chatUrl(world));
+  await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
+  await sleep(2500);
+  await press(page, size, '[data-voice-mode-start]');
+  await page.waitForFunction(
+    () => (document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '').includes('Listening'),
+    null,
+    { timeout: 200_000, polling: 250 },
+  );
+  await sleep(1500);
+};
+const sounding = async (page: Page): Promise<boolean> =>
+  await page.evaluate(() => (window as unknown as { __sounding: () => boolean }).__sounding());
+const untilSound = async (page: Page, on: boolean, ms: number): Promise<number | undefined> => {
+  const from = Date.now();
+  while (Date.now() - from < ms) {
+    if ((await sounding(page)) === on) return Date.now() - from;
+    await sleep(20);
+  }
+  return undefined;
+};
+const soundLog = async (page: Page, since: number): Promise<string> => {
+  const log = await page.evaluate(() => (window as unknown as { __soundLog: [number, boolean][] }).__soundLog);
+  return log
+    .filter(([at]) => at >= since)
+    .map(([at, on]) => `${on ? '+' : '-'}${at - since}`)
+    .join(' ');
+};
+const shot = async (page: Page, name: string): Promise<void> => {
+  if (SHOTS !== '') await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: 'jpeg', quality: 72 }).catch(() => undefined);
+};
+/** Is the thing in sight AND the one a finger would hit at its middle. */
+const pressable = async (page: Page, selector: string): Promise<string> =>
+  await page.evaluate(sel => {
+    const el = document.querySelector(sel);
+    if (el === null) return 'absent';
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) return 'no-size';
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return top !== null && (el === top || el.contains(top)) ? 'yes' : `covered by ${top?.className ?? 'nothing'}`;
+  }, selector);
+
+type Step = { readonly name: string; readonly run: (page: Page, size: Size) => Promise<string> };
+const steps: readonly Step[] = [
+  {
+    // Point 4: text written to first sound, a warm call.
+    name: 'first-sound',
+    run: async (page, size) => {
+      await startCall(page, size);
+      const took: number[] = [];
+      for (let n = 0; n < TIMES; n += 1) {
+        const at = Date.now();
+        reply(`Number ${n + 1} is done, and the kitchen light works again. I also changed the bulb in the hall.`);
+        const first = await untilSound(page, true, 30_000);
+        took.push(first === undefined ? -1 : Date.now() - at);
+        await untilSound(page, false, 30_000);
+        await sleep(2500);
+      }
+      const sorted = [...took].sort((a, b) => a - b);
+      return `ms ${took.join(' ')} | median ${sorted[Math.floor(sorted.length / 2)]}`;
+    },
+  },
+  {
+    // Points 2 and 3: a newer message stops the older one; its rest never comes.
+    name: 'newest-only',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND of the first message';
+      await sleep(2500);
+      const at = Date.now();
+      reply('Stop, new plan, the gate stays red.');
+      await sleep(14_000);
+      return `after the newer message (ms, + sound on, - off): ${await soundLog(page, at)}`;
+    },
+  },
+  {
+    // Point 2 the other way: the person speaks over it; the old answer never comes back; the ferret gets ONE message.
+    name: 'person-speaks',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+      await sleep(2000);
+      const before = (await personLines()).length;
+      const at = Date.now();
+      await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+      await sleep(22_000);
+      const got = (await personLines()).slice(before);
+      return `${await soundLog(page, at)} | messages to the ferret ${got.length}: ${JSON.stringify(got).slice(0, 500)}`;
+    },
+  },
+  {
+    // Point 5: opening another ferret ends voice mode there and then, and going back starts nothing.
+    name: 'other-ferret',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      await untilSound(page, true, 30_000);
+      await sleep(1500);
+      const at = Date.now();
+      await page.evaluate(
+        ([href]) => {
+          const a = document.createElement('a');
+          a.href = href as string;
+          a.id = 'walk-link';
+          a.textContent = 'x';
+          a.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(a);
+        },
+        [chatUrl(world).replace(world.siteOrigin, '').replace(TALK_FERRET, ANSWER_FERRET)],
+      );
+      await press(page, size, '#walk-link');
+      await sleep(3000);
+      await page.evaluate(() => document.querySelector('#walk-link')?.remove());
+      const there = await page.evaluate(() => ({
+        path: location.pathname.split('/').slice(3).join('/'),
+        bar: document.querySelector('[data-call-bar]') !== null,
+        controls: document.querySelector('[data-voice-mode-controls]') !== null,
+        words: /Voice mode ended[^\n]*/u.exec(document.body.innerText)?.[0] ?? 'NO SENTENCE',
+      }));
+      await shot(page, `other-ferret-${size.name}`);
+      const sound = await soundLog(page, at);
+      await page.goBack();
+      await sleep(3000);
+      const back = await page.evaluate(() => document.querySelector('[data-voice-mode-controls]') !== null);
+      return `${JSON.stringify(there)} sound ${sound} | voice mode on after going back: ${back}`;
+    },
+  },
+  {
+    // The overlay: an agenda item over the chat in a call: the bar is in sight, End works, the sound stops at once.
+    name: 'item-over-call',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+      const href = `/d/${encodeURIComponent(world.daemonId)}/agenda/${TALK_FERRET}/${agendaId}`;
+      await page.evaluate(
+        ([to]) => {
+          const a = document.createElement('a');
+          a.href = to as string;
+          a.id = 'walk-link';
+          a.textContent = 'x';
+          a.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(a);
+        },
+        [href],
+      );
+      await press(page, size, '#walk-link');
+      await sleep(1500);
+      await page.evaluate(() => document.querySelector('#walk-link')?.remove());
+      const over = await page.evaluate(() => document.querySelector('[data-overlay-screen]')?.getAttribute('data-overlay-screen') ?? 'NO OVERLAY');
+      const state = `overlay=${over} bar=${await pressable(page, '[data-call-bar]')} mute=${await pressable(page, '[data-call-bar-mute]')} end=${await pressable(page, '[data-call-bar-end]')} sounding=${await sounding(page)}`;
+      await shot(page, `item-over-call-${size.name}`);
+      if (!(await sounding(page))) reply(LONG);
+      await untilSound(page, true, 30_000);
+      const at = Date.now();
+      let pressed = 'yes';
+      try {
+        await press(page, size, '[data-call-bar-end]');
+      } catch (error) {
+        pressed = `NO: ${String(error).slice(0, 160).replace(/\n/gu, ' ')}`;
+      }
+      await sleep(4000);
+      const sound = await soundLog(page, at);
+      await shot(page, `item-after-end-${size.name}`);
+      // The bar's name goes back to the chat, with words in the item's box.
+      await startCall(page, size);
+      await page.evaluate(
+        ([to]) => {
+          const a = document.createElement('a');
+          a.href = to as string;
+          a.id = 'walk-link';
+          a.textContent = 'x';
+          a.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(a);
+        },
+        [href],
+      );
+      await press(page, size, '#walk-link');
+      await sleep(1500);
+      await page.evaluate(() => document.querySelector('#walk-link')?.remove());
+      const box = page.locator('[data-overlay-screen] [data-live-editor], [data-overlay-screen] textarea').first();
+      const typed = await box
+        .click({ timeout: 5000 })
+        .then(async () => {
+          await page.keyboard.type('a few words');
+          return 'typed';
+        })
+        .catch(() => 'no box');
+      let back = 'pressed';
+      try {
+        await press(page, size, '[data-call-bar-back]');
+      } catch (error) {
+        back = `NO: ${String(error).slice(0, 120).replace(/\n/gu, ' ')}`;
+      }
+      await sleep(2000);
+      const after = await page.evaluate(() => ({
+        overlay: document.querySelector('[data-overlay-screen]') !== null,
+        controls: document.querySelector('[data-voice-mode-controls]') !== null,
+        bar: document.querySelector('[data-call-bar]') !== null,
+        path: location.pathname.split('/').slice(3).join('/'),
+      }));
+      await shot(page, `item-back-${size.name}`);
+      return `${state} | End pressed: ${pressed}; sound after End ${sound === '' ? '(none changed)' : sound}, sounding now ${await sounding(page)} | Back: ${typed}, ${back} ${JSON.stringify(after)}`;
+    },
+  },
+];
+
+describe.skipIf(MODELS === '' || DAEMON === '')('voice walk', () => {
+  beforeAll(async () => {
+    if (SHOTS !== '') await mkdir(SHOTS, { recursive: true });
+    world = await startWorld({ seed: 13, talk: true, board: false, voiceModels: MODELS, daemonBinary: DAEMON });
+    const raised = await (world.adminCall as unknown as Call)(
+      'POST',
+      `/v1/ferrets/${TALK_FERRET}/agenda`,
+      {
+        action: 'add',
+        title: 'Which day for the picnic',
+        subject: 'Which day for the picnic',
+        why: 'Made-up words for a picture.',
+        premise: 'The family trip is almost planned.',
+        context: 'Nothing else waits on it.',
+        howToResolve: 'Pick one.',
+        ask: { kind: 'multiple-choice', options: [{ label: 'Saturday' }, { label: 'Sunday' }] },
+      },
+      TALK_FERRET,
+    );
+    agendaId = (JSON.parse(raised.text) as { items?: { id: string }[] }).items?.[0]?.id ?? '';
+    say(`setup|agenda ${raised.status} ${agendaId}`);
+    browser = await chromium.launch({
+      executablePath: Bun.which('google-chrome') ?? Bun.which('chromium') ?? undefined,
+      headless: true,
+      args: [
+        '--proxy-server=socks5://127.0.0.1:9',
+        '--proxy-bypass-list=127.0.0.1;localhost',
+        '--host-resolver-rules=MAP *.workers.dev 127.0.0.1, MAP *.trycloudflare.com 127.0.0.1',
+        '--use-fake-device-for-media-stream',
+        '--use-fake-ui-for-media-stream',
+        '--autoplay-policy=no-user-gesture-required',
+      ],
+    });
+  });
+  afterAll(async () => {
+    const log = await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8').catch(() => '');
+    for (const word of ['voice.reply.ready', 'voice.engine.ready', 'native_unavailable'])
+      say(`log|${word}|${log.split('\n').filter(line => line.includes(word)).slice(0, 2).join(' ').slice(0, 600)}`);
+    await browser?.close();
+    await world?.stop();
+  });
+  for (const size of widths)
+    test(`steps at ${size.name}`, async () => {
+      const { context, page, problems } = await newPage(size);
+      for (const step of steps) {
+        if (ONLY.length > 0 && !ONLY.includes(step.name)) continue;
+        try {
+          const result = await step.run(page, size);
+          const second = await page.evaluate(() => (window as unknown as { __browserVoice: number }).__browserVoice);
+          say(`${step.name}|${size.name}|${result} | browser voice used ${second}`);
+        } catch (failure) {
+          await shot(page, `ERROR-${step.name}-${size.name}`);
+          const seen = await page.evaluate(() => document.body.innerText.slice(0, 300)).catch(() => '');
+          say(`${step.name}|${size.name}|ERROR|${String(failure).slice(0, 250).replace(/\n/gu, ' ')}|ON SCREEN ${seen.replace(/\n/gu, ' / ')}`);
+        }
+      }
+      if (problems.length > 0) say(`page-errors|${size.name}|${JSON.stringify(problems).slice(0, 600)}`);
+      await context.close();
+    });
+});
