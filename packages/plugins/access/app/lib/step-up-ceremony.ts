@@ -7,6 +7,7 @@
  */
 
 import { type StepUpAct, type StepUpRefusal, stepUpRefusalCode } from '@ferretry/core-gate/contract';
+import { KERNEL_REFUSALS } from '@ferretry/kernel/contract';
 import { HOSTED_APP_ORIGIN, servedAddressWords, type PasskeyView } from '../../contract/index.ts';
 import { type DaemonConnection, FyHttpError } from '../shell-grants.ts';
 import {
@@ -15,6 +16,7 @@ import {
   createPasskey,
   PasskeyCeremonyError,
   passkeySentence,
+  UPDATE_DAEMON_COMMAND,
 } from '@ferretry/app';
 import { passkeyWindowCommand, stillClosedSentence } from './passkey-panel.ts';
 import {
@@ -148,6 +150,12 @@ export async function addPasskeyCeremony(
 const refusalWith = (reason: unknown, refusal: StepUpRefusal): boolean =>
   reason instanceof FyHttpError && reason.code === stepUpRefusalCode(refusal);
 
+/**
+ * A browser with no passkey in front of a machine of ANOTHER BUILD: the app may ask that machine for an unlock (`frozen-routes.ts`), not
+ * for a new passkey. So nothing on this page can go on, and the computer itself is the way.
+ */
+export const NO_PASSKEY_ON_ANOTHER_BUILD = `This browser has no passkey for this computer, and can get one only when both have the same version. Run ${UPDATE_DAEMON_COMMAND} in a terminal on the computer, then reload this page.`;
+
 /** The one sentence for a failed ceremony. */
 export const describeStepUpFailure =
   (origin: string) =>
@@ -161,6 +169,8 @@ export const describeStepUpFailure =
     if (reason instanceof PasskeyCeremonyError) return passkeySentence(reason.kind, origin, reason.browser);
     if (refusalWith(reason, 'no-passkey') || refusalWith(reason, 'registration-closed'))
       return passkeySentence('no-passkey', origin);
+    if (reason instanceof FyHttpError && reason.code === KERNEL_REFUSALS.pluginPaused.code)
+      return NO_PASSKEY_ON_ANOTHER_BUILD;
     if (refusalWith(reason, 'origin-not-allowed'))
       return `This machine serves only the hosted copy of the app, at ${servedAddressWords()}, and this one is at ${origin}. Open Ferretry at ${HOSTED_APP_ORIGIN}.`;
     if (refusalWith(reason, 'not-verified')) return 'That passkey confirmation did not check out. Try again.';
