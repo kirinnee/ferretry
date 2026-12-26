@@ -79,7 +79,7 @@ assemble() {
   } >"${out}/preview.txt"
   (
     cd "${out}"
-    sha256sum "${ARCHIVES[@]}" preview.txt >checksums.txt
+    sha256sum "${ARCHIVES[@]}" install.sh preview.txt >checksums.txt
   )
   echo "✅ assembled the preview for ${sha} (${version}) in ${out}"
 }
@@ -193,8 +193,8 @@ check_build() {
   expected="$(printf '%s\n' "${ARCHIVES[@]}" checksums.txt install.sh preview.txt | LC_ALL=C sort)"
   [[ "$(find "${out}" -mindepth 1 -printf '%P\n' | LC_ALL=C sort)" == "${expected}" && -z "$(find "${out}" -mindepth 1 \( ! -type f -o -empty \))" ]] ||
     fail "${out} does not hold exactly the release's files"
-  [[ "$(awk '{ print $2 }' "${out}/checksums.txt" | LC_ALL=C sort)" == "$(printf '%s\n' "${ARCHIVES[@]}" preview.txt | LC_ALL=C sort)" ]] ||
-    fail "checksums.txt does not name exactly the archives and preview.txt"
+  [[ "$(awk '{ print $2 }' "${out}/checksums.txt" | LC_ALL=C sort)" == "$(printf '%s\n' "${ARCHIVES[@]}" install.sh preview.txt | LC_ALL=C sort)" ]] ||
+    fail "checksums.txt does not name exactly the archives, install.sh and preview.txt"
   (cd "${out}" && sha256sum --check --strict --quiet checksums.txt) || fail "a file of the build of ${sha} does not match its checksum"
   cmp -s "${out}/install.sh" scripts/release/install.sh || fail "the build's install.sh is not the one of this code"
   if ! grep -qx "commit=${sha}" "${out}/preview.txt" || ! grep -qxE "run=https://[^ ]+/actions/runs/${run}" "${out}/preview.txt"; then

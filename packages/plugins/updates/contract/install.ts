@@ -47,6 +47,8 @@ export interface InstallFacts {
   readonly platform: 'darwin' | 'linux' | (string & {});
   /** The `nix profile` element whose store paths contain the resolved path, when one does. */
   readonly nixProfileElement?: string | undefined;
+  /** The address that element was installed from (`originalUrl`): it says which branch the element follows. */
+  readonly nixProfileUrl?: string | undefined;
   /** Whether the user's nix profile is a home-manager generation (`home-manager-path` element). */
   readonly homeManagerProfile?: boolean | undefined;
   /** Whether the launched path's symbolic-link chain passes through a `home-manager-path` store path. */

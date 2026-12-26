@@ -1,6 +1,7 @@
 /** The production {@link CliWorld}: the real terminal, environment, disk and network, wired once. */
 import { existsSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
+import { PREVIEW_BUILD } from '@ferretry/kernel/contract';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
 import { addressOrAbsence, isLocalDaemonUrl } from '../lib/address.ts';
 import {
@@ -143,9 +144,18 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       );
     },
     async update(options, updateView) {
-      const [{ buildUpdateMachine }, { DaemonUpdater }] = await Promise.all([
+      const [
+        { buildUpdateMachine },
+        { DaemonUpdater },
+        { previewDepsOf },
+        { previewWayFor, updatePreview },
+        { classifyInstallMethod },
+      ] = await Promise.all([
         import('./update/machine.ts'),
         import('../lib/update/updater.ts'),
+        import('./update/preview.ts'),
+        import('../lib/update/preview.ts'),
+        import('@ferretry/plugin-updates/contract'),
       ]);
       const machine = buildUpdateMachine(
         {
@@ -162,6 +172,15 @@ export function createWorld(inputs: WorldInputs): CliWorld {
         },
         updateView,
       );
+      // A preview build has its own way (every preview is 5.0.0 and unsigned); anything else goes on to the updater of releases.
+      const facts = await machine.deps.facts.facts(machine.deps.lifecycle.installed());
+      const way = previewWayFor(options, facts, classifyInstallMethod(facts), PREVIEW_BUILD);
+      if (way !== undefined)
+        return await updatePreview(
+          way,
+          options,
+          previewDepsOf(machine.deps, { environment, home, version: identity.version, io }),
+        );
       await new DaemonUpdater(machine.deps).update(options);
       return machine.exitCode();
     },

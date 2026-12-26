@@ -80,7 +80,7 @@ const bash = (cwd: string, args: readonly string[], env: Record<string, string> 
 };
 
 describe('preview.sh assemble', () => {
-  test('writes the archives, install.sh, preview.txt and a checksums.txt that vouches for the archives and preview.txt', () => {
+  test('writes the archives, install.sh, preview.txt and a checksums.txt that vouches for all of them', () => {
     const { dir, next } = repository();
     const out = join(dir, 'out');
     const done = bash(dir, ['assemble', dist(dir), next, '5.0.0', RUN, out]);
@@ -100,7 +100,7 @@ describe('preview.sh assemble', () => {
       .trim()
       .split('\n')
       .map(line => line.split(/\s+/)[1]);
-    expect(names).toEqual([...ARCHIVES, 'preview.txt']);
+    expect(names).toEqual([...ARCHIVES, 'install.sh', 'preview.txt']);
   });
 
   test('refuses a set missing an archive, a short SHA and a version that is not a release number', () => {

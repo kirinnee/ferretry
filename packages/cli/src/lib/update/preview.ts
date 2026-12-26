@@ -1,0 +1,164 @@
+/**
+ * `fy update` ON A PREVIEW BUILD (docs/updating.md, "The rolling preview build"). Every preview is version 5.0.0 and unsigned, so the
+ * updater of releases has nothing to compare and nothing to verify; this is the other way, and a release build never takes it.
+ *
+ * THE WORK IS A SCRIPT'S (`scripts/release/update.sh`, `nix-update.sh`), compiled into this program: it stops the daemon, copies the
+ * Ferretry folder, puts the new programs in and starts the daemon again, and its last line says what is true. Here is only which
+ * script, the question before it, and the report the app reads after it.
+ */
+import {
+  type InstallFacts,
+  type InstallMethod,
+  type PreviewBuild,
+  type PreviewWay,
+  previewWay,
+  serializeUpdateReport,
+} from '@ferretry/plugin-updates/contract';
+import { instantFromEpochMs } from '@ferretry/std';
+import { EXIT } from '../errors.ts';
+import { nixPreview } from './preview-nix.ts';
+import { isYes } from './profile-switch.ts';
+import type { DaemonUpdateOptions } from './updater.ts';
+
+/** What to run: one of the scripts in this program, with the folder of the `fy` it is for first on its `PATH`. */
+export interface PreviewJob {
+  readonly script: 'update.sh' | 'nix-update.sh';
+  readonly args: readonly string[];
+  readonly bin: string;
+  /** Said to the script beside the cleaned environment. */
+  readonly variables: Readonly<Record<string, string>>;
+}
+
+export interface PreviewUpdateDeps {
+  /** This program's own build. */
+  readonly own: { readonly stamp: number; readonly version: string };
+  readonly clientName: string;
+  /** The line for a computer the scripts are not for. */
+  readonly macLine: string;
+  newest(): Promise<PreviewBuild | undefined>;
+  /** Runs the script to its end, each line of its output to `say` as it comes, and answers its exit code. */
+  run(job: PreviewJob, say: (line: string) => void): Promise<number>;
+  /** How many copies of the data stand beside the folder, and how big they are. */
+  copies(): Promise<{ readonly count: number; readonly kilobytes: number }>;
+  writeReport(path: string, body: string): Promise<void>;
+  ask(question: string): Promise<string>;
+  readonly interactive: boolean;
+  out(line: string): void;
+  err(line: string): void;
+  nowMs(): number;
+}
+
+/** The preview's way on this computer, or `undefined`: the updater of releases goes on as it always did. */
+export function previewWayFor(
+  options: DaemonUpdateOptions,
+  facts: InstallFacts,
+  method: InstallMethod,
+  previewBuild: boolean,
+): PreviewWay | undefined {
+  // A named version is a release, and moving a `nix shell` into the profile is not an update.
+  if (options.to !== undefined || options.major === true || options.switchToProfile === true) return undefined;
+  return previewWay(facts, method, previewBuild);
+}
+
+const jobFor = (way: Exclude<PreviewWay, { kind: 'line' }>, stamp: number): PreviewJob =>
+  way.kind === 'nix'
+    ? nixPreview(way, stamp)
+    : { script: 'update.sh', args: [], bin: way.bin, variables: { FY_UPDATE_STAMP: String(stamp) } };
+
+const byHand = (on: Extract<PreviewWay, { kind: 'line' }>['on'], deps: PreviewUpdateDeps): string => {
+  switch (on) {
+    case 'mac':
+      return `On a Mac, update with this line. It makes no copy of your data first:\n${deps.macLine}`;
+    case 'mac-nix':
+      return `On a Mac with Nix: stop the daemon with ${deps.clientName} daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list, then run ${deps.clientName} daemon restart.`;
+    case 'other':
+      return 'Update this Ferretry the way it was installed.';
+  }
+};
+
+const size = (kilobytes: number): string =>
+  kilobytes >= 1024 * 1024
+    ? `${(kilobytes / 1024 / 1024).toFixed(1)} GB`
+    : `${String(Math.max(1, Math.round(kilobytes / 1024)))} MB`;
+
+/** "There are 3 copies of your data now, 4.1 GB together. Nothing deletes them." */
+export const copiesSentence = (copies: { readonly count: number; readonly kilobytes: number }): string | undefined =>
+  copies.count === 0
+    ? undefined
+    : `${copies.count === 1 ? 'There is 1 copy' : `There are ${String(copies.count)} copies`} of your data now, ${size(copies.kilobytes)}${copies.count === 1 ? '' : ' together'}. Nothing deletes ${copies.count === 1 ? 'it' : 'them'}.`;
+
+/** The last line of either script is its verdict: `✅ …`, or `❌ NOT done. …`. */
+const VERDICT = /^[✅❌]\s*(?:NOT done\.\s*)?(.+)$/u;
+
+export async function updatePreview(
+  way: PreviewWay,
+  options: DaemonUpdateOptions,
+  deps: PreviewUpdateDeps,
+): Promise<number> {
+  const { own } = deps;
+  const end = async (ok: boolean, message: string): Promise<number> => {
+    if (options.report !== undefined)
+      await deps.writeReport(
+        options.report,
+        serializeUpdateReport({
+          from: own.version,
+          target: own.version,
+          outcome: ok ? 'succeeded' : 'failed',
+          message,
+          finishedAt: instantFromEpochMs(deps.nowMs()),
+        }),
+      );
+    return ok ? 0 : 1;
+  };
+
+  if (options.check === true) {
+    const newest = await deps.newest();
+    const behind = newest === undefined ? undefined : newest.stamp > own.stamp;
+    if (options.json === true) deps.out(JSON.stringify({ preview: true, behind: behind ?? null, way: way.kind }));
+    else if (behind === undefined)
+      deps.out('Could not read which preview is the newest one. Try again in a few minutes.');
+    else if (!behind) deps.out('You have the newest preview.');
+    else
+      deps.out(
+        way.kind === 'line'
+          ? `A newer preview is there. ${byHand(way.on, deps)}`
+          : `A newer preview is there. ${deps.clientName} update puts it in.`,
+      );
+    return 0;
+  }
+  if (way.kind === 'line') {
+    deps.err(byHand(way.on, deps));
+    await end(false, 'This computer is updated by hand.');
+    return EXIT.unavailable;
+  }
+  if (options.yes !== true) {
+    if (!deps.interactive) {
+      deps.err('Nothing was changed. Pass --yes to confirm off a terminal.');
+      return await end(false, 'Nothing was changed: nobody confirmed it.');
+    }
+    const answer = await deps.ask(
+      'Update to the newest preview? Ferretry stops for about a minute, and your ferrets go on running. [y/N]',
+    );
+    if (!isYes(answer)) {
+      deps.out('Nothing was changed.');
+      return await end(false, 'Nothing was changed.');
+    }
+  }
+
+  let verdict: string | undefined;
+  let code: number;
+  try {
+    code = await deps.run(jobFor(way, own.stamp), line => {
+      verdict = VERDICT.exec(line.trim())?.[1] ?? verdict;
+      deps.out(line);
+    });
+  } catch (error) {
+    const why = `The update could not start: ${error instanceof Error ? error.message : String(error)}`;
+    deps.err(why);
+    return await end(false, why);
+  }
+  const copies = copiesSentence(await deps.copies().catch(() => ({ count: 0, kilobytes: 0 })));
+  if (copies !== undefined) deps.out(copies);
+  const said = verdict ?? (code === 0 ? 'Ferretry is updated.' : 'The update ended without saying how.');
+  return await end(code === 0, copies === undefined ? said : `${said} ${copies}`);
+}
