@@ -8,7 +8,7 @@ import { InputCard } from '../../../app/features/input/input-card.tsx';
 import { SET_PROMISE, READS_TAG } from '../../../app/features/input/secret-set-card.tsx';
 import { InputRequestSchema, unpadInputValue } from '../../../contract/index.ts';
 import { click, settle, typeInto } from '../../support/app/dom-form.ts';
-import { mount, must } from '../../support/app/dom.ts';
+import { interact, mount, must } from '../../support/app/dom.ts';
 import { recordingClient, REQUEST_ID, terminalRequest } from '../../support/app/input-fixtures.ts';
 
 const NOW = Date.parse('2026-11-10T00:00:00.000Z');
@@ -137,6 +137,8 @@ describe('the card of many secrets', () => {
       ?.body;
     expect(body?.fields?.map(field => field.field).sort()).toEqual(['a', 'b', 'region']);
     expect(body?.replace).toEqual(['b']);
+    // A press that saves what was typed never carries the field that ends the card.
+    expect((body as { finish?: boolean } | undefined)?.finish).toBeUndefined();
     expect(unpadInputValue(body?.fields?.find(field => field.field === 'a')?.padded ?? '')).toBe(ALPHA);
     expect(JSON.stringify(deliver)).not.toContain('DEMO_CHARLIE');
     expect(done).toEqual(['done']);
@@ -164,7 +166,7 @@ describe('the card of many secrets', () => {
     expect(root.querySelector('[data-input-row="b"] input[type="password"]')).not.toBeNull();
   });
 
-  it('should say above the button that a row was not saved, name it and not a value, and offer to send without it', async () => {
+  it('should say above the button that a row was not saved, name it and not a value, and keep Save off until it is typed again', async () => {
     const half = setRequest({
       results: [
         { id: 'a', status: 'saved' },
@@ -177,8 +179,9 @@ describe('the card of many secrets', () => {
     const line = q(root, '[data-input-failure]');
     expect(line.getAttribute('role')).toBe('alert');
     expect(line.textContent).toBe('1 saved. DEMO_BRAVO was not saved: tick Replace and type it again.');
-    expect(q(root, '[data-input-send]').textContent).toBe('Send without it');
-    // Typing it again turns the button back to a save, and the line stays until the answer.
+    expect(q(root, '[data-input-finish]').textContent).toBe('Finish without the other 2');
+    expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
+    // Typing it again makes Save ready, and the line stays until the answer.
     await typeInto(q(root, '[data-input-field="b"]'), BRAVO);
     expect(q(root, '[data-input-send]').textContent).toBe('Save 1');
     expect(root.querySelector('[data-input-failure]')).not.toBeNull();
@@ -197,7 +200,7 @@ describe('the card of many secrets', () => {
     expect(q(two.mounted.container, '[data-input-failure]').textContent).toBe(
       'DEMO_BRAVO and DEMO_CHARLIE were not saved: type them again, ticking Replace where it shows.',
     );
-    expect(q(two.mounted.container, '[data-input-send]').textContent).toBe('Send without them');
+    expect(q(two.mounted.container, '[data-input-finish]').textContent).toBe('Finish without the other 3');
 
     const clean = await card(setRequest({ results: [{ id: 'a', status: 'saved' }] }));
     expect(clean.mounted.container.querySelector('[data-input-failure]')).toBeNull();
@@ -211,6 +214,100 @@ describe('the card of many secrets', () => {
       }),
     );
     expect(written.mounted.container.querySelector('[data-input-failure]')).toBeNull();
+  });
+
+  it('should offer a press of its own to finish without the empty rows, carrying the field, and save the typed rows with it', async () => {
+    const { mounted, calls } = await card();
+    const root = mounted.container;
+
+    await typeInto(q(root, '[data-input-field="a"]'), ALPHA);
+    expect(q(root, '[data-input-send]').textContent).toBe('Save 1');
+    expect(q(root, '[data-input-finish]').textContent).toBe('Finish without the other 2');
+    await click(q(root, '[data-input-finish]'));
+    await settle();
+
+    const deliver = calls.find(call => call.route.endsWith('/deliver'));
+    const body = (deliver?.init as { body?: { fields?: { field: string }[]; finish?: boolean } })?.body;
+    expect(body?.finish).toBe(true);
+    expect(body?.fields?.map(field => field.field)).toEqual(['a']);
+    expect(JSON.stringify(deliver)).not.toContain('DEMO_CHARLIE');
+  });
+
+  it('should keep Save as Save and offer the finishing press as its own button when nothing is typed after a row was saved', async () => {
+    const half = setRequest({ results: [{ id: 'a', status: 'saved' }] });
+    const { mounted, calls } = await card(half);
+    const root = mounted.container;
+
+    expect(q(root, '[data-input-send]').textContent).toBe('Save');
+    expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
+    expect(q(root, '[data-input-finish]').textContent).toBe('Finish without the other 2');
+    await click(q(root, '[data-input-finish]'));
+    await settle();
+
+    const deliver = calls.find(call => call.route.endsWith('/deliver'));
+    const body = (deliver?.init as { body?: { fields?: unknown[]; finish?: boolean } })?.body;
+    expect(body?.finish).toBe(true);
+    expect(body?.fields).toBeUndefined();
+  });
+
+  it('should leave the card open after two quick presses of Save: Save is off once nothing is typed and never carries finish', async () => {
+    const { mounted, calls } = await card();
+    const root = mounted.container;
+
+    await typeInto(q(root, '[data-input-field="a"]'), ALPHA);
+    await click(q(root, '[data-input-send]'));
+    await click(q(root, '[data-input-send]'));
+    await settle();
+
+    const delivers = calls.filter(call => call.route.endsWith('/deliver'));
+    expect(delivers.length).toBe(1);
+    expect((delivers[0]?.init as { body?: { finish?: boolean } })?.body?.finish).toBeUndefined();
+  });
+
+  it('should say, in one line and with no name or value, that the boxes were emptied when the page was left, until something is typed again', async () => {
+    const { mounted } = await card();
+    const root = mounted.container;
+    const original = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+    await typeInto(q(root, '[data-input-field="a"]'), ALPHA);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    try {
+      expect(q<HTMLInputElement>(root, '[data-input-field="a"]').value).toBe('');
+      const line = q(root, '[data-input-failure]');
+      expect(line.textContent).toBe('Emptied because you left this page. Save each one before you go for the next.');
+      expect(line.getAttribute('role')).toBe('alert');
+      expect(line.textContent).not.toContain('DEMO_ALPHA');
+      expect(root.querySelectorAll('[data-input-failure]').length).toBe(1);
+      await typeInto(q(root, '[data-input-field="a"]'), ALPHA);
+      expect(root.querySelector('[data-input-failure]')).toBeNull();
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(document, 'visibilityState');
+      else Object.defineProperty(document, 'visibilityState', original);
+    }
+  });
+
+  it('should keep one line at a time above the button, the refusal first, and say nothing of emptied boxes when nothing was typed', async () => {
+    const half = setRequest({
+      results: [
+        { id: 'a', status: 'saved' },
+        { id: 'b', status: 'refused', sentence: 'A value with this name exists and "Replace it" was not ticked.' },
+      ],
+    });
+    const { mounted } = await card(half);
+    const root = mounted.container;
+    const original = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    try {
+      expect(root.querySelectorAll('[data-input-failure]').length).toBe(1);
+      expect(q(root, '[data-input-failure]').textContent).toContain('DEMO_BRAVO was not saved');
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(document, 'visibilityState');
+      else Object.defineProperty(document, 'visibilityState', original);
+    }
   });
 
   it('should keep the same press id after a lost answer, and take a new one after the daemon refused', async () => {

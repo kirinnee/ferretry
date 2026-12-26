@@ -75,7 +75,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
   const [answers, setAnswers] = useState<Readonly<Record<string, string>>>({});
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [fresh, setFresh] = useState<string | null>(null);
+  const [emptied, setEmptied] = useState(false);
 
   const clear = useCallback((): void => {
     for (const node of nodes.current.values()) node.value = '';
@@ -85,7 +85,10 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
   // A page sent to the background drops what was typed: nobody is watching it.
   useEffect(() => {
     const hide = (): void => {
-      if (document.visibilityState === 'hidden') clear();
+      if (document.visibilityState !== 'hidden') return;
+      // The line says only THAT boxes were emptied: no name, no value, no length.
+      if ([...nodes.current.values()].some(node => node.value !== '')) setEmptied(true);
+      clear();
     };
     document.addEventListener('visibilitychange', hide);
     return () => {
@@ -124,7 +127,15 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
             exists: facts?.find(fact => fact.id === row.id)?.exists === true,
           })),
         );
-  const leftEmpty = refusedRows.filter(row => filled[row.id] !== true);
+  // ONE line stands above the button: a refused row first, then a failed press, then the note that the boxes were emptied.
+  const line =
+    notSaved ??
+    failure ??
+    (emptied ? 'Emptied because you left this page. Save each one before you go for the next.' : null);
+  const typedCount = secretRows.filter(row => !written.has(row.id) && filled[row.id] === true).length;
+  const wouldStayEmpty = left - typedCount;
+  const finishWords =
+    written.size === 0 && !typedAny ? 'Send without any' : `Finish without the other ${wouldStayEmpty}`;
   const refusedKey = refusedRows.map(row => row.id).join(',');
   useEffect(() => {
     // The refused row comes into view; the line above the button is where the next press is.
@@ -135,10 +146,13 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
   }, [refusedKey]);
   const off = sending || request.observed === undefined;
 
-  const pending = useRef<string | null>(null);
-  const send = async (event: FormEvent): Promise<void> => {
+  const pending = useRef<{ readonly id: string; readonly finish: boolean } | null>(null);
+  /** A press that FINISHES (ends the card, empty rows read "not given") is its own press with its own body field; the main button (Save) never does. */
+  const send = async (event: FormEvent, finishWith = false): Promise<void> => {
     event.preventDefault();
     if (off || request.observedDigest === undefined) return;
+    // SAVE NEVER ENDS THE CARD: a double tap on Save can only save again. Ending is the other button, a press of its own.
+    const finish = finishWith === true;
     const fields: { field: string; padded: string }[] = [];
     for (const row of secretRows) {
       const value = nodes.current.get(row.id)?.value ?? '';
@@ -154,16 +168,19 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
     clear();
     setSending(true);
     setFailure(null);
-    setFresh(null);
+    setEmptied(false);
     onHold?.(true);
-    pending.current ??= crypto.randomUUID();
+    // A lost answer keeps its press id; a press of another kind (save, then finish) is a new press.
+    const press = pending.current?.finish === finish ? pending.current : { id: crypto.randomUUID(), finish };
+    pending.current = press;
     try {
       const result = await deliverInput(client, request, {
-        deliveryId: pending.current,
+        deliveryId: press.id,
         observedDigest: request.observedDigest,
         submit: false,
         ...(fields.length === 0 ? {} : { fields }),
         ...(replace.length === 0 ? {} : { replace }),
+        ...(finish ? { finish: true } : {}),
       } as Parameters<typeof deliverInput>[2]);
       pending.current = null;
       if (result.state === 'pending') {
@@ -222,7 +239,10 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
               fact={facts?.find(fact => fact.id === row.id)}
               nodes={nodes}
               off={off}
-              onFilled={has => setFilled(previous => ({ ...previous, [row.id]: has }))}
+              onFilled={has => {
+                setFilled(previous => ({ ...previous, [row.id]: has }));
+                if (has) setEmptied(false);
+              }}
               onTick={on =>
                 setTicked(previous => {
                   const next = new Set(previous);
@@ -246,9 +266,9 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
           ),
         )}
       </ul>
-      {failure === null && fresh === null && notSaved === null ? null : (
+      {line === null ? null : (
         <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
-          {failure ?? fresh ?? notSaved}
+          {line}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -261,24 +281,27 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
         >
           Dismiss
         </Button>
+        {wouldStayEmpty > 0 && (!nothingToDo || refusedRows.length > 0) ? (
+          <Button
+            className="min-h-[44px]"
+            data-input-finish=""
+            disabled={off}
+            onClick={event => void send(event as unknown as FormEvent, true)}
+            type="button"
+          >
+            {finishWords}
+          </Button>
+        ) : null}
         <Button
           busy={sending}
           busyLabel="Saving…"
           className="min-h-[44px] justify-center"
           data-input-send=""
-          disabled={off || nothingToDo}
+          disabled={off || !typedAny}
           type="submit"
           variant="primary"
         >
-          {left === 0
-            ? 'Send'
-            : typedAny
-              ? `Save ${secretRows.filter(r => !written.has(r.id) && filled[r.id] === true).length}`
-              : leftEmpty.length === 0
-                ? 'Send'
-                : leftEmpty.length === 1
-                  ? 'Send without it'
-                  : 'Send without them'}
+          {typedAny ? `Save ${typedCount}` : 'Save'}
         </Button>
       </div>
     </form>

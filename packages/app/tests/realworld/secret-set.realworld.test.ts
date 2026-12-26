@@ -275,7 +275,10 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
   const refusedBox = await card$().locator('[data-input-row="b"]').boundingBox();
   expect(refusedBox !== null && refusedBox.y + refusedBox.height > 0 && refusedBox.y < 500).toBe(true);
   await shot('card-390-half-done');
-  await card$().locator('[data-input-send]').scrollIntoViewIfNeeded();
+  // The saved row, locked, beside the refused one's picture above.
+  await card$().locator('[data-input-row="a"]').scrollIntoViewIfNeeded();
+  await shot('card-390-half-done-saved');
+  await card$().locator('[data-input-finish]').scrollIntoViewIfNeeded();
   const line = card$().locator('[data-input-failure]');
   expect((await line.textContent())?.trim()).toBe(
     '3 saved. DEMO_SMS_TOKEN was not saved: tick Replace and type it again.',
@@ -283,7 +286,9 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
   expect(await line.getAttribute('role')).toBe('alert');
   const lineBox = await line.boundingBox();
   expect(lineBox !== null && lineBox.y >= 0 && lineBox.y + lineBox.height <= 500).toBe(true);
-  expect((await card$().locator('[data-input-send]').textContent())?.trim()).toBe('Send without it');
+  expect((await card$().locator('[data-input-finish]').textContent())?.trim()).toBe('Finish without the other 2');
+  // Save stays Save, and is off while nothing is typed: a double tap on it can never end the card.
+  expect(await card$().locator('[data-input-send]').isDisabled()).toBe(true);
   await shot('card-390-half-done-send');
   // The ferret has been told nothing yet.
   const waited = await asFerret('POST', '/v1/agent/tools', {
@@ -293,12 +298,28 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
   expect(waited.text).toContain('some rows are saved');
 }, 600_000);
 
-test('the second press saves at once, the ferret is told, and no typed value stands in the home but the Vault', async () => {
+test('the second press saves at once, the card stays open until a press finishes it, the ferret is told, and no typed value stands in the home but the Vault', async () => {
   await page.setViewportSize({ width: 390, height: 500 });
   await fillBox('b', VALUES.b);
   await card$().locator('[data-input-row-tick="b"]').check();
   await card$().locator('[data-input-send]').scrollIntoViewIfNeeded();
   await card$().locator('[data-input-send]').click();
+  // The second press saves b at once, and the card STAYS OPEN: c is empty and not saved, and only a press that finishes ends it.
+  await card$()
+    .locator('[data-input-row="b"] [data-input-row-status]')
+    .filter({ hasText: 'Replaced' })
+    .waitFor({ timeout: 30_000 });
+  expect(await page.locator('[data-input-secret-set]').count()).toBeGreaterThan(0);
+  const stillOpen = await asFerret('POST', '/v1/agent/tools', {
+    tool: 'input_wait',
+    input: { id: card, timeoutMs: 1000 },
+  });
+  expect(stillOpen.text).not.toContain('was answered');
+  await card$().locator('[data-input-finish]').scrollIntoViewIfNeeded();
+  expect((await card$().locator('[data-input-finish]').textContent())?.trim()).toBe('Finish without the other 1');
+  expect((await card$().locator('[data-input-send]').textContent())?.trim()).toBe('Save');
+  await shot('card-390-finish-offered');
+  await card$().locator('[data-input-finish]').click();
   await page.waitForFunction(() => document.querySelector('[data-input-secret-set]') === null, null, {
     timeout: 30_000,
   });

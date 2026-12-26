@@ -229,7 +229,7 @@ export const SecretSetFactsSchema = z.strictObject({
         exists: z.boolean(),
         scope: z.enum(['project', 'ferret']).optional(),
         scopeId: ScopeIdSchema.optional(),
-        /** A wider value of this name exists (the machine's, or the project's) and this narrower one will hide it for these ferrets. */
+        /** A computer-wide value of this name exists and this narrower one will hide it for these ferrets. */
         hides: z.boolean().optional(),
       }),
     )

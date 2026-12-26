@@ -66,7 +66,7 @@ describe('a card of many secrets', () => {
     should(facts.rows.find(row => row.id === 'a')?.exists).equal(false);
   });
 
-  it('should save every filled row, call an empty one not given, refuse an unticked replace and tell the ferret nothing yet', async () => {
+  it('should save every filled row, leave an empty one open and unsaid, refuse an unticked replace and tell the ferret nothing yet', async () => {
     const w = world({ facts: storeFacts });
     await w.service.raise(SESSION, RAISE);
     const request = await w.pending();
@@ -91,7 +91,7 @@ describe('a card of many secrets', () => {
     const byId = new Map((result.results ?? []).map(each => [each.id, each]));
     should(byId.get('a')?.status).equal('saved');
     should(byId.get('b')?.status).equal('saved');
-    should(byId.get('c')?.status).equal('not_given');
+    should(byId.get('c')).equal(undefined);
     should(byId.get('d')?.status).equal('refused');
     should(byId.get('e')?.status).equal('saved');
     should(w.writes.length).equal(3);
@@ -135,6 +135,7 @@ describe('a card of many secrets', () => {
             { field: 'note', padded: padded('use the small plan') },
           ],
           replace: ['d'],
+          finish: true,
         }),
         OWNER,
       )
@@ -222,7 +223,7 @@ describe('a card of many secrets', () => {
     const second = await w.service.deliver(
       SESSION,
       again.id,
-      w.send(again, { submit: false, fields: [{ field: 'b', padded: padded(VALUES.b) }] }),
+      w.send(again, { submit: false, fields: [{ field: 'b', padded: padded(VALUES.b) }], finish: true }),
       OWNER,
     );
 
@@ -295,7 +296,12 @@ describe('a card of many secrets', () => {
       const second = await w.service.deliver(
         SESSION,
         again.id,
-        w.send(again, { submit: false, fields: [{ field: 'd', padded: padded(VALUES.d) }], replace: ['d'] }),
+        w.send(again, {
+          submit: false,
+          fields: [{ field: 'd', padded: padded(VALUES.d) }],
+          replace: ['d'],
+          finish: true,
+        }),
         OWNER,
       );
 
@@ -358,7 +364,7 @@ describe('a card of many secrets', () => {
     await w.service.deliver(
       SESSION,
       again.id,
-      w.send(again, { submit: false, fields: [{ field: 'e', padded: padded(VALUES.e) }] }),
+      w.send(again, { submit: false, fields: [{ field: 'e', padded: padded(VALUES.e) }], finish: true }),
       OWNER,
     );
 
@@ -429,6 +435,7 @@ describe('a card of many secrets', () => {
             { field: 'e', padded: padded(VALUES.e) },
             { field: 'note', padded: padded('plain answer') },
           ],
+          finish: true,
         }),
         OWNER,
       ),
@@ -439,6 +446,156 @@ describe('a card of many secrets', () => {
     for (const value of [VALUES.a, VALUES.b, VALUES.e]) should(everything).not.containEql(value);
     // The only thing the ferret reads of the typed words is the ordinary answer, which is plain by design.
     should(w.told.join(' ')).containEql('plain answer');
+  });
+
+  describe('a press and the end of the card', () => {
+    const TWO: InputRaise = InputRaiseSchema.parse({
+      target: {
+        kind: 'secrets',
+        key: 'set',
+        rows: [
+          { id: 'a', kind: 'secret', name: 'DEMO_ALPHA', why: 'the demo alpha service' },
+          { id: 'b', kind: 'secret', name: 'DEMO_BRAVO', why: 'the demo bravo service' },
+          { id: 'note', kind: 'text', label: 'Anything else?' },
+        ],
+      },
+      prompt: 'two keys',
+      submit: 'offer-owner',
+    });
+
+    it('should leave the card open after a press that fills one of two rows, lock it, and end the card when the other is saved', async () => {
+      const w = world({ facts: storeFacts });
+      await w.service.raise(SESSION, TWO);
+      const request = await w.pending();
+      // A body without the `finish` field is what an older app sends: an empty row never ends the card.
+      const first = await w.service.deliver(
+        SESSION,
+        request.id,
+        w.send(request, { submit: false, fields: [{ field: 'a', padded: padded(VALUES.a) }] }),
+        OWNER,
+      );
+      should(first.state).equal('pending');
+      should(first.results?.map(each => `${each.id}:${each.status}`)).eql(['a:saved']);
+      should(w.told).eql([]);
+
+      EXISTING.add('DEMO_ALPHA');
+      try {
+        const again = await w.pending();
+        const second = await w.service.deliver(
+          SESSION,
+          again.id,
+          w.send(again, {
+            submit: false,
+            fields: [
+              { field: 'a', padded: padded(VALUES.a) },
+              { field: 'b', padded: padded(VALUES.b) },
+            ],
+          }),
+          OWNER,
+        );
+        should(second.state).equal('delivered');
+        should(w.writes.length).equal(2);
+        should(w.told.length).equal(1);
+        should(w.told[0]).containEql('2 saved');
+      } finally {
+        EXISTING.delete('DEMO_ALPHA');
+      }
+    });
+
+    it('should end the card on a press that carries finish, with the empty row not given, and say so to the ferret at the end', async () => {
+      const w = world({ facts: storeFacts });
+      await w.service.raise(SESSION, TWO);
+      const request = await w.pending();
+      const ended = await w.service.deliver(
+        SESSION,
+        request.id,
+        w.send(request, { submit: false, fields: [{ field: 'a', padded: padded(VALUES.a) }], finish: true }),
+        OWNER,
+      );
+      should(ended.state).equal('delivered');
+      should(ended.results?.find(each => each.id === 'b')?.status).equal('not_given');
+      should(w.told.length).equal(1);
+      should(w.told[0]).containEql('Not given: DEMO_BRAVO');
+    });
+
+    it("should keep the card open when a row of a finishing press is refused, and keep that row's word on the next press", async () => {
+      const w = world({ facts: storeFacts });
+      await w.service.raise(SESSION, RAISE);
+      const request = await w.pending();
+      const first = await w.service.deliver(
+        SESSION,
+        request.id,
+        w.send(request, {
+          submit: false,
+          fields: [
+            { field: 'a', padded: padded(VALUES.a) },
+            { field: 'd', padded: padded(VALUES.d) },
+          ],
+          finish: true,
+        }),
+        OWNER,
+      );
+      should(first.state).equal('pending');
+      should(first.results?.find(each => each.id === 'd')?.status).equal('refused');
+      should(w.told).eql([]);
+
+      EXISTING.add('DEMO_ALPHA');
+      try {
+        const again = await w.pending();
+        // A later press with nothing typed for d: it keeps its refusal, and the card is still open.
+        const second = await w.service.deliver(
+          SESSION,
+          again.id,
+          w.send(again, { submit: false, fields: [{ field: 'b', padded: padded(VALUES.b) }] }),
+          OWNER,
+        );
+        should(second.state).equal('pending');
+        should(second.results?.find(each => each.id === 'd')?.status).equal('refused');
+      } finally {
+        EXISTING.delete('DEMO_ALPHA');
+      }
+    });
+
+    it('should tell the ferret the names that WERE saved when the owner dismisses a card that is still open', async () => {
+      const w = world({ facts: storeFacts });
+      await w.service.raise(SESSION, TWO);
+      const request = await w.pending();
+      await w.service.deliver(
+        SESSION,
+        request.id,
+        w.send(request, { submit: false, fields: [{ field: 'a', padded: padded(VALUES.a) }] }),
+        OWNER,
+      );
+      await w.service.cancel(SESSION, request.id, OWNER);
+
+      should(w.told.length).equal(1);
+      should(w.told[0]).containEql('Saved before it ended: DEMO_ALPHA');
+      should(w.told[0]).not.containEql('DEMO_BRAVO');
+    });
+
+    it('should put the ordinary answers before the lists and cut a very long message with a pointer to the rest', async () => {
+      const w = world({ facts: storeFacts });
+      await w.service.raise(SESSION, TWO);
+      const request = await w.pending();
+      const long = 'x'.repeat(480);
+      await w.service.deliver(
+        SESSION,
+        request.id,
+        w.send(request, {
+          submit: false,
+          fields: [
+            { field: 'a', padded: padded(VALUES.a) },
+            { field: 'note', padded: padded(long) },
+          ],
+          finish: true,
+        }),
+        OWNER,
+      );
+
+      const told = w.told[0] ?? '';
+      should(told.indexOf('Answers:')).be.below(told.indexOf('Saved:'));
+      should(told).containEql(long);
+    });
   });
 
   it('should refuse a raise that mixes the rows with a sensitivity, and one with no secret row', () => {

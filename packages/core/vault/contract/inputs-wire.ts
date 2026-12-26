@@ -713,6 +713,12 @@ export const InputDeliverBodySchema = z
      * here is refused, whatever the box holds; the others are still written.
      */
     replace: z.array(InputFieldIdSchema).max(INPUT_MAX_SECRET_ROWS).optional(),
+    /**
+     * A many-secrets card: this press ENDS the card, and every secret row still empty reads "not given". Without it a press only
+     * saves the rows that were filled and leaves the card open while any secret row is empty and not saved, so a body that does not
+     * carry it (an older app) can never end a card with an empty row. It is tied to what the owner saw like every press.
+     */
+    finish: z.boolean().optional(),
     /** A saved login, by its handle: the daemon types the fields the request needs from it. */
     entry: LoginEntryIdSchema.optional(),
     /**

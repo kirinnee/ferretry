@@ -218,6 +218,8 @@ export async function raiseSet(host: SetHost, sessionId: string, raise: InputRai
     upgraded: new Set(),
   });
   host.noteRaise(sessionId, now);
+  // A cut-off write's note outlives its card only until the next card is raised: what the daemon no longer holds is dropped here.
+  for (const id of unsureOf.keys()) if (!host.held.has(id)) unsureOf.delete(id);
   await host.record(request, 'input.requested', { kind: 'agent' }, host.auditOf(request));
   return host.view(host.held.get(requestId) as Held);
 }
@@ -290,7 +292,8 @@ const answersOf = new Map<string, readonly { readonly label: string; readonly te
  * holds: any difference redraws the card and writes NOTHING. Then each secret row is written alone, in order, by the same
  * one-turn check-and-write a secure paste uses with the `exists` the owner SAW; a row that exists is written only when the
  * owner ticked "Replace it". The result of every row is recorded as it happens. A request ends `delivered` only when
- * every secret row is settled (written, or left empty); otherwise it stays pending and says which rows are not written.
+ * every secret row is settled: written, or left empty by a press that carries `finish` (that press ends the card, and its empty rows read
+ * `not_given`). Any other press leaves the card pending while a secret row is empty and not saved, and says which rows are not written.
  */
 export async function deliverSet(
   host: SetHost,
@@ -318,7 +321,8 @@ export async function deliverSet(
   const before = request.results ?? [];
   const settled = new Map(before.filter(result => WRITTEN.has(result.status)).map(result => [result.id, result]));
   const given = [...typed.secrets.keys()].filter(id => !settled.has(id));
-  if (given.length === 0 && settled.size === 0 && typed.answers.size === 0)
+  const finish = body.finish === true;
+  if (!finish && given.length === 0 && settled.size === 0 && typed.answers.size === 0)
     throw new InputRequestError('bad_request', 'type at least one value, or dismiss the card');
   held.request = { ...request, state: 'delivering' };
   try {
@@ -340,7 +344,13 @@ export async function deliverSet(
       const value = typed.secrets.get(row.id);
       const saw = looked.facts.rows.find(fact => fact.id === row.id);
       if (value === undefined || saw === undefined) {
-        results.push({ id: row.id, status: 'not_given' });
+        // An empty row is `not given` only by the press that ENDS the card; any other press leaves it open and unsaid.
+        if (finish || saw === undefined) results.push({ id: row.id, status: 'not_given' });
+        else {
+          // A row the daemon refused and the owner has not typed again keeps its word, so the card still says it was not saved.
+          const refused = before.find(result => result.id === row.id && result.status === 'refused');
+          if (refused !== undefined) results.push(refused);
+        }
         continue;
       }
       const problem = rowProblem(value);
@@ -391,8 +401,9 @@ export async function deliverSet(
     held.request = { ...held.request, state: 'pending', results: snapshot(), ...knownAfter(looked.facts, snapshot()) };
     throw error;
   }
-  const all = rows.filter(isSecretRow).map(row => results.find(result => result.id === row.id) as SecretRowResult);
-  const complete = all.every(result => SETTLED.has(result.status));
+  const secretRows = rows.filter(isSecretRow);
+  const all = secretRows.flatMap(row => results.find(result => result.id === row.id) ?? []);
+  const complete = all.length === secretRows.length && all.every(result => SETTLED.has(result.status));
   const answers = rows.flatMap(row => {
     const text = isSecretRow(row) ? undefined : typed.answers.get(row.id);
     return text === undefined || isSecretRow(row) ? [] : [{ label: row.label, text }];
@@ -406,7 +417,7 @@ export async function deliverSet(
   held.request = { ...held.request, results: all };
   answersOf.set(request.id, answers);
   // What `input_wait` says to the ferret from now on is set BEFORE the waiters are woken, so none reads a bare "answered".
-  held.saved = setTellOf(held.request, 'delivered', undefined).slice(0, 400);
+  held.saved = capped(setTellOf(held.request, 'delivered', undefined));
   try {
     await host.finish(held, 'delivered', undefined, by, { closeCard: true, tellAgent: true });
   } finally {
@@ -421,6 +432,10 @@ export async function deliverSet(
     results: all,
   };
 }
+
+/** What `input_wait` carries: long answers are cut and the end says where the rest is (the message to the ferret holds it whole). */
+const capped = (text: string): string =>
+  text.length <= 1200 ? text : `${text.slice(0, 1170)} … the rest is in the message.`;
 
 /**
  * What the card knows after a press: the rows IT wrote now exist, so the next press compares against that. Any OTHER
@@ -499,7 +514,7 @@ export function setTellOf(request: InputRequest, state: string, reason: InputRea
     maybe.length === 0
       ? ''
       : ` May be saved (the store stopped while writing): ${maybe.map(rowWords).join(', ')}; ask the owner to check Settings.`;
-  return `${id} was answered (${count}).${listed('Saved', saved)}${listed('Not given', missing)}${may}${uses}${said}`;
+  return `${id} was answered (${count}).${said}${listed('Saved', saved)}${listed('Not given', missing)}${may}${uses}`;
 }
 
 /** The ferret's words on a row, with any value the owner may have typed elsewhere masked: used for what the owner is shown. */

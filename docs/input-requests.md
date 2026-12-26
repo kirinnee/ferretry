@@ -144,12 +144,16 @@ exists in an agenda form ([agenda](agenda.md)).
   scope and whether it exists). Any difference (a name that gained a value meanwhile) redraws the card with the new facts,
   empty and unticked, and writes **nothing**. A ferret cannot change a raised request; a changed one is a new request.
 - **One press, many writes, honest halves.** Each secret row is written alone by the same one-turn check-and-write a secure paste
-  uses (`putIf`, with the `exists` he saw): a row that exists is written only if he ticked "Replace it". A row left empty is
-  **not given**; the others are saved. Each row's result (`saved`, `replaced`, `not_given` or `refused` with a fixed sentence) is
+  uses (`putIf`, with the `exists` he saw): a row that exists is written only if he ticked "Replace it". The filled rows are saved. A press
+  leaves the card **open** while a secret row is empty and not saved, so a key fetched from elsewhere can still be typed and saved on its
+  own; the card ends only on a press that carries `finish` ("Finish without the other N", tied to what he saw like every press, and it
+  may carry filled rows too: they are written first and, if one is refused, the card stays open). A row left empty by that press is
+  **not given**; a body without the field (an older app) can never end a card with an empty secret row. Each row's result (`saved`, `replaced`, `not_given` or `refused` with a fixed sentence) is
   kept on the request, in the journal, before the next row is written. A press that leaves a row refused leaves the card **open**: saved rows
   are locked, the ordinary answers stay filled on the screen, and **the ferret is told nothing** until the card is settled whole.
   A second press never writes a saved row again, whatever the body says. A row that can never be saved (the store is full, a limit is
-  unreadable) does not keep the ferret waiting for ever: he empties that row and presses, and it reads **not given**.
+  unreadable) does not keep the ferret waiting for ever: he empties that row and finishes, and it reads **not given**. The page empties every box when it is left (a tab change, a password manager) and says so in one line,
+  naming no row and no value; a dismissed card tells the ferret the names that were saved.
 - **Only the owner.** The deliver route refuses a ferret before it reads a body; the results come only from the Vault's record.
   A device needs `secrets.configure`, with ONE passkey unlock for the whole press (one card, one press).
 - **No value is kept anywhere.** The values live only in the uncontrolled boxes and the sealed deliver body (padded to a 256-byte
