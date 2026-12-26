@@ -21,10 +21,10 @@ export type PushNotificationKind = z.infer<typeof PushNotificationKindSchema>;
 
 /**
  * The kinds a push about NO session may carry: a new device, (r9 E2) a pull request or its CI, and a Request (W0-5: its
- * push says only "A ferret needs your approval", so it names no ferret and carries no session id). They filter on the
- * phone like any kind (Agenda's "PRs & CI" switch), but narrate no ferret, so none carries a session id.
+ * push says only "A ferret needs your approval", so it names no ferret and carries no session id), and an ask that is about the machine or a
+ * task (`agenda`). They filter on the phone like any kind (Agenda's "PRs & CI" and "Needs you" switches), but none carries a session id.
  */
-export const NoSessionPushKindSchema = z.enum(['device-paired', 'pr', 'ci', 'request']);
+export const NoSessionPushKindSchema = z.enum(['device-paired', 'pr', 'ci', 'request', 'agenda']);
 
 /**
  * The push services a subscription may point at, and whether each lets a push show nothing (owner decision !A324):

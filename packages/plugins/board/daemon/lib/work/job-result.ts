@@ -59,6 +59,10 @@ const MAX_WORDS = 1_200;
 const CODE_LEFT_OUT = 'Code left out here.';
 /** The line that says a text was cut: a cut at the end of a sentence looks like the whole of it. */
 const SHORTENED = 'Shortened. Its full words are longer.';
+/** Above the lines that warn: they come from further down in the ferret's words, and stand first so that a phone shows them before the buttons. */
+const WARNS = 'Read first, from further down:';
+/** Between those lines and the beginning: a list of points would otherwise run into the lines above it as ONE list. */
+const START = 'From the start:';
 
 /** The words that warn of something for certain: they are taken first, and from the END of the text (a ferret warns last). */
 const STRONG =
@@ -98,7 +102,7 @@ const withoutCode = (text: string): string =>
 /**
  * The ferret's own words as the owner reads them. A text that fits goes on as it was written (the page draws it as Markdown). A text that does not is
  * cut at the end of a sentence, its code blocks left out with a line that says so, the sentences that warn of something (the strong words first, and
- * from the END) kept under it as a list, and one line that says it was cut. No mark is taken out of a name or a path.
+ * from the END) kept ABOVE it as a list, and one line that says it was cut. No mark is taken out of a name or a path.
  */
 export const plainWords = (words: string, max: number = MAX_WORDS): string => {
   const text = words.trim();
@@ -121,20 +125,30 @@ export const plainWords = (words: string, max: number = MAX_WORDS): string => {
   const weak = strong.length >= 4 ? [] : pick(WEAK, strong);
   const chosen = new Set([...strong, ...weak.slice(-(4 - strong.length))]);
   // Filled from the LAST warning backwards (a ferret warns last), then put back in the order of the text.
-  const kept: string[] = [];
-  let used = head.length + SHORTENED.length + 4;
+  const kept: { readonly piece: string; readonly strong: boolean }[] = [];
+  let used = head.length + SHORTENED.length + WARNS.length + START.length + 10;
   for (const sentence of sentences.filter(each => chosen.has(each)).toReversed()) {
     const piece = around(sentence, 300);
     if (used + piece.length + 4 > max) continue;
-    kept.unshift(piece);
+    kept.unshift({ piece, strong: strong.includes(sentence) });
     used += piece.length + 4;
   }
   // A block of code left out beyond the head is said once, so the hole is never silent.
   const codeSaid = rest.includes(CODE_LEFT_OUT) ? ['', CODE_LEFT_OUT] : [];
+  // The warnings stand FIRST: on a phone the owner reaches the buttons before the end of a long text, and must know there is a warning.
   return [
+    // The strong ones ("cannot come back") stand on top of the weak ones ("only a rename"), each in the order of the text.
+    ...(kept.length === 0
+      ? []
+      : [
+          WARNS,
+          ...[...kept.filter(each => each.strong), ...kept.filter(each => !each.strong)].map(each => `- ${each.piece}`),
+          '',
+          START,
+          '',
+        ]),
     head,
     ...codeSaid,
-    ...(kept.length === 0 ? [] : ['', ...kept.map(piece => `- ${piece}`)]),
     '',
     SHORTENED,
   ].join('\n');

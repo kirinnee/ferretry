@@ -172,50 +172,69 @@ export type StopFerret = z.infer<typeof StopFerretSchema>;
  * may be empty (a paused loop); then `lead` names whom to ask first, and with neither there is no parent: the owner at once.
  * A sentence that is too long is CLIPPED at a word, never refused: a report must not fail for ever over its length.
  */
-export const StopSchema = z
-  .strictObject({
-    key: StopKeySchema,
-    kind: StopKindSchema,
-    /** Which plugin reports it (its id). */
-    by: exactLine(64),
-    at: InstantSchema,
-    ferrets: z.array(StopFerretSchema),
-    /** How many ferrets were left out of `ferrets` (the first 50 are kept, see STOP_MAX_FERRETS); the question says "and N more". */
-    moreFerrets: z.number().int().positive().optional(),
-    /** What it is about when no ferret is named (a loop's task, a run): one line. */
-    subject: folded(120, 'something').optional(),
-    /** Whom to ask first; absent = the parent of the ferrets, from their records. */
-    lead: FerretIdSchema.optional(),
-    /** What happened and why: one plain line. */
-    sentence: folded(400, 'stopped, no reason given'),
-    /** What can be done now: each a short line, a command where there is one. */
-    canDo: z.array(canDoLine).transform(keepCanDo),
-    /**
-     * The work was FINISHED (the ferret was not stuck): the stop is told once, needs no ack, and NEVER climbs to the owner, so no
-     * item is raised for a closed helper.
-     */
-    finished: z.boolean().optional(),
-    /**
-     * Only the owner can lift the cause (the passkey for more money). The parent still acks (what happens to the task meanwhile),
-     * and its question says so; but `handled` on such a stop settles the LADDER only: the plugin's own card for the owner stays open.
-     */
-    ownerOnly: z.boolean().optional(),
-    /**
-     * The raise key of the plugin's OWN card for the owner, raised by the plugin when it hears `needs-owner` (event
-     * {@link WardenStopNeedsOwner}); several stops may name the same card, and the ladder looks for THAT key. The ladder then
-     * raises no joint item for the stop. If that key is not open after {@link STOP_OWNER_CARD_LOOKS} looks of the ladder, the ladder
-     * raises a plain item under the same key, so no stop ends with nobody told; the plugin's card then takes its place, never a
-     * second one. Today only money has one, so a stop with an `ownerCard` is "about money" for the words of its question.
-     */
-    ownerCard: exactLine(200).optional(),
-  })
-  .transform(stop => ({
-    ...stop,
-    ferrets: stop.ferrets.slice(0, STOP_MAX_FERRETS),
-    ...(stop.ferrets.length > STOP_MAX_FERRETS || stop.moreFerrets !== undefined
-      ? { moreFerrets: Math.max(0, stop.ferrets.length - STOP_MAX_FERRETS) + (stop.moreFerrets ?? 0) }
-      : {}),
-  }));
+const StopShape = z.strictObject({
+  key: StopKeySchema,
+  kind: StopKindSchema,
+  /** Which plugin reports it (its id). */
+  by: exactLine(64),
+  at: InstantSchema,
+  ferrets: z.array(StopFerretSchema),
+  /** How many ferrets were left out of `ferrets` (the first 50 are kept, see STOP_MAX_FERRETS); the question says "and N more". */
+  moreFerrets: z.number().int().positive().optional(),
+  /** What it is about when no ferret is named (a loop's task, a run): one line. */
+  subject: folded(120, 'something').optional(),
+  /** Whom to ask first; absent = the parent of the ferrets, from their records. */
+  lead: FerretIdSchema.optional(),
+  /** What happened and why: one plain line. */
+  sentence: folded(400, 'stopped, no reason given'),
+  /** What can be done now: each a short line, a command where there is one. */
+  canDo: z.array(canDoLine).transform(keepCanDo),
+  /**
+   * The work was FINISHED (the ferret was not stuck): the stop is told once, needs no ack, and NEVER climbs to the owner, so no
+   * item is raised for a closed helper.
+   */
+  finished: z.boolean().optional(),
+  /**
+   * Only the owner can lift the cause (the passkey for more money). The parent still acks (what happens to the task meanwhile),
+   * and its question says so; but `handled` on such a stop settles the LADDER only: the plugin's own card for the owner stays open.
+   */
+  ownerOnly: z.boolean().optional(),
+  /**
+   * The raise key of the plugin's OWN card for the owner, raised by the plugin when it hears `needs-owner` (event
+   * {@link WardenStopNeedsOwner}); several stops may name the same card, and the ladder looks for THAT key. The ladder then
+   * raises no joint item for the stop. If that key is not open after {@link STOP_OWNER_CARD_LOOKS} looks of the ladder, the ladder
+   * raises a plain item under the same key, so no stop ends with nobody told; the plugin's card then takes its place, never a
+   * second one. Today only money has one, so a stop with an `ownerCard` is "about money" for the words of its question.
+   */
+  ownerCard: exactLine(200).optional(),
+  /**
+   * No login has room for this ferret: every live autonomous lead above the one that is asked first hears ONE passive line, "for your
+   * information, no answer needed". The value names the EPISODE (the login and its reset or sign-in): stops of one episode share it, so
+   * ten ferrets of one login are one line for each lead, and it is never sent again for the same lead and episode.
+   */
+  tellLeads: exactLine(200).optional(),
+  /** The owner already has an item of their own for this (Logins' "needs signing in again"): the ladder climbs but raises no second item. */
+  ownerHasItem: z.boolean().optional(),
+});
+
+const keepFirstFerrets = <
+  T extends { readonly ferrets: readonly unknown[]; readonly moreFerrets?: number | undefined },
+>(
+  stop: T,
+) => ({
+  ...stop,
+  ferrets: stop.ferrets.slice(0, STOP_MAX_FERRETS),
+  ...(stop.ferrets.length > STOP_MAX_FERRETS || stop.moreFerrets !== undefined
+    ? { moreFerrets: Math.max(0, stop.ferrets.length - STOP_MAX_FERRETS) + (stop.moreFerrets ?? 0) }
+    : {}),
+});
+
+export const StopSchema = StopShape.transform(keepFirstFerrets);
+/**
+ * A stop as it is STORED in `stops.json`: every field but the two chain facts (`tellLeads`, `ownerHasItem`), which are kept in their
+ * own small file (`stop-chains.json`) so that `stops.json` keeps exactly the shape the build before reads.
+ */
+export const StoredStopSchema = StopShape.omit({ tellLeads: true, ownerHasItem: true }).transform(keepFirstFerrets);
 export type Stop = z.infer<typeof StopSchema>;
 /** What a plugin hands to `report`: its own words as they are; the Warden makes them one line and keeps the first ones. */
 export type StopInput = z.input<typeof StopSchema>;
