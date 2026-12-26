@@ -59,11 +59,11 @@ const unitRms = (x: Float32Array): number[] => {
   }
   return out;
 };
-/** "How loud is this clip": the mean of its twelve loudest 40 ms units (half a second of its loudest part). */
+/** "How loud is this clip": the mean of its five loudest 40 ms units (200 ms of its loudest part, the gate's own measure). */
 const levelOf = (x: Float32Array): number => {
   const top = unitRms(x)
     .sort((a, b) => b - a)
-    .slice(0, 12);
+    .slice(0, 5);
   return top.reduce((a, b) => a + b, 0) / Math.max(1, top.length);
 };
 const scaled = (x: Float32Array, level: number): Float32Array => {
@@ -340,7 +340,7 @@ const md = [
   `# Noise pause: two rules on the same clips (engine: ${engineKind}, tick ${TICK_MS} ms)`,
   '',
   '## False pauses per minute (one pause = one episode, fires closer than 1 s count once)',
-  `Loudness is the RMS of the loudest half second; the person's own turn is ${PERSON}. "Against the person" is how much louder (+) or softer (-) the noise is.`,
+  `Loudness is the RMS of the loudest 200 ms; the person's own turn is ${PERSON}. "Against the person" is how much louder (+) or softer (-) the noise is.`,
   '| noise | against the person | minutes | A: loudness rule | B: voice detector |',
   '| --- | --- | --- | --- | --- |',
   ...noiseRows,
