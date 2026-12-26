@@ -103,7 +103,7 @@ and over a page, and so do the lists: tables, pictures and answers use all of it
 3. **What I need from you**: the ask, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
    one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **What follows the answer is one line above the buttons**
    ("Then: I install it."), left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **Nothing stands below the answer** but the ferret's folded tabs. That words are an answer too is said by the message box
-   itself ("Your answer"), by no line of the page (the owner, 2026-12-25). The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
+   itself ("Reply to ..."), by no line of the page (the owner, 2026-12-25). The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
    **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry), or, when there is none,
    the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>"; for half a second it takes no touch, so a double tap never answers it. The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a

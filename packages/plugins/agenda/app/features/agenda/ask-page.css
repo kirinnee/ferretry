@@ -7,7 +7,7 @@
   gap: var(--gap-md);
   width: 100%;
   /* The page has all the width there is (the owner, 2026-12-25): tables, pictures, answers and cards use it, running text stops where a line is still read easily. */
-  --ask-measure: 100ch;
+  --ask-measure: 64ch;
 }
 .fy-ask-page :is(.fy-work-prose, .md) :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6):not(table *),
 .fy-ask-page__line {
@@ -203,10 +203,15 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
-/* Wide, a short answer is a button, not a bar across the page. */
+/* Wide, a short answer is a button, not a bar across the page, and its ground ends with it. */
 @media (min-width: 40rem) {
   .fy-ask-page__answers:not([data-listed]) .kt-btn.fy-ask-choice {
-    max-width: 20rem;
+    flex: 0 1 auto;
+    width: 20rem;
+  }
+  .fy-ask-need:has(> .fy-ask-page__answers:not([data-listed])) {
+    width: fit-content;
+    max-width: 100%;
   }
 }
 .fy-ask-page__answers[data-listed] .fy-ask-choice {

@@ -972,7 +972,7 @@ export function AskPage({
           words={changeWords}
         />
       ) : null}
-      {/* That words are an answer too is said by the message box itself ("Your answer"). */}
+      {/* That words are an answer too is said by the message box itself ("Reply to ..."): no line repeats it. */}
       {(inWords !== undefined || wordsAnswer) && !ownBox && sendable && asking ? (
         <p className="fy-ask-page__line" data-ask-asking="" role="status">
           Send asks your question; this stays open.{' '}
