@@ -493,9 +493,9 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   **The first use of each word in every section is dotted** (a section starts at a heading of level 1 or 2), whole words only, and a tap shows
   the meaning with where it comes from (`from`) as its last line. A word is matched as it is written, only its first letter in either case, so a
   plural or another spelling is an alias. A code span, a fence, a link and a heading stay as written; a reference that holds a word
-  (`@src/cache.ts`) is the reference. The card is Durian's: a small card beside the word, a sheet at the edge of a phone, closed by Escape or
+  (`@src/cache.ts`) is the reference. The tip is Durian's: a small box beside the word, a sheet at the edge of a phone, closed by Escape or
   a tap elsewhere; its meaning is plain text with inline marks, so a Ferretry reference in it is words, not a link. The
   shell's own Markdown (the stand-in while the view loads, or where Conversation may not draw) shows no words; a task's Terms table
   lists every term either way. **Declared limit:** when the first use in a section stands inside a reference, that section has no dot.
-- **Links a part draws itself follow the app's two rules** (`part-links.ts`: the references list, the card of a citation or a word): an
+- **Links a part draws itself follow the app's two rules** (`part-links.ts`: the references list, the tip of a citation or a word): an
   address opens where every outside link opens, and an `#anchor` scrolls inside the text without touching the address bar.

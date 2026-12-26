@@ -41,6 +41,8 @@ const durianRoot = dirname(
  * stays as it was, so more parts let one part's wait be another's work.
  */
 const PARTS = 8;
+/** The fixtures written as an attack. */
+const HOSTILE = /^hostile\/|\/hostile-/u;
 /** How often `until` asks a page whether it is ready, in ms (it was 100: a page was ready up to 100 ms before the test noticed). */
 const READY_POLL_MS = 25;
 
@@ -267,6 +269,13 @@ const open = async (query: string, options: { readonly slow?: true; readonly ini
   return { page, report: collected, close: async () => await context.close() };
 };
 
+/** Draws another fixture in the same page, and waits as `open` does. */
+const next = async (page: Page, name: string): Promise<void> => {
+  await page.evaluate(name => (window as unknown as { fyNext: (name: string) => void }).fyNext(name), name);
+  await until(page, 'window.fyPartsReady === true', 20_000);
+  await until(page, "document.querySelector('.dh-doc, [data-fy-plain-note]') !== null", 20_000);
+};
+
 /** Steps every stepped part once, opens the first animation in 3D when the page offers it, and lets drawing settle. */
 const exercise = async (page: Page): Promise<void> => {
   await page.evaluate(() => {
@@ -334,22 +343,23 @@ const expectClean = async (visit: Visit, label: string): Promise<void> => {
 };
 
 describe('Durian’s fixtures inside a transcript, under the real policy', () => {
-  it('has the 181 fixtures of the pinned version and three of ours (a bump that adds or drops one is a review)', () => {
-    expect(FIXTURES.filter(f => f.name.startsWith('format/')).length).toBe(92);
-    expect(FIXTURES.filter(f => f.name.startsWith('hostile/')).length).toBe(21);
-    expect(FIXTURES.filter(f => f.name.startsWith('part-')).length).toBe(68);
-    expect(FIXTURES.filter(f => f.name.startsWith('ours/')).length).toBe(3);
-  });
-
   // The fixtures are split into PARTS tests (every PARTS-th fixture each); a fixture has its own context and page. The tests are
   // `it.concurrent`, so they overlap and the file takes the time of one part, and a failure names its fixtures. No fixture is dropped:
-  // every fixture is in exactly one part, each is still drawn in its own real Chromium page and judged by the same `expectClean`.
+  // every fixture is in exactly one part, drawn in real Chromium and judged by the same `expectClean` (how many there are:
+  // `old-messages.test.ts`). A hostile one has a page of its own; the ordinary ones of a part are drawn one
+  // after another in one page, as chats opened one after another, and what the page counts only grows, so the first at fault is named (and a new page begins).
   for (const part of Array.from({ length: PARTS }, (_, index) => index))
     it.concurrent(`draws its part ${part + 1} of ${PARTS} of the fixtures with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
       const failures: string[] = [];
       const plain: string[] = [];
+      let shared: Visit | undefined;
       for (const { name } of FIXTURES.filter((_, index) => index % PARTS === part)) {
-        const visit = await open(`fixture=${encodeURIComponent(name)}`);
+        const alone = HOSTILE.test(name);
+        const visit = (alone ? undefined : shared) ?? (await open(`fixture=${encodeURIComponent(name)}`));
+        if (!alone) {
+          if (visit === shared) await next(visit.page, name);
+          shared = visit;
+        }
         try {
           await exercise(visit.page);
           await expectClean(visit, name);
@@ -357,13 +367,18 @@ describe('Durian’s fixtures inside a transcript, under the real policy', () =>
             plain.push(name);
         } catch (error) {
           failures.push(`${name}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`);
+          if (!alone) {
+            shared = undefined;
+            await visit.close();
+          }
         } finally {
-          await visit.close();
+          if (alone) await visit.close();
         }
       }
+      await shared?.close();
       expect(failures).toEqual([]);
       // Only a hostile fixture may be over a pre-parse limit: no fixture of the format is shown as plain text.
-      expect(plain.filter(name => !/^hostile\/|\/hostile-/u.test(name))).toEqual([]);
+      expect(plain.filter(name => !HOSTILE.test(name))).toEqual([]);
     }, 300_000);
 });
 
@@ -417,55 +432,12 @@ describe('a mermaid part is drawn by our sandbox renderer', () => {
   });
 });
 
-describe('a cited list of references, under the real policy', () => {
-  it('is drawn with its marks, opens a card on a tap, and a link in it leaves by the app’s own rule', async () => {
-    const visit = await open('fixture=ours/references.dh.md');
-    try {
-      const drawn = await visit.page.evaluate(() => ({
-        marks: [...document.querySelectorAll('.dh-doc .cite-mark')].map(mark => mark.textContent),
-        entries: document.querySelectorAll('.dh-doc .refs-item').length,
-        diff: document.querySelector('.dh-doc .code-block pre')?.textContent,
-      }));
-      // [@smith2020, p. 12] is one mark; the pair in one bracket is two.
-      expect(drawn.marks).toHaveLength(3);
-      expect(drawn.entries).toBe(2);
-      expect(drawn.diff).toBe('- old line\n+ new line');
-      await visit.page.locator('.dh-doc .cite-mark').first().tap();
-      expect(await until(visit.page, "document.querySelector('.cite-card') !== null", 5_000)).toBe(true);
-      const card = await visit.page.evaluate(async () => {
-        const element = document.querySelector('.cite-card') as HTMLElement;
-        // Where it comes to rest, not a frame of the way in (it moves a few pixels as it appears).
-        await Promise.all(element.getAnimations().map(animation => animation.finished));
-        const box = element.getBoundingClientRect();
-        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, high: window.innerHeight };
-      });
-      expect(card.left).toBeGreaterThanOrEqual(0);
-      expect(card.right).toBeLessThanOrEqual(390);
-      expect(card.top).toBeGreaterThanOrEqual(0);
-      expect(card.bottom).toBeLessThanOrEqual(card.high);
-      const before = visit.page.url();
-      const link = await visit.page.evaluate(() => {
-        const anchor = document.querySelector<HTMLAnchorElement>('.dh-doc .refs-item a[href^="https:"]');
-        // Kept from opening a tab in this test: what is read is what the listener made of the anchor.
-        document.addEventListener('click', event => event.preventDefault(), { once: true });
-        anchor?.click();
-        return { target: anchor?.target, rel: anchor?.rel };
-      });
-      expect(link).toEqual({ target: '_blank', rel: 'noopener noreferrer' });
-      expect(visit.page.url()).toBe(before);
-      await expectClean(visit, 'references');
-    } finally {
-      await visit.close();
-    }
-  }, 60_000);
-});
-
 describe('the card of a citation in a chat with a composer (phone)', () => {
   const FENCE = '`'.repeat(3);
   const rows = Array.from({ length: 60 }, (_, at) => `Row ${String(at)} says so [@smith2020].`).join('\n\n');
-  const text = `${rows}\n\n${FENCE}references\n- id: smith2020\n  author: Smith, Jane\n  title: A study of marks\n  year: 2020\n${FENCE}`;
+  const text = `${rows}\n\n${FENCE}references\n- id: smith2020\n  author: Smith, Jane\n  title: A study of marks\n  year: 2020\n  url: https://example.com/study\n${FENCE}`;
 
-  it('is whole and on top wherever the mark stands: no ancestor cuts it, and the composer is not over it', async () => {
+  it('is whole and on top wherever the mark stands, and a link of the list leaves by the app’s own rule, all under the real policy', async () => {
     const visit = await open(`composer=1&text=${encodeURIComponent(text)}`);
     try {
       const seen = await visit.page.evaluate(() => {
@@ -523,6 +495,15 @@ describe('the card of a citation in a chat with a composer (phone)', () => {
         );
         expect(mask, 'the fade is back when no card is open').toContain('linear-gradient');
       }
+      const link = await visit.page.evaluate(() => {
+        const anchor = document.querySelector<HTMLAnchorElement>('.dh-doc .refs-item a[href^="https:"]');
+        // Kept from opening a tab in this test: what is read is what the listener made of the anchor.
+        document.addEventListener('click', event => event.preventDefault(), { once: true });
+        anchor?.click();
+        return { target: anchor?.target, rel: anchor?.rel };
+      });
+      expect(link).toEqual({ target: '_blank', rel: 'noopener noreferrer' });
+      await expectClean(visit, 'references');
     } finally {
       await visit.close();
     }

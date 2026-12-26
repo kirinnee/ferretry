@@ -5,7 +5,7 @@
  * Durian's own fixtures.
  */
 import { describe, expect, it } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { PLAIN_FENCE_WORDS } from '../../../../contract/durian-fences.ts';
@@ -46,6 +46,48 @@ const BODIES = [
   '- id: a\n  title: b',
 ];
 
+const ROOT = join(import.meta.dir, '../../../../../../..');
+const DURIAN = dirname(
+  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
+);
+const samples = (folder: string): readonly string[] =>
+  existsSync(folder)
+    ? readdirSync(folder)
+        .filter(name => name.endsWith('.dh.md'))
+        .map(name => join(folder, name))
+    : [];
+
+interface Old {
+  readonly path: string;
+  readonly text: string;
+}
+/** Every document of this repository and every fixture of Durian's format. */
+const DOCUMENTS: readonly Old[] = [
+  ...['*.md', '{docs,packages,.claude}/**/*.md']
+    .flatMap(pattern => [...new Bun.Glob(pattern).scanSync({ cwd: ROOT, dot: true })])
+    .filter(path => !path.includes('node_modules'))
+    .map(path => join(ROOT, path)),
+  ...['format', 'hostile'].flatMap(kind => samples(join(DURIAN, 'fixtures', kind))),
+].map(path => ({ path, text: readFileSync(path, 'utf8') }));
+const OLD: readonly Old[] = [
+  ...DOCUMENTS,
+  ...[...WORDS, 'mermaid', 'mermaid title=x', 'ts title="a.ts"', 'text', ''].flatMap(word =>
+    BODIES.map((body, at) => ({
+      path: `${word} ${at}`,
+      text: `Before.\n\n${FENCE}${word}\n${body}\n${FENCE}\n\nAfter.`,
+    })),
+  ),
+].filter(({ text }) => !text.includes(HIDDEN));
+/** The same while such a text is still being written: cut inside the first word of a fence, after it, and inside the fence. */
+const PARTIAL = OLD.flatMap(({ path, text }) =>
+  [...text.matchAll(/^[ >]*(?:`{3,}|~{3,})[a-z]+/gmu)].slice(0, 4).flatMap(({ index, 0: line }) => {
+    const end = index + line.length;
+    return [end - 1, end, end + 1, end + 25].map(cut => ({ path, cut, text: text.slice(0, cut) }));
+  }),
+);
+/** How many tests they are dealt into. */
+const DEAL = 6;
+
 const drawn = (text: string, arriving = false): string =>
   JSON.stringify(readMessage(text, 'p-', arriving, undefined, true)?.doc ?? null);
 
@@ -64,39 +106,40 @@ describe('the word a fence is given for Durian', () => {
     expect(drawn(`The word ${HIDDEN}-diff.\n\n${FENCE}diff\n- a\n${FENCE}`)).toContain(`The word ${HIDDEN}-diff.`);
   });
 
-  it('is in no document of this repository and in no fixture of Durian, as they are drawn', () => {
-    const root = join(import.meta.dir, '../../../../../../..');
-    const durian = dirname(
-      createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
+  it('has the 181 fixtures of the pinned version (a bump that adds or drops one is a review)', () => {
+    const parts = readdirSync(join(DURIAN, 'src/parts')).flatMap(name =>
+      samples(join(DURIAN, 'src/parts', name, 'fixtures')),
     );
-    const texts = [
-      ...['*.md', '{docs,packages,.claude}/**/*.md']
-        .flatMap(pattern => [...new Bun.Glob(pattern).scanSync({ cwd: root, dot: true })])
-        .filter(path => !path.includes('node_modules'))
-        .map(path => join(root, path)),
-      ...['format', 'hostile'].flatMap(kind =>
-        readdirSync(join(durian, 'fixtures', kind)).map(name => join(durian, 'fixtures', kind, name)),
-      ),
-    ].map(path => ({ path, text: readFileSync(path, 'utf8') }));
-    expect(texts.length).toBeGreaterThan(200);
-    for (const word of [...WORDS, 'mermaid', 'mermaid title=x', 'ts title="a.ts"', 'text', ''])
-      BODIES.forEach((body, at) => {
-        texts.push({ path: `${word} ${at}`, text: `Before.\n\n${FENCE}${word}\n${body}\n${FENCE}\n\nAfter.` });
-      });
-    const ours = texts.filter(({ text }) => !text.includes(HIDDEN));
-    expect(ours.filter(({ text }) => drawn(text).includes(HIDDEN)).map(({ path }) => path)).toEqual([]);
-    // And while such a text is still being written: cut inside the first word of a fence, after it, and inside the fence.
-    const cuts = (text: string): number[] =>
-      [...text.matchAll(/^[ >]*(?:`{3,}|~{3,})[a-z]+/gmu)].slice(0, 4).flatMap(({ index, 0: line }) => {
-        const end = index + line.length;
-        return [end - 1, end, end + 1, end + 25];
-      });
-    const partial = ours.flatMap(({ path, text }) => cuts(text).map(cut => ({ path, cut, text: text.slice(0, cut) })));
-    expect(partial.length).toBeGreaterThan(200);
-    expect(
-      partial.filter(each => drawn(each.text, true).includes(HIDDEN)).map(({ path, cut }) => `${path}:${cut}`),
-    ).toEqual([]);
+    expect({
+      format: samples(join(DURIAN, 'fixtures/format')).length,
+      hostile: samples(join(DURIAN, 'fixtures/hostile')).length,
+      parts: parts.length,
+    }).toEqual({ format: 92, hostile: 21, parts: 68 });
   });
+
+  it('has enough old texts to say something', () => {
+    expect(DOCUMENTS.length).toBeGreaterThan(200);
+    expect(PARTIAL.length).toBeGreaterThan(200);
+  });
+
+  // Dealt into tests: one test that read them all took longer than a unit test may on a busy computer.
+  for (let part = 0; part < DEAL; part += 1) {
+    const dealt = <T>(all: readonly T[]): readonly T[] => all.filter((_, at) => at % DEAL === part);
+    it(`is in no document of this repository, no fixture of Durian and no fence, as they are drawn (${part + 1} of ${DEAL})`, () => {
+      expect(
+        dealt(OLD)
+          .filter(({ text }) => drawn(text).includes(HIDDEN))
+          .map(({ path }) => path),
+      ).toEqual([]);
+    });
+    it(`is in none of them while it is still being written (${part + 1} of ${DEAL})`, () => {
+      expect(
+        dealt(PARTIAL)
+          .filter(each => drawn(each.text, true).includes(HIDDEN))
+          .map(({ path, cut }) => `${path}:${cut}`),
+      ).toEqual([]);
+    });
+  }
 
   it('draws no part of a fence that is still being written: its text is code', () => {
     for (const word of ['terminal', 'alignment', 'filetree', 'editor', 'tierlist', 'mermaid', 'references']) {
