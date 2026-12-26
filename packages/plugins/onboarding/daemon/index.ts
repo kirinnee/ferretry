@@ -38,9 +38,11 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now(),
       busy: () => installer.current()?.state === 'running',
     });
-    const readNow = async () => await readTools({ probe, privilege: privilege.get, fonts: system.fonts });
+    const readNow = async () =>
+      await readTools({ probe, privilege: privilege.get, who: system.who, fonts: system.fonts });
     const installer: ToolsInstaller = new ToolsInstaller({
       start: system.start,
+      now: () => kernel.clock.now(),
       read: readNow,
       privilege: privilege.fresh,
       audit: async entry => {
@@ -58,7 +60,18 @@ export default implementDaemon(manifest, {
         onboarding,
         () => readHostTools(probe),
         async () => scanFromInventory(await uses.mcp.current()?.inventory()),
-        { read: readNow, current: () => installer.current(), install: (tools, by) => installer.start(tools, by) },
+        {
+          // the view says until when a pause after three wrong passwords lasts (the daemon counts it)
+          read: async () => {
+            const view = await readNow();
+            const until = installer.pausedUntil();
+            return view.password === undefined || until === undefined
+              ? view
+              : { ...view, password: { ...view.password, pausedUntil: until } };
+          },
+          current: () => installer.current(),
+          install: (tools, by, password) => installer.start(tools, by, password),
+        },
       ),
       // Terminals owns the tmux row; the other host tools are read here from the same rows the setup card shows.
       doctor: Object.fromEntries(HOST_DOCTOR_IDS.map(id => [id, hostDoctor(probe, id)])),
