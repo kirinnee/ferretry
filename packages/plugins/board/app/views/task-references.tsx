@@ -1,4 +1,4 @@
-import { ReferenceSurfaceProvider, useProjectReferences, useReferenceSurface, useViewPlace } from '@ferretry/app';
+import { ReferenceSurfaceProvider, useReferenceProofs, useReferenceSurface, useViewPlace } from '@ferretry/app';
 import { type ReactNode, useMemo } from 'react';
 import { useTaskReferenceProof } from '../hooks/use-board.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -17,6 +17,7 @@ export function TaskReferences({
   connection,
   tasks,
   onNavigate,
+  ferret,
   children,
 }: {
   readonly store: DaemonBoardStore;
@@ -24,23 +25,26 @@ export function TaskReferences({
   /** The tasks the page already holds, so a reference to one of them proves at once. */
   readonly tasks?: readonly { readonly id: string }[];
   readonly onNavigate: (to: string) => void;
+  /** The ferret that owns the task: with it the ferret's own skills, terminals and pages prove too, and open beside its chat. */
+  readonly ferret?: string | undefined;
   readonly children: ReactNode;
 }) {
   const proves = useTaskReferenceProof(store, connection, tasks);
   const outer = useReferenceSurface();
   // The machine this view is drawn for: its address is the task's destination, so a new tab opens THAT machine's task.
   const daemon = useViewPlace()?.daemon;
-  // `+project` in a task's words: proved against THIS machine's project list, unless the shell already proves it.
-  const projects = useProjectReferences(daemon, undefined, onNavigate);
+  // The chat's own readers once (`+project`, `^item`, `#topic`, and with a ferret `/skill`, `%terminal`, `%browser`), unless the shell already proves a kind.
+  const proofs = useReferenceProofs(daemon, ferret, onNavigate);
   const surface = useMemo(
     () => ({
-      ...(outer.projectReferenceResolver === undefined ? projects : {}),
+      ...proofs.props,
+      referenceAnswers: proofs.answers,
       ...outer,
       taskReferenceResolver: proves,
       taskHref: (id: string) => boardTaskPath(undefined, id.toUpperCase(), daemon),
       onTaskOpen: (id: string) => onNavigate(boardTaskPath(undefined, id.toUpperCase(), daemon)),
     }),
-    [outer, proves, projects, onNavigate, daemon],
+    [outer, proves, proofs, onNavigate, daemon],
   );
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }
