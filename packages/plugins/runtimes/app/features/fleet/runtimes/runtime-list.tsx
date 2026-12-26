@@ -69,14 +69,7 @@ function Help({
   list: RuntimeListProps;
 }): ReactNode {
   if (missing.help === 'install')
-    return (
-      <InstallHarness
-        {...list.install}
-        harness={runtime.harness}
-        label={runtimeToolName(runtime)}
-        className="min-h-[44px]"
-      />
-    );
+    return <InstallHarness {...list.install} quiet harness={runtime.harness} label={runtimeToolName(runtime)} />;
   // All three are put right on the login's own page.
   const atLogin = missing.help !== 'look';
   return (
