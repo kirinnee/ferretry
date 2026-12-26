@@ -62,6 +62,8 @@ export function ProjectMore({
         className="kt-panel absolute right-0 top-full z-20 mt-xs grid w-[min(360px,86vw)] min-w-0 gap-sm p-panel"
         data-project-more-panel=""
         hidden={!open}
+        // `hidden` alone loses to `.grid` (same weight, later), so the closed panel stood over the board: say it inline too.
+        style={open ? undefined : { display: 'none' }}
         id={panelId}
       >
         {project.handle === undefined ? null : (

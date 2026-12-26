@@ -39,15 +39,14 @@ export function ProjectHeader({
 }) {
   const archived = isArchived(project);
   // The sentence under the button is said only when it has something to warn about: "Starts in this project's folder" was every day's news.
+  // While the check runs there is NO line (it came and went at every opening and moved everything under it): its words are the button's title.
   const note = archived
     ? 'Unarchive it to start a ferret'
     : folder === 'missing'
       ? 'The folder is missing: point the project at it first'
-      : folder === 'checking'
-        ? 'Checking that the folder is there…'
-        : folder === 'failed'
-          ? 'Could not check the folder, so a ferret cannot start yet.'
-          : undefined;
+      : folder === 'failed'
+        ? 'Could not check the folder, so a ferret cannot start yet.'
+        : undefined;
   return (
     <div className="grid min-w-0 gap-xs border-b border-border-strong pb-xs" data-project-head="">
       <div className="flex min-w-0 items-center gap-sm">
@@ -73,13 +72,19 @@ export function ProjectHeader({
         <button
           className="kt-btn kt-btn--sm min-h-[44px] shrink-0 sm:min-h-0"
           style={{ height: 'auto' }}
+          aria-label="Start a ferret here"
           data-project-start=""
           data-variant="primary"
+          title={folder === 'checking' ? 'Checking that the folder is there…' : undefined}
           disabled={archived || folder !== 'present'}
           type="button"
           onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
         >
-          Start a ferret here
+          {/* A phone has no room for the whole name beside the arrow, the name and the dots: "Start"; the whole name stays the button's own (aria-label). */}
+          <span aria-hidden="true" className="sm:hidden">
+            Start
+          </span>
+          <span className="hidden sm:inline">Start a ferret here</span>
         </button>
         <ProjectMore daemon={daemon} project={project} boardOffered={boardOffered} onNavigate={onNavigate} />
       </div>

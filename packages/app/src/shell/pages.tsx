@@ -171,7 +171,7 @@ function SettingsBackLink({ to, children }: { readonly to: string; readonly chil
     });
   };
   return (
-    <a href={to} onClick={onClick} className="fy-settings-back">
+    <a href={to} onClick={onClick} className="fy-settings-back" aria-label="Back to Settings">
       ‹ {children}
     </a>
   );
