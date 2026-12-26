@@ -160,12 +160,15 @@ check(
       expect(run.errors).toEqual([]);
     }),
 );
+/** The free space between the press for all and the drawn arrow beside it, in CSS pixels. */
+const toArrow = `document.querySelector('.fy-notice-pile__chevron path').getBoundingClientRect().left -
+  document.querySelector('[data-notice-pile-got-it]').getBoundingClientRect().right`;
 /** How high the row of many notices is, in CSS pixels. */
 const pileRow = `document.querySelector('.fy-notice-pile__row').getBoundingClientRect().height`;
 /** The free space between the bottom of one thing and the top of the next, in CSS pixels. */
 const spaceBelow = `(() => {
   const box = query => document.querySelector(query).getBoundingClientRect();
-  return box('[data-ask="A60"]').top - box('[data-notice-pile-got-it]').bottom;
+  return box('[data-notice-pile-got-it]').top - box('[data-notice-pile] li:last-child').bottom;
 })()`;
 const noticesSent = `(window.noticesSent ?? []).map(each => [each.act, each.asks.map(ask => ask.id)])`;
 for (const [width, mode] of [
@@ -191,6 +194,7 @@ for (const [width, mode] of [
         expect(await page.evaluate(pileRow), 'one row, as high as a row').toBeLessThanOrEqual(64);
         expect(await page.$('[data-ask="A70"] [data-row-answer]'), 'nothing to press on it').toBeNull();
         await settled(page);
+        expect(await page.evaluate(toArrow), 'a tap meant to open does not clear them').toBeGreaterThanOrEqual(16);
         await run.shot(page, `notices-updates-${width}`);
         await page.click('[data-inbox-filter="done"]');
         await page.waitForSelector('[data-ask="A70"] [data-row-state]');
@@ -229,7 +233,9 @@ for (const [width, mode] of [
         await page.waitForSelector('[data-ask="A60"]');
         await settled(page);
         await run.shot(page, `notices-warden-open-${width}-${mode}`);
-        expect(await page.evaluate(spaceBelow), 'the press for all touches no row').toBeGreaterThanOrEqual(4);
+        expect(await page.evaluate(spaceBelow), 'the press for all stands under the last row').toBeGreaterThanOrEqual(
+          4,
+        );
         await page.click('[data-inbox-filter="updates"]');
         await page.waitForSelector('[data-ask="A113"]');
         await settled(page);

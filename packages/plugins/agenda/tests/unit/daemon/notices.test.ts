@@ -172,6 +172,15 @@ describe('seen', () => {
     expect([(await w.show(waits))?.state, (await w.show(task))?.state]).toEqual(['open', 'open']);
   });
 
+  test('one that was over before the look is done, and nothing is written for it', async () => {
+    const w = world(file());
+    const id = await w.raise('warden', 'warden:outage', {}, true);
+    await w.store.view('warden').close(id, { reason: 'source-gone' }, { requestId: 'over' as never });
+    const before = w.writes();
+    expect(await w.notices.act({ act: 'seen', asks: [named(id)] }, 'host')).toEqual([id]);
+    expect([w.writes(), w.held()?.seen]).toEqual([before, {}]);
+  });
+
   test('two devices at once: one Got it, and no error for the second', async () => {
     const w = world(file());
     const id = await w.raise('f1', toldKey('f1', 'r1'), { ...fromFerret });
@@ -260,8 +269,8 @@ describe('the file never grows without end', () => {
     });
     await notices.act({ act: 'seen', asks: [named('A1' as AskId)] }, 'host');
     expect(Object.keys(held?.seen ?? {})).toHaveLength(SEEN_KEPT);
-    expect(held?.seen['A9000']).toBeUndefined();
-    expect(held?.seen['A1']).toBeDefined();
+    expect(held?.seen.A9000).toBeUndefined();
+    expect(held?.seen.A1).toBeDefined();
   });
 
   test('as many marks as are kept, each at its longest, fit into the size its store allows', () => {

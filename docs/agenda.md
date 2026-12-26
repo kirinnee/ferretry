@@ -814,7 +814,7 @@ and says its id ("It is on the agenda as ^A12").
 **A notice waits for the owner's Got it and counts** (owner, 25 Dec 2026: "anything that requires user action (including ack), should be
 (1) / unless notice doesn't require user ack"). It stands under **Needs you**, after the questions, and is in every number: the Inbox's filter
 and icon, the ferret's chip, "Needs you" on the first page and in the ferrets' list. `groupOf` (`app/lib/group-asks.ts`) is the one rule all of
-them ask.
+them ask. A bare Got it is recorded and wakes no ferret; one with words is told to it.
 
 - **One that only tells** has nothing to press, is in no number, stands under **Updates** and goes once he has seen it. The machine says which
   (`told` on the row, `contract/v2/told-rows.ts`), by who raised it and its raise key, never by its words: a ferret's own sent with

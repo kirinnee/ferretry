@@ -345,6 +345,10 @@
 .fy-notice-pile__row .fy-ask-row__open {
   padding-block: var(--gap-sm);
 }
+/* A tap meant for the arrow must not land on the press for all. */
+.fy-notice-pile__row > .fy-inbox-row__slot {
+  margin-inline-end: var(--gap-sm);
+}
 .fy-ask-row.fy-notice-pile__row > .fy-notice-pile__chevron {
   grid-column: 3;
   grid-row: 1;

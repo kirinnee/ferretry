@@ -1,7 +1,7 @@
 /**
  * MANY NOTICES AS ONE ROW, closed until a tap opens it: the ones from before notices counted (under Updates), and the Warden's about single ferrets
  * when they are too many to stand one by one (under Needs you). One press takes them all: for the older ones it stands at the row's end, for the
- * Warden's only inside the opened list, for a warning must not go by a press that nobody meant. The press ends exactly these rows, each at the words
+ * Warden's only under the opened list, for a warning must not go by a press that nobody meant. The press ends exactly these rows, each at the words
  * that were drawn; they are gone in the same frame, and one the machine did not take is back at once with the reason.
  */
 
@@ -97,8 +97,8 @@ export function NoticePile({
       )}
       {open ? (
         <>
-          {pressOnRow ? null : all}
           {children}
+          {pressOnRow ? null : all}
         </>
       ) : null}
     </section>
