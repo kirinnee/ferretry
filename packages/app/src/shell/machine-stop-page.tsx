@@ -5,6 +5,7 @@ import { HOME_HREF, pairAgainHref } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { PAIR_SCREEN } from './first-run.ts';
+import { DeadWays, silentLine } from './dead-computer.tsx';
 import { Link } from './link.tsx';
 import {
   describeStop,
@@ -76,7 +77,6 @@ export function MachineStopPage({
   useEffect(() => {
     headline.current?.focus({ preventScroll: true });
   }, [stop.headline]);
-  const others = runtime.daemons.snapshot().daemons.filter(paired => paired.daemon !== daemon);
   const pair = views.screens.get(PAIR_SCREEN);
   const main = (): void => {
     switch (stop.primary.action) {
@@ -88,6 +88,9 @@ export function MachineStopPage({
         return;
       case 'reload':
         reload();
+        return;
+      case 'retry':
+        if (daemon !== undefined) runtime.tryAgain(daemon);
         return;
       case 'pair-new':
         navigate(pair === undefined ? HOME_HREF : routes.href(pair, {}));
@@ -151,14 +154,22 @@ export function MachineStopPage({
         >
           {stop.primary.label}
         </button>
+        {facts.since === undefined || facts.machine === undefined ? null : (
+          <p className="fy-stop__since" data-stop-since="">
+            {silentLine(facts.machine, facts.since, Date.now())}
+          </p>
+        )}
+        {/* THE THREE WAYS ON, on every stop of a machine this device holds: try again, another computer (a living one is offered), remove. */}
+        {daemon === undefined || facts.machine === undefined ? null : (
+          <DeadWays
+            daemon={daemon}
+            machine={facts.machine}
+            again={reload}
+            showTry={stop.primary.action === 'pair-again'}
+          />
+        )}
         <p className="fy-stop__ways" data-whole-daemon-connection="">
           <Link to={STOP_SETTINGS_HREF}>Connection settings</Link>
-          {others.length === 0 ? null : (
-            <>
-              <span aria-hidden="true"> · </span>
-              <Link to={HOME_HREF}>Use another machine</Link>
-            </>
-          )}
         </p>
         <p className="fy-stop__reference">{stop.reference}</p>
       </div>

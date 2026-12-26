@@ -24,6 +24,11 @@ import { daemonHomeHref } from '../router/routes.ts';
 import type { Route } from '../router/routes.ts';
 import { HeldRoute, useRouter } from '../router/router.tsx';
 import { useDialogFocus } from '../ui/hooks/use-dialog-focus.ts';
+import { useRuntimeVersion, useShell } from './context.tsx';
+import { DeadComputerBar } from './dead-computer.tsx';
+import { stopOf } from './machine-stop.ts';
+import { MachineStopPage } from './machine-stop-page.tsx';
+import { routeDaemon } from './nav-targets.ts';
 import { ScreenView } from './views.tsx';
 
 /** The screen routes that are drawn over a page. */
@@ -123,6 +128,12 @@ export function OverlayFrame({
     else navigate(under.href, { replace: true });
   }, [go, index, navigate, under.href, under.index]);
   const { onKeyDown } = useDialogFocus(true, panel, close);
+  // The overlay is about ITS computer, which may be another one than the page under it (an item of one computer over another's chat).
+  // When that one does not answer, the overlay says so itself: a full stop page when nothing of it was ever drawn or it turned this
+  // device away, else a thin bar over what it drew. The head and its X stay above both, so the overlay can always be closed.
+  const { runtime } = useShell();
+  useRuntimeVersion(runtime);
+  const stop = stopOf(runtime, over.daemon);
   const title = over.screen.label;
   const closeAll = useMemo(() => close, [close]);
   return (
@@ -153,13 +164,22 @@ export function OverlayFrame({
                 </button>
               </div>
             )}
+            {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
+      box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
+            {stop === undefined && routeDaemon(under.route) !== over.daemon ? (
+              <DeadComputerBar daemon={over.daemon} />
+            ) : null}
             <div className="fy-overlay__body">
               {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
-              <HeldRoute entryKey={overKey} route={over}>
-                <PageCovered.Provider value={false}>
-                  <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
-                </PageCovered.Provider>
-              </HeldRoute>
+              {stop === undefined ? (
+                <HeldRoute entryKey={overKey} route={over}>
+                  <PageCovered.Provider value={false}>
+                    <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
+                  </PageCovered.Provider>
+                </HeldRoute>
+              ) : (
+                <MachineStopPage daemon={over.daemon} facts={stop} />
+              )}
             </div>
             {children}
           </div>
