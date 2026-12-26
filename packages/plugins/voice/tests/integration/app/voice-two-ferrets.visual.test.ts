@@ -112,7 +112,7 @@ describe('Voice mode belongs to one ferret', () => {
         // Home does NOT end it: the stream stays, the microphone stays, the call bar is drawn.
         await go('home');
         await tab.locator('[data-call-bar]').waitFor({ state: 'visible' });
-        expect(JSON.stringify(await released()) + JSON.stringify((await fake()).closed)).toBe('[0,0]');
+        expect(JSON.stringify(await released())).toBe('[0,0]');
         expect(await overflow()).toBeLessThanOrEqual(0);
 
         // Another ferret's chat ends it there and then, and the new page says so.

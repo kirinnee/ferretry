@@ -84,8 +84,7 @@ const client = {
         listeners.onFrame(told('loading'));
         setTimeout(() => listeners.onFrame(told('listening')), 150);
       },
-      close: (code?: number, reason?: string) =>
-        void fake.closed.push([code, reason, new Error('closed').stack?.split('\n').slice(1, 7).join(' | ')]),
+      close: (code?: number, reason?: string) => void fake.closed.push([code, reason]),
     };
   },
 };
@@ -103,6 +102,8 @@ const controller = createReadAloud({
 const board = createCallBoard(createVoiceModeStore());
 const surfaces = voiceSurfaces(client as never, { board });
 const follow = { follow: () => () => undefined };
+/** One object for the page's life: a new `createMic` on each render would reopen the stream, as it would in the app. */
+const session = { createMic: () => mic };
 
 function Chat({ ferret }: { readonly ferret: string }) {
   return (
@@ -133,7 +134,7 @@ function Scene() {
       <VoiceClientProvider client={client as never}>
         <ReadAloudProvider controller={controller}>
           <main style={{ boxSizing: 'border-box', minHeight: '100vh' }}>
-            <CallHost board={board} daemon="" session={{ createMic: () => mic }} />
+            <CallHost board={board} daemon="" session={session} />
             {page === 'home' ? (
               <p data-page="home" style={{ padding: 16 }}>
                 Home
