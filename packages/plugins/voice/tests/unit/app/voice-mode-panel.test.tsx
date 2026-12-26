@@ -179,8 +179,8 @@ describe('voice mode in front of the composer', () => {
       ferretId: 'ferret-1',
       session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
       style: 'quick',
-      // speaker lock is on unless the person turned it off (Settings › Voice mode)
-      speaker: 'on',
+      // the speaker lock is OFF unless the person turned it on (Settings › Voice mode › Only my voice; owner 2026-12-25)
+      speaker: 'off',
       timeline: 1,
       behind: 1,
     });

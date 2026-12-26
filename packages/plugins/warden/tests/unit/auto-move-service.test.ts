@@ -148,6 +148,8 @@ interface Recorded {
   readonly resumed: string[];
   /** The turn each resume handed the ferret. */
   readonly resumeNotes: string[];
+  /** The one message each go-on for a driven ferret typed, by ferret. */
+  readonly said: { readonly sessionId: string; readonly message: string; readonly sendId: string }[];
   readonly stoppedFor: string[];
   readonly notices: { sessionId: string; title: string; subject: string; key?: string }[];
   readonly events: { sessionId: string; type: string; data: Readonly<Record<string, unknown>> }[];
@@ -189,6 +191,16 @@ function subject(
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
     readonly failed?: (sessionId: string, detail: string) => void;
     readonly resume?: () => Promise<void> | void;
+    /** The wiring has no way to send one message to a driven ferret. */
+    readonly noSay?: boolean;
+    /** What the one message came to: typed now, or kept by Mailbox for a person's text and taken back. Left out: typed. */
+    readonly sayFate?: 'sent' | 'withdrawn';
+    /** Mailbox refuses the message (text standing in the box): the call throws with this reason. */
+    readonly sayRefused?: string;
+    /** What the end of the transcript shows after the reset. Left out: nothing since before it. */
+    readonly movedSince?: () => 'moved' | 'cancelled' | 'waiting' | 'quiet' | 'unread';
+    /** The identity of the ferret's current launch; it changes when it is started again. Left out: not readable. */
+    readonly launchKeyOf?: () => string | undefined;
     /** What the lead's outbox answers each telling with (default: it is recorded, `pending`). */
     readonly leadOutcome?: (request: LeadRequest) => LeadOutcome;
     /** Called before the owner notice is recorded: a throw is a refused notice (Asks said no). */
@@ -219,6 +231,7 @@ function subject(
     proposed: [],
     resumed: [],
     resumeNotes: [],
+    said: [],
     stoppedFor: [],
     notices: [],
     events: [],
@@ -283,6 +296,17 @@ function subject(
       recorded.resumed.push(sessionId);
       recorded.resumeNotes.push(message);
     },
+    ...(options.noSay === true
+      ? {}
+      : {
+          movedSince: async () => options.movedSince?.() ?? 'quiet',
+          ...(options.launchKeyOf === undefined ? {} : { launchKeyOf: async () => options.launchKeyOf?.() }),
+          say: async (sessionId: string, message: string, sendId: string) => {
+            recorded.said.push({ sessionId, message, sendId });
+            if (options.sayRefused !== undefined) throw new Error(options.sayRefused);
+            return options.sayFate ?? 'sent';
+          },
+        }),
     agentOf: async sessionId => {
       agentReads += 1;
       if (options.agentOfThrowsFrom !== undefined && agentReads >= options.agentOfThrowsFrom)
@@ -352,7 +376,10 @@ describe('what the one list of waiting ferrets may promise and show', () => {
     const allowed: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: true } };
     const refused: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: false } };
     should(await subject().service.resumesItself('s1', 'auto', allowed)).equal(true);
-    should(await subject().service.resumesItself('s1', 'interactive', allowed)).equal(false);
+    // A ferret the owner drives is gone on for by ONE message once the table lets it run (`go-on-at-reset`), under the same two conditions.
+    should(await subject().service.resumesItself('s1', 'interactive', allowed)).equal(true);
+    should(await subject().service.resumesItself('s1', 'interactive', refused)).equal(false);
+    should(await subject({ hold: 'a question' }).service.resumesItself('s1', 'interactive', allowed)).equal(false);
     should(await subject().service.resumesItself('s1', 'auto', refused)).equal(false);
     should(await subject({ hold: 'a question' }).service.resumesItself('s1', 'auto', allowed)).equal(false);
   });
@@ -1281,6 +1308,24 @@ describe('the words of a proposal raised for a reason that is not an investigati
     should(recorded.leads).have.length(2);
   });
 
+  it('should tell the lead alone that the owner said No, and that a question stands: never the owner\u2019s list of ferrets that could not switch', async () => {
+    // Arrange: a ferret without a lead is asked
+    const { service, recorded } = subject();
+    await service.failover(
+      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: '' },
+      config(),
+      NOW,
+    );
+    const asked = recorded.proposed.at(-1) as (typeof recorded.proposed)[number];
+
+    // Act: the owner says No
+    await service.declined({ ...asked });
+
+    // Assert: every line to the lead about the question is for the lead alone
+    should(recorded.leads.length).be.above(1);
+    should(recorded.leads.every(lead => lead.leadOnly === true)).be.true();
+  });
+
   it('should still say investigation for a verdict that gave no reason of its own', async () => {
     // Arrange
     const { service, recorded } = subject();
@@ -1682,34 +1727,358 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     should(recorded.resumed).deepEqual(['s1', 's1']);
   });
 
-  it('should never hand a turn to an interactive ferret at the reset: no resume, no ledger entry, and a notice that does not promise one', async () => {
-    // Arrange: a person's own terminal, no headroom elsewhere, defaults (resume allowed), limit already reset.
-    const view = (resetAt: number): WardenSessionView =>
+  describe('a ferret the owner drives, at the reset of its limit', () => {
+    /** A person's own terminal, still reading rate_limited, with a limit that resets at `resetAt`. */
+    const driven = (resetAt: number, id = 's1', agent = 'claude-a-wrapper'): WardenSessionView =>
       ({
-        config: { id: 's1', mode: 'interactive', agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        config: { id, mode: 'interactive', agent, harness: 'claude', model: 'exact-model' },
         state: { status: 'rate_limited', quota: { resetAt } },
         hasLiveMonitor: true,
       }) as WardenSessionView;
-    const { recorded, ledger, sweep } = subject({ facts: async () => spent });
+    const RESET = NOW + 60 * MINUTE;
 
-    // Act
-    const before = await sweep(NOW, config(), [view(NOW + 60 * MINUTE)]);
-    const waitingAfterBefore = ledger().sessions.s1;
-    const after = await sweep(NOW + 2 * 60 * MINUTE, config(), [view(NOW + 60 * MINUTE)]);
+    it('should say nothing and type nothing before the reset or inside the minute Claude needs to go on by itself', async () => {
+      // Arrange
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent });
 
-    // Assert
-    should(recorded.resumed).deepEqual([]);
-    should([...before.resumed, ...after.resumed]).deepEqual([]);
-    should(waitingAfterBefore?.waiting).be.undefined();
-    should(ledger().sessions.s1?.waiting).be.undefined();
-    should(ledger().sessions.s1?.resumed).be.undefined();
-    should(after.actions.map(action => action.action)).not.containEql('resume');
-    should(recorded.notices).have.length(1);
-    should(recorded.notices[0]?.subject).not.containEql('resumes on its own');
-    should(recorded.notices[0]?.subject).not.containEql('being resumed now');
-    should(recorded.notices[0]?.subject).match(
-      /It stays where it is; you can resume it yourself after Sun, Nov 1, 5:00\sAM PST\.$/,
-    );
+      // Act
+      await sweep(NOW, config(), [driven(RESET)]);
+      const atReset = await sweep(RESET, config(), [driven(RESET)]);
+      const inside = await sweep(RESET + 30_000, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+      should([...atReset.resumed, ...inside.resumed]).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).be.undefined();
+    });
+
+    it('should send exactly ONE message, never a start, when the limit still stops it a minute after the reset', async () => {
+      // Arrange
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent });
+
+      // Act
+      await sweep(NOW, config(), [driven(RESET)]);
+      const after = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).have.length(1);
+      should(recorded.said[0]?.sessionId).equal('s1');
+      should(recorded.said[0]?.message).match(/^Ferretry's Warden: the usage limit on claude-a-wrapper has reset \(/);
+      should(recorded.said[0]?.message).endWith('Continue from where you stopped.');
+      should(recorded.resumed).deepEqual([]);
+      should([...after.resumed]).deepEqual(['s1']);
+      should(after.actions.map(action => [action.action, action.outcome])).deepEqual([['resume', 'done']]);
+      should(after.actions[0]?.detail).match(/^Went on for it: the claude-a-wrapper limit reset at /);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    it('should go on only once for one reset, also while it still reads limited and after a restart of the Warden', async () => {
+      // Arrange
+      const first = subject({ facts: async () => spent });
+      await first.sweep(NOW, config(), [driven(RESET)]);
+      await first.sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      // A second Warden that reads the first one's ledger.
+      const second = subject({ facts: async () => spent, ledger: first.recorded.ledger });
+
+      // Act
+      await first.sweep(RESET + 2 * MINUTE, config(), [driven(RESET)]);
+      await second.sweep(RESET + 3 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(first.recorded.said).have.length(1);
+      should(second.recorded.said).deepEqual([]);
+    });
+
+    it('should give the message one id for one reset, so a repeat after a lost ledger write is the same message and not another', async () => {
+      // Arrange: the ledger write of the first go-on is lost (the daemon stopped between the send and the write).
+      let stale: unknown;
+      const { recorded, sweep } = subject({ facts: async () => spent, readLedger: () => stale ?? recorded.ledger });
+      await sweep(NOW, config(), [driven(RESET)]);
+      stale = structuredClone(recorded.ledger);
+
+      // Act
+      await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 2 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert: asked twice, under the one id of that ferret and that reset, which Mailbox answers as the one message
+      should(recorded.said.map(entry => entry.sendId)).deepEqual([
+        `s1:go-on:${new Date(RESET).toISOString()}`,
+        `s1:go-on:${new Date(RESET).toISOString()}`,
+      ]);
+    });
+
+    it('should type nothing, count the reset as used and say "Not sent" when Mailbox could only keep the message', async () => {
+      // Arrange: a person has text in the box, so the message was queued and then taken back.
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent, sayFate: 'withdrawn' });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      const later = await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).have.length(1);
+      should(first.actions.map(action => [action.action, action.outcome])).deepEqual([['resume', 'held']]);
+      should(first.actions[0]?.detail).match(/^Not sent: the claude-a-wrapper limit reset at /);
+      should(first.actions[0]?.detail).not.match(/Went on for it/);
+      should([...first.resumed, ...later.resumed]).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+      should(recorded.journal).containEql('fleet.warden_go_on_not_sent');
+      should(recorded.journal).not.containEql('fleet.warden_auto_resumed');
+    });
+
+    it('should say "Not sent", alert nobody and not try again when Mailbox refuses the message (text standing in the box)', async () => {
+      // Arrange
+      const { recorded, ledger, sweep } = subject({
+        facts: async () => spent,
+        sayRefused: 'the message was refused: a draft stands in the composer',
+      });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).have.length(1);
+      should(first.actions.map(action => [action.action, action.outcome])).deepEqual([['resume', 'held']]);
+      should(first.actions[0]?.detail).match(
+        /^Not sent: the claude-a-wrapper limit reset at .*the message was refused/,
+      );
+      should(first.actions[0]?.detail).not.match(/did not start/);
+      // The lead is not told that a start was refused: it was no start, and the screen is the owner's.
+      should(recorded.leads.filter(request => JSON.stringify(request).includes('resume_refused'))).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    it('should send nothing, and count the reset as used, when the transcript shows work after the reset (Claude went on, or the owner wrote)', async () => {
+      // Arrange: Claude went on and finished between two looks, or while the daemon was down over the reset: the mark still stands.
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent, movedSince: () => 'moved' });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+      should(first.actions).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    it('should type nothing, ever, for a limit whose automatic continue the person cancelled, and count the reset as used', async () => {
+      // Arrange: the person pressed Esc on "Continuing automatically": the transcript's newest word is the cancel
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent, movedSince: () => 'cancelled' });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+      should(first.actions).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    describe("while Claude's own wait to go on by itself still stands (its newest word is the waiting note)", () => {
+      it('should give it five minutes: nothing at one and three minutes after the reset, one message at five when no turn came', async () => {
+        // Arrange
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => 'waiting',
+          launchKeyOf: () => 'launch-1',
+        });
+        await sweep(NOW, config(), [driven(RESET)]);
+
+        // Act
+        await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+        await sweep(RESET + 3 * MINUTE, config(), [driven(RESET)]);
+        const before = recorded.said.length;
+        await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+        // Assert
+        should(before).equal(0);
+        should(recorded.said).have.length(1);
+      });
+
+      it('should type nothing for good when a new turn comes at two minutes (Claude went on by itself)', async () => {
+        // Arrange: still waiting at +1, a turn at +2
+        let seen: 'waiting' | 'moved' = 'waiting';
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => seen,
+          launchKeyOf: () => 'launch-1',
+        });
+        await sweep(NOW, config(), [driven(RESET)]);
+        await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+
+        // Act
+        seen = 'moved';
+        await sweep(RESET + 2 * MINUTE, config(), [driven(RESET)]);
+        seen = 'waiting';
+        await sweep(RESET + 6 * MINUTE, config(), [driven(RESET)]);
+
+        // Assert
+        should(recorded.said).deepEqual([]);
+      });
+
+      it('should wait for a LATER limit too, when the ferret was started again between two limits: the launch kept belongs to its own reset', async () => {
+        // Arrange: limited on Monday (launch-1), started again on Tuesday, limited again on Wednesday (launch-2)
+        let launch = 'launch-1';
+        let seen: 'moved' | 'waiting' = 'moved';
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => seen,
+          launchKeyOf: () => launch,
+        });
+        const NEXT = RESET + 48 * 60 * MINUTE;
+        await sweep(NOW, config(), [driven(RESET)]);
+        await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+        launch = 'launch-2';
+        seen = 'waiting';
+        await sweep(NEXT - 20 * MINUTE, config(), [driven(NEXT)]);
+
+        // Act
+        await sweep(NEXT + MINUTE, config(), [driven(NEXT)]);
+        const before = recorded.said.length;
+        await sweep(NEXT + 5 * MINUTE, config(), [driven(NEXT)]);
+
+        // Assert: nothing at one minute, one at five
+        should(before).equal(0);
+        should(recorded.said).have.length(1);
+      });
+
+      it('should not wait for a ferret that was started again while it was limited: one message a minute after the reset, as before', async () => {
+        // Arrange: seen waiting on one launch, started again before the reset
+        let launch = 'launch-1';
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => 'waiting',
+          launchKeyOf: () => launch,
+        });
+        await sweep(NOW, config(), [driven(RESET)]);
+        launch = 'launch-2';
+
+        // Act
+        await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+
+        // Assert
+        should(recorded.said).have.length(1);
+      });
+
+      it('should treat a launch it cannot read as the same one: Claude keeps its five minutes, then one message', async () => {
+        // Arrange: Ferrets gives no launch key at all (it cannot be read), and Claude's own wait stands
+        let launch: string | undefined = 'launch-1';
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => 'waiting',
+          launchKeyOf: () => launch,
+        });
+        await sweep(NOW, config(), [driven(RESET)]);
+        launch = undefined;
+        const NEXT = RESET + 48 * 60 * MINUTE;
+        await sweep(NEXT - 20 * MINUTE, config(), [driven(NEXT)]);
+
+        // Act
+        await sweep(NEXT + MINUTE, config(), [driven(NEXT)]);
+        const before = recorded.said.length;
+        await sweep(NEXT + 5 * MINUTE, config(), [driven(NEXT)]);
+
+        // Assert: a launch not known is taken as the same one (nothing at one minute), and the five minutes end in one message
+        should(before).equal(0);
+        should(recorded.said).have.length(1);
+      });
+    });
+
+    it('should send nothing while the end of the transcript cannot be read, and go on at a later look when it can', async () => {
+      // Arrange
+      let seen: 'quiet' | 'unread' = 'unread';
+      const { recorded, sweep } = subject({ facts: async () => spent, movedSince: () => seen });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      const unread = recorded.said.length;
+      seen = 'quiet';
+      await sweep(RESET + 2 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(unread).equal(0);
+      should(recorded.said).have.length(1);
+    });
+
+    it('should send nothing when the owner does not let the Warden resume alone', async () => {
+      // Arrange
+      const noResume: WardenConfig = {
+        ...config(),
+        mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, resume: false },
+      };
+      const { recorded, sweep } = subject({ facts: async () => spent });
+
+      // Act
+      await sweep(NOW, noResume, [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, noResume, [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+    });
+
+    it('should send nothing while something holds the ferret (a question, a person typing)', async () => {
+      // Arrange
+      const { recorded, sweep } = subject({ facts: async () => spent, hold: 'a question is open' });
+
+      // Act
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+    });
+
+    it('should send nothing, and start nothing, where the wiring cannot say one message', async () => {
+      // Arrange
+      const { recorded, sweep } = subject({ facts: async () => spent, noSay: true });
+
+      // Act
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+    });
+
+    it('should go on for one ferret of a login in a look, and for the next one in the next look', async () => {
+      // Arrange
+      const { recorded, sweep } = subject({ facts: async () => spent });
+      const two = [driven(RESET, 's1'), driven(RESET, 's2')];
+      recorded.agents.set('s2', 'claude-a-wrapper');
+
+      // Act
+      await sweep(RESET + MINUTE, config(), two);
+      await sweep(RESET + 2 * MINUTE, config(), two);
+
+      // Assert
+      should(recorded.said.map(entry => entry.sessionId)).deepEqual(['s1', 's2']);
+    });
+
+    it('should tell the owner what it will do, not that it resumes the ferret', async () => {
+      // Arrange
+      const { recorded, sweep } = subject({ facts: async () => spent });
+
+      // Act
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.notices).have.length(1);
+      should(recorded.notices[0]?.subject).match(
+        /It stays where it is; sent one message if still stopped a minute after .*[AP]M PST\.$/,
+      );
+    });
   });
 
   it('should leave it alone when the owner does not let the Warden resume alone, and say so', async () => {
@@ -2531,6 +2900,55 @@ describe('keeping the exact model when moving logins', () => {
     should(it_.recorded.moves[0]?.agent).equal('claude-c-wrapper');
     should(it_.recorded.keeps).deepEqual([{ model: 'exact-model' }]);
     should([...result.moved]).deepEqual(['s1']);
+  });
+
+  describe('a ferret the owner drives, on a limit whose automatic continue the person cancelled', () => {
+    const driven = (): WardenSessionView => {
+      const view = limited('s1', 'rate_limited', 'claude-a-wrapper', NOW + 60 * 60_000);
+      return { ...view, config: { ...view.config, mode: 'interactive' } } as WardenSessionView;
+    };
+    const runDriven = (it_: ReturnType<typeof subject>) =>
+      it_.service.run({ fleet: [driven()], config: config(), nowMs: NOW });
+
+    it('should not be moved by the Warden, and nothing is typed, once a login has room', async () => {
+      // Arrange
+      const it_ = subject({
+        facts: async () => modelFacts('exact-model', 'exact-model'),
+        movedSince: () => 'cancelled',
+      });
+
+      // Act
+      const result = await runDriven(it_);
+
+      // Assert
+      should(it_.recorded.moves).be.empty();
+      should(it_.recorded.proposed).be.empty();
+      should(it_.recorded.said).be.empty();
+      should([...result.moved]).deepEqual([]);
+    });
+
+    it('should be moved as today when it was not cancelled', async () => {
+      // Arrange
+      const it_ = subject({ facts: async () => modelFacts('exact-model', 'exact-model'), movedSince: () => 'waiting' });
+
+      // Act
+      const result = await runDriven(it_);
+
+      // Assert
+      should(it_.recorded.moves).have.length(1);
+      should([...result.moved]).deepEqual(['s1']);
+    });
+
+    it('should be moved as today when the end of the transcript cannot be read (unreadable is not a cancel)', async () => {
+      // Arrange
+      const it_ = subject({ facts: async () => modelFacts('exact-model', 'exact-model'), movedSince: () => 'unread' });
+
+      // Act
+      await runDriven(it_);
+
+      // Assert
+      should(it_.recorded.moves).have.length(1);
+    });
   });
 
   it('should hand Ferrets the live model and effort to keep, selector included', async () => {
@@ -4164,5 +4582,251 @@ describe('the fresh number a move to a marked login is judged on', () => {
     rig.recorded.agents.set('f1', 'claude-a-wrapper');
     await rig.sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
     should(asked).deepEqual([]);
+  });
+});
+
+describe('the No to a question at a full login is kept for the login and its limit, and the terminal’s own sign-in is no target of a question', () => {
+  const RESET = NOW + 2 * HOUR;
+  const rejectedRow = {
+    at: new Date(NOW).toISOString(),
+    askId: 'A1',
+    from: 'claude-a-wrapper',
+    trigger: 'rate_limited' as const,
+    rejected: true as const,
+    rejectedAt: new Date(NOW + 30_000).toISOString(),
+    /** What Asks keeps of the question: the limit it was raised for (the reset in its episode). */
+    raiseKey: proposalKey({
+      sessionId: 'f1',
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      trigger: 'rate_limited',
+      episode: `r${String(NOW + 2 * HOUR)}`,
+    }),
+  };
+  const says = async (id: string) =>
+    id === 'f1' ? { open: 0, rejected: true, approval: rejectedRow } : { open: 0, rejected: false };
+  const fleetOf = (...ids: string[]) => ids.map(id => limited(id, 'rate_limited', 'claude-a-wrapper', RESET));
+  const marked = (name: string, ageMs: number) =>
+    credential(`${name}-login`, {
+      allowAutoMove: true,
+      usage: { at: new Date(NOW - ageMs).toISOString(), fiveHour: { usedPercent: 10 }, weekly: {} },
+    });
+  const pair = (ageMs: number) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b')],
+      credentials: [marked('claude-a', 5_000), marked('claude-b', ageMs)],
+      tools: [tool('claude', true)],
+      now: new Date(NOW).toISOString(),
+    });
+
+  it('should say on a ferret\u2019s own Activity, once, why it stands behind the owner\u2019s No, though it has no lead', async () => {
+    // Arrange: f1 is asked; the owner says No; f1 stops before a look read it
+    const first = subject();
+    for (const id of ['f1', 'f2']) first.recorded.agents.set(id, 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1', 'f2'));
+    const gone = subject({ ledger: first.recorded.ledger, approvals: says });
+    for (const id of ['f2', 'f3']) gone.recorded.agents.set(id, 'claude-a-wrapper');
+
+    // Act
+    const look = await gone.sweep(NOW + MINUTE, config(), fleetOf('f2', 'f3'));
+    const again = await gone.sweep(NOW + 2 * MINUTE, config(), fleetOf('f2', 'f3'));
+
+    // Assert: one line each on f2 and f3 (they have no lead), none the second time
+    const lines = (result: typeof look, id: string) => result.actions.filter(action => action.sessionId === id);
+    should(lines(look, 'f2')).have.length(1);
+    should(lines(look, 'f2')[0]?.detail).match(/Waits where it is.*said No/);
+    should(lines(look, 'f3')).have.length(1);
+    should(lines(again, 'f2')).deepEqual([]);
+  });
+
+  it('should put no ferret on the owner\u2019s list of ferrets that could not switch, once the owner said No and two more ferrets run into it', async () => {
+    // Arrange: f1 is asked (a ferret without a lead), the owner says No, the look reads it; f2 and f3 then run into the same limit
+    const first = subject();
+    first.recorded.agents.set('f1', 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1'));
+    const said = subject({ ledger: first.recorded.ledger, approvals: says });
+    said.recorded.agents.set('f1', 'claude-a-wrapper');
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1'));
+
+    // Act
+    const more = subject({ ledger: said.recorded.ledger, approvals: says });
+    for (const id of ['f1', 'f2', 'f3']) more.recorded.agents.set(id, 'claude-a-wrapper');
+    await more.sweep(NOW + 2 * MINUTE, config(), fleetOf('f1', 'f2', 'f3'));
+    await more.sweep(NOW + 3 * MINUTE, config(), fleetOf('f1', 'f2', 'f3'));
+
+    // Assert: nobody is asked, nothing moves, and the owner's list holds none of them
+    should(more.recorded.proposed).deepEqual([]);
+    should(more.recorded.moves).deepEqual([]);
+    should(more.recorded.notices).deepEqual([]);
+  });
+
+  it('should keep the No when the ferret it was asked about stops BEFORE the first look has read it', async () => {
+    // Arrange: f1 is asked; the owner says No; f1 stops, and the very next look finds only f2 and f3 at the same limit
+    const first = subject();
+    for (const id of ['f1', 'f2']) first.recorded.agents.set(id, 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1', 'f2'));
+
+    // Act: no look has seen the No while f1 stood there
+    const gone = subject({ ledger: first.recorded.ledger, approvals: says });
+    for (const id of ['f2', 'f3']) gone.recorded.agents.set(id, 'claude-a-wrapper');
+    await gone.sweep(NOW + MINUTE, config(), fleetOf('f2', 'f3'));
+
+    // Assert: nobody is asked about the SAME limit again
+    should(first.recorded.proposed.map(each => each.sessionId)).deepEqual(['f1']);
+    should(gone.recorded.proposed).deepEqual([]);
+    should(gone.recorded.moves).deepEqual([]);
+  });
+
+  it('should ask nothing again for the login and its limit after the ferret it was asked about is gone', async () => {
+    // Arrange: f1 is asked, the owner says No
+    const first = subject();
+    for (const id of ['f1', 'f2']) first.recorded.agents.set(id, 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1', 'f2'));
+    const said = subject({ ledger: first.recorded.ledger, approvals: says });
+    for (const id of ['f1', 'f2']) said.recorded.agents.set(id, 'claude-a-wrapper');
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1', 'f2'));
+
+    // Act: f1 has stopped; f2 and f3 still stand at the same limit
+    const gone = subject({ ledger: said.recorded.ledger, approvals: async () => ({ open: 0, rejected: false }) });
+    for (const id of ['f2', 'f3']) gone.recorded.agents.set(id, 'claude-a-wrapper');
+    await gone.sweep(NOW + 2 * MINUTE, config(), fleetOf('f2', 'f3'));
+
+    // Assert
+    should(first.recorded.proposed).have.length(1);
+    should(gone.recorded.proposed).deepEqual([]);
+    should(gone.recorded.moves).deepEqual([]);
+  });
+
+  it('should move nothing between two marked logins after a No, though a number that is there would now allow it', async () => {
+    // Arrange: the target's number is old, so the pair is a question; the owner says No
+    const old = subject({ facts: async () => pair(5 * MINUTE) });
+    for (const id of ['f1', 'f2']) old.recorded.agents.set(id, 'claude-a-wrapper');
+    await old.sweep(NOW, config(), fleetOf('f1', 'f2'));
+    const said = subject({ facts: async () => pair(5 * MINUTE), ledger: old.recorded.ledger, approvals: says });
+    for (const id of ['f1', 'f2']) said.recorded.agents.set(id, 'claude-a-wrapper');
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1', 'f2'));
+
+    // Act: a minute later the number is there
+    const fresh = subject({
+      facts: async () => pair(5_000),
+      ledger: said.recorded.ledger,
+      approvals: async () => ({ open: 0, rejected: false }),
+    });
+    for (const id of ['f1', 'f2']) fresh.recorded.agents.set(id, 'claude-a-wrapper');
+    await fresh.sweep(NOW + 2 * MINUTE, config(), fleetOf('f1', 'f2'));
+
+    // Assert
+    should(old.recorded.proposed).have.length(1);
+    should(fresh.recorded.moves).deepEqual([]);
+    should(fresh.recorded.proposed).deepEqual([]);
+  });
+
+  it('should ask a new question for a LATER limit of the same login after a No', async () => {
+    // Arrange
+    const first = subject();
+    first.recorded.agents.set('f1', 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1'));
+    const said = subject({ ledger: first.recorded.ledger, approvals: says });
+    said.recorded.agents.set('f1', 'claude-a-wrapper');
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1'));
+
+    // Act: the limit reset and a new one began (another reset time)
+    const later = subject({ ledger: said.recorded.ledger, approvals: async () => ({ open: 0, rejected: false }) });
+    later.recorded.agents.set('f2', 'claude-a-wrapper');
+    await later.sweep(NOW + 3 * HOUR, config(), [limited('f2', 'rate_limited', 'claude-a-wrapper', NOW + 8 * HOUR)]);
+
+    // Assert
+    should(later.recorded.proposed.map(each => each.episode)).containEql(`r${String(NOW + 8 * HOUR)}`);
+  });
+
+  it('should NOT hold a later limit of the same login behind a No that was given for an earlier one, while the ferret that was asked still stands there', async () => {
+    // Arrange: f1 is asked at the limit that resets at RESET and the owner says No
+    const first = subject();
+    first.recorded.agents.set('f1', 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1'));
+    const said = subject({ ledger: first.recorded.ledger, approvals: says });
+    said.recorded.agents.set('f1', 'claude-a-wrapper');
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1'));
+
+    // Act: days later the login is full again (another reset); f1 still sits on it, and so does f2
+    const later = subject({ ledger: said.recorded.ledger, approvals: says });
+    for (const id of ['f1', 'f2']) later.recorded.agents.set(id, 'claude-a-wrapper');
+    const again = [NOW + 8 * HOUR].flatMap(reset =>
+      ['f1', 'f2'].map(id => limited(id, 'rate_limited', 'claude-a-wrapper', reset)),
+    );
+    await later.sweep(NOW + 3 * HOUR, config(), again);
+
+    // Assert: f2 is asked about the new limit; no No was written for it
+    should(later.recorded.proposed.map(each => `${each.sessionId}:${each.episode}`)).containEql(
+      `f2:r${String(NOW + 8 * HOUR)}`,
+    );
+    should(Object.keys((later.recorded.ledger as AutoMoveMemory).loginNo ?? {})).not.containEql(
+      `claude-a-wrapper|r${String(NOW + 8 * HOUR)}`,
+    );
+  });
+
+  it('should write no No for the login when the row the No came from names no limit', async () => {
+    // Arrange: Asks reports a No without a raise key; the first look asked f1 and f2 shares its login
+    const first = subject();
+    for (const id of ['f1', 'f2']) first.recorded.agents.set(id, 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1', 'f2'));
+    const { raiseKey: _none, ...keyless } = rejectedRow;
+    const said = subject({
+      ledger: first.recorded.ledger,
+      approvals: async (id: string) =>
+        id === 'f1' ? { open: 0, rejected: true, approval: keyless } : { open: 0, rejected: false },
+    });
+    for (const id of ['f1', 'f2']) said.recorded.agents.set(id, 'claude-a-wrapper');
+
+    // Act
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1', 'f2'));
+
+    // Assert
+    should((said.recorded.ledger as AutoMoveMemory).loginNo).be.undefined();
+  });
+
+  it('should go on when Asks cannot be read at a look, and ask nothing it did not ask before', async () => {
+    // Arrange
+    const first = subject();
+    first.recorded.agents.set('f1', 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1'));
+
+    // Act
+    const unread = subject({
+      ledger: first.recorded.ledger,
+      approvals: async () => {
+        throw new Error('asks unreadable');
+      },
+    });
+    unread.recorded.agents.set('f1', 'claude-a-wrapper');
+    await unread.sweep(NOW + MINUTE, config(), fleetOf('f1'));
+
+    // Assert
+    should((unread.recorded.ledger as AutoMoveMemory | undefined)?.loginNo).be.undefined();
+    should(unread.recorded.moves).deepEqual([]);
+  });
+
+  it('should leave the terminal’s own sign-in out of the question: no question, ONE line to the lead that no login could take it', async () => {
+    // Arrange: the only other login is the terminal's own
+    const hostOnly = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-h')],
+      credentials: [
+        credential('claude-a-login'),
+        credential('claude-h-login', { store: 'host', usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = subject({ facts: async () => hostOnly });
+    r.recorded.agents.set('f1', 'claude-a-wrapper');
+
+    // Act
+    await r.sweep(NOW, config(), fleetOf('f1'));
+    await r.sweep(NOW + MINUTE, config(), fleetOf('f1'));
+
+    // Assert
+    should(r.recorded.proposed).deepEqual([]);
+    should(r.recorded.moves).deepEqual([]);
+    should(new Set(r.recorded.leads.map(lead => lead.causeKey)).size).equal(1);
+    should(JSON.stringify(r.recorded.leads[0]?.cause)).containEql('no_login');
   });
 });

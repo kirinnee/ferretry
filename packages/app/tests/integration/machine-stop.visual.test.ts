@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PREVIEW_INSTALLER } from '@ferretry/std';
 import type { Browser, Page } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
@@ -76,14 +77,14 @@ const STATES = [
   {
     state: 'refused',
     kind: 'refused',
-    headline: "This browser isn't connected to pebox any more",
+    headline: "This browser isn't connected to garden any more",
     main: 'Pair again',
     other: true,
   },
   {
     state: 'ferretry-4',
     kind: 'ferretry-4',
-    headline: 'pebox runs Ferretry 4',
+    headline: 'garden runs Ferretry 4',
     main: 'See how to install 5.0',
     other: false,
   },
@@ -91,7 +92,7 @@ const STATES = [
     // The machine reports the same version and no build stamp: it is the older one, and the page gives the nix line with the copy.
     state: 'needs-update-same',
     kind: 'needs-update',
-    headline: 'Update pebox to keep using it',
+    headline: 'Update garden to keep using it',
     main: 'Reload',
     other: false,
   },
@@ -152,6 +153,7 @@ describe('every machine the browser cannot use at all is one full page', () => {
             expect(
               await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
             ).toBeLessThanOrEqual(0);
+            // The page with both lines is taller than a phone: it scrolls DOWN (the shot is the full page), so the main button is only held inside sideways there.
             for (const selector of ['h1', 'button.kt-btn']) {
               const box = await tab.locator(selector).boundingBox();
               expect(box, selector).not.toBeNull();
@@ -159,29 +161,52 @@ describe('every machine the browser cannot use at all is one full page', () => {
                 (box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width,
                 `${selector} inside`,
               ).toBe(true);
-              expect(
-                (box?.y ?? -1) >= 0 && (box?.y ?? 0) + (box?.height ?? 0) <= viewport.height,
-                `${selector} above the fold`,
-              ).toBe(true);
+              if (state !== 'needs-update-same' || selector === 'h1')
+                expect(
+                  (box?.y ?? -1) >= 0 && (box?.y ?? 0) + (box?.height ?? 0) <= viewport.height,
+                  `${selector} above the fold`,
+                ).toBe(true);
             }
             if (state === 'needs-update-same') {
-              // The line with the copy: one copy button beside it, the whole line inside the card (it wraps, never scrolls the page).
-              const line = await tab.locator('[data-stop-command]').textContent();
+              // Two lines, each with its OWN copy button beside it, the whole line inside the card (it wraps, never scrolls the page).
+              const installer = await tab.locator('[data-stop-way="installer"] [data-stop-command]').textContent();
+              expect(installer).toBe(PREVIEW_INSTALLER);
+              const line = await tab.locator('[data-stop-way="nix"] [data-stop-command]').textContent();
               expect(line).toMatch(
                 /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/nix-update\.sh\) update v5$/u,
               );
               expect(await tab.getByText('This keeps a copy of your data first.').count()).toBe(1);
-              expect(await tab.locator('[data-onboarding-copy]').count()).toBe(1);
+              expect(
+                await tab.locator('[data-stop-way="nix"]').getByText('This keeps a copy of your data first.').count(),
+              ).toBe(1);
+              expect(await tab.locator('[data-stop-way="installer"] [data-onboarding-copy]').count()).toBe(1);
+              expect(await tab.locator('[data-stop-way="nix"] [data-onboarding-copy]').count()).toBe(1);
+              expect(await tab.locator('[data-onboarding-copy]').count()).toBe(2);
               const card = await tab.locator('.fy-stop__card').boundingBox();
               for (const selector of ['[data-stop-command]', '[data-onboarding-copy]']) {
-                const box = await tab.locator(selector).boundingBox();
-                expect(box, selector).not.toBeNull();
-                expect((box?.x ?? -1) >= (card?.x ?? 0), `${selector} inside the card (left)`).toBe(true);
-                expect(
-                  (box?.x ?? 0) + (box?.width ?? 0) <= (card?.x ?? 0) + (card?.width ?? 0),
-                  `${selector} inside the card (right)`,
-                ).toBe(true);
+                for (const [index, element] of (await tab.locator(selector).all()).entries()) {
+                  const box = await element.boundingBox();
+                  expect(box, `${selector} ${index}`).not.toBeNull();
+                  expect((box?.x ?? -1) >= (card?.x ?? 0), `${selector} ${index} inside the card (left)`).toBe(true);
+                  expect(
+                    (box?.x ?? 0) + (box?.width ?? 0) <= (card?.x ?? 0) + (card?.width ?? 0),
+                    `${selector} ${index} inside the card (right)`,
+                  ).toBe(true);
+                }
               }
+            }
+            if (state === 'needs-update-same') {
+              // The page scrolls inside the frame: the last line and the main button are reachable by scrolling, never cut off.
+              await tab.locator('button.kt-btn').scrollIntoViewIfNeeded();
+              const reached = await tab.locator('button.kt-btn').boundingBox();
+              expect((reached?.y ?? -1) >= 0 && (reached?.y ?? 0) + (reached?.height ?? 0) <= viewport.height).toBe(
+                true,
+              );
+              // The picture shows the WHOLE page: the window grows to the page's height first.
+              const whole = await tab.evaluate(() =>
+                Math.ceil(document.querySelector('.fy-stop')?.getBoundingClientRect().height ?? 0),
+              );
+              if (whole > viewport.height) await tab.setViewportSize({ width: viewport.width, height: whole + 8 });
             }
             if (shotsDir !== '')
               await tab.screenshot({
