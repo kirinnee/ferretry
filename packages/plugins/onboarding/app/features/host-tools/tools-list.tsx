@@ -40,6 +40,7 @@ import {
   type Phase,
   phaseOf,
   pressIds,
+  RESTARTED_WORDS,
   RUN_BY_HAND_THEN_AGAIN,
   rowsOfNeed,
   showsInFirstRun,
@@ -114,6 +115,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
   const [looked, setLooked] = useState(false);
   /** The job whose end was followed by a fresh reading of the machine: "done" is said only after one. */
   const [settledJob, setSettledJob] = useState<string | undefined>();
+  /** The daemon was restarted while the job ran: said above the list when something is still missing. */
+  const [restarted, setRestarted] = useState(false);
   const [said, setSaid] = useState<string | undefined>();
   const [reader, setReader] = useState(() => read);
   /** Set at the first press or look: after it the page never skips itself, whatever the machine then has. */
@@ -167,6 +170,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
           if (!live) return;
           setResult({ kind: 'view', view: next });
           if (next.job !== undefined) setJob(next.job);
+          else {
+            // The page thinks a job runs and the daemon says it has none: it was restarted meanwhile. The job is gone; the fresh
+            // reading decides (everything there: done; else the choice list again, with what is still missing).
+            setJob(undefined);
+            setLooked(true);
+            setRestarted(true);
+            setTicked(initialTicks(next));
+          }
           // the reading and the job come from the one answer: a job that ended in it is settled by that reading
           if (next.job?.state === 'finished') setSettledJob(next.job.id);
         },
@@ -356,6 +367,11 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
         </p>
       ) : null}
       {settingsLine === undefined ? null : <p className="m-0 text-cell text-muted">{settingsLine}</p>}
+      {restarted && job === undefined && missingAny ? (
+        <p className="m-0 text-cell text-muted" data-tools-restarted="">
+          {RESTARTED_WORDS}
+        </p>
+      ) : null}
       {lacksTmux(view) && job === undefined ? (
         <p className="m-0 text-cell text-warn" data-tools-no-tmux="">
           {NO_TMUX_WORDS}

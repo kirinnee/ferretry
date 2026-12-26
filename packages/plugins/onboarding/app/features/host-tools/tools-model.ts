@@ -161,6 +161,9 @@ function outcomeOf(job: InstallJob): 'all-here' | 'some-failed' {
 export const failedIds = (job: InstallJob): readonly ToolId[] =>
   job.tools.filter(tool => tool.state === 'failed').map(tool => tool.id);
 
+/** Said when the daemon was restarted while an install ran and something is still missing. */
+export const RESTARTED_WORDS = 'Ferretry was restarted while it installed. These are still missing.';
+
 /** Said above the line a person runs by hand after a tool did not install. */
 export const RUN_BY_HAND_THEN_AGAIN = 'Or run this in your own terminal, then press Try again.';
 
