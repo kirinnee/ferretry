@@ -1,4 +1,4 @@
-/** The open topics of a machine (`GET /v1/topics`), newest started first, parsed at the boundary and walked to the end of what one page shows. */
+/** The topics of a machine or of one ferret (`GET /v1/topics`), newest started first, parsed at the boundary and walked to the end of what one page shows. */
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import type { TopicCall } from '../../contract/index.ts';
@@ -12,9 +12,12 @@ const TopicRowSchema = z.object({
   title: z.string(),
   summary: z.string().optional(),
   at: z.string(),
+  /** The ferret that leads it, and the caller that raised it. */
+  from: z.string().optional(),
+  raiser: z.string().optional(),
 });
 const TopicListSchema = z.object({ rows: z.array(TopicRowSchema), next: z.string().nullish() });
-type TopicRow = z.infer<typeof TopicRowSchema>;
+export type TopicRow = z.infer<typeof TopicRowSchema>;
 
 export interface TopicList {
   readonly rows: readonly TopicRow[];
@@ -22,12 +25,12 @@ export interface TopicList {
   readonly cut: boolean;
 }
 
-export const readTopics = async (client: TopicCall): Promise<TopicList> => {
+const readRows = async (client: TopicCall, wanted: Readonly<Record<string, string>> = {}): Promise<TopicList> => {
   // By id: a topic that moved while the pages were read may show on two of them.
   const rows = new Map<string, TopicRow>();
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const query: Record<string, string> = cursor === undefined ? { limit: '100' } : { limit: '100', cursor };
+    const query = { ...wanted, limit: '100', ...(cursor === undefined ? {} : { cursor }) };
     const read = TopicListSchema.parse(await client.call(TOPIC_LIST, { query }));
     for (const row of read.rows) rows.set(row.id, row);
     if (typeof read.next !== 'string') return { rows: [...rows.values()], cut: false };
@@ -35,3 +38,20 @@ export const readTopics = async (client: TopicCall): Promise<TopicList> => {
   }
   return { rows: [...rows.values()], cut: true };
 };
+
+/** Every open topic of the machine. */
+export const readTopics = (client: TopicCall): Promise<TopicList> => readRows(client);
+
+/** Whose a topic is: the ferret that leads or raised it, the rule Asks tells a ferret its own topics by. */
+const ofFerret = (list: TopicList, ferret: string): TopicList => ({
+  ...list,
+  rows: list.rows.filter(row => row.from === ferret || row.raiser === ferret),
+});
+
+/** The open topics of one ferret. */
+export const readTopicsOf = async (client: TopicCall, ferret: string): Promise<TopicList> =>
+  ofFerret(await readRows(client), ferret);
+
+/** The topics of one ferret that were archived. */
+export const readEarlierTopicsOf = async (client: TopicCall, ferret: string): Promise<TopicList> =>
+  ofFerret(await readRows(client, { state: 'archived' }), ferret);

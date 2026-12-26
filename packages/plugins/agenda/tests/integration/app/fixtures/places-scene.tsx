@@ -1,6 +1,6 @@
 /**
- * The browser entry for the one Inbox: the REAL `PlacesPage` under the REAL `ask-list.css` and `places.css` and the
- * design system, over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
+ * The browser entry for the one Inbox: the REAL `PlacesPage` under the app's own stylesheets IN THE APP'S ORDER (the scene builder loads
+ * every plugin's, then the design system; none is imported here again, that hid a rule the design system wins), over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
  *
  *   ?norequests=1                     no open Request (the agenda items alone)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
@@ -9,8 +9,6 @@
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
 import { createRoot } from 'react-dom/client';
-import '../../../../app/features/agenda/ask-list.css';
-import '../../../../app/features/places/places.css';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import type { AgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';

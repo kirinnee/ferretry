@@ -31,7 +31,9 @@ The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`
 
 **The Agenda page is four places: Requests, Inbox, Topics and Log.** One tab strip, one place at a time, the place in the
 address (`?place=requests|inbox|topics|log`; the Inbox is the bare page). Requests and the Inbox wear different icons.
-Nothing is stored twice: every place reads what the daemon already holds.
+Nothing is stored twice: every place reads what the daemon already holds. A list is read in pages of 25 and **never ends in silence**: while more
+wait behind what was read its numbers say `n+` and it ends in Show more, or in the way to the whole Agenda (the list above the message box, Needs
+you in the menu, a computer's first page).
 
 | Place    | Shows                                                                        | Reads                                                           |
 | -------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |
@@ -1056,6 +1058,9 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   `{id, from-work: spec|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
   plain version carries one line (`See the topic ^A12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` is reserved for
   drawing a `from-work` tab (props `{item, task, kind, stamp}`); nobody fills it yet.
+- **The topic's pages stand beside every item by themselves.** An item on a topic shows each page of that topic as a tab after its own, named by
+  the ferret or not; one the ferret names with `from-topic` stands where it was put, and never twice. An item on no topic, a topic with no pages,
+  one that cannot be read, and Topics switched off add nothing: no empty tab and no line.
 - **Routes.** `POST /v1/agendas {item, newItem?}` and `PUT /v1/agendas/:id {item, etag, stillTrue?}` beside today's body: both together are
   refused, and an item that carries request fields stays on today's body. `newTopic` makes the topic and the item in one request; a repeat
   after a crash finds its own topic, and a NEW request (the CLI makes one each run) is refused with the half-made topic named (`topic: A..`).

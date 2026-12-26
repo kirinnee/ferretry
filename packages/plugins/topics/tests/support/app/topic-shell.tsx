@@ -4,7 +4,7 @@
  */
 
 import { ShellContext } from '@ferretry/app/testing';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 
 /** One panel placed in a slot: the plugin and id it is declared under, and what it draws (the page's props in). */
 interface TopicPanel {
@@ -12,6 +12,15 @@ interface TopicPanel {
   readonly id: string;
   readonly view: (props: Record<string, unknown>) => ReactNode;
 }
+
+/** Board's health line, as far as the page needs it: it says that the topic has tasks and watches. */
+function HoldsAll({ onHolds }: Record<string, unknown>) {
+  useEffect(() => {
+    (onHolds as (holds: { tasks: boolean; watches: boolean }) => void)({ tasks: true, watches: true });
+  }, [onHolds]);
+  return null;
+}
+export const HOLDS_ALL = { 'agenda.topic-health': [{ plugin: 'board', id: 'topic-health', view: HoldsAll }] };
 
 /** The plugins a topic page asks about. */
 const TOPIC_PLUGINS = ['agenda', 'board', 'loops', 'topics'] as const;
@@ -33,7 +42,9 @@ export interface TopicShellProps {
 
 export function TopicShell({ off = [], panels = {}, href, children }: TopicShellProps) {
   const everyPanel = Object.values(panels).flat();
-  const surfaces = TOPIC_PLUGINS.map(id => ({ id }));
+  const surfaces = [...new Set<string>([...TOPIC_PLUGINS, ...everyPanel.map(panel => panel.plugin)])].map(id => ({
+    id,
+  }));
   const shell = {
     runtime: {
       surfaces,

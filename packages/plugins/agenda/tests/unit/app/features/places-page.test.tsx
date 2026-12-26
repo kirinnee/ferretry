@@ -11,7 +11,7 @@ import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { NOT_SURE } from '../../../../app/lib/answer-words.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { calledOn, placesWorld, type PlacesLists } from '../../../support/app/places-world.ts';
-import { row } from '../../../support/app/ask-world.ts';
+import { page, row } from '../../../support/app/ask-world.ts';
 
 ensureDom();
 
@@ -159,6 +159,23 @@ describe('the counts on the filters when the open read was cut', () => {
       }) as never;
     const { root } = await draw({}, () => undefined, world);
     expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs you \d+\+$/u);
+  });
+
+  it('and Requests ends in “Show more” then, which reads one more page', async () => {
+    const world = placesWorld();
+    const cursors: (string | undefined)[] = [];
+    world.daemon.pagesFor = query => {
+      const n = Number(query.cursor?.slice(1) ?? 0);
+      if (query.type !== 'topic') cursors.push(query.cursor);
+      return page([row(300 + n, { urgency: 3 })], n < 4 ? `c${n + 1}` : null) as never;
+    };
+    const { root } = await draw({}, 'requests', () => undefined, world);
+    expect(cursors.at(-1)).toBe('c3');
+    expect(titles(root, 'requests')).toHaveLength(4);
+    await click(root, '[data-asks-more]');
+    expect(cursors.at(-1)).toBe('c4');
+    expect(titles(root, 'requests')).toHaveLength(5);
+    expect(root.querySelector('[data-asks-more]')).toBeNull();
   });
 
   it('say “99+” past 99, and an exact number only for a read that reached its end', async () => {

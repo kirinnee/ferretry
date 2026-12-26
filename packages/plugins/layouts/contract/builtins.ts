@@ -23,6 +23,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
   // omitted panel is never drawn (`default-side-panels.test.ts` reads the real manifests and fails on a missing one).
   panels: {
     'ferret.side': [
+      'topic',
       'ferret-agenda',
       'queue',
       'cards-of-ferret',

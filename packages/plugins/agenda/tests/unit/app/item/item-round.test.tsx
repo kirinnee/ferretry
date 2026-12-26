@@ -318,6 +318,106 @@ describe('a page of the topic inside an item', () => {
   });
 });
 
+describe('the pages of its topic beside an item, by themselves', () => {
+  const pages = [
+    { id: 'status', title: 'Status', type: 'status', body: 'Building.' },
+    { id: 'costs', title: 'Costs', type: 'summary', body: 'Forty a night.' },
+  ];
+  const draw = async (
+    item: unknown,
+    topic: ReturnType<typeof topicWorld>['topic'],
+    off = false,
+    gate?: Promise<void>,
+  ) => {
+    const world = topicWorld();
+    world.topic = topic;
+    if (gate !== undefined) {
+      const { client } = world.runtime as unknown as { client: { call: (...asked: unknown[]) => Promise<unknown> } };
+      const { call } = client;
+      client.call = async (...asked) => {
+        await gate;
+        return call(...asked);
+      };
+    }
+    mounted = await mountShell(
+      <ItemTopicPageShell off={off ? ['topics'] : []}>
+        <ItemRound
+          disabled={false}
+          onAnswer={() => {}}
+          onRefresh={() => {}}
+          pressed={null}
+          read={item as Parameters<typeof ItemRound>[0]['read']}
+          runtime={world.runtime}
+          wordsStay={false}
+        />
+      </ItemTopicPageShell>,
+    );
+    return { root: mounted.container as HTMLElement, world };
+  };
+  const names = (root: ParentNode): (string | null)[] =>
+    [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
+  const topic = topicRead({ topic: { ...topicRead().topic, tabs: pages } });
+
+  it('stand after Now though the ferret named none, and are drawn as the topic draws them', async () => {
+    const { root } = await draw(agendaOf(todoPage()), topic);
+    expect(names(root)).toEqual(['Now', 'Status', 'Costs']);
+    await click(root, '[data-item-tab="topic:costs"]');
+    expect(root.textContent).toContain('Forty a night.');
+    expect(root.querySelector('[data-step]')).toBeNull();
+  });
+
+  it('are not there twice: one the ferret named stands where it put it', async () => {
+    const { root } = await draw(agendaOf(todoPage({ tabs: [{ id: 'garden', fromTopic: 'costs' }] })), topic);
+    expect(names(root)).toEqual(['Now', 'Costs', 'Status']);
+  });
+
+  it('stand on an old item too, one with no page of its own', async () => {
+    const { root } = await draw(agendaOf(undefined), topic);
+    expect(names(root)).toEqual(['Now', 'Status', 'Costs']);
+  });
+
+  it('leave no trace where there is no page, no topic, or the topic cannot be read', async () => {
+    const none = topicRead({ topic: { ...topicRead().topic, tabs: [] } });
+    const own = { ...agendaOf(todoPage()), id: 'A7' };
+    for (const [item, read] of [
+      [agendaOf(todoPage()), none],
+      [own, topic],
+      [agendaOf(todoPage()), { status: 500 }],
+    ] as const) {
+      const { root } = await draw(item, read);
+      expect(root.querySelector('[role="tablist"]')).toBeNull();
+      expect(root.querySelector('[role="alert"]')).toBeNull();
+      expect(root.querySelectorAll('[data-step]')).toHaveLength(2);
+      await mounted?.unmount();
+    }
+    mounted = null;
+  });
+
+  it('keep the height of their row free while the topic is read, so no answer moves when they come', async () => {
+    let read: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      read = resolve;
+    });
+    for (const item of [agendaOf(todoPage()), agendaOf(undefined)]) {
+      const { root } = await draw(item, topic, false, gate);
+      expect(root.querySelector('[data-item-tabs-room]')).not.toBeNull();
+      expect(root.querySelector('[role="tablist"]')).toBeNull();
+      if (item.page === undefined) read();
+      else await mounted?.unmount();
+      await spin();
+    }
+    expect(names(mounted?.container as HTMLElement)).toEqual(['Now', 'Status', 'Costs']);
+    expect(mounted?.container.querySelector('[data-item-tabs-room]')).toBeNull();
+  });
+
+  it('are not asked for where Topics is switched off', async () => {
+    const { root, world } = await draw(agendaOf(todoPage()), topic, true);
+    expect(root.querySelector('[role="tablist"]')).toBeNull();
+    expect(root.querySelector('[data-item-topics-off]')).toBeNull();
+    expect(world.asked.filter(each => each.route === 'GET /v1/topics/:id')).toEqual([]);
+  });
+});
+
 describe('no empty bar under the item parts', () => {
   it('a to-do and a long form leave the "answers" section with nothing in it, and the sheet hides what is empty', async () => {
     for (const make of [() => agendaOf(todoPage()), () => agendaOf(longPage(), LONG_FORM)]) {

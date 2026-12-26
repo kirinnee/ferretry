@@ -33,6 +33,9 @@ describe('the Topics manifest', () => {
     ]);
     expect(manifest.ui.screens.every(screen => !('nav' in screen))).toBe(true);
   });
+  test('has one tab beside a ferret’s chat', () => {
+    expect(manifest.ui.panels.filter(each => each.slot === 'ferret.side').map(each => each.id)).toEqual(['topic']);
+  });
   test('needs Asks, declares the eight topic verbs, and has no capability of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
     expect((manifest.actions.cli ?? []).map(entry => entry.verb).sort()).toEqual([
