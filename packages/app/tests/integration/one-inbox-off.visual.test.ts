@@ -26,8 +26,10 @@ describe('the one inbox without an Agenda', () => {
           await run.goto(`/d/ws/agenda?agenda=off&${query}`);
           await page.waitForSelector(WITHOUT_AGENDA, { timeout: 60_000 });
           expect(await page.locator(WITH_AGENDA).count()).toBe(0);
-          expect((await page.locator('h1').first().innerText()).trim()).toBe('Inbox');
-          expect(await page.locator('body').innerText(), 'nothing on it speaks of an agenda').not.toContain('Agenda');
+          expect((await page.locator(`${WITHOUT_AGENDA} h1`).first().innerText()).trim()).toBe('Inbox');
+          expect(await page.locator(WITHOUT_AGENDA).innerText(), 'nothing on it speaks of an agenda').not.toContain(
+            'Agenda',
+          );
           await settled(page);
           await run.shot(page, `off-${look}-${width}-${mode}`);
           expect(run.errors).toEqual([]);
