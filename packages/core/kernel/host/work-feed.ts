@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import type { ApiRequest, ApiResponse } from '../contract/http.ts';
 import type { SpawnPort, WorkObserver } from '../contract/ports.ts';
 import type { HostFs } from './adapters/node-fs.ts';
+import { closeCount, countCall, openCount } from './count-callers.ts';
 
 /**
  * WHAT THE KERNEL SEES, HANDED TO WHOEVER LISTENS (`kernel.loop.observeWork`): routes served, children run, host filesystem
@@ -16,8 +17,13 @@ export class WorkFeed {
   }
 
   observe(observer: WorkObserver): () => void {
+    if (this.#observers.size === 0) openCount();
     this.#observers.add(observer);
-    return () => this.#observers.delete(observer);
+    return () => {
+      const removed = this.#observers.delete(observer);
+      if (removed && this.#observers.size === 0) closeCount();
+      return removed;
+    };
   }
 
   emit(call: (observer: WorkObserver) => unknown): void {
@@ -130,6 +136,7 @@ export function tapFs(inner: HostFs, feed: WorkFeed, now: () => number = () => p
     }
     wrapped[name] = (...args: unknown[]): unknown => {
       if (!feed.recording) return member.apply(inner, args);
+      countCall(name);
       const started = now();
       const done = (): void => feed.emit(observer => observer.file(name, now() - started));
       let result: unknown;

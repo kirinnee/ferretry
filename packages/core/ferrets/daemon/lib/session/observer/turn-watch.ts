@@ -89,6 +89,14 @@ function settled(observation: TurnObservation | undefined, recorded: SessionTurn
   return observation === undefined || observation.state === recorded;
 }
 
+/** THROWAWAY (count-callers): names a look for the disk counter; runs it plainly when the counter is not there. */
+const counted = <T>(name: string, run: () => T): T => {
+  const count = (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('fy.count-callers')] as
+    | ((name: string, run: () => T) => T)
+    | undefined;
+  return count === undefined ? run() : count(name, run);
+};
+
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -257,7 +265,7 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     let look: TurnLook | undefined;
     if (live) {
       const [transcript, pane, questionOpen] = await Promise.all([
-        this.ports.transcript(session.id),
+        counted('look: turn watch, transcript', () => this.ports.transcript(session.id)),
         this.ports.pane(session.id),
         this.questionOpen(session.id),
       ]);
