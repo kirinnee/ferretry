@@ -5,6 +5,7 @@ import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing'
 import { renderToString } from 'react-dom/server';
 import { IDLE_PAGES, useAskList } from '../../../app/hooks/use-ask-list.ts';
 import { useAsk } from '../../../app/hooks/use-ask.ts';
+import { useNextItem } from '../../../app/hooks/use-next-item.ts';
 import { type MachineNeeds, useNeedsYou } from '../../../app/hooks/use-needs-you.ts';
 import { AGENDA_QUERY, ferretQuery, ME_QUERY } from '../../../app/lib/ask-find.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
@@ -127,6 +128,32 @@ describe('useAskList', () => {
   });
 });
 
+describe('useNextItem', () => {
+  it('reads ahead the next item of the chat’s ferret, never one of another ferret', async () => {
+    // A1 and A3 are ferret-1's, A2 is ferret-2's: after A1 the Inbox goes on to A2, a chat of ferret-1 to A3.
+    const rows = [row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' }), row(3, { from: 'ferret-1' })];
+    const world = askWorld({ '': page(rows) });
+    for (const n of [1, 2, 3]) world.daemon.asks[`A${n}`] = full(n);
+    const table = tableOf(world);
+    const seen: { current: (() => { id: string } | undefined) | undefined } = { current: undefined };
+    const Probe = ({ ferret }: { readonly ferret?: string }) => {
+      seen.current = useNextItem(table.runtime, 'A1', ferret) as never;
+      return null;
+    };
+    mounted = await mount(<Probe ferret="ferret-1" />);
+    await spin();
+    const readAhead = () =>
+      table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask').map(each => each.params?.ask);
+    expect(readAhead()).toEqual(['A3']);
+    expect(String(seen.current?.()?.id)).toBe('A3');
+    // Opened from the Inbox it is the next one of any ferret.
+    await mounted.render(<Probe />);
+    await spin();
+    expect(String(seen.current?.()?.id)).toBe('A2');
+    expect(readAhead()).toEqual(['A3', 'A2']);
+  });
+});
+
 describe('useAsk', () => {
   const probe = (runtime: AgendaRuntime, id: string) => {
     const seen: { current: ReturnType<typeof useAsk> | undefined } = { current: undefined };
@@ -223,7 +250,7 @@ describe('useNeedsYou', () => {
     return { seen, Probe };
   };
 
-  it('reads each machine’s own “me” list once, the held page first, then its ferret names', async () => {
+  it('reads each machine’s own two “me” lists once, the held pages first, then its ferret names', async () => {
     const a = tableOf(askWorld({ '': page([row(1)]) }));
     const b = tableOf(askWorld({ '': page([row(2)]) }), D2);
     a.ferrets = [{ id: 'ferret-1', name: 'ms-98' }];
@@ -235,10 +262,10 @@ describe('useNeedsYou', () => {
     expect(seen.current?.map(n => n.list.rows.map(r => String(r.id)))).toEqual([['A1'], ['A2']]);
     expect(seen.current?.[0]?.names.get('ferret-1')?.callsign).toBe('Ms-98');
     const query = (t: typeof a) => t.world.daemon.asked.find(each => each.route === 'GET /v1/agenda/asks')?.query;
-    expect(query(a)).toEqual({ in: 'me', limit: '25', sort: '-at', state: 'open' });
+    expect(query(a)).toEqual({ in: 'me', limit: '25', requests: 'none', sort: '-at', state: 'open' });
     expect(ME_QUERY.in).toBe('me');
-    expect(listRequests(a)).toBe(1);
-    expect(listRequests(b)).toBe(1);
+    expect(listRequests(a)).toBe(2);
+    expect(listRequests(b)).toBe(2);
   });
 
   it('answers the same value while no machine’s list or names moved, so a panel does not redraw', async () => {

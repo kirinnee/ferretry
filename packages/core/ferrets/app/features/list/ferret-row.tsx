@@ -28,6 +28,7 @@ import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { OutdatedMark } from '../restart-outdated/outdated-mark.tsx';
 import { ferretDirectory, folderSuffix, isPinned, isStopped, linkLine, QUOTA_CHIP_FROM_PERCENT } from './list-model.ts';
 import { useRowContextGesture } from './row-context-gesture.ts';
+import { useDirCut } from './use-dir-cut.ts';
 import { RowMenuContext, type RowMenuTrigger } from './row-menu-context.ts';
 
 export interface FerretRowProps {
@@ -74,6 +75,7 @@ function FerretRowView({
   const openMenu = useContext(RowMenuContext);
   const link = useRef<HTMLAnchorElement | null>(null);
   const [pressing, setPressing] = useState(false);
+  const titleLine = useRef<HTMLSpanElement | null>(null);
   const ask = (x: number, y: number, trigger: RowMenuTrigger): void =>
     openMenu?.({
       ferret,
@@ -96,6 +98,7 @@ function FerretRowView({
   );
   const pinned = isPinned(ferret);
   const suffix = folderSuffix(ferret, groupPath);
+  useDirCut(titleLine, suffix !== null);
   const unreachable = linkLine(ferret, Date.now());
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
@@ -117,7 +120,7 @@ function FerretRowView({
           {...(onNavigate === undefined ? {} : { onNavigate })}
         >
           <StatusMark ferret={ferret} />
-          <span className="fy-sbar__title">
+          <span className="fy-sbar__title" ref={titleLine}>
             {/* The head: the title, its count and the question. One non-wrapping unit, so the three stay on the line together and the
                 TITLE gives way first (it ellipsizes); everything after it wraps out of the one clipped line when it does not fit. */}
             <span className="fy-sbar__head">

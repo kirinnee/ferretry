@@ -107,3 +107,5 @@ export * from './timeline-chart.tsx';
 export * from './fold.tsx';
 export * from './fold-model.ts';
 export { forgetFoldStores } from './fold-store.ts';
+export * from './install-rows.tsx';
+export * from './install-rows-model.ts';

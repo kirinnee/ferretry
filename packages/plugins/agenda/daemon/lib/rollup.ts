@@ -38,7 +38,7 @@ export class AgendaRollup {
     const after = query.after;
     const summary = query.view === AGENDA_OPEN_SUMMARY;
     const byFerret = new Map<string, AskRow[]>();
-    const read = await readRows(this.asks, { state: ['open'], in: 'machine', sort: '-at' });
+    const read = await readRows(this.asks, { state: ['open'], in: 'machine', requests: 'none', sort: '-at' });
     const cut = read.truncated ? ({ truncated: true } as const) : {};
     for (const row of read.rows) {
       // A topic asks for nothing, so it is no item (docs/topics.md § Topic).
