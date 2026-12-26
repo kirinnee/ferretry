@@ -283,6 +283,78 @@
   margin-top: 6px;
 }
 
+/* J15 (UI pass, 26 Dec 2026): ON A PHONE (a page narrower than 480 px) a line with exactly ONE action opens as a WHOLE ROW: no button is drawn
+   in it (a small arrow shows it can be pressed), the words get the room the button took, and they stop at two lines. The action stays the
+   row's one real <button> (or link): the keyboard, the screen reader and the 44 px floor are the button's, its press area is stretched over
+   the whole row by its ::after, so there is never a button inside a button. A line with two actions (an offer to install, sign in or
+   remove, allow or refuse) keeps its buttons; so does a disabled one. */
+@container fy-home (max-width: 479px) {
+  .fy-need:has(> .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true'])) {
+    position: relative;
+    grid-template-columns: 32px minmax(0, 1fr) 20px;
+    min-height: 44px;
+  }
+  .fy-need:has(> .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true']))
+    .fy-need__words {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .fy-need:has(> .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true']))
+    :is(.fy-need__title, .fy-need__why) {
+    display: block;
+    overflow: visible;
+  }
+  .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+    position: static;
+    display: block;
+    width: 20px;
+    height: 20px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    clip-path: none;
+    color: var(--muted);
+    font-size: 0;
+    translate: none;
+    outline: 0;
+  }
+  /* The arrow. */
+  .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true'])::before {
+    display: block;
+    width: 9px;
+    height: 9px;
+    margin: 5px 0 0 2px;
+    border-top: 2px solid currentColor;
+    border-right: 2px solid currentColor;
+    content: '';
+    rotate: 45deg;
+  }
+  /* The press area: the whole row. */
+  .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true'])::after {
+    position: absolute;
+    inset: 0;
+    content: '';
+  }
+  .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true']):active {
+    translate: none;
+    box-shadow: none;
+  }
+  .fy-need:has(> .fy-need__act > :only-child:is(button, a):not(:disabled)):active {
+    background: var(--nav-hover, var(--surface-2));
+  }
+  /* The keyboard ring goes round the whole row. */
+  .fy-need:has(> .fy-need__act > :only-child:focus-visible) {
+    outline: var(--focus-width) solid var(--focus-color);
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+}
+
 /* ---- ferrets now ---- */
 .fy-hm__counts {
   display: grid;

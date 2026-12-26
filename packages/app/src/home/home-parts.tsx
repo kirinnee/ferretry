@@ -62,7 +62,7 @@ export function NeedLine({
       <span aria-hidden="true" className="fy-need__icon">
         {icon}
       </span>
-      <span>
+      <span className="fy-need__words">
         <span className="fy-need__title">{title}</span>
         {why === undefined ? null : <span className="fy-need__why">{why}</span>}
       </span>
