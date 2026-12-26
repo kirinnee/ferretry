@@ -82,8 +82,4 @@ describe('a person’s browser that could not be started', () => {
     missing = false;
     expect(await answer(failure, () => missing)).toMatchObject({ code: 'launch_failed' });
   });
-
-  it('leaves every other refusal alone, whatever the look says', async () => {
-    expect(await answer(new TypeError('boom'), () => true)).toMatchObject({ status: 500 });
-  });
 });

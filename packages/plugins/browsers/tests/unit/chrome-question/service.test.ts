@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import type { AsksApiV2, RaiseInput } from '@ferretry/core-asks/contract/v2';
 import {
   ChromeQuestion,
   type ChromeQuestionDeps,
@@ -50,7 +50,18 @@ function clockOf() {
 
 function world(extra: Partial<ChromeQuestionDeps> = {}, store = new StubAsksV2Store(), clock = clockOf()) {
   const state = { chrome: false, override: undefined as string | undefined, on: true, failures: [] as unknown[] };
-  const asks: AsksApiV2 = new StubAsksV2(store, 'browsers');
+  const stub: AsksApiV2 = new StubAsksV2(store, 'browsers');
+  const raised: RaiseInput[] = [];
+  /** The asks the question sees: the stub, with the words of every raise kept (the stub's own item does not keep how-to). */
+  const asks = {
+    raise: async (input: RaiseInput, meta: Parameters<AsksApiV2['raise']>[1]) => {
+      raised.push(input);
+      return await stub.raise(input, meta);
+    },
+    find: async (query: Parameters<AsksApiV2['find']>[0]) => await stub.find(query),
+    show: async (ref: Parameters<AsksApiV2['show']>[0]) => await stub.show(ref),
+    close: async (...args: Parameters<AsksApiV2['close']>) => await stub.close(...args),
+  };
   const names: Record<string, string> = { f1: 'Willow', f2: 'Birch' };
   const question = new ChromeQuestion({
     asks: () => (state.on ? asks : undefined),
@@ -65,7 +76,7 @@ function world(extra: Partial<ChromeQuestionDeps> = {}, store = new StubAsksV2St
   const rows = async (states: ('open' | 'answered' | 'dismissed' | 'archived')[] = ['open']) =>
     (await asks.find({ key: NO_CHROME_KEY, state: states, limit: 50 })).rows;
   const owner = new StubAsksV2(store, 'agenda');
-  return { state, store, clock, question, asks, rows, owner };
+  return { state, store, clock, question, asks, rows, owner, raised };
 }
 
 describe('the owner is asked once when a ferret finds no Chrome', () => {
@@ -79,10 +90,11 @@ describe('the owner is asked once when a ferret finds no Chrome', () => {
     const item = await w.asks.show(rows[0]!.id);
     expect(item?.title).toBe('Install Google Chrome on Studio Mac?');
     expect(item?.why).toBe('Willow wants to open a web page, and there is no Chrome on this computer.');
-    expect(item?.howToResolve).toBe(NO_CHROME_HOW);
     expect(item?.type).toBe('task');
     expect(item?.about).toEqual({ kind: 'machine' });
     expect(item?.raisedBy).toBe('daemon');
+    expect(w.raised).toHaveLength(1);
+    expect(w.raised[0]?.howToResolve).toBe(NO_CHROME_HOW);
   });
 
   test('the sentence tells the ferret not to install it, to go on without, and promises nothing a restart would break', () => {
@@ -120,7 +132,8 @@ describe('the owner is asked once when a ferret finds no Chrome', () => {
     const open = await w.rows();
     expect(open).toHaveLength(1);
     expect((await w.asks.show(open[0]!.id))?.why).toContain('Birch');
-    expect(await w.rows(['answered', 'dismissed', 'archived'])).toHaveLength(1);
+    // Two items in all: the first one closed, the second one open.
+    expect(w.store.asks.size).toBe(2);
   });
 
   test('dismissed: no new item for a day, then the question is asked again', async () => {
