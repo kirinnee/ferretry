@@ -395,7 +395,7 @@ export function AddRuntimeForm({
                   className="mt-1 shrink-0"
                   name={`${id}-harness`}
                   checked={false}
-                  onChange={() => set({ harness: key, login: null, model: null, profile: null })}
+                  onChange={() => set({ harness: key, model: null, profile: null })}
                 />
                 <span className="text-ui font-medium text-fg">{harnessLabel(key)}</span>
               </label>

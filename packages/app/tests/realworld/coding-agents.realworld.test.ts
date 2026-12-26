@@ -5,6 +5,7 @@
  *  - every agent the machine's registry names is a row on the page, in the one tool order, each with its own button;
  *  - a second Antigravity on the one sign-in of this computer takes TWO presses from the page to "Start a ferret": Add runtime on the agent,
  *    Add runtime in the form (both fields come filled in), and the ready page says so;
+ *  - a GLM key (made once) is offered under OpenCode as an account, and one press adds the runtime;
  *  - the buttons have names a screen reader can say, and the keyboard reaches and presses the first one.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
@@ -61,6 +62,25 @@ beforeAll(async () => {
     'harness: antigravity\nlogin: antigravity\nprofile: plain\n',
     { mode: 0o600 },
   );
+  // OpenCode's program is a stand-in too, and a GLM key made once (the secret is a made-up value, nothing leaves the machine).
+  const opencode = join(HOME, 'opencode');
+  await writeFile(opencode, '#!/bin/sh\ncase "$1" in --version) echo 2.1.0; exit 0 ;; esac\nexit 1\n');
+  await chmod(opencode, 0o755);
+  await writeFile(join(config, 'harness-opencode.yaml'), `binary: ${opencode}\n`, { mode: 0o600 });
+  await call('POST', '/v1/secrets', { name: 'ZAI_API_KEY', value: 'made-up-key-not-real' });
+  const staged = await call('POST', '/v1/logins/changes', {
+    kind: 'login.add',
+    id: 'glm',
+    harness: 'claude-code',
+    store: 'environment',
+    preset: 'zai-glm',
+    env: {
+      ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic',
+      ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}',
+    },
+  });
+  if (staged.status === 200)
+    await call('POST', `/v1/logins/changes/${(JSON.parse(staged.text) as { id: string }).id}/apply`, {});
   await sleep(3000);
   const status = JSON.parse((await call('GET', '/v1/config/status')).text) as {
     pending?: { path: string; etag: string }[];
@@ -79,6 +99,20 @@ const add = (agent: string): string =>
   `/settings/runtimes/runtimes#machines/${encodeURIComponent(world.daemonId)}/runtimes/${encodeURIComponent(`add:${agent}`)}`;
 
 describe('the Runtimes page', () => {
+  test('a GLM key made once is an account under OpenCode, and one press adds the runtime', async () => {
+    const { context, page } = await open(sizes[1]);
+    await page.goto(at(add('opencode')));
+    await page.locator('[data-add-runtime-account]').first().waitFor({ timeout: 30_000 });
+    const accounts = await page
+      .locator('[data-add-runtime-account]')
+      .evaluateAll(all => all.map(node => node.getAttribute('data-add-runtime-account')));
+    expect(accounts).toContain('glm');
+    await page.locator('[data-add-runtime-account="glm"] input').check();
+    await page.locator('[data-change-submit]').click();
+    await page.locator('[data-add-runtime-start]').waitFor({ timeout: 20_000 });
+    await context.close();
+  });
+
   for (const size of sizes) {
     test(`at ${size.name}: every agent of the registry is on it, in the one order, each with a named button`, async () => {
       const { context, page } = await open(size);
