@@ -17,6 +17,7 @@ import {
   panePending,
   entryOfKey,
   QuestionAsks,
+  rememberQuestionFiles,
   questionEntry,
   writeAskedQuestion,
   writeProjectedQuestion,
@@ -43,6 +44,15 @@ export default {
     const { kernel, ferrets, asks, clock } = f;
     /** The one lane of each ferret's `question.json`: its writer, the exact-id clear and the withdrawal (r4 #2). */
     const questionSerial = new KeyedSerialExecutor();
+    /**
+     * `question.json` and `question-answered.json` are written by this process alone (the writer, the exact-id clear, the
+     * withdrawal and the answer stamp all go through this port), so their reads are remembered per ferret: the idle look
+     * of a resting ferret then reads neither file from disk. Everything else passes straight through.
+     * The reads that sweep EVERY ferret (the Agenda's reconcile and the answer lookup) use the port itself, so a stopped ferret
+     * holds nothing in memory.
+     */
+    const remembered = rememberQuestionFiles(kernel.state);
+    const questionState = remembered.state;
     /** The Agenda's card for each stored question (Asks' source `question`), for either harness: one path. */
     const questionAsks = new QuestionAsks(
       asks,
@@ -67,7 +77,7 @@ export default {
         kernel.log.warn(`conversation could not ${what} the agenda item of a question: ${String(error)}`);
     /** The card of the exact question now stored, raised once (idempotent), after the question is durable. */
     const raiseQuestionAsk = async (ferret: string, toolUseId: string): Promise<void> => {
-      const read = await kernel.state.read(QUESTION_STATE, ferret);
+      const read = await questionState.read(QUESTION_STATE, ferret);
       if (read.ok && read.value?.toolUseId === toolUseId)
         await questionAsks.raise(ferret, read.value).catch(askFailure('raise'));
     };
@@ -84,7 +94,7 @@ export default {
     const closeIfReplaced = (ferret: string, toolUseId: string): void => {
       if (!deferred.delete(applyingKey(ferret, toolUseId))) return;
       void (async () => {
-        const read = await kernel.state.read(QUESTION_STATE, ferret);
+        const read = await questionState.read(QUESTION_STATE, ferret);
         if (!read.ok || read.value?.toolUseId === toolUseId) return;
         await questionAsks.close(ferret, toolUseId, 'answered').catch(askFailure('close'));
       })().catch(askFailure('close'));
@@ -221,7 +231,7 @@ export default {
 
     /** `question.json`: the question the ferret is waiting on, as the harness asked it (written where the transcript is read). */
     const askedQuestion = async (ferret: string): Promise<Question | undefined> => {
-      const read = await kernel.state.read(QUESTION_STATE, ferret);
+      const read = await questionState.read(QUESTION_STATE, ferret);
       if (!read.ok || read.value === undefined) return undefined;
       // The transcript it was proved against stays in the file: the route and the port answer the question only.
       const { transcript: _proof, conversation: _conversation, ...question } = read.value;
@@ -236,7 +246,7 @@ export default {
      * `question.json` is the commit point. Its failures are the route's refusals (`SessionAnswerError`).
      */
     const answering = buildQuestionAnswering({
-      state: kernel.state,
+      state: questionState,
       ferrets,
       questionLane: questionSerial,
       // Its own queue: the answered clear re-enters the question lane, which an answer must not hold across the drive.
@@ -266,18 +276,18 @@ export default {
         return id === undefined ? undefined : await ferrets.harness?.(id);
       },
       current: async ferret => {
-        const read = await kernel.state.read(QUESTION_STATE, ferret);
+        const read = await questionState.read(QUESTION_STATE, ferret);
         return read.ok ? read.value : undefined;
       },
       lastAnswered: async ferret => {
-        const read = await kernel.state.read(QUESTION_ANSWERED_STATE, ferret);
+        const read = await questionState.read(QUESTION_ANSWERED_STATE, ferret);
         // Unreadable is missing evidence, never "nothing was answered": the look decides nothing and tries again.
         if (!read.ok) throw new Error('the answered stamp is unreadable');
         return read.value?.toolUseId;
       },
       write: async (ferret, payload, askedAt, transcript) =>
-        await writeAskedQuestion(kernel.state, questionSerial, ferret, payload, askedAt, transcript),
-      clear: async (ferret, toolUseId) => await clearAskedQuestion(kernel.state, questionSerial, ferret, toolUseId),
+        await writeAskedQuestion(questionState, questionSerial, ferret, payload, askedAt, transcript),
+      clear: async (ferret, toolUseId) => await clearAskedQuestion(questionState, questionSerial, ferret, toolUseId),
       // A Codex ferret's question is in its transcript (the reading feature reads it).
       transcriptEvents: async (ferret, limit) =>
         await built(f.late.reading, 'reading half').questionEvents(ferret, limit),
@@ -285,7 +295,7 @@ export default {
       paneForm: panePending(ferrets),
       writeProjected: async (ferret, pending, askedAt, conversation) =>
         await writeProjectedQuestion(
-          kernel.state,
+          questionState,
           questionSerial,
           ferret,
           pending,
@@ -352,8 +362,8 @@ export default {
       // The ferret stopped or went away: the question it was asking is withdrawn, so `question.json` goes.
       withdraw: async ferret => {
         questionWatch.forget(ferret);
-        const stored = await kernel.state.read(QUESTION_STATE, ferret);
-        await clearAskedQuestion(kernel.state, questionSerial, ferret);
+        const stored = await questionState.read(QUESTION_STATE, ferret);
+        await clearAskedQuestion(questionState, questionSerial, ferret).finally(() => remembered.forget(ferret));
         // Only the question that was stored when the withdrawal began: a newer one is its own.
         if (stored.ok && stored.value !== undefined)
           await closeQuestionAsk(ferret, stored.value.toolUseId, 'withdrawn');
