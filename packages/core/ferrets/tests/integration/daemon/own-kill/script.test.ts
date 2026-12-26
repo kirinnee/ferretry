@@ -92,6 +92,14 @@ const stateOf = (pid: number): string | undefined => {
 };
 const alive = (pid: number): boolean => stateOf(pid) !== undefined && stateOf(pid) !== 'Z';
 const commOf = (pid: number): string => readFileSync(`/proc/${String(pid)}/comm`, 'utf8').trim();
+/**
+ * Waits (up to 8 s) until `done` holds. A signal is sent at once, but a process ends when the machine next runs it: under load a fixed
+ * pause of 100-200 ms is sometimes not enough, so a row that expects a process to be gone waits for that, and a row that expects one
+ * to live keeps its pause (a signal wrongly sent shows up in it). It only waits: the assertion that follows is the same.
+ */
+const within = (done: () => boolean): void => {
+  for (let tries = 0; tries < 160 && !done(); tries += 1) Bun.sleepSync(50);
+};
 const startOf = (pid: number): string => {
   const line = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
   return (
@@ -134,6 +142,37 @@ const tree = (pid: number, expected: number): number[] => {
     Bun.sleepSync(50);
   }
   throw new Error('the made-up tree did not appear');
+};
+/**
+ * Every process below `pid` once EACH of them carries its final name: a child that has forked and not yet exec'd is still named for
+ * its parent (`sh` for the `sleep` it is about to become), so a look at the count alone can catch `sh, bun, sh, sh`. `names` are
+ * met in this order, or compared sorted when `sorted` is set (siblings come in no fixed order). Waits up to 10 s, then says what it saw.
+ */
+const treeNamed = (pid: number, names: readonly string[], sorted = false): number[] => {
+  const want = sorted ? [...names].sort() : [...names];
+  let seen = 'nothing';
+  for (let tries = 0; tries < 200; tries += 1) {
+    const all: number[] = [];
+    const walk = (p: number): void => {
+      for (const c of childrenOf(p)) {
+        all.push(c);
+        walk(c);
+      }
+    };
+    walk(pid);
+    const got = all.map(p => {
+      try {
+        return commOf(p);
+      } catch {
+        return '?';
+      }
+    });
+    seen = got.join(', ');
+    const compared = sorted ? [...got].sort() : got;
+    if (compared.length === want.length && compared.every((name, at) => name === want[at])) return all;
+    Bun.sleepSync(50);
+  }
+  throw new Error(`the made-up tree did not take its final names: wanted ${want.join(', ')}, saw ${seen}`);
 };
 /** Starts `argv` as the child of a made-up tmux server, as a pane's first process is. Answers that child's pid. */
 const underTmux = (argv: readonly string[], env?: Record<string, string>): number => {
@@ -245,7 +284,8 @@ function runBelowHarness(
   const printed = [...(options.includeHarness === false ? [] : [head]), caller, ...matched];
   writeFileSync(f.out, printed.map(p => `${String(p)}\n`).join(''));
   writeFileSync(go, '');
-  for (let i = 0; i < 200 && !existsSync(done); i += 1) Bun.sleepSync(50);
+  // the shell creates `done` (the redirect) a moment BEFORE it writes the exit code into it: an empty file is not an answer yet
+  for (let i = 0; i < 200 && !(existsSync(done) && readFileSync(done, 'utf8').trim() !== ''); i += 1) Bun.sleepSync(50);
   return {
     code: Number(readFileSync(done, 'utf8').trim()),
     err: existsSync(errFile) ? readFileSync(errFile, 'utf8').trim() : '',
@@ -270,6 +310,7 @@ test('with 19 strangers around, only the ferret’s own are sent a signal, and t
   expect(result.code).toBe(1);
   expect(result.pgrepFirst).toBe('-f -- nothing');
   Bun.sleepSync(150);
+  within(() => own.every(p => !p.alive()));
   expect(own.map(p => p.alive())).toEqual([false, false]);
   expect([...others, ...nonFerret].every(p => p.alive())).toBe(true);
 });
@@ -280,6 +321,7 @@ test('all matches own and a signal sent: silent, exit 0; no match: silent, exit 
   place(mine.pid, ownPath());
   expect(run(PKILL, ['-9', 'vite'], [mine.pid])).toMatchObject({ code: 0, err: '' });
   Bun.sleepSync(100);
+  within(() => !mine.alive());
   expect(mine.alive()).toBe(false);
   expect(run(PKILL, ['vite'], [])).toMatchObject({ code: 1, err: '' });
 });
@@ -370,6 +412,7 @@ test('signal names: SIG is cut, a made-up one is refused before any signal', () 
   place(a.pid, ownPath());
   expect(run(PKILL, ['-SIGTERM', 'x'], [a.pid])).toMatchObject({ code: 0, err: '' });
   Bun.sleepSync(100);
+  within(() => !a.alive());
   expect(a.alive()).toBe(false);
   const b = sleeper();
   place(b.pid, ownPath());
@@ -436,12 +479,13 @@ test('below a non-shell harness: its direct non-shell children are spared with a
     '-e',
     'const { spawn } = require("node:child_process"); spawn("sleep", ["58"]); spawn("sh", ["-c", "sleep 57 & wait"]); setInterval(() => {}, 1000);',
   ]);
-  const below = tree(head, 3);
+  const below = treeNamed(head, ['sleep', 'sh', 'sleep'], true);
   harness([head]);
   for (const pid of below) place(pid, ownPath());
   const result = run(PKILL, ['x'], [head, ...below]);
   Bun.sleepSync(150);
   // the helper `sleep 58` lives; the shell tool command and the `sleep 57` under it were sent TERM
+  within(() => below.filter(alive).length === 1);
   expect(below.filter(alive).map(commOf)).toEqual(['sleep']);
   expect(result.err).toBe('Sent TERM to 2 of yours. Left 2 that keep this ferret running.');
   expect(alive(head)).toBe(true);
@@ -456,13 +500,14 @@ test('a wrapper that is a shell and does not exec: the wrapper and the harness b
     'bun -e \'require("node:child_process").spawn("sh", ["-c", "sleep 57 & wait"]); setInterval(() => {}, 1000);\' & wait\n',
   );
   const head = underTmux(['sh', '-c', `sh ${inner} & wait`]);
-  const below = tree(head, 4);
+  const below = treeNamed(head, ['sh', 'bun', 'sh', 'sleep']);
   harness([head]);
   for (const pid of below) place(pid, ownPath());
   expect(below.map(commOf)).toEqual(['sh', 'bun', 'sh', 'sleep']);
   const result = run(PKILL, ['x'], [head, ...below]);
   Bun.sleepSync(150);
   expect(result.err).toBe('Sent TERM to 2 of yours. Left 3 that keep this ferret running.');
+  within(() => below.filter(alive).length === 2);
   expect(below.map(alive)).toEqual([true, true, false, false]);
   expect(alive(head)).toBe(true);
 });
@@ -478,13 +523,14 @@ test('a harness installed with npm (node -> codex -> shell): codex is the harnes
     '-e',
     `require("node:child_process").spawn("${codexCopy}", ["-c", "sleep 58 & sh -c 'sleep 56 & wait' & wait"]); setInterval(() => {}, 1000);`,
   ]);
-  const below = tree(head, 4);
+  const below = treeNamed(head, ['codex', 'sh', 'sleep', 'sleep'], true);
   harness([head]);
   for (const pid of below) place(pid, ownPath());
   expect(below.map(commOf).sort()).toEqual(['codex', 'sh', 'sleep', 'sleep']);
   const result = run(PKILL, ['x'], [head, ...below]);
   Bun.sleepSync(150);
   // codex and the helper sleep live (spared with everything codex runs for itself that is no shell); the shell and its sleep were sent TERM
+  within(() => below.filter(alive).length === 2);
   expect(below.filter(alive).map(commOf).sort()).toEqual(['codex', 'sleep']);
   expect(result.err).toBe('Sent TERM to 2 of yours. Left 3 that keep this ferret running.');
   expect(alive(head)).toBe(true);
@@ -497,6 +543,7 @@ test('after a Restart CLI, a leftover of the OLD scope (parent not tmux) is no h
   const today = harness();
   const result = run(PKILL, ['dev-server'], [today, leftover.pid]);
   Bun.sleepSync(120);
+  within(() => !leftover.alive());
   expect(leftover.alive()).toBe(false);
   expect(alive(today)).toBe(true);
   expect(result.err).toBe('Sent TERM to 1 of yours. Left 1 that keeps this ferret running.');
@@ -522,6 +569,7 @@ test('a 0 entry (Codex’s own pid namespace) beside visible processes with no r
   const result = run(PKILL, ['-9', 'dev-server'], [stray.pid]);
   expect(result).toMatchObject({ code: 0, err: '' });
   Bun.sleepSync(120);
+  within(() => !stray.alive());
   expect(stray.alive()).toBe(false);
 });
 
@@ -541,6 +589,7 @@ test('Codex’s sandbox: a scope that lists only 0 (processes outside our pid na
   place(mine.pid, ownPath());
   expect(run(PKILL, ['-9', 'vite'], [mine.pid])).toMatchObject({ code: 0, err: '' });
   Bun.sleepSync(120);
+  within(() => !mine.alive());
   expect(mine.alive()).toBe(false);
 });
 
@@ -562,6 +611,7 @@ test('an id that begins with t hides no harness scope, and a terminal’s scope 
   expect(result.err).toBe('Sent TERM to 1 of yours. Left 1 that keeps this ferret running.');
   Bun.sleepSync(120);
   expect(alive(pid)).toBe(true);
+  within(() => !stray.alive());
   expect(stray.alive()).toBe(false);
 });
 
@@ -577,6 +627,7 @@ test('from the harness’s own Bash, with something else sent, the harness above
   const result = runBelowHarness(['common'], [mine.pid]);
   expect(result).toMatchObject({ code: 0, err: '' });
   Bun.sleepSync(120);
+  within(() => !mine.alive());
   expect(mine.alive()).toBe(false);
 });
 
@@ -589,7 +640,7 @@ test('a child of this home’s daemon in the daemon’s own cgroup is the daemon
   noHarness();
   harness();
   const daemon = underTmuxFree(['sh', '-c', 'sleep 56 & sleep 55 & wait']);
-  const [host, other] = tree(daemon, 2);
+  const [host, other] = treeNamed(daemon, ['sleep', 'sleep']);
   if (host === undefined || other === undefined) throw new Error('no children');
   writeScripts({ pid: daemon, start: startOf(daemon) });
   try {
@@ -599,6 +650,7 @@ test('a child of this home’s daemon in the daemon’s own cgroup is the daemon
     const result = run(PKILL, ['x'], [daemon, host, other]);
     Bun.sleepSync(120);
     expect(alive(daemon) && alive(host)).toBe(true);
+    within(() => !alive(other));
     expect(alive(other)).toBe(false);
     expect(result.err).toBe('Sent TERM to 1 of yours. Left 2 that keep this ferret running.');
   } finally {

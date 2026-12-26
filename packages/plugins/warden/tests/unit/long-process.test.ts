@@ -355,3 +355,163 @@ describe('screen-only looks between whole ones (a look every 15 s, the whole loo
     expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 45_000, false)).toBe(false);
   });
 });
+
+describe('a command put in the background ends the turn it began in', () => {
+  /** Claude Code 2.1.353: a command over 2 minutes goes to the background, the turn ends and the screen says other words (jayde's walk). */
+  const turnScreen = 'running tests\n* Cogitating... (esc to interrupt)';
+  const restScreen = 'Running in the background (1 shell still running)\n> ';
+  const walk = (screenAt: (minute: number) => string, cpu: (minute: number) => number) => {
+    let state: LongState | undefined;
+    const at = (minute: number, phase: string) => {
+      const step = stepLongProcess({
+        state,
+        key: 'pid:1276175',
+        nowMs: T0 + minute * MIN,
+        facts: { cpuSeconds: cpu(minute), screen: screenAt(minute) },
+        argv: 'sleep',
+        declared: false,
+        phase,
+      });
+      state = step.state;
+      return step;
+    };
+    return at;
+  };
+  it('a dead sleep: the baseline is taken again at the turn end, look 1 reads dead and the word comes at look 2 (45 min)', () => {
+    const at = walk(
+      minute => (minute < 2 ? turnScreen : restScreen),
+      () => 1,
+    );
+    at(0, 'working');
+    at(2, 'your-turn');
+    const first = at(15, 'your-turn');
+    expect(first.kind === 'looked' && first.reading).toBe('dead');
+    expect(at(45, 'your-turn').kind).toBe('sure');
+  });
+  it('a command that prints after the turn ended is still real', () => {
+    const at = walk(
+      minute => (minute < 2 ? turnScreen : `compiling module-${String(minute)}\n[${String(minute)}/900] building`),
+      () => 1,
+    );
+    at(0, 'working');
+    at(2, 'your-turn');
+    const first = at(15, 'your-turn');
+    expect(first.kind === 'looked' && first.reading).toBe('real');
+  });
+  it('a command that works at the processor is real, whatever the screen', () => {
+    const at = walk(
+      minute => (minute < 2 ? turnScreen : restScreen),
+      minute => minute * 3,
+    );
+    at(0, 'working');
+    at(2, 'your-turn');
+    const first = at(15, 'your-turn');
+    expect(first.kind === 'looked' && first.reading).toBe('real');
+  });
+  it('the turn state changing AFTER the first look does not take the baseline again', () => {
+    const at = walk(
+      minute => (minute < 20 ? turnScreen : restScreen),
+      () => 1,
+    );
+    at(0, 'working');
+    at(15, 'working');
+    at(16, 'your-turn');
+    const second = at(45, 'your-turn');
+    expect(second.kind === 'looked' && second.reading).toBe('real');
+  });
+});
+
+describe('a command that only waits for something far away', () => {
+  const quiet = () => ({ cpuSeconds: 1, screen: 'waiting for the run to finish\n> ' });
+  it('a program named watch keeps the longer window: nothing is told at 45 minutes, the word comes at 90', () => {
+    const steps = run([0, 30, 90], quiet, 'watch');
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+  });
+  it('gh (a CI run of an hour is ordinary) has the longer window too: nothing at 45 minutes', () => {
+    const steps = run([0, 30, 90], quiet, 'gh');
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+  });
+  it('a far wait of an ordinary program (ssh to a slow job) is told at 45 minutes, saying it may only wait elsewhere', () => {
+    const steps = run([0, 15, 45], quiet, 'ssh');
+    const last = steps[2]?.step;
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+    expect(last?.kind === 'sure' && last.sentence).toContain('it only waits for something elsewhere');
+  });
+});
+
+describe('a gap between whole looks does not make the service forget the command', () => {
+  // jayde's second walk (a busy server, an idle ferret): the whole looks came more than two minutes apart now and then, the kept answer
+  // had run out, the command was forgotten and began again, so look 1 came every 15 minutes and look 2 never.
+  const whole = { subprocessKey: 'pid:9', pane: 'sleeping', treeCpuMs: 1000, subprocessName: 'sleep' };
+  const screenOnly = { pane: 'sleeping' };
+  it('a screen-only look after the kept answer ran out stops holding but keeps the state: the word still comes at look 2', async () => {
+    const told: string[] = [];
+    const service = new LongProcessService({
+      tell: async input => {
+        told.push(input.sentence);
+        return true;
+      },
+    });
+    const at = async (minute: number, sample: Parameters<typeof service.look>[1]) =>
+      await service.look({ id: 'a', mode: 'auto' }, sample, T0 + minute * MIN, false);
+    await at(0, whole);
+    await at(5, screenOnly);
+    await at(15, whole);
+    await at(20, screenOnly);
+    await at(45, whole);
+    expect(told.length).toBe(1);
+  });
+  it('a whole look that says no command runs still forgets it', async () => {
+    const service = new LongProcessService({ tell: async () => true });
+    await service.look({ id: 'a' }, whole, T0, false);
+    await service.look({ id: 'a' }, { subprocessAlive: false }, T0 + MIN, false);
+    const again = await service.look({ id: 'a' }, whole, T0 + 16 * MIN, false);
+    expect(again).toBe(true);
+  });
+});
+
+describe('a command that is not the youngest at every look keeps its looks', () => {
+  // Terminals names the YOUNGEST running command: every short one Claude starts (a status line, a hook) is the youngest for one look.
+  const sleeping = { subprocessKey: 'pid:9', pane: 'sleeping', treeCpuMs: 1000, subprocessName: 'sleep' };
+  const blip = (minute: number) => ({
+    subprocessKey: `pid:${String(100 + minute)}`,
+    pane: 'sleeping',
+    treeCpuMs: 20,
+    subprocessName: 'sh',
+  });
+  const walk = async (sampleAt: (minute: number) => Parameters<LongProcessService['look']>[1], minutes: number) => {
+    const told: string[] = [];
+    const states: string[] = [];
+    const service = new LongProcessService({
+      tell: async input => {
+        told.push(input.sentence);
+        return true;
+      },
+      noteState: (_what, detail) => void states.push(detail.why),
+    });
+    for (let minute = 0; minute <= minutes; minute += 1)
+      await service.look({ id: 'a', mode: 'auto' }, sampleAt(minute), T0 + minute * MIN, false);
+    return { told, states };
+  };
+  it('a dead sleep with a younger command seen every few minutes is still told at look 2 (45 minutes)', async () => {
+    const { told } = await walk(minute => (minute % 5 === 2 ? blip(minute) : sleeping), 50);
+    expect(told.length).toBe(1);
+    expect(told[0]).toContain('`sleep`');
+  });
+  it('one look that sees no command in between changes nothing', async () => {
+    const { told } = await walk(minute => (minute === 20 || minute === 30 ? { subprocessAlive: false } : sleeping), 50);
+    expect(told.length).toBe(1);
+  });
+  it('a command really gone says nothing', async () => {
+    const { told } = await walk(minute => (minute < 10 ? sleeping : { subprocessAlive: false }), 120);
+    expect(told).toEqual([]);
+  });
+  it('one that comes back after the parking time begins again: no word at 45 minutes', async () => {
+    const { told } = await walk(minute => (minute > 0 && minute < 20 ? { subprocessAlive: false } : sleeping), 50);
+    expect(told).toEqual([]);
+  });
+  it('the journal says why a state started, went aside or came back', async () => {
+    const { states } = await walk(minute => (minute === 3 ? blip(minute) : sleeping), 6);
+    expect(states).toEqual(['new command', 'another command', 'new command', 'another command', 'came back']);
+  });
+});

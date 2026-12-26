@@ -49,11 +49,12 @@ export const leadLinesWiring = (needs: LeadLinesNeeds): LeadLinesWiring => {
       await tell(lead, line, sendId);
     },
     note: needs.note,
-    ask: async (task, held, stop, kept) => {
-      const topic = await topicOf(task);
-      if (topic === null) throw new Error('it has no topic');
-      return await asks.ask(task, held, topic, stop, { ferret: await spokenName(needs.names, task.owner), kept });
-    },
+    // A task asked about while topics were off lies on none, also when they are on again: the question is raised all the same.
+    ask: async (task, held, stop, kept) =>
+      await asks.ask(task, held, await topicOf(task), stop, {
+        ferret: await spokenName(needs.names, task.owner),
+        kept,
+      }),
     close: async key => await asks.close(key),
     warn: message => needs.diagnostics.warn(message),
   });

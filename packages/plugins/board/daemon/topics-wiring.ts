@@ -36,8 +36,8 @@ export const assembleTopics = (input: {
 export interface BoardTopics {
   /** What still runs on a topic, for Asks' pruning (`topic.activity:board`). */
   readonly activity: TopicActivitySource;
-  /** `loops.v1.watch-started`: a watch now runs on this task, so the topic it hangs on is brought back if it was archived. Never rejects. */
-  readonly watchStarted: (task: TaskId) => Promise<void>;
+  /** `board.task-work-started`: something now works on this task, so the topic it hangs on is brought back if it was archived. Never rejects. */
+  readonly workStarted: (task: TaskId) => Promise<void>;
 }
 
 /** A card put on a topic wakes it (an archived topic is open again); an Asks without topics has nothing to wake. */
@@ -51,5 +51,5 @@ export const topicsWiring = (
   store: { readonly wakeTopicOf: (id: TaskId) => Promise<void> },
 ): BoardTopics => ({
   activity: boardTopicActivity(db),
-  watchStarted: async task => await store.wakeTopicOf(task),
+  workStarted: async task => await store.wakeTopicOf(task),
 });

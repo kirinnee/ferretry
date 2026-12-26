@@ -5,7 +5,10 @@
  *
  * - Core pieces are never switched.
  * - Turning one off names what NEEDS it first; turning one on names what it needs that is off.
- * - Board and Agenda ride one `work` switch: turning either on turns `work` on, so both start.
+ * - Board, Agenda and Topics are three independent plugins that share one `work` line: turning one on turns `work` on AND
+ *   writes an `off` line for each of the other two that was not on, so only the one asked for starts. Turning one of those
+ *   on later turns its line to `on`.
+ * - A plugin that starts off (`Manifest.startsOff`) is off without a line, so turning it on writes one.
  * - `plugins.yaml` is edited key by key, so a person's comments stay.
  */
 import { z } from 'zod';
@@ -108,10 +111,8 @@ export type SwitchPlan =
       readonly kind: 'ok';
       /** What is written: the plugin and what its switch takes with it (dependents off, needs on). */
       readonly ids: readonly string[];
-      /** What is said to start or stop: `ids`, plus Board and Agenda together when Work comes on. */
+      /** What is said to start or stop: always `ids`, the plugins asked for (a work plugin never brings another with it). */
       readonly shown: readonly string[];
-      /** Turning a work plugin on turns Work on, so both work plugins start. */
-      readonly together: boolean;
     }
   | { readonly kind: 'refused'; readonly refusal: SwitchRefusal };
 
@@ -143,8 +144,7 @@ export function planSwitch(request: SwitchRequest): SwitchPlan {
       return { kind: 'refused', refusal: { kind: 'needs-off', title: subject.title, ids: off } };
     ids.push(...off);
   }
-  const together = to === 'on' && ids.some(id => WORK_PLUGINS.includes(id));
-  return { kind: 'ok', ids, shown: together ? [...new Set([...WORK_PLUGINS, ...ids])] : ids, together };
+  return { kind: 'ok', ids, shown: ids };
 }
 
 /**
@@ -156,23 +156,41 @@ export type SwitchedText =
   | { readonly kind: 'same' }
   | { readonly kind: 'text'; readonly text: string };
 
+/** Which plugins are off without a line of their own; without this answer, none is. */
+export type StartsOff = (id: string) => boolean;
+const noneStartsOff: StartsOff = () => false;
+
 /** The file with `ids` turned `to`: only the keys that change. */
-function switchedFile(before: PluginsFile, ids: readonly string[], to: 'on' | 'off'): PluginsFile {
+function switchedFile(
+  before: PluginsFile,
+  ids: readonly string[],
+  to: 'on' | 'off',
+  startsOff: StartsOff,
+): PluginsFile {
   let work = before.work;
   const plugins = { ...before.plugins };
   for (const id of ids) {
     if (to === 'on') {
-      if (WORK_PLUGINS.includes(id)) work = 'on';
-      if (plugins[id] === 'off') plugins[id] = 'on';
+      if (WORK_PLUGINS.includes(id) && work !== 'on') {
+        // Work comes on for the first time: the other work plugins were off with it, so each stays off by its own line.
+        work = 'on';
+        for (const other of WORK_PLUGINS) if (!ids.includes(other)) plugins[other] = 'off';
+      }
+      if (plugins[id] === 'off' || (plugins[id] === undefined && startsOff(id))) plugins[id] = 'on';
     } else if (!(WORK_PLUGINS.includes(id) && work !== 'on')) plugins[id] = 'off';
   }
   return { ...before, ...(work === undefined ? {} : { work }), plugins };
 }
 
-export function switchedPluginsText(existing: string, ids: readonly string[], to: 'on' | 'off'): SwitchedText {
+export function switchedPluginsText(
+  existing: string,
+  ids: readonly string[],
+  to: 'on' | 'off',
+  startsOff: StartsOff = noneStartsOff,
+): SwitchedText {
   const before = parsePluginsFile(existing);
   if (before === undefined) return { kind: 'unreadable' };
-  const after = switchedFile(before, ids, to);
+  const after = switchedFile(before, ids, to, startsOff);
   if (sameConfigValue(before, after)) return { kind: 'same' };
   return { kind: 'text', text: editConfigText(existing, after, before, undefined) };
 }
@@ -229,9 +247,14 @@ export function simpleModePlan(plugins: readonly SimpleModeSubject[]): SimpleMod
  * is only THIS switch's when the version in effect does not say so already; otherwise the held part is some other change.
  * `false` when nothing is in effect or it is not a `plugins.yaml`.
  */
-export function inEffectSays(written: unknown, ids: readonly string[], to: 'on' | 'off'): boolean {
+export function inEffectSays(
+  written: unknown,
+  ids: readonly string[],
+  to: 'on' | 'off',
+  startsOff: StartsOff = noneStartsOff,
+): boolean {
   const parsed = PluginsFileSchema.safeParse(written ?? {});
-  return parsed.success && sameConfigValue(parsed.data, switchedFile(parsed.data, ids, to));
+  return parsed.success && sameConfigValue(parsed.data, switchedFile(parsed.data, ids, to, startsOff));
 }
 
 // ─── the wire of `POST /v1/plugins/switch` ──────────────────────────────────────────────────────────────────────────
@@ -255,7 +278,7 @@ export const PluginSwitchAnswerSchema = z.strictObject({
   to: z.enum(['on', 'off']),
   /** What was written: the plugin and what its switch took with it. */
   ids: z.array(z.string()),
-  /** What starts or stops: `ids`, with Board and Agenda together when Work comes on. */
+  /** What starts or stops: the plugins asked for, `ids`. */
   shown: z.array(z.string()),
   restartNeeded: z.boolean(),
   etag: z.string().optional(),

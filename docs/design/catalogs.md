@@ -120,7 +120,7 @@ sequenceDiagram
     actor Owner
     participant OA as Owner's app
     participant A as Daemon A (publisher)
-    Owner->>OA: Skills tab, Add to registry, Kirin's skills
+    Owner->>OA: Skills tab, Add to registry, Sam's skills
     OA->>A: POST /v1/registries/:id/items/preview (source skill)
     A-->>OA: every file members will see, findings (raw-key-looking values refused)
     Owner->>OA: Add
@@ -129,7 +129,7 @@ sequenceDiagram
     Owner->>OA: Share, member Alice, 1 day, single use
     OA->>A: POST /v1/registry-shares
     A-->>OA: 403 step-up required (act share-registry)
-    OA->>Owner: Confirm with your passkey to share Kirin's skills
+    OA->>Owner: Confirm with your passkey to share Sam's skills
     OA->>A: passkey assertion, then the retry
     A->>A: store SHA-256 of the code only
     A-->>OA: shareId, code, link, expiresAt (the code is shown ONCE)
@@ -143,7 +143,7 @@ sequenceDiagram
   drawn locally, never announced to a screen reader, never persisted, never screenshotted for real.
 - **"Only can be read once"** (the owner's words) means two things here. The owner's screen shows the
   code once (the daemon keeps a hash, so there is nothing to show again). And it redeems once.
-- A share can name an **existing** member ("share Kirin's MCP setups with Alice too") or a **new** one.
+- A share can name an **existing** member ("share Sam's MCP setups with Alice too") or a **new** one.
 
 ### 2.2 Join: a new person opens the link
 
@@ -165,7 +165,7 @@ sequenceDiagram
     A-->>App: joined (memberId, keyId, label, registries, carriers, passkey window)
     A--xApp: session closes (one attempt per session)
     App->>A: new session, member record signed by the member key
-    App->>Alice: Add a passkey for Kirin's skills on kirin-box
+    App->>Alice: Add a passkey for Sam's skills on studio-box
     App->>A: POST /v1/shared/passkeys/options, then /v1/shared/passkeys
     App->>A: GET /v1/shared/registries/:id/manifest and the items
     App->>App: verify signatures, save the subscription and the offline copy
@@ -223,7 +223,7 @@ sequenceDiagram
         App->>A: GET only the item versions whose digest is new
         App->>IDB: replace the manifest, add bundles, drop withdrawn ones
     else A unreachable
-        App->>App: keep the copy, say Last checked 3 hours ago, kirin-box is offline
+        App->>App: keep the copy, say Last checked 3 hours ago, studio-box is offline
     end
 ```
 
@@ -294,12 +294,12 @@ sequenceDiagram
 
 Each install records **provenance** on what it wrote: `installedFrom: { publisher, publisherName,
 registryId, itemId, version, digest }`, beside Clone's `clonedFrom`. The Skills and MCP tabs show
-"From Kirin's skills (kirin-box)". Unlike Clone's `clonedFromDaemon`, the publisher here is
+"From Sam's skills (studio-box)". Unlike Clone's `clonedFromDaemon`, the publisher here is
 **verified by B**, not reported by the browser.
 
 **When A is offline:** the app installs from its offline copy. B's checks are exactly the same,
 because the signature does not care which road the bytes took. The review adds one line: _"Copy saved
-3 hours ago. kirin-box could not be reached, so a newer version or a withdrawal may exist."_ An item
+3 hours ago. studio-box could not be reached, so a newer version or a withdrawal may exist."_ An item
 the subscriber never synced cannot be installed until A is back.
 
 **Subscribers with no daemon of their own** can still browse, read every file, copy text and download
@@ -345,7 +345,7 @@ sequenceDiagram
     A-->>App: sealed member-revoked (proof checked first, so this is no oracle)
     App->>App: mark the subscription Access ended, drop the offline copy, delete the member key
     App->>PM: signalUnknownCredential(rpId, credentialId) for each member passkey
-    App->>Alice: Your access to Kirin's skills on kirin-box ended
+    App->>Alice: Your access to Sam's skills on studio-box ended
 ```
 
 - **The order matches device revocation** ([../pairing.md](../pairing.md#revoking)): write first,
@@ -355,7 +355,7 @@ sequenceDiagram
   guessing ids still gets one uniform `4403`.
 - **The passkey.** WebAuthn's `PublicKeyCredential.signalUnknownCredential({ rpId, credentialId })`
   asks the passkey manager to hide or delete it (Chromium has it; not every browser does yet). Where it is missing, the app says:
-  _"You can delete the passkey named 'Alice · Kirin's skills · kirin-box' from your password manager."_
+  _"You can delete the passkey named 'Alice · Sam's skills · studio-box' from your password manager."_
   The app stores member passkey credential ids for exactly this reason. They are not secret.
 - **Narrower revokes:** remove one browser (one key and its passkeys), remove one registry from a member,
   end an unused share code early. Removing the **last** registry from a member leaves an empty member
@@ -526,7 +526,7 @@ the same app.
 
 - `user.id` = the **member id**, so every passkey of one member files under one person.
 - `user.name` / `user.displayName` = **"‹member label› · ‹registry or 'N registries'› · ‹daemon name›"**,
-  for example "Alice · Kirin's skills · kirin-box". The passkey manager shows the RP as "Ferretry"
+  for example "Alice · Sam's skills · studio-box". The passkey manager shows the RP as "Ferretry"
   and this line under it, so a person with five shares can tell them apart.
 - Rules: one passkey per member key inside its 10-minute window, more only from inside an unlocked
   member session. The owner can re-open a window at the machine (`fy member passkey-window <member>`,
@@ -541,7 +541,7 @@ the same app.
 ```text
 SharedRegistryManifest = {
   format: "ferretry-catalog-manifest", version: 1,
-  publisher: "fy_daemon_…", publisherName: "kirin-box",
+  publisher: "fy_daemon_…", publisherName: "studio-box",
   registryId: "cat_…", name, description, visibility: "members" | "public",
   revision: <integer, only increases>, issuedAt,
   items: [{ itemId, kind: "skill" | "mcp" | "artifact", name, summary,
@@ -878,7 +878,7 @@ that origin (§2.9).
 └─────────────────────────────────────────────────────────────────┘
 
 ┌ Add "pdf-tools" to a registry ────────────────────────────────────┐
-│ ( ) Kirin's skills      12 items · 3 members                     │
+│ ( ) Sam's skills      12 items · 3 members                       │
 │ ( ) Workshop kit         4 items · public                        │
 │ (•) New registry:  [ Data tools                    ]              │
 │                                                                  │
@@ -900,7 +900,7 @@ with the sentence saying which variable.
 ### 5.2 Share sheet
 
 ```text
-┌ Share "Kirin's skills" ─────────────────────────────────────────┐
+┌ Share "Sam's skills" ─────────────────────────────────────────  ┐
 │ Who is it for?                                                   │
 │   (•) A new person   Name: [ Alice                 ]            │
 │   ( ) Someone already in: [ Bob ▾ ]                              │
@@ -929,16 +929,16 @@ with the sentence saying which variable.
 │ [ + Add more skills ]                                            │
 ├ Add more skills ────────────────────────────────────────────────┤
 │ [ 🔍 pdf                                         ]               │
-│ From:  ☑ Kirin's skills (kirin-box)  ☑ Workshop kit  ☐ Data …   │
+│ From:  ☑ Sam's skills (studio-box)  ☑ Workshop kit  ☐ Data …    │
 │                                                                  │
-│ pdf-tools        v3  Kirin's skills · kirin-box   ● installed v2 │
+│ pdf-tools        v3  Sam's skills · studio-box   ● installed v2  │
 │   Split, merge and OCR PDFs              [ Update… ]             │
 │ pdf-forms        v1  Workshop kit · ana-laptop                   │
 │   Fill PDF forms from JSON               [ Add… ▾ ]              │
 │                                            ├ to this project     │
 │                                            └ to runtime claude-a │
 │                                                                  │
-│ kirin-box is offline · showing the copy from 3 hours ago         │
+│ studio-box is offline · showing the copy from 3 hours ago        │
 │ [ Join a registry… ]  (paste or scan a share link)                │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -949,9 +949,9 @@ The MCP side panel has the same "Add more MCP servers".
 
 ```text
 ┌ Install "github-issues" (MCP) on my-box ────────────────────────┐
-│ From  Kirin's MCP setups · kirin-box  · fy_daemon_q3Xk…          │
+│ From  Sam's MCP setups · studio-box  · fy_daemon_q3Xk…           │
 │       First install from this publisher. Check the fingerprint   │
-│       with Kirin if this matters.                                │
+│       with Sam if this matters.                                  │
 │ Into  runtime claude-a, profile default                          │
 │ Version 2 · sha256:9f2c…                                         │
 │                                                                  │
@@ -975,8 +975,8 @@ is newest each time a ferret starts, so it can change without an update."_
 ### 5.5 Members and revoke
 
 ```text
-┌ Settings › kirin-box › Sharing › Members ───────────────────────┐
-│ Alice                          Kirin's skills, Kirin's MCP       │
+┌ Settings › studio-box › Sharing › Members ──────────────────────┐
+│ Alice                          Sam's skills, Sam's MCP           │
 │   Firefox on a Mac     joined Oct 31 · seen 2h ago · 1 passkey   │
 │   Safari on iPhone     joined Nov 2  · seen 5d ago · 1 passkey   │
 │                         [ Remove this browser ]                  │

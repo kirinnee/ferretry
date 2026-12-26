@@ -1,19 +1,19 @@
 /**
  * THE ITEM'S PARTS ON THE ASK'S PAGE: mounts {@link ItemParts} for a round that carries an item page, wired to the machine. A tick goes to the
  * ticks route; the round is read again when Asks says this ask changed (a tick moves no version, so a second device only learns of his ticks
- * this way) and after any refused tick; a `from-topic` tab draws the topic's page whole (`TopicTabBody`), found in the topic the agenda is on.
+ * this way) and after any refused tick; a `from-topic` tab shows the topic's page whole, found in the topic the agenda is on and drawn by Topics (its panel in this page's slot).
  * The page draws this after the round's own words, so no part is drawn twice.
  */
 
-import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { AsksChangedV2, type TopicReadView } from '@ferretry/core-asks/contract/v2';
+import { ITEM_TOPIC_PAGE_SLOT, type ItemTopicPageSlotProps } from '../../../../contract/index.ts';
 import { type ReactNode, useEffect, useRef } from 'react';
-import { useTopic } from '../../../hooks/use-topic.ts';
+import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-off.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
-import type { TopicReadView } from '../../../lib/topic-read.ts';
-import { Button } from '../../../shell.ts';
-import { TopicTabBody } from '../topic-tab-body.tsx';
+import { readTopic } from '../../../lib/topic-read.ts';
+import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import { ItemParts } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
@@ -61,23 +61,39 @@ function useRoundRefresh(runtime: AgendaRuntime, onRefresh: () => void): void {
 
 /** The parts, with the topic's pages found in the topic the item is on. Read only when the item has a `from-topic` tab. */
 function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: string }) {
-  const { state, reload } = useTopic(props.runtime, topic);
+  const daemon = props.runtime.connection.daemonId;
+  const { state, reload } = useLiveRead(props.runtime.client, topic, readTopic, AsksChangedV2);
   // The page that was there stays while a read fails: one lost read must never replace a page he is reading with a false statement.
   const last = useRef<TopicReadView | undefined>(undefined);
-  if (state.kind === 'ready') last.current = state.topic;
-  const pages = (state.kind === 'ready' ? state.topic : last.current)?.topic.tabs ?? [];
+  if (state.kind === 'ready') last.current = state.value;
+  const pages = (state.kind === 'ready' ? state.value : last.current)?.topic.tabs ?? [];
   return (
     <Parts
       {...props}
       renderTopicTab={tabId => {
         const page = pages.find(each => each.id === tabId);
+        // Always the slot: while the machine's plugins are read again it keeps what it drew, and it says its own reason when it cannot draw.
         if (page !== undefined)
-          return <TopicTabBody docKey={`item:${props.read.id}:topic:${tabId}`} tab={page} tabs={pages} />;
+          return (
+            <PanelSlot
+              daemon={daemon}
+              key={tabId}
+              props={{
+                ...({
+                  tab: page,
+                  tabs: pages,
+                  docKey: `item:${props.read.id}:topic:${tabId}`,
+                } satisfies ItemTopicPageSlotProps),
+              }}
+              slot={ITEM_TOPIC_PAGE_SLOT}
+              subject={topic}
+            />
+          );
         if (state.kind === 'reading') return <p role="status">Reading…</p>;
         if (state.kind === 'gone')
           return (
             <p className="fy-item__line" role="status">
-              This topic is not on this machine any more.
+              This topic can’t be shown here: it is gone, or topics are switched off on this machine.
             </p>
           );
         if (state.kind === 'failed')
@@ -113,9 +129,11 @@ function Parts({
   wordsStay,
   onAsk,
   renderTopicTab,
+  topicNotice,
   topicTabTitle,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
+  readonly topicNotice?: ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
@@ -134,15 +152,28 @@ function Parts({
       pressed={pressed}
       read={read}
       renderTopicTab={renderTopicTab}
+      topicNotice={topicNotice}
       topicTabTitle={topicTabTitle}
       wordsStay={wordsStay}
     />
   );
 }
 
+/** On an item with a topic's page while topics are switched off: what he is asked about is missing here, so it says why. */
+function TopicsOff() {
+  return (
+    <p className="fy-item__line" data-item-topics-off="" role="status">
+      {TOPICS_OFF_PAGE_LINE}
+    </p>
+  );
+}
+
 export function ItemRound(props: ItemRoundProps) {
+  const topicsOff = useTopicsOff(props.runtime.connection.daemonId);
   const page = itemPageOf(props.read);
   if (page === undefined) return null;
+  // Off is said, not read: the machine would answer "no such topic", and that is not true.
+  if (topicsOff) return <Parts {...props} renderTopicTab={() => null} topicNotice={<TopicsOff />} />;
   const topic = topicOf(props.read);
   if (topic !== undefined && page.tabs.some(tab => tab.kind === 'topic')) return <WithTopic {...props} topic={topic} />;
   return <Parts {...props} renderTopicTab={() => null} />;

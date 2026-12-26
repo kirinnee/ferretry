@@ -11,10 +11,10 @@ import { ferretSummary } from '../../../support/app/ferret-view.ts';
 
 ensureDom();
 
-const daemon = () =>
+const daemon = (over: Parameters<typeof ferretSummary>[1] = {}) =>
   fakeClient(
     {
-      'GET /v1/ferrets/:ferretId': call => ferretSummary(call.params['ferretId'] ?? ''),
+      'GET /v1/ferrets/:ferretId': call => ferretSummary(call.params['ferretId'] ?? '', over),
       'GET /v1/ferrets/:ferretId/sends': () => ({ sends: [] }),
       'GET /v1/ferrets/:ferretId/queue': () => ({ messages: [] }),
       'GET /v1/ferrets/:ferretId/question': () => ({ question: null }),
@@ -22,8 +22,11 @@ const daemon = () =>
     'alpha',
   );
 
-const open = async (props: object): Promise<{ mounted: Mounted; client: ReturnType<typeof daemon> }> => {
-  const client = daemon();
+const open = async (
+  props: object,
+  over: Parameters<typeof ferretSummary>[1] = {},
+): Promise<{ mounted: Mounted; client: ReturnType<typeof daemon> }> => {
+  const client = daemon(over);
   const mounted = await mount(
     <ConversationClientProvider client={client}>
       <AgendaConversationPanel {...(props as PanelProps)} />
@@ -54,6 +57,18 @@ describe('the open ask’s conversation (slot agenda.conversation)', () => {
     expect(mounted.container.querySelector('[data-session="f1"]')).not.toBeNull();
     expect(answered).toBe(0);
     await mounted.unmount();
+  });
+
+  test('hands on who gets an answer, for the line above the shut box of a stopped one', async () => {
+    for (const [answersGoTo, line] of [
+      ['ferret', 'Your answer above starts it again'],
+      ['plugin', 'is stopped. To write to it'],
+      [undefined, 'so it takes no messages now'],
+    ] as const) {
+      const { mounted } = await open({ ferret: 'f1', ask: 'A3', answersGoTo }, { state: 'stopped' });
+      expect(mounted.container.querySelector('[data-ask-ferret-ended]')?.textContent).toContain(line);
+      await mounted.unmount();
+    }
   });
 
   test('draws the conversation embedded: not the whole ferret page', async () => {

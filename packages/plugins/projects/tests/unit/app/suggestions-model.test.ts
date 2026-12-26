@@ -87,7 +87,7 @@ describe('suggestedRows', () => {
 describe('suggestionLine', () => {
   const rows = suggestedRows(
     answer([
-      row({ path: '/h/ws/nitroso', kind: 'folder', repoCount: 4, repoNames: ['a', 'b', 'c', 'd'] }),
+      row({ path: '/h/ws/lantern', kind: 'folder', repoCount: 4, repoNames: ['a', 'b', 'c', 'd'] }),
       row({ path: '/h/hosted', tier: 'remote', remote: 'github.com/o/r' }),
       row({ path: '/h/local' }),
       row({ path: '/h/plain', kind: 'recent', tier: 'plain', repoCount: 0, repoNames: [] }),
@@ -107,8 +107,8 @@ describe('suggestionLine', () => {
   });
 
   it('says what a folder of repositories holds', () => {
-    expect(line('/h/ws/nitroso')).toBe('4 repos: a, b, c, d');
-    const one = { ...at('/h/ws/nitroso'), repoCount: 1, repoNames: ['a'] };
+    expect(line('/h/ws/lantern')).toBe('4 repos: a, b, c, d');
+    const one = { ...at('/h/ws/lantern'), repoCount: 1, repoNames: ['a'] };
     expect(suggestionLine(one)).toBe('1 repo: a');
   });
 });

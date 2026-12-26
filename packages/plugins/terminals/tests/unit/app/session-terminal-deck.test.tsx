@@ -51,6 +51,10 @@ const outlastGrace = async (): Promise<void> => {
 
 type Rendered = ReturnType<typeof render>;
 
+/** The element the emulator is opened in: its size, and a place a finger may be listened for (`finger-scroll.test.ts` moves one). */
+const paneOf = (clientWidth: number, clientHeight: number) =>
+  Object.assign(new EventTarget(), { clientWidth, clientHeight });
+
 const buttonNamed = (page: Rendered, label: string) => {
   const found = page.root
     .findAll(node => node.type === 'button')
@@ -83,7 +87,7 @@ const textOf = (node: ReactTestInstance): string =>
  * effect reads.
  */
 const mount = (element: Parameters<typeof render>[0]): Rendered =>
-  render(element, { createNodeMock: () => ({ clientWidth: 800, clientHeight: 400 }) });
+  render(element, { createNodeMock: () => paneOf(800, 400) });
 
 describe('SessionTerminalDeck', () => {
   test('lists the daemon own shells as tabs and opens the first one', async () => {
@@ -1348,7 +1352,7 @@ describe('SessionTerminalDeck on screen', () => {
     const deck = fakeDeck(async () => terminalListing([terminalView(FIRST)]));
     const page = render(
       <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />,
-      { createNodeMock: () => ({ clientWidth: 0, clientHeight: 0 }) },
+      { createNodeMock: () => paneOf(0, 0) },
     );
     await settle();
     const socket = deck.sockets[0];

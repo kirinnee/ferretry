@@ -377,11 +377,11 @@ describe('chooseMoveTarget', () => {
     const tight = { usage: { fiveHour: { usedPercent: 90 }, weekly: {} } };
     const empty = { usage: { fiveHour: { usedPercent: 1 }, weekly: {} } };
     const claude = facts({
-      runtimes: [runtime('claude-a'), runtime('personal-a'), runtime('claude-liftoff')],
+      runtimes: [runtime('claude-a'), runtime('personal-a'), runtime('claude-office')],
       credentials: [
         credential('claude-a-login'),
         credential('personal-a-login', tight),
-        credential('claude-liftoff-login', empty),
+        credential('claude-office-login', empty),
       ],
       tools: [claudeTool],
     });
@@ -414,11 +414,11 @@ describe('chooseMoveTarget', () => {
       facts: claude,
       targets: ['personal-a'],
       minHeadroomPercent: 5,
-      named: 'claude-liftoff',
+      named: 'claude-office',
     });
 
     // Assert: unlisted, the work login wins; listed, it is never even a candidate
-    should(anyClaude.kind === 'chosen' ? anyClaude.runtime.name : undefined).equal('claude-liftoff');
+    should(anyClaude.kind === 'chosen' ? anyClaude.runtime.name : undefined).equal('claude-office');
     should(listedClaude.ready.map(entry => entry.name)).deepEqual(['personal-a']);
     should(listedClaude.tried).deepEqual([]);
     should(tightClaude.ready).deepEqual([]);
@@ -427,7 +427,7 @@ describe('chooseMoveTarget', () => {
     should(listedCodex.tried.map(entry => entry.runtime)).deepEqual(['codex-personal']);
     should(verdict.kind === 'chosen' ? verdict.runtime.name : undefined).equal('personal-a');
     should(verdict.tried[0]).match({
-      runtime: 'claude-liftoff',
+      runtime: 'claude-office',
       why: 'it is not in the autoMove.targets the owner set',
     });
   });

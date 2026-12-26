@@ -927,7 +927,7 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
      */
     defaultRuntime: NonEmptyStringSchema.nullable().optional(),
     /**
-     * What this browser calls the two machines, for the sentences the target writes (`Liftoff EC2`, not
+     * What this browser calls the two machines, for the sentences the target writes (`Office EC2`, not
      * the hostname). Display only: nothing is matched against them.
      */
     names: z.strictObject({ source: NonEmptyStringSchema.max(120), target: NonEmptyStringSchema.max(120) }).optional(),

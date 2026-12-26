@@ -33,7 +33,6 @@ const world = async () => {
             {
               id: 'rounds',
               item: {
-                liveRoles: async () => [],
                 oneRuntime: async () => {
                   if (machine.down) throw new Error('Runtimes is not up');
                   return machine.oneRuntime;
@@ -104,7 +103,7 @@ describe('a task no review can run for', () => {
     const refused = await w.build();
     expect(refused.status).toBe(409);
     expect(refused.body).toContain('no review can run here: only one runtime is set up');
-    expect(refused.body).toContain('raise none');
+    expect(refused.body).toContain('ask nothing about it yourself');
     await w.build();
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
@@ -135,7 +134,7 @@ describe('a task no review can run for', () => {
   test('the owner has the item also when the names are too long for a note, or the note cannot be written', async () => {
     const long = await world();
     long.changed.files = Array.from({ length: 16 }, (_, at) => `src/${String(at)}/${'long-folder/'.repeat(22)}a.ts`);
-    expect((await long.build()).body).toContain('raise none');
+    expect((await long.build()).body).toContain('ask nothing about it yourself');
     expect(long.items()).toHaveLength(1);
     const notes = (await long.task())?.history.flatMap(event => (event.type === 'note' ? [event.text] : [])) ?? [];
     const [names] = notes.filter(text => text.startsWith('what the owner is asked about: files: src/0/'));
@@ -153,7 +152,7 @@ describe('a task no review can run for', () => {
       ],
     });
     expect(refusing.ok).toBe(true);
-    expect((await broken.build()).body).toContain('raise none');
+    expect((await broken.build()).body).toContain('ask nothing about it yourself');
     expect(broken.items()).toHaveLength(1);
     expect(JSON.stringify((await broken.task())?.history)).not.toContain('what the owner is asked about');
     await broken.host.stop();
@@ -216,7 +215,7 @@ describe('a task no review can run for', () => {
     w.machine.down = true;
     await w.jobs.get('board-sweep')?.run(new AbortController().signal);
     expect(w.items()[0]?.state).toBe('open');
-    expect((await w.build()).body).toContain('The owner gets an item');
+    expect((await w.build()).body).toContain('The owner is asked by itself to accept it without a review');
     w.machine.down = false;
     w.machine.oneRuntime = false;
     expect((await w.build()).body).toContain(`fy round start ${w.id}`);

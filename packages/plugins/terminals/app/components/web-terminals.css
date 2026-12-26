@@ -343,6 +343,8 @@
   font-kerning: none;
   font-variant-ligatures: none;
   font-feature-settings: normal;
+  /* Down and up are the terminal's own lines (`lib/finger-scroll.ts`); sideways and two fingers stay the browser's. */
+  touch-action: pan-x pinch-zoom;
 }
 
 .kt-webterm__xterm .xterm {

@@ -32,6 +32,8 @@ export interface AgendaConversationProps {
   readonly onDraft?: (words: string) => void;
   /** Bumped when a part of the ask is asked about: the chip is back. */
   readonly asked?: number;
+  /** Who gets an answer pressed on the ask: this ferret or the plugin that raised it. Absent: it has no button to press. */
+  readonly answersGoTo?: 'ferret' | 'plugin';
 }
 
 export function isAgendaConversationProps(props: unknown): props is AgendaConversationProps {
@@ -42,7 +44,8 @@ export function isAgendaConversationProps(props: unknown): props is AgendaConver
 
 export function AgendaConversationPanel(props: PanelProps): ReactNode {
   if (!isAgendaConversationProps(props) || props.ferret.trim() === '') return null;
-  const { ask, topic, onReplied, restore, onRestored, answerForm, formChanges, onUsable, onDraft, asked } = props;
+  const { ask, topic, onReplied, restore, onRestored, answerForm, formChanges, onUsable, onDraft, asked, answersGoTo } =
+    props;
   return (
     <ChatScreen
       ask={{
@@ -56,6 +59,7 @@ export function AgendaConversationPanel(props: PanelProps): ReactNode {
         ...(typeof onUsable === 'function' ? { onUsable } : {}),
         ...(typeof onDraft === 'function' ? { onDraft } : {}),
         ...(typeof asked === 'number' ? { asked } : {}),
+        ...(answersGoTo === 'ferret' || answersGoTo === 'plugin' ? { answersGoTo } : {}),
       }}
       embedded
       params={{ ferret: props.ferret }}

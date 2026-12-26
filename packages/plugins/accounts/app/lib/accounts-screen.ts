@@ -66,7 +66,7 @@ export function accountsBySite(list: AccountList): AccountsBySite {
   };
 }
 
-/** "GitHub · kirinnee": how a row names an account. */
+/** "GitHub · sam-oss": how a row names an account. */
 export const accountTitle = (account: Pick<AccountSummary, 'label' | 'username'>): string =>
   account.username === undefined ? account.label : `${account.label} · ${account.username}`;
 
@@ -155,7 +155,7 @@ export const smsDigits = (text: string): string | undefined => {
 
 // ── Sign-ins ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/** "Password", or "Sign in with Google via 'Google (kirin@…)'" — the provider is named from the daemon's own list. */
+/** "Password", or "Sign in with Google via 'Google (sam@…)'" — the provider is named from the daemon's own list. */
 export const signInMethodWords = (signIn: SignInSummary): string =>
   loginMethodSentence(signIn.method, signIn.via?.account.label);
 

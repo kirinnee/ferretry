@@ -23,6 +23,7 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import { owner, RouteTable, testArrival } from '@ferretry/kernel/testing';
+import { topicRouteDecls } from '../../../topic-route-decls.ts';
 import manifest from '../../../../manifest.ts';
 
 /** The human's CLI: the admin token at the machine. */
@@ -76,7 +77,9 @@ function callerOf(given: RequestOverrides['headers']): {
 
 /** Dispatches requests to these handlers as the daemon would: route table, admission, handler, error answer. */
 export function routeDispatcher(handlers: Readonly<Record<string, RouteHandler>>) {
-  const declared = (manifest.actions?.routes ?? []).filter(route => handlers[route.key] !== undefined);
+  const declared = [...(manifest.actions?.routes ?? []), ...topicRouteDecls].filter(
+    route => handlers[route.key] !== undefined,
+  );
   const table = new RouteTable(declared);
   return async (overrides: RequestOverrides = {}): Promise<ApiResponse> => {
     const { standing, headers } = callerOf(overrides.headers);

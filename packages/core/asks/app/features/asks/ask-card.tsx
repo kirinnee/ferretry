@@ -184,7 +184,12 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           {hasOpenTaskAsk(item) ? ' A try-it on it still waits for you.' : null}
         </p>
       ) : null}
-      {control.kind === 'elsewhere' ? (
+      {control.kind === 'elsewhere' && item.input !== undefined ? (
+        <p className="m-0 min-w-0 break-words text-cell leading-base text-muted">
+          Type it in the box that opens on this page. It goes straight to where it is asked for.
+        </p>
+      ) : null}
+      {control.kind === 'elsewhere' && item.input === undefined ? (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-muted">
           This kind of ask is not answered here. Answer it with{' '}
           <code>

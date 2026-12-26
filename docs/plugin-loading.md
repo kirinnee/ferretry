@@ -27,7 +27,9 @@ The app **mirrors** Plugin Host's list entry (`loading/plugin-list.ts`) because 
 Anything else is a **refused** list: nothing from that daemon runs on its say-so, and one sentence says why. A list that
 could not be **read** (no connection, a timeout) is no verdict: what was loaded stays loaded. The schema is strict: an
 unknown field is a damaged list. It is read after every inventory answer (the first included, so no plugin code starts
-before the bootstrap read) and again on `plugin-host.list-changed`.
+before the bootstrap read) and again on `plugin-host.list-changed`. The FIRST list of a page is asked for only after what
+the page itself reads is answered (at most 15 s): one session sends one answer after another, and the list is the largest of
+an opening page. A later one goes at once, because it may take away what runs.
 
 ## The resolver
 

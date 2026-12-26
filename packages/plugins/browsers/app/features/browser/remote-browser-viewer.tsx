@@ -20,6 +20,7 @@ import { useDocumentVisible } from '@ferretry/app/ui';
 import { type BrowserDaemon, type BrowserSessionScope, sameBrowserDaemon } from '../../lib/scope.ts';
 import { type LanePicture, PictureLane } from '../../lib/picture-lane.ts';
 import type { PictureLayout } from '../../../contract/wire/picture-layout.ts';
+import { useFingerOnPage } from './use-finger-on-page.ts';
 import { REMOTE_BROWSER_COVER_BUTTON, RemoteBrowserCover } from './remote-browser-cover.tsx';
 import { KEYBOARD_CAPTURE_ATTRIBUTE } from '@ferretry/app/ui';
 import {
@@ -458,6 +459,12 @@ export function RemoteBrowserViewer({
     [insertText, pressKey, releasePressedKeys],
   );
 
+  // The surface under the finger is gone (the picture stopped): nobody hears it lifted, and one still counted as down would leave every
+  // later finger the second one, which does not scroll.
+  useEffect(() => {
+    if (!canInteract) pressedPointersRef.current.clear();
+  }, [canInteract]);
+
   useEffect(() => {
     if (!interactive || !isActive || typeof window === 'undefined' || typeof document === 'undefined') return;
     const onWindowBlur = () => releasePressedKeys();
@@ -692,7 +699,8 @@ export function RemoteBrowserViewer({
     onDisplayStateChange?.(displayState);
   }, [displayState, onDisplayStateChange]);
 
-  const framePoint = (event: { clientX: number; clientY: number }): { readonly x: number; readonly y: number } => {
+  /** Where the picture is on this screen, and the size the page has under it. */
+  const pictureOnScreen = () => {
     // The image is authoritative: even if a host stylesheet accidentally grows
     // the transparent surface, letterbox clicks must not be mapped as page
     // pixels. Tests can still inject the same measurement seam as before.
@@ -701,10 +709,16 @@ export function RemoteBrowserViewer({
       (imageRef.current === null ? null : pictureRect(imageRef.current)) ??
       frameRef.current?.getBoundingClientRect() ??
       null;
-    if (rect === null || viewport === undefined) return { x: 0, y: 0 };
+    if (rect === null || viewport === undefined) return null;
     // Counted with the layout of the picture that is painted, which is the one the person pressed over; the page's size in the last status
     // (every 2.5 s) is only for a picture that names none.
-    const layout = paintedLayoutRef.current ?? viewport;
+    return { rect, layout: paintedLayoutRef.current ?? viewport };
+  };
+
+  const framePoint = (event: { clientX: number; clientY: number }): { readonly x: number; readonly y: number } => {
+    const picture = pictureOnScreen();
+    if (picture === null) return { x: 0, y: 0 };
+    const { rect, layout } = picture;
     return remoteCanvasPoint(rect, layout.width, layout.height, event.clientX, event.clientY);
   };
 
@@ -748,44 +762,76 @@ export function RemoteBrowserViewer({
     );
   };
 
-  const beginPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (layoutOnItsWay()) {
-      droppedPointersRef.current.add(event.pointerId);
-      event.preventDefault();
-      return;
-    }
-    pressedPointersRef.current.set(event.pointerId, remotePointerButton(event.button));
-    event.currentTarget.setPointerCapture(event.pointerId);
-    if (event.pointerType === 'touch') {
-      // Prevent the canvas's default focus from stealing focus back after
-      // the pane moves it to its real textarea/IME seam.
-      event.preventDefault();
-      onTouchInputFocus?.();
-    }
+  const pressTouch = (event: ReactPointerEvent<HTMLElement>): void => {
+    onTouchInputFocus?.();
     sendPointer(event, 'mousePressed');
   };
-
-  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    const pressedButton = pressedPointersRef.current.get(event.pointerId);
-    if (droppedPointersRef.current.delete(event.pointerId)) return;
-    pressedPointersRef.current.delete(event.pointerId);
-    sendPointer(event, 'mouseReleased', pressedButton);
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
-  };
-
-  const onWheel = (event: ReactWheelEvent<HTMLElement>) => {
-    event.preventDefault();
+  const sendWheel = (
+    event: ReactPointerEvent<HTMLElement> | ReactWheelEvent<HTMLElement>,
+    deltaX: number,
+    deltaY: number,
+  ) =>
     sendInput({
       kind: 'mouse',
       type: 'mouseWheel',
       ...framePoint(event),
       button: 'none',
       buttons: 0,
-      deltaX: event.deltaX,
-      deltaY: event.deltaY,
+      deltaX,
+      deltaY,
       modifiers: remoteInputModifiers(event),
     });
+  const finger = useFingerOnPage({
+    // Nothing is shown to a finger whose surface is gone: its press would never be let go of.
+    shown: () =>
+      canInteract && paintedPageRef.current !== undefined
+        ? `${identityRef.current} ${paintedPageRef.current}`
+        : undefined,
+    press: pressTouch,
+    scroll: (start, pixels) => {
+      const picture = pictureOnScreen();
+      if (picture === null) return;
+      sendWheel(start, 0, (pixels * picture.layout.height) / Math.max(1, picture.rect.height));
+      onHumanActivity?.('pointer');
+    },
+  });
+
+  const beginPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (layoutOnItsWay()) {
+      droppedPointersRef.current.add(event.pointerId);
+      event.preventDefault();
+      return;
+    }
+    const alone = pressedPointersRef.current.size === 0;
+    pressedPointersRef.current.set(event.pointerId, remotePointerButton(event.button));
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.pointerType === 'touch') {
+      // Prevent the canvas's default focus from stealing focus back after
+      // the pane moves it to its real textarea/IME seam.
+      event.preventDefault();
+      // At 1:1 the picture is larger than its box and a finger stays the mouse it was.
+      if (!(fit && finger.down(event, alone))) pressTouch(event);
+      return;
+    }
+    sendPointer(event, 'mousePressed');
+  };
+
+  const movePointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!finger.move(event)) sendPointer(event, 'mouseMoved');
+  };
+
+  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pressedButton = pressedPointersRef.current.get(event.pointerId);
+    if (droppedPointersRef.current.delete(event.pointerId)) return;
+    pressedPointersRef.current.delete(event.pointerId);
+    if (!finger.up(event)) sendPointer(event, 'mouseReleased', pressedButton);
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
+  const onWheel = (event: ReactWheelEvent<HTMLElement>) => {
+    event.preventDefault();
+    sendWheel(event, event.deltaX, event.deltaY);
   };
 
   const onKey = (event: ReactKeyboardEvent<HTMLElement>, type: 'keyDown' | 'keyUp') => {
@@ -952,7 +998,7 @@ export function RemoteBrowserViewer({
               {...{ [KEYBOARD_CAPTURE_ATTRIBUTE]: '' }}
               onFocus={() => sinkRef.current?.focus()}
               onPointerDown={beginPointer}
-              onPointerMove={event => sendPointer(event, 'mouseMoved')}
+              onPointerMove={movePointer}
               onPointerUp={finishPointer}
               onPointerCancel={finishPointer}
               onWheel={onWheel}

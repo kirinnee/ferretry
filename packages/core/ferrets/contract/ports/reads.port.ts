@@ -102,6 +102,15 @@ export interface ReadsApi {
   /** Current exact launch model and effort, including newer pane observations. Unknown or unreadable: undefined. */
   launchFacts(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /**
+   * The conversation a ferret is bound to and whether its harness still has it: the SAME read a move onto another login judges
+   * before it writes anything. `id` is `undefined` when the ferret never recorded one (it has not answered once); `present`
+   * is `false` only when its absence is proved, `undefined` when the harness cannot tell. Absent where it is not served,
+   * and `undefined` for a ferret that is not known or cannot be read: callers then act as before.
+   */
+  boundConversation?(
+    ferret: FerretId,
+  ): Promise<{ readonly id: string | undefined; readonly present: boolean | undefined } | undefined>;
+  /**
    * The ferret an id or a callsign (`:name`, case-insensitive) addresses: the ONE rule every surface that takes a ferret in a
    * path applies. An exact id wins; a live holder of a name wins over a dormant one; two on one footing are `ambiguous`.
    */

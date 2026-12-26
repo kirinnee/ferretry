@@ -540,7 +540,7 @@ function AddAccountForm({
             setLabel(event.target.value);
             if (!handleEdited) setHandle(handleFromLabel(event.target.value));
           }}
-          placeholder="GitHub (kirinnee)"
+          placeholder="GitHub (sam-oss)"
           value={label}
         />
       </label>

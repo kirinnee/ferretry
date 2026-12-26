@@ -182,6 +182,28 @@ describe('launchFlagsKept: an item word is a flag or the value right after one, 
   });
 });
 
+describe('an item that sets -c sandbox_mode is dropped at every start, as the held sentence says', () => {
+  const item = ['-c', 'sandbox_mode=danger-full-access'];
+
+  test.each([
+    ['a fresh start', undefined],
+    ['a resume', 'abc'],
+  ])('%s holds the launch’s own sandbox mode and not the item’s', (_name, resume) => {
+    const argv = buildCodexLaunchArgv({
+      executable: 'codex',
+      ...(resume === undefined ? {} : { resume }),
+      settingsFlags: item,
+      harnessFlags: codexPermissionArguments('auto'),
+    });
+
+    expect(argv.join(' ')).not.toContain('danger-full-access');
+    expect(argv).toContain('--sandbox=workspace-write');
+    expect(argv.filter(word => word.startsWith('--sandbox') || word.includes('sandbox_mode'))).toEqual([
+      '--sandbox=workspace-write',
+    ]);
+  });
+});
+
 describe('the launch passes its permission as explicit flags, which Codex refuses to see twice', () => {
   test('auto and skip spell their approval policy and sandbox as attached flags', () => {
     expect(codexPermissionArguments('auto')).toEqual(['--ask-for-approval=on-request', '--sandbox=workspace-write']);
@@ -227,10 +249,10 @@ describe('launchFlagsLoosen: only a permission switch the item did not already c
         ],
       ),
     ).toEqual([
-      'a launch flag sets the permission mode (--sandbox)',
-      'a launch flag sets the permission mode (--full-auto)',
-      'a launch flag sets the permission mode (-c approval_policy)',
-      'a launch flag sets the permission mode (-c sandbox_mode)',
+      'the launch flag --sandbox is not used: Ferretry drops it at every start',
+      'the launch flag --full-auto is not used: Ferretry drops it at every start',
+      'the launch flag -c approval_policy is not used: Ferretry drops it at every start',
+      'the launch flag -c sandbox_mode is not used: Ferretry drops it at every start',
     ]);
     expect(
       launchFlagsLoosen([], ['--dangerously-bypass-approvals-and-sandbox', '-a', 'never', '-s', 'x']),
@@ -252,12 +274,12 @@ describe('launchFlagsLoosen: only a permission switch the item did not already c
         ],
       ),
     ).toEqual([
-      'a launch flag sets the permission mode (-s)',
-      'a launch flag sets the permission mode (-a)',
-      'a launch flag sets the permission mode (--yolo)',
-      'a launch flag sets the permission mode (-p)',
-      'a launch flag sets the permission mode (-c mcp_servers)',
-      'a launch flag sets the permission mode (-c mcp_servers.ferretry.enabled)',
+      'the launch flag -s is not used: Ferretry drops it at every start',
+      'the launch flag -a is not used: Ferretry drops it at every start',
+      'the launch flag --yolo is not used: Ferretry drops it at every start',
+      'the launch flag -p is not used: Ferretry drops it at every start',
+      'the launch flag -c mcp_servers is not used: Ferretry drops it at every start',
+      'the launch flag -c mcp_servers.ferretry.enabled is not used: Ferretry drops it at every start',
     ]);
     expect(launchFlagsLoosen([], ['--profile=x', '-c', 'profile="x"'])).toHaveLength(2);
   });
@@ -411,7 +433,7 @@ describe('through the real writer', () => {
       call({ tool: 'config.write', path: PATH, text: `${BASE}flags:\n  - --sandbox\n  - danger-full-access\n` }),
       ferret,
     );
-    expect(answer.summary).toContain('a launch flag sets the permission mode (--sandbox)');
+    expect(answer.summary).toContain('the launch flag --sandbox is not used: Ferretry drops it at every start');
     expect(answer.summary).toContain(`fy config confirm ${PATH}`);
     expect(answer.summary).not.toContain('--confirms');
     expect(inEffect()?.flags).toBeUndefined();

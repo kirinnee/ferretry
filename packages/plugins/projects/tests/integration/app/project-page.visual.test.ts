@@ -63,7 +63,7 @@ const VIEWS: Readonly<Record<string, { query: string; ready: string; says: strin
   more: { query: 'tab=more', ready: '[data-project-tabpanel="more"]', says: 'Provenance' },
   'failed-strip': { query: 'tab=board&needs=failed', ready: '[data-project-needs]', says: 'Couldn’t check PRs' },
   'asks-only': { query: 'tab=board&needs=asks', ready: '[data-project-needs]', says: '2 asks' },
-  quiet: { query: 'tab=ferrets&needs=none', ready: '[data-project-agents="ready"]', says: 'nitroso' },
+  quiet: { query: 'tab=ferrets&needs=none', ready: '[data-project-agents="ready"]', says: 'lantern' },
   'own-plugins-only': { query: 'plugins=none', ready: '[data-project-tabpanel="ferrets"]', says: 'Active ferrets' },
 };
 

@@ -14,6 +14,9 @@
 export { Button, cn, ContextMenu, RouteLink, SelectBox, Textarea, useDialogFocus } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
+  type ChangeReads,
+  ChangesSince,
+  changeReads,
   ChoiceList,
   composeQuotedDraft,
   composerQuoteTarget,
@@ -31,6 +34,7 @@ export {
   RECORD_FORMAT,
   RendererView,
   useAppHook,
+  useLiveRead,
   useNeeds,
   useFerretWorkspace,
   useSlotHasUsablePanels,
@@ -44,6 +48,7 @@ export {
   useProjectReferences,
   useHarnessPromptCards,
   useOptionalRouter,
+  usePluginOff,
   useRouter,
   useScreenHref,
 } from '@ferretry/app';

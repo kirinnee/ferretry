@@ -22,9 +22,9 @@ const account = (overrides: Partial<FleetManifestAccount> = {}): FleetManifestAc
   id: ID_ONE,
   kind: 'claude',
   mode: 'auto',
-  wrapper: '/state/fleet/bin/crc-auto-atomi',
-  home: '/state/fleet/homes/auto-atomi',
-  displayName: 'Atomi (auto)',
+  wrapper: '/state/fleet/bin/crc-auto-acorn',
+  home: '/state/fleet/homes/auto-acorn',
+  displayName: 'Acorn (auto)',
   defaultModel: 'model-one',
   models: [{ id: 'model-one', displayName: 'Model One', available: true }],
   available: true,
@@ -74,8 +74,8 @@ describe('FleetManifestAccountSchema', () => {
 
   it.each([
     ['hyphen heavy', '/state/fleet/bin/claude-team-a-2b'],
-    ['alias shaped, harness prefix absent', '/state/fleet/bin/crc-auto-atomi'],
-    ['looks like the other harness', '/state/fleet/bin/codex-auto-kirin'],
+    ['alias shaped, harness prefix absent', '/state/fleet/bin/crc-auto-acorn'],
+    ['looks like the other harness', '/state/fleet/bin/codex-auto-sam'],
   ])('should accept a claude account whose wrapper path reads as %s', (_label, wrapper) => {
     // Arrange — nothing may be inferred from a wrapper path, so any shape must be accepted
     const input = account({ kind: 'claude', wrapper });
@@ -249,7 +249,7 @@ describe('buildFleetManifest', () => {
     // Assert
     should(actual.version).equal(MANIFEST_VERSION);
     should(actual.generatedAt).equal(GENERATED_AT);
-    should(findAccountById(actual, ID_ONE)?.displayName).equal('Atomi (auto)');
+    should(findAccountById(actual, ID_ONE)?.displayName).equal('Acorn (auto)');
     should(findAccountById(actual, ID_TWO)).be.undefined();
   });
 
@@ -292,12 +292,12 @@ describe('buildFleetManifest', () => {
 describe('wrapperName', () => {
   it('should recover the executable name a person types from the published path', () => {
     // Arrange / Act / Assert
-    should(wrapperName(account())).equal('crc-auto-atomi');
+    should(wrapperName(account())).equal('crc-auto-acorn');
   });
 
   it('should answer the whole value when the manifest publishes a bare name', () => {
     // Arrange / Act / Assert — nothing here reassembles a path, so a bare wrapper is its own name
-    should(wrapperName(account({ wrapper: 'crc-auto-atomi' }))).equal('crc-auto-atomi');
+    should(wrapperName(account({ wrapper: 'crc-auto-acorn' }))).equal('crc-auto-acorn');
   });
 });
 
@@ -312,9 +312,9 @@ describe('the secret bindings a manifest publishes', () => {
       id: ID_ONE,
       kind: 'claude',
       mode: 'auto',
-      wrapper: '/state/fleet/bin/claude-kirin',
-      home: '/state/fleet/homes/kirin',
-      displayName: 'Kirin',
+      wrapper: '/state/fleet/bin/claude-sam',
+      home: '/state/fleet/homes/sam',
+      displayName: 'Sam',
       defaultModel: 'model-one',
       models: [{ id: 'model-one', available: true }],
       available: true,

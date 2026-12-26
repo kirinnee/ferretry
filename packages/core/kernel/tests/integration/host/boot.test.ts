@@ -176,10 +176,16 @@ const ownerJudge = (): Admission =>
   ({ ...recordingAdmission(), judgeConfigAccess: () => ({ allowed: true, mayLoosen: false }) }) as Admission;
 
 /** Writes `work: on` as the owner and confirms the hold; returns what the write answered. */
-async function turnWorkOn(host: RunningHost): Promise<{ outcome: string; confirmed: boolean }> {
+/** A plugin that is off until its own line says `on`. */
+const quiet = implementDaemon(
+  definePlugin({ id: 'quiet', title: 'Quiet', version: '5.0.0', api: 5, core: false, startsOff: true, kinds: [] }),
+  { build: () => ({}) },
+);
+
+async function turnWorkOn(host: RunningHost, file = 'work: on\n'): Promise<{ outcome: string; confirmed: boolean }> {
   const put = body(
     await host.dispatch(
-      request('PUT', '/v1/config/file', { body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }) }),
+      request('PUT', '/v1/config/file', { body: JSON.stringify({ path: 'plugins.yaml', text: file }) }),
     ),
   ) as { outcome: string; etag: string };
   if (put.outcome === 'applied') return { outcome: put.outcome, confirmed: true };
@@ -558,17 +564,24 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
      * A daemon on a home that carries a pre-P2 accepted graph (Board and Agenda in it) and a plugins.yaml that strands
      * an UNRELATED plugin (Pulls needs Accounts, which the file turns off), so boot takes the recovery path.
      */
-    async function recovering(yaml: string, confirmedWorkOn = false) {
+    async function recovering(
+      yaml: string,
+      confirmedWorkOn = false,
+      withTopics = false,
+      namedInSet = false,
+      quietConfirmed = false,
+    ) {
       const home = await freshHome();
       // a home is only made by a boot, so it is booted bare once and then given the pre-P2 files
       const bare = await bootRaw(home, ownerJudge(), []);
-      if (confirmedWorkOn) await turnWorkOn(bare);
+      // `quietConfirmed`: the owner's line `quiet: on` is confirmed first (the hold is lifted), as a start of an ordinary home would have it
+      if (confirmedWorkOn) await turnWorkOn(bare, quietConfirmed ? 'work: on\nplugins:\n  quiet: on\n' : undefined);
       await bare.stop();
       await mkdir(`${home}/config`, { recursive: true });
       await mkdir(`${home}/state/kernel`, { recursive: true });
       await writeFile(
         `${home}/state/kernel/plugins-accepted.json`,
-        `${JSON.stringify({ format: 1, enabled: ['accounts', 'agenda', 'board', 'gate', 'pulls', 'voice'] })}\n`,
+        `${JSON.stringify({ format: 1, enabled: ['accounts', 'agenda', 'board', 'gate', 'pulls', 'quiet', 'voice', ...(namedInSet ? ['topics'] : [])] })}\n`,
       );
       await writeFile(`${home}/config/plugins.yaml`, yaml);
       const accounts = definePlugin({
@@ -605,6 +618,22 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
         implementations: [
           ...plugins(recordingAdmission(), []),
           implementDaemon(accounts, { build: () => ({ provides: { accounts: { ready: () => true } } }) }),
+          quiet,
+          ...(withTopics
+            ? [
+                implementDaemon(
+                  definePlugin({
+                    id: 'topics',
+                    title: 'Topics',
+                    version: '5.0.0',
+                    api: 5,
+                    core: false,
+                    kinds: [],
+                  }),
+                  { build: () => ({}) },
+                ),
+              ]
+            : []),
           implementDaemon(pulls, {
             build: () => ({ routes: { 'GET /v1/pulls': async () => jsonResponse({ pulls: 0 }) } }),
           }),
@@ -620,6 +649,8 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
         board: await status('/v1/board'),
         agenda: await status('/v1/agenda'),
         pulls: await status('/v1/pulls'),
+        topics: host.plugins.get('topics')?.status,
+        quiet: host.plugins.get('quiet')?.status,
       };
     }
 
@@ -633,6 +664,8 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect(note?.detail).not.toContain('Board');
       expect(note?.detail).not.toContain('Agenda');
       expect(host.plugins.get('pulls')?.status).toBe('serving');
+      // nor does the accepted set bring back a plugin that starts off
+      expect(host.plugins.get('quiet')?.status).toBe('off');
       expect(pulls).toBe(200);
       // the work switch still wins
       expect(host.plugins.get('board')?.status).toBe('off');
@@ -647,6 +680,54 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect(pulls).toBe(200);
       expect(board).toBe(404);
       expect(agenda).toBe(404);
+    });
+
+    // No home with `work: on` loses topics by itself: an accepted set an older build wrote does not name them, and only the owner's own line turns them off.
+    test('`work: on`, topics not in the accepted set an older build wrote, and no line turns them off: they stay ON', async () => {
+      const { topics } = await recovering('work: on\nplugins:\n  accounts: off\n', true, true);
+      expect(topics).toBe('serving');
+    });
+
+    // The FIRST start of this build over a home the older build made (`work: on` in effect, no `topics` line, a set that does not name topics): nothing is stranded, so
+    // no fall back runs, and the plain rule alone decides. Topics must be serving, with Board and Agenda, not off until somebody turns them on.
+    test('first start over an older home: `work: on` in effect, no topics line, a set without topics: topics serve with Board and Agenda', async () => {
+      const { topics, board, agenda } = await recovering('work: on\n', true, true);
+      expect([topics, board, agenda]).toEqual(['serving', 200, 200]);
+    });
+
+    test('topics ride the work switch: with no `work: on` they are off on the recovered set, as Board and Agenda are', async () => {
+      const { topics } = await recovering('plugins:\n  accounts: off\n', false, true);
+      expect(topics).toBe('off');
+    });
+
+    test('the owner\u2019s own line `topics: off` keeps them off, and any other plugin missing from that set stays off as before', async () => {
+      const { topics, host } = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true);
+      expect(topics).toBe('off');
+      expect(host.plugins.get('voice')?.status).not.toBe('serving');
+    });
+
+    test('his own `topics: off` wins even over an accepted set that names topics (a fall back never turns them on against his word)', async () => {
+      const { topics } = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true, true);
+      expect(topics).toBe('off');
+      const named = await recovering('work: on\nplugins:\n  accounts: off\n', true, true, true);
+      expect(named.topics).toBe('serving');
+    });
+
+    test('one fall back, both rules: topics missing from the set stay on unless his line says off, and a plugin that starts off stays off (its own confirmed line is the row above)', async () => {
+      const plain = await recovering('work: on\nplugins:\n  accounts: off\n', true, true);
+      expect([plain.topics, plain.quiet]).toEqual(['serving', 'off']);
+      const topicsOff = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true);
+      expect([topicsOff.topics, topicsOff.quiet]).toEqual(['off', 'off']);
+    });
+
+    test('one fall back, the third rule: a plugin that starts off and has its own CONFIRMED `on` line comes on, with topics', async () => {
+      const both = await recovering('work: on\nplugins:\n  accounts: off\n  quiet: on\n', true, true, false, true);
+      expect([both.topics, both.quiet]).toEqual(['serving', 'serving']);
+    });
+
+    test('simple mode keeps only the chat set: topics are no longer in it, so they are off on the recovered set', async () => {
+      const { topics } = await recovering('simple: on\nplugins:\n  accounts: off\n', false, true);
+      expect(topics).toBe('off');
     });
 
     test('`work: on`: the recovered set keeps Board and Agenda, as before', async () => {
@@ -670,16 +751,67 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
     expect(pluginsYamlSaysOn({ plugins: { voice: 'off' } }, 'voice')).toBe(false);
   });
 
+  test('a plugin that starts off is on only by its own line', async () => {
+    const { pluginsYamlSaysOn } = await import('../../../plugin.ts');
+    expect(pluginsYamlSaysOn(undefined, 'quiet', false, true)).toBe(false);
+    expect(pluginsYamlSaysOn({ work: 'on', plugins: {} }, 'quiet', false, true)).toBe(false);
+    expect(pluginsYamlSaysOn({ plugins: { quiet: 'on' } }, 'quiet', false, true)).toBe(true);
+    expect(pluginsYamlSaysOn({ simple: 'on', plugins: { quiet: 'on' } }, 'quiet', false, true)).toBe(false);
+  });
+
   test('turning `work` on is a held loosening; turning it off, or leaving it, is not', async () => {
     const { PluginsConfig } = await import('../../../plugin.ts');
     expect(PluginsConfig.loosens(undefined, { work: 'on', plugins: {} })).toEqual([
-      'turns work on (Board and Agenda start)',
+      'turns work on (Board, Agenda and Topics start)',
     ]);
     expect(PluginsConfig.loosens({ plugins: {} }, { work: 'on', plugins: {} })).toHaveLength(1);
     expect(PluginsConfig.loosens({ work: 'off', plugins: {} }, { work: 'on', plugins: {} })).toHaveLength(1);
     expect(PluginsConfig.loosens({ work: 'on', plugins: {} }, { work: 'on', plugins: {} })).toEqual([]);
     expect(PluginsConfig.loosens({ work: 'on', plugins: {} }, { work: 'off', plugins: {} })).toEqual([]);
     expect(PluginsConfig.loosens({ work: 'on', plugins: {} }, { plugins: {} })).toEqual([]);
+  });
+});
+
+describe('a plugin that starts off, on a real boot', () => {
+  const start = async (home: string) => {
+    const outcome = await bootHost({
+      home,
+      version: '5.0.0',
+      implementations: [...plugins(ownerJudge(), []), quiet],
+      adapters: realAdapters(home, () => {}, { binary: 'fy' }),
+    });
+    if (outcome.kind !== 'running') throw new Error(outcome.sentence);
+    running.push(outcome.host);
+    return outcome.host;
+  };
+  const again = async (host: RunningHost, home: string) => {
+    await host.stop();
+    running.splice(0);
+    return await start(home);
+  };
+
+  test('is off with no line and after a line nobody confirmed; its confirmed line starts it', async () => {
+    const home = await freshHome();
+    let host = await start(home);
+    expect(host.plugins.get('quiet')?.status).toBe('off');
+    expect(host.plugins.get('voice')?.status).not.toBe('off');
+
+    await mkdir(`${home}/config`, { recursive: true });
+    await writeFile(`${home}/config/plugins.yaml`, 'plugins:\n  quiet: on\n');
+    host = await again(host, home);
+    expect(host.plugins.get('quiet')?.status).toBe('off');
+
+    const held = body(await host.dispatch(request('GET', '/v1/config/status'))) as {
+      pending: { path: string; etag: string; changes: string[] }[];
+    };
+    expect(held.pending).toMatchObject([{ path: 'plugins.yaml', changes: ['turns quiet on'] }]);
+    await host.dispatch(
+      request('POST', '/v1/config/confirm', {
+        body: JSON.stringify({ path: 'plugins.yaml', etag: held.pending[0]?.etag }),
+      }),
+    );
+    host = await again(host, home);
+    expect(host.plugins.get('quiet')?.status).not.toBe('off');
   });
 });
 

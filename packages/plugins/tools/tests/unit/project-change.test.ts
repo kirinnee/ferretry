@@ -109,10 +109,10 @@ describe('a change to a project’s tools is all or nothing', () => {
     });
     await settle();
     await w.service.list();
-    await w.service.add({ project: 'liftoff-infra', as: 'main', tool: 'jq' });
+    await w.service.add({ project: 'office-infra', as: 'main', tool: 'jq' });
     expect(stored(w)).toEqual(['jq', 'yq']);
     await expect(
-      w.service.add({ project: 'liftoff-infra', as: 'main', package: given(plain('yq', { title: 'another' })) }),
+      w.service.add({ project: 'office-infra', as: 'main', package: given(plain('yq', { title: 'another' })) }),
     ).rejects.toThrow('different package');
     gate.resolve();
     await holding;

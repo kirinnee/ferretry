@@ -41,7 +41,7 @@ export interface ScanDeps {
    */
   readonly outsideHome?: () => Promise<void>;
   /**
-   * Where an SSH host nickname (`github-atomi` in `git@github-atomi:Org/repo.git`) really goes. Asked once per distinct
+   * Where an SSH host nickname (`github-acorn` in `git@github-acorn:Org/repo.git`) really goes. Asked once per distinct
    * nickname per scan. Without one, a remote reads by the host as written, so a nickname is not recognised as GitHub.
    */
   readonly hostOf?: HostOf;
@@ -116,7 +116,7 @@ export const commonDirOfGitFile = (text: string, checkout: string): string | und
  * {@link MAX_SCAN_FOLDERS} folders opened and {@link MAX_PROJECT_REPOS} REPOSITORIES kept.
  *
  * Checkouts of one repository are ONE repository: clones of the same GitHub address (an SSH nickname such as
- * `github-atomi` is looked up with `ssh -G`, once per nickname), or a repository and its linked work trees (by the common
+ * `github-acorn` is looked up with `ssh -G`, once per nickname), or a repository and its linked work trees (by the common
  * git folder, else by checkout). A repository past the cap is not listed and the answer says `repos`; the checkouts of one
  * already listed keep being counted. The answer says `folders` when the folder bound cut the walk, and `refused` for
  * anything else not seen.

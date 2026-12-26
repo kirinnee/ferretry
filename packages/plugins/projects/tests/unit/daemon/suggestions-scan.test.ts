@@ -135,11 +135,11 @@ describe('scanSuggestions: what is suggested', () => {
 
   test('a plain folder holding repositories is suggested once, and its repositories fold into it', async () => {
     const result = await found({
-      repos: [1, 2, 3, 4].map(n => `${HOME}/Workspace/nitroso/svc-${n}`),
+      repos: [1, 2, 3, 4].map(n => `${HOME}/Workspace/lantern/svc-${n}`),
     });
-    expect(view(result)).toEqual([`folder ${HOME}/Workspace/nitroso 4`]);
+    expect(view(result)).toEqual([`folder ${HOME}/Workspace/lantern 4`]);
     expect(result.suggestions[0]).toMatchObject({
-      name: 'nitroso',
+      name: 'lantern',
       repoNames: ['svc-1', 'svc-2', 'svc-3', 'svc-4'],
     });
   });
@@ -151,12 +151,12 @@ describe('scanSuggestions: what is suggested', () => {
   test('a parent of a suggestion is not suggested: its own repositories are handed out one by one', async () => {
     const result = await found({
       repos: [
-        `${HOME}/Workspace/atomi/tools`,
-        `${HOME}/Workspace/atomi/nitroso/a`,
-        `${HOME}/Workspace/atomi/nitroso/b`,
+        `${HOME}/Workspace/acorn/tools`,
+        `${HOME}/Workspace/acorn/lantern/a`,
+        `${HOME}/Workspace/acorn/lantern/b`,
       ],
     });
-    expect(view(result)).toEqual([`folder ${HOME}/Workspace/atomi/nitroso 2`, `repo ${HOME}/Workspace/atomi/tools 1`]);
+    expect(view(result)).toEqual([`folder ${HOME}/Workspace/acorn/lantern 2`, `repo ${HOME}/Workspace/acorn/tools 1`]);
   });
 
   test('a repository is never entered, so a repository inside one is not a second suggestion', async () => {

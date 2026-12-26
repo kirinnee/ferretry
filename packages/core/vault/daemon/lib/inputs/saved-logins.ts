@@ -31,7 +31,7 @@ import { savedRolesOf } from './wire.ts';
  * WHICH SIGN-IN IS FOR THIS TARGET — decided by the daemon from what IT observed, never by the agent.
  *
  * A terminal's key is `program@host`: the PROVED foreground program's name (no key when it is unproved) and this
- * machine's short host name (`sudo@kirin-box`). For `ssh`, `scp` and `sftp` the host is the destination on the command line when one
+ * machine's short host name (`sudo@studio-box`). For `ssh`, `scp` and `sftp` the host is the destination on the command line when one
  * can be read (`ssh@build.example.com`), because the password is the remote one. A page's key is its
  * origin's host (`github.com`). Matching is EXACT: a look-alike host or another program is not a match, so
  * it is never the one-tap choice — though the owner can still pick an account by hand where that is safe.
@@ -178,7 +178,7 @@ function handPickable(
 
 /**
  * Where an account signs in when that is NOT this target: the place keys of its sign-ins (names only), so the card can
- * say "signs in at liftoff.okta.com" and keep it behind a second step. Empty when it signs in nowhere ("not linked to a
+ * say "signs in at office.okta.com" and keep it behind a second step. Empty when it signs in nowhere ("not linked to a
  * site", also a second step); `undefined` when any of its sign-ins names this key (a site it is only "for": it is this
  * site's account, offered in the first step).
  */

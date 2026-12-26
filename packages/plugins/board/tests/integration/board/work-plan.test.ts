@@ -8,7 +8,7 @@ import should from 'should';
 import {
   type BoardConfig,
   BoardConfigSchema,
-  type RoundRolesSource,
+  type TaskCourse,
   type TaskId,
   type Task,
   type WorkBlock,
@@ -58,7 +58,7 @@ const world = async (tasks: readonly Task[], config: unknown = {}, over: Partial
     config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
     usage: () => undefined,
     projects: () => undefined,
-    roundRoles: () => [],
+    course: () => [],
     zone: 'UTC',
     ...over,
   };
@@ -112,8 +112,8 @@ describe('the planning tick on board.sqlite', () => {
   it('should count the ferrets of a task’s rounds against the cap, from what the round runner says', async () => {
     // Arrange
     const asked: ReadonlySet<string>[] = [];
-    const roles: RoundRolesSource = {
-      liveRoles: async roster => {
+    const roles: TaskCourse = {
+      workers: async roster => {
         asked.push(roster);
         return ['r1', 'r2', 'r3'].map(ferret => ({ task: 'F1', ferret, project: PROJECT }));
       },
@@ -123,7 +123,7 @@ describe('the planning tick on board.sqlite', () => {
       { capacity: { defaultProject: { maxRunning: 3 } } },
       {
         ferrets: { list: async () => ['r1', 'r2', 'r3'].map(id => ({ id })) as never },
-        roundRoles: () => [roles],
+        course: () => [roles],
       },
     );
 
@@ -137,12 +137,12 @@ describe('the planning tick on board.sqlite', () => {
 
   it('should plan nothing while a round-roles source cannot answer', async () => {
     // Arrange
-    const broken: RoundRolesSource = {
-      liveRoles: async () => {
+    const broken: TaskCourse = {
+      workers: async () => {
         throw new Error('loops is busy');
       },
     };
-    const { planner, warnings } = await world([named('F1'), named('F2')], {}, { roundRoles: () => [broken] });
+    const { planner, warnings } = await world([named('F1'), named('F2')], {}, { course: () => [broken] });
 
     // Act
     const report = await planner.preview();

@@ -19,6 +19,7 @@ export const SHOWN_COMMANDS = {
   taskSupersede: (task: string) => `fy task supersede ${task} --words "<what changed>"`,
   roundRule: (task: string) => `fy round rule ${task} <issue> --reason "<why>"`,
   loopHalt: () => 'fy loop halt --clear',
+  ferretResume: () => 'fy resume <name>',
 } as const;
 
 export type ShownCommand = keyof typeof SHOWN_COMMANDS;
@@ -43,4 +44,5 @@ export const SHOWN_FOR = {
   taskDrop: 'owner',
   taskSupersede: 'owner-ferret',
   loopHalt: 'owner',
+  ferretResume: 'lead',
 } as const satisfies Record<ShownCommand, ShownFor>;

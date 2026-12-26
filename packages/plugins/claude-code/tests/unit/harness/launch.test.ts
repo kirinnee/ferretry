@@ -760,3 +760,26 @@ describe('Ferretry’s message channel in a launch (the pure parts)', () => {
     should(off).not.containEql(FLAG);
   });
 });
+
+describe('an item that sets --permission-mode is dropped at every start, as the held sentence says', () => {
+  const base = {
+    binary: '/opt/bin/claude',
+    home: '/state/claude-code/agent-homes/f1',
+    permissionMode: 'auto' as const,
+    flags: ['--permission-mode', 'bypassPermissions', '--dangerously-skip-permissions'],
+  };
+
+  for (const [name, conversation] of [
+    ['a fresh start', { kind: 'new' as const, id: 'c-1' }],
+    ['a resume', { kind: 'resume' as const, id: 'c-1' }],
+  ] as const) {
+    it(`${name} holds the launch's own permission mode and not the item's`, () => {
+      const argv = launchCommand({ ...base, conversation });
+
+      should(argv.join(' ')).not.containEql('bypassPermissions');
+      should(argv).not.containEql('--dangerously-skip-permissions');
+      should(argv.filter(word => word === '--permission-mode')).eql(['--permission-mode']);
+      should(argv[argv.indexOf('--permission-mode') + 1]).equal('auto');
+    });
+  }
+});

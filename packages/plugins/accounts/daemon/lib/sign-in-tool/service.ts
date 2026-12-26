@@ -93,7 +93,7 @@ const stopped = (
   why,
 });
 
-/** The one terminal key every matched sign-in shares (sudo@kirin-box), or none when they name several machines. */
+/** The one terminal key every matched sign-in shares (sudo@studio-box), or none when they name several machines. */
 const soleKey = (matched: readonly SignInSummary[]): string | undefined => {
   const keys = new Set(matched.flatMap(signIn => placeKeys(signIn.place)));
   return keys.size === 1 ? [...keys][0] : undefined;

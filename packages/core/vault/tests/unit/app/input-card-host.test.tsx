@@ -17,7 +17,7 @@ import {
 
 const ask = (
   ref: Record<string, unknown> = { kind: 'input', request: REQUEST_ID },
-  prompt = '[sudo] password for kirin:',
+  prompt = '[sudo] password for sam:',
 ) => ({
   ref,
   subject: 'Hadi needs a password',
@@ -54,7 +54,7 @@ describe('the input card host', () => {
   it('draws the saved-login offers of a listed request, read through the contract’s own request shape', async () => {
     const { mounted } = await host([savedRequest()]);
     try {
-      expect(mounted.container.querySelector('[data-input-offer="SUDO_KIRIN_BOX"]')).not.toBeNull();
+      expect(mounted.container.querySelector('[data-input-offer="SUDO_STUDIO_BOX"]')).not.toBeNull();
       expect(mounted.container.querySelector('[data-input-other-toggle]')).not.toBeNull();
       // No value is anywhere on the card: an offer is a handle and a label.
       expect(mounted.container.innerHTML).not.toContain(FAKE_VALUE);
@@ -66,7 +66,7 @@ describe('the input card host', () => {
   it('says the app needs updating for a request whose saved offers it cannot read', async () => {
     const odd = savedRequest({
       saved: {
-        offers: [{ id: 'SUDO_KIRIN_BOX', label: 'sudo', fills: 'password', matched: true, secret: FAKE_VALUE }],
+        offers: [{ id: 'SUDO_STUDIO_BOX', label: 'sudo', fills: 'password', matched: true, secret: FAKE_VALUE }],
       },
     });
     const { mounted } = await host([odd]);

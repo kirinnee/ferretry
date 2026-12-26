@@ -14,11 +14,13 @@ import {
 import type { RoundsHere } from '../../../daemon/lib/work/no-rounds.ts';
 import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
 import {
+  type AskedWhy,
   type NoRoundsWhy,
   type ReviewStanding,
   reviewRefusal,
   unreviewedDoneWords,
 } from '../../../daemon/lib/work/review-gate.ts';
+import { reviewStandingOf } from '../../../daemon/lib/work/review-marks.ts';
 import { APPROVED_SPEC, workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -52,14 +54,16 @@ const rig = (task: Partial<Task> = {}) => {
     moveFails: undefined as Error | undefined,
     openFails: false,
     items: new Map<string, ItemState>(),
-    raised: [] as { entry: string; why: NoRoundsWhy }[],
+    raised: [] as { entry: string; why: AskedWhy }[],
     closed: [] as string[],
     moves: [] as { request: WorkStageRequest; requestId: string }[],
     notes: [] as string[],
+    noteFails: false,
+    tellFails: false,
     told: [] as { text: string; key: string; start: boolean }[],
     warned: [] as string[],
   };
-  const service = new NoReviewService({
+  const ports: ConstructorParameters<typeof NoReviewService>[0] = {
     get: async () => world.task,
     standing: async () => world.standing,
     rounds: async () => {
@@ -94,13 +98,18 @@ const rig = (task: Partial<Task> = {}) => {
       if (world.task !== undefined)
         world.task = { ...world.task, work: { ...world.task.work, stage: request.stage } } as Task;
     },
-    note: async (_id, text) => void world.notes.push(text),
+    note: async (_id, text) => {
+      if (world.noteFails) throw new Error('the disk is full');
+      world.notes.push(text);
+    },
     tell: async (_task, text, key, start) => {
+      if (world.tellFails) throw new Error('the ferret cannot be reached');
       if (!world.told.some(each => each.key === key)) world.told.push({ text, key, start });
     },
     warn: message => void world.warned.push(message),
-  });
-  return { world, service };
+  };
+  /** `restarted`: the same Board after a restart, which remembers nothing. */
+  return { world, service: new NoReviewService(ports), restarted: () => new NoReviewService(ports) };
 };
 const refusalOf = async (work: Promise<unknown>): Promise<Error> => {
   try {
@@ -292,7 +301,7 @@ describe('no review can run here: what the owner is asked', () => {
     should(parseNoReviewEntry(`${FIRST}:2`)).deepEqual(CASE);
     // Asked so often without an answer, it says that it could not be asked, never that the owner has it.
     for (let time = 2; time <= 20; time += 1) world.items.set(`${FIRST}:${String(time)}`, 'again');
-    should((await refusalOf(service.beforeRefusal(id))).message).containEql('could not be raised');
+    should((await refusalOf(service.beforeRefusal(id))).message).containEql('could not be asked about it');
     should(service.owned(id)).be.undefined();
   });
 
@@ -441,7 +450,7 @@ describe('no review can run here: what the owner’s press does', () => {
     world.committed = { kind: 'later', why: 'git took too long' };
     should(await service.answered(CASE, ACCEPT, 'an1', false))
       .have.property('refused')
-      .which.containEql('press again in a moment');
+      .which.containEql('Press again to accept it without that look');
     // What nobody can read any more (the folder is gone) does not take his choice away: the reason names what he was shown.
     world.committed = NO_GIT;
     should(await service.answered(CASE, ACCEPT, 'an1', false)).equal('applied');
@@ -471,9 +480,241 @@ describe('no review can run here: what the owner’s press does', () => {
 
   it('should hand what he wrote instead to the task’s lead', async () => {
     const { world, service } = rig();
-    await service.wrote(id, 'which button?', 'an1');
+    await service.wrote(CASE, 'which button?', 'an1');
     should(world.told[0]?.text).containEql('which button?');
     should(world.told[0]).have.property('start', true);
+  });
+});
+
+describe('one of the four, and nobody else has looked: the owner’s alone to finish', () => {
+  const UNSEEN = { kind: 'none', noRounds: 'unseen' } as const;
+  const ENTRY = 'no-review:F1:v1:unseen:aaaaaaaaaa';
+  const SEEN = { id, version: 1, why: 'unseen', at: 'aaaaaaaaaa' } as const;
+  const four = (task: Partial<Task> = {}) => {
+    const made = rig(task);
+    made.world.standing = UNSEEN;
+    return made;
+  };
+  const act = { work: { ...workTask({ kind: 'act', spec: APPROVED_SPEC }).work } };
+
+  it('should ask him once, whatever the machine could review, and keep no reason about the machine', async () => {
+    const { world, service } = four();
+    should(await service.beforeRefusal(id)).be.true();
+    should(await service.beforeRefusal(id)).be.true();
+    should(world.raised).deepEqual([{ entry: ENTRY, why: 'unseen' }]);
+    should(world.looks).equal(0);
+    should(service.owned(id)).be.undefined();
+  });
+
+  it('should ask at a ferret’s done of an act, and leave the done of a make task to its own rule', async () => {
+    const acts = four(act);
+    await acts.service.beforeMove(id, { stage: 'done', reason: 'it is gone' }, FERRET);
+    should(acts.world.raised).have.length(1);
+    const make = four();
+    await make.service.beforeMove(id, { stage: 'done', reason: 'finished' }, FERRET);
+    should(make.world.raised).be.empty();
+  });
+
+  it('should say "say it again" when what was changed cannot be read now, or the item cannot be raised', async () => {
+    const slow = four();
+    slow.world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    const unread = await refusalOf(slow.service.beforeRefusal(id));
+    should(unread).be.instanceof(BoardUnavailableError);
+    should(unread.message).containEql('what was changed for it cannot be read right now');
+    // Not for ever: the second time in a row the owner gets the item all the same, once.
+    should(await slow.service.beforeRefusal(id)).be.true();
+    should(await slow.service.beforeRefusal(id)).be.true();
+    should(slow.world.raised.map(each => each.entry)).deepEqual([ENTRY.replace(/[^:]+$/u, 'unread')]);
+    should(slow.world.warned[0]).containEql('git took too long');
+    // And he can answer it while git still does not.
+    should(await slow.service.answered({ ...SEEN, at: 'unread' }, ACCEPT, 'an1', false)).equal('applied');
+    const down = four();
+    down.world.raiseFails = true;
+    const failed = await refusalOf(down.service.beforeRefusal(id));
+    should(failed).be.instanceof(BoardUnavailableError);
+    should(failed.message).containEql('nobody else has looked at it yet');
+    await should(down.service.askedInstead(id)).be.rejectedWith(BoardUnavailableError);
+  });
+
+  it('should take his yes at the second press when git stopped answering after he was asked', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    should(await service.answered(SEEN, ACCEPT, 'an1', false)).containEql({ kind: 'final' });
+    should(await service.answered(SEEN, ACCEPT, 'an2', false)).equal('applied');
+    should(await service.answered(SEEN, ACCEPT, 'an2', true)).equal('applied');
+    should(JSON.stringify(world.moves)).containEql('newer commits were not looked for');
+    world.task = four().world.task;
+    // Once it answers again, the next silence is a first one.
+    world.committed = committed(SHA);
+    should(await service.answered(SEEN, ACCEPT, 'an3', false)).equal('applied');
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    should(await service.answered(SEEN, ACCEPT, 'an4', false)).containEql({ kind: 'final' });
+  });
+
+  it('should keep the one item that names the commit while git is silent, and count his press apart', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    await service.beforeRefusal(id).should.be.rejectedWith(/git took too long/u);
+    // The ferret's silent look is not his: his first press still says that newer commits cannot be looked for.
+    should(await service.answered(SEEN, ACCEPT, 'an1', false)).containEql({ kind: 'final' });
+    should(await service.beforeRefusal(id)).be.true();
+    world.committed = committed(SHA);
+    await service.beforeRefusal(id);
+    should(world.raised.map(each => each.entry)).deepEqual([ENTRY]);
+    should(world.closed).deepEqual([]);
+  });
+
+  it('should ask him nothing twice when git is silent and nobody can say whether he has the item: say it again, then ask', async () => {
+    const { world, service } = four();
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    await refusalOf(service.beforeRefusal(id));
+    world.openFails = true;
+    const refused = await refusalOf(service.beforeRefusal(id));
+    should(refused).be.instanceof(BoardUnavailableError);
+    should(refused.message).containEql('the owner could not be asked about it');
+    should(world.raised).be.empty();
+    world.openFails = false;
+    should(await service.beforeRefusal(id)).be.true();
+    should(world.raised).have.length(1);
+  });
+
+  it('should keep the owner’s item open on "Leave it open", and say it to the task and its ferret once', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    for (let press = 0; press < 2; press += 1)
+      should(await service.answered(SEEN, LEAVE_OPEN, `an${String(press)}`, false)).eql({
+        refused: 'It stays open, and this stays here. Press Accept it when you have looked.',
+        kind: 'final',
+      });
+    // Said again it carries the same key, so the Board writes and sends it once.
+    should(world.notes[0]).containEql('the question stays with the owner');
+    should(new Set(world.told.map(each => each.key)).size).equal(1);
+    should(world.told[0]?.text).containEql('it stays at work');
+    // A task that has moved on takes the press, and the item is done with.
+    world.task = undefined;
+    should(await service.answered(SEEN, LEAVE_OPEN, 'an3', false)).containEql({ kind: 'gone' });
+  });
+
+  it('should make no second item after "Leave it open", also after a restart, and close the one when somebody else has looked', async () => {
+    const { world, service, restarted } = four();
+    await service.beforeRefusal(id);
+    await service.answered(SEEN, LEAVE_OPEN, 'an1', false);
+    const next = restarted();
+    await next.tidy();
+    await next.beforeRefusal(id);
+    should(world.raised).have.length(1);
+    should(world.items.get(ENTRY)).equal('open');
+    // A pass of another version of the plan is no look at this one.
+    world.standing = { kind: 'passed', specVersion: 9 };
+    await next.tidy();
+    should(world.closed).be.empty();
+    world.standing = { kind: 'passed', specVersion: SEEN.version };
+    await next.tidy();
+    should(world.closed).eql([ENTRY]);
+    await next.tidy();
+    should(world.raised).have.length(1);
+  });
+
+  it('should hand on what he wrote together with "Leave it open", or say that it did not arrive', async () => {
+    const { world, service } = four();
+    const stays = await service.answered(SEEN, LEAVE_OPEN, 'an1', false, 'Show me the old door first.');
+    should((stays as { refused: string }).refused).startWith('It stays open, and this stays here.');
+    should(world.told.at(-1)).eql({
+      text: 'The owner wrote about &F1, which nobody else has looked at yet: Show me the old door first.',
+      key: 'no-review-an1',
+      start: true,
+    });
+    should(world.notes.at(-1)).equal('the owner wrote: Show me the old door first.');
+    world.tellFails = true;
+    const lost = await service.answered(SEEN, LEAVE_OPEN, 'an2', false, 'And the new one.');
+    should((lost as { refused: string }).refused).containEql('your words did not reach its ferret');
+    should(world.notes.at(-1)).equal('the owner wrote: And the new one.');
+    // As long as the card allows: two notes, and no letter lost.
+    const long = 'a'.repeat(2_047) + 'z';
+    world.tellFails = false;
+    world.notes.length = 0;
+    await service.answered(SEEN, LEAVE_OPEN, 'an3', false, long);
+    const notes = world.notes.filter(note => note.startsWith('the owner wrote: '));
+    should(notes).have.length(2);
+    should(notes.every(note => note.length <= 2_048)).be.true();
+    should(notes.map(note => note.slice('the owner wrote: '.length)).join('')).equal(long);
+  });
+
+  it('should say it to the owner also when the task’s history cannot be written', async () => {
+    const { world, service } = four();
+    world.noteFails = true;
+    should(await service.answered(SEEN, LEAVE_OPEN, 'an1', false)).containEql({ kind: 'final' });
+    should(world.warned).have.length(1);
+  });
+
+  // An item an older build closed on this press.
+  it('should not ask the same work again after an older "Leave it open", and say why it stands', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    should(await service.answered(SEEN, LEAVE_OPEN, 'an1', true)).equal('applied');
+    should(world.notes[0]).equal(
+      'the owner leaves it open: nobody else has looked at it yet. Later a new commit asks the owner again',
+    );
+    should(world.told[0]?.text).not.containEql('review');
+    world.items.set(ENTRY, 'answered');
+    const same = await refusalOf(service.beforeRefusal(id));
+    should(same).be.instanceof(BoardError);
+    should(same.message).startWith('nobody else has looked at &F1 yet, and the owner has answered that already');
+    should(world.raised).have.length(1);
+  });
+
+  it('should ask instead when the Board would end the task by itself, and only then', async () => {
+    const { world, service } = four();
+    should(await service.askedInstead(id)).be.true();
+    should(world.raised).have.length(1);
+    world.items.set(ENTRY, 'answered');
+    should(await service.askedInstead(id)).be.true();
+    const seen = rig();
+    should(await seen.service.askedInstead(id)).be.false();
+    seen.world.task = undefined;
+    should(await seen.service.askedInstead(id)).be.false();
+    should(seen.world.raised).be.empty();
+  });
+
+  it('should keep the question on the clock until somebody else can look', async () => {
+    const possible: RoundsHere = { kind: 'possible' } as RoundsHere;
+    for (const [task, standing, closes] of [
+      [{}, UNSEEN, false],
+      [act, { kind: 'none' }, false],
+      [{}, { kind: 'none' }, true],
+    ] as const) {
+      const { world, service } = four(task);
+      await service.beforeRefusal(id);
+      world.standing = standing;
+      world.here = possible;
+      await service.tidy();
+      should(world.closed).deepEqual(closes ? [ENTRY] : []);
+      should(world.told).have.length(closes ? 1 : 0);
+    }
+  });
+
+  it('should hand on what he wrote in words that name no review', async () => {
+    const { world, service } = four();
+    await service.wrote(SEEN, 'is it gone for good?', 'an1');
+    should(world.told[0]?.text).equal(
+      'The owner wrote about &F1, which nobody else has looked at yet: is it gone for good?',
+    );
+  });
+
+  it('should be the standing of such a task alone, and only where nothing else holds it', async () => {
+    const task = workTask({ spec: APPROVED_SPEC });
+    const standing = async (kind: 'off' | 'no-loop' | 'none', unseen?: boolean) =>
+      await reviewStandingOf(task, {
+        standing: async () => ({ kind }) as ReviewStanding,
+        ...(unseen === undefined ? {} : { unseen: async () => unseen }),
+      });
+    should(await standing('off', true)).deepEqual(UNSEEN);
+    should(await standing('no-loop', true)).deepEqual(UNSEEN);
+    should(await standing('off', false)).deepEqual({ kind: 'off' });
+    should(await standing('off')).deepEqual({ kind: 'off' });
+    should(await standing('none', true)).deepEqual({ kind: 'none' });
   });
 });
 

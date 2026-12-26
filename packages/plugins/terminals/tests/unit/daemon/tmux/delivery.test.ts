@@ -668,7 +668,7 @@ describe('submit classification read from the composer', () => {
 
 describe('the composer state a fill may type into', () => {
   const POINTER =
-    'Read the file /Users/erng/.ferretry/state/sessions/s/turns/turn-026.md now, then carefully follow every ' +
+    'Read the file /Users/sam/.ferretry/state/sessions/s/turns/turn-026.md now, then carefully follow every ' +
     'instruction inside it. This is your complete task for this turn.';
   const at = (visible: string, cursorX?: number, cursorY?: number): DeliveryFrame => ({
     alive: true,

@@ -8,6 +8,16 @@ export function instantMs(value: string | undefined): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+/**
+ * A reset time as it goes into a KEY (never into words): to the nearest minute. A provider's stamp moves by a second or less between two reads
+ * of the same window (and two sources write it, one with fractions, one in whole seconds), so a key with the raw time is a new key at each read:
+ * a new line to the lead and a new ask for numbers every time. Empty when there is none.
+ */
+export function resetKey(value: string | number | undefined): string {
+  const ms = typeof value === 'number' ? value : instantMs(value);
+  return ms === undefined || !Number.isFinite(ms) ? '' : new Date(Math.round(ms / 60_000) * 60_000).toISOString();
+}
+
 /** The latest of a set of instants, or `undefined` when none parse. */
 export function latestInstantMs(...values: readonly (string | undefined)[]): number | undefined {
   let latest: number | undefined;

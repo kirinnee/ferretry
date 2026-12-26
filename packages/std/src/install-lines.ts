@@ -73,7 +73,7 @@ const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
  *
  * It is the one place that names the commit.
  */
-export const NIX_UPDATE_SCRIPT_COMMIT = '7501aaf593e53264df862d04027cfa384eaded67';
+export const NIX_UPDATE_SCRIPT_COMMIT = '22c29ee1b468abb489e6aebc65cff9f6ef3c4f37';
 
 /** The script's address at that commit, on the repository the other lines of this file already name. */
 const nixUpdateScript = (): string =>

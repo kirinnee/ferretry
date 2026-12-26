@@ -1,5 +1,5 @@
 /**
- * THE BRAKE (§14 rule 4, diene's HALT): `fy loop halt --all` writes ONE row in `loops.sqlite`; the start gate reads it before
+ * THE BRAKE (§14 rule 4, meadow's HALT): `fy loop halt --all` writes ONE row in `loops.sqlite`; the start gate reads it before
  * anything else, so it needs no YAML parse and no config at all, and it stops every admit of every project at once. Only the
  * owner pulls or clears it. Running work is not killed here; nothing new starts.
  */

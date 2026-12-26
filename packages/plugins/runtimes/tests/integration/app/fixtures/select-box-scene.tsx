@@ -37,8 +37,8 @@ const moving = scene === 'move';
 const calls: Call[] = [];
 (window as unknown as { __calls: Call[] }).__calls = calls;
 
-const CLAUDE = ['claude-personal', 'claude-work', 'claude-review', 'claude-atomi', 'claude-sandbox'] as const;
-const CODEX = ['codex-kirin', 'codex-team', 'codex-spare', 'codex-night'] as const;
+const CLAUDE = ['claude-personal', 'claude-work', 'claude-review', 'claude-acorn', 'claude-sandbox'] as const;
+const CODEX = ['codex-sam', 'codex-team', 'codex-spare', 'codex-night'] as const;
 const WRAPPERS = [...CLAUDE, ...CODEX];
 
 /**

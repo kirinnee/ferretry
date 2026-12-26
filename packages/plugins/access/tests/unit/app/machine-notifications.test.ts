@@ -43,7 +43,7 @@ const facts: readonly MachineNotificationFact[] = [
     reading: { kind: 'devices', devices: [device('theirs')] },
     muted: true,
   }),
-  fact({ daemonId: 'empty', label: 'Liftoff EC2' }),
+  fact({ daemonId: 'empty', label: 'Office EC2' }),
   fact({ daemonId: 'gone', label: 'Old box', reading: { kind: 'offline' } }),
   fact({ daemonId: 'old', label: 'Ancient', reading: { kind: 'needs-update' } }),
   fact({ daemonId: 'loading', label: 'Slow', reading: null }),
@@ -95,8 +95,8 @@ describe('machinesOffEverywhere', () => {
   });
 
   it('says so with the machine’s name', () => {
-    expect(offEverywhereSentence('Liftoff EC2')).toBe(
-      'Notifications are off for Liftoff EC2 on every device — turn them on',
+    expect(offEverywhereSentence('Office EC2')).toBe(
+      'Notifications are off for Office EC2 on every device — turn them on',
     );
   });
 });

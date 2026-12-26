@@ -103,7 +103,7 @@ function build(
     startHeld: () => options.held === true,
     inventory: async () =>
       inventory(
-        options.runtimes ?? [runtimeRow('claude-kirin', { quota: LOW }), runtimeRow('claude-atomi')],
+        options.runtimes ?? [runtimeRow('claude-sam', { quota: LOW }), runtimeRow('claude-acorn')],
         options.routingSource,
       ),
     runtime: async name =>
@@ -112,7 +112,7 @@ function build(
         : {
             wrapper: `${name}-wrapper`,
             harness: 'claude-code',
-            defaultModel: name === 'claude-atomi' ? 'opus' : undefined,
+            defaultModel: name === 'claude-acorn' ? 'opus' : undefined,
           },
     probeSettings: async () => ({ timeoutSeconds: 45, cacheSeconds: 180 }),
     probe: async request => {
@@ -179,12 +179,12 @@ describe('CleanUpService.start', () => {
 
     // Assert
     should(probes).deepEqual([
-      { wrapper: 'claude-atomi-wrapper', harness: 'claude-code', model: 'opus', cwd: '/fy', timeoutMs: 45_000 },
+      { wrapper: 'claude-acorn-wrapper', harness: 'claude-code', model: 'opus', cwd: '/fy', timeoutMs: 45_000 },
     ]);
     should(starts).have.length(1);
     should(starts[0]).containEql({
-      runtime: 'claude-atomi',
-      wrapper: 'claude-atomi-wrapper',
+      runtime: 'claude-acorn',
+      wrapper: 'claude-acorn-wrapper',
       mode: 'auto',
       pack: PACK_CLEAN_UP_PACK,
       name: CLEAN_UP_NAME,
@@ -192,7 +192,7 @@ describe('CleanUpService.start', () => {
       model: 'opus',
     });
     should(starts[0]?.prompt).containEql('rough: opus, i guess');
-    should(starts[0]?.prompt).containEql('claude-atomi');
+    should(starts[0]?.prompt).containEql('claude-acorn');
     should(starts[0]?.prompt).not.containEql('/fy/state');
     should(started).deepEqual({
       outcome: 'started',
@@ -200,7 +200,7 @@ describe('CleanUpService.start', () => {
         id: 'run-1',
         ferret: 'cleanup-1',
         name: 'gonzalo',
-        runtime: 'claude-atomi',
+        runtime: 'claude-acorn',
         model: 'opus',
         startedAt: NOW,
         status: 'running',
@@ -225,11 +225,11 @@ describe('CleanUpService.start', () => {
 
   it('should skip a runtime whose probe fails and start on the next, and refuse when none answers', async () => {
     // Arrange
-    const fallback = build({ probes: { 'claude-atomi-wrapper': { ok: false, ms: 900, reason: 'out of quota' } } });
+    const fallback = build({ probes: { 'claude-acorn-wrapper': { ok: false, ms: 900, reason: 'out of quota' } } });
     const none = build({
       probes: {
-        'claude-atomi-wrapper': { ok: false, ms: 900, reason: 'out of quota' },
-        'claude-kirin-wrapper': { ok: false, ms: 45_000, reason: 'no answer within 45s' },
+        'claude-acorn-wrapper': { ok: false, ms: 900, reason: 'out of quota' },
+        'claude-sam-wrapper': { ok: false, ms: 45_000, reason: 'no answer within 45s' },
       },
     });
 
@@ -238,12 +238,12 @@ describe('CleanUpService.start', () => {
     const refused = await none.service.start({});
 
     // Assert
-    should(fallback.probes.map(probe => probe.wrapper)).deepEqual(['claude-atomi-wrapper', 'claude-kirin-wrapper']);
-    should(started.outcome === 'started' && started.job.runtime).equal('claude-kirin');
+    should(fallback.probes.map(probe => probe.wrapper)).deepEqual(['claude-acorn-wrapper', 'claude-sam-wrapper']);
+    should(started.outcome === 'started' && started.job.runtime).equal('claude-sam');
     should(fallback.starts[0]).not.have.property('model');
     should(refused).deepEqual({
       outcome: 'refused',
-      message: 'No runtime passed the start check (claude-atomi: out of quota; claude-kirin: no answer within 45s).',
+      message: 'No runtime passed the start check (claude-acorn: out of quota; claude-sam: no answer within 45s).',
     });
     should(none.starts).be.empty();
   });
@@ -252,7 +252,7 @@ describe('CleanUpService.start', () => {
     // Arrange
     const subject = build({
       runtimes: [
-        runtimeRow('claude-kirin'),
+        runtimeRow('claude-sam'),
         runtimeRow('claude-off', {
           ready: false,
           refusal: { code: 'not_logged_in', message: 'claude-off needs signing in.' },
@@ -262,17 +262,17 @@ describe('CleanUpService.start', () => {
     });
 
     // Act
-    const named = await subject.service.start({ runtime: 'claude-kirin', model: 'haiku' });
+    const named = await subject.service.start({ runtime: 'claude-sam', model: 'haiku' });
     const missing = await subject.service.start({ runtime: 'ghost' });
     const off = await subject.service.start({ runtime: 'claude-off' });
     const mute = await subject.service.start({ runtime: 'claude-mute' });
 
     // Assert
-    should(named.outcome === 'started' && [named.job.runtime, named.job.model]).deepEqual(['claude-kirin', 'haiku']);
+    should(named.outcome === 'started' && [named.job.runtime, named.job.model]).deepEqual(['claude-sam', 'haiku']);
     should(missing).deepEqual({ outcome: 'refused', message: 'There is no agent runtime ghost on this machine.' });
     should(off).deepEqual({ outcome: 'refused', message: 'claude-off needs signing in.' });
     should(mute).deepEqual({ outcome: 'refused', message: 'claude-mute cannot start a ferret now.' });
-    should(subject.probes.map(probe => probe.wrapper)).deepEqual(['claude-kirin-wrapper']);
+    should(subject.probes.map(probe => probe.wrapper)).deepEqual(['claude-sam-wrapper']);
   });
 
   it('should say why nothing can clean up, and that nothing could be resolved', async () => {
@@ -419,7 +419,7 @@ describe('CleanUpService.job', () => {
     should(waiting?.suggestion).be.undefined();
     should(done?.job.status).equal('suggested');
     should(done?.suggestion).deepEqual({
-      suggested: { by: 'opus', via: 'claude-atomi', at: done?.suggestion?.suggested.at },
+      suggested: { by: 'opus', via: 'claude-acorn', at: done?.suggestion?.suggested.at },
       before: 'rough: opus',
       after: 'Planning and review: opus. Chores: claude-ghost-9.',
       notes: [
@@ -438,7 +438,7 @@ describe('CleanUpService.job', () => {
 
   it('should show the runtime as who suggested it when the run named no model', async () => {
     // Arrange
-    const subject = build({ runtimes: [runtimeRow('claude-kirin')] });
+    const subject = build({ runtimes: [runtimeRow('claude-sam')] });
     await subject.service.start({});
     finish(subject, JSON.stringify({ prompt: 'Opus for all.' }));
 
@@ -446,7 +446,7 @@ describe('CleanUpService.job', () => {
     const done = await subject.service.job('run-1');
 
     // Assert
-    should(done?.suggestion?.suggested.by).equal('claude-kirin');
+    should(done?.suggestion?.suggested.by).equal('claude-sam');
     should(done?.suggestion?.before).equal(IN_EFFECT);
     should(done?.suggestion?.notes).deepEqual([]);
   });
@@ -516,7 +516,7 @@ describe('CleanUpService.job', () => {
   it('should fail a run whose ferret ended, or vanished, without writing a draft', async () => {
     // Arrange
     const ended = build();
-    const vanished = build({ runtimes: [runtimeRow('claude-kirin')] });
+    const vanished = build({ runtimes: [runtimeRow('claude-sam')] });
     await ended.service.start({});
     await vanished.service.start({});
     ended.statuses.set('cleanup-1', 'stopped');
@@ -620,7 +620,7 @@ describe('CleanUpService.job', () => {
 
   it('should judge a draft against nothing when the inventory it was shown cannot be read', async () => {
     // Arrange
-    const subject = build({ runtimes: [runtimeRow('claude-kirin')] });
+    const subject = build({ runtimes: [runtimeRow('claude-sam')] });
     await subject.service.start({});
     await subject.runs.writeFile('run-1', 'inventory.json', 'not json');
     finish(subject, DRAFT);
@@ -631,7 +631,7 @@ describe('CleanUpService.job', () => {
 
     // Assert
     should(result?.job.status).equal('suggested');
-    should(result?.suggestion?.suggested.by).equal('claude-kirin');
+    should(result?.suggestion?.suggested.by).equal('claude-sam');
     should(result?.suggestion?.notes.map(note => note.kind)).deepEqual(['unknown_model', 'suggestion']);
   });
 });
@@ -650,7 +650,7 @@ describe('CleanUpService.job in generate mode', () => {
     should(done?.job).containEql({ status: 'suggested', mode: 'generate' });
     should(done?.suggestion?.before).equal('');
     should(done?.suggestion?.after).equal('Planning and review: opus. Chores: claude-ghost-9.');
-    should(done?.suggestion?.suggested).containEql({ mode: 'generate', via: 'claude-atomi' });
+    should(done?.suggestion?.suggested).containEql({ mode: 'generate', via: 'claude-acorn' });
     should(done?.suggestion?.notes.map(note => note.kind)).deepEqual(['unknown_model', 'suggestion']);
     should(subject.stops).be.empty();
   });
@@ -709,7 +709,7 @@ describe('CleanUpService.status', () => {
     // Act + Assert
     should(await subject.service.status()).containDeep({
       available: true,
-      runtimes: ['claude-atomi', 'claude-kirin'],
+      runtimes: ['claude-acorn', 'claude-sam'],
       job: { id: 'run-1', status: 'running' },
     });
     should(await none.service.status()).deepEqual({

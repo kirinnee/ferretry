@@ -886,7 +886,7 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     should(stop?.canDo).containEql('Stop it, if its work can wait: fy stop s1');
     should(stop?.canDo.some(line => line.includes('fy ferret move s1 -a <runtime>'))).equal(true);
     should(r.told).have.length(0);
-    // Kirin is told nothing of his own here: the ladder raises its one item when nobody took it.
+    // Sam is told nothing of his own here: the ladder raises its one item when nobody took it.
     should(r.notices).have.length(0);
     const sentence = stop?.sentence ?? '';
     should(sentence.indexOf('back at ')).be.above(-1);

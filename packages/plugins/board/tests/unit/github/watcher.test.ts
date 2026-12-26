@@ -749,7 +749,7 @@ describe('GitHubWatcher: nudges and refiling', () => {
     await theirs.watcher.tick();
 
     should(his.nudges.map(nudge => nudge.reason)).deepEqual(['merged-held']);
-    should(his.nudges[0]?.message).containEql('fy task triage &F1 --kind');
+    should(his.nudges[0]?.message).containEql('fy task triage F1 --kind');
     should(theirs.nudges.map(nudge => nudge.reason)).deepEqual([]);
   });
 

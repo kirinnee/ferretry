@@ -312,7 +312,7 @@ describe('Claude and Codex settings: everything but a short harmless list waits'
     const flag = await writeText(w, CODEX_PATH, 'flags:\n  - -c\n  - model_provider=made-up\n');
     expect(flag.summary).toContain('“-cmodel_provider=made-up”');
     const sandbox = await writeText(w, CODEX_PATH, 'flags:\n  - -c\n  - sandbox_mode=danger-full-access\n');
-    expect(sandbox.summary).toContain('a launch flag sets the permission mode');
+    expect(sandbox.summary).toContain('the launch flag -c sandbox_mode is not used: Ferretry drops it at every start');
     expect(heldPaths(w)).toEqual([CODEX_PATH]);
   });
 

@@ -32,6 +32,11 @@ import { WorkspaceInstances } from './workspace-instances.ts';
 import { WorkspaceInstancesProvider, useWorkspaceInstances } from './workspace-instances-context.tsx';
 
 const INSTANCE_PANELS = ['terminals', 'browser'];
+/**
+ * The panels mounted before anybody opens them: those whose own reads make the tab row — the open terminals, browser pages and
+ * phones are tabs from the start (`useWorkspaceInstanceList`). Every other panel is mounted at its first showing (`PanelSlot`).
+ */
+const KEEPS_TAB_ROW = (panel: PanelRef): boolean => INSTANCE_PANELS.includes(panel.id) || panel.id === 'phones';
 function useInstanceTabs(panels: readonly PanelRef[], paneless: boolean, phone: boolean) {
   const store = useWorkspaceInstances();
   if (store === null) throw new Error('Workspace instance provider missing');
@@ -280,6 +285,7 @@ function FerretWorkspaceBody({
                 <PanelSlot
                   daemon={daemon}
                   include={included}
+                  mountEarly={KEEPS_TAB_ROW}
                   phone={{ active: activeTab, labelledBy: () => phoneChipId(rowId, activeInstance) }}
                   slot={SIDE}
                   subject={subject}
@@ -400,6 +406,7 @@ function PhoneWorkspace({
         <PanelSlot
           daemon={daemon}
           include={included}
+          mountEarly={KEEPS_TAB_ROW}
           phone={{
             active: active === CHAT_TAB ? undefined : active,
             labelledBy: () => phoneChipId(rowId, activeInstance),
