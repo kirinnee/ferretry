@@ -466,9 +466,16 @@ describe('What is left (home.left)', () => {
 
   it('says a login is paused by its budget', async () => {
     const budget = { timeZone: 'UTC', timeZoneSet: true, level: 'over_hard', unpriced: 0, measured: true };
-    const { view, text } = await left(loginList(used('held', 10, 20, { budget })));
+    const { view, text } = await left(loginList(used('held', 10, undefined, { budget })));
     await settle();
     expect(text()).toContain('Paused by your limit');
+    await view.unmount();
+  });
+
+  it('says a login its budget holds still counts, once its week is measured', async () => {
+    const budget = { timeZone: 'UTC', timeZoneSet: true, level: 'over_hard', unpriced: 0, measured: true };
+    const { view, text } = await left(loginList(used('held', 10, 20, { budget })));
+    await settle();
     expect(text()).toContain('Paused by your limit, counted');
     await view.unmount();
   });

@@ -2,10 +2,11 @@
  * THE LIST'S ⋯: one button beside Mine · All · Agents that holds what is the list's own but not worth a line of it —
  * "Show stopped" (a toggle with a check), "Needs you on top" (the device's own setting, a toggle too), and
  * "Restart outdated (N)" while any ferret is outdated (or a press is in flight). The ⋯ wears the outdated count as a
- * small badge, so the one thing a reader may need without having looked is findable.
+ * small badge, so the one thing a reader may need without having looked is findable. Last, and quiet: "What is left" (where the
+ * machine has the Logins card), which opens this computer's first page, where that card is.
  */
 import { ContextMenu, type ContextMenuItem, type MenuAnchor, useInputModality } from '@ferretry/app/ui';
-import { Ellipsis, Eye, Pin, RotateCw } from 'lucide-react';
+import { Ellipsis, Eye, Gauge, Pin, RotateCw } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { restartButtonLabel } from './outdated-model.ts';
 import type { RestartOutdated } from './restart-outdated.tsx';
@@ -24,11 +25,14 @@ export function ListOptions({
   restart,
   toggles,
   onOpen,
+  onWhatIsLeft,
 }: {
   readonly restart: RestartOutdated;
   readonly toggles: ListToggles;
   /** The menu was opened: what only a read can say (the outdated marks) is asked for now. */
   readonly onOpen?: () => void;
+  /** Go to this computer's first page, where the card "What is left" is. Absent where no such card would be (Logins off): no row. */
+  readonly onWhatIsLeft?: () => void;
 }) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -61,6 +65,17 @@ export function ListOptions({
             disabled: restart.running,
             onSelect: restart.press,
             separatorBefore: true,
+          },
+        ]),
+    ...(onWhatIsLeft === undefined
+      ? []
+      : [
+          {
+            key: 'what-is-left',
+            label: 'What is left',
+            icon: <Gauge aria-hidden="true" size={14} />,
+            separatorBefore: true,
+            onSelect: onWhatIsLeft,
           },
         ]),
   ];

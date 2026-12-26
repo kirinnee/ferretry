@@ -171,4 +171,16 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
     expect(pageSays('refused')).toEqual(['Could not restart: the daemon is busy.']);
     expect(options(root)?.querySelector('[data-sbar-options-badge]')?.textContent).toBe('2');
   });
+
+  it('ends with one quiet "What is left" row after a separator, which closes the menu and opens this computer\'s first page', async () => {
+    const root = await draw(undefined);
+    await click(options(root), 'the options button');
+    const rows = [...document.body.querySelectorAll<HTMLElement>('[data-context-menu] [role="menuitem"]')];
+    expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining('Restart outdated (2)'), 'What is left']);
+    const last = must(rows.at(-1), 'the last row');
+    expect(last.previousElementSibling?.getAttribute('role')).toBe('separator');
+    await click(last, 'What is left');
+    expect(window.location.pathname).toBe('/d/alpha');
+    expect(document.body.querySelector('[data-context-menu]')).toBeNull();
+  });
 });
