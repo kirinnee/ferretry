@@ -26,7 +26,13 @@ describe('the one inbox', () => {
           // no "Needs you" on a row (the filter says it); the topic is quiet words in the row's one line, beside the answer
           expect(await page.$$eval('[data-row-state]', nodes => nodes.map(node => node.textContent))).toEqual([]);
           expect(await page.textContent('[data-ask="A1"] .fy-inbox-row__meta')).toContain('Phone file speed');
-          expect(await page.$('[data-ask="A1"] [data-row-answer]')).not.toBeNull();
+          // only a plain "Got it" is a button on a row; an item with more than one answer opens on a press
+          expect(await page.$('[data-ask="A1"] [data-row-answer]')).toBeNull();
+          expect(await page.textContent('[data-ask="A6"] [data-row-answer]')).toBe('Got it');
+          expect(
+            await page.textContent('[data-place-group="requests"]'),
+            'no "Opens the page" on a Request',
+          ).not.toContain('Opens the');
           // the search is an icon at the head; it opens the box
           expect(await page.$('[data-place-search]')).toBeNull();
           await page.click('[data-search-toggle]');

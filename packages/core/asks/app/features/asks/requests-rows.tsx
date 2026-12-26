@@ -85,7 +85,7 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
           onClick={() => setOpen(was => !was)}
           type="button"
         >
-          <span className="break-words font-medium" style={TWO_LINES}>
+          <span className="break-words text-cell font-medium" style={TWO_LINES}>
             {entry.title}
           </span>
           <span className="text-xs text-muted">

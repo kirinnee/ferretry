@@ -18,7 +18,7 @@ export interface WaitingScreenProps {
   readonly daemon: string | undefined;
 }
 
-const PAGE = 'flex w-full min-w-0 flex-col gap-4 p-4';
+const PAGE = 'flex w-full min-w-0 flex-col gap-3 p-3';
 
 export function WaitingScreen({ client, daemon }: WaitingScreenProps) {
   const router = useOptionalRouter();
