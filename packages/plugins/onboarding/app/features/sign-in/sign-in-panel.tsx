@@ -10,6 +10,7 @@ import {
   CODEX_SIGN_IN_SLOT,
   LoginChanged,
   LoginListSchema,
+  MISSING_TOOL_SLOT,
 } from '@ferretry/plugin-logins/contract';
 import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
@@ -43,7 +44,25 @@ export function createSignInPanel(client: PluginClient) {
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
-      (row, way, onAct) => {
+      (row, way, onAct, refresh) => {
+        // A ticked tool that is not on this machine: its install card, and the page moves on to its sign-in once the tool is here.
+        if (row.state.kind === 'missing')
+          return daemon === undefined ? null : (
+            <span className="contents" data-sign-in-install={row.key}>
+              <PanelSlot
+                daemon={daemon}
+                slot={MISSING_TOOL_SLOT}
+                props={{
+                  harness: row.key,
+                  label: row.label,
+                  onInstalled: refresh,
+                  onChecked: (here: boolean) => {
+                    if (here) refresh();
+                  },
+                }}
+              />
+            </span>
+          );
         // The built-in agent takes keys only: Logins' add-a-login panel locked to its keys (API key, proxy or endpoint; no sign-in press).
         if (row.key === BUILTIN_ROW)
           return daemon === undefined ? null : (

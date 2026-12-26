@@ -1,0 +1,249 @@
+/**
+ * THE CARD OF A TOOL THAT IS NOT ON THIS MACHINE: "Not on this computer yet", the size where the plan names one, and ONE button that installs.
+ * The plan is read when the card opens and the request carries the command it showed; progress comes from the daemon, so a reload finds a
+ * running install; another install running is said and waited for; a failure says the daemon's reason and "Try again" installs again.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { InstallHarness, sizeOfPlan } from '../../../app/features/fleet/runtimes/install-harness.tsx';
+import { forgetPageLines } from '@ferretry/app/testing';
+import { interact, type Mounted, mount, must } from '../support/dom.ts';
+import { type Call, scripted } from './features/fleet/account-support.ts';
+
+const mounted: Mounted[] = [];
+afterEach(async () => {
+  forgetPageLines();
+  for (const view of mounted.splice(0)) await view.unmount();
+});
+const settle = async (ms = 80): Promise<void> => {
+  await interact(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms));
+  });
+};
+
+const SCAN = 'GET /v1/runtimes/setup/scan' as const;
+const INSTALL = 'POST /v1/runtimes/machine/tools/install' as const;
+const PROGRESS = 'GET /v1/runtimes/machine/tools/install/progress' as const;
+
+const missing = (install: object) => ({
+  machine: 'studio',
+  format: 'none',
+  tools: [{ harness: 'antigravity', label: 'Google Antigravity', installed: false, install }],
+  harnesses: [],
+  runtimes: [],
+  duplicates: [],
+  updates: [],
+  notes: [],
+});
+const here = {
+  ...missing({ kind: 'runnable', command: 'x' }),
+  tools: [{ harness: 'antigravity', label: 'Google Antigravity', installed: true }],
+};
+const RUNNABLE = {
+  kind: 'runnable',
+  command: 'download Antigravity 1.2.3 (about 120 MB, checked first)',
+  pinned: true,
+};
+const IDLE = { running: false, items: [] };
+const INSTALLED = {
+  outcomes: [{ harness: 'antigravity', outcome: 'installed', command: RUNNABLE.command, output: [] }],
+};
+
+const card = async (
+  routes: Parameters<typeof scripted>[0],
+  props: { onInstalled?: (here: boolean) => void; onChecked?: (here: boolean) => void } = {},
+) => {
+  const calls: Call[] = [];
+  const view = await mount(
+    <InstallHarness
+      client={scripted(routes, calls)}
+      harness="antigravity"
+      label="Google Antigravity"
+      progressMs={20}
+      onInstalled={props.onInstalled ?? (() => undefined)}
+      {...(props.onChecked === undefined ? {} : { onChecked: props.onChecked })}
+    />,
+  );
+  mounted.push(view);
+  await settle();
+  return { view, calls };
+};
+const text = (view: Mounted): string => view.container.textContent ?? '';
+const press = (view: Mounted, selector: string) =>
+  interact(() => must(view.container.querySelector<HTMLButtonElement>(selector), selector).click());
+
+describe('the install card', () => {
+  it('names the tool as not here, the size the plan names, and ONE button; "Show what runs" holds the command', async () => {
+    const { view } = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE });
+    expect(text(view)).toContain('Not on this computer yet');
+    expect(text(view)).toContain('Download: 120 MB');
+    expect(view.container.querySelectorAll('button')).toHaveLength(1);
+    expect(must(view.container.querySelector('[data-install-run]'), 'button').textContent).toBe(
+      'Install Google Antigravity',
+    );
+    expect(view.container.querySelector('[data-install-command]')?.textContent).toBe(RUNNABLE.command);
+  });
+
+  it('one press installs, and the request carries the command the plan showed', async () => {
+    const calls: Call[] = [];
+    let installed = false;
+    const view = await mount(
+      <InstallHarness
+        client={scripted(
+          {
+            [SCAN]: () => (installed ? here : missing(RUNNABLE)),
+            [PROGRESS]: IDLE,
+            [INSTALL]: () => {
+              installed = true;
+              return INSTALLED;
+            },
+          },
+          calls,
+        )}
+        harness="antigravity"
+        label="Google Antigravity"
+        progressMs={20}
+        onInstalled={() => undefined}
+      />,
+    );
+    mounted.push(view);
+    await settle();
+    await press(view, '[data-install-run]');
+    await settle();
+    const sent = calls.find(call => call.route === INSTALL);
+    expect(sent?.body).toEqual({
+      harnesses: ['antigravity'],
+      shown: [{ harness: 'antigravity', command: RUNNABLE.command }],
+    });
+    expect(calls.filter(call => call.route === INSTALL)).toHaveLength(1);
+  });
+
+  it('draws nothing for a tool that is here, and tells the caller so', async () => {
+    const seen: boolean[] = [];
+    const { view } = await card({ [SCAN]: here, [PROGRESS]: IDLE }, { onChecked: value => seen.push(value) });
+    expect(text(view)).toBe('');
+    expect(seen).toEqual([true]);
+  });
+
+  it('after a good install the caller is told the tool is here', async () => {
+    let installed = false;
+    const told: boolean[] = [];
+    const { view } = await card(
+      {
+        [SCAN]: () => (installed ? here : missing(RUNNABLE)),
+        [PROGRESS]: IDLE,
+        [INSTALL]: () => {
+          installed = true;
+          return INSTALLED;
+        },
+      },
+      { onInstalled: value => told.push(value) },
+    );
+    await press(view, '[data-install-run]');
+    await settle();
+    expect(told).toContain(true);
+    expect(text(view)).toBe('');
+  });
+
+  it('a failure says the daemon’s reason, and Try again really installs again', async () => {
+    let tries = 0;
+    const failed = {
+      outcomes: [
+        {
+          harness: 'antigravity',
+          outcome: 'failed',
+          cause: 'timed-out',
+          reason: 'The download stopped half way.',
+          manualCommand: 'get-agy',
+          output: [],
+        },
+      ],
+    };
+    const { view, calls } = await card({
+      [SCAN]: missing(RUNNABLE),
+      [PROGRESS]: IDLE,
+      [INSTALL]: () => {
+        tries += 1;
+        return failed;
+      },
+    });
+    await press(view, '[data-install-run]');
+    await settle();
+    expect(text(view)).toContain('The download stopped half way.');
+    const again = must(view.container.querySelector<HTMLButtonElement>('[data-install-run]'), 'Try again');
+    expect(again.textContent).toBe('Try again');
+    await interact(() => again.click());
+    await settle();
+    expect(tries).toBe(2);
+    expect(calls.filter(call => call.route === INSTALL)).toHaveLength(2);
+  });
+
+  it('another install running is said, and this one goes on by itself when that has ended', async () => {
+    let tries = 0;
+    let busyUntil = 2;
+    const other = { running: true, items: [{ harness: 'kiro', how: 'Downloads Kiro', stage: 'installing' }] };
+    const { view } = await card({
+      [SCAN]: missing(RUNNABLE),
+      [PROGRESS]: () => (busyUntil > 0 ? other : IDLE),
+      [INSTALL]: () => {
+        tries += 1;
+        if (busyUntil > 0)
+          throw Object.assign(new Error('Another install is running.'), { status: 409, code: 'fleet_setup_busy' });
+        return INSTALLED;
+      },
+    });
+    await press(view, '[data-install-run]');
+    await settle();
+    expect(text(view)).toContain('Another install is running on this computer');
+    expect(text(view)).toContain('goes on by itself when it has ended');
+    expect(tries).toBe(1);
+    busyUntil = 0;
+    await settle(200);
+    expect(tries).toBe(2);
+  });
+
+  it('finds an install that is already running (a reload, a second device) and draws its steps', async () => {
+    const running = {
+      running: true,
+      items: [{ harness: 'antigravity', how: 'Downloads Antigravity', stage: 'installing' }],
+    };
+    const { view } = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: running });
+    expect(view.container.querySelector('[data-install-item="antigravity"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-install-run]')).toBeNull();
+  });
+
+  it('a tool with no plan says so plainly and how to get it, and offers no install', async () => {
+    const { view } = await card({
+      [SCAN]: missing({
+        kind: 'no-package-manager',
+        reason: 'There is no release of it for this machine.',
+        manualCommand: 'see the vendor site',
+      }),
+      [PROGRESS]: IDLE,
+    });
+    expect(text(view)).toContain('There is no release of it for this machine. Run it yourself: see the vendor site');
+    expect(view.container.querySelector('[data-install-run]')).toBeNull();
+  });
+
+  it('says so when the plan could not be read, and Try again reads it again', async () => {
+    let reads = 0;
+    const { view } = await card({
+      [SCAN]: () => {
+        if (reads++ === 0) throw new Error('The machine did not answer.');
+        return missing(RUNNABLE);
+      },
+      [PROGRESS]: IDLE,
+    });
+    expect(text(view)).toContain('The machine did not answer.');
+    await press(view, '[data-install-look]');
+    await settle();
+    expect(view.container.querySelector('[data-install-run]')).not.toBeNull();
+  });
+});
+
+describe('the size a plan names', () => {
+  it('reads one from the plan’s own sentence, and nothing when it names none', () => {
+    expect(sizeOfPlan('download it (116 MB)')).toBe('116 MB');
+    expect(sizeOfPlan('about 1.2 GB')).toBe('1.2 GB');
+    expect(sizeOfPlan('npm i -g @openai/codex')).toBeUndefined();
+  });
+});

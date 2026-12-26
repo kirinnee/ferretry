@@ -15,7 +15,7 @@
  */
 
 import { Loading } from '@ferretry/app/ui';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProviderPresetCatalog, ProviderPresetView } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
@@ -383,6 +383,12 @@ function AddAnyLogin({
   const [more, setMore] = useState<string | null>(null);
   // The fold around the other tools and the provider list (full page only).
   const [moreOpen, setMoreOpen] = useState(false);
+  const fold = useRef<HTMLDetailsElement>(null);
+  /** A tool's tile that points at "the providers below": open the fold and bring it into view. */
+  const showProviders = (): void => {
+    setMoreOpen(true);
+    globalThis.setTimeout(() => fold.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 0);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -522,6 +528,7 @@ function AddAnyLogin({
             if (list.length === 1 && list[0] !== undefined) setChoosing(list[0].id);
             else setOnly(key);
           }}
+          onShowProviders={showProviders}
         />
       ) : null}
       {failure === null ? null : (
@@ -531,6 +538,7 @@ function AddAnyLogin({
       )}
       {lock === undefined ? (
         <details
+          ref={fold}
           className="min-w-0"
           data-add-login-more=""
           open={moreOpen || only !== null}

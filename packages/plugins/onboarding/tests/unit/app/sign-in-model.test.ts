@@ -212,12 +212,12 @@ describe('a tool that signs in through its own CLI on this machine', () => {
 describe('the built-in Ferretry row', () => {
   const FREE: HarnessView = {
     key: 'ferretry-free',
-    label: 'Ferretry (free)',
+    label: 'Ferretry Free',
     accepts: [...ACCEPTED_LOGINS],
     subscriptionRefusal: SUBSCRIPTION_REFUSAL,
     install: { found: true, version: 'built in' },
   };
-  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry (strict)' };
+  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry Strict' };
   const STUB: HarnessView = { ...FREE, install: { found: false, reason: 'not built yet' } };
   const BOTH = [CLAUDE, FREE, STRICT];
   const key = (id: string): LoginView =>
@@ -235,12 +235,12 @@ describe('the built-in Ferretry row', () => {
 
   it('is ONE row for both keys, named like the AI-tools row', () => {
     const rows = rowsOf(BOTH, { agentsOn: 'claude-code,ferretry-free,ferretry-strict' }, list());
-    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry (built in)']);
+    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry Free and Strict']);
   });
 
   it('stands where Ferretry Free stands in the one tool order, whatever order the registry gave', () => {
     const rows = rowsOf([...BOTH].reverse(), { agentsOn: 'claude-code,ferretry-free,ferretry-strict' }, list());
-    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry (built in)']);
+    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry Free and Strict']);
   });
 
   it('a not-offered row (the stub) has no row at all', () => {

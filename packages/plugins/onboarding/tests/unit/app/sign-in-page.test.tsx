@@ -393,17 +393,17 @@ describe('a tool that signs in through its own CLI on this machine', () => {
 describe('the built-in Ferretry row', () => {
   const FREE: HarnessView = {
     key: 'ferretry-free',
-    label: 'Ferretry (free)',
+    label: 'Ferretry Free',
     accepts: [...ACCEPTED_LOGINS],
     subscriptionRefusal: SUBSCRIPTION_REFUSAL,
     install: { found: true, version: 'built in' },
   };
-  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry (strict)' };
+  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry Strict' };
   const memory = { agentsOn: 'ferretry-free,ferretry-strict' };
 
   it('offers only an API key: no Sign in button, and the way it opens is the keys', async () => {
     await mountPage({ tools: [FREE, STRICT], memory });
-    expect(row('ferretry')).toContain('Ferretry (built in)');
+    expect(row('ferretry')).toContain('Ferretry Free and Strict');
     expect(view?.container.querySelector('[data-sign-in-way="sign-in"]')).toBeNull();
     expect(view?.container.querySelector('[data-sign-in-way="key"]')).not.toBeNull();
     await press('key');

@@ -249,15 +249,8 @@ function RuntimePage({
       <SkippedLine name={runtime.name} items={skippedItems(runtime)} />
 
       {installed ? null : (
-        <div role="status" className="kt-panel flex flex-col gap-1 p-panel" data-runtime-note="missing">
-          <p className="m-0 text-row font-semibold text-fg">{harnessName(runtime.harness)} isn’t installed here</p>
-          <p className="m-0 text-cell text-muted">Install it on {machineName} to launch this runtime.</p>
-          <InstallHarness
-            {...install}
-            harness={runtime.harness}
-            label={harnessName(runtime.harness)}
-            className="w-fit cursor-pointer border-0 bg-transparent p-0 text-cell font-semibold text-accent underline"
-          />
+        <div data-runtime-note="missing">
+          <InstallHarness {...install} harness={runtime.harness} label={harnessName(runtime.harness)} />
         </div>
       )}
       {word === 'needs_sign_in' ? (

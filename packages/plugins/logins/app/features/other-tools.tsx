@@ -12,8 +12,15 @@
  * fold (the fold keeps only the API keys and providers).
  * - A tool no provider is made for (OpenCode takes any key login) says so: the providers below are its logins.
  */
-import { PanelSlot, daemonSettingsHref, useOptionalRouter } from '@ferretry/app';
-import { inToolOrder, LOGIN_ACTION_LABEL, loginWayOf, type ProviderPresetCatalog } from '../../contract/index.ts';
+import { PanelSlot, daemonSettingsHref, useOptionalRouter, useSlotHasUsablePanels } from '@ferretry/app';
+import { useState } from 'react';
+import {
+  inToolOrder,
+  LOGIN_ACTION_LABEL,
+  loginWayOf,
+  MISSING_TOOL_SLOT,
+  type ProviderPresetCatalog,
+} from '../../contract/index.ts';
 import { HARNESSES } from '../lib/logins-view.ts';
 import { usableHarnesses } from './provider-grid.tsx';
 
@@ -47,11 +54,15 @@ const TILE_STATIC = 'kt-panel flex min-h-control w-full min-w-0 flex-col items-s
 function ProviderToolTile({
   catalog,
   tool,
+  daemon,
   onPick,
+  onShowProviders,
 }: {
   readonly catalog: ProviderPresetCatalog;
   readonly tool: RegisteredTool;
+  readonly daemon: string | undefined;
   readonly onPick: (key: string) => void;
+  readonly onShowProviders: () => void;
 }) {
   const providers = providersOfTool(catalog, tool.key);
   // The one plain line of how this tool gets its login, the same words every tool row uses (login-way.ts).
@@ -66,23 +77,29 @@ function ProviderToolTile({
       <span className="text-cell leading-base text-muted" data-other-tool-note={tool.key}>
         {note}
       </span>
-      {providers.length > 0 ? (
-        <span className="text-cell font-semibold text-accent" data-other-tool-action={tool.key}>
-          {LOGIN_ACTION_LABEL[way.action]}
-        </span>
-      ) : null}
+      <span className="text-cell font-semibold text-accent" data-other-tool-action={tool.key}>
+        {providers.length > 0 ? LOGIN_ACTION_LABEL[way.action] : 'Show the providers'}
+      </span>
     </>
   );
   return (
-    <li className="flex min-w-0" data-other-tool={tool.key}>
-      {providers.length > 0 ? (
-        <button type="button" className={TILE} data-other-tool-button={tool.key} onClick={() => onPick(tool.key)}>
-          {content}
-        </button>
-      ) : (
-        <div className={TILE} data-other-tool-button={tool.key}>
-          {content}
-        </div>
+    <li className="flex min-w-0 flex-col gap-2" data-other-tool={tool.key}>
+      {/* A tool no provider is made for points at the providers below: its tile opens them and brings them into view. */}
+      <button
+        type="button"
+        className={TILE}
+        data-other-tool-button={tool.key}
+        onClick={() => (providers.length > 0 ? onPick(tool.key) : onShowProviders())}
+      >
+        {content}
+      </button>
+      {/* A tool that is not on this machine installs right here (nothing is drawn for one that is). */}
+      {daemon === undefined ? null : (
+        <PanelSlot
+          daemon={daemon}
+          slot={MISSING_TOOL_SLOT}
+          props={{ harness: tool.key, label: tool.label, onInstalled: () => undefined }}
+        />
       )}
     </li>
   );
@@ -101,6 +118,11 @@ function MachineToolTile({
   // The one plain line of how this tool gets its login, the same words every tool row uses (login-way.ts).
   const way = loginWayOf({ machine: true, accepts: tool.accepts });
   const to = daemon === undefined ? undefined : addRuntimeHref(daemon, tool.key);
+  // A tool that is not on the machine shows the install card (Runtimes fills the slot) and nothing else; its own sign-in is drawn once it is here.
+  // With no card placed there is nothing to wait for, so the sign-in stands as it always did.
+  const cardPlaced = useSlotHasUsablePanels(daemon ?? '', MISSING_TOOL_SLOT);
+  const [here, setHere] = useState<boolean | undefined>(undefined);
+  const signInShown = daemon !== undefined && (!cardPlaced || here === true);
   // The tool's own sign-in panel (its plugin fills the `settings` slot with a panel named `sign-in`): drawn here, so a
   // person who finished setup can still sign in. Nothing is imported from that plugin; no panel placed, nothing drawn.
   return (
@@ -110,7 +132,16 @@ function MachineToolTile({
         <span className="text-cell leading-base text-muted" data-other-tool-note={tool.key}>
           {`${way.words}, once for the whole machine: there is no login to add here.`}
         </span>
-        {daemon === undefined ? null : (
+        {daemon === undefined || !cardPlaced ? null : (
+          <div className="w-full min-w-0" data-other-tool-install={tool.key}>
+            <PanelSlot
+              daemon={daemon}
+              slot={MISSING_TOOL_SLOT}
+              props={{ harness: tool.key, label: tool.label, onInstalled: () => setHere(true), onChecked: setHere }}
+            />
+          </div>
+        )}
+        {!signInShown ? null : (
           <div className="w-full min-w-0" data-other-tool-sign-in={tool.key}>
             <PanelSlot
               daemon={daemon}
@@ -119,7 +150,7 @@ function MachineToolTile({
             />
           </div>
         )}
-        {to === undefined ? null : (
+        {to === undefined || !signInShown ? null : (
           <a
             className="min-h-control text-cell font-semibold text-accent underline"
             href={to}
@@ -145,9 +176,11 @@ function MachineToolTile({
 export function ToolTiles({
   catalog,
   onPick,
+  onShowProviders,
 }: {
   readonly catalog: ProviderPresetCatalog;
   readonly onPick: (key: string) => void;
+  readonly onShowProviders: () => void;
 }) {
   const router = useOptionalRouter();
   const daemon = router !== null && 'daemon' in router.route ? router.route.daemon : undefined;
@@ -159,7 +192,14 @@ export function ToolTiles({
         tool.machine === true ? (
           <MachineToolTile key={tool.key} tool={tool} daemon={daemon} router={router} />
         ) : (
-          <ProviderToolTile key={tool.key} catalog={catalog} tool={tool} onPick={onPick} />
+          <ProviderToolTile
+            key={tool.key}
+            catalog={catalog}
+            tool={tool}
+            daemon={daemon}
+            onPick={onPick}
+            onShowProviders={onShowProviders}
+          />
         ),
       )}
     </ul>

@@ -1,6 +1,6 @@
 /**
- * Logins' `logins.missing-tool` slot: a sign-in found no tool to sign in with, so it is installed right there, through the one
- * install every other page uses (the plan is shown first, a second press runs it). The sign-in is told only once the tool is here.
+ * Logins' `logins.missing-tool` slot: a tool is not on this machine, so its card installs it right there, through the one install card
+ * every other page uses (one press, its progress, its failure and its "Try again"). The sign-in is told only once the tool is here.
  */
 import { isMissingToolSlotProps } from '@ferretry/plugin-logins/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -11,14 +11,13 @@ import type { LiveRuntimesClient } from '../lib/client.ts';
 export function createMissingToolPanel(client: LiveRuntimesClient): AppComponent<PanelProps> {
   return function MissingToolPanel(props: PanelProps): ReactNode {
     if (!isMissingToolSlotProps(props)) return null;
-    const { harness, label, onInstalled } = props;
+    const { harness, label, onInstalled, onChecked } = props;
     return (
       <InstallHarness
         client={client}
         harness={harness}
         label={label}
-        open={`Install ${label}`}
-        className="kt-btn w-fit"
+        {...(onChecked === undefined ? {} : { onChecked })}
         onInstalled={here => {
           if (here) onInstalled();
         }}

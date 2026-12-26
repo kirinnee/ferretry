@@ -35,11 +35,18 @@ type Read =
   | { readonly kind: 'ready'; readonly tools: readonly HarnessView[]; readonly list: LoginList };
 
 /** What a row opens: that tool's own flow, or its keys. The page mounts what it is handed and holds no credential. */
-export type FlowOf = (row: SignInRow, way: Way, onAct: (spec: StepAct | null) => void) => ReactNode;
+export type FlowOf = (
+  row: SignInRow,
+  way: Way,
+  onAct: (spec: StepAct | null) => void,
+  /** Reads the tools and logins again, quietly: the row's tool was installed (or found here), so the row moves on. */
+  refresh: () => void,
+) => ReactNode;
 
 const STATUS = {
   ready: 'ready',
   checking: undefined,
+  missing: 'not-installed',
   'needs-sign-in': 'needs-sign-in',
   machine: 'needs-sign-in',
   fixed: 'needs-sign-in',
@@ -47,6 +54,7 @@ const STATUS = {
 
 /** The row's pill words: the pill says where the row stands, the button says what to do. */
 const PILL: Readonly<Record<string, string | undefined>> = {
+  missing: 'Not installed',
   'needs-sign-in': 'Sign in',
   machine: 'Sign in',
   fixed: 'Needs a login',
@@ -211,18 +219,20 @@ export function SignInPage({
                     {row.refusal}
                   </p>
                 )}
-                {way === undefined ? null : state.kind === 'machine' ? (
+                {state.kind === 'missing' ? (
+                  flowOf(row, 'sign-in', onAct, check)
+                ) : way === undefined ? null : state.kind === 'machine' ? (
                   commands[row.key] === undefined ? null : (
                     <MachineSignIn
                       label={row.label}
                       program={programOf(row.key)}
                       command={commands[row.key] ?? undefined}
                       onCheck={check}
-                      driven={flowOf(row, way, onAct) ?? undefined}
+                      driven={flowOf(row, way, onAct, check) ?? undefined}
                     />
                   )
                 ) : (
-                  flowOf(row, way, onAct)
+                  flowOf(row, way, onAct, check)
                 )}
                 <div className="flex flex-wrap items-center gap-2" data-sign-in-ways={row.key}>
                   {idle && offersSignIn(row) && way !== 'sign-in' ? (

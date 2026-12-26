@@ -27,7 +27,7 @@ import { freshName, nameTaken, runtimeWords } from '../../../lib/runtime-words.t
 import { Button, cn, SelectBox } from '../../../ui.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
-import { AddLoginSlot, MachineSignInSlot, SignInSlot } from './add-runtime-login-slots.tsx';
+import { AddLoginSlot, MachineSignInSlot, MissingToolSlot, SignInSlot } from './add-runtime-login-slots.tsx';
 import type { MachineData } from './machine-data.ts';
 import { LONGEST_NAME } from './rename-in-place.tsx';
 import {
@@ -358,6 +358,10 @@ export function AddRuntimeForm({
             ))}
           </div>
         </fieldset>
+      )}
+
+      {harness === undefined || installed(harness) ? null : (
+        <MissingToolSlot harness={harness} label={harnessLabel(harness)} onInstalled={() => void reload()} />
       )}
 
       {harness === undefined || offered.length === 0 ? null : (

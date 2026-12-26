@@ -9,6 +9,9 @@
  *   - machine        a tool whose OWN CLI holds the machine's sign-in (`signIn: 'machine'`, Antigravity): Ferretry holds no credential and
  *                    cannot read whether it is signed in, so the row only offers **Sign in**, which shows the command to run in a
  *                    terminal. It is on the page but never holds Next.
+ *   - missing        a ticked tool that is NOT on this machine (its install failed, is still running, was passed over, or its fact is still
+ *                    unread): the row draws that tool's install card, so the setup never goes on without a word. It holds Next until the tool is
+ *                    here. A tool with its own sign-in flow (Claude Code, Codex) shows the card inside its own sign-in instead.
  *   - fixed          a login that needs signing in but cannot be signed in from here (its credential arrives from a token file or
  *                    the environment, `docs/design/harness-login.md` §6): the daemon's own sentence says where it comes from, and
  *                    no Sign in is offered. An API key still is.
@@ -32,8 +35,11 @@ import { isBuiltin, isOffered } from '../agents/agents-model.ts';
  */
 export const BUILTIN_ROW = 'ferretry';
 
-/** The sign-in row's title: the product's own agent, which takes a key and nothing else. */
-export const BUILTIN_TITLE = 'Ferretry (built in)';
+/** The sign-in row's title names what was ticked: "Ferretry Free and Strict", or the one of them. */
+const builtinTitle = (tools: readonly Pick<HarnessView, 'label'>[]): string => {
+  const [first, second] = tools.map(tool => tool.label);
+  return second === undefined ? (first ?? '') : `${first ?? ''} and ${second.replace(/^Ferretry\s+/u, '')}`;
+};
 
 /** The login kinds that are a subscription sign-in (a Claude / ChatGPT account), as opposed to a key, proxy or endpoint. */
 const SUBSCRIPTION_KINDS: readonly string[] = ['anthropic', 'openai'];
@@ -54,8 +60,12 @@ const SIGN_IN_TOOLS: readonly string[] = HARNESS_SIGN_IN_SLOTS.map(slot => slot.
 /** A tool whose own CLI holds the machine's sign-in AND is on this machine: there is something to sign in to. */
 const isMachineSignIn = (tool: HarnessView): boolean => tool.signIn === 'machine' && tool.install?.found === true;
 
+/** A ticked tool that is not on this machine and has no sign-in flow of its own to carry the install card. */
+const isMissingTool = (tool: HarnessView): boolean =>
+  !isBuiltin(tool) && !SIGN_IN_TOOLS.includes(tool.key) && tool.install?.found !== true;
+
 const hasRow = (tool: HarnessView): boolean =>
-  SIGN_IN_TOOLS.includes(tool.key) || isMachineSignIn(tool) || isOffered(tool);
+  SIGN_IN_TOOLS.includes(tool.key) || isMachineSignIn(tool) || isOffered(tool) || isMissingTool(tool);
 
 /** Whether the page will have a sign-in row for the tool once it is on this machine: only then may the page before it say "signs in next". */
 export const signsInHere = (tool: Pick<HarnessView, 'key' | 'signIn'>): boolean =>
@@ -69,6 +79,7 @@ type RowState =
   | { readonly kind: 'checking' }
   | { readonly kind: 'needs-sign-in'; readonly words: string }
   | { readonly kind: 'machine'; readonly words: string }
+  | { readonly kind: 'missing'; readonly words: string }
   | { readonly kind: 'fixed'; readonly words: string };
 
 export interface SignInRow {
@@ -137,13 +148,20 @@ export function rowOf(
   };
 }
 
+/** The row of a ticked tool that is not on this machine: its card installs it. */
+const missingRowOf = (tool: Pick<HarnessView, 'key' | 'label'>): SignInRow => ({
+  key: tool.key,
+  label: tool.label,
+  state: { kind: 'missing', words: 'Not on this computer yet' },
+});
+
 /** What the built-in row says while it has no login: it takes a key or an endpoint, never a subscription. */
 const BUILTIN_NEEDS_WORDS = 'Ferretry needs an API key or an endpoint';
 
 /** The ONE row for the built-in Ferretry agent (both its keys): logins that drive either key count, and only keys are offered. */
 function builtinRowOf(tools: readonly HarnessView[], list: LoginList): SignInRow {
   const row = rowOf(
-    { key: BUILTIN_ROW, label: BUILTIN_TITLE },
+    { key: BUILTIN_ROW, label: builtinTitle(tools) },
     list,
     tools.map(tool => tool.key),
   );
@@ -182,6 +200,7 @@ export function rowsOf(
   );
   const builtin = shown.filter(isBuiltin);
   return shown.flatMap((tool, place) => {
+    if (isMissingTool(tool)) return [missingRowOf(tool)];
     if (!isBuiltin(tool)) return [rowOf(tool, list)];
     return shown.findIndex(isBuiltin) === place ? [builtinRowOf(builtin, list)] : [];
   });
@@ -212,7 +231,16 @@ export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-
 
 /** The sentence Next refuses with while any ticked tool has no login that works. */
 export function holdWords(rows: readonly SignInRow[]): string {
-  const names = rows.filter(blocksNext).map(row => row.label);
-  const list = names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
-  return `Sign in to ${list}, or press Skip for now.`;
+  const named = (held: readonly SignInRow[]): string => {
+    const names = held.map(row => row.label);
+    return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+  };
+  const held = rows.filter(blocksNext);
+  const install = held.filter(row => row.state.kind === 'missing');
+  const signIn = held.filter(row => row.state.kind !== 'missing');
+  const said = [
+    ...(signIn.length === 0 ? [] : [`Sign in to ${named(signIn)}`]),
+    ...(install.length === 0 ? [] : [`Install ${named(install)}`]),
+  ];
+  return `${said.join(', and ')}, or press Skip for now.`;
 }
