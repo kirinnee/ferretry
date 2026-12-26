@@ -108,6 +108,12 @@ export {
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
 export { useCloseOverlay, useOwnOverlayHead } from './shell/overlay-layers.tsx';
 export {
+  type OpenedBy,
+  type TabMenuGesture,
+  useSwallowLiftClick,
+  useTabMenuGesture,
+} from './shell/tab-menu-gesture.ts';
+export {
   type AskRef,
   openRequest,
   type RequestCard,

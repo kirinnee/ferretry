@@ -1,6 +1,6 @@
 /**
- * The `conversation.above-composer` panel `ferret-agenda-line`: the agenda chip above the composer ("Agenda · 5 need you · 2 with the
- * ferret") for the ferret whose chat this is (the slot's `subject`). It is one button and a way in: a tap opens this ferret's LIST upward
+ * The `conversation.above-composer` panel `ferret-agenda-line`: the agenda chip above the composer ("Agenda · 5 need you · 1 new
+ * answer") for the ferret whose chat this is (the slot's `subject`). It is one button and a way in: a tap opens this ferret's LIST upward
  * out of it, over the messages (`features/agenda/agenda-drawer.tsx`), and it counts the rows it hands that list. The agenda exists only while the ferret works in agenda mode (`GET /v1/ferrets/:ferretId/agenda-mode`):
  * with it off, or with nothing waiting, the panel draws nothing.
  */
@@ -41,7 +41,7 @@ const useAgendaMode = (runtime: AgendaRuntime, ferret: string): boolean | undefi
 
 function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; readonly ferret: string }) {
   const daemon = runtime.connection.daemonId;
-  const { open: openItem } = useAgendaOverlay();
+  const { open: openAgenda } = useAgendaOverlay();
   const [open, setOpen] = useState(false);
   const sheet = useId();
   const close = useCallback(() => setOpen(false), []);
@@ -67,7 +67,8 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
     if (!drawn) setOpen(false);
   }, [drawn]);
   if (!drawn) return null;
-  const count = chipCount(groups, typeof list.next === 'string');
+  const cut = typeof list.next === 'string';
+  const count = chipCount(groups, cut);
   return (
     <>
       {open ? (
@@ -75,11 +76,21 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
           count={count}
           groups={groups}
           id={sheet}
+          onAll={
+            cut
+              ? () => {
+                  close();
+                  openAgenda({ daemon });
+                }
+              : undefined
+          }
           onClose={close}
           onOpen={(row, board) => {
+            // The list closes behind the item: Back from it is the chat, and no list stands open under it.
             close();
-            openItem({ daemon, ferret: board, ask: row.id, alone: true });
+            openAgenda({ daemon, ferret: board, ask: row.id, alone: true });
           }}
+          runtime={runtime}
         />
       ) : null}
       <div className="fy-agenda-chip-row">

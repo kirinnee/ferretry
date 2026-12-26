@@ -15,11 +15,13 @@ export {
   Button,
   cn,
   ContextMenu,
+  type ContextMenuItem,
   RouteLink,
   SelectBox,
   Textarea,
   useBackDismiss,
   useDialogFocus,
+  useInputModality,
 } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
@@ -33,6 +35,7 @@ export {
   daemonFerretScope,
   daemonOfClient,
   NeedLine,
+  type OpenedBy,
   openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
@@ -42,6 +45,7 @@ export {
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
+  type TabMenuGesture,
   useAppHook,
   useLiveRead,
   useNeeds,
@@ -62,6 +66,8 @@ export {
   usePluginOff,
   useRouter,
   useScreenHref,
+  useSwallowLiftClick,
+  useTabMenuGesture,
 } from '@ferretry/app';
 
 export {

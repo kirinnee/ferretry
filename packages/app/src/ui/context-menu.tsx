@@ -476,6 +476,7 @@ export function ContextMenu({
       <button
         type="button"
         aria-label="Close menu"
+        data-context-menu-dismiss=""
         tabIndex={-1}
         onPointerDown={() => close()}
         onContextMenu={event => {
