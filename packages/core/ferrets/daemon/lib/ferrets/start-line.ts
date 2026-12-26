@@ -307,8 +307,10 @@ export function queueableFor(
   hold: (() => MachineHold | undefined) | undefined,
 ): QueueWaitingFor | undefined {
   if (line === undefined || !line.admits()) return undefined;
-  // Housekeeping (the Warden, a loop, the board) and a person's own start keep today's answers; only an agent's helper waits.
-  if (origin.kind !== 'agent' || (request.by !== 'ferret' && request.by !== 'pack')) return undefined;
+  // Housekeeping (the Warden, the board) and a person's own start keep today's answers; only an agent's helper waits, and a loop's
+  // ferret whose loop said it may.
+  const waits = request.by === 'ferret' || request.by === 'pack' || (request.by === 'loop' && request.mayWait === true);
+  if (origin.kind !== 'agent' || !waits) return undefined;
   if (request.relocated !== undefined || request.conversationSource !== undefined || request.machine !== undefined)
     return undefined;
   if (admission.linked !== undefined || replay) return undefined;
@@ -333,7 +335,14 @@ export function queuedOf(
   now: string,
   notice: string | undefined,
 ): QueuedStart {
-  const { machine: _machine, relocated: _relocated, conversationSource: _source, detach: _detach, ...kept } = request;
+  const {
+    machine: _machine,
+    relocated: _relocated,
+    conversationSource: _source,
+    detach: _detach,
+    mayWait: _mayWait,
+    ...kept
+  } = request;
   return {
     since: now as QueuedStart['since'],
     waitingFor,

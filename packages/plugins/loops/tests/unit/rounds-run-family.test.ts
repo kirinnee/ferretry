@@ -1,12 +1,12 @@
 /**
- * EVERY END OF A LOOP STOPS ITS HELPERS TOO (`run-family.ts`), through the real runner, ledger and stores: the four ends, a new run
+ * EVERY END OF A LOOP STOPS ITS HELPERS TOO (`run-family.ts`), through the real look, ledger and stores: the four ends, a new run
  * of the same task, a stop that fails or hangs, a daemon that was off, and everybody who must be left alone. Invented names only.
  */
 import { describe, expect, test } from 'bun:test';
 import { HEAD_A } from '../support/rounds-facts.ts';
 import { endedLeads } from '../../daemon/lib/rounds/ended-leads.ts';
 import { type LastStart, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
-import { CONFIG, review, rig, toReviewing } from '../support/rounds-rig.ts';
+import { CONFIG, openRound, rig, seat, toReviewing } from '../support/rounds-rig.ts';
 
 type Rig = Awaited<ReturnType<typeof rig>>;
 const HOUR = 60 * 60_000;
@@ -14,8 +14,8 @@ const HOUR = 60 * 60_000;
 /** A run whose builder is at work and has a helper, which has a helper of its own. */
 async function atWork(): Promise<{ r: Rig; builder: string }> {
   const r = await rig();
-  await r.ticks(2);
-  const builder = r.fakes.ferretOf(1, 'builder');
+  await openRound(r);
+  const builder = await seat(r, 'builder', 'builder');
   helper(r, 'oak', builder);
   helper(r, 'elm', 'oak');
   return { r, builder };
@@ -25,7 +25,7 @@ function helper(r: Rig, id: string, parent: string, at = r.fakes.now): void {
   r.fakes.parents.set(id, parent);
   r.fakes.starts.set(id, { kind: 'known', at, by: { ferret: parent } });
 }
-const stop = async (r: Rig) => await r.runner.stopRun((await r.run()) as never, 'enough');
+const stop = async (r: Rig) => await r.end('stopped', 'enough');
 const restart = async (r: Rig, lead = 'fy-lead') =>
   expect(
     await r.runs.start(lead, `again-${lead}`, {
@@ -38,21 +38,11 @@ const restart = async (r: Rig, lead = 'fy-lead') =>
   ).toBe(true);
 const lines = (r: Rig) => r.fakes.sent.filter(each => each.sendId.endsWith(':helpers'));
 
-/** The four ends of a run, each as the runner itself writes it, with a helper of the builder still at work. */
-const ENDS: Readonly<Record<string, (r: Rig) => Promise<void>>> = {
-  passed: async r => {
-    await review(r, r.fakes.ferretOf(1, 'reviewer-0'), 1, HEAD_A, 'ready');
-    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] } as never;
-    await r.ticks(4);
-  },
-  completed: async r => {
-    r.fakes.task = { ...r.fakes.task!, stage: 'built' };
-    await r.ticks(1);
-  },
-  tripped: async r => {
-    r.fakes.task = { ...r.fakes.task!, deadlineMs: r.fakes.now - 1 };
-    await r.ticks(1);
-  },
+/** The four ends of a run, with a helper of the builder still at work. */
+const ENDS: Readonly<Record<string, (r: Rig) => Promise<unknown>>> = {
+  passed: async r => await r.pass(HEAD_A),
+  completed: async r => await r.end('completed', 'F12 was moved to built without this loop'),
+  tripped: async r => await r.trip(),
   stopped: stop,
 };
 
@@ -60,12 +50,11 @@ describe('every end takes the family with it', () => {
   for (const [state, end] of Object.entries(ENDS))
     test(`${state}: a helper and the helper of a helper stop, the lead is told once, by name and folder`, async () => {
       const r = await rig();
-      await toReviewing(r, HEAD_A);
-      helper(r, 'oak', r.fakes.ferretOf(1, 'builder'));
+      helper(r, 'oak', await toReviewing(r, HEAD_A));
       helper(r, 'elm', 'oak');
       await end(r);
       expect((await r.run())?.state).toBe(state as never);
-      await r.ticks(5);
+      await r.look(5);
       expect(r.fakes.stopped).toEqual(expect.arrayContaining(['oak', 'elm']));
       expect(r.fakes.stopped.filter(each => each === 'oak')).toHaveLength(1);
       expect(lines(r)).toHaveLength(1);
@@ -80,7 +69,7 @@ describe('every end takes the family with it', () => {
     r.fakes.standings.set('fy-lead', 'ended');
     r.fakes.wakeRefusals = 100;
     await stop(r);
-    await r.ticks(5);
+    await r.look(5);
     const owed = (await r.ledger.pending()).filter(each => each.recipient === 'fy-lead');
     expect(owed.map(each => [each.kind, each.sent])).toEqual([['helpers', false]]);
     expect(owed[0]!.tries).toBeGreaterThan(0);
@@ -94,7 +83,7 @@ describe('every end takes the family with it', () => {
     expect(r.fakes.notes.filter(each => each.includes('oak (/work/oak)'))).toHaveLength(1);
     r.fakes.wakeRefusals = 0;
     r.fakes.standings.set('fy-lead', 'live');
-    await r.ticks(2);
+    await r.look(2);
     expect(lines(r)).toHaveLength(1);
   });
 
@@ -122,7 +111,7 @@ describe('every end takes the family with it', () => {
 
   test('while the run goes on nobody is stopped', async () => {
     const { r } = await atWork();
-    await r.ticks(5);
+    await r.look(5);
     expect(r.fakes.stopped).toEqual([]);
   });
 
@@ -131,7 +120,7 @@ describe('every end takes the family with it', () => {
     await stop(r);
     r.fakes.advance(8_000);
     helper(r, 'late', 'oak');
-    await r.ticks(1);
+    await r.look(1);
     expect(r.fakes.stopped).toContain('late');
   });
 });
@@ -147,10 +136,10 @@ describe('an end stands whatever a stop does', () => {
     expect((await r.run())?.state).toBe('stopped');
     expect(r.fakes.stopped).toContain('elm');
     expect(r.fakes.stopped).not.toContain('oak');
-    await r.ticks(3);
+    await r.look(3);
     expect(r.fakes.warnings.filter(each => each.includes('could not be stopped yet'))).toHaveLength(1);
     away = false;
-    await r.ticks(1);
+    await r.look(1);
     expect(r.fakes.stopped).toContain('oak');
   });
 
@@ -175,7 +164,7 @@ describe('an end stands whatever a stop does', () => {
     expect(await late(stop(r))).toBe('done');
     expect((await r.run())?.state).toBe('stopped');
     expect(r.fakes.stopped).toContain('elm');
-    expect(await late(r.ticks(1))).toBe('done');
+    expect(await late(r.look(1))).toBe('done');
     expect(lines(r)).toHaveLength(1);
     expect(asked).toBe(1);
   });
@@ -214,7 +203,7 @@ describe('an end stands whatever a stop does', () => {
     expect((await r.run())?.state).toBe('stopped');
     expect(r.fakes.stopped).toEqual([]);
     r.fakes.family.living = living;
-    await r.ticks(1);
+    await r.look(1);
     expect(r.fakes.stopped).toEqual(expect.arrayContaining(['oak', 'elm']));
   });
 
@@ -228,10 +217,10 @@ describe('an end stands whatever a stop does', () => {
     await restart(r);
     r.fakes.beforeStop = async () => {};
     r.fakes.advance(15_000);
-    await r.ticks(3);
-    const second = r.fakes.ferretOf(2, 'builder');
+    await openRound(r, 2);
+    const second = await seat(r, 'builder', 'builder');
     helper(r, 'ash', second);
-    await r.ticks(3);
+    await r.look(3);
     expect([...r.fakes.stopped].sort()).toEqual([builder, 'elm', 'oak'].sort());
     expect((await r.run())?.state).toBe('active');
   });
@@ -244,7 +233,8 @@ describe('an end stands whatever a stop does', () => {
     await stop(r);
     r.fakes.beforeStop = async () => {};
     r.fakes.advance(hours * HOUR);
-    await r.ticks(2, r.build());
+    r.restart();
+    await r.look(2);
     expect(r.fakes.stopped).toEqual(expect.arrayContaining(['oak', 'elm']));
     expect(lines(r)).toHaveLength(1);
   });
@@ -258,7 +248,7 @@ describe('the actor decides who was started again', () => {
     r.fakes.advance(60_000);
     r.fakes.standings.set('oak', 'live');
     r.fakes.starts.set('oak', { kind: 'known', at: r.fakes.now, by });
-    await r.ticks(3);
+    await r.look(3);
     return r.fakes.stopped.includes('oak');
   };
   test('a new one a plugin started for a member: stopped too', async () => expect(await again('machine')).toBe(true));
@@ -270,7 +260,7 @@ describe('the actor decides who was started again', () => {
     r.fakes.advance(60_000);
     r.fakes.standings.set('oak', 'live');
     r.fakes.starts.set('oak', { kind: 'known', at: r.fakes.now, by: 'recovered' });
-    await r.ticks(3);
+    await r.look(3);
     expect(r.fakes.stopped).toEqual([]);
     expect(r.fakes.warnings.filter(each => each.includes('only recoveries after the end'))).toHaveLength(1);
   });
@@ -292,9 +282,9 @@ describe('the actor decides who was started again', () => {
     r.fakes.advance(60_000);
     helper(r, 'fir', builder);
     helper(r, 'yew', 'fir');
-    await r.ticks(25);
+    await r.look(25);
     r.fakes.advance(12 * HOUR);
-    await r.ticks(2);
+    await r.look(2);
     expect(r.fakes.stopped).toEqual([]);
   });
 
@@ -310,14 +300,14 @@ describe('the actor decides who was started again', () => {
       r.fakes.standings.set(id, 'live');
       r.fakes.starts.set(id, { kind: 'known', at: r.fakes.now, by: { ferret: by } });
     }
-    await r.ticks(2);
+    await r.look(2);
     expect(r.fakes.stopped).toEqual(expect.arrayContaining(['oak', 'elm']));
   });
 
   test('whom a look stopped is one log line with the names, and nothing is said when nobody was', async () => {
     const { r } = await atWork();
     await stop(r);
-    await r.ticks(4);
+    await r.look(4);
     const said = r.fakes.said.filter(each => each.includes('were stopped'));
     expect(said).toHaveLength(1);
     expect(said[0]).toContain('oak, elm');
@@ -335,7 +325,7 @@ describe('the actor decides who was started again', () => {
       r.fakes.starts.set('oak', { kind: 'known', at: r.fakes.now, by: { ferret: 'fy-lead' } });
     };
     await stop(r);
-    await r.ticks(2);
+    await r.look(2);
     expect(r.fakes.stopped).toContain('elm');
     expect(r.fakes.stopped).not.toContain('oak');
   });
@@ -356,7 +346,7 @@ describe('who is never stopped', () => {
     r.fakes.persons.add('mine');
     r.fakes.starts.set('oak', { kind: 'known', at: r.fakes.now, by: 'owner' });
     await stop(r);
-    await r.ticks(3);
+    await r.look(3);
     expect(r.fakes.stopped).toContain('elm');
     expect(r.fakes.stopped).not.toContain('mine');
     expect(r.fakes.stopped).not.toContain('oak');
@@ -364,12 +354,12 @@ describe('who is never stopped', () => {
   });
 
   test('the lead, and what the lead started itself', async () => {
-    const { r } = await atWork();
+    const { r, builder } = await atWork();
     r.fakes.standings.set('fy-lead', 'live');
-    r.fakes.parents.set(r.fakes.ferretOf(1, 'builder'), 'fy-lead');
+    r.fakes.parents.set(builder, 'fy-lead');
     helper(r, 'pine', 'fy-lead');
     await stop(r);
-    await r.ticks(3);
+    await r.look(3);
     expect(r.fakes.stopped).toContain('oak');
     expect(r.fakes.stopped).not.toContain('fy-lead');
     expect(r.fakes.stopped).not.toContain('pine');
@@ -385,17 +375,17 @@ describe('who is never stopped', () => {
     r.fakes.advance(1_000);
     r.fakes.leads.add('oak');
     await restart(r, 'oak');
-    await r.ticks(3);
-    const second = r.fakes.ferretOf(2, 'builder');
+    await openRound(r, 2);
+    const second = await seat(r, 'builder', 'builder');
     r.fakes.parents.set(second, 'oak');
     helper(r, 'ash', second);
-    await r.ticks(3);
+    await r.look(3);
     expect(r.fakes.stopped).not.toContain('oak');
     expect(r.fakes.stopped).not.toContain(second);
     expect(r.fakes.stopped).not.toContain('ash');
     r.fakes.advance(1_000);
     await stop(r);
-    await r.ticks(3);
+    await r.look(3);
     expect(r.fakes.stopped).toEqual(expect.arrayContaining([second, 'ash']));
     expect(r.fakes.stopped).not.toContain('oak');
   });
@@ -404,7 +394,7 @@ describe('who is never stopped', () => {
     const { r } = await atWork();
     r.fakes.starts.set('oak', { kind: 'unknown', why: 'damaged' });
     await stop(r);
-    await r.ticks(4);
+    await r.look(4);
     expect(r.fakes.stopped).toContain('elm');
     expect(r.fakes.stopped).not.toContain('oak');
     expect(r.fakes.warnings.filter(each => each.includes('left running'))).toHaveLength(1);
@@ -418,7 +408,7 @@ describe('who is never stopped', () => {
     r.fakes.stopped.length = 0;
     r.fakes.standings.set(builder, 'live');
     r.fakes.advance(5 * 60_000);
-    await r.ticks(2);
+    await r.look(2);
     expect(r.fakes.stopped).toEqual([]);
   });
 
@@ -430,7 +420,7 @@ describe('who is never stopped', () => {
     await stop(r);
     r.fakes.beforeStop = async () => {};
     r.fakes.advance(25 * HOUR);
-    await r.ticks(2);
+    await r.look(2);
     expect(r.fakes.stopped).toEqual([]);
   });
 });

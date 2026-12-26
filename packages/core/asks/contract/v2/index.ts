@@ -69,6 +69,7 @@ export {
   isRequestAsk,
   oneLine,
   REQUEST_PUSH_BODY,
+  AGENDA_PUSH_KIND,
   REQUEST_PUSH_KIND,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
@@ -96,3 +97,4 @@ export { agendaNotificationPath, requestNotificationPath } from '../snapshot/not
 // What Ferrets' `agenda.context` taker names (the hook's own file stays in the contract folder A1 keeps).
 export type { AgendaContextSession, AgendaFerretsContext } from '../context.ts';
 export { clipLines } from './clip-lines.ts';
+export { ferretSaysOf } from './ferret-says.ts';

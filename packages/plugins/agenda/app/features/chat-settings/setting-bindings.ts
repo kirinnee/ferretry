@@ -76,7 +76,7 @@ export function notifySettingBindings(store: DeviceNotificationFilterStore): Rea
         // A person who turns this off must know what they stop hearing, before the press and not after it.
         warning: value =>
           category === 'needs-you' && value === 'off'
-            ? 'This device will show no notification when a ferret is waiting for you. You still see it under Needs you in Agenda.'
+            ? 'This device will not ring for plans, questions and results any more; only a request still rings. You still see all of them under Needs you in Agenda.'
             : undefined,
       },
     ]),

@@ -685,6 +685,23 @@ describe('a declared wait reaching its deadline', () => {
     should(repository.transitions[0]?.waitingCreditSeconds).equal(3600);
   });
 
+  it("should mark the clearing line as the clock's, so a wake that never reached a dead pane is still owed", async () => {
+    const { service, repository } = parts(target({ waiting: { since: WAIT_SINCE }, status: 'waiting' }));
+
+    await service.expireWait(ID, NOW_MS, () => DEADLINE, 'declared wait elapsed');
+
+    should(repository.transitions[0]?.data).containEql({ by: 'clock' });
+  });
+
+  it("should mark no other clearing: the ferret's own word ends a wait for good", async () => {
+    const { service, repository } = parts(target({ waiting: { since: WAIT_SINCE }, status: 'waiting' }));
+
+    await service.signal({ id: ID, kind: 'working' });
+
+    should(repository.transitions[0]?.event).equal('session.waiting_cleared');
+    should(repository.transitions[0]?.data).not.have.property('by');
+  });
+
   it('should clear a park whose own timestamps could not be read at all', async () => {
     // A deadline that cannot be established is supervision switched off for a length of time nobody
     // can state, so the wake is the fail-closed direction — see `WaitExpiryBasis`.

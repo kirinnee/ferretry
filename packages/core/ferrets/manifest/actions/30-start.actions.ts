@@ -19,6 +19,16 @@ export default fragment({
       audit: { record: AUDIT_KINDS['session.opened'] },
       guard: { none: 'answers the new ferret id only' },
     }),
+    // `fy new --auto`'s sentence before it starts: the start's own right, and it reads only.
+    route('POST /v1/ferrets/auto-preview', {
+      naturallyIdempotent: 'a read: it writes and spends nothing, so a repeat answers the same sentence',
+      minimum: 'operator',
+      caller: 'any',
+      capability: FLEET_START,
+      noStore: true,
+      audit: { skip: 'a preview reads only and records nothing' },
+      guard: { none: 'one sentence about what auto would use, no secret and no identity' },
+    }),
     // R-0187: four segments deep with a literal third, so it never matches a ferret id. The payload digest is the proof.
     ferretRead('GET /v1/ferrets/by-request/:requestId', {
       audit: { skip: 'a start recovery read records nothing, as today' },
@@ -106,7 +116,7 @@ export default fragment({
       ],
     }),
     verb('new [words...]', {
-      summary: 'start a helper ferret (Pack mode); needs --runtime <name>',
+      summary: 'start a helper ferret (Pack mode); needs --runtime <name> or --auto',
       args: [{ name: 'words', help: 'the complete brief for the helper', optional: true, variadic: true }],
       options: [
         { flag: '-a, --agent <agent>', help: 'the same as --runtime', hidden: true },
@@ -118,11 +128,11 @@ export default fragment({
         },
         {
           flag: '--runtime <name>',
-          help: 'the runtime to run it on (`fy recommend` lists them and their start commands)',
+          help: 'the runtime to run it on (`fy recommend` lists them); name one, or pass --auto',
         },
         {
           flag: '--auto',
-          help: 'cannot choose a model yet: it refuses and starts nothing; `fy recommend` lists the ready models',
+          help: 'let Ferretry choose the runtime: the models the routing prompt names, in its order; do not name a runtime with it',
         },
         { flag: '--allow-scratch', help: 'run it in a temporary or scratch folder anyway (refused otherwise)' },
         {
