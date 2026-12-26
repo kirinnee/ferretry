@@ -103,7 +103,11 @@ export function drivenSightings(
     .map((anomaly): DrivenSighting => {
       const wait = byId.get(anomaly.sessionId)?.state.waiting;
       const kind = anomaly.kind as DrivenKind;
-      if (kind === 'dead_monitor') return { sessionId: anomaly.sessionId, kind };
+      if (kind === 'dead_monitor') {
+        // The turn the watcher is missing in names the stretch of work, so "Got it" is for that stretch and a later turn is told again.
+        const turn = byId.get(anomaly.sessionId)?.state.startedAt;
+        return { sessionId: anomaly.sessionId, kind, ...(turn === undefined ? {} : { since: turn }) };
+      }
       if (kind === 'agent_frozen') {
         const seen = lastSignOfLife(byId.get(anomaly.sessionId));
         return {
@@ -239,9 +243,15 @@ export function drivenWords(
   }
   return {
     subject: `Cannot see if ${given === undefined ? 'a ferret you drive' : clipName(given, 22)} moves`,
-    why: 'It shows as working, but the last looks saw nothing of it.',
+    why:
+      since === undefined
+        ? 'It shows as working, but the last looks saw nothing of it.'
+        : `It has shown as working since ${since}, but the last looks saw nothing of it.`,
     context: untouched,
-    howToResolve: 'Open it. If it moves, there is nothing to do. If it stands still, restart it from its page.',
+    howToResolve:
+      since === undefined
+        ? 'Open it. If it moves, there is nothing to do. If it stands still, restart it from its page.'
+        : 'Open it. If it moves, press Got it: that holds for this stretch of work, and a later one is told again. If it stands still, restart it from its page.',
   };
 }
 
