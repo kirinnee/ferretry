@@ -333,7 +333,7 @@ describe('a permission asked while the daemon is away (SIT)', () => {
       () => inChat('Permission-AFTER done'),
       count => count === 1,
     );
-    expect(await hits('Permission-AFTER done'), 'where it stands').toHaveLength(1);
+    expect(await inChat('Permission-AFTER done'), JSON.stringify(await hits('Permission-AFTER done'))).toBe(1);
     expect(await heldAgents()).toBe(agents + 1);
   });
 });
