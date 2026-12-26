@@ -269,7 +269,8 @@ describe('connecting an account', () => {
     await click(buttonNamed(root, 'Connect a GitHub account'));
     await click(buttonNamed(root, 'Continue to GitHub'));
     await settle();
-    expect(root.querySelector('[data-sign-in-open]')?.getAttribute('href')).toBe('https://github.com/login/device');
+    expect(root.querySelector('[data-sign-in-open]')).toBeNull();
+    expect(root.querySelector('a')).toBeNull();
     expect(root.textContent).toContain('github.com/login/device');
   });
 
