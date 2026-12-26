@@ -306,7 +306,14 @@ export const COLUMNS: readonly ColumnSpec[] = [
  * A TEXT column the guard would take for JSON (its name ends in `_json`, or the package parses it as JSON) that is NOT a stored
  * document, with the reason. A reviewer reads each one. Key: `<store id>#<table>.<column>`.
  */
-export const NOT_JSON: Readonly<Record<string, string>> = {};
+export const NOT_JSON: Readonly<Record<string, string>> = {
+  'asks:asks.sqlite#ask_messages.text': 'the words of one message, plain text',
+  'asks:asks.sqlite#asks_fts_state.value': 'a counter of the search index backfill, plain text',
+  'board:board.sqlite#card_events.text': 'the first 4 KiB of the event words, for lists: plain text (the event is in data)',
+  'board:board.sqlite#retention_marks.value': 'when the retention job last ran and how far it has read: a plain mark',
+  'board:board.sqlite#tasks_fts_state.value': 'a counter of the search index backfill, plain text',
+  'loops:loops.sqlite#unsent_wakes.message': 'the words of a wake that could not be sent, plain text',
+};
 
 // ─── "wider": what the check can prove ────────────────────────────────────────────────────────────────────────────
 
