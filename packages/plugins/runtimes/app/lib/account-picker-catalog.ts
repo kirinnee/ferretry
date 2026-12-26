@@ -169,12 +169,15 @@ export const pickerAccount = (
 const MachineDefaultSchema = z.looseObject({ defaultRuntime: z.string().nullable() });
 
 /** Read this machine's runtimes through the client bound to it. */
-export const readAccountPickerCatalog = async (client: RuntimesClient): Promise<AccountPickerCatalog> => {
+export const readAccountPickerCatalog = async (
+  client: RuntimesClient,
+  call: { readonly quiet?: true; readonly signal?: AbortSignal } = {},
+): Promise<AccountPickerCatalog> => {
   // The login names and the default only help the choice: a read of either that fails leaves the roster whole.
   const [catalog, answer, machine] = await Promise.all([
-    client.call('GET /v1/runtimes', { query: WITH_NAMES }),
-    client.call(PICKER_LOGINS_ROUTE).catch(() => undefined),
-    client.call('GET /v1/runtimes/machine').catch(() => undefined),
+    client.call('GET /v1/runtimes', { ...call, query: WITH_NAMES }),
+    client.call(PICKER_LOGINS_ROUTE, call).catch(() => undefined),
+    client.call('GET /v1/runtimes/machine', call).catch(() => undefined),
   ]);
   const runtimes = RuntimeCatalogSchema.parse(catalog).runtimes;
   const listed = LoginListSchema.safeParse(answer);
