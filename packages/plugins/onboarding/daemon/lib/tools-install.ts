@@ -17,7 +17,15 @@
 import type { InstallJob, JobNix, JobTool, ToolId, ToolsView, ToolWay } from '../../contract/index.ts';
 import { TOOL_IDS } from '../../contract/index.ts';
 import { addDuration, epochMs, type Instant, isBefore, minutes } from '@ferretry/std';
-import { NIX_LEFT_OUT_WORDS, type NixLeftOutWord, nixIdsOf, personScriptFor, rootScriptFor } from './nix-recipes.ts';
+import type { NixInstaller } from './nix-pin.ts';
+import {
+  isPlainPath,
+  NIX_LEFT_OUT_WORDS,
+  type NixLeftOutWord,
+  nixIdsOf,
+  personScriptFor,
+  rootScriptFor,
+} from './nix-recipes.ts';
 import { byHandOf, commandOf, needsRoot, scriptFor } from './tool-recipes.ts';
 import { type Privilege, SUDO_FILE } from './tools-read.ts';
 
@@ -47,15 +55,17 @@ export interface ToolsInstallDeps {
   /** The Nix way (absent: the system manager only). Everything a press needs to go by Nix, each a fixed act of ours. */
   readonly nix?: {
     /** Downloads the pinned installer AS THE PERSON; the path of the file, or `undefined` when it could not (releases.nixos.org not reached). */
-    download(): Promise<string | undefined>;
+    download(): Promise<{ readonly path: string; readonly installer: NixInstaller } | undefined>;
+    /** The downloaded installer is taken away when the root run is over. */
+    cleanup(): Promise<void>;
     /** Switches `$FY_HOME/nix/now` to this pin's profile (a new link beside it, then a plain rename); false when it could not. */
     switchLink(): Promise<boolean>;
     /** Links the fonts of the profile into the person's own fonts folder, through `now`. */
     fontsLink(): Promise<void>;
     /** Our own note: began (before the installer) or done (after the programs are in). Words for the page only. */
     note(state: 'began' | 'done'): Promise<void>;
-    /** Ferretry's own home folder (the profile lives under it). */
-    readonly fyHome: string;
+    /** Ferretry's own home folder (the profile lives under it): the daemon's real one. */
+    fyHome(): Promise<string>;
   };
   /** Reads the machine again (the same reading `GET /v1/onboarding/tools` makes). */
   read(): Promise<ToolsView>;
@@ -90,6 +100,7 @@ const SUDO_REFUSED = 'The system did not let the install start. Nothing was chan
 const COULD_NOT_TELL = 'Ferretry could not tell whether it is here.';
 const BUSY = 'Another install is running on this computer. Nothing was changed.';
 const NO_WAY = 'The page did not say which way to install, so the system’s own packages are used.';
+const ODD_HOME = 'The folder Ferretry lives in has a name Nix cannot use here, so the system’s own packages are used.';
 const MAC_NIX = 'Ferretry does not install Nix on a Mac yet, so Homebrew is used.';
 const DOWNLOAD = 'This computer could not reach releases.nixos.org.';
 /** One fixed sentence per reason word: no text of the machine is ever in one. */
@@ -231,7 +242,9 @@ export class ToolsInstaller {
         useNix = true;
       } else if (!look.fits || look.half !== undefined) {
         nixState = { state: 'left-out', why: look.reason ?? LEFT_OUT.half };
-      } else if (view.manager !== 'apt' && view.manager !== 'dnf') nixState = { state: 'left-out', why: MAC_NIX };
+      } else if (view.manager !== 'apt' && view.manager !== 'dnf' && look.there !== true)
+        nixState = { state: 'left-out', why: MAC_NIX };
+      else if (!isPlainPath(await nixGear.fyHome().catch(() => ''))) nixState = { state: 'left-out', why: ODD_HOME };
       else {
         useNix = true;
         nixState = { state: 'waiting' };
@@ -295,6 +308,14 @@ export class ToolsInstaller {
     const manager = view.manager;
     const plan = { manager, rootRun, runNix, needsInstall: needsInstall && canRoot, privilege, usePassword };
     void this.go(job, plan, by, password).catch(() => {
+      // Whatever the press could not finish is said, never left "waiting" behind a finished job.
+      for (const tool of job.tools) {
+        if (tool.state === 'waiting' || tool.state === 'installing') {
+          tool.state = 'failed';
+          tool.why = COULD_NOT_TELL;
+          tool.byHand = byHandOf(plan.manager, tool.id);
+        }
+      }
       job.state = 'finished';
     });
     return this.snapshot(job);
@@ -321,7 +342,7 @@ export class ToolsInstaller {
     let began = false;
     // Root: Nix itself (when it is not there) and/or the system manager's tools. The installer is downloaded AS THE PERSON first.
     if (plan.needsInstall || plan.rootRun.length > 0) {
-      let downloaded: string | undefined;
+      let downloaded: { readonly path: string; readonly installer: NixInstaller } | undefined;
       let script: string | undefined;
       if (plan.needsInstall && gear !== undefined && (manager === 'apt' || manager === 'dnf')) {
         downloaded = await gear.download().catch(() => undefined);
@@ -336,7 +357,13 @@ export class ToolsInstaller {
         ? [...plan.rootRun, ...plan.runNix]
         : [...plan.rootRun, ...(plan.needsInstall ? plan.runNix : [])];
       if (tryNix && (manager === 'apt' || manager === 'dnf') && downloaded !== undefined) {
-        script = rootScriptFor({ manager, ids: rootIds, nix: true, downloaded });
+        script = rootScriptFor({
+          manager,
+          ids: rootIds,
+          nix: true,
+          downloaded: downloaded.path,
+          installer: downloaded.installer,
+        });
       } else {
         script = scriptFor(manager, rootIds);
       }
@@ -363,7 +390,10 @@ export class ToolsInstaller {
         if (outcome.nix?.state === 'ready') nixReady = true;
         if (outcome.nix !== undefined) job.nix = outcome.nix;
         else if (job.nix?.state === 'installing') job.nix = { state: 'left-out', why: LEFT_OUT.installer };
+        // A run that never reached sudo's yes says nothing of Nix: it did not run.
+        if (!outcome.began && outcome.nix === undefined) delete job.nix;
         if (nixReady) await gear?.note('done').catch(() => undefined);
+        if (downloaded !== undefined) await gear?.cleanup().catch(() => undefined);
       }
     }
     if (busy) {
@@ -397,16 +427,17 @@ export class ToolsInstaller {
     ids: readonly ToolId[],
     manager: ToolsView['manager'],
   ): Promise<void> {
-    const script = personScriptFor(gear.fyHome, ids);
+    const script = personScriptFor(await gear.fyHome(), ids);
     if (script === undefined) return;
     const outcome = await this.step(job, manager, ids, '/bin/sh', ['-c', script], undefined, ids, true);
     const answered = ids.filter(id => outcome.answers.has(id));
-    if (outcome.built && answered.length === ids.length && (await gear.switchLink().catch(() => false))) {
-      if (ids.includes('fonts')) await gear.fontsLink().catch(() => undefined);
-      return;
-    }
-    // Not every program answered (or the link could not be switched): the ones that did not are not on the search path.
+    // The link is switched when tmux answers (no ferret starts without it): one program that does not come keeps only ITSELF off the path.
+    const mustAnswer = ids.includes('tmux') ? outcome.answers.has('tmux') : answered.length > 0;
+    const switched = outcome.built && mustAnswer && (await gear.switchLink().catch(() => false));
+    if (switched && answered.includes('fonts')) await gear.fontsLink().catch(() => undefined);
+    // The ones that did not answer (or all, when the link could not be switched) are not on the search path.
     for (const tool of job.tools) {
+      if (switched && outcome.answers.has(tool.id)) continue;
       if (ids.includes(tool.id) && (tool.state === 'waiting' || tool.state === 'installing')) {
         tool.state = 'failed';
         tool.why = NOT_ANSWERED;

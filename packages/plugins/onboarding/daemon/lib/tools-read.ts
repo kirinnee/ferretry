@@ -8,8 +8,16 @@
  */
 import type { NixLook, ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
 import { type HostProbe, readHostTools } from './host-tools.ts';
-import { NIX_INSTALLERS } from './nix-pin.ts';
-import { fromOf, NIX_CHROMIUM_MB, NIX_PACKAGES, nixCarries, nixLinesOf, rootTextOf } from './nix-recipes.ts';
+import type { NixInstaller } from './nix-pin.ts';
+import {
+  fromOf,
+  isPlainPath,
+  NIX_CHROMIUM_MB,
+  NIX_PACKAGES,
+  nixCarries,
+  nixLinesOf,
+  rootTextOf,
+} from './nix-recipes.ts';
 import {
   byHandOf,
   commandOf,
@@ -44,7 +52,12 @@ export interface ToolsEnvironment {
   /** The name of this computer and the user an install would run as: said above the password field, when there is one. */
   who?(): Promise<{ readonly computer: string; readonly user?: string }>;
   /** What this computer says about Nix (Linux and Mac); absent where Nix has no part. Asked again at every read ("Check again"). */
-  nix?(chromeMissing: boolean): Promise<{ readonly look: NixLook; readonly download?: string } | undefined>;
+  nix?(
+    chromeMissing: boolean,
+  ): Promise<
+    | { readonly look: NixLook; readonly download?: { readonly path: string; readonly installer: NixInstaller } }
+    | undefined
+  >;
   /** Linux only: whether this machine has any font a browser could draw text with. */
   fonts(): Promise<ToolState>;
 }
@@ -106,8 +119,9 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     !seen.look.there &&
     seen.look.fits &&
     seen.download !== undefined &&
+    isPlainPath(seen.download.path) &&
     (manager === 'apt' || manager === 'dnf')
-      ? rootTextOf(manager, seen.download, NIX_INSTALLERS['linux-x64'])
+      ? rootTextOf(manager, seen.download.path, seen.download.installer)
       : undefined;
   const nix =
     seen === undefined

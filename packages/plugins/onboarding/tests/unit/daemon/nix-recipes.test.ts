@@ -149,7 +149,7 @@ describe('the person text', () => {
 
   test('no root, a path of its own, and every Nix call carries the switches for the new commands', () => {
     expect(text).not.toMatch(/sudo|--no-confirm/u);
-    expect(text).toContain('PATH=/nix/var/nix/profiles/default/bin:/usr/bin:/bin');
+    expect(text).toContain('PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin"');
     const calls = text.split('\n').filter(line => line.includes(' profile add '));
     expect(calls.length).toBe(3);
     for (const call of calls) expect(call).toContain(`nix ${NIX_SWITCHES} profile add --profile "$P"`);

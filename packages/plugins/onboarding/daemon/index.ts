@@ -32,11 +32,19 @@ export default implementDaemon(manifest, {
       clock: kernel.clock,
       events: kernel.events,
     });
+    const gear = nixGear({
+      spawn: kernel.spawn,
+      fetch: kernel.fetch,
+      state: kernel.state,
+      platform: kernel.selfCounters.platform,
+      home: () => kernel.paths.home(),
+      now: () => String(kernel.clock.now()),
+    });
     const probe = kernelProbe({
       paths: kernel.paths,
       spawn: kernel.spawn,
       counters: kernel.selfCounters,
-      fyHome: () => `${kernel.paths.home()}/.ferretry`,
+      fyHome: gear.fyHome,
     });
     const system = toolsSystem({ spawn: kernel.spawn, home: () => kernel.paths.home() });
     // Every question to sudo leaves a line in the security log (and may mail root): kept ten minutes, asked anew at a press, never during a job.
@@ -44,17 +52,6 @@ export default implementDaemon(manifest, {
       ask: system.privilege,
       now: () => kernel.clock.now(),
       busy: () => installer.current()?.state === 'running',
-    });
-    // OPEN POINT: the kernel names no fact for the home folder (FY_HOME); until it does this is the default place.
-    const fyHome = (): string => `${kernel.paths.home()}/.ferretry`;
-    const gear = nixGear({
-      spawn: kernel.spawn,
-      fetch: kernel.fetch,
-      state: kernel.state,
-      platform: kernel.selfCounters.platform,
-      home: () => kernel.paths.home(),
-      fyHome,
-      now: () => String(kernel.clock.now()),
     });
     const readNow = async () =>
       await readTools({
@@ -64,7 +61,7 @@ export default implementDaemon(manifest, {
         fonts: system.fonts,
         nix: async chromeMissing => ({
           look: lookAtNix(await gear.probe(chromeMissing)),
-          download: await gear.downloadPath(),
+          download: await gear.target(),
         }),
       });
     const installer: ToolsInstaller = new ToolsInstaller({
@@ -76,7 +73,8 @@ export default implementDaemon(manifest, {
         switchLink: gear.switchLink,
         fontsLink: gear.fontsLink,
         note: gear.note,
-        fyHome: fyHome(),
+        fyHome: gear.fyHome,
+        cleanup: gear.cleanup,
       },
       privilege: privilege.fresh,
       audit: async entry => {

@@ -20,7 +20,7 @@ export interface KernelProbeDeps {
   readonly spawn: Pick<SpawnPort, 'run'>;
   readonly counters: Pick<SelfCountersPort, 'platform'>;
   /** Ferretry's own home folder: its Nix profile link is looked in at the END of the search, when the folder exists. */
-  readonly fyHome?: () => string;
+  readonly fyHome?: () => Promise<string>;
 }
 
 export function kernelProbe(deps: KernelProbeDeps): HostProbe {
@@ -32,7 +32,7 @@ export function kernelProbe(deps: KernelProbeDeps): HostProbe {
         name,
         async (what, directories) =>
           await deps.paths.which(what, directories === undefined ? undefined : { directories }),
-        nixBinDirs(deps.fyHome?.() ?? `${deps.paths.home()}/.ferretry`, deps.paths.home()),
+        nixBinDirs((await deps.fyHome?.()) ?? `${deps.paths.home()}/.ferretry`, deps.paths.home()),
         async path => (await deps.paths.checkDirectory(path)).ok,
       ),
     cloudflared: async () => {

@@ -8,7 +8,7 @@
  */
 import type { ToolFrom, ToolId, ToolManager, ToolSource } from '../../contract/index.ts';
 import { TOOL_IDS } from '../../contract/index.ts';
-import { NIX_INSTALLERS, type NixInstaller, nixpkgsAddress, pinFolder } from './nix-pin.ts';
+import { type NixInstaller, nixpkgsAddress, pinFolder } from './nix-pin.ts';
 import { preludeOf, recipeLinesOf } from './tool-recipes.ts';
 
 /** The one set of switches every Nix call carries (an official Nix has the new commands off). */
@@ -53,6 +53,9 @@ export function fromOf(id: ToolId, system: ToolManager): ToolFrom {
 // ─── the PERSON text ──────────────────────────────────────────────────────────────────────────────────────────────
 
 const SAFE_PATH = /^\/[A-Za-z0-9._/-]+$/u;
+
+/** Whether a folder or file name can stand inside our fixed text (a home with a blank or an @ cannot: that is the system way). */
+export const isPlainPath = (path: string): boolean => SAFE_PATH.test(path);
 
 /** A folder or file we name inside text: absolute, plain characters only (it is ours, never a request's), single-quoted. */
 export function quoted(path: string): string {
@@ -99,7 +102,8 @@ export function personScriptFor(fyHome: string, ids: readonly ToolId[]): string 
     'exec </dev/null',
     "trap '' PIPE",
     "echo '@@begin'",
-    `export LC_ALL=C PATH=${NIX_BIN}:/usr/bin:/bin`,
+    // The same path the look uses: a Nix for one person only, or NixOS, is found here as well.
+    `export LC_ALL=C PATH="$HOME/.nix-profile/bin:${NIX_BIN}:/usr/bin:/bin"`,
     `P=${quoted(profile)}`,
     'mkdir -p "$(dirname "$P")"',
     'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
@@ -126,7 +130,8 @@ export interface RootNixInput {
   readonly nix: boolean;
   /** The installer the DAEMON downloaded as the person: root copies it, checks it there, runs the copy. */
   readonly downloaded: string;
-  readonly installer?: NixInstaller;
+  /** The installer of THIS computer's system (the one the daemon downloaded): there is no default. */
+  readonly installer: NixInstaller;
 }
 
 const idLines = (manager: 'apt' | 'dnf', ids: readonly ToolId[]): readonly string[] =>
@@ -142,8 +147,10 @@ function nixBlock(file: string, installer: NixInstaller): readonly string[] {
     '  chmod 700 "$d"',
     '  f=$d/installer',
     // An ordinary file, no link, at most the known number of bytes; bytes AND sha256 are checked on OUR copy, which is what runs.
-    `  if [ -f ${src} ] && [ ! -L ${src} ] && head -c ${installer.bytes + 1} <${src} >"$f" 2>/dev/null && [ "$(wc -c <"$f")" -eq ${installer.bytes} ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = ${installer.sha256} ]; then :; else echo "@@nix left-out sha"; rm -rf "$d"; return; fi`,
+    `  if [ -f ${src} ] && [ ! -L ${src} ] && timeout 60 head -c ${installer.bytes + 1} <${src} >"$f" 2>/dev/null && [ "$(wc -c <"$f")" -eq ${installer.bytes} ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = ${installer.sha256} ]; then :; else echo "@@nix left-out sha"; rm -rf "$d"; return; fi`,
     '  chmod 700 "$f"',
+    // /nix once more, right before the installer: a person who started their own install while we copied wins, and we touch nothing.
+    '  if [ -e /nix ] || [ -L /nix ]; then echo "@@nix left-out there"; rm -rf "$d"; return; fi',
     // No trusted-users and no extra settings: a trusted user of Nix is as good as root.
     '  if "$f" install linux --no-confirm </dev/null >/dev/null 2>&1 || "$f" install linux --no-confirm </dev/null >/dev/null 2>&1; then',
     `    if [ -x ${NIX_BIN}/nix ]; then nixok=1; echo "@@nix ready"; else echo "@@nix left-out installer"; fi`,
@@ -182,7 +189,7 @@ export function rootScriptFor(input: RootNixInput): string | undefined {
   const { manager, ids } = input;
   if (ids.length === 0) return undefined;
   const carried = input.nix ? nixIdsOf(ids) : [];
-  const installer = input.installer ?? NIX_INSTALLERS['linux-x64'];
+  const { installer } = input;
   const all = idLines(manager, ids);
   const lines =
     carried.length === 0
