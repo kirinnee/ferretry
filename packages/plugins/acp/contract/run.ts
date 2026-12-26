@@ -118,7 +118,16 @@ export const AcpRunSchema = z.strictObject({
   life: z.number().int().min(1).max(1_000_000),
   /** `out.jsonl`: everything before it is IN the chat file. */
   place: Count,
-  prompt: z.strictObject({ id: z.number().int(), at: At, bytes: Count, sent: z.boolean() }).optional(),
+  prompt: z
+    .strictObject({
+      id: z.number().int(),
+      at: At,
+      bytes: Count,
+      sent: z.boolean(),
+      /** The agent gave a sign after this prompt (an update or the answer), or a clean let-go saw nothing torn and nothing unsent. */
+      heard: z.boolean().optional(),
+    })
+    .optional(),
   asks: z.array(SavedAskSchema).max(MAX_SAVED_ASKS),
   queue: z
     .array(z.string().max(1024 * 1024))
@@ -140,7 +149,14 @@ export interface AcpRun {
   readonly transcript: string;
   readonly life: number;
   readonly place: number;
-  readonly prompt?: { readonly id: number; readonly at: string; readonly bytes: number; readonly sent: boolean };
+  readonly prompt?: {
+    readonly id: number;
+    readonly at: string;
+    readonly bytes: number;
+    readonly sent: boolean;
+    /** True = the agent gave a sign after this prompt (an update or the answer), or a clean let-go saw nothing torn and nothing unsent. */
+    readonly heard?: boolean;
+  };
   readonly asks: readonly SavedAsk[];
   readonly queue: readonly string[];
 }

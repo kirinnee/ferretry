@@ -632,7 +632,7 @@ describe('a run is read back as it was, or it is said that it cannot be', () => 
       ...run,
       asks: [ask],
       queue: ['next prompt'],
-      prompt: { id: 1_000_001, at: AT, bytes: 11, sent: true },
+      prompt: { id: 1_000_001, at: AT, bytes: 11, sent: true, heard: true },
     }));
     await journal.settled();
     const opened = await w.boot().journals.open(FERRET);
@@ -640,6 +640,7 @@ describe('a run is read back as it was, or it is said that it cannot be', () => 
     expect(opened.journal.run.asks).toEqual([ask]);
     expect(opened.journal.run.queue).toEqual(['next prompt']);
     expect(opened.journal.run.prompt?.sent).toBe(true);
+    expect(opened.journal.run.prompt?.heard).toBe(true);
   });
 });
 
