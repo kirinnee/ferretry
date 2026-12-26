@@ -237,14 +237,14 @@ export function byHandOf(manager: ToolManager, id: ToolId): string {
     if (id === 'chrome')
       return 'sudo install -d -m 0755 /etc/apt/keyrings && sudo /usr/lib/apt/apt-helper download-file https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list && { sudo apt-get update ; sudo apt-get install -y google-chrome-stable ; }';
     if (id === 'x11') return 'sudo apt-get install -y xvfb x11vnc';
-    if (id === 'cloudflared') return 'Follow Cloudflare’s own steps for your system at https://pkg.cloudflare.com/';
+    if (id === 'cloudflared') return 'https://pkg.cloudflare.com/';
     return `sudo apt-get install -y ${id}`;
   }
   if (manager === 'dnf') {
     if (id === 'chrome')
       return "printf '%s\\n' '[google-chrome]' 'name=google-chrome' 'baseurl=https://dl.google.com/linux/chrome/rpm/stable/$basearch' enabled=1 gpgcheck=1 gpgkey=https://dl.google.com/linux/linux_signing_key.pub | sudo tee /etc/yum.repos.d/google-chrome.repo && sudo dnf install -y google-chrome-stable";
     if (id === 'x11') return 'sudo dnf install -y xorg-x11-server-Xvfb x11vnc';
-    if (id === 'cloudflared') return 'Follow Cloudflare’s own steps for your system at https://pkg.cloudflare.com/';
+    if (id === 'cloudflared') return 'https://pkg.cloudflare.com/';
     return `sudo dnf install -y ${id}`;
   }
   if (manager === 'brew') {

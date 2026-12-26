@@ -81,7 +81,7 @@ const HAND: Partial<Record<ToolId, string>> = {
   x11: 'sudo apt-get install -y xvfb x11vnc',
   gh: 'sudo apt-get install -y gh',
   jq: 'sudo apt-get install -y jq',
-  cloudflared: 'Follow Cloudflare’s own steps for your system at https://pkg.cloudflare.com/',
+  cloudflared: 'https://pkg.cloudflare.com/',
 };
 
 const row = (id: ToolId, state: ToolRow['state'], runs: boolean): ToolRow => {

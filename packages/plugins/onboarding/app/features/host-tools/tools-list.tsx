@@ -289,7 +289,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       )}
       {byHand.length === 0 ? null : (
         <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand="">
-          <p className="m-0 text-cell text-muted">Run these in your own terminal:</p>
+          <p className="m-0 text-cell text-muted">To do it yourself, in your own terminal or browser:</p>
           {byHand.map(entry => (
             <div key={entry.id} className="flex min-w-0 items-start gap-2" data-tool={entry.id}>
               <div className="min-w-0 flex-1">
