@@ -155,6 +155,18 @@ const drag = async (selector: string, dx: number, dy: number, release = true): P
   if (release) await touch('touchEnd');
 };
 
+/** While the finger is down: one word in a small pill, wholly inside the side the card leaves free. */
+const pillSays = async (word: string): Promise<void> => {
+  const pill = page.locator('.fy-deck__pill');
+  expect((await pill.innerText()).trim()).toBe(word);
+  const at = await pill.boundingBox();
+  const card = await page.locator('[data-deck-card]').boundingBox();
+  if (at === null || card === null) throw new Error('no pill or no card');
+  if (word === 'Skip') expect(at.x).toBeGreaterThanOrEqual(card.x + card.width - 1);
+  else expect(at.x + at.width).toBeLessThanOrEqual(card.x + 1);
+  expect(at.height).toBeLessThanOrEqual(48);
+};
+
 const title = async (): Promise<string> =>
   (await page.locator('[data-deck] [data-ask-page] h1').first().innerText()).trim();
 const count = async (): Promise<string> => (await page.locator('[data-deck-count] .sr-only').innerText()).trim();
@@ -308,7 +320,9 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   await sleep(300);
 
   // ← is Skip: nothing is sent, the item stays open, the next card.
-  await drag(BODY, -200, 0);
+  await drag(BODY, -200, 0, false);
+  await pillSays('Skip');
+  await touch('touchEnd');
   await sleep(800);
   expect(await title()).toBe('Which day for the picnic');
   expect(
@@ -330,7 +344,9 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   expect(await title()).toBe('Which day for the picnic');
 
   // → is Later: sent at once, once. Undo brings the card back and the machine has it open again.
-  await drag(BODY, 200, 0);
+  await drag(BODY, 200, 0, false);
+  await pillSays('Later');
+  await touch('touchEnd');
   await laterBar().waitFor({ timeout: 10_000 });
   await sleep(1_500);
   expect(await laterBar().innerText()).toMatch(/back at/iu);
@@ -572,7 +588,9 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   );
   const row = await inboxRow(title);
   await row.scrollIntoViewIfNeeded();
-  await row.getByRole('button', { name: 'Review' }).click();
+  // No button on its row: it has more than one answer, so a press on the row opens it.
+  expect(await row.locator('[data-row-answer]').count()).toBe(0);
+  await row.click();
   await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
   await sleep(1_500);
   if (shots !== undefined) await page.screenshot({ path: shots + '/review-page-390.jpg', type: 'jpeg', quality: 80 });
@@ -592,7 +610,9 @@ test('A held change offers only Open in Settings, and that opens Settings', asyn
     'config-held:' + hex(16),
   );
   const row = await inboxRow(title);
-  await row.getByRole('button', { name: 'Review' }).click();
+  // No button on its row: it has more than one answer, so a press on the row opens it.
+  expect(await row.locator('[data-row-answer]').count()).toBe(0);
+  await row.click();
   await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
