@@ -108,16 +108,24 @@ const ATTACHED_LINE = /^- (.+) \(([^()\s]+)\)(?: — .+)?$/u;
 /** Said beside the path of a file the agent cannot look at directly (a hint, never a gate: every kind is delivered). */
 export const CANNOT_LOOK_DIRECTLY = 'You cannot look at this kind directly. Use a program on this computer to read it.';
 
-/** Whether the agent's own file reading shows this kind as it is: pictures, text and PDF. Everything else is delivered with a sentence. */
-export function looksDirectly(mime: string): boolean {
-  return /^(?:image|text)\//u.test(mime) || mime === 'application/pdf';
+/**
+ * Kinds that are SURELY not readable by the agent's own file reading: sound, video, archives, office files and programs.
+ * Only these are told "you cannot look at this kind directly". A kind nobody knows (a browser says nothing for .rs, .log or
+ * .yaml: application/octet-stream), JSON, source code and the rest say nothing: the sentence would be untrue for most of them.
+ */
+const SURELY_UNREADABLE =
+  /^(?:audio|video)\/|^application\/(?:zip|gzip|x-gzip|x-tar|x-bzip2|x-xz|zstd|x-zstd|x-7z-compressed|vnd\.rar|x-rar-compressed|java-archive|vnd\.android\.package-archive|x-msdownload|x-msi|x-executable|x-mach-binary|x-sharedlib|x-apple-diskimage|x-debian-package|x-rpm|wasm|msword|vnd\.ms-(?:excel|powerpoint)|vnd\.openxmlformats-officedocument\.|vnd\.oasis\.opendocument\.)/u;
+
+/** Whether the kind is surely unreadable by the agent's own file reading (a hint, never a gate: every kind is delivered). */
+export function cannotLookDirectly(mime: string): boolean {
+  return SURELY_UNREADABLE.test(mime.toLowerCase());
 }
 
 /** The person's message, followed by the files the agent should open. */
 export function messageWithAttachments(message: string, files: readonly DeliveredAttachment[]): string {
   if (files.length === 0) return message;
   const lines = files.map(
-    file => `- ${file.path} (${file.mime})${looksDirectly(file.mime) ? '' : ` — ${CANNOT_LOOK_DIRECTLY}`}`,
+    file => `- ${file.path} (${file.mime})${cannotLookDirectly(file.mime) ? ` — ${CANNOT_LOOK_DIRECTLY}` : ''}`,
   );
   return `${message}${ATTACHED_FILES}${lines.join('\n')}`;
 }

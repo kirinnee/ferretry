@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { RELAY_DAY_CEILING_BYTES, RELAY_DAY_RESERVE_BYTES, UPLOAD_PIECE_BYTES } from '../../../contract/index.ts';
 import { type DayMarkStore, MARK_STEP_BYTES, RelayPace, startOfDay } from '../../../daemon/attachments/large/pace.ts';
-import { carrierOf } from '../../../daemon/attachments/large/routes.ts';
+import { carrierOf, countAndHold } from '../../../daemon/attachments/large/routes.ts';
 import { roomRefusal, sizeWords } from '../../../daemon/attachments/large/room.ts';
 
 const NOON = Date.UTC(2026, 11, 26, 12, 0, 0);
@@ -29,9 +29,53 @@ describe('the pace of files over the relay', () => {
     expect((await pace.gate(UPLOAD_PIECE_BYTES)).kind).toBe('go');
     const third = await pace.gate(UPLOAD_PIECE_BYTES);
     expect(third.kind).toBe('slow');
-    if (third.kind === 'slow') expect(third.retryAfterMs).toBeGreaterThan(200);
+    if (third.kind === 'slow') expect(third.retryAfterMs).toBeGreaterThan(50);
     clock.now += 300;
     expect((await pace.gate(UPLOAD_PIECE_BYTES)).kind).toBe('go');
+  });
+
+  test('a 30 MiB file is read in 4 MiB reads through the real gate: no read is slow for ever, and the pace holds', async () => {
+    const clock = { now: NOON };
+    const pace = new RelayPace(() => clock.now);
+    const read = 4 * 1024 * 1024;
+    let moved = 0;
+    let slowInARow = 0;
+    let mostInARow = 0;
+    for (let guard = 0; moved < 30 * 1024 * 1024 && guard < 1000; guard += 1) {
+      const answer = await pace.gate(read);
+      if (answer.kind === 'slow') {
+        slowInARow += 1;
+        mostInARow = Math.max(mostInARow, slowInARow);
+        clock.now += answer.retryAfterMs;
+        continue;
+      }
+      expect(answer.kind).toBe('go');
+      slowInARow = 0;
+      moved += read;
+    }
+    expect(moved).toBeGreaterThanOrEqual(30 * 1024 * 1024);
+    expect(mostInARow).toBeLessThanOrEqual(2);
+    const seconds = (clock.now - NOON) / 1000;
+    // 4 MB a second, less what the bucket held at the start: about seven seconds, never an instant and never for ever.
+    expect(seconds).toBeGreaterThan(5.5);
+    expect(seconds).toBeLessThan(9);
+  });
+
+  test('a one-request upload or download over the relay is counted and its answer held (at most 5 s); a free connection is neither', async () => {
+    const clock = { now: NOON };
+    const pace = new RelayPace(() => clock.now);
+    const slept: number[] = [];
+    const hold = countAndHold(
+      { countRequest: async bytes => await pace.take(bytes) } as never,
+      async ms => void slept.push(ms),
+    );
+    await hold('free', 3 * 1024 * 1024);
+    expect(await pace.sentToday()).toBe(0);
+    expect(slept).toEqual([]);
+    for (let request = 0; request < 6; request += 1) await hold('relay', 4 * 1024 * 1024);
+    expect(await pace.sentToday()).toBeGreaterThan(6 * 4 * 1024 * 1024);
+    expect(slept.length).toBeGreaterThan(0);
+    expect(Math.max(...slept)).toBeLessThanOrEqual(5_000);
   });
 
   test('a piece that is here is always taken: the bucket goes below zero and the wait grows', async () => {

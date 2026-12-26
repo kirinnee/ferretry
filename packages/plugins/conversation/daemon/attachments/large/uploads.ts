@@ -19,8 +19,8 @@ import {
   type UploadProgress,
   type UploadRecord,
 } from '../../../contract/index.ts';
-import type { AttachmentStore } from '../lib/ferret-attachments.ts';
-import { type PaceVerdict, RelayPace } from './pace.ts';
+import { AttachmentError, type AttachmentStore } from '../lib/ferret-attachments.ts';
+import type { PaceVerdict, RelayPace } from './pace.ts';
 import { roomRefusal } from './room.ts';
 
 /** `<ferret>~<id>`, the name of one record in the state collections (the manifests' own spelling). */
@@ -48,8 +48,8 @@ export interface UploadNeeds {
   /** 32 random hex characters made by the daemon: an upload id is never taken from an app. */
   readonly randomHex: () => string;
   readonly pace: RelayPace;
-  /** Whether the ferret is still there: the notes and records of one that was purged go. */
-  readonly ferretExists: (ferret: string) => Promise<boolean>;
+  /** True only after a FINISHED purge of the ferret: only then do its notes and records go. A read that failed is not a purge. */
+  readonly ferretPurged: (ferret: string) => Promise<boolean>;
   /** Runs `run` after `ms` (the kernel clock). */
   readonly later: (ms: number, run: () => void) => void;
 }
@@ -65,6 +65,8 @@ interface Hashing {
 
 const refusal = (status: number, sentence: string, code: string, extra?: Readonly<Record<string, unknown>>): ApiError =>
   new ApiError(status, sentence, code, undefined, extra);
+
+const STORED_ALREADY = 'This file is already being stored. It stays in the files of this chat.';
 
 /** What a check found out about the FILE (wrong size, wrong hash): it is damaged and not kept. Any other fault is the disk's. */
 class Damaged extends Error {}
@@ -213,6 +215,11 @@ export class Uploads {
   /** Counts a piece that has arrived (first thing) and says when the next may come. A connection that is not the relay waits for nothing. */
   private async counted(carrier: Carrier, bytes: number): Promise<PaceVerdict | undefined> {
     return carrier === 'free' ? undefined : await this.needs.pace.take(bytes);
+  }
+
+  /** Counts a one-request upload or download that crossed the relay: counted, never refused; says the wait. */
+  async countRequest(bytes: number): Promise<PaceVerdict> {
+    return await this.needs.pace.take(bytes);
   }
 
   /** Asks to read `bytes` of a file over the relay: nothing has crossed yet, so it may be refused. Answers the wait. */
@@ -426,6 +433,11 @@ export class Uploads {
         // The store's own refusal (a name it will not keep, a kind it does not take) is about the file, not the disk.
         if (error instanceof ApiError && error.status >= 400 && error.status < 500)
           return await this.fail(ferret, record, error.status === 404 ? GONE : error.message).catch(() => undefined);
+        // The store's own refusal as a typed error (a name it will not keep, a kind it does not take) is about the file too.
+        if (error instanceof AttachmentError)
+          return await this.fail(ferret, record, error.failure === 'not_found' ? GONE : error.message).catch(
+            () => undefined,
+          );
         // A fault that is not the file's: the bytes stay, one sentence says so, and the check tries again by itself.
         await this.trouble(ferret, record.uploadId).catch(() => undefined);
       })
@@ -554,8 +566,9 @@ export class Uploads {
   async cancel(ferret: string, uploadId: string): Promise<void> {
     await this.serial(uploadId, async () => {
       const read = await this.needs.state.read(ATTACHMENT_UPLOAD_STATE, nameOf(ferret, uploadId));
-      // A check in hand ends by itself (done or failed); cancelling it is the sweep's, a day later at the latest.
-      if (read.ok && read.value?.phase === 'checking' && this.checking.has(uploadId)) return;
+      // A check in hand ends by itself and the file is then stored: Cancel cannot take it back, and says so.
+      if (read.ok && read.value?.phase === 'checking' && this.checking.has(uploadId))
+        throw refusal(409, STORED_ALREADY, 'upload_stored');
       await this.cancelNow(ferret, uploadId);
     });
   }
@@ -581,7 +594,7 @@ export class Uploads {
       const read = await this.needs.state.read(ATTACHMENT_UPLOAD_STATE, name);
       if (!read.ok || read.value === undefined) continue;
       const ferret = name.slice(0, name.indexOf('~'));
-      const gone = !(await this.needs.ferretExists(ferret));
+      const gone = await this.needs.ferretPurged(ferret);
       if (
         !gone &&
         (this.needs.nowMs() - read.value.touchedMs < UPLOAD_IDLE_MS || this.checking.has(read.value.uploadId))
@@ -591,7 +604,7 @@ export class Uploads {
       removed += 1;
     }
     for (const name of await this.needs.state.list(ATTACHMENT_LARGE_STATE)) {
-      if (await this.needs.ferretExists(name.slice(0, name.indexOf('~')))) continue;
+      if (!(await this.needs.ferretPurged(name.slice(0, name.indexOf('~'))))) continue;
       await this.needs.state.remove(ATTACHMENT_LARGE_STATE, name).catch(() => undefined);
       removed += 1;
     }

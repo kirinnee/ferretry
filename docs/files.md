@@ -28,6 +28,12 @@ talking about").
   once; the check (the file on the disk against the hash of the pieces, then the move onto its name, synced) goes on in the
   daemon and the app asks "how far". Only a wrong size or hash is "damaged"; any other fault keeps the bytes, says why in
   one sentence and tries again by itself. A restart in the middle starts the check again.
+- **Up to 4 MiB a file goes in one request; above it, in pieces.** A one-request upload or download over the relay is counted
+  by the daemon, which holds its answer for the wait (at most 5 s). A file up to 20 MiB may wait on the device for a connection
+  and is put aside after 2 breaks in a row; a larger one waits in the page and fails only after 8.
+- **Leaving the chat stops the sending but never deletes it.** Only a press on Cancel tells the computer to forget an upload;
+  the same file chosen again goes on where it was. Cancel while the file is being checked is answered "This file is already being
+  stored": it is kept, and is in the files of the chat.
 - **Rights are exactly today's** (the same capability, the same actions, one audit record at the finish).
 
 ## The pace over the relay
@@ -43,6 +49,8 @@ up and down, and says with every answer when the next piece may come.
 | Day share of files                      | the day's 20 GiB less 5 GiB kept for the chats                          |
 | Over a connection that is not the relay | no pace and nothing counted; if the daemon cannot tell, it is the relay |
 
+- **A read goes while the bucket holds a quarter piece and may take it below zero** (a read larger than the bucket must still
+  be able to go); the next one waits. The app waits the time the daemon names and counts "slow" answers only in a row.
 - **Every piece that arrives over the relay is counted, first thing**, whatever is then done with it. A piece that is here
   is never refused for the pace: it is taken, the bucket goes below zero and the answer carries the longer wait.
 - **The day count is kept on the disk, sparingly**: a mark that is always ahead of the count (written as the count plus

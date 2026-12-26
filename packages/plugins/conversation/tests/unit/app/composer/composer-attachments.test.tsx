@@ -15,6 +15,7 @@ import {
   useComposerAttachments,
 } from '../../../../app/composer/composer-attachments.ts';
 import { PendingAttachmentStrip } from '../../../../app/composer/pending-attachments.tsx';
+import { UPLOAD_CANCEL } from '../../../../app/composer/upload-pieces.ts';
 import {
   UPLOAD_CONNECTION_DROPPED_COPY,
   UPLOAD_DEFERRED_COPY,
@@ -175,7 +176,7 @@ describe('composer attachments', () => {
     );
     expect(strip()?.props.entries[0]).toMatchObject({ status: 'failed', error: 'That file is empty' });
     await settleUntil(() => strip()?.props.entries[1]?.status === 'failed', 'the upload to fail', runAsync);
-    expect(strip()?.props.entries[1]?.error).toBe('Files must be 20 MiB or smaller');
+    expect(strip()?.props.entries[1]?.error).toBe('This file is too big for one request. Send it again.');
     expect(submit().props.disabled).toBe(true);
     fail = false;
     run(() => strip()?.props.onRetry(strip()?.props.entries[1]));
@@ -552,7 +553,26 @@ describe('composer uploads over a connection that drops', () => {
     expect(signal?.aborted).toBe(false);
     run(() => state().remove(state().entries[0] as never));
     expect(signal?.aborted).toBe(true);
+    // Cancel is the person's own: the computer is told to forget the upload.
+    expect(signal?.reason).toBe(UPLOAD_CANCEL);
     expect(state().entries).toEqual([]);
+    run(() => rendered.unmount());
+  });
+
+  test('leaving the chat stops the sending without the Cancel reason, so the computer keeps the upload', async () => {
+    let signal: AbortSignal | undefined;
+    const { rendered, state } = mountHook(async (file, hooks) => {
+      signal = hooks?.signal;
+      await new Promise<never>((_resolve, reject) =>
+        hooks?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+      );
+      return view('att_x', file);
+    });
+    run(() => state().add([bigFile()]));
+    await settleUntil(() => signal !== undefined, 'the upload to start', runAsync);
+    run(() => state().clear());
+    expect(signal?.aborted).toBe(true);
+    expect(signal?.reason).not.toBe(UPLOAD_CANCEL);
     run(() => rendered.unmount());
   });
 

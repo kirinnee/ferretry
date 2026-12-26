@@ -13,8 +13,14 @@ export async function splitLarge(
   ferrets: Pick<FerretsApi, 'turns'>,
   ferret: string,
   ids: readonly string[],
-): Promise<{ readonly delivered: readonly DeliveredAttachment[]; readonly rest: readonly string[] }> {
+): Promise<{
+  readonly delivered: readonly DeliveredAttachment[];
+  /** The large ones by id, so the caller can put every file back in the order the person gave. */
+  readonly byId: ReadonlyMap<string, DeliveredAttachment>;
+  readonly rest: readonly string[];
+}> {
   const delivered: DeliveredAttachment[] = [];
+  const byId = new Map<string, DeliveredAttachment>();
   const rest: string[] = [];
   for (const id of ids) {
     const found = await source.lookup(ferret, id).catch(() => undefined);
@@ -29,7 +35,26 @@ export async function splitLarge(
         'invalid',
         'an attached file could not be handed to the agent: it is not on this computer any more',
       );
-    delivered.push({ path, mime: found.mime });
+    const file = { path, mime: found.mime };
+    delivered.push(file);
+    byId.set(id, file);
   }
-  return { delivered, rest };
+  return { delivered, byId, rest };
+}
+
+/**
+ * Every delivered file where the person named it. `written` holds the copies of `restIds` in the same order; a large file is
+ * handed by its own path (`byId`). Large files used to come first, which put them out of the person's order.
+ */
+export function inTheOrderGiven(
+  wanted: readonly string[],
+  byId: ReadonlyMap<string, DeliveredAttachment>,
+  restIds: readonly string[],
+  written: readonly DeliveredAttachment[],
+): readonly DeliveredAttachment[] {
+  const copies = new Map(restIds.map((id, at) => [id, written[at]] as const));
+  return wanted.flatMap(id => {
+    const file = byId.get(id) ?? copies.get(id);
+    return file === undefined ? [] : [file];
+  });
 }

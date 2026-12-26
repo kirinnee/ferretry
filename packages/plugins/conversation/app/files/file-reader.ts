@@ -16,7 +16,8 @@ export const READ_PIECE_BYTES = 4 * 1024 * 1024;
 export const ASK_ABOVE_BYTES = 100_000_000;
 /** How long a refused piece waits before it is asked for again when the daemon names no time. */
 const SLOW_DOWN_MS = 1_500;
-const GIVE_UP_AFTER_SLOW_DOWNS = 20;
+/** Slow answers IN A ROW before the load gives up (one that goes through starts the count again). */
+const GIVE_UP_AFTER_SLOW_DOWNS = 60;
 
 export interface ReadHooks {
   readonly signal?: AbortSignal;
@@ -31,6 +32,14 @@ const codeOf = (error: unknown): string | undefined =>
     ? (error as { code: string }).code
     : undefined;
 
+/** The wait the daemon names in a "slow down" answer, kept to a sensible range; 1.5 s when it names none. */
+const namedWait = (error: unknown): number => {
+  const named = (error as { body?: { retryAfterMs?: unknown } }).body?.retryAfterMs;
+  return typeof named === 'number' && Number.isFinite(named)
+    ? Math.min(60_000, Math.max(50, Math.ceil(named)))
+    : SLOW_DOWN_MS;
+};
+
 /** Every byte of one stored file, in order, as the parts of a Blob. */
 export async function readStoredFile(
   client: ConversationCaller,
@@ -42,7 +51,7 @@ export async function readStoredFile(
   const wait = hooks.wait ?? sleep;
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let have = 0;
-  let slowed = 0;
+  let slowedInARow = 0;
   hooks.progress?.(0, size);
   while (have < size) {
     hooks.signal?.throwIfAborted();
@@ -57,18 +66,17 @@ export async function readStoredFile(
     } catch (error) {
       if (hooks.signal?.aborted === true) throw error;
       // The daemon says the pace is full: the same piece again after the wait. A full day is its own sentence and ends here.
-      slowed += 1;
-      if (
-        (error as { status?: unknown }).status === 429 &&
-        codeOf(error) === 'pace' &&
-        slowed <= GIVE_UP_AFTER_SLOW_DOWNS
-      ) {
-        await wait(SLOW_DOWN_MS);
-        continue;
+      if ((error as { status?: unknown }).status === 429 && codeOf(error) === 'pace') {
+        slowedInARow += 1;
+        if (slowedInARow <= GIVE_UP_AFTER_SLOW_DOWNS) {
+          await wait(namedWait(error));
+          continue;
+        }
       }
       throw error;
     }
     hooks.signal?.throwIfAborted();
+    slowedInARow = 0;
     if (!(piece instanceof Uint8Array) || piece.byteLength === 0 || have + piece.byteLength > size)
       throw new DaemonCallError(502, '', 'the daemon answered the read with the wrong bytes');
     parts.push(new Uint8Array(piece));

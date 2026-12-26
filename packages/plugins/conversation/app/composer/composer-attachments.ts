@@ -25,7 +25,7 @@
 import type { AttachmentView } from '../../contract/index.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { announceFilesChanged } from '../files/stored-files.ts';
-import { type UploadHooks, uploadNote } from './upload-pieces.ts';
+import { UPLOAD_CANCEL, type UploadHooks, uploadNote } from './upload-pieces.ts';
 import {
   attachmentErrorCopy,
   attachmentErrorMessage,
@@ -236,7 +236,7 @@ export function useComposerAttachments(
   const remove = useCallback((entry: PendingAttachment) => {
     revoke(entry);
     gone.current.add(entry.localId);
-    cancels.current.get(entry.localId)?.abort();
+    cancels.current.get(entry.localId)?.abort(UPLOAD_CANCEL);
     setEntries(current => current.filter(candidate => candidate.localId !== entry.localId));
   }, []);
 
@@ -256,7 +256,8 @@ export function useComposerAttachments(
 
   const clear = useCallback(() => {
     for (const entry of live.current) revoke(entry);
-    for (const cancel of cancels.current.values()) cancel.abort();
+    // Leaving the chat stops the sending but does not tell the computer to forget it: chosen again, the file goes on where it was.
+    for (const cancel of cancels.current.values()) cancel.abort('leave');
     cancels.current = new Map();
     generation.current += 1;
     queue.current = [];

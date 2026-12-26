@@ -141,3 +141,19 @@ export const readRoute =
     headers.set(WAIT_HEADER, String(wait));
     return { ...answer, headers };
   };
+
+/** The most a one-request answer is held for the pace: the bytes have crossed already, so the wait only spaces what comes next. */
+export const HOLD_ANSWER_MAX_MS = 5_000;
+
+/**
+ * Counts `bytes` that crossed the relay in one request (a small upload, or an old one-request download) and holds the answer for
+ * the wait the pace names, at most {@link HOLD_ANSWER_MAX_MS}. A connection that is not the relay is not counted and not held.
+ */
+export const countAndHold =
+  (uploads: Uploads, sleep: (ms: number) => Promise<void>) =>
+  async (carrier: Carrier, bytes: number): Promise<void> => {
+    if (carrier === 'free' || bytes <= 0) return;
+    const verdict = await uploads.countRequest(bytes);
+    const held = Math.min(Math.max(0, verdict.waitMs), HOLD_ANSWER_MAX_MS);
+    if (held > 0) await sleep(held);
+  };

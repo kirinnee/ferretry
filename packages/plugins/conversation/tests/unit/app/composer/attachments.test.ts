@@ -126,7 +126,9 @@ describe('why an upload failed, when the daemon said nothing', () => {
       'The machine could not store the file (HTTP 503) — try again',
     );
     expect(attachmentErrorMessage({ status: 429, message: '' })).toContain('too busy');
-    expect(attachmentErrorMessage({ status: 413, message: '' })).toBe('Files must be 20 MiB or smaller');
+    expect(attachmentErrorMessage({ status: 413, message: '' })).toBe(
+      'This file is too big for one request. Send it again.',
+    );
     expect(attachmentErrorMessage(named('NotReadableError'))).toContain('could not read the file');
     expect(attachmentErrorMessage(named('RangeError'))).toContain('too large');
     expect(attachmentErrorMessage(named('DeviceNotAcceptedError'))).toContain('no longer paired');
@@ -134,7 +136,7 @@ describe('why an upload failed, when the daemon said nothing', () => {
     // The relay's own 32 MiB refusal still reads as a size, not a dropped connection.
     expect(
       attachmentErrorMessage(named('RelaySessionError', 'this request body is over the 33554432-byte limit')),
-    ).toBe('Files must be 20 MiB or smaller');
+    ).toBe('This file is too big for one request. Send it again.');
   });
 
   test('retries only what a moment can change', () => {

@@ -34,6 +34,8 @@ const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 /** The bucket holds two pieces, so two devices that start together each get one at once and then wait. */
 const BURST_BYTES = 2 * UPLOAD_PIECE_BYTES;
+/** A read goes when the bucket holds at least this much (a quarter piece), however large the read: it then takes the bucket below zero. */
+const READ_MIN_TOKENS = UPLOAD_PIECE_BYTES / 4;
 /** Files take at most this share of the relay's minute ceiling; the rest is the chats'. */
 const MINUTE_SHARE = 0.7;
 const DAY_LIMIT_BYTES = RELAY_DAY_CEILING_BYTES - RELAY_DAY_RESERVE_BYTES;
@@ -126,13 +128,15 @@ export class RelayPace {
     const wire = Math.ceil(bytes * WIRE_FACTOR);
     if (this.unknown || this.dayBytes + wire > DAY_LIMIT_BYTES)
       return { kind: 'paused', resumeAtMs: this.dayStart + DAY_MS, unknown: this.unknown };
-    if (this.tokens < bytes)
+    // A read goes while the bucket is above zero and may take it below zero, as `take` does: a read larger than the bucket must
+    // still be able to go, or it would be told "slow" for ever. The next one waits until the bucket is above zero again.
+    if (this.tokens < READ_MIN_TOKENS)
       return {
         kind: 'slow',
-        retryAfterMs: Math.max(1, Math.ceil(((bytes - this.tokens) / this.bytesPerSecond) * 1000)),
+        retryAfterMs: Math.max(1, Math.ceil(((READ_MIN_TOKENS - this.tokens) / this.bytesPerSecond) * 1000)),
       };
     const minute = this.recent.reduce((sum, entry) => sum + entry.wire, 0);
-    if (minute + wire > RELAY_MINUTE_CEILING_BYTES * MINUTE_SHARE)
+    if (minute >= RELAY_MINUTE_CEILING_BYTES * MINUTE_SHARE)
       return { kind: 'slow', retryAfterMs: Math.max(1, (this.recent[0]?.at ?? now) + MINUTE_MS - now) };
     const verdict = await this.take(bytes);
     return { kind: 'go', waitMs: verdict.waitMs };

@@ -12,7 +12,7 @@ import { Uploads } from './uploads.ts';
 export interface LargeFileNeeds {
   readonly state: Pick<StatePort, 'read' | 'write' | 'list' | 'remove'>;
   readonly clock: Pick<Clock, 'nowMs' | 'every'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'turns'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'turns' | 'purgeDone'>;
   readonly store: AttachmentStore;
 }
 
@@ -47,7 +47,7 @@ export function buildLargeFiles(needs: LargeFileNeeds) {
     nowMs: () => needs.clock.nowMs(),
     randomHex: () => crypto.randomUUID().replaceAll('-', ''),
     pace: new RelayPace(() => needs.clock.nowMs(), dayMarks(needs.state)),
-    ferretExists: async ferret => (await needs.ferrets.get(ferret as FerretId)) !== undefined,
+    ferretPurged: async ferret => (await needs.ferrets.purgeDone?.(ferret as FerretId)) === true,
     later: (ms, run) => void setTimeout(run, ms).unref?.(),
   });
   void uploads.resume().catch(() => undefined);

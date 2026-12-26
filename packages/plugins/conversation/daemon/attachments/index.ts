@@ -6,7 +6,8 @@ import { decryptPdfInMemory } from './adapters/decrypt-pdf.ts';
 import { StateAttachmentOriginals } from './adapters/originals.ts';
 import { AttachmentStore, ferretScopedAttachments } from './lib/ferret-attachments.ts';
 import { buildLargeFiles } from './large/index.ts';
-import { downloadRoute, lockRoute, unlockRoute, uploadRoute } from './routes.ts';
+import { carrierOf, countAndHold } from './large/routes.ts';
+import { type CountRequest, downloadRoute, lockRoute, unlockRoute, uploadRoute } from './routes.ts';
 export * from './lib/index.ts';
 
 export interface AttachmentsNeeds {
@@ -31,13 +32,18 @@ export function buildAttachments(needs: AttachmentsNeeds) {
     async ferret => (await needs.ferrets.get(ferret as FerretId)) !== undefined,
   );
   const large = buildLargeFiles({ state: needs.state, clock: needs.clock, ferrets: needs.ferrets, store });
+  const hold = countAndHold(
+    large.uploads,
+    async ms => await new Promise<void>(done => needs.clock.after(milliseconds(ms), () => done())),
+  );
+  const counted: CountRequest = async (request, size) => await hold(carrierOf(request.arrival), size);
   return {
     store,
     scoped,
     routes: {
       ...large.routes,
-      'POST /v1/ferrets/:ferretId/attachments': uploadRoute(scoped),
-      'GET /v1/ferrets/:ferretId/attachments/:attachmentId': downloadRoute(scoped),
+      'POST /v1/ferrets/:ferretId/attachments': uploadRoute(scoped, counted),
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId': downloadRoute(scoped, counted),
       'POST /v1/ferrets/:ferretId/attachments/:attachmentId/unlock': unlockRoute(scoped),
       'DELETE /v1/ferrets/:ferretId/attachments/:attachmentId/unlock': lockRoute(scoped),
     },

@@ -84,6 +84,33 @@ describe('loading a stored file whole, in ranges', () => {
     expect(parts.reduce((sum, part) => sum + part.byteLength, 0)).toBe(size);
   });
 
+  test('a 30 MiB file that is slowed again and again still loads: slow answers count only in a row, and the wait is the one the daemon names', async () => {
+    const size = READ_PIECE_BYTES * 8;
+    let call = 0;
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes': ({ headers }) => {
+        call += 1;
+        if (call % 3 !== 0) throw new DaemonCallError(429, 'pace', 'Slow down.', { retryAfterMs: 700 });
+        const [from, to] = (headers.range ?? '').replace('bytes=', '').split('-').map(Number) as [number, number];
+        return new Uint8Array(to - from + 1);
+      },
+    });
+    const waits: number[] = [];
+    const parts = await readStoredFile(client, 'F1', ID, size, { wait: async ms => void waits.push(ms) });
+    expect(parts.reduce((sum, part) => sum + part.byteLength, 0)).toBe(size);
+    expect(waits.length).toBeGreaterThan(20);
+    expect(new Set(waits)).toEqual(new Set([700]));
+    // Slow for ever is not a load: it ends, in the daemon's own sentence.
+    const stuck = fakeClient({
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes': () => {
+        throw new DaemonCallError(429, 'pace', 'Slow down: files go at a steady pace so the chats keep working.');
+      },
+    });
+    await expect(readStoredFile(stuck, 'F1', ID, 10, { wait: async () => undefined })).rejects.toMatchObject({
+      status: 429,
+    });
+  });
+
   test('a piece the daemon says is too fast is asked for again after a wait; a full day ends it in the daemon’s sentence', async () => {
     let tries = 0;
     const client = fakeClient({

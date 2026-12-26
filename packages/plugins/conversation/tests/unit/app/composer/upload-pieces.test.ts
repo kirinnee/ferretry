@@ -5,6 +5,7 @@ import { DaemonCallError, daemonConnection, daemonFerretScope } from '../../../.
 import {
   type PieceFile,
   sizeAndRoomLine,
+  UPLOAD_CANCEL,
   type UploadReport,
   uploadInPieces,
   uploadNote,
@@ -196,10 +197,68 @@ describe('a file above 20 MiB goes in pieces', () => {
     const failing = uploadInPieces(client, scope, file, {
       signal: stop.signal,
       wait: noSleep(),
-      progress: () => stop.abort(),
+      progress: () => stop.abort(UPLOAD_CANCEL),
     });
     await expect(failing).rejects.toBeDefined();
     expect(state.deleted).toBe(true);
+  });
+
+  test('leaving the chat stops the sending but does not tell the computer to forget it, and the same file chosen again goes on where it was', async () => {
+    const file = cuttableFile(3 * MIB);
+    const { client, state, held } = daemon(file);
+    const leave = new AbortController();
+    let pieces = 0;
+    const leaving = uploadInPieces(client, scope, file, {
+      signal: leave.signal,
+      wait: noSleep(),
+      progress: report => {
+        if (report.sent < MIB) return;
+        pieces += 1;
+        if (pieces === 1) leave.abort('leave');
+      },
+    });
+    await expect(leaving).rejects.toBeDefined();
+    expect(state.deleted).toBe(false);
+    expect(held.next).toBeGreaterThanOrEqual(MIB);
+    const sofar = held.next;
+    const before = client.callsTo('POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces').length;
+    const again = await uploadInPieces(client, scope, file, { wait: noSleep() });
+    expect(again as unknown).toEqual(view);
+    expect(held.next).toBe(file.size);
+    // Only what was missing is sent: nothing before `sofar` goes again.
+    expect(client.callsTo('POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces').length - before).toBe(
+      3 - sofar / MIB,
+    );
+  });
+
+  test('a begin that works does not hide a piece that never goes: the upload ends after its breaks, saying why', async () => {
+    const file = cuttableFile(2 * MIB);
+    const client = fakeClient({
+      'POST /v1/ferrets/:ferretId/attachments/uploads': () => progress({ size: file.size }),
+      'POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces': () => {
+        throw new DaemonCallError(503, 'disk', 'The disk is full.');
+      },
+    });
+    const waits: number[] = [];
+    await expect(uploadInPieces(client, scope, file, { wait: noSleep(waits) })).rejects.toMatchObject({
+      message: 'The disk is full.',
+    });
+    expect(
+      client.callsTo('POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces').length,
+    ).toBeLessThanOrEqual(8);
+    expect(waits.length).toBeLessThan(40);
+  });
+
+  test('a file the device may wait for puts itself aside after 2 breaks', async () => {
+    const file = cuttableFile(2 * MIB);
+    const client = fakeClient({
+      'POST /v1/ferrets/:ferretId/attachments/uploads': () => progress({ size: file.size }),
+      'POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces': () => {
+        throw new DaemonCallError(503, 'disk', 'The disk is full.');
+      },
+    });
+    await expect(uploadInPieces(client, scope, file, { wait: noSleep(), breaks: 2 })).rejects.toBeDefined();
+    expect(client.callsTo('POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces')).toHaveLength(2);
   });
 
   test('a file that is damaged on the computer says why in the daemon’s own sentence', async () => {

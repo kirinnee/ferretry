@@ -43,8 +43,13 @@ export interface UploadReport {
   readonly freeBytes?: number;
 }
 
+/** The reason of an abort that is the person's own Cancel: only this one tells the computer to forget the upload. Leaving the chat aborts without it. */
+export const UPLOAD_CANCEL = 'cancel';
+
 export interface UploadHooks {
   readonly signal?: AbortSignal;
+  /** Breaks in a row on one call before the upload fails (and the composer puts the file aside); the default is 8. */
+  readonly breaks?: number;
   readonly progress?: (report: UploadReport) => void;
   /** How the upload waits; a test passes one that does not sleep. */
   readonly wait?: (milliseconds: number) => Promise<void>;
@@ -112,6 +117,7 @@ export async function uploadInPieces(
   const params = { ferretId: scope.ferretId };
   let uploadId = '';
   let breaks = 0;
+  const mostBreaks = hooks.breaks ?? BREAKS_BEFORE_FAILING;
 
   const parse = (answer: unknown): UploadProgress => {
     const parsed = UploadProgressSchema.safeParse(answer);
@@ -148,7 +154,8 @@ export async function uploadInPieces(
       hooks.signal?.throwIfAborted();
       try {
         const answer = await run();
-        breaks = 0;
+        // Breaks are counted per call: a begin that works inside a piece that keeps failing must not start the count again.
+        if (run !== begin) breaks = 0;
         return answer;
       } catch (error) {
         if (hooks.signal?.aborted === true) throw error;
@@ -158,7 +165,7 @@ export async function uploadInPieces(
           continue;
         }
         breaks += 1;
-        if (!transient(error) || breaks >= BREAKS_BEFORE_FAILING) throw error;
+        if (!transient(error) || breaks >= mostBreaks) throw error;
         await wait(RETRY_DELAYS_MS[Math.min(breaks, RETRY_DELAYS_MS.length) - 1] ?? 30_000);
         // After a break nobody knows how far the daemon got: begin finds the same upload and says.
         if (run !== begin && uploadId !== '') {
@@ -230,7 +237,7 @@ export async function uploadInPieces(
     }
   } catch (error) {
     // Cancel: the upload is removed from the computer, and the page forgets it. Best effort: a sweep removes what is left.
-    if (hooks.signal?.aborted === true && uploadId !== '')
+    if (hooks.signal?.aborted === true && hooks.signal.reason === UPLOAD_CANCEL && uploadId !== '')
       await client
         .call('DELETE /v1/ferrets/:ferretId/attachments/uploads/:uploadId', { params: { ...params, uploadId } })
         .catch(() => undefined);

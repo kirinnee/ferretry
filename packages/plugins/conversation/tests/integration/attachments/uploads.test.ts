@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, open, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { ApiError } from '@ferretry/kernel/contract';
+import { AttachmentError } from '../../../daemon/attachments/lib/ferret-attachments.ts';
 import { fileDoor } from '@ferretry/core-ferrets/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
@@ -104,7 +105,7 @@ interface World {
   readonly clock: { now: number };
   readonly free: { bytes: number | undefined };
   readonly fault: { finish: number };
-  readonly exists: { ferret: boolean };
+  readonly purged: { done: boolean };
   readonly later: (() => void)[];
   readonly pace: RelayPace;
   readonly uploads: () => Uploads;
@@ -120,7 +121,7 @@ async function world(smallBytes?: number): Promise<World> {
   const free: { bytes: number | undefined } = { bytes: 1e12 };
   let counter = 0;
   const fault = { finish: 0 };
-  const exists = { ferret: true };
+  const purged = { done: false };
   const later: (() => void)[] = [];
   const pace = new RelayPace(() => clock.now);
   const needs: UploadNeeds = {
@@ -137,7 +138,7 @@ async function world(smallBytes?: number): Promise<World> {
       return counter.toString(16).padStart(32, '0');
     },
     pace,
-    ferretExists: async () => exists.ferret,
+    ferretPurged: async () => purged.done,
     later: (_ms, run) => void later.push(run),
   };
   // The door itself keeps no memory of an upload that matters: a "restart" is a new `Uploads` over the same disk and state.
@@ -149,7 +150,7 @@ async function world(smallBytes?: number): Promise<World> {
     clock,
     free,
     fault,
-    exists,
+    purged,
     later,
     pace,
     uploads: () => new Uploads(needs, smallBytes),
@@ -509,7 +510,7 @@ describe('the upload door', () => {
     const open = await begin(uploads, half, 'two.bin');
     await send(uploads, open.uploadId, half, 0, MIB);
     expect(await uploads.sweep()).toBe(0);
-    w.exists.ferret = false;
+    w.purged.done = true;
     expect(await uploads.sweep()).toBe(3);
     expect([...w.state.files.keys()].filter(key => !key.startsWith('relay-day'))).toEqual([]);
   });
@@ -528,6 +529,61 @@ describe('the upload door', () => {
     const answer = await uploads.how('F1', started.uploadId);
     expect(answer.state).toBe('failed');
     expect(answer.failure).toBe('That file type is not allowed.');
+  });
+
+  test('a ferret that cannot be read is not a purged ferret: its notes and unfinished uploads stay', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(2 * MIB);
+    const done = await begin(uploads, bytes, 'one.bin');
+    await send(uploads, done.uploadId, bytes);
+    await finishAll(uploads, done.uploadId);
+    const before = [...w.state.files.keys()].sort();
+    w.clock.now += 48 * 3600_000;
+    expect(await uploads.sweep()).toBe(1);
+    // Only the finished record went (it is old); the note of the large file is still there while no purge is done.
+    expect([...w.state.files.keys()].filter(key => key.includes('large'))).toEqual(
+      before.filter(key => key.includes('large')),
+    );
+    expect(before.some(key => key.includes('large'))).toBe(true);
+  });
+
+  test('the store refusing with a typed error is about the file: it fails with its sentence and is not tried again', async () => {
+    const w = await world();
+    const uploads = w.uploads();
+    const bytes = pattern(MIB);
+    const started = await begin(uploads, bytes, 'odd.bin');
+    await send(uploads, started.uploadId, bytes);
+    w.store.upload = async () => {
+      throw new AttachmentError('invalid', 'That file name cannot be kept.');
+    };
+    await uploads.finish('F1', started.uploadId);
+    await uploads.settled(started.uploadId);
+    const answer = await uploads.how('F1', started.uploadId);
+    expect(answer.state).toBe('failed');
+    expect(answer.failure).toBe('That file name cannot be kept.');
+    expect(w.later).toEqual([]);
+  });
+
+  test('Cancel while the file is being checked says it is stored already, and the file is kept', async () => {
+    const w = await world();
+    const uploads = w.uploads();
+    const bytes = pattern(MIB);
+    const started = await begin(uploads, bytes, 'busy.bin');
+    await send(uploads, started.uploadId, bytes);
+    let release: () => void = () => undefined;
+    const inner = w.store.upload;
+    w.store.upload = async (...args: Parameters<typeof inner>) => {
+      await new Promise<void>(done => {
+        release = done;
+      });
+      return await inner(...args);
+    };
+    await uploads.finish('F1', started.uploadId);
+    expect(await code(async () => await uploads.cancel('F1', started.uploadId))).toBe('upload_stored');
+    release();
+    await uploads.settled(started.uploadId);
+    expect((await uploads.how('F1', started.uploadId)).state).toBe('done');
   });
 
   test('an unfinished upload with no piece for 24 hours is swept, temp and record', async () => {

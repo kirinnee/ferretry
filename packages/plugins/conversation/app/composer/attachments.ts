@@ -14,6 +14,8 @@ import { UploadSentence } from './upload-sentence.ts';
  * page says it waits for the connection and copies nothing into browser storage. It is NOT a limit: any size is sent.
  */
 export const DEVICE_WAIT_BYTES = 20 * 1024 * 1024;
+/** Up to this a file goes in one request (the daemon counts it over a relay); above it, in pieces. */
+export const ONE_REQUEST_BYTES = 4 * 1024 * 1024;
 
 const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 const DOCUMENT_MIME_TYPES = [
@@ -143,7 +145,7 @@ const MIME_ALIASES: Readonly<Record<string, AttachmentMime>> = {
 };
 
 const ERROR_COPY: Readonly<Record<AttachmentErrorCode, string>> = {
-  attachment_too_large: 'Files must be 20 MiB or smaller',
+  attachment_too_large: 'This file is too big for one request. Send it again.',
   unsupported_mime: "That file type isn't supported",
   mime_mismatch: 'The file type does not match its contents',
   empty_attachment: 'That file is empty',

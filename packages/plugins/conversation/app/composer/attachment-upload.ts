@@ -11,7 +11,7 @@
  */
 
 import { type AttachmentView, AttachmentViewSchema } from '../../contract/index.ts';
-import { DEVICE_WAIT_BYTES, normalizeAttachmentMime } from './attachments.ts';
+import { DEVICE_WAIT_BYTES, normalizeAttachmentMime, ONE_REQUEST_BYTES } from './attachments.ts';
 import { bytesToBase64 } from './bytes-base64.ts';
 import { type ConversationCaller, DaemonCallError, type DaemonFerretScope } from './seam.ts';
 import { assertClientDaemon } from './seam-attachments.ts';
@@ -35,8 +35,10 @@ export const uploadAttachment = async (
   hooks?: UploadHooks,
 ): Promise<AttachmentView> => {
   assertClientDaemon(client, scope, 'attachment');
-  // Up to 20 MiB one request, as always; above it, in pieces at the daemon's pace, with progress, Cancel and going on after a break.
-  if (cuttable(file) && file.size > DEVICE_WAIT_BYTES) return await uploadInPieces(client, scope, file, hooks);
+  // Up to 4 MiB one request (the daemon counts it over a relay); above it, in pieces at the daemon's pace, with progress, Cancel and
+  // going on after a break. Up to 20 MiB the device may wait for a connection, so only 2 breaks before the file is put aside.
+  if (cuttable(file) && file.size > ONE_REQUEST_BYTES)
+    return await uploadInPieces(client, scope, file, file.size <= DEVICE_WAIT_BYTES ? { breaks: 2, ...hooks } : hooks);
   const body = {
     filename: file.name,
     mime: normalizeAttachmentMime(file.type) || 'application/octet-stream',
