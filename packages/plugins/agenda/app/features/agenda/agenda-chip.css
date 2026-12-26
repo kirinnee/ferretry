@@ -1,0 +1,198 @@
+/* THE AGENDA CHIP: one row above the composer with one button at its end, "Agenda · 5 need you · 2 with the ferret". The row never wraps
+   and is its own container: a narrow chat leaves out the quiet parts first and never what needs the owner. Role tokens only, so every theme
+   draws it from its own palette. */
+.fy-agenda-chip-row {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  min-height: 2.75rem;
+}
+.fy-agenda-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.25rem;
+  margin: 0;
+  padding: 0 var(--gap-md);
+  overflow: hidden;
+  border: var(--stroke-control) solid var(--divider-color);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .fy-agenda-chip {
+    min-height: 2.75rem;
+  }
+}
+.fy-agenda-chip:not([data-tone='quiet']),
+.fy-agenda-chip:hover,
+.fy-agenda-chip:active,
+.fy-agenda-chip[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.fy-agenda-chip:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-color, var(--accent));
+  outline-offset: 2px;
+}
+.fy-agenda-chip__dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: var(--gap-sm);
+  border-radius: var(--radius-dot);
+  background: var(--faint);
+}
+.fy-agenda-chip[data-tone='needs'] .fy-agenda-chip__dot,
+.fy-agenda-chip[data-tone='urgent'] .fy-agenda-chip__dot {
+  background: var(--accent);
+}
+.fy-agenda-chip__name {
+  flex: none;
+  font-weight: var(--weight-strong);
+}
+.fy-agenda-chip__part {
+  flex: none;
+  white-space: pre;
+  color: var(--muted);
+}
+.fy-agenda-chip__part[data-part='needs-you'] {
+  color: var(--fg);
+}
+.fy-agenda-chip__open {
+  flex: none;
+  margin-inline-start: var(--gap-sm);
+  color: var(--muted);
+}
+.fy-agenda-chip[aria-expanded='true'] .fy-agenda-chip__open {
+  transform: rotate(180deg);
+}
+/* The dot and the name are the first two spans: from the third part, then from the second one, the quieter parts go. */
+@container (max-width: 28rem) {
+  .fy-agenda-chip__part:nth-of-type(n + 5) {
+    display: none;
+  }
+}
+/* A phone: "Agenda · 3". What needs the owner is the number; without any, the first part keeps its words. */
+@container (max-width: 24rem) {
+  .fy-agenda-chip__part:nth-of-type(n + 4),
+  .fy-agenda-chip__part[data-part='needs-you'] > .fy-agenda-chip__words {
+    display: none;
+  }
+}
+
+/* THE LIST THE CHIP OPENS: a zero-height anchor on top of the chip's row; the sheet grows upward from it, over the messages and never over
+   the message box. It stands under the app's dialogs and menus (50). */
+.fy-agenda-layer {
+  position: relative;
+  z-index: 30;
+  height: 0;
+}
+.fy-agenda-drawer {
+  position: absolute;
+  inset: auto 0 var(--gap-xs);
+  display: flex;
+  flex-direction: column;
+  max-height: min(26rem, calc(100dvh - 16rem));
+  min-height: 0;
+  overflow: hidden;
+  border: var(--stroke) solid var(--divider-color);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover, var(--shadow-lg));
+  color: var(--fg);
+  outline: none;
+}
+.fy-agenda-drawer__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  padding: var(--gap-xs) var(--gap-xs) var(--gap-xs) var(--gap-md);
+  border-bottom: var(--stroke) solid var(--divider-color);
+}
+.fy-agenda-drawer__title {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+.fy-agenda-drawer__count {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-agenda-drawer__count[data-needs] {
+  padding: 0 var(--gap-sm);
+  border-radius: var(--radius-badge);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.kt-btn.fy-agenda-drawer__close {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+.fy-agenda-drawer__list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--gap-md);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--gap-sm);
+}
+.fy-agenda-drawer__list .fy-ask-row__title {
+  font-weight: var(--weight-strong);
+}
+/* More rows below: a soft edge at the foot, only while there are. */
+.fy-agenda-drawer__list[data-more]::after {
+  position: sticky;
+  bottom: calc(-1 * var(--gap-sm));
+  flex: none;
+  height: 2rem;
+  margin: -2rem calc(-1 * var(--gap-sm)) calc(-1 * var(--gap-sm));
+  background: linear-gradient(to top, var(--surface), transparent);
+  content: '';
+  pointer-events: none;
+}
+/* The messages behind it, dimmed: the log's one cell only, so the head, the chip and the message box stay clear. A press on it closes the list. */
+.kt-chat-surface:has(.fy-agenda-layer) > .fy-chat-log::after {
+  z-index: 25;
+  grid-area: 1 / 1;
+  background: var(--scrim);
+  content: '';
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-agenda-drawer {
+    animation: fy-agenda-open 160ms ease-out;
+  }
+  .fy-agenda-chip__open {
+    transition: transform 160ms ease;
+  }
+}
+@keyframes fy-agenda-open {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
