@@ -69,7 +69,7 @@ import {
   tmuxOf,
   workingIds,
 } from './express-tools.ts';
-import { AskPage, LinePage } from './tools-pages.tsx';
+import { AskPage, LinePage, LookingPage } from './tools-pages.tsx';
 import { type ExpressTools, useExpressTools } from './use-express-tools.ts';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
@@ -399,7 +399,7 @@ function Ask({
   useEffect(() => {
     if (view !== undefined && plan === undefined && !asking) acts.current.go(acts.current.onward);
   }, [view, plan, asking]);
-  if (view === undefined || plan === undefined) return null;
+  if (view === undefined || plan === undefined) return <LookingPage onBack={back} />;
   const shown =
     job !== undefined && over.includes(job.id)
       ? (() => {

@@ -189,3 +189,19 @@ export function LinePage({
     </Page>
   );
 }
+
+/** The question page before the machine has been read: a quiet line and Back, so the page is never blank. */
+export function LookingPage({ onBack }: { readonly onBack: () => void }): ReactNode {
+  return (
+    <Page
+      title="Looking at your computer…"
+      line="This takes a moment."
+      page="express.looking"
+      pose="think"
+      back={{ onClick: onBack }}
+      next={{ label: 'Next', hidden: true }}
+    >
+      <div data-express-looking="" />
+    </Page>
+  );
+}

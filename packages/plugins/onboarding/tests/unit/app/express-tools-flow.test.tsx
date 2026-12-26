@@ -180,6 +180,16 @@ async function draw(client: Call, onAdvanced = () => {}): Promise<void> {
   await wait();
 }
 
+describe('the question page before the machine has answered', () => {
+  it('shows a quiet "Looking at your computer…" with Back, never a blank page', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify({ at: 'ask' }));
+    await draw({ call: () => new Promise<never>(() => {}), subscribe: () => () => undefined } as unknown as Call);
+    expect(text()).toContain('Looking at your computer…');
+    expect(find('[data-express-looking]')).not.toBeNull();
+    expect(text()).toContain('Back');
+  });
+});
+
 describe('the first question says what Express installs (E1)', () => {
   it('names the really missing programs, the time and the password; the sign-in window and the fonts are left for the password page', async () => {
     const { client } = machineWithTools(viewOf(MISSING, { password: PASSWORD }));
