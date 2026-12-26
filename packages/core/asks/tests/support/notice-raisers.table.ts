@@ -104,6 +104,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   'packages/core/vault/daemon/adapters/inputs/asks.ts': {
     tests: ['packages/core/vault/tests/integration/daemon/inputs/asks-sweep-race.test.ts'],
   },
+  'packages/core/vault/daemon/lib/inputs/secret-set.ts': {
+    tests: ['packages/core/vault/tests/unit/daemon/inputs/notice-words.test.ts'],
+  },
   'packages/core/vault/daemon/lib/inputs/service.ts': {
     tests: ['packages/core/vault/tests/unit/daemon/inputs/notice-words.test.ts'],
   },

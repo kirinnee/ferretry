@@ -97,7 +97,7 @@ describe('the request records', () => {
       chain: 'A3',
       source: { kind: 'sealed', name: 'copy1' },
     });
-    expect(stored).toMatchObject({ format: 1, id: REQUEST, ferret: 'f1', state: 'pending', raisedAt: RAISED });
+    expect(stored).toMatchObject({ format: 2, id: REQUEST, ferret: 'f1', state: 'pending', raisedAt: RAISED });
     expect(await journal.promptOf(REQUEST)).toBe('Password:');
     expect(await journal.history(ALL)).toEqual([
       {
@@ -114,6 +114,42 @@ describe('the request records', () => {
         at: RAISED,
       },
     ]);
+  });
+
+  test('a request of many secrets is kept in its own folder with what each row came to, and a later event keeps those words', async () => {
+    const { folder, journal } = withCards({ [REQUEST]: 'A7' });
+    const rows = [
+      { id: 'a', kind: 'secret', name: 'DEMO_ALPHA', why: 'the demo alpha service' },
+      { id: 'note', kind: 'text', label: 'Anything else?' },
+    ];
+    const target = { kind: 'secrets', key: 'set', rows };
+    await journal.publish(
+      'f1',
+      published('pending', INPUT_JOURNAL_EVENT_TYPES.requested, { expiresAt: UNTIL, target } as Partial<InputEvent>),
+      request({
+        target,
+        fields: [
+          { id: 'a', sensitivity: 'secret' },
+          { id: 'note', label: 'Anything else?', sensitivity: 'plain' },
+        ],
+        results: [{ id: 'a', status: 'saved' }],
+      } as unknown as Partial<InputRequest>),
+    );
+    expect(folder.raw(InputRequestFiles, REQUEST)).toBeUndefined();
+    const stored = JSON.parse(folder.raw(InputSetFiles, REQUEST) ?? '{}');
+    expect(stored.raise).toEqual({ target, prompt: 'Password:', submit: 'offer-owner' });
+    expect(stored.results).toEqual([{ id: 'a', status: 'saved' }]);
+    expect(await journal.promptOf(REQUEST)).toBe('Password:');
+
+    await journal.publish(
+      'f1',
+      published('expired', INPUT_JOURNAL_EVENT_TYPES.expired, {
+        reason: 'expired' as InputEvent['reason'],
+        target,
+      } as Partial<InputEvent>),
+    );
+    expect(JSON.parse(folder.raw(InputSetFiles, REQUEST) ?? '{}').results).toEqual([{ id: 'a', status: 'saved' }]);
+    expect(folder.raw(InputRequestFiles, REQUEST)).toBeUndefined();
   });
 
   test('a later event moves the state and keeps what the first one raised, its instants and its reason', async () => {
@@ -151,7 +187,7 @@ describe('the request records', () => {
     folder.plant(
       InputRequestFiles,
       JSON.stringify({
-        format: 1,
+        format: 2,
         id: REQUEST,
         ferret: 'f1',
         raise: { target: { kind: 'page', key: 'login' }, prompt: 'Sign in', sensitivity: 'private', submit: 'agent' },

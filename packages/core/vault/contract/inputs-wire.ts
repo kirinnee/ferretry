@@ -810,7 +810,7 @@ export const InputDeliverBodySchema = z
     if (body.replace !== undefined && body.fields === undefined) {
       context.addIssue({
         code: 'custom',
-        message: 'replace names rows of a card: send it with fields',
+        message: 'replace names rows of a request: send it with fields',
         path: ['replace'],
       });
     }

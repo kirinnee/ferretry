@@ -304,15 +304,13 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
 
 async function ferretsWithRequests(state: InputsContext['kernel']['state']): Promise<readonly string[]> {
   const ferrets: string[] = [];
-  for (const name of await state.list(InputRequestFiles)) {
-    const read = await state.read(InputRequestFiles, name);
-    if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
-    ferrets.push(read.value.ferret);
-  }
-  for (const name of await state.list(InputSetFiles)) {
-    const read = await state.read(InputSetFiles, name);
-    if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
-    ferrets.push(read.value.ferret);
+  // The ordinary records and the records of requests of many secrets (kept apart): one walk over both folders.
+  for (const files of [InputRequestFiles, InputSetFiles]) {
+    for (const name of await state.list(files)) {
+      const read = await state.read(files, name);
+      if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
+      ferrets.push(read.value.ferret);
+    }
   }
   return ferrets;
 }

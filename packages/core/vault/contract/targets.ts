@@ -72,9 +72,9 @@ export type SecretRow = z.infer<typeof SecretRowSchema>;
 /** The rows of a card must have their own ids, at least one secret, and each `one` row its own distinct options. */
 export function secretRowsProblem(rows: readonly SecretRow[]): string | undefined {
   if (new Set(rows.map(row => row.id)).size !== rows.length) return 'each row needs its own id';
-  if (!rows.some(row => row.kind === 'secret')) return 'a many-secrets card needs at least one secret row';
+  if (!rows.some(row => row.kind === 'secret')) return 'a many-secrets request needs at least one secret row';
   const names = rows.flatMap(row => (row.kind === 'secret' ? [`${row.scope ?? ''}:${row.name}`] : []));
-  if (new Set(names).size !== names.length) return 'a secret may be asked for once on a card';
+  if (new Set(names).size !== names.length) return 'a secret may be asked for once on a request';
   for (const row of rows)
     if (row.kind === 'one' && new Set(row.options).size !== row.options.length)
       return 'the options of a row must differ';

@@ -87,7 +87,7 @@ export class InputStateJournal implements InputJournal {
             blocking: remembered.card.blocking,
           };
     const record: InputRequestRecord = {
-      format: 1,
+      format: 2,
       id: event.requestId,
       ferret: sessionId,
       raise,

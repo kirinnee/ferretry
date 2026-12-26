@@ -6,6 +6,7 @@ import {
   type SecretRow,
   type SecretRowResult,
 } from '../../../contract/index.ts';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { digestFacts } from './digest.ts';
 import type { PushSubject } from './borrowed.ts';
 import type { FinishOptions } from './finish-options.ts';
@@ -44,11 +45,11 @@ import {
  */
 
 const SET_TITLE = 'Needs secrets';
-const SET_ASK = 'Type each secret below, or leave a row empty. Each goes straight to the Vault.';
+const SET_ASK = 'Type each secret below; each goes straight to the Vault. The request stays open until you finish.';
 /** The words that stand under one row of a typed secret card: they are TRUE (docs/secrets.md: a ferret may use a stored secret). */
 const ONE_VALUE_SENTENCE = 'One row takes one value: paste one value here, not a whole file.';
 const CHANGED_SENTENCE =
-  'This name changed since the card was drawn, so nothing was saved for it. Look at the card again and press Save.';
+  'This name changed since the request was drawn, so nothing was saved for it. Look at the request again and press Save.';
 const NOT_TICKED_SENTENCE =
   'A value with this name exists and "Replace it" was not ticked, so nothing was saved for it.';
 const UNCERTAIN_SENTENCE =
@@ -164,7 +165,7 @@ export async function reobserveSet(host: SetHost, held: Held): Promise<void> {
 /** THE ONE RAISE of a card of rows. Nothing in `raise` was observed; the card shows what the daemon looked at. */
 export async function raiseSet(host: SetHost, sessionId: string, raise: InputRaise): Promise<InputAgentView> {
   const target = raise.target;
-  if (target.kind !== 'secrets') throw new InputRequestError('bad_request', 'this is not a card of secrets');
+  if (target.kind !== 'secrets') throw new InputRequestError('bad_request', 'this is not a request of secrets');
   await host.sweep();
   const now = host.deps.clock.now();
   host.guardRate(sessionId, target, now);
@@ -233,12 +234,12 @@ interface Typed {
 
 function typedRows(rows: readonly SecretRow[], body: InputDeliverBody): Typed {
   if (body.padded !== undefined || body.entry !== undefined || body.sealed === true || body.save !== undefined)
-    throw new InputRequestError('bad_request', 'this card takes only values typed into its rows');
+    throw new InputRequestError('bad_request', 'this request takes only values typed into its rows');
   const secrets = new Map<string, string>();
   const answers = new Map<string, string>();
   for (const each of body.fields ?? []) {
     const row = rows.find(candidate => candidate.id === each.field);
-    if (row === undefined) throw new InputRequestError('bad_request', 'that row is not on this card');
+    if (row === undefined) throw new InputRequestError('bad_request', 'that row is not on this request');
     const value = unpadInputValue(each.padded);
     if (value === undefined) throw new InputRequestError('bad_request', 'the value was not sent in the expected form');
     if (isSecretRow(row)) {
@@ -303,7 +304,7 @@ export async function deliverSet(
 ): Promise<InputDeliverResult> {
   const request = held.request;
   const target = request.target;
-  if (target.kind !== 'secrets') throw new InputRequestError('bad_request', 'this is not a card of secrets');
+  if (target.kind !== 'secrets') throw new InputRequestError('bad_request', 'this is not a request of secrets');
   const rows = target.rows;
   const typed = typedRows(rows, body);
   const looked = await observeSet(host.deps.target, request.sessionId, rows);
@@ -314,7 +315,7 @@ export async function deliverSet(
     held.request = { ...request, observed: looked.facts, observedDigest: nowDigest };
     throw new InputRequestError(
       'conflict',
-      'what this card showed is no longer what the store holds; it was redrawn, nothing was saved. Check it and press Save again',
+      'what this request showed is no longer what the store holds; it was redrawn, nothing was saved. Check it and press Save again',
       INPUT_ERROR_CODES.targetRebound,
     );
   }
@@ -323,7 +324,7 @@ export async function deliverSet(
   const given = [...typed.secrets.keys()].filter(id => !settled.has(id));
   const finish = body.finish === true;
   if (!finish && given.length === 0 && settled.size === 0 && typed.answers.size === 0)
-    throw new InputRequestError('bad_request', 'type at least one value, or dismiss the card');
+    throw new InputRequestError('bad_request', 'type at least one value, or dismiss the request');
   held.request = { ...request, state: 'delivering' };
   try {
     await host.journal(held.request, 'delivering', undefined, undefined, body.deliveryId);
@@ -439,7 +440,7 @@ export async function deliverSet(
 
 /** What `input_wait` carries: long answers are cut and the end says where the rest is (the message to the ferret holds it whole). */
 const capped = (text: string): string =>
-  text.length <= 1200 ? text : `${text.slice(0, 1170)} … the rest is in the message.`;
+  text.length <= 1200 ? text : `${clipAtWord(text, 1170)} … the rest is in the message.`;
 
 /**
  * What the card knows after a press: the rows IT wrote now exist, so the next press compares against that. Any OTHER
@@ -529,13 +530,13 @@ export async function redactedTarget(
   if (target.kind !== 'secrets') return target;
   const rows = await Promise.all(
     target.rows.map(async (row): Promise<SecretRow> => {
-      if (row.kind === 'secret') return { ...row, why: (await redact(row.why)).slice(0, 120) || '…' };
-      const label = (await redact(row.label)).slice(0, 60) || '…';
+      if (row.kind === 'secret') return { ...row, why: clipAtWord(await redact(row.why), 120) || '…' };
+      const label = clipAtWord(await redact(row.label), 60) || '…';
       return row.kind === 'one'
         ? {
             ...row,
             label,
-            options: await Promise.all(row.options.map(async option => (await redact(option)).slice(0, 40) || '…')),
+            options: await Promise.all(row.options.map(async option => clipAtWord(await redact(option), 40) || '…')),
           }
         : { ...row, label };
     }),

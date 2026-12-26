@@ -1,6 +1,7 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { run as upgradeInputRequests } from './input-requests.upgrade.ts';
 import {
   INPUT_MAX_FIELDS,
   INPUT_MAX_SECRET_ROWS,
@@ -162,7 +163,10 @@ export const InputRaiseSchema = z
     if (raise.target.kind === 'secrets') {
       // The rows ARE the fields of a many-secrets card: nothing else names a value, a sensitivity or a paste.
       if (raise.sensitivity !== undefined || raise.fields !== undefined || raise.source !== undefined)
-        context.addIssue({ code: 'custom', message: 'a many-secrets card names its rows in the target, nothing else' });
+        context.addIssue({
+          code: 'custom',
+          message: 'a many-secrets request names its rows in the target, nothing else',
+        });
       const problem = secretRowsProblem(raise.target.rows);
       if (problem !== undefined) context.addIssue({ code: 'custom', path: ['target', 'rows'], message: problem });
       return;
@@ -177,7 +181,7 @@ export type InputRaise = z.infer<typeof InputRaiseSchema>;
 
 /** `state/vault/input-requests/<id>.json`: the request without any value (values are RAM only). */
 export const InputRequestRecordSchema = z.strictObject({
-  format: z.literal(1),
+  format: z.literal(2),
   id: InputRequestIdSchema,
   ferret: z.string().min(1).max(128),
   raise: InputRaiseSchema,
@@ -204,7 +208,8 @@ export const InputRequestFiles = defineState({
   name: 'input-requests',
   path: 'input-requests/*.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  upgrade: { from: 1, run: upgradeInputRequests },
   schema: InputRequestRecordSchema,
   mode: 0o600,
 });
@@ -219,7 +224,8 @@ export const InputSetFiles = defineState({
   name: 'input-set-requests',
   path: 'input-set-requests/*.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  maxBytes: 256 * 1024,
   schema: InputRequestRecordSchema,
   mode: 0o600,
 });
