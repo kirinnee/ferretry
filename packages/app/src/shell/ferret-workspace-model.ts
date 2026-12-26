@@ -44,7 +44,7 @@ const KNOWN: Readonly<Record<string, { readonly label: string; readonly rank: nu
   terminals: { label: 'Terminals', rank: 3 },
   browser: { label: 'Browser', rank: 4 },
   files: { label: 'Files', rank: 5 },
-  topic: { label: 'Topic', rank: 6 },
+  topic: { label: 'Topics', rank: 6 },
   'ferret-agenda': { label: 'Agenda', rank: 6 },
   queue: { label: 'Queue', rank: 6 },
   'cards-of-ferret': { label: 'Tasks', rank: 6 },

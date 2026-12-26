@@ -48,8 +48,13 @@ export * from './document.ts';
 export {
   ASK_REFERENCE_SIGIL,
   ASK_REFERENCE_SIGIL_CLASS,
+  askIdOfTopicReference,
   askReference,
+  requireTopicId,
   stripAskReferenceSigil,
+  TOPIC_REFERENCE_BODY,
+  TOPIC_REFERENCE_SIGIL,
+  topicReference,
 } from '../snapshot/ask-reference.ts';
 export {
   type AgendaBoardContext,

@@ -97,7 +97,7 @@ describe('fy agenda add --file (one door)', () => {
     expect(own.out.join('')).toContain('item A13 created (A13.v1)');
     const named = rig({ file: FILE });
     await named.verb('agenda add [ask...]', [], { file: 'f.yaml' });
-    expect(named.out.join('')).toContain('item A13 created on A12 (A13.v1)');
+    expect(named.out.join('')).toContain('item A13 created on #T12 (A13.v1)');
   });
 
   test('a daemon from before items answers a plain sentence, never a raw schema error', async () => {
@@ -234,5 +234,36 @@ describe('fy agenda show --yaml of an item', () => {
     });
     expect(await put.verb('agenda put <id>', ['A13'], { file: 'f.yaml' })).toBe(0);
     expect(put.out.join('')).toContain('he had ticked: «Fit the braces»');
+  });
+});
+
+describe('a topic in an item’s file', () => {
+  test('topic: T12, "#T12" and ^A12 are the topic kept as A12', async () => {
+    for (const typed of ['T12', '"#T12"', '^A12', 'A12']) {
+      const t = rig({ file: FILE.replace('topic: A12', `topic: ${typed}`) });
+      expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(0);
+      expect(t.calls[0]?.body).toMatchObject({ item: { topic: 'A12' } });
+    }
+  });
+
+  test('words behind a bare #T3 would be lost: the file is refused with its line, on add and on put, and nothing is sent', async () => {
+    const t = rig({ file: FILE.replace('The base is level.', 'The base is level, see #T3 for the plan.') });
+    expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(1);
+    expect(t.err.join('')).toContain('f.yaml, line 5: YAML reads #T3 as a comment');
+    expect(await t.verb('agenda put <id>', ['A13'], { file: 'f.yaml' })).toBe(1);
+    expect(t.calls).toEqual([]);
+  });
+
+  test('a verb of an item with no number is an error, and touches nothing', async () => {
+    const t = rig({ file: FILE });
+    for (const verb of [
+      'topic agenda put <id>',
+      'topic agenda answer <id>',
+      'agenda doc put <id>',
+      'agenda doc answer <id>',
+    ])
+      expect(await t.verb(verb, [], { file: 'f.yaml' })).toBe(1);
+    expect(t.err.join('')).toContain('nothing is named: write its number, like A12');
+    expect(t.calls).toEqual([]);
   });
 });

@@ -261,7 +261,7 @@ describe('an item projects to the plain version of the build before it', () => {
       after: 'd',
     });
     const projection = projectItem(item, CONTEXT);
-    expect(projection.context).toBe('See the topic ^A1, page Plan\n\nSee the spec of &F12');
+    expect(projection.context).toBe('See the topic #T1, page Plan\n\nSee the spec of &F12');
     expect(projection.page.tabs).toEqual([
       { id: 'one', fromTopic: 'plan' },
       { id: 'two', fromWork: 'spec', task: 'F12' },

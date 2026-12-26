@@ -492,21 +492,21 @@ export default definePlugin({
         summary: 'the owner’s open decisions, ranked by how much work each frees',
         args: [],
         options: [
-          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only decisions on this topic (A12)' },
+          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only decisions on this topic (T12)' },
           { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
       verb('topic tasks', {
         withPlugin: 'topics',
         summary: 'a topic’s tasks: lanes, counts and the live to-do list',
-        args: [{ name: 'topic', help: 'the topic’s ask id: A12' }],
+        args: [{ name: 'topic', help: 'the topic, like T12 (without the #: a shell drops it)' }],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
       }),
       verb('topic split', {
         withPlugin: 'topics',
         summary: 'suggest splitting a topic: raises ONE agenda for the owner (Split / Not now)',
         args: [
-          { name: 'topic', help: 'the topic’s ask id: A12' },
+          { name: 'topic', help: 'the topic, like T12 (without the #: a shell drops it)' },
           { name: 'tasks', help: 'the top tasks that would move: &F21 &F22', variadic: true },
         ],
         options: [
@@ -519,7 +519,7 @@ export default definePlugin({
         withPlugin: 'topics',
         summary: 'move top tasks onto another topic: the owner, or the lead with the owner’s yes',
         args: [
-          { name: 'topic', help: 'the topic they leave: A12' },
+          { name: 'topic', help: 'the topic they leave, like T12 (without the #: a shell drops it)' },
           { name: 'tasks', help: 'the top tasks to move: &F21 &F22', variadic: true },
         ],
         options: [
@@ -536,7 +536,7 @@ export default definePlugin({
         args: [],
         options: [
           { flag: '--project <id>', help: 'only this project (its id, or unfiled); default: every project' },
-          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only the tasks of this topic (an ask: A12 or ^A12)' },
+          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only the tasks of this topic (T12)' },
           { flag: '--before <cursor>', help: 'the page after the one that named this cursor' },
           { flag: '--limit <n>', help: 'entries a page holds, 1 to 50 (default 25)' },
           { flag: '--json', help: 'print the daemon response as JSON' },

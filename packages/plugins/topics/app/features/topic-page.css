@@ -63,6 +63,11 @@
   font-size: var(--text-sm);
   margin: 0;
 }
+/* The way to the whole topic, a quiet line at the end of its page in an item. */
+.fy-topic__open {
+  align-self: flex-start;
+  min-height: 2.75rem;
+}
 /* A quiet Back sits at the start of the line, not stretched across the page. */
 .fy-topic > .kt-btn:first-child {
   align-self: flex-start;

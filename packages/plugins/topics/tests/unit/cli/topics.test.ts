@@ -69,7 +69,7 @@ describe('fy topic', () => {
     const r = run({ 'a.yaml': TOPIC_FILE, 'b.yaml': `topic:\n  title: T\n  premise: P\n  tabs: []\nurgency: 2\n` });
     expect(await r.verb('topic new', [], { file: 'a.yaml' })).toBe(0);
     expect(await r.verb('topic new', [], { file: 'b.yaml' })).toBe(0);
-    expect(r.out[0]).toContain('topic A1 created (A1.v1)');
+    expect(r.out[0]).toContain('topic #T1 created (A1.v1)');
     expect(r.calls[0]?.init?.body).toMatchObject({ topic: { title: 'Release 5' } });
     expect(r.calls[0]?.init?.headers?.['x-fy-request-id']).toBeDefined();
     expect(r.calls[1]?.init?.body).toMatchObject({ urgency: 2 });
@@ -102,25 +102,25 @@ describe('fy topic', () => {
     expect(JSON.parse(r.out[0] as string)).toMatchObject({ id: 'A1' });
     expect(await r.verb('topic show <id>', ['A1'], { yaml: true })).toBe(0);
     expect(r.out[1]).toContain('etag: A1.v1');
-    expect(r.out[1]).toContain('fy topic put A1 --file');
+    expect(r.out[1]).toContain('fy topic put T1 --file');
   });
 
   test('put sends the whole document and says whether anything changed', async () => {
     const r = run({ 'p.yaml': 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n' }, {});
     expect(await r.verb('topic put <id>', ['A1'], { file: 'p.yaml' })).toBe(0);
-    expect(r.out[0]).toContain('A1 written (A1.v2)');
+    expect(r.out[0]).toContain('#T1 written (A1.v2)');
     const quiet = run(
       { 'p.yaml': 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n' },
       { 'PUT /v1/topics/:id': { etag: 'A1.v1', changed: false } },
     );
     await quiet.verb('topic put <id>', ['A1'], { file: 'p.yaml' });
-    expect(quiet.out[0]).toBe('A1: no change');
+    expect(quiet.out[0]).toBe('#T1: no change');
   });
 
   test('ls at the owner’s terminal lists every open topic as it always did, in one call', async () => {
     const r = run({}, {}, true);
     await r.verb('topic ls', [], {});
-    expect(r.out).toEqual(['A1  Release 5']);
+    expect(r.out).toEqual(['#T1  Release 5']);
     expect(r.calls.map(call => call.route)).toEqual(['GET /v1/topics']);
     const empty = run({}, { 'GET /v1/topics': { rows: [] } }, true);
     await empty.verb('topic ls', [], {});
@@ -170,14 +170,14 @@ describe('fy topic ls inside a ferret', () => {
     expect(r.out).toEqual([
       [
         'Yours:',
-        'A1  Release 5',
+        '#T1  Release 5',
         '  A2  [choice]  Pick a date',
         '  A3  [got-it]  FYI: shipped',
-        'A5  Raised as',
+        '#T5  Raised as',
         '  no open items',
         'Not yours (newest first):',
-        'A7  Theirs',
-        'A8  The owner’s',
+        '#T7  Theirs',
+        '#T8  The owner’s',
       ].join('\n'),
     ]);
     // The items are read with the route a ferret already has: the open ones of each own topic.
@@ -199,8 +199,8 @@ describe('fy topic ls inside a ferret', () => {
     expect(lists).toHaveLength(2);
     expect(lists[0]?.init?.query?.cursor).toBeUndefined();
     expect(lists[1]?.init?.query?.cursor).toBe('c1');
-    expect(r.out[0]).toContain('Yours:\nA1  Release 5');
-    expect(r.out[0]).toEndWith('Not yours (newest first):\nA7  Theirs');
+    expect(r.out[0]).toContain('Yours:\n#T1  Release 5');
+    expect(r.out[0]).toEndWith('Not yours (newest first):\n#T7  Theirs');
   });
 
   test('with none of its own it says so and how to make one; with no topic at all, only that', async () => {
@@ -210,7 +210,7 @@ describe('fy topic ls inside a ferret', () => {
       [
         'Yours: none. (A topic is made with `fy topic new --file t.yaml`.)',
         'Not yours (newest first):',
-        'A7  Theirs',
+        '#T7  Theirs',
       ].join('\n'),
     );
     expect(some.calls.some(call => call.route === 'GET /v1/agendas')).toBe(false);
@@ -224,9 +224,9 @@ describe('fy topic ls inside a ferret', () => {
     const r = run({}, { 'GET /v1/topics': { rows, next: null } });
     await r.verb('topic ls', [], {});
     const lines = (r.out[0] ?? '').split('\n');
-    expect(lines.filter(line => /^A1[0-9]{2} {2}Theirs/u.test(line))).toHaveLength(20);
-    expect(lines).toContain('A100  Theirs 100');
-    expect(lines).not.toContain('A120  Theirs 120');
+    expect(lines.filter(line => /^#T1[0-9]{2} {2}Theirs/u.test(line))).toHaveLength(20);
+    expect(lines).toContain('#T100  Theirs 100');
+    expect(lines).not.toContain('#T120  Theirs 120');
     expect(lines.at(-1)).toBe('3 more that are not yours');
   });
 
@@ -242,7 +242,7 @@ describe('fy topic ls inside a ferret', () => {
       },
     );
     await r.verb('topic ls', [], {});
-    expect(r.out[0]).toContain('  more: fy topic items A1 --state open --before A2');
+    expect(r.out[0]).toContain('  more: fy topic items T1 --state open --before A2');
   });
 
   test('stops at a page limit instead of walking a list that never ends, and says it did', async () => {
@@ -272,14 +272,14 @@ describe('fy topic items', () => {
     );
     expect(await paged.verb('topic items <id>', ['A1'], { state: 'closed', before: 'A20' })).toBe(0);
     expect(paged.calls[0]?.init?.query).toEqual({ topic: 'A1', state: 'closed', before: 'A20' });
-    expect(paged.out[0]).toBe('A9  [answered, got-it]  Old\nmore: fy topic items A1 --state closed --before A9');
+    expect(paged.out[0]).toBe('A9  [answered, got-it]  Old\nmore: fy topic items T1 --state closed --before A9');
     const open = run(
       {},
       { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it' }], next: 'A9' } },
     );
     await open.verb('topic items <id>', ['A1'], {});
     // a walk with no state goes on with no state: a state added here would skip every item that is not in it
-    expect(open.out[0]).toBe('A9  [open, got-it]  Old\nmore: fy topic items A1 --before A9');
+    expect(open.out[0]).toBe('A9  [open, got-it]  Old\nmore: fy topic items T1 --before A9');
   });
 });
 
@@ -321,7 +321,7 @@ describe('fy topic show --changes', () => {
   test('says a topic written once has no earlier version, and reads nothing more', async () => {
     const r = run();
     expect(await r.verb('topic show <id>', ['A1'], { changes: true })).toBe(0);
-    expect(r.out.join('\n')).toBe('A1 has no earlier version: it has been written once');
+    expect(r.out.join('\n')).toBe('#T1 has no earlier version: it has been written once');
     expect(r.calls.map(call => call.route)).toEqual(['GET /v1/topics/:id']);
   });
 
@@ -334,7 +334,7 @@ describe('fy topic show --changes', () => {
       },
     );
     expect(await r.verb('topic show <id>', ['A1'], { changes: true })).toBe(0);
-    expect(r.out.join('\n')).toContain('A1: changed since 2026-12-18T10:00:00.000Z');
+    expect(r.out.join('\n')).toContain('#T1: changed since 2026-12-18T10:00:00.000Z');
     expect(r.out.join('\n')).toContain('## Premise\n\n- Old premise\n\n+ P');
   });
 
@@ -454,5 +454,50 @@ describe('--new and --reason on fy topic new', () => {
     expect(await r.verb('topic new', [], { file: 'f.yaml', new: true, reason: '  a different release  ' })).toBe(0);
     expect(r.calls.map(call => call.route)).toEqual(['POST /v1/topics']);
     expect(r.calls[0]?.init?.body).toMatchObject({ newItem: { reason: 'a different release' } });
+  });
+});
+
+describe('how a command names a topic', () => {
+  const FILE = 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n';
+  test('T1, "#T1" in quotes, A1 and ^A1 are the same topic', async () => {
+    for (const typed of ['T1', '#T1', 't1', 'A1', '^A1']) {
+      const r = run({ 'p.yaml': FILE });
+      expect(await r.verb('topic put <id>', [typed], { file: 'p.yaml' })).toBe(0);
+      expect(r.calls.at(-1)?.init?.params).toEqual({ id: 'A1' });
+      expect(r.out).toEqual(['#T1 written (A1.v2)']);
+    }
+  });
+
+  // A shell drops an unquoted #T1 and every word behind it: the verb comes with nothing.
+  for (const verb of [
+    'topic put <id>',
+    'topic autonomy <id> <value>',
+    'topic pin <id> <text>',
+    'topic unpin <id> <pin-id>',
+    'topic show <id>',
+    'topic items <id>',
+  ])
+    test(`${verb} with no topic is an error with the cure, and touches nothing`, async () => {
+      const r = run({ 'p.yaml': FILE }, {}, true);
+      expect(await r.verb(verb, [], { file: 'p.yaml' })).toBe(1);
+      expect(r.err).toEqual([
+        'no topic is named: write it like T12, without the sign, or put it in quotes: "#T12" (a shell drops a bare # and all behind it)',
+      ]);
+      expect(r.calls).toEqual([]);
+    });
+
+  test('a file whose words YAML would drop is refused with its line, and nothing is sent', async () => {
+    const r = run({
+      'new.yaml': 'title: Release 5\npremise: We ship, see #T3 for the rules.\ntabs: []\n',
+      'put.yaml': 'etag: A1.v1\ntopic:\n  title: T #T3\n  premise: P\n  tabs: []\n',
+      'fine.yaml': '# my own note\ntitle: Release 5\npremise: "We ship, see #T3."\ntabs: []\n',
+    });
+    expect(await r.verb('topic new', [], { file: 'new.yaml' })).toBe(1);
+    expect(r.err.at(-1)).toStartWith('new.yaml, line 2: YAML reads #T3 as a comment');
+    expect(await r.verb('topic put <id>', ['T1'], { file: 'put.yaml' })).toBe(1);
+    expect(r.err.at(-1)).toStartWith('put.yaml, line 3: YAML reads #T3 as a comment');
+    expect(r.calls).toEqual([]);
+    expect(await r.verb('topic new', [], { file: 'fine.yaml' })).toBe(0);
+    expect(r.calls[0]?.init?.body).toMatchObject({ topic: { premise: 'We ship, see #T3.' } });
   });
 });
