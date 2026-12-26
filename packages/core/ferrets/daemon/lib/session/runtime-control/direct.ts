@@ -103,6 +103,8 @@ export class DirectRuntimeControlService {
 
   /** Whether the ledger already holds this request id, finished or not. */
   async used(requestId: string): Promise<boolean> {
+    // A runtime that lists no model is said before the ledger is read: nothing here can then be changed.
+    await this.models();
     const standing = await this.ports.effects.inspect(this.#key(requestId), '\u0000used').catch((error: unknown) => {
       throw new SessionRuntimeError('failed', failureMessage(error));
     });
