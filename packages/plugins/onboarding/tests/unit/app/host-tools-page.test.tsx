@@ -366,6 +366,53 @@ describe('ToolsList in the first run', () => {
     });
   });
 
+  describe('the daemon restarted while a job ran (the new daemon has no job)', () => {
+    const running = job('running', [
+      { id: 'tmux', state: 'here' },
+      { id: 'chrome', state: 'installing' },
+    ]);
+
+    it('a reading without a job while the page thinks one runs: the job is gone; with Chrome still missing the choice list is back, with one line saying so', async () => {
+      const harness = stepHarness();
+      let reads = 0;
+      const read = async (): Promise<ToolsView> => {
+        reads += 1;
+        return reads === 1
+          ? viewOf([present('tmux', 'required'), tool({ id: 'chrome', label: 'Google Chrome' })], running)
+          : viewOf([present('tmux', 'required'), tool({ id: 'chrome', label: 'Google Chrome' })]);
+      };
+      view = await mount(
+        <ToolsList step={harness.host} read={read} install={async () => job('running', [])} pollMs={10} />,
+      );
+      await wait(60);
+      expect(text()).not.toContain('Installing your tools');
+      expect(text()).toContain('Ferretry was restarted while it installed. These are still missing.');
+      expect(text()).toContain('Google Chrome');
+      expect(view.container.querySelector('input[type="checkbox"]')).not.toBeNull();
+      expect(lastAct(harness.calls)?.label).toBe('Install 1 tool');
+      expect(lastAct(harness.calls)?.busy).not.toBe(true);
+    });
+
+    it('the same with everything there: done, with Continue', async () => {
+      const harness = stepHarness();
+      let reads = 0;
+      const read = async (): Promise<ToolsView> => {
+        reads += 1;
+        return reads === 1
+          ? viewOf([present('tmux', 'required'), present('chrome')], running)
+          : viewOf([present('tmux', 'required'), present('chrome')]);
+      };
+      view = await mount(
+        <ToolsList step={harness.host} read={read} install={async () => job('running', [])} pollMs={10} />,
+      );
+      await wait(60);
+      expect(lastAct(harness.calls)?.label).toBe('Continue');
+      const said = harness.calls.findLast(call => call.kind === 'say');
+      expect(said?.kind === 'say' ? said.words?.title : '').toBe('Your tools are ready');
+      expect(text()).not.toContain('Ferretry was restarted');
+    });
+  });
+
   it('without tmux it says that no ferret can start yet', async () => {
     const harness = stepHarness();
     view = await mount(
