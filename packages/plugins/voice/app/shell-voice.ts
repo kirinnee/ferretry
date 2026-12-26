@@ -54,6 +54,7 @@ export {
   SettingSwitch,
   type Reference,
   usePageCovered,
+  useOverlayOwnChat,
   usePageStripPlace,
 } from '@ferretry/app';
 

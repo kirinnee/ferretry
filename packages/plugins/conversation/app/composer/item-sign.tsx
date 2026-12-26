@@ -47,7 +47,7 @@ export function useSayWaiting(key: string, waits: boolean): void {
 }
 
 /** Whether the item of this box lies over its own ferret's chat (never in Sort quickly, never on an item's page alone). */
-const useOverItsChat = (daemonId: string, ferretId: string): boolean =>
+export const useOverItsChat = (daemonId: string, ferretId: string): boolean =>
   useOverlayOwnChat() === `${daemonId}/${ferretId}`;
 
 export function WaitsInChat({ daemonId, ferretId }: { readonly daemonId: string; readonly ferretId: string }) {

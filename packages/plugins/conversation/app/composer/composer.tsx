@@ -37,7 +37,7 @@ import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
 import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
-import { ItemSign, scrolledDown, useSayWaiting, WaitsInChat } from './item-sign.tsx';
+import { ItemSign, scrolledDown, useOverItsChat, useSayWaiting, WaitsInChat } from './item-sign.tsx';
 import { type ComposerAttachmentUploader, useComposerAttachments } from './composer-attachments.ts';
 import { ComposerAttachContext } from './composer-attach.tsx';
 import {
@@ -710,8 +710,7 @@ export function Composer({
     input.style.overflowY = input.scrollHeight > maxTextareaPx ? 'auto' : 'hidden';
   }, [draft, formatting, maxTextareaPx]);
 
-  // The draft is read through a ref so registration survives every keystroke:
-  // re-registering on each character would churn the quote registry for nothing.
+  // Read through a ref, so the registration below survives every keystroke.
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const holdsMore = useRef(false);
@@ -1390,8 +1389,9 @@ export function Composer({
   );
   // ONE SLOT, THREE PLACES: controls at the start of the row, Talk beside Send, readouts on the status line (composer-status-panels.ts).
   const tools = slotted ? placeTools(panel => !isStatusPanel(panel) && !isEndPanel(panel)) : attachButton;
-  // Talk is the whole conversation's: under an open ask (`draftSlot`) the box answers that ask, so it is not offered there.
-  const endTools = slotted && draftSlot === undefined ? placeTools(isEndPanel) : null;
+  // Talk is the whole conversation's: an item's box offers it only over that ferret's own chat, which is there to say what Talk has to say.
+  const overItsChat = useOverItsChat(daemonId, ferretId);
+  const endTools = slotted && (draftSlot === undefined || overItsChat) ? placeTools(isEndPanel) : null;
   const statusTools = slotted ? placeTools(isStatusPanel) : null;
 
   return (
