@@ -189,12 +189,12 @@ describe('Which AI tools should your ferrets use?', () => {
     expect(rowText('claude-code')).not.toContain('Checking…');
     expect(box('claude-code').checked).toBe(true);
     expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'codex' });
-    // No loop: a long wait asks nothing more.
+    // Every fact is known now: a long wait asks nothing more.
     await settle(60);
     expect(reads).toBe(2);
   });
 
-  it('a second answer that is still absent stays "Checking…" and is never asked a third time', async () => {
+  it('a second answer that is still absent stays "Checking…" and the page keeps asking', async () => {
     let reads = 0;
     await mountPage({
       list: async () => {
@@ -203,12 +203,12 @@ describe('Which AI tools should your ferrets use?', () => {
       },
       recheckMs: 10,
     });
-    await settle(80);
-    expect(reads).toBe(2);
+    await settle(200);
+    expect(reads).toBeGreaterThan(3);
     expect(rowText('claude-code')).toContain('Checking…');
   });
 
-  it('once the one re-read is spent, a still-absent fact no longer holds Next with "Still checking" words', async () => {
+  it('while a row has no fact, Next is held with "Still checking" words, and goes on once every fact is known', async () => {
     let reads = 0;
     await mountPage({
       list: async () => {
@@ -217,13 +217,11 @@ describe('Which AI tools should your ferrets use?', () => {
       },
       recheckMs: 10,
     });
-    // Before the re-read: the hold says it is still checking.
     await expect(held.save?.()).rejects.toThrow(/Still checking/);
     await settle(80);
-    expect(reads).toBe(2);
+    expect(reads).toBeGreaterThan(2);
     expect(box('claude-code').checked).toBe(false);
-    await expect(held.save?.()).rejects.toThrow(/^(?!.*Still checking)/);
-    expect(view?.container.querySelector('[data-agent-none]')?.textContent ?? '').not.toContain('Still checking');
+    await expect(held.save?.()).rejects.toThrow(/Still checking/);
   });
 
   it('reads nothing a second time when every fact was there at once', async () => {
@@ -1101,7 +1099,7 @@ describe('a tool the page knows nothing about yet is never passed over in silenc
     expect(pageText()).toContain('Looking at whether Codex is on this computer…');
     expect(installs).toEqual([]);
     arrived = true;
-    await settle(1500);
+    await settle(3000);
     await saving;
     expect(installs.map(run => run.map(target => target.harness.key))).toEqual([['codex']]);
     expect(pageText()).not.toContain('Looking at whether');

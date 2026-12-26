@@ -203,14 +203,14 @@ describe('Runtimes tab list', () => {
     expect(text(row, '[data-runtime-reason]')).toBe('Not installed');
     // Install is an action on this page, never a link to a plugin Settings page the tool may not have.
     expect(row.querySelector('[data-disable-toggle]'), 'no switch for a tool that cannot start').toBeNull();
-    expect(row.querySelectorAll('[data-install-harness], [data-runtime-help]')).toHaveLength(1);
-    expect(row.querySelector('button[data-install-harness="codex"]')).not.toBeNull();
+    expect(row.querySelectorAll('[data-install-panel], [data-runtime-help]')).toHaveLength(1);
+    expect(row.querySelector('[data-install-panel="codex"]')).not.toBeNull();
     expect(view.container.querySelectorAll('[data-runtime-reason]')).toHaveLength(1);
     await view.unmount();
 
     const unknown = await open({ machine: null });
     expect(unknown.container.querySelector('[data-runtime-reason]')).toBeNull();
-    expect(unknown.container.querySelector('[data-install-harness]')).toBeNull();
+    expect(unknown.container.querySelector('[data-install-panel]')).toBeNull();
     await unknown.unmount();
   });
 
@@ -443,10 +443,9 @@ describe('a runtime’s own page', () => {
       }),
     });
     const note = must(view.container.querySelector('[data-runtime-note="missing"]'), 'missing note');
-    expect(note.textContent).toContain('Claude Code isn’t installed here');
-    expect(note.textContent).toContain('Install it on studio-mac to launch this runtime.');
+    expect(note.textContent).toContain('Not on this computer yet');
     expect(note.querySelector('a')).toBeNull();
-    expect(note.querySelector('button[data-install-harness="claude-code"]')?.textContent).toBe('Install');
+    expect(note.querySelector('[data-install-panel="claude-code"]')).not.toBeNull();
     await view.unmount();
   });
 
@@ -492,18 +491,16 @@ describe('a runtime’s own page', () => {
         },
         calls,
       );
-      await click(view.container, '[data-runtime-note="missing"] [data-install-harness="dsh"]');
       await settle();
       expect(text(view.container, '[data-install-command]')).toBe(DSH_COMMAND);
-      // Looking installs nothing.
+      // Opening the card installs nothing.
       expect(calls.some(call => call.route === 'POST /v1/runtimes/machine/tools/install')).toBe(false);
-      await click(view.container, '[data-install-run="dsh"]');
+      await click(view.container, '[data-runtime-note="missing"] [data-install-run="dsh"]');
       await settle();
       expect(calls.find(call => call.route === 'POST /v1/runtimes/machine/tools/install')?.body).toEqual({
         harnesses: ['dsh'],
         shown: [{ harness: 'dsh', command: DSH_COMMAND }],
       });
-      expect(text(view.container, '[data-install-note]')).toContain(`Installed with: ${DSH_COMMAND}`);
       await view.unmount();
     });
 
@@ -523,7 +520,6 @@ describe('a runtime’s own page', () => {
         },
         [],
       );
-      await click(view.container, '[data-install-harness="dsh"]');
       await settle();
       expect(text(view.container, '[data-install-note]')).toBe(
         'No supported package manager. Run it yourself: npm i dsh',
@@ -537,9 +533,8 @@ describe('a runtime’s own page', () => {
         { 'GET /v1/runtimes/setup/scan': scan({ harness: 'dsh', label: 'dsh', installed: true }) },
         [],
       );
-      await click(installed.container, '[data-install-harness="dsh"]');
       await settle();
-      expect(text(installed.container, '[data-install-note]')).toBe('dsh is already installed.');
+      expect(installed.container.querySelector('[data-install-panel]')).toBeNull();
       await installed.unmount();
 
       const refused = await openDsh(
@@ -552,15 +547,13 @@ describe('a runtime’s own page', () => {
         },
         [],
       );
-      await click(refused.container, '[data-install-harness="dsh"]');
       await settle();
       await click(refused.container, '[data-install-run="dsh"]');
       await settle();
-      expect(text(refused.container, '[data-install-note]')).toContain('The install command changed');
+      expect(text(refused.container, '[data-install-failed]')).toContain('The install command changed');
       await refused.unmount();
 
       const unreadable = await openDsh({ 'GET /v1/runtimes/setup/scan': new Error('down') }, []);
-      await click(unreadable.container, '[data-install-harness="dsh"]');
       await settle();
       expect(text(unreadable.container, '[data-install-note]').length).toBeGreaterThan(0);
       await unreadable.unmount();

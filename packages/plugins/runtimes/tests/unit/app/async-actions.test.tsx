@@ -107,6 +107,7 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
     }
 
     it(`install-harness: one press sends the install once and settles on ${outcome}`, async () => {
+      clock ??= installManualClock();
       const install = Promise.withResolvers<unknown>();
       const calls: Call[] = [];
       const client = scripted(
@@ -139,6 +140,7 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
     });
 
     it(`missing-tool: the sign-in is told only when the tool is here, on ${outcome}`, async () => {
+      clock ??= installManualClock();
       let told = 0;
       const install = Promise.withResolvers<unknown>();
       let scans = 0;

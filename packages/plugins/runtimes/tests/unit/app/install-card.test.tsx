@@ -3,41 +3,44 @@
  * The plan is read when the card opens and the request carries the command it showed; progress comes from the daemon, so a reload finds a
  * running install; another install running is said and waited for; a failure says the daemon's reason and "Try again" installs again.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { InstallHarness, sizeOfPlan } from '../../../app/features/fleet/runtimes/install-harness.tsx';
-import { forgetPageLines } from '@ferretry/app/testing';
+import { forgetPageLines, installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './features/fleet/account-support.ts';
+import { scanOf } from './features/import-wizard/scans.ts';
 
 const mounted: Mounted[] = [];
+/** The card's timers are a manual clock here: `settle(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
+let clock: ManualClock | null = null;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   forgetPageLines();
+  clock?.restore();
+  clock = null;
   for (const view of mounted.splice(0)) await view.unmount();
 });
-const settle = async (ms = 80): Promise<void> => {
-  await interact(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
+const settle = (ms = 60): Promise<void> =>
+  interact(async () => {
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 10) {
+      clock?.advance(Math.min(10, left));
+      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
   });
-};
 
 const SCAN = 'GET /v1/runtimes/setup/scan' as const;
 const INSTALL = 'POST /v1/runtimes/machine/tools/install' as const;
 const PROGRESS = 'GET /v1/runtimes/machine/tools/install/progress' as const;
 
+const base = scanOf({ claude: 'absent', codex: 'absent' });
 const missing = (install: object) => ({
-  machine: 'studio',
-  format: 'none',
+  ...base,
   tools: [{ harness: 'antigravity', label: 'Google Antigravity', installed: false, install }],
-  harnesses: [],
-  runtimes: [],
-  duplicates: [],
-  updates: [],
-  notes: [],
 });
-const here = {
-  ...missing({ kind: 'runnable', command: 'x' }),
-  tools: [{ harness: 'antigravity', label: 'Google Antigravity', installed: true }],
-};
+const here = { ...base, tools: [{ harness: 'antigravity', label: 'Google Antigravity', installed: true }] };
 const RUNNABLE = {
   kind: 'runnable',
   command: 'download Antigravity 1.2.3 (about 120 MB, checked first)',
@@ -197,7 +200,7 @@ describe('the install card', () => {
     expect(text(view)).toContain('goes on by itself when it has ended');
     expect(tries).toBe(1);
     busyUntil = 0;
-    await settle(200);
+    await settle(3000);
     expect(tries).toBe(2);
   });
 

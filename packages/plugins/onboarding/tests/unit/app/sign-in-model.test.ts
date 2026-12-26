@@ -169,10 +169,17 @@ const AGY: HarnessView = {
 };
 
 describe('a tool that signs in through its own CLI on this machine', () => {
-  it('gets a row when it is ticked and installed, and not when it is missing', () => {
+  it('gets a row when it is ticked and installed, and a card row when it is missing', () => {
     expect(tickedKeys({ agentsOn: 'antigravity,codex' }, [AGY, CODEX])).toEqual(['antigravity', 'codex']);
     const missing: HarnessView = { ...AGY, install: { found: false, reason: 'no' } };
-    expect(tickedKeys({ agentsOn: 'antigravity' }, [missing])).toEqual([]);
+    expect(tickedKeys({ agentsOn: 'antigravity' }, [missing])).toEqual(['antigravity']);
+    // Never silent: a ticked tool that is not here has a row whose card installs it, and it holds Next until it is.
+    const rows = rowsOf([missing], { agentsOn: 'antigravity' }, list());
+    expect(rows.map(row => row.state.kind)).toEqual(['missing']);
+    expect(blocksNext(rows[0] as SignInRow)).toBe(true);
+    expect(holdWords(rows)).toBe('Install Antigravity, or press Skip for now.');
+    const unread: HarnessView = { key: 'antigravity', label: 'Antigravity', signIn: 'machine' };
+    expect(rowsOf([unread], { agentsOn: 'antigravity' }, list()).map(row => row.state.kind)).toEqual(['missing']);
     expect(tickedKeys({}, [AGY])).toEqual(['antigravity']);
   });
 

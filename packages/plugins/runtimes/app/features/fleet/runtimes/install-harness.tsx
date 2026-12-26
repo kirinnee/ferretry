@@ -152,8 +152,11 @@ export function InstallHarness({
     wasRunning.current = mineRunning;
   }, [mineRunning, readPlan]);
 
+  /** One request at a time: a second press before the first one answers sends nothing. */
+  const inFlight = useRef(false);
   const install = useCallback(async (): Promise<void> => {
-    if (plan.kind !== 'runnable') return;
+    if (plan.kind !== 'runnable' || inFlight.current) return;
+    inFlight.current = true;
     setRefusal(undefined);
     setQueued(false);
     fire({ type: 'started', keys: [harness], now: Date.now() });
@@ -181,6 +184,7 @@ export function InstallHarness({
       }
     }
     fire({ type: 'answered', answer, now: Date.now() });
+    inFlight.current = false;
     await readNow();
     readSetupScanAhead(client);
     const now = await readPlan();
@@ -188,15 +192,19 @@ export function InstallHarness({
   }, [client, fire, harness, label, plan, readNow, readPlan]);
 
   // Another install ended while this one waited: it goes on by itself.
-  const starting = useRef(false);
   useEffect(() => {
-    if (!queued || elsewhere || mineRunning || watch.own.size > 0 || plan.kind !== 'runnable' || starting.current)
+    // Only on what the daemon last said: right after the busy answer nothing has been read yet.
+    if (
+      !queued ||
+      watch.progress === null ||
+      elsewhere ||
+      mineRunning ||
+      watch.own.size > 0 ||
+      plan.kind !== 'runnable'
+    )
       return;
-    starting.current = true;
-    void install().finally(() => {
-      starting.current = false;
-    });
-  }, [queued, elsewhere, mineRunning, watch.own, plan.kind, install]);
+    void install();
+  }, [queued, watch.progress, elsewhere, mineRunning, watch.own, plan.kind, install]);
 
   if (plan.kind === 'reading')
     return (
