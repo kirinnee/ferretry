@@ -19,6 +19,13 @@ import { TALK_FERRET } from './bad-network/talk.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 
 setDefaultTimeout(600_000);
+// Every address but loopback goes to a dead local proxy (the bad-network rig's own switch, read by the shared Chromium launch), so
+// this browser cannot reach the live relay (*.workers.dev), a tunnel or anything else; and the test counts every request it TRIES.
+process.env.FY_BROWSER_LOOPBACK_ONLY ??= '1';
+const hostsAsked = new Set<string>();
+let requestsAsked = 0;
+const isLoopback = (host: string): boolean =>
+  host === '' || host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host.endsWith('.localhost');
 const shots = process.env.FY_SECRET_SET_SHOTS_DIR;
 let world: World;
 let page: Page;
@@ -129,7 +136,12 @@ beforeAll(async () => {
   card = view.data?.id ?? view.id ?? '';
   if (!/^A\d+$/u.test(card)) throw new Error(`no card id in ${asked.text.slice(0, 300)}`);
   const target = await world.pairTarget();
-  ({ page } = await world.phone());
+  const phone = await world.phone();
+  ({ page } = phone);
+  phone.context.on('request', request => {
+    requestsAsked += 1;
+    hostsAsked.add(new URL(request.url()).hostname);
+  });
   await page.goto(target.url);
   await page.evaluate(fragment => {
     window.location.hash = fragment;
@@ -253,6 +265,12 @@ test('the second press saves at once, the ferret is told, and no typed value sta
     expect(listed).toContain(name);
   expect(listed).not.toContain('DEMO_SPARE_KEY');
   for (const value of Object.values(VALUES)) expect(listed).not.toContain(value);
+  // Nothing was even asked of an address outside this machine (the live relay's workers.dev included).
+  const outside = [...hostsAsked].filter(host => !isLoopback(host));
+  console.log(
+    `REQUESTS: ${requestsAsked} asked of ${[...hostsAsked].sort().join(', ')}; outside loopback: ${outside.length}`,
+  );
+  expect(outside).toEqual([]);
   // THE SEARCH: the whole home, every file, as text and as base64 — a value anywhere but the Vault's own encrypted store is a leak.
   const where = await standingIn(Object.values(VALUES));
   console.log(`HOME SEARCH: ${(await filesUnder(world.daemon.home)).length} files read, ${where.length} hits`);
