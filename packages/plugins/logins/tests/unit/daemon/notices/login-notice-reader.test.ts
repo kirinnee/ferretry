@@ -24,6 +24,22 @@ describe('the notice reader', () => {
     expect(second).toEqual({ id: 'tok', tokenIssuedAt: '2026-01-01T00:00:00.000Z' as Instant });
   });
 
+  it("marks the login kept in the person's own terminal, and counts its ferrets once", async () => {
+    const reader = loginNoticeReader({
+      list: async () => ({
+        logins: [
+          view({ id: 'mine', sharedWithTerminal: true, ended }),
+          view({ id: 'other', sharedWithTerminal: false }),
+        ],
+      }),
+      tokenIssuedAt: () => undefined,
+      ferrets: () => ({ list: async () => [ferret('mine'), ferret('mine'), ferret('mine')] }),
+    });
+    const [mine, other] = await reader.rows();
+    expect(mine).toEqual({ id: 'mine', ended, terminal: true, waiting: 3 });
+    expect(other?.terminal).toBeUndefined();
+  });
+
   it('reads no ferrets as none waiting, and never throws', async () => {
     const off = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),

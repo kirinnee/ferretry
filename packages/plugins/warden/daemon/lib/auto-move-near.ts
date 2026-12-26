@@ -236,6 +236,20 @@ export async function nearHold(
 }
 
 /**
+ * Among the targets `nearTargets` let through, the one with the MOST room by its own near reading (the fullest window whose
+ * reset is ahead), the name only breaking a tie: the spread of the other moves weighs readings only under 30 seconds old, so past
+ * that every login would weigh the same and the alphabet would decide.
+ */
+export function pickMostRoomNear(
+  candidates: readonly FleetRuntimeView[],
+  facts: PackFleetFacts,
+): FleetRuntimeView | undefined {
+  return candidates
+    .map(runtime => ({ runtime, used: nearTargetReadingOf(runtime, facts)?.usedPercent ?? 100 }))
+    .toSorted((a, b) => a.used - b.used || a.runtime.name.localeCompare(b.runtime.name))[0]?.runtime;
+}
+
+/**
  * The logins a near-limit ferret may go to out of the ones today's rule found ready: each with a fresh reading of its
  * own, under the threshold, with MORE room than the source, and not already given a ferret in this sweep.
  */

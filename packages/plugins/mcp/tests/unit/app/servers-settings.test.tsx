@@ -1,6 +1,7 @@
 /** Settings › MCP servers: the machine's inventory with Check and Sign in, and a component server's sign-in section. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type Mounted, must } from '@ferretry/app/testing';
+import { RuntimeCatalogSchema, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
 import { McpSettings } from '../../../app/views/servers-settings.tsx';
 import {
   type Answers,
@@ -93,6 +94,19 @@ describe('DOM tests — Settings › MCP servers', () => {
     expect(unread.textContent).not.toContain('claude-work');
   });
 
+  it('says the name the owner gave a runtime, which the daemon sends only to a reader that asks for names', async () => {
+    // The daemon as the real one answers: no names asked, no label in the answer.
+    const named = (call: Call) =>
+      RuntimeCatalogSchema.parse({
+        ...RUNTIMES,
+        runtimes: RUNTIMES.runtimes.map(runtime =>
+          call.query?.names === WITH_NAMES.names ? { ...runtime, label: 'Work' } : runtime,
+        ),
+      });
+    const { root } = await settings({ 'GET /v1/runtimes': named });
+    expect(text(root, '[data-mcp-details="notion"]')).toContain('Seen byWork (approved)');
+  });
+
   it('checks a server as the machine, with no ferret named', async () => {
     const calls: Call[] = [];
     const { root } = await settings(
@@ -175,8 +189,8 @@ describe('DOM tests — Settings › MCP servers: look-alike runtimes (L231b)', 
   it('tells two runtimes on one profile apart by their account, never by a stored id', async () => {
     const { root } = await twins();
     const seen = text(root, '[data-mcp-details="notion"]');
-    expect(seen).toContain('Claude · signed in on this machine — acorn@example.test');
-    expect(seen).toContain('Claude · signed in on this machine — team1@example.test');
+    expect(seen).toContain('Claude (acorn@example.test)');
+    expect(seen).toContain('Claude 2 (team1@example.test)');
     expect(seen).not.toContain('claude-acorn');
     expect(seen).not.toContain('claude-team1');
   });
@@ -185,7 +199,11 @@ describe('DOM tests — Settings › MCP servers: look-alike runtimes (L231b)', 
     const { root } = await twins({ 'GET /v1/logins': new Error('off') });
     const seen = text(root, '[data-mcp-details="notion"]');
     expect(seen).not.toContain('@example.test');
-    expect(seen).toContain('Claude · signed in on this machine');
+    // Named from the runtimes themselves: two alike are numbered, and no word says how either one signed in.
+    // Whole names: "Claude 2" also contains "Claude", so the second is taken out before the first is looked for.
+    expect(seen).toContain('Claude 2');
+    expect(seen.replace('Claude 2', '')).toContain('Claude');
+    expect(seen).not.toContain('signed in');
   });
 
   it('offers Add…, which opens the form with no ferret: Every ferret only, written through the machine route, then re-reads the list', async () => {

@@ -1085,7 +1085,8 @@ describe('the issue line', () => {
     // Running again: the line goes and the box is open.
     run(() => page.update(<SessionChatPage {...base} session={at('running')} />));
     expect(said(page)).toBe('');
-    expect(page.root.findByType(Composer).props.placeholder).toBeUndefined();
+    // Under an item the open box says whom the reply goes to (version 4: "Reply to Nova…").
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Reply to Nova…');
     expect(page.root.findAllByType(AboutAskChip)).toHaveLength(1);
     expect(page.root.findByType(Composer).props.disabled).toBe(false);
     // A device that may only look could not press Resume, and the ferret's own page says its state in the header.

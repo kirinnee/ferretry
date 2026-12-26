@@ -135,6 +135,9 @@ const begin = async (r: ReturnType<typeof machine>, reconnectMs: (attempt: numbe
   await interact(() => store.start('ferret-1', 'desk'));
   await until(() => r.sockets() === 1, 'the first stream to be opened');
   await r.open();
+  // The call's one read of the machine for the fast-voice notice (`fast-voice.tsx`) is not what these tests count.
+  await wait(30);
+  r.asked.length = 0;
   return store;
 };
 
@@ -171,6 +174,7 @@ describe('a lost machine stream is reopened, never handed to the phone', () => {
     expect(store.get('ferret-1').retry).toBeUndefined();
     await wait(800);
     expect(r.starts).toHaveLength(1);
+    // The reads of the call's opening are done (`begin` clears them): the refused close asks for nothing more, no phone engine.
     expect(r.asked).toEqual([]);
   });
 

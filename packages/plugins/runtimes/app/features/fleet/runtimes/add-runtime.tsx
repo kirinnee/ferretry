@@ -7,6 +7,7 @@
  * offers) and comes back picked; a login that needs sign-in is signed in under it the same way.
  */
 
+import { inToolOrder } from '@ferretry/plugin-logins/contract';
 import { ChevronLeft } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { harnessName } from '../../../../contract/harness-words.ts';
@@ -20,13 +21,13 @@ import {
 } from '../../../../contract/index.ts';
 import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
 import { harnessAbout } from '../../../lib/harness-about.ts';
-import { loginWords } from '../../../lib/login-words.ts';
+import { loginWords } from '../../../../contract/index.ts';
 import { credentialHarnesses, HARNESSES, type HarnessKind } from '../../../lib/logins-view.ts';
-import { freshName, nameTaken, runtimeWords } from '../../../lib/runtime-words.ts';
+import { freshName, nameTaken, runtimeWords } from '../../../../contract/index.ts';
 import { Button, cn, SelectBox } from '../../../ui.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
-import { AddLoginSlot, MachineSignInSlot, SignInSlot } from './add-runtime-login-slots.tsx';
+import { AddLoginSlot, MachineSignInSlot, MissingToolSlot, SignInSlot } from './add-runtime-login-slots.tsx';
 import type { MachineData } from './machine-data.ts';
 import { LONGEST_NAME } from './rename-in-place.tsx';
 import {
@@ -125,7 +126,10 @@ export function AddRuntimeForm({
   const ordered = HARNESSES.flatMap(harness => logins.filter(item => item.harness === harness));
   const credentials: readonly PickableLogin[] = [
     ...ordered,
-    ...logins.filter(login => !ordered.includes(login) && login.harnesses.some(key => registered.has(key))),
+    ...inToolOrder(
+      logins.filter(login => !ordered.includes(login) && login.harnesses.some(key => registered.has(key))),
+      login => login.harness,
+    ),
     // A tool whose own CLI holds the machine's sign-in has no login record: it is picked here by what the machine says of it.
     ...machineSignInLogins(machine),
   ];
@@ -139,7 +143,8 @@ export function AddRuntimeForm({
   const installed = (key: HarnessKind): boolean => harnessInstalled(machine, key);
   const usable = credential === undefined ? [] : credentialHarnesses(credential).filter(key => registered.has(key));
   const here = usable.filter(installed);
-  const harnesses = here.length === 0 ? usable : here;
+  // The one tool order (Logins' tool-order.ts), whether the tool is here or not.
+  const harnesses = inToolOrder(here.length === 0 ? usable : here, key => key);
   const onLogin = (key: HarnessKind, all: readonly RuntimeView[]) =>
     all.find(item => item.credential.id === credential?.id && item.harness === key);
   const harness = harnesses.length === 1 ? harnesses[0] : harnesses.find(key => key === draft.harness);
@@ -353,6 +358,10 @@ export function AddRuntimeForm({
             ))}
           </div>
         </fieldset>
+      )}
+
+      {harness === undefined || installed(harness) ? null : (
+        <MissingToolSlot harness={harness} label={harnessLabel(harness)} onInstalled={() => void reload()} />
       )}
 
       {harness === undefined || offered.length === 0 ? null : (

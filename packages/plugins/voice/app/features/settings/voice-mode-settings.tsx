@@ -18,6 +18,7 @@ import { ShortWordsRow } from './short-words-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { EngineSmallPrint } from './small-print.tsx';
+import { FastVoiceRow } from './fast-voice.tsx';
 import { speechMemory } from './memory-line.ts';
 import { switchLabel } from './switch-label.ts';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
@@ -112,6 +113,13 @@ function VoiceModePanel({
   return (
     <SettingGroup label="Voice mode">
       <TalkPointer />
+      <FastVoiceRow
+        busy={busy || reply.busy}
+        engine={view}
+        installEngine={onInstall}
+        installReply={reply.install}
+        reply={reply.view}
+      />
       <SettingRow
         settingId="voice-mode-speech"
         name="Speech on this machine"
@@ -200,7 +208,8 @@ function VoiceModePanel({
                 {view.state === 'failed' ? 'Try again' : `Install on ${view.machine} (${megabytes(view.sizeBytes)})`}
               </button>
             )}
-            {view.state === 'ready' && view.runtime?.upgradeBytes !== undefined && (
+            {/* On the slow voice the one row on top switches both; this single button stays for the other engines (the one picked). */}
+            {view.state === 'ready' && view.runtime?.upgradeBytes !== undefined && view.runtime.kind !== 'wasm' && (
               <button
                 type="button"
                 className="kt-btn"
