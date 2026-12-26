@@ -156,8 +156,6 @@ function ToolRows({ rows, again }: { readonly rows: readonly ToolRow[]; readonly
   );
 }
 
-/** While the machine says a pause stands (or a read failed), the page asks again this often until it says the pause is over. */
-
 export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck, nix }: ToolsListProps): ReactNode {
   const [result, setResult] = useState<ToolsRead | undefined>();
   const [ticked, setTicked] = useState<readonly ToolId[]>([]);

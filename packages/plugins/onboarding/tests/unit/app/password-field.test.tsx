@@ -79,6 +79,21 @@ describe('the shared password field: five ways to empty it', () => {
     expect(field?.timedOut).toBe(false);
   });
 
+  it('3a. after the time-out and Try again the two minutes run anew: two more minutes without a key close the field again', async () => {
+    view = await mount(<Page open />);
+    await typeInto('MARKER 3a');
+    await interact(() => {
+      clock?.advance(125_000);
+    });
+    expect(field?.timedOut).toBe(true);
+    await interact(() => field?.again());
+    expect(field?.timedOut).toBe(false);
+    await interact(() => {
+      clock?.advance(125_000);
+    });
+    expect(field?.timedOut).toBe(true);
+  });
+
   it('3b. every key starts the two minutes anew, and a closed field counts nothing', async () => {
     view = await mount(<Page open />);
     await typeInto('a');
