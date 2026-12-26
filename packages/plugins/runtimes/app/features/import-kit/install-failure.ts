@@ -24,7 +24,7 @@ const NETWORK_CODES: ReadonlySet<string> = new Set([
 ]);
 const CODE = '(E[A-Z_]+)';
 /**
- * What Bun's fetch (the daemon's download) really throws, read on Bun 1.4.4 (a name that cannot be looked up, a refused and a dropped
+ * What Bun's network call (the daemon's download) really throws, read on Bun 1.4.4 (a name that cannot be looked up, a refused and a dropped
  * connection) and the system's own one-line forms. The reason must BE that and nothing more: one line, nothing before or after.
  */
 const BARE_NETWORK_ERRORS: readonly RegExp[] = [
