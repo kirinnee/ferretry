@@ -514,7 +514,7 @@ export function buildReading(deps: {
     tools: search.tools,
     api,
     stage: async ({ harness, conversation, source }) => await links.service.stage(harness, conversation, source),
-    lookupAttachment: async (ferret, id) => await attachments.scoped.lookup(ferret, id),
+    lookupAttachment: async (ferret, id) => await attachments.lookup(ferret, id),
     download: async (ferret, id) => await attachments.scoped.download(ferret, id),
     forkTurn: async (ferret, point, binding) => await reader.reads.forkTurn(ferret, point, binding),
     copyAttachments: async (from, to) => await attachments.scoped.copy(from, to),

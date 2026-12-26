@@ -328,11 +328,18 @@ export class SessionFiles {
           return undefined;
         try {
           const root = this.attachmentsRoot(parseSessionId(ferret));
-          const named = root.resolve(`${attachmentId}/${filename}`);
-          if (!named.ok) return undefined;
-          // Open through the attachment scope's no-follow descriptor descent, including the leaf.
-          await root.readBytes(named.value, 1, { allowTruncated: true });
-          return named.value;
+          // A file above 32 MiB lies at `large/<id>/<name>`, one that is smaller at `<id>/<name>`.
+          for (const place of [`${attachmentId}/${filename}`, `large/${attachmentId}/${filename}`]) {
+            const named = root.resolve(place);
+            if (!named.ok) continue;
+            // Open through the attachment scope's no-follow descriptor descent, including the leaf.
+            const found = await root.readBytes(named.value, 1, { allowTruncated: true }).then(
+              () => true,
+              () => false,
+            );
+            if (found) return named.value;
+          }
+          return undefined;
         } catch {
           return undefined;
         }

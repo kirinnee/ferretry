@@ -44,5 +44,10 @@ export function buildAttachments(needs: AttachmentsNeeds) {
     /** Zeroes and forgets every plaintext a ferret holds: called when it stops or is gone. */
     release: (ferret: string): void => store.releaseFerret(ferret),
     stop: large.stop,
+    /** One file's facts by id, large ones included (`large: true`): the send hands those over by path, never by a copy. */
+    lookup: async (ferret: string, id: string) => {
+      await scoped.exists(ferret);
+      return await large.uploads.lookup(ferret, id);
+    },
   } as const;
 }

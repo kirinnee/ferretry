@@ -471,6 +471,16 @@ export class Uploads {
     );
   }
 
+  /** One stored file by its id, from its note or manifest alone: `large` says it lies once in the ferret's own folder. */
+  async lookup(ferret: string, id: string): Promise<AttachmentView & { readonly large?: true }> {
+    const note = await this.needs.state.read(ATTACHMENT_LARGE_STATE, nameOf(ferret, id));
+    if (note.ok && note.value !== undefined) {
+      const { format: _format, ...view } = note.value;
+      return { ...view, large: true };
+    }
+    return await this.needs.store.lookup(ferret, id);
+  }
+
   /** A file's size and name, from its note or manifest alone: nothing of the file is read. */
   async stat(ferret: string, id: string): Promise<{ readonly size: number; readonly filename: string }> {
     const note = await this.needs.state.read(ATTACHMENT_LARGE_STATE, nameOf(ferret, id));

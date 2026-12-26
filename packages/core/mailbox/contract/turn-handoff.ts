@@ -103,12 +103,22 @@ export interface DeliveredAttachment {
 
 /** The line that introduces the delivered files, after a blank line below the person's message. */
 const ATTACHED_FILES = '\n\nAttached files — open them from these paths:\n';
-const ATTACHED_LINE = /^- (.+) \(([^()\s]+)\)$/u;
+const ATTACHED_LINE = /^- (.+) \(([^()\s]+)\)(?: — .+)?$/u;
+
+/** Said beside the path of a file the agent cannot look at directly (a hint, never a gate: every kind is delivered). */
+export const CANNOT_LOOK_DIRECTLY = 'You cannot look at this kind directly. Use a program on this computer to read it.';
+
+/** Whether the agent's own file reading shows this kind as it is: pictures, text and PDF. Everything else is delivered with a sentence. */
+export function looksDirectly(mime: string): boolean {
+  return /^(?:image|text)\//u.test(mime) || mime === 'application/pdf';
+}
 
 /** The person's message, followed by the files the agent should open. */
 export function messageWithAttachments(message: string, files: readonly DeliveredAttachment[]): string {
   if (files.length === 0) return message;
-  const lines = files.map(file => `- ${file.path} (${file.mime})`);
+  const lines = files.map(
+    file => `- ${file.path} (${file.mime})${looksDirectly(file.mime) ? '' : ` — ${CANNOT_LOOK_DIRECTLY}`}`,
+  );
   return `${message}${ATTACHED_FILES}${lines.join('\n')}`;
 }
 

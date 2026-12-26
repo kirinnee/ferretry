@@ -12,7 +12,7 @@ export interface AttachmentSource {
   lookup(
     ferret: string,
     id: string,
-  ): Promise<{ readonly id: string; readonly filename: string; readonly mime: string }>;
+  ): Promise<{ readonly id: string; readonly filename: string; readonly mime: string; readonly large?: true }>;
   download(
     ferret: string,
     id: string,
