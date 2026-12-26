@@ -188,7 +188,8 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
         data-rule={rule.id}
         key={rule.id}
       >
-        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        {/* One line at every width: on a phone Change and Remove stand beside the words (44 px fingers), not on a line of their own. */}
+        <div className="flex min-w-0 flex-row items-start justify-between gap-2 sm:gap-4">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             {editing ? null : (
               <p className="m-0 min-w-0 break-words leading-base">
@@ -201,9 +202,9 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
             </p>
           </div>
           {editing || asking ? null : (
-            <div className="-ml-3 flex shrink-0 gap-1 sm:ml-0 sm:-mr-3">
+            <div className="-mr-3 flex shrink-0">
               <Button
-                className="min-h-[44px] min-w-[44px] px-3"
+                className="min-h-[44px] min-w-[44px] px-2 sm:px-3"
                 disabled={busy}
                 onClick={() => {
                   setRefusal(undefined);
@@ -215,7 +216,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
                 Change
               </Button>
               <Button
-                className="min-h-[44px] min-w-[44px] px-3"
+                className="min-h-[44px] min-w-[44px] px-2 sm:px-3"
                 disabled={busy}
                 onClick={() => {
                   setRefusal(undefined);
