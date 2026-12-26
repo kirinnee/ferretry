@@ -6,7 +6,13 @@ import {
   messageWithAttachments,
   parseMessageAttachments,
 } from '../../../contract/turn-handoff.ts';
-import { inTheOrderGiven, splitLarge } from '../../../daemon/lib/large-delivery.ts';
+import {
+  deliverNamed,
+  inTheOrderGiven,
+  NAMED_FILES_MOST,
+  namedFileIds,
+  splitLarge,
+} from '../../../daemon/lib/large-delivery.ts';
 
 describe('the words that hand files to the agent', () => {
   test('a kind the agent cannot look at gets one sentence beside its path, and the block reads back whole', () => {
@@ -101,5 +107,69 @@ describe('files above 32 MiB are handed over by path, never copied', () => {
       (caught: Error) => caught,
     );
     expect(error?.message).toContain('not on this computer any more');
+  });
+});
+
+describe('a file that is only named by a token is handed over by its path', () => {
+  const id = (letter: string): string => `att_${letter.repeat(64)}`;
+  const token = (letter: string, name = 'clip.mov'): string => `%attachment:${id(letter)}/${name}`;
+  const path = (letter: string): string => `/s/F1/attachments/large/${id(letter)}/clip.mov`;
+  const world = (known: readonly string[]) => {
+    const asked: string[][] = [];
+    return {
+      asked,
+      lookup: async (wanted: string) => (known.includes(wanted) ? { id: wanted } : undefined),
+      deliver: async (ids: readonly string[]) => {
+        asked.push([...ids]);
+        return ids.map(each => ({ path: `/s/F1/attachments/large/${each}/clip.mov`, mime: 'video/quicktime' }));
+      },
+    };
+  };
+
+  test('named and attached is once; named only gets its path', async () => {
+    const w = world([id('a'), id('b')]);
+    const words = `compare ${token('a')} with ${token('b')} and ${token('b')} again`;
+    expect(namedFileIds(words, [id('a')])).toEqual([id('b')]);
+    const got = await deliverNamed({ words, attached: [id('a')], lookup: w.lookup, deliver: w.deliver });
+    expect(w.asked).toEqual([[id('b')]]);
+    expect(got).toEqual([{ path: path('b'), mime: 'video/quicktime' }]);
+  });
+
+  test('a token that finds nothing is left alone: no path, no refusal; a file that cannot be handed over is skipped too', async () => {
+    const none = world([]);
+    expect(await deliverNamed({ words: token('c'), attached: [], lookup: none.lookup, deliver: none.deliver })).toEqual(
+      [],
+    );
+    expect(none.asked).toEqual([]);
+    const broken = await deliverNamed({
+      words: token('d'),
+      attached: [],
+      lookup: async () => ({}),
+      deliver: async () => {
+        throw new Error('it could not be read');
+      },
+    });
+    expect(broken).toEqual([]);
+    // Text that only looks like a token names nothing.
+    expect(namedFileIds('%attachment:att_short/x.bin and attachment:' + id('a'), [])).toEqual([]);
+  });
+
+  test('at most twenty files are added', async () => {
+    const letters = 'abcdefghijklmnopqrstuvwxyz'.split('');
+    const w = world(letters.map(id));
+    await deliverNamed({
+      words: letters.map(letter => token(letter)).join(' '),
+      attached: [],
+      lookup: w.lookup,
+      deliver: w.deliver,
+    });
+    expect(w.asked[0]).toHaveLength(NAMED_FILES_MOST);
+  });
+
+  test('the way there and back: the words come back exactly, so a queued message that is edited keeps them', () => {
+    const words = `please watch ${token('a')} again`;
+    const sent = messageWithAttachments(words, [{ path: path('a'), mime: 'video/quicktime' }]);
+    expect(parseMessageAttachments(sent).message).toBe(words);
+    expect(parseMessageAttachments(sent).files).toEqual([{ path: path('a'), mime: 'video/quicktime' }]);
   });
 });

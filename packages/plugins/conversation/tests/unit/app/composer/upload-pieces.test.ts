@@ -54,7 +54,7 @@ const progress = (over: Record<string, unknown> = {}) => ({
 });
 
 /** A daemon that keeps what it was sent and answers like the real door, so the app is tried against the whole route set. */
-function daemon(file: PieceFile, options: { waits?: number[]; pausedAt?: number } = {}) {
+function daemon(file: PieceFile, options: { waits?: number[]; pausedAt?: number; beforePiece?: () => void } = {}) {
   const held = { next: 0, finished: false, checks: 0 };
   const state = { deleted: false, begins: 0, paused: options.pausedAt !== undefined };
   const received: { offset: number; length: number }[] = [];
@@ -64,6 +64,7 @@ function daemon(file: PieceFile, options: { waits?: number[]; pausedAt?: number 
       return progress({ next: held.next, size: file.size, freeBytes: 118_000_000_000 });
     },
     'POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces': call => {
+      options.beforePiece?.();
       const body = call.body as { offset: number; base64: string };
       const bytes = Buffer.from(body.base64, 'base64');
       expect(bytes.length).toBeLessThanOrEqual(MIB);
@@ -247,6 +248,29 @@ describe('a file above 20 MiB goes in pieces', () => {
       client.callsTo('POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces').length,
     ).toBeLessThanOrEqual(8);
     expect(waits.length).toBeLessThan(40);
+  });
+
+  test('a daemon restart or a line lost while a request is on its way is waited out, not failed', async () => {
+    const file = cuttableFile(2 * MIB);
+    let lost = 3;
+    const { client, held } = daemon(file, {
+      beforePiece: () => {
+        if (lost === 0) return;
+        lost -= 1;
+        throw new DaemonCallError(
+          0,
+          'carrier_outage',
+          'The connection to this machine was lost before it answered.',
+          undefined,
+          true,
+        );
+      },
+    });
+    const waits: number[] = [];
+    const answer = await uploadInPieces(client, scope, file, { wait: noSleep(waits) });
+    expect(answer as unknown).toEqual(view);
+    expect(held.next).toBe(file.size);
+    expect(waits.length).toBeGreaterThanOrEqual(3);
   });
 
   test('a file the device may wait for puts itself aside after 2 breaks', async () => {

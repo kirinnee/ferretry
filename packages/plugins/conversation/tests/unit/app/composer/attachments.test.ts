@@ -1,3 +1,4 @@
+import { DaemonCallError } from '../../../../app/composer/seam.ts';
 import { describe, expect, test } from 'bun:test';
 import {
   attachmentErrorCopy,
@@ -137,6 +138,22 @@ describe('why an upload failed, when the daemon said nothing', () => {
     expect(
       attachmentErrorMessage(named('RelaySessionError', 'this request body is over the 33554432-byte limit')),
     ).toBe('This file is too big for one request. Send it again.');
+  });
+
+  test('a connection lost on the way (the real carrier outage, status 0) is a moment, not a final no', () => {
+    expect(
+      isTransientUploadFailure(
+        new DaemonCallError(
+          0,
+          'carrier_outage',
+          'The connection to this machine was lost before it answered.',
+          undefined,
+          true,
+        ),
+      ),
+    ).toBe(true);
+    // An answer of the daemon with status 0 and no carrier mark is still no.
+    expect(isTransientUploadFailure(new DaemonCallError(0, 'x', 'odd'))).toBe(false);
   });
 
   test('retries only what a moment can change', () => {

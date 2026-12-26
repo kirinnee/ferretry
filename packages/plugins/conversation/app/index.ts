@@ -19,6 +19,7 @@ import {
 import { CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK } from '../contract/reference-proof.ts';
 import { addToChatFor } from './composer/add-to-chat.ts';
 import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
+import { forgetAttachmentShelves } from './composer/attachment-shelf.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
 import { enqueueSendFor } from './composer/enqueue-send-hook.ts';
 import { followFerretFor } from './composer/follow-ferret-hook.ts';
@@ -145,6 +146,8 @@ export default provideToShell(
       documentRestoreStore.clearDaemon(daemon);
       // ...and neither may it read the cached attachment images (object URLs) of that machine.
       clearAttachmentCaches(daemon);
+      // ...nor go on uploading files to it: its shelves of pending files are stopped and gone.
+      forgetAttachmentShelves(daemon);
       // ...nor the messages typed for it and not yet sent (the person's own unpair only: a `4403` never wipes the outbox).
       // What this device held of its chats is the shell's own store, wiped by the shell on unpair and on `4403`.
       return forgetOutbox(daemon);

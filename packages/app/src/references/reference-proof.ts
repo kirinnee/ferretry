@@ -245,3 +245,25 @@ export function useAttachmentReferences(
     };
   }, [view, daemon, ferret]);
 }
+
+/**
+ * A page that sits over ANOTHER ferret's chat (an Agenda item from ferret X over the chat of ferret Y) already has a surface
+ * resolver, and that one proves against Y: a file of X would be struck through, which is untrue. So for `%attachment:` the item's
+ * OWN ferret decides (`own`); every other surface kind, and the opening of every other kind, goes to `outer` as before.
+ */
+export function composeAttachmentReferences(
+  own: AttachmentReferenceProps,
+  outer: AttachmentReferenceProps,
+): AttachmentReferenceProps {
+  const { surfaceReferenceResolver: mine, onSurfaceOpen: opens } = own;
+  // No ferret of its own: nothing to add, the surface it sits in stays exactly as it is.
+  if (mine === undefined) return NO_ATTACHMENT_PROPS;
+  return {
+    surfaceReferenceResolver: lookup =>
+      lookup.surface === 'attachment' ? mine(lookup) : outer.surfaceReferenceResolver?.(lookup),
+    onSurfaceOpen: (target, opener) => {
+      if (target.surface === 'attachment') opens?.(target, opener);
+      else outer.onSurfaceOpen?.(target, opener);
+    },
+  };
+}

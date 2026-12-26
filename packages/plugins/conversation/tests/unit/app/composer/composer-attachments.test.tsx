@@ -15,6 +15,7 @@ import {
   useComposerAttachments,
 } from '../../../../app/composer/composer-attachments.ts';
 import { PendingAttachmentStrip } from '../../../../app/composer/pending-attachments.tsx';
+import { forgetAttachmentShelves, shelfCount } from '../../../../app/composer/attachment-shelf.ts';
 import { UPLOAD_CANCEL } from '../../../../app/composer/upload-pieces.ts';
 import {
   UPLOAD_CONNECTION_DROPPED_COPY,
@@ -60,6 +61,8 @@ const files = (list: readonly File[]) => ({ types: ['Files'], files: list });
 const originalRevoke = URL.revokeObjectURL;
 afterEach(() => {
   URL.revokeObjectURL = originalRevoke;
+  // The shelves of pending files are module-level (a chat keeps them while it is out of sight): no test leaves one for the next.
+  forgetAttachmentShelves();
 });
 
 let clicked = 0;
@@ -252,7 +255,7 @@ describe('composer attachments', () => {
     expect(attachmentHoldNotice(false, [])).toBeNull();
   });
 
-  test('a ferret change forgets the previous ferret’s files', async () => {
+  test('a ferret change shows the new ferret’s own files, not the previous ferret’s (which stay on its shelf)', async () => {
     const { composer, strip } = mountComposer({ upload: async file => view('att_x', file) });
     run(() =>
       composer.root.findByType('textarea').props.onPaste({ clipboardData: { files: [png()] }, preventDefault() {} }),
@@ -630,5 +633,194 @@ describe('composer uploads over a connection that drops', () => {
     run(() => state().add([photo(1)]));
     expect(state().entries[0]?.status).toBe('deferred');
     run(() => rendered.unmount());
+  });
+});
+
+describe('a connection lost on the way, with the real error', () => {
+  test('a small photo goes to "waits for the connection" instead of failing', async () => {
+    const hook: { current?: ReturnType<typeof useComposerAttachments> } = {};
+    const Probe = () => {
+      hook.current = useComposerAttachments(
+        async () => {
+          throw new DaemonCallError(
+            0,
+            'carrier_outage',
+            'The connection to this machine was lost before it answered.',
+            undefined,
+            true,
+          );
+        },
+        '["d1","F1"]',
+        async () => undefined,
+        true,
+        () => false,
+      );
+      return null;
+    };
+    const rendered = render(<Probe />);
+    run(() => hook.current?.add([new File([new Uint8Array([1])], 'a.jpg', { type: 'image/jpeg' })]));
+    await settleUntil(() => hook.current?.entries[0]?.status === 'deferred', 'the file to be put aside', runAsync);
+    expect(hook.current?.entries[0]?.status).toBe('deferred');
+    expect(hook.current?.failed).toEqual([]);
+    run(() => rendered.unmount());
+  });
+});
+
+describe('the shelf: leaving a chat keeps its files', () => {
+  type Hook = ReturnType<typeof useComposerAttachments>;
+  const photo = (index: number) => new File([new Uint8Array([index])], `${String(index)}.jpg`, { type: 'image/jpeg' });
+  const mountAt = (key: string, upload: ComposerAttachmentUploader) => {
+    const hook: { current?: Hook } = {};
+    const Probe = () => {
+      hook.current = useComposerAttachments(upload, key, async () => undefined);
+      return null;
+    };
+    const rendered = render(<Probe />);
+    const state = (): Hook => {
+      if (hook.current === undefined) throw new Error('the hook has not rendered');
+      return hook.current;
+    };
+    return { rendered, state };
+  };
+  const pending = () => {
+    const releases: (() => void)[] = [];
+    const progress: ((report: { state: 'receiving'; sent: number; total: number }) => void)[] = [];
+    const upload: ComposerAttachmentUploader = async (file, hooks) => {
+      progress.push(report => hooks?.progress?.(report));
+      await new Promise<void>(resolve => releases.push(resolve));
+      return view(`att_${file.name}`, file);
+    };
+    return { upload, releases, progress };
+  };
+
+  test('leave in the middle, come back: the chip is there with its progress, and it ends ready', async () => {
+    const mid = pending();
+    const first = mountAt('["d1","F1"]', mid.upload);
+    run(() => first.state().add([photo(1)]));
+    await settleUntil(() => mid.progress.length === 1, 'the upload to start', runAsync);
+    run(() => mid.progress[0]?.({ state: 'receiving', sent: 5, total: 10 }));
+    run(() => first.rendered.unmount());
+    // Another chat is shown meanwhile; it has nothing.
+    const other = mountAt('["d1","F2"]', pending().upload);
+    expect(other.state().entries).toEqual([]);
+    run(() => other.rendered.unmount());
+    // Back: the same chip, going up, with its words.
+    const back = mountAt('["d1","F1"]', mid.upload);
+    expect(back.state().entries).toHaveLength(1);
+    expect(back.state().entries[0]?.status).toBe('uploading');
+    expect(back.state().entries[0]?.note).toContain('5');
+    run(() => mid.releases[0]?.());
+    await settleUntil(() => back.state().entries[0]?.status === 'ready', 'ready', runAsync);
+    expect(back.state().readyIds).toEqual(['att_1.jpg']);
+    run(() => back.rendered.unmount());
+  });
+
+  test('a file that was ready but not sent is still on the chat’s shelf on coming back', async () => {
+    const done = mountAt('["d1","F1"]', async file => view('att_x', file));
+    run(() => done.state().add([photo(2)]));
+    await settleUntil(() => done.state().entries[0]?.status === 'ready', 'ready', runAsync);
+    run(() => done.rendered.unmount());
+    const back = mountAt('["d1","F1"]', async file => view('att_y', file));
+    expect(back.state().readyIds).toEqual(['att_x']);
+    run(() => back.rendered.unmount());
+  });
+
+  test('two chats at once keep their own files; a send that was taken clears only its own chat', async () => {
+    const a = mountAt('["d1","F1"]', async file => view('att_a', file));
+    const b = mountAt('["d1","F2"]', async file => view('att_b', file));
+    run(() => a.state().add([photo(3)]));
+    run(() => b.state().add([photo(4)]));
+    await settleUntil(() => a.state().readyIds.length === 1 && b.state().readyIds.length === 1, 'ready', runAsync);
+    run(() => a.state().clear());
+    expect(a.state().entries).toEqual([]);
+    expect(b.state().readyIds).toEqual(['att_b']);
+    run(() => a.rendered.unmount());
+    run(() => b.rendered.unmount());
+  });
+
+  test('the three at once count per machine, not per chat', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const releases: (() => void)[] = [];
+    const upload: ComposerAttachmentUploader = async file => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise<void>(resolve => releases.push(resolve));
+      inFlight -= 1;
+      return view(`att_${file.name}`, file);
+    };
+    const a = mountAt('["d1","F1"]', upload);
+    const b = mountAt('["d1","F2"]', upload);
+    const other = mountAt('["d2","F1"]', upload);
+    run(() => a.state().add([photo(1), photo(2)]));
+    run(() => b.state().add([photo(3), photo(4)]));
+    run(() => other.state().add([photo(5)]));
+    // Three on machine d1 and one on d2.
+    expect(inFlight).toBe(MAX_CONCURRENT_UPLOADS + 1);
+    while ([a, b, other].some(mounted => mounted.state().entries.some(entry => entry.status !== 'ready'))) {
+      await runAsync(async () => {
+        for (const release of releases.splice(0)) release();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+    }
+    expect(most).toBe(MAX_CONCURRENT_UPLOADS + 1);
+    for (const mounted of [a, b, other]) run(() => mounted.rendered.unmount());
+  });
+
+  test('Cancel after coming back tells the computer to forget the upload', async () => {
+    const signals: AbortSignal[] = [];
+    const upload: ComposerAttachmentUploader = async (_file, hooks) => {
+      if (hooks?.signal !== undefined) signals.push(hooks.signal);
+      await new Promise<never>((_resolve, reject) =>
+        hooks?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+      );
+      throw new Error('unreachable');
+    };
+    const first = mountAt('["d1","F1"]', upload);
+    run(() => first.state().add([photo(6)]));
+    await settleUntil(() => signals.length === 1, 'the upload to start', runAsync);
+    run(() => first.rendered.unmount());
+    const back = mountAt('["d1","F1"]', upload);
+    expect(back.state().entries).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    run(() => back.state().remove(back.state().entries[0] as never));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[0]?.reason).toBe(UPLOAD_CANCEL);
+    run(() => back.rendered.unmount());
+  });
+
+  test('a machine that is not paired any more: its uploads are stopped and its shelves are gone', async () => {
+    const signals: AbortSignal[] = [];
+    const upload: ComposerAttachmentUploader = async (_file, hooks) => {
+      if (hooks?.signal !== undefined) signals.push(hooks.signal);
+      await new Promise<never>((_resolve, reject) =>
+        hooks?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+      );
+      throw new Error('unreachable');
+    };
+    const first = mountAt('["d1","F1"]', upload);
+    const keep = mountAt('["d2","F1"]', async file => view('att_k', file));
+    run(() => first.state().add([photo(7)]));
+    run(() => keep.state().add([photo(8)]));
+    await settleUntil(() => signals.length === 1 && keep.state().readyIds.length === 1, 'both', runAsync);
+    run(() => first.rendered.unmount());
+    run(() => keep.rendered.unmount());
+    forgetAttachmentShelves('d1');
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[0]?.reason).not.toBe(UPLOAD_CANCEL);
+    const again = mountAt('["d1","F1"]', upload);
+    expect(again.state().entries).toEqual([]);
+    const kept = mountAt('["d2","F1"]', upload);
+    expect(kept.state().readyIds).toEqual(['att_k']);
+    run(() => again.rendered.unmount());
+    run(() => kept.rendered.unmount());
+  });
+
+  test('an empty shelf nobody watches leaves the map', () => {
+    forgetAttachmentShelves();
+    const one = mountAt('["d1","F9"]', async file => view('att_z', file));
+    expect(shelfCount()).toBe(1);
+    run(() => one.rendered.unmount());
+    expect(shelfCount()).toBe(0);
   });
 });

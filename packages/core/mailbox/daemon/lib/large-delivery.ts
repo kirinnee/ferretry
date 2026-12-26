@@ -58,3 +58,41 @@ export function inTheOrderGiven(
     return file === undefined ? [] : [file];
   });
 }
+
+/** The most files a send adds because its words name them (the ones attached are not counted). */
+export const NAMED_FILES_MOST = 20;
+
+const NAMED_TOKEN = /%attachment:(att_[a-f0-9]{64})\/[^\s]+/gu;
+
+/** The ids of the different files the words name by an `%attachment:` token, in the order named, without the `already` ones. */
+export function namedFileIds(words: string, already: readonly string[]): readonly string[] {
+  const seen = new Set(already);
+  const found: string[] = [];
+  for (const match of words.matchAll(NAMED_TOKEN)) {
+    const id = match[1] as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    found.push(id);
+  }
+  return found;
+}
+
+/**
+ * The files only NAMED in the words, handed over like attached ones: one per different file, never one already attached, at most
+ * {@link NAMED_FILES_MOST}, only files `lookup` finds (this ferret's own, really there). Nothing here ever refuses: a token that
+ * finds nothing, or a file that cannot be handed over, is left as plain text and the send goes on without it.
+ */
+export async function deliverNamed(input: {
+  readonly words: string;
+  readonly attached: readonly string[];
+  readonly lookup: (id: string) => Promise<unknown>;
+  readonly deliver: (ids: readonly string[]) => Promise<readonly DeliveredAttachment[]>;
+}): Promise<readonly DeliveredAttachment[]> {
+  const named: string[] = [];
+  for (const id of namedFileIds(input.words, input.attached)) {
+    if (named.length >= NAMED_FILES_MOST) break;
+    if ((await input.lookup(id).catch(() => undefined)) !== undefined) named.push(id);
+  }
+  if (named.length === 0) return [];
+  return await input.deliver(named).catch(() => []);
+}

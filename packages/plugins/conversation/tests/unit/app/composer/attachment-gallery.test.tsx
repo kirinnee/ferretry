@@ -543,7 +543,7 @@ describe('a large file under a message', () => {
     for (let turn = 0; turn < 20; turn += 1) await interact(async () => await Promise.resolve());
   };
 
-  it('shows its name, kind and size and Open, and asks the old one-request route for nothing', async () => {
+  it('shows its name, kind and size and Open once the list says it is large, in place of what was drawn', async () => {
     const restore = withVisibleObserver();
     const old: string[] = [];
     const client = fakeClient({
@@ -564,10 +564,46 @@ describe('a large file under a message', () => {
       );
       await settle();
       expect(view.container.textContent).toContain('clip.mov');
-      expect(view.container.textContent).toContain('5.0 GB');
+      expect(view.container.textContent).toContain('4.7 GB');
       expect(view.container.querySelector('button[aria-label="Open clip.mov"]')).not.toBeNull();
       expect(view.container.textContent).not.toContain('could not be opened');
-      expect(old).toEqual([]);
+      expect(view.container.querySelector('[data-large-file]')).not.toBeNull();
+      await view.unmount();
+    } finally {
+      restore();
+    }
+  });
+
+  it('a small picture starts loading before the list has answered: it never waits for the list', async () => {
+    const restore = withVisibleObserver();
+    const asked: string[] = [];
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/attachments': () => new Promise(() => undefined),
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId': () => {
+        asked.push('picture');
+        return {
+          id: ID,
+          filename: 'shot.png',
+          mime: 'image/png',
+          size: 3,
+          base64: 'AAAA',
+          sha256: 'b'.repeat(64),
+          createdAt: '2026-12-26T00:00:00.000Z',
+        };
+      },
+    });
+    try {
+      const view = await mount(
+        <ConversationClientProvider client={client as unknown as PluginClient}>
+          <TranscriptAttachmentGallery
+            daemon={daemon}
+            images={[attachment({ attachmentId: ID, filename: 'shot.png', mime: 'image/png' })]}
+          />
+        </ConversationClientProvider>,
+      );
+      await settle();
+      expect(asked).toEqual(['picture']);
+      expect(view.container.querySelector('[data-large-file]')).toBeNull();
       await view.unmount();
     } finally {
       restore();

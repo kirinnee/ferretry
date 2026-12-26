@@ -7,6 +7,7 @@
  * opaque daemon error text.
  */
 
+import { isCarrierOutage } from '@ferretry/app';
 import { UploadSentence } from './upload-sentence.ts';
 
 /**
@@ -373,6 +374,9 @@ const transportFailureCopy = (error: unknown): string | undefined => {
 export const isTransientUploadFailure = (error: unknown): boolean => {
   const name = errorName(error);
   if (['NotReadableError', 'NotFoundError', 'RangeError', 'DeviceNotAcceptedError'].includes(name)) return false;
+  // The connection to the machine was lost (a restart of the daemon, a line cut while a request was on its way): it carries status 0,
+  // which is no answer of the daemon at all. Waiting for the connection is exactly what to do.
+  if (isCarrierOutage(error)) return true;
   const status = httpStatus(error);
   if (status !== undefined) return status === 408 || status === 429 || status >= 500;
   return error instanceof Error;

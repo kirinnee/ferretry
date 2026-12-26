@@ -84,9 +84,12 @@ const readListed = (
     const [filename = path, folder] = path.split(/[\\/]/u).toReversed();
     if (whose.attachmentIds !== undefined && whose.attachmentIds.length > 0) {
       const attachmentId = whose.attachmentIds.find(id => id === folder);
-      if (attachmentId === undefined) return null;
-      attachments.push({ filename, mime, attachmentId });
-      continue;
+      if (attachmentId !== undefined) {
+        attachments.push({ filename, mime, attachmentId });
+        continue;
+      }
+      // A path the record does not name: a file only NAMED by a token in the words, which the send handed over beside the attached
+      // ones. It is drawn when it is this ferret's own (the stored tail below), and gives up otherwise, as before.
     }
     const tail = STORED_TAIL.exec(path);
     if (tail === null || whose.ferretId === undefined) return null;

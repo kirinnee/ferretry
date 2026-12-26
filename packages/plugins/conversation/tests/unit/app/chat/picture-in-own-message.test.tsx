@@ -398,3 +398,36 @@ describe('a message without a send record that names a large file', () => {
     ]);
   });
 });
+
+describe('a file that was only NAMED by a token is drawn as a card too', () => {
+  const list = (path: string): string =>
+    withFiles(
+      'see %attachment:att_9/My-clip.mov',
+      `- ${path} (video/quicktime) — You cannot look at this kind directly.`,
+    );
+  const mine = '/home/owner/.ferretry/state/sessions/s1/attachments/large/att_9/My-clip.mov';
+
+  it('is read although the record names other attached files, when the path is this ferret’s own', () => {
+    expect(readOwnMessageFiles(list(mine), { ferretId: 's1', attachmentIds: ['att_1'] })?.attachments).toEqual([
+      { filename: 'My-clip.mov', mime: 'video/quicktime', attachmentId: 'att_9' },
+    ]);
+  });
+
+  it('gives up on a path that is another ferret’s, as before', () => {
+    expect(
+      readOwnMessageFiles(list(mine.replace('/s1/', '/other/')), { ferretId: 's1', attachmentIds: ['att_1'] }),
+    ).toBeNull();
+  });
+
+  it('reads an attached file by its id and a named one by its path, in one list', () => {
+    const text = withFiles(
+      'both',
+      `- /home/owner/.ferretry/state/sessions/s1/attachments/att_1/a.png (image/png)\n- ${mine} (video/quicktime) — x`,
+    );
+    expect(
+      readOwnMessageFiles(text, { ferretId: 's1', attachmentIds: ['att_1'] })?.attachments.map(
+        file => file.attachmentId,
+      ),
+    ).toEqual(['att_1', 'att_9']);
+  });
+});

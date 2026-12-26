@@ -66,6 +66,8 @@ function FilePanel({
     file.size > ASK_ABOVE_BYTES ? { kind: 'ask' } : { kind: 'loading', loaded: 0 },
   );
   const [attempt, setAttempt] = useState(0);
+  // The browser may not play what it was given (an iPhone's HEVC, a codec it does not have): a black box would say nothing.
+  const [unplayable, setUnplayable] = useState(false);
   const loaded = useRef<Blob[]>([]);
   const panel = useRef<HTMLElement | null>(null);
   const kind = fileKindOf(file.mime);
@@ -202,16 +204,34 @@ function FilePanel({
               Try again
             </button>
           </div>
+        ) : unplayable && phase.text === undefined ? (
+          <div className="flex flex-col items-center gap-2 text-center">
+            <p className="m-0 text-sm" role="alert">
+              This browser cannot show this file.
+            </p>
+            <a
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-control border border-border-strong bg-surface-2 px-4 font-medium text-sm"
+              download={file.filename}
+              href={phase.url}
+            >
+              <Download aria-hidden="true" size={16} /> Download
+            </a>
+          </div>
         ) : phase.text !== undefined ? (
           <pre className="m-0 h-full w-full overflow-auto whitespace-pre-wrap break-words text-meta">{phase.text}</pre>
         ) : kind === 'image' ? (
-          <img alt={file.filename} className="max-h-full max-w-full object-contain" src={phase.url} />
+          <img
+            alt={file.filename}
+            className="max-h-full max-w-full object-contain"
+            onError={() => setUnplayable(true)}
+            src={phase.url}
+          />
         ) : kind === 'video' ? (
-          <video className="max-h-full max-w-full" controls src={phase.url}>
+          <video className="max-h-full max-w-full" controls onError={() => setUnplayable(true)} src={phase.url}>
             <track kind="captions" />
           </video>
         ) : kind === 'audio' ? (
-          <audio controls src={phase.url}>
+          <audio controls onError={() => setUnplayable(true)} src={phase.url}>
             <track kind="captions" />
           </audio>
         ) : (

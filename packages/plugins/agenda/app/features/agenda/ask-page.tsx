@@ -84,6 +84,7 @@ import {
   ReferenceSurfaceProvider,
   useFerretWorkspace,
   useOverlayOwnChat,
+  composeAttachmentReferences,
   useAttachmentReferences,
   useProjectReferences,
   useReferenceSurface,
@@ -173,8 +174,9 @@ function AskReferences({
   const surface = useMemo(
     () => ({
       ...(outer.projectReferenceResolver === undefined ? projects : {}),
-      ...(outer.surfaceReferenceResolver === undefined ? files : {}),
       ...agendaReferenceSurface(outer, facts),
+      // After the spread of `outer` above, or `outer`'s own resolver would win: the item's own ferret decides for its files.
+      ...composeAttachmentReferences(files, outer),
     }),
     [outer, facts, projects, files],
   );

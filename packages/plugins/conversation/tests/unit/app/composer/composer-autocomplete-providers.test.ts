@@ -65,6 +65,8 @@ type Catalogs = Partial<Record<ReferenceCatalogPrefix, readonly ReferenceCatalog
 /** A daemon whose providers answer `catalogs`; a prefix not listed is one nobody provides. */
 const catalogClient = (catalogs: Catalogs) =>
   fakeClient((call: RecordedCall) => {
+    // The chat's own files are one more read at the root; it is not a catalog and the rows below count catalogs.
+    if (call.route === CHAT_FILES_ROUTE) return { files: [] };
     const prefix = call.query.prefix as ReferenceCatalogPrefix;
     const supplied = catalogs[prefix];
     const entries = typeof supplied === 'function' ? supplied(call.query.q) : supplied;
@@ -78,6 +80,10 @@ const optionsOf = (
   const client = catalogClient(catalogs);
   return { daemon: daemonA, scope: scopeA, client, calls: client.calls, ...extra };
 };
+
+const CHAT_FILES_ROUTE = 'GET /v1/ferrets/:ferretId/attachments';
+const catalogCalls = (calls: readonly RecordedCall[]): readonly RecordedCall[] =>
+  calls.filter(call => call.route !== CHAT_FILES_ROUTE);
 
 const NO_TASKS: readonly ReferenceCatalogEntry[] = [];
 
@@ -172,8 +178,8 @@ describe('composer files provider', () => {
       providerA.candidates(context('@', 'same')),
       providerB.candidates(context('@', 'same')),
     ]);
-    expect(a.calls).toHaveLength(1);
-    expect(b.calls).toHaveLength(1);
+    expect(catalogCalls(a.calls)).toHaveLength(1);
+    expect(catalogCalls(b.calls)).toHaveLength(1);
     expect(resultA.candidates[0]?.id).not.toBe(resultB.candidates[0]?.id);
     expect(resultA.candidates[0]?.replacement).toBe('@same.ts');
     expect(resultB.candidates[0]?.replacement).toBe('@same.ts');
@@ -237,7 +243,7 @@ describe('composer files provider', () => {
     const options = optionsOf({ '@': [] });
     const provider = createFilesProvider(options);
     const result = await provider.candidates(context('@', 'a'.repeat(MAX_FILE_REFERENCE_QUERY_LENGTH + 1)));
-    expect(options.calls).toHaveLength(0);
+    expect(catalogCalls(options.calls)).toHaveLength(0);
     expect(result).toEqual({
       candidates: [],
       filterQuery: '',
@@ -246,7 +252,7 @@ describe('composer files provider', () => {
     });
     await provider.candidates(context('@', 'a'.repeat(MAX_FILE_REFERENCE_QUERY_LENGTH)));
     await provider.candidates(context('@', 'short'));
-    expect(options.calls).toHaveLength(1);
+    expect(catalogCalls(options.calls)).toHaveLength(1);
   });
 
   it('says so when a directory fills the 2,000-file bound, and not before', async () => {
@@ -663,6 +669,25 @@ describe('@ finds the files sent in this chat beside the folder’s files', () =
       append: 'space',
     });
     expect(result.candidates.some(candidate => candidate.replacement === '@notes.md')).toBe(true);
+  });
+
+  it('reads the folder and the chat’s files side by side, not one after the other', async () => {
+    const started: string[] = [];
+    let release: () => void = () => undefined;
+    const client = fakeClient((call: RecordedCall) => {
+      started.push(call.route);
+      if (call.route === 'GET /v1/ferrets/:ferretId/attachments') return { files: [stored()] };
+      return new Promise(done => {
+        release = () => done({ ferret: call.params.ferretId, prefix: '@', provided: true, entries: [] });
+      });
+    });
+    const provider = createFilesProvider({ daemon: daemonA, scope: scopeA, client });
+    const pending = provider.candidates(context('@', ''));
+    await new Promise(done => setTimeout(done, 20));
+    // The chat's list was asked while the folder's read was still going.
+    expect(started).toContain('GET /v1/ferrets/:ferretId/attachments');
+    release();
+    expect((await pending).candidates.map(candidate => candidate.group)).toContain('Files in this chat');
   });
 
   it('adds nothing inside a folder, and nothing when the list cannot be read', async () => {

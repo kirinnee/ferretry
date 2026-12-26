@@ -604,12 +604,14 @@ const filesProvider = (
         notice: FILE_REFERENCE_QUERY_TOO_LONG_NOTICE,
       };
     const { directory, leaf, selector } = splitFileReferenceQuery(query);
-    const entries = (await source.read('@', signal, directory)).filter(entry => childOf(directory, entry));
+    // The folder's files and the chat's own are read side by side, never one after the other.
+    const [read, chatFiles] = await Promise.all([
+      source.read('@', signal, directory),
+      directory === '' && !selector.suffix ? chatFileCandidates(scope, client, signal) : Promise.resolve([]),
+    ]);
+    const entries = read.filter(entry => childOf(directory, entry));
     const folderFiles = entries.flatMap(entry => fileCandidate(scope, entry, selector) ?? []);
-    const candidates =
-      directory === '' && !selector.suffix
-        ? [...(await chatFileCandidates(scope, client, signal)), ...folderFiles]
-        : folderFiles;
+    const candidates = [...chatFiles, ...folderFiles];
     const lineHelp = selector.suffix
       ? selector.complete
         ? undefined

@@ -31,9 +31,13 @@ talking about").
 - **Up to 4 MiB a file goes in one request; above it, in pieces.** A one-request upload or download over the relay is counted
   by the daemon, which holds its answer for the wait (at most 5 s). A file up to 20 MiB may wait on the device for a connection
   and is put aside after 2 breaks in a row; a larger one waits in the page and fails only after 8.
-- **Leaving the chat stops the sending but never deletes it.** Only a press on Cancel tells the computer to forget an upload;
-  the same file chosen again goes on where it was. Cancel while the file is being checked is answered "This file is already being
-  stored": it is kept, and is in the files of the chat.
+- **Leaving the chat changes nothing.** The files of a chat sit on a **shelf** outside the message box (`composer/attachment-shelf.ts`,
+  one per chat): the upload goes on while the app is open, and coming back shows the chip with its progress, also for a file that was
+  ready but not sent. Only these forget: a send that was taken (that chat's shelf), a press on Cancel (that file; the computer is told
+  to forget the upload), and a machine that is not paired any more (every shelf of it, stopped). The three uploads at once count per
+  machine, not per chat. A page that is closed loses its shelf (it is memory of the page); the same file chosen again then goes on
+  where it was. Cancel while the file is being checked is answered "This file is already being stored": it is kept, and is in the
+  files of the chat.
 - **Rights are exactly today's** (the same capability, the same actions, one audit record at the finish).
 
 ## The pace over the relay
@@ -67,7 +71,8 @@ up and down, and says with every answer when the next piece may come.
 A sent file shows under its message as a card. For a **large** file (above 32 MiB) the card shows its name, its kind and its size,
 and **Open**; it loads nothing by itself (the old one-request route does not have a large file). The card learns "large" and the
 size from the list of the chat's files (one read per chat, shared, quiet), never from a new field of the message, so an older app
-still reads the message. A file up to 32 MiB is drawn as it always was.
+still reads the message. A file up to 32 MiB is drawn as it always was, and **a picture never waits for that list**: until the list
+answers, a message's files are drawn as they always were, and the card of a large file takes their place when the list says "large".
 
 A press on a file chip, on a card's **Open**, or on a row of "Files in this chat" opens it **beside the chat**:
 
@@ -86,11 +91,28 @@ what was loaded. Each loaded piece is a Blob, so the browser may keep it on its 
 100 MB asks before it loads ("then shown", or "then you can save it" for a kind that is only downloaded). Over a relay the load goes
 at the pace above. The service worker is not touched: a range request from a media element is not answered.
 
+A clip or a song the **browser cannot play** (an iPhone's HEVC in many browsers) says "This browser cannot show this file." with
+**Download**, never a black box; a picture the browser cannot draw says the same.
+
 **A break** asks for the same piece again after a wait (five times in a row on one piece), then the panel says why and offers
 **Try again**, which goes on from what is already loaded. Closing the panel stops the load and makes no address for it.
 
 **The panel on a phone:** the header clears the status bar and the bottom clears the home bar; Back and Escape close it, the focus
 goes to the panel and returns to what was pressed; going to another page closes it.
+
+## A connection lost on the way
+
+A daemon restart, or a line lost while a request is on its way, ends a request with "The connection to this machine was lost before
+it answered." (status 0, carrier outage). It is **a moment, not a final no**: an upload goes on from the piece the computer says it
+holds, a load asks for the same piece again, and a small photo with no connection waits for it (the outbox), exactly like a dropped
+connection. Only an answer of the daemon itself with a reason is final.
+
+## A file that is only named
+
+A message that names a stored file with `%attachment:<id>/<name>` but did not attach it carries no path, so an agent that lost the
+chat to a summary could not find the file again. The send therefore adds, to the list of files under the message, **one line per
+different file the words name and that is not attached** — at most 20, only files of THIS ferret that are really there. A token that
+finds nothing stays plain text and refuses nothing. The app draws such a path as a card when it is the ferret's own stored file.
 
 ## Declared gaps
 
@@ -99,8 +121,8 @@ goes to the panel and returns to what was pressed; going to another page closes 
 - The relay line ("This goes over the relay. Another connection can be faster.") is a sentence, not yet a link to the
   machine's Connection panel.
 - The relay day count is per daemon process and per computer; two daemons on one computer count apart.
-- A file another device sent is listed after the next read, not at once. The list has icons, no thumbnails. `@` does not yet
-  complete a file by part of its name; the + menu's list does.
+- A file another device sent is listed after the next read, not at once. The list has icons, no thumbnails. `@` and a part of a name
+  finds the chat's files at the top of its menu, beside the folder's files; inside a folder it adds nothing.
 - A **fork** copies no large file: its notice says "2 large files (6.4 GB) stay with the first chat." The Agenda's own page
   proves `%attachment:` for the ferret an item is from. In the gallery's picture viewer, swiping through a message's pictures can
   still reach a large picture, which only its card opens.

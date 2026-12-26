@@ -4,6 +4,7 @@ import {
   type ReferenceProof,
   type ReferenceProofView,
   referenceProofHookName,
+  composeAttachmentReferences,
   useAttachmentReferences,
   useProjectReferences,
   useReferenceProof,
@@ -260,7 +261,7 @@ describe('useAttachmentReferences (a page that is not the chat: the Agenda)', ()
         <Props ferret="f1" />
       </WithAppHooks>,
     );
-    expect(props.surfaceReferenceResolver?.({ surface: 'attachment', key })).toEqual({
+    expect(props.surfaceReferenceResolver?.({ kind: 'surface', surface: 'attachment', key })).toEqual({
       state: 'open',
       daemonId: 'd1',
       sessionId: 'f1',
@@ -268,10 +269,12 @@ describe('useAttachmentReferences (a page that is not the chat: the Agenda)', ()
       key,
       label: 'My clip.mov',
     });
-    expect(props.surfaceReferenceResolver?.({ surface: 'attachment', key: 'att_x/none.bin' })).toEqual({
-      state: 'closed',
-    });
-    expect(props.surfaceReferenceResolver?.({ surface: 'terminal', key: 'dev' })).toBeUndefined();
+    expect(props.surfaceReferenceResolver?.({ kind: 'surface', surface: 'attachment', key: 'att_x/none.bin' })).toEqual(
+      {
+        state: 'closed',
+      },
+    );
+    expect(props.surfaceReferenceResolver?.({ kind: 'surface', surface: 'terminal', key: 'dev' })).toBeUndefined();
     props.onSurfaceOpen?.({ state: 'open', daemonId: 'd1', sessionId: 'f1', surface: 'attachment', key } as never);
     expect(opened).toEqual([key]);
   });
@@ -283,5 +286,43 @@ describe('useAttachmentReferences (a page that is not the chat: the Agenda)', ()
       </WithAppHooks>,
     );
     expect(props).toEqual({});
+  });
+});
+
+describe('composeAttachmentReferences (an Agenda item from ferret X over the chat of ferret Y)', () => {
+  const key = `att_${'ab'.repeat(32)}/clip.mov`;
+  const mine = {
+    surfaceReferenceResolver: () =>
+      ({ state: 'open', daemonId: 'd1', sessionId: 'X', surface: 'attachment', key }) as never,
+    onSurfaceOpen: () => void opened.push('mine'),
+  };
+  const opened: string[] = [];
+  const outer = {
+    // Y's own resolver: it would strike X's file through.
+    surfaceReferenceResolver: (lookup: { surface: string }) =>
+      lookup.surface === 'attachment'
+        ? ({ state: 'closed' } as const)
+        : ({ state: 'open', surface: lookup.surface } as never),
+    onSurfaceOpen: () => void opened.push('outer'),
+  };
+
+  test('the item’s own ferret decides for an attachment; everything else goes to the outer surface', () => {
+    const composed = composeAttachmentReferences(mine, outer);
+    expect(composed.surfaceReferenceResolver?.({ kind: 'surface', surface: 'attachment', key })).toMatchObject({
+      state: 'open',
+      sessionId: 'X',
+    });
+    expect(composed.surfaceReferenceResolver?.({ kind: 'surface', surface: 'terminal', key: 'dev' })).toMatchObject({
+      state: 'open',
+      surface: 'terminal',
+    });
+    opened.length = 0;
+    composed.onSurfaceOpen?.({ surface: 'attachment', key } as never);
+    composed.onSurfaceOpen?.({ surface: 'terminal', key: 'dev' } as never);
+    expect(opened).toEqual(['mine', 'outer']);
+  });
+
+  test('an item with no ferret of its own leaves the outer surface as it was', () => {
+    expect(composeAttachmentReferences({}, outer)).toEqual({});
   });
 });

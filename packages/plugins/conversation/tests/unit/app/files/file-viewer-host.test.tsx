@@ -178,6 +178,20 @@ describe('the file panel', () => {
     expect(textOfPanel()).toContain('Download');
   });
 
+  test('a clip the browser cannot play says so and offers Download, never a black box', async () => {
+    const client = fakeClient({ [ROUTE]: ({ headers }) => bytesFor(headers) });
+    await open(client, file({ mime: 'video/mp4', filename: 'iphone.mov' }));
+    const video = panel()?.querySelector('video');
+    expect(video).not.toBeNull();
+    await interact(() => {
+      video?.dispatchEvent(new Event('error'));
+    });
+    await settle();
+    expect(panel()?.querySelector('video')).toBeNull();
+    expect(textOfPanel()).toContain('This browser cannot show this file.');
+    expect(panel()?.querySelector('a[download]')).not.toBeNull();
+  });
+
   test('Escape closes it, and the X is clear of the phone’s status bar', async () => {
     const client = fakeClient({ [ROUTE]: ({ headers }) => bytesFor(headers) });
     await open(client, file({ mime: 'image/png', filename: 'a.png' }));

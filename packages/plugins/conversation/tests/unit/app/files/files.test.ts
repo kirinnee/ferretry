@@ -112,6 +112,28 @@ describe('loading a stored file whole, in ranges', () => {
     });
   });
 
+  test('a connection lost on the way asks for the same piece again, and the load goes on', async () => {
+    let tries = 0;
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes': () => {
+        tries += 1;
+        if (tries <= 2)
+          throw new DaemonCallError(
+            0,
+            'carrier_outage',
+            'The connection to this machine was lost before it answered.',
+            undefined,
+            true,
+          );
+        return new Uint8Array(10);
+      },
+    });
+    const waits: number[] = [];
+    const parts = await readStoredFile(client, 'F1', ID, 10, { wait: async ms => void waits.push(ms) });
+    expect(parts.reduce((sum, part) => sum + part.size, 0)).toBe(10);
+    expect(waits).toHaveLength(2);
+  });
+
   test('a piece the daemon says is too fast is asked for again after a wait; a full day ends it in the daemon’s sentence', async () => {
     let tries = 0;
     const client = fakeClient({

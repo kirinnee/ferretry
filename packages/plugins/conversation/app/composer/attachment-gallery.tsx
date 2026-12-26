@@ -553,8 +553,7 @@ const LargeOrSmall = ({
   children: ReactNode;
 }) => {
   const found = useStoredFileOf(attachment.ferretId, attachment.attachmentId);
-  if (found.state === 'pending')
-    return <span aria-hidden="true" className="block h-12 w-32 rounded-control bg-surface-2" />;
+  // While the list is not read the card is drawn as today (one small 404 for a large file does no harm); a picture never waits for it.
   if (found.state === 'ready' && found.file?.large === true)
     return <LargeFileCard attachment={attachment} daemon={daemon} file={found.file} />;
   return <>{children}</>;
