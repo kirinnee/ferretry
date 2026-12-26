@@ -36,11 +36,17 @@ interface Script {
   cgroup?: string;
   stderr?: string;
   orphanPid?: string;
+  /** What `session/new` and `resume` list as models (`models` of the answer). */
+  models?: { currentModelId?: string; availableModels?: unknown[] };
+  /** How `session/set_config_option` answers: `echo` the options now current, `empty` an empty result, `other` keep a different model, `error` an error (the default is an empty result). */
+  setAnswer?: 'echo' | 'empty' | 'other' | 'error';
   prompts: Record<string, unknown>[][];
 }
 const script = JSON.parse(readFileSync(join(process.cwd(), 'script.json'), 'utf8')) as Script;
 const SESSION = script.session ?? 'sess-1';
 let promptIndex = 0;
+/** The options the agent holds now, as `session/set_config_option` answered them. */
+const current: Record<string, string> = {};
 let nextId = 1000;
 let cancel: () => void = () => undefined;
 const waiting = new Map<string | number, (result: unknown) => void>();
@@ -132,7 +138,8 @@ function handle(message: {
           id,
           error: { code: script.newErrorCode ?? -32000, message: `cannot start: ${JSON.stringify(params)}` },
         });
-      else send({ id, result: { sessionId: SESSION } });
+      else
+        send({ id, result: { sessionId: SESSION, ...(script.models === undefined ? {} : { models: script.models }) } });
       break;
     case 'session/resume':
     case 'session/load':
@@ -156,7 +163,8 @@ function handle(message: {
             () => send({ method: 'session/update', params: { sessionId: SESSION, update: late.update } }),
             late.after,
           );
-      if (script.resumePermission === undefined) send({ id, result: {} });
+      if (script.resumePermission === undefined)
+        send({ id, result: script.models === undefined ? {} : { models: script.models } });
       else {
         const requestId = nextId++;
         const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
@@ -172,9 +180,19 @@ function handle(message: {
         });
       }
       break;
-    case 'session/set_config_option':
-      send({ id, result: {} });
+    case 'session/set_config_option': {
+      const configId = params?.configId as string;
+      const value = params?.value as string;
+      if (script.setAnswer === 'error') send({ id, error: { code: -32601, message: 'method not found' } });
+      else if (script.setAnswer === 'echo' || script.setAnswer === 'other') {
+        current[configId] = script.setAnswer === 'other' && configId === 'model' ? 'kept-model' : value;
+        send({
+          id,
+          result: { configOptions: Object.entries(current).map(([name, held]) => ({ id: name, currentValue: held })) },
+        });
+      } else send({ id, result: {} });
       break;
+    }
     case 'session/prompt':
       void runPrompt(id as string | number);
       break;

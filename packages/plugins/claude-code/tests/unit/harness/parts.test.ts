@@ -83,6 +83,7 @@ describe('the Claude harness parts', () => {
       deliver: true,
       deliveryChannel: true,
       dialogs: true,
+      directSwitch: true,
       discover: true,
       exportConversation: true,
       packConversation: true,
