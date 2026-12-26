@@ -58,7 +58,7 @@ describe('the landing page', () => {
 
   it('names the programs that work today, and the early ones as early', () => {
     // whitespace between tags is the formatter's business, not the page's
-    const tight = page.replace(/>\s+</g, '><');
+    const tight = page.replace(/\s+>/g, '>').replace(/>\s+</g, '><');
     expect(tight).toMatch(
       /<p class="w1"><b>Works with<\/b><span class="chip">Claude Code<\/span><span class="chip">Codex<\/span><span class="chip">Ferretry’s own agent<\/span>/,
     );
