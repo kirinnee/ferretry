@@ -482,6 +482,34 @@ describe('the Inbox', () => {
     await click(root, '[data-ask="A1"] [data-topic-chip]');
     expect(opened.asks).toEqual(['lead/A40']);
   });
+
+  it('leaves the topic out of the quiet line when it is the item’s own title, and still reaches it from the row’s menu', async () => {
+    const topic = row(40, { type: 'topic', title: 'Approve the spec', from: 'lead' });
+    const { root, opened } = await draw({ open: OPEN, topics: [topic] }, world => {
+      world.daemon.routes = {
+        'GET /v1/topics/:id': init => ({ id: init.params?.id, agendas: [{ id: 'A1', state: 'open' }] }),
+      };
+    });
+    // A1 is titled "Approve the spec" too: the row would say it twice.
+    expect(root.querySelector('[data-ask="A1"] [data-topic-chip]')).toBeNull();
+    await click(root, '[data-ask="A1"] [data-row-more]');
+    await click(document, '[data-menu-key="topic"]');
+    expect(opened.asks).toEqual(['lead/A40']);
+  });
+
+  it('says "Open topic: <name>" in the menu of a row that has a topic, and nowhere else', async () => {
+    const topic = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
+    const { root } = await draw({ open: OPEN, topics: [topic] }, world => {
+      world.daemon.routes = {
+        'GET /v1/topics/:id': init => ({ id: init.params?.id, agendas: [{ id: 'A1', state: 'open' }] }),
+      };
+    });
+    await click(root, '[data-ask="A1"] [data-row-more]');
+    expect(document.querySelector('[data-menu-key="topic"]')?.textContent).toContain('Open topic: Phone file speed');
+    await click(document, '[data-menu-key="open"]');
+    await click(root, '[data-ask="A6"] [data-row-more]');
+    expect(document.querySelector('[data-menu-key="topic"]')).toBeNull();
+  });
 });
 
 describe('the search box', () => {

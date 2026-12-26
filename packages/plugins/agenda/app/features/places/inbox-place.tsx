@@ -92,7 +92,16 @@ export function InboxPlace({
     unsent.get(id) ?? kept.findLast(each => each.itemId === id)?.message;
   const sending = useRef(new Set<string>());
   // No answer in the menu: an Inbox row has its one-tap answer on its face.
-  const { doorOf, menu } = useRowMenu({ runtime, held: showing.list.held, onOpen, rowsTell: true });
+  const { doorOf, menu } = useRowMenu({
+    runtime,
+    held: showing.list.held,
+    onOpen,
+    rowsTell: true,
+    topicOf: row => {
+      const found = topicRows.get(topics.topicOfAgenda.get(row.id) ?? '');
+      return found === undefined ? undefined : { title: found.title, open: () => onOpenTopic(found) };
+    },
+  });
   // An answered row is gone at once and the next one slides under the thumb.
   const [fresh, moved] = useFresh(() => false);
   // An answer refused because its round was rewritten: the button drawn for the old one goes, and the row's round is read again.

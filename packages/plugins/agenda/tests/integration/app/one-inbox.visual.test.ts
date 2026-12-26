@@ -63,7 +63,8 @@ describe('the one inbox', () => {
           });
           expect(box?.height ?? 999, `a row is at most 84 px high: ${box?.parts}`).toBeLessThanOrEqual(84);
           const target = await page.evaluate(
-            ({ x, y }) => document.elementFromPoint(x, y)?.closest('.fy-ask-row__open, .fy-inbox-row') !== null,
+            ({ x, y }) =>
+              document.elementFromPoint(x, y)?.closest('button')?.classList.contains('fy-ask-row__open') === true,
             { x: box?.x ?? 0, y: box?.y ?? 0 },
           );
           expect(target, 'the middle of a row is its open button').toBe(true);
