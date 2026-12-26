@@ -247,3 +247,32 @@
     flex-direction: column;
   }
 }
+
+/* round fixes: grid items may shrink; a pair's figures start at the same top */
+.part-copy,
+.part-scene,
+.scene,
+.scene figure {
+  min-width: 0;
+}
+.part-copy .cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: clamp(14px, 3vh, 26px);
+}
+.pair {
+  align-items: flex-start;
+}
+.pair .arrow {
+  align-self: center;
+}
+.scene.pairs {
+  justify-content: flex-start;
+}
+@media (max-width: 760px) {
+  .part-copy .cta .btn {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
