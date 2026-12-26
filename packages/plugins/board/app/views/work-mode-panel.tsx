@@ -51,20 +51,22 @@ export function createWorkModePanel(runtime: BoardRuntime) {
     // Nothing is drawn until it is known whether this ferret is a helper (a helper follows its lead and shows no switch).
     if (subject === undefined || helper !== false) return null;
     return (
-      <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui" data-session-action-item="work">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={on === true}
-          checked={on === true}
-          disabled={on === undefined}
-          onChange={event => flip(event.target.checked)}
-        />
-        <ListChecks size={15} aria-hidden="true" />
-        Work
-        <span className="text-meta text-muted">{on === undefined ? '' : on ? 'On' : 'Off'}</span>
-        {line === '' ? null : <span className="text-meta text-muted">{line}</span>}
-      </label>
+      <div data-session-action-item="work">
+        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-checked={on === true}
+            checked={on === true}
+            disabled={on === undefined}
+            onChange={event => flip(event.target.checked)}
+          />
+          <ListChecks className="shrink-0" size={15} aria-hidden="true" />
+          Work
+          <span className="text-meta text-muted">{on === undefined ? '' : on ? 'On' : 'Off'}</span>
+        </label>
+        {line === '' ? null : <p className="pb-1 text-meta text-muted">{line}</p>}
+      </div>
     );
   };
 }

@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import { TopicMark } from '../shell.ts';
 import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
 
 const why = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
@@ -51,20 +52,23 @@ export function createTopicsModePanel(client: PluginClient) {
     // Nothing is drawn until it is known whether this ferret is a helper.
     if (subject === undefined || helper !== false) return null;
     return (
-      <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui" data-session-action-item="topics">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={on === true}
-          checked={on === true}
-          disabled={on === undefined}
-          onChange={event => flip(event.target.checked)}
-        />
-        Topics
-        <span className="text-meta text-muted">{on === undefined ? '' : on ? 'On' : 'Off'}</span>
-        <span className="text-meta text-muted">Off also means it asks you before it merges.</span>
-        {line === '' ? null : <span className="text-meta text-muted">{line}</span>}
-      </label>
+      <div data-session-action-item="topics">
+        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-checked={on === true}
+            checked={on === true}
+            disabled={on === undefined}
+            onChange={event => flip(event.target.checked)}
+          />
+          <TopicMark size={14} />
+          Topics
+          <span className="text-meta text-muted">{on === undefined ? '' : on ? 'On' : 'Off'}</span>
+        </label>
+        <p className="text-meta text-muted">Off also means it asks you before it merges.</p>
+        {line === '' ? null : <p className="pb-1 text-meta text-muted">{line}</p>}
+      </div>
     );
   };
 }

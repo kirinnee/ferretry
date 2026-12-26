@@ -179,7 +179,7 @@ export default definePlugin({
     panels: [
       // The topics of ONE ferret, beside its chat: a tab of the side panel, and on a phone of the row on top.
       panel('ferret.side', { id: 'topic', order: 9 }),
-      panel(CONVERSATION_MODES_SLOT, { id: 'ferret-topics-mode', order: 30 }),
+      panel(CONVERSATION_MODES_SLOT, { id: 'ferret-topics-mode', order: 21 }),
       // A page of a topic inside an item of the Agenda (its `from-topic` tab).
       panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 }),
     ],
