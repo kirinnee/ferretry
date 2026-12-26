@@ -59,6 +59,62 @@ describe('the stop store over the real state port: stops.json keeps its shape, t
     expect(notes.length).toBeGreaterThan(0);
   });
 
+  test('A5: a damaged small file is made again at the first look, said ONCE, and the facts of the next report are kept', async () => {
+    const state = wardenState();
+    const notes: string[] = [];
+    const store = new StateStops(state, message => notes.push(message));
+    await store.write(memoryOf(stop()));
+    state.folder.plant(WARDEN_STOP_CHAINS, 'rubbish');
+
+    const first = parseStopsMemory(await store.read());
+    await store.read();
+    await store.read();
+    await store.write(first);
+    await store.write(memoryOf(stop()));
+
+    expect(notes).toHaveLength(1);
+    expect(state.folder.raw(WARDEN_STOP_CHAINS)).toContain('ended|login-a|3');
+    expect(parseStopsMemory(await store.read()).points['warden:ended:made-up']?.stop.tellLeads).toBe('ended|login-a|3');
+    expect(notes).toHaveLength(1);
+  });
+
+  test('A5: a damaged small file that cannot be made again is said once, not at every look, and never holds up a stop', async () => {
+    const state = wardenState();
+    const notes: string[] = [];
+    const store = new StateStops(state, message => notes.push(message));
+    await store.write(memoryOf(stop()));
+    state.folder.plant(WARDEN_STOP_CHAINS, 'rubbish');
+    (state as { remove: unknown }).remove = async () => {
+      throw new Error('read-only folder');
+    };
+
+    for (let look = 0; look < 5; look += 1) await store.write(parseStopsMemory(await store.read()));
+
+    expect(Object.keys(parseStopsMemory(await store.read()).points)).toEqual(['warden:ended:made-up']);
+    expect(notes).toHaveLength(1);
+  });
+
+  test('A5: a fault that may pass by itself (io) or a newer build's file (higher_format) is never removed, only said once', async () => {
+    for (const reason of ['io', 'higher_format'] as const) {
+      const state = wardenState();
+      const notes: string[] = [];
+      const store = new StateStops(state, message => notes.push(message));
+      await store.write(memoryOf(stop()));
+      let removed = 0;
+      (state as { remove: unknown }).remove = async () => void (removed += 1);
+      const real = state.read.bind(state);
+      (state as { read: unknown }).read = async (file: { path: string }, ...rest: unknown[]) =>
+        file.path === 'stop-chains.json'
+          ? { ok: false, error: { file: 'warden/stop-chains.json', reason, sentence: `the file is ${reason}` } }
+          : await (real as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
+
+      for (let look = 0; look < 4; look += 1) await store.read();
+
+      expect(removed).toBe(0);
+      expect(notes).toEqual([`the file is ${reason}`]);
+    }
+  });
+
   test('a small file that cannot be read (the port throws for it) is one line in the journal and the stops are read without facts', async () => {
     const state = wardenState();
     const notes: string[] = [];
