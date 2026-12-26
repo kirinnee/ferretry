@@ -44,9 +44,9 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
   const before = tab.viewportSize();
   if (variant.width >= 600) await tab.setViewportSize({ width: 1280, height: 720 });
   await new Promise(resolve => setTimeout(resolve, 400));
-  // How far the page's own scroll box is taller than its window (0 = it fits without scrolling), kept beside the pictures.
+  // How far the shell's main column (the box that scrolls) is taller than its window (0 = it fits without scrolling), kept beside the pictures.
   const over = await tab.evaluate(() => {
-    const box = document.querySelector<HTMLElement>('.fy-spf__main');
+    const box = document.querySelector<HTMLElement>('.fy-main');
     return box === null ? -1 : box.scrollHeight - box.clientHeight;
   });
   await appendFile(`${shotsDir}/fit.txt`, `${variant.width} ${name} over=${over}\n`);
