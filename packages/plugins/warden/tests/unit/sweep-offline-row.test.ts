@@ -305,7 +305,43 @@ describe('the waiting row, while the internet is away', () => {
         .map(row => row.sessionId)
         .sort(),
     ).eql(['s1', 's2']);
-    await w.rounds(2);
+    await w.rounds(3);
+    should(w.waiting()).have.length(2);
+    should(w.resumed).eql([]);
+  });
+
+  it('should write the row once the end line is written, though the first round found none (or only an older stop)', async () => {
+    let events: readonly ReviveEvent[] = [];
+    const older: ReviveEvent = { type: 'session.exited', time: at(-30), data: { status: 'stopped' } };
+    const w = await world({ restarted: false, readEvents: async () => events });
+    await w.rounds(1);
+    events = [older];
+    await w.rounds(1);
+    should(w.waiting()).eql([]);
+    should(Object.keys(w.subject.state().revive?.refused ?? {})).eql([]);
+    events = [older, gone];
+    await w.rounds(1);
+    should(
+      w
+        .waiting()
+        .map(row => row.sessionId)
+        .sort(),
+    ).eql(['s1', 's2']);
+    await w.rounds(3);
+    should(w.waiting()).have.length(2);
+  });
+
+  it('should write no second row when the row came first and the ledger gets the ferret after it', async () => {
+    const w = await world({ ledger: true, handoff: 'later', restarted: false });
+    await w.rounds(1);
+    should(
+      w
+        .waiting()
+        .map(row => row.sessionId)
+        .sort(),
+    ).eql(['s1', 's2']);
+    await w.handOver();
+    await w.rounds(3);
     should(w.waiting()).have.length(2);
     should(w.resumed).eql([]);
   });
