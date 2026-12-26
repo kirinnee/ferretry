@@ -114,12 +114,25 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 
 An Ubuntu desktop has no `curl`; there the same line starts with `wget -nv -O-` in place of `curl` and its options.
 
-- **After v5.0.0 exists** a preview machine reports 5.0.0 as well, and is offered 5.0.1: it moves to the release by running the release's install line once (the installer with `VERSION=v<version>`, as on the get-started page), because the preview is unsigned and not on any package manager.
+- **After v5.0.0 exists** it takes the release by the same press ([From the preview to the release](#from-the-preview-to-the-release)).
 - **It takes the newest one by `fy update`, or by one press in the app** ([below](#one-press-on-the-preview)). The updater of releases is no part of
   that: a preview has no signature for it to check, and the binaries report `5.0.0`, so it reads the stable list of its own major and finds nothing.
 - **No updater names it.** v4's checks read `releases/latest`, which never lists a pre-release (`parseGitHubLatestRelease` drops `prerelease: true`).
   The tag is not `v<semver>`, so the 5.0 readers (`parseGitHubNewestRelease`, `parseGitHubNewestTag`) skip it through `VersionSchema`.
 - **Which build you hold** is the commit the installer printed; `preview.txt` on the release page names the current one.
+
+### From the preview to the release
+
+Nobody installs anew. When a stable 5.x release is public and its app is live, the release's own files take the place of the test build on the page
+`v5-preview` (`preview.sh release`), and `preview.txt` says `release=v5.0.0`. To a computer that follows the preview it is simply a newer build: the
+button and `fy update` take it, with the copy and the way back of every update.
+
+- **From then on it follows the releases.** The programs it took are the release's own and do not call themselves a preview, so the updater of releases,
+  with its signature, does every later update.
+- **What it trusts for this one step** is what it trusted for every preview: GitHub over TLS and the checksums, no signature.
+- **A computer that was off for longer** finds the newest 5.x release there: each one replaces the files again.
+- **A Nix profile entry on `rebuild/preview`** moves when that branch does; a person of the project pushes it to the release's commit
+  ([the release's steps](standards/semantic-release/index.md#from-v500-on-the-test-app-gets-no-updates-of-its-own)). Such an entry goes on following the branch.
 
 ### One press on the preview
 
@@ -884,17 +897,17 @@ explicit yes, and never on a timer.**
   `classifyHarnessInstall` (`packages/protocol/src/lib/harness-update.ts`) adds only what a harness has
   and the daemon does not.
 
-| method             | recognised by (on the resolved path unless said)                                      | update                                                                               | rollback                         |
-| ------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------- |
-| Homebrew cask      | `…/Caskroom/<cask>/`                                                                  | **self**: `brew update`, `brew upgrade --cask <cask>`                                | none (declared GAP)              |
-| nix profile        | a store path reached through the user's profile, held by a profile element            | **self**: resolve/guard the locked revision, install it, then remove the old element | `nix profile rollback`           |
-| nix shell          | the launched path is itself a store path                                              | **manual**: `nix profile install nixpkgs#<attr>`                                     | —                                |
-| Nix module         | home-manager / nix-darwin / NixOS, told apart exactly as for the daemon               | **manual**: `nix flake update nixpkgs`, then the ONE switch command                  | —                                |
-| npm global         | `…/lib/node_modules/<package>/` — the prefix is reported, and nvm/fnm/asdf/mise named | **self**: `<prefix>/bin/npm install -g --prefix <prefix> <pkg>@<v>`                  | the same install of the previous |
-| pnpm / Bun / Volta | `pnpm/global`, `.bun/install/global`, or a launched path under `.volta`               | **self**: `pnpm add -g`, `bun add -g`, `volta install` `<pkg>@<v>`                   | the same install of the previous |
-| Homebrew formula   | `…/Cellar/<formula>/`                                                                 | **self**: `brew update`, `brew upgrade <formula>`                                    | none                             |
-| Claude installer   | `~/.local/share/claude/…` (Claude Code only)                                          | **self**: `claude update`, or `claude install <v>` for a chosen one                  | `claude install <previous>`      |
-| standalone         | anything else                                                                         | **manual**: Claude's `install.sh`, or Codex's release / npm                          | —                                |
+| method             | recognised by (on the resolved path unless said)                                      | update                                                                                              | rollback                         |
+| ------------------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Homebrew cask      | `…/Caskroom/<cask>/`                                                                  | **self**: `brew update`, `brew upgrade --cask <cask>`                                               | none (declared GAP)              |
+| nix profile        | a store path reached through the user's profile, held by a profile element            | **self**: resolve/guard the locked revision, install it, then remove the old element                | `nix profile rollback`           |
+| nix shell          | the launched path is itself a store path                                              | **manual**: `nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#<attr>` | —                                |
+| Nix module         | home-manager / nix-darwin / NixOS, told apart exactly as for the daemon               | **manual**: `nix flake update nixpkgs`, then the ONE switch command                                 | —                                |
+| npm global         | `…/lib/node_modules/<package>/` — the prefix is reported, and nvm/fnm/asdf/mise named | **self**: `<prefix>/bin/npm install -g --prefix <prefix> <pkg>@<v>`                                 | the same install of the previous |
+| pnpm / Bun / Volta | `pnpm/global`, `.bun/install/global`, or a launched path under `.volta`               | **self**: `pnpm add -g`, `bun add -g`, `volta install` `<pkg>@<v>`                                  | the same install of the previous |
+| Homebrew formula   | `…/Cellar/<formula>/`                                                                 | **self**: `brew update`, `brew upgrade <formula>`                                                   | none                             |
+| Claude installer   | `~/.local/share/claude/…` (Claude Code only)                                          | **self**: `claude update`, or `claude install <v>` for a chosen one                                 | `claude install <previous>`      |
+| standalone         | anything else                                                                         | **manual**: Claude's `install.sh`, or Codex's release / npm                                         | —                                |
 
 **A store path is asked before the npm layout**, because nixpkgs' `claude-code` is itself a
 `lib/node_modules/@anthropic-ai/claude-code` inside the store. A module install reports the flake

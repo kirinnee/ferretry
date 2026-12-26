@@ -232,8 +232,8 @@ describe.concurrent('the hosted app has two ways in, and only two', () => {
       'publish-build without its status function',
       (t: string) =>
         t.replace(
-          "&& !failure() && !cancelled() && needs.gate.result == 'success' && needs.public-build.result == 'success'",
-          "&& needs.gate.result == 'success' && needs.public-build.result == 'success'",
+          "&& !failure() && !cancelled() && needs.gate.result == 'success' && (needs.public-build.result == 'success'",
+          "&& needs.gate.result == 'success' && (needs.public-build.result == 'success'",
         ),
       'every job with a skippable job in its ancestry must have !failure() && !cancelled()',
     ],

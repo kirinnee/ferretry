@@ -322,6 +322,60 @@ describe('preview.sh publish', () => {
     expect(order.slice(1).every(call => call.startsWith('release upload'))).toBe(true);
   });
 
+  describe('a stable release takes the page over', () => {
+    const release = (options: { readonly wrong?: string } = {}) => {
+      const { dir, old, next } = repository();
+      const state = stub(dir);
+      published(state, old, ['fy_old_thing.deb']);
+      const stable = join(state, 'stable');
+      mkdirSync(stable);
+      const sums = ARCHIVES.map(name => {
+        writeFileSync(join(stable, name), `release ${name}`);
+        const sum = new Bun.CryptoHasher('sha256').update(`release ${name}`).digest('hex');
+        return `${name === options.wrong ? '0'.repeat(64) : sum}  ${name}`;
+      });
+      writeFileSync(join(stable, 'checksums.txt'), `${sums.join('\n')}\n${'1'.repeat(64)}  fy_5.0.1.rpm\n`);
+      const env = { GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '9', GH_STATE: state };
+      const out = join(dir, 'out');
+      const take = (tag = 'v5.0.1', sha = next) => bash(dir, ['release', tag, out], { ...env, GITHUB_SHA: sha });
+      return { dir, old, next, state, out, take, env };
+    };
+
+    test('its own archives, and a preview.txt whose stamp every follower compares', () => {
+      const { dir, next, state, out, take } = release();
+      expect(take().code).toBe(0);
+      const preview = readFileSync(join(out, 'preview.txt'), 'utf8');
+      expect(preview).toContain(`commit=${next}\nstamp=${git(dir, 'log', '-1', '--format=%ct')}\nversion=5.0.1\n`);
+      expect(preview).toEndWith('release=v5.0.1\n');
+      expect(readFileSync(join(out, ARCHIVES[0] ?? ''), 'utf8')).toBe(`release ${ARCHIVES[0]}`);
+      expect(publish(dir, out, next, state).code).toBe(0);
+      expect(assetNames(state)).toEqual(['checksums.txt', 'install.sh', 'preview.txt', ...ARCHIVES].sort());
+      expect(readFileSync(join(state, 'body'), 'utf8')).toContain('now holds the release `v5.0.1`, not a test build');
+      expect(readFileSync(join(state, 'body'), 'utf8')).toContain(`accepted-commit: ${next}\n`);
+      const edited = calls(state).find(call => call.startsWith('release edit')) ?? '';
+      expect(edited).toContain('--prerelease --latest=false');
+      expect(edited).toContain('--title v5.0.1, for computers that followed the 5.0 preview');
+    });
+
+    test('it must be on main, not on rebuild/5.0-after', () => {
+      const { dir, next, state, out, take } = release();
+      expect(take().code).toBe(0);
+      expect(publish(dir, out, next, state, { BRANCH_STATUS: 'diverged' }).code).toBe(0);
+      const done = publish(dir, out, next, state, { MAIN_STATUS: 'diverged' });
+      expect([done.code, done.err]).toEqual([1, expect.stringContaining('is not on main')]);
+    });
+
+    test('a file that is not the one of its checksum, a candidate, or a checkout of other code: nothing is made', () => {
+      const wrong = release({ wrong: ARCHIVES[1] ?? '' });
+      expect(wrong.take().err).toContain(`${ARCHIVES[1]} of v5.0.1 is missing or is not the one of its checksum`);
+      expect(existsSync(wrong.out)).toBe(false);
+      const it = release();
+      expect(it.take('v5.0.1-rc.1').err).toContain('is not a stable release');
+      expect(it.take('v5.0.1', it.old).err).toContain('this checkout is not v5.0.1');
+      expect(existsSync(it.out)).toBe(false);
+    });
+  });
+
   test('the same commit again is a clean re-publish, not a refusal', () => {
     const { dir, next } = repository();
     const state = stub(dir);

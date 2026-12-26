@@ -340,6 +340,17 @@ describe('install.sh channel and version', () => {
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
   });
 
+  test('once the page of the preview holds a release, that is what the words say', async () => {
+    const result = await run({
+      env: { CHANNEL: 'preview' },
+      releases: [['v5-preview', true]],
+      previewTxt: `commit=${'ab12'.repeat(10)}\nversion=5.0.1\nrelease=v5.0.1\n`,
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(`installed the release v5.0.1 at commit ${'ab12'.repeat(10)}`);
+    expect(result.out).not.toContain('test build');
+  });
+
   test('VERSION=v5-preview is the same build as CHANNEL=preview', async () => {
     const result = await run({ env: { VERSION: 'v5-preview' }, releases: [['v5-preview', true]] });
     expect(result.code).toBe(0);
