@@ -224,10 +224,13 @@ describe('the Inbox', () => {
       row(11, { state: 'answered', title: 'Older', at: '2026-12-09T09:00:00.000Z' }),
       row(12, { state: 'dismissed', title: 'Newer', at: '2026-12-09T10:00:00.000Z' }),
     ];
-    const { root } = await draw({ open: OPEN, closed });
+    const { root, opened } = await draw({ open: OPEN, closed });
     await click(root, '[data-inbox-filter="done"]');
     expect(titles(root, 'inbox')).toEqual(['Newer', 'Older']);
     expect(root.querySelector('[data-row-answer]')).toBeNull();
+    // A Done row opens the item's own page, where "Answered by <name>" is said (the row itself says only its state).
+    await click(root, '[data-ask="A12"] .fy-ask-row__open');
+    expect(opened.asks).toEqual(['ferret-1/A12']);
   });
 
   it('says “All done” on a clear screen, a different sentence for each empty filter', async () => {
