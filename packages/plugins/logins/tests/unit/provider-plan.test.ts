@@ -324,7 +324,9 @@ test('the real Logins port plans a login, refuses a sign-in and a cloud login, a
     expect(listed.get('key')).toEqual(expect.arrayContaining(['ferretry-free', 'ferretry-strict']));
     for (const id of ['bedrock', 'subscription', 'chatgpt']) expect(listed.get(id)).not.toContain('ferretry-free');
     // OFFERED newly: a maker's own key goes to the maker's agent only; an open maker's key to every agent it drives. `harnesses` is unchanged.
-    const offered = new Map((await api.list()).logins.map(login => [login.id, login.offeredFor]));
+    const offered = new Map<string, readonly string[] | undefined>(
+      (await api.list()).logins.map(login => [login.id, login.offeredFor]),
+    );
     expect(offered.get('key')).toEqual(['claude-code']);
     expect(offered.get('ds')).toBeUndefined();
     expect(listed.get('key')).toEqual(expect.arrayContaining(['claude-code', 'ferretry-free', 'ferretry-strict']));
