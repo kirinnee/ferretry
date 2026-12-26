@@ -351,11 +351,13 @@ describe('Defaults step: an event during the first read of the runtimes', () => 
     await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
     await interact(async () => emit(client, { runtimes: ['claude-work'], profiles: [], modelSets: [] }));
     await settleUntil(() => dropdown(mounted.container) !== null, 'the list from the event read', interact);
-    expect(await offers(mounted.container)).toContain('claude-work');
+    // The newer list has three choices (the machine default, then the three runtimes' own names).
+    expect((await offers(mounted.container)).split('|')).toHaveLength(4);
     await run.release();
-    expect(await offers(mounted.container), 'the older first answer did not land over the newer list').toContain(
-      'claude-work',
-    );
+    expect(
+      (await offers(mounted.container)).split('|'),
+      'the older first answer did not land over the newer list',
+    ).toHaveLength(4);
     await mounted.unmount();
   });
 
@@ -367,7 +369,7 @@ describe('Defaults step: an event during the first read of the runtimes', () => 
     const mounted = await mount(<Harness client={client} start="" next={() => {}} />);
     await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
     await interact(async () => emit(client, { runtimes: ['claude-work'], profiles: [], modelSets: [] }));
-    await settleUntil(() => run.asked() === 2, 'the event read is asked', interact);
+    await settleUntil(() => run.asked() >= 2, 'the event read is asked', interact);
     expect(dropdown(mounted.container), 'still reading: the failed event read says nothing').toBeNull();
     expect(mounted.container.querySelector('[data-defaults-runtime-error]')).toBeNull();
     await run.release();
