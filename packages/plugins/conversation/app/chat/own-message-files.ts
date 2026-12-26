@@ -26,7 +26,7 @@ export interface OwnMessageFiles {
   /** The person's words, without the list. */
   readonly message: string;
   readonly attachments: readonly OwnMessageFile[];
-  /** The list exactly as the text wrote it (words + list = the text), so an edit of the words can put it back unchanged. Empty when the files come from the outbox. */
+  /** The list in the written form (words + list = the text, but a list standing alone always has its two line ends in front), so an edit of the words can put it back. Empty when the files come from the outbox. */
   readonly list: string;
 }
 
@@ -93,7 +93,9 @@ const readListed = (
     if (tail[1] === whose.ferretId) attachments.push({ filename, mime, attachmentId: tail[2] as string });
     else attachments.push({ filename, mime });
   }
-  return { message, attachments, list: alone ? text : text.slice(message.length) };
+  // A list that stands alone is handed back in the written form, with the two line ends in front (what the machine's own text
+  // had before it trimmed an edit): words typed in front of it later never glue to "Attached files".
+  return { message, attachments, list: alone ? whole : text.slice(message.length) };
 };
 
 /** Does this message show a picture of its own, so the log's own copy of the picture must not stand beside it? */

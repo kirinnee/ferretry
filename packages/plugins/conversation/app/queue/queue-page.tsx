@@ -165,7 +165,6 @@ function QueueBody({
         id={bodyId}
       >
         {text.trim() === '' ? null : <QueueProse text={text} />}
-        {files === null ? null : <HandoffFiles attachments={files.attachments} source={source} />}
       </div>
       {clamped ? (
         <button
@@ -179,6 +178,8 @@ function QueueBody({
           {open ? 'Show less' : 'Show more'}
         </button>
       ) : null}
+      {/* The files stand under the folded words, never inside the fold: a long message cannot hide or cut its picture. */}
+      {files === null ? null : <HandoffFiles attachments={files.attachments} source={source} />}
     </div>
   );
 }
