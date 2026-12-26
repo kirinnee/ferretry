@@ -255,6 +255,7 @@ export function ContextMenu({
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (!isTopEscapeLayer(token)) return;
+      event.preventDefault();
       event.stopPropagation();
       restoreOnClose.current = true;
       close();
