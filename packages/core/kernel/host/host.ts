@@ -52,7 +52,9 @@ import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
+import { heldMakersFile, heldMakersStore } from './config/held-makers.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
+import { SET_MAX_WAIT_MS, SET_QUIET_MS } from './config/held-sets.ts';
 import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
 import { CORE_IDS, SPLIT_OUT_PLUGINS, type FerretId, type PluginId } from '../contract/ids.ts';
 import { runBeforeListenHooks } from './before-listen.ts';
@@ -166,7 +168,7 @@ import {
   restrictWebSocket,
   workersFor,
 } from './permissions.ts';
-import type { HostStatePort, PrivatePin } from './state/state-port.ts';
+import { createStatePort, type HostStatePort, type PrivatePin } from './state/state-port.ts';
 import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
 import { openPrivateSaves, type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
@@ -892,6 +894,9 @@ async function bootLocked(
     asks: () => boundValue(HeldRequestAsksPort),
     callsignOf: ferret => boundValue(AgentControlPort)?.callsignOf?.(ferret as FerretId),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    // What one ferret made is ONE item and ONE touch; who made which file survives a restart.
+    sets: { quietMs: SET_QUIET_MS, maxWaitMs: SET_MAX_WAIT_MS, now: () => clock.nowMs() },
+    makers: heldMakersStore(createStatePort({ home, pluginId: 'kernel', files: [heldMakersFile], fs: adapters.fs })),
     log,
   });
   // A renamed machine: every open app re-reads the inventory, which carries the name.

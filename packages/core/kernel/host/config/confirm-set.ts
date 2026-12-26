@@ -84,21 +84,21 @@ function rankOf(path: string): number {
 }
 
 /** What the set routes need from the config layer: the same pieces the single routes use. */
-export interface ConfirmSetSources {
+export interface ConfirmSetSources<T extends { readonly path: string }> {
   readonly writer: () => ConfigFilesWriter;
   readonly admission: () => Admission | undefined;
-  readonly resolve: (path: string) => { readonly path: string; readonly plugin: string } | undefined;
-  readonly judge: (target: { readonly path: string; readonly plugin: string }, act: ConfigAct) => ConfigAccessVerdict;
+  readonly resolve: (path: string) => T | undefined;
+  readonly judge: (target: T, act: ConfigAct) => ConfigAccessVerdict;
 }
 
 const refusedHere = (path: string): ApiError =>
   new ApiError(400, `not a Ferretry configuration file: ${path}`, 'invalid_request');
 
 /** Why a file is not confirmed by a list, from what is held NOW; undefined when it may go on. */
-function lookAt(
+function lookAt<T extends { readonly path: string }>(
   item: ConfirmSetItem,
   held: readonly HeldConfig[],
-  sources: ConfirmSetSources,
+  sources: ConfirmSetSources<T>,
   act: ConfigAct,
 ): { readonly held?: HeldConfig; readonly outcome?: ConfirmSetOutcome } {
   const target = sources.resolve(item.path);
@@ -123,7 +123,7 @@ function answer(results: readonly ConfirmSetResult[], act: 'confirm' | 'discard'
 }
 
 /** `POST /v1/config/confirm-set`. */
-export function confirmSetHandler(sources: ConfirmSetSources): RouteHandler {
+export function confirmSetHandler<T extends { readonly path: string }>(sources: ConfirmSetSources<T>): RouteHandler {
   return async call => {
     const { items } = await parseBody(call.request, ConfirmSetBodySchema);
     const writer = sources.writer();
@@ -174,7 +174,7 @@ export function confirmSetHandler(sources: ConfirmSetSources): RouteHandler {
 }
 
 /** `POST /v1/config/discard-set`: the same list, no passkey (it only tightens), the same etag rule, never a ferret. */
-export function discardSetHandler(sources: ConfirmSetSources): RouteHandler {
+export function discardSetHandler<T extends { readonly path: string }>(sources: ConfirmSetSources<T>): RouteHandler {
   return async call => {
     const { items } = await parseBody(call.request, ConfirmSetBodySchema);
     const writer = sources.writer();

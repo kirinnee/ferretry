@@ -184,14 +184,17 @@ describe('POST /v1/config/confirm-set: one touch for the list the page drew', ()
     expect(w.ended.count).toBe(0);
   });
 
-  test('an Admission that is absent or throws refuses; nothing is confirmed', async () => {
-    for (const act of ['absent', 'throws'] as const) {
-      const w = world({ act });
-      const etags = await twoHeld(w);
-      const response = await confirmSet(w, [{ path: 'updates.yaml', etag: etags.updates }]);
-      expect(response.status).toBe(403);
-      expect(w.files.held()).toHaveLength(2);
-    }
+  test('an Admission that is absent confirms nothing, and one whose act throws refuses the call', async () => {
+    const absent = world({ act: 'absent' });
+    const absentEtags = await twoHeld(absent);
+    const none = await confirmSet(absent, [{ path: 'updates.yaml', etag: absentEtags.updates }]);
+    expect(json(none).results).toEqual([{ path: 'updates.yaml', outcome: 'refused' }]);
+    expect(absent.files.held()).toHaveLength(2);
+    const throws = world({ act: 'throws' });
+    const throwsEtags = await twoHeld(throws);
+    const response = await confirmSet(throws, [{ path: 'updates.yaml', etag: throwsEtags.updates }]);
+    expect(response.status).toBe(403);
+    expect(throws.files.held()).toHaveLength(2);
   });
 
   test('the subject is the list: the same list in another order is the same, one letter changed is another', () => {

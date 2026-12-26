@@ -32,6 +32,8 @@ const ConfigPendingSchema = z.looseObject({
   /** The Request the daemon raised for it, and one sentence on who made the edit (the ferret by callsign), when it knows them. */
   ask: NonEmpty.optional(),
   madeByLine: NonEmpty.optional(),
+  /** The maker whose held files are asked about together with this one (one item, one passkey touch); absent: it stands alone. */
+  set: NonEmpty.optional(),
 });
 export type ConfigPending = z.infer<typeof ConfigPendingSchema>;
 
