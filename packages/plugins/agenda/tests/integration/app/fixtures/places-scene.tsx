@@ -132,7 +132,7 @@ const ITEM = {
   etag: 'A60.v1',
   state: 'open',
   waiting: 'owner',
-  topic: 'A40',
+  topic: 'A40', request: { match: { yes: 'middle', text: 'garden' } },
   action: ITEM_ACTION,
   agenda: {
     title: ITEM_TITLE,
