@@ -3,12 +3,15 @@ import { Runners, AcpHarnesses } from '@ferretry/core-ferrets/contract';
 import { RegistryParts } from '@ferretry/plugin-registry/contract';
 import { AcpHarnessQuirks } from './contract/harness-quirks.ts';
 import { ACP_HARNESS_ENTRIES } from './contract/harness-directory.ts';
-import { PlacementPort } from '@ferretry/plugin-terminals/contract';
+import { HeldPipesPort, PlacementPort } from '@ferretry/plugin-terminals/contract';
+import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import {
   ACP,
   ACP_CHILDREN,
   ACP_HIGH_SEQ,
   ACP_PENDING,
+  ACP_RUN_SECRETS,
+  ACP_RUNS,
   ACP_TOOL_IDS,
   ACP_TRANSCRIPTS,
   AcpPort,
@@ -27,10 +30,26 @@ export default definePlugin({
   core: false,
   chatSet: true,
   kinds: ['runner'],
-  /** Terminals (optional): the Placement port that puts each agent child in its ferret's own slice (docs/ferret-limits.md). */
-  uses: { placement: PlacementPort },
+  /**
+   * Terminals (optional): the Placement port that puts each agent child in its ferret's own slice (docs/ferret-limits.md) and the held
+   * pipes that keep it alive over a restart. Vault (optional): the sealed documents that hold a run's MCP values; without them no run is kept.
+   */
+  uses: { placement: PlacementPort, heldPipes: HeldPipesPort, sealed: SealedDocumentsPort },
   provides: { acp: AcpPort },
-  data: { state: [ACP_TRANSCRIPTS, ACP_PENDING, ACP_CHILDREN, ACP_HIGH_SEQ, ACP_TOOL_IDS, ACP_HARNESS_ENTRIES] },
+  data: {
+    state: [
+      ACP_TRANSCRIPTS,
+      ACP_PENDING,
+      ACP_CHILDREN,
+      ACP_HIGH_SEQ,
+      ACP_TOOL_IDS,
+      ACP_HARNESS_ENTRIES,
+      ACP_RUNS,
+      ACP_RUN_SECRETS.state,
+    ],
+  },
+  /** Never reached by a ferret, through any root: the sealed MCP values of a held run (`PrivacyDecl`). */
+  privacy: { private: ['run-secrets.json'] },
   hooks: {
     offers: [{ hook: AcpHarnessQuirks }],
     takes: [
