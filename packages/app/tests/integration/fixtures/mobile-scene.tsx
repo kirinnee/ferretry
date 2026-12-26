@@ -110,6 +110,8 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
   // A route this scene has no answer for is a plain refusal, which every page already draws as "nothing here".
   return json({ code: 'not_found', error: 'the fake machine has no answer' }, 404);
 });
+// The scene machine is simply up: its live feed answers at once (a machine with no feed for 5 s is "not answering", and the bar says so over the page).
+transport.autoOpenFeed = true;
 const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
 list.add({ daemon: 'ws', machine: 'workshop-host', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
 const crypto = new WebCryptoRelayCrypto();

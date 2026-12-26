@@ -26,6 +26,7 @@ import { GrantsCache } from './grants-cache.ts';
 import { type DraftStores, noteClientDrafts, UNAVAILABLE_DRAFT_DOOR } from '../storage/held-drafts.ts';
 import type { HeldStores } from '../storage/held-store.ts';
 import { type DeviceSync, deviceSyncOver, type SyncPorts } from './device-sync.ts';
+import { QuietBook, type Quiet } from './quiet.ts';
 import { ShapeMemory } from './shape-memory.ts';
 import type { PluginReach } from './plugin-identity.tsx';
 import type { Authority, Axis, CapabilityName, ViewPlace } from './view-place.tsx';
@@ -144,6 +145,8 @@ export interface ShellRuntimeOptions {
   readonly address?: AddressBrowser;
   /** How long a machine whose plugin list fails on the way stays "loading" (`DaemonClientOptions.openingGraceMs`); a test hands 0. */
   readonly openingGraceMs?: number;
+  /** How long a machine may stay silent before the page says so and offers the three ways on (`quiet.ts`); a test hands a small one. */
+  readonly quietGraceMs?: number;
   /** The clock held fragments and hand-offs expire on; a test hands a fake one. */
   readonly clock?: HoldClock;
   /**
@@ -263,6 +266,8 @@ export class ShellRuntime {
   readonly home: HomeMachine;
 
   readonly #openingGraceMs: number | undefined;
+  readonly #quiet: QuietBook;
+  readonly #quietTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
@@ -302,6 +307,7 @@ export class ShellRuntime {
     this.#connect = options.connect;
     this.#activation = options.personActing ?? browserActivation;
     this.#now = options.now ?? Date.now;
+    this.#quiet = new QuietBook(this.#now, options.quietGraceMs);
     this.#passkey = options.passkey ?? (() => undefined);
     this.#daemonless = options.daemonless ?? { views: new Map(), location: () => '' };
     this.#halves = new HalfCache(
@@ -425,6 +431,7 @@ export class ShellRuntime {
     if (paired === undefined) return { kind: 'unreachable' };
     const connecting: Connection = { kind: 'connecting' };
     this.#connections.set(daemon, connecting);
+    this.#noteQuiet(daemon);
     void this.#open(paired, connecting);
     return connecting;
   }
@@ -1056,6 +1063,64 @@ export class ShellRuntime {
     this.#changed();
   }
 
+  /**
+   * SINCE WHEN THIS MACHINE HAS NOT ANSWERED (`quiet.ts`), or `undefined` while it answers. `long` once it has lasted past the
+   * grace: from then the page stops waiting and says so. A machine refused (`4403`) is not quiet, it was heard.
+   */
+  quiet(daemon: string): Quiet | undefined {
+    this.#noteQuiet(daemon);
+    return this.#quiet.of(daemon);
+  }
+
+  /** Whether this machine's plugin list has been read (or is remembered) and the machine is not away: pages can draw from it. */
+  drawable(daemon: string): boolean {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' && connection.client.inventory?.kind === 'read';
+  }
+
+  /**
+   * "Try again" for one machine, without a reload: a live client asks again at once; a dial that never finished or failed is
+   * given up and made again. The pairing, its key and everything held stay as they were.
+   */
+  tryAgain(daemon: string): void {
+    const connection = this.#connections.get(daemon);
+    if (connection === undefined) return;
+    if (connection.kind === 'connected') {
+      connection.client.retryNow();
+    } else if (connection.kind !== 'refused') {
+      this.#connections.delete(daemon);
+      this.#quiet.forget(daemon);
+      this.#changed();
+      this.connection(daemon);
+    }
+  }
+
+  /** Whether this machine answers right now: read, not away, its live feed up. */
+  #answers(daemon: string): boolean {
+    const connection = this.#connections.get(daemon);
+    if (connection?.kind !== 'connected') return false;
+    return connection.client.inventory?.kind === 'read' && !connection.client.away && this.online(daemon);
+  }
+
+  /** Tells the ledger what this machine does now, and arms the one timer that wakes the page when the grace runs out. */
+  #noteQuiet(daemon: string): void {
+    const connection = this.#connections.get(daemon);
+    if (connection === undefined || connection.kind === 'refused') {
+      this.#quiet.forget(daemon);
+      return;
+    }
+    if (!this.#quiet.note(daemon, this.#answers(daemon))) return;
+    const left = this.#quiet.graceLeft(daemon);
+    if (left === undefined || left <= 0) return;
+    clearTimeout(this.#quietTimers.get(daemon));
+    const timer = setTimeout(() => {
+      this.#quietTimers.delete(daemon);
+      this.#changed();
+    }, left + 1);
+    (timer as { unref?: () => void }).unref?.();
+    this.#quietTimers.set(daemon, timer);
+  }
+
   /** Whether this page was refused on this machine (`4403`): the frame says so and offers to pair again. */
   isRefused(daemon: string): boolean {
     return this.#connections.get(daemon)?.kind === 'refused';
@@ -1076,6 +1141,9 @@ export class ShellRuntime {
       connection.transport.close?.();
     }
     this.#connections.delete(daemon);
+    this.#quiet.forget(daemon);
+    clearTimeout(this.#quietTimers.get(daemon));
+    this.#quietTimers.delete(daemon);
     void this.#syncs.get(daemon)?.forget();
     this.#syncs.delete(daemon);
     this.#shape?.clear(daemon);
@@ -1092,6 +1160,7 @@ export class ShellRuntime {
   }
 
   #changed(): void {
+    for (const daemon of this.#connections.keys()) this.#noteQuiet(daemon);
     this.#version += 1;
     for (const listener of this.#listeners) listener();
   }
