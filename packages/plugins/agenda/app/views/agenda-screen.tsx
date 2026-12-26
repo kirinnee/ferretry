@@ -13,6 +13,7 @@ import { AskPage } from '../features/agenda/ask-page.tsx';
 import { PlacesPage } from '../features/places/places-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { useNextItem } from '../hooks/use-next-item.ts';
+import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
@@ -44,7 +45,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
       },
       [navigate, links, itemOpened, place],
     );
-    const next = useNextItem(runtime, asked ?? '', place);
+    const next = useNextItem(runtime, asked ?? '');
     const onAnswering = useCallback(() => {
       const row = next();
       return () => {
@@ -52,6 +53,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
         else navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true });
       };
     }, [next, back, navigate, links, place]);
+    const ofRequest = useRequestWay(daemon);
     const openCard = useCallback(
       (id: string) => {
         const card = links.card(daemon, id);
@@ -77,7 +79,14 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
             runtime={runtime}
           />
         ) : (
-          <AskPage ask={asked} key={asked} onAnswering={onAnswering} onBack={back} runtime={runtime} />
+          <AskPage
+            ask={asked}
+            key={asked}
+            ofRequest={ofRequest}
+            onAnswering={onAnswering}
+            onBack={back}
+            runtime={runtime}
+          />
         )}
       </AgendaClientContext.Provider>
     );

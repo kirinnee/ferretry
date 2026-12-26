@@ -93,6 +93,35 @@ describe('the Agenda screen', () => {
     expect(root.querySelector('[data-asks-page]')).not.toBeNull();
   });
 
+  it('a Request read here is no agenda item: its X goes to the Requests page, never to the list', async () => {
+    const w = world();
+    w.daemon.asks.A9 = full(9, { type: 'permission', raisedBy: 'daemon', request: 'own' });
+    const table = tableOf(w, DAEMON);
+    goTo('/d/x/agenda?ask=A9');
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(<Screen {...screenProps()} />);
+    expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Back to the requests');
+    await click(root, '[data-ask-close]');
+    expect(here()).toBe(`/d/${DAEMON}/asks`);
+  });
+
+  it('a Request opened over a page goes back to that page', async () => {
+    const w = world();
+    w.daemon.asks.A9 = full(9, { type: 'permission', raisedBy: 'daemon', request: 'own' });
+    const table = tableOf(w, DAEMON);
+    goTo('/d/x/agenda?ask=A9');
+    const closed: string[] = [];
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(
+      <CloseOverlayProvider value={() => void closed.push('closed')}>
+        <Screen {...screenProps()} />
+      </CloseOverlayProvider>,
+    );
+    expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Close');
+    await click(root, '[data-ask-close]');
+    expect(closed).toEqual(['closed']);
+  });
+
   it('draws the list for a malformed ?ask=', async () => {
     const table = tableOf(world(), DAEMON);
     goTo('/d/x/agenda?ask=not-an-ask');

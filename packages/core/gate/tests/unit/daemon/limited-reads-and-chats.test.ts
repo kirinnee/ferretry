@@ -27,6 +27,9 @@ const ANSWER_DOORS = [
   'PUT /v1/ferrets/:ferretId/agenda/:id',
   'POST /v1/ferrets/:ferretId/agenda-rules',
   'POST /v1/requests/:id/end',
+  // The Requests page: Later, and taking an ended login or a signed-out account off the page.
+  'POST /v1/requests/:id/later',
+  'POST /v1/requests/:id/put-away',
   'POST /v1/agenda/clear-agents',
   'POST /v1/lessons/proposals/:id',
   // Whether a ferret's questions come to the agenda at all.
@@ -34,11 +37,15 @@ const ANSWER_DOORS = [
 ] as const;
 
 /** Of these, the doors a ferret uses with its own credential: it must be let in at each, as before (one row each below). */
-const FERRET_DOORS = ANSWER_DOORS.filter(
-  key => key !== 'POST /v1/machine/agenda' && key !== 'POST /v1/agenda/clear-agents',
-);
+const OWNERS_ALONE: readonly string[] = [
+  'POST /v1/machine/agenda',
+  'POST /v1/agenda/clear-agents',
+  'POST /v1/requests/:id/later',
+  'POST /v1/requests/:id/put-away',
+];
+const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 
-test('exactly the fourteen answer doors say grantOnly, and no other route does', async () => {
+test('exactly the sixteen answer doors say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)

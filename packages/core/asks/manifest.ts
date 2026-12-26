@@ -141,10 +141,12 @@ export default definePlugin({
       // The Requests page's two acts on a notice-Request: Later (until a future instant, or null) and PUT AWAY (an ended login, a signed-out GitHub account).
       route('POST /v1/requests/:id/later', {
         ...read,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/requests/rows' },
       }),
       route('POST /v1/requests/:id/put-away', {
         ...read,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/requests/rows' },
       }),
       ...generated.routes,

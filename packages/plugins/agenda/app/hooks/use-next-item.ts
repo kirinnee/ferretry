@@ -7,15 +7,15 @@ import { useCallback, useEffect } from 'react';
 import type { AskRow } from '../../contract/index.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { nextItem } from '../lib/next-item.ts';
-import { OPEN_QUERY, type Place } from '../lib/places.ts';
+import { OPEN_QUERY } from '../lib/places.ts';
 import { readAhead } from '../lib/read-ahead.ts';
 import { useAskList } from './use-ask-list.ts';
 
-export function useNextItem(runtime: AgendaRuntime, current: string, place: Place): () => AskRow | undefined {
+export function useNextItem(runtime: AgendaRuntime, current: string): () => AskRow | undefined {
   const { list } = useAskList(runtime, OPEN_QUERY, { names: false });
   const daemon = runtime.connection.daemonId;
   const refusals = runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon);
-  const following = current === '' ? undefined : nextItem(list.rows, current, place, refusals);
+  const following = current === '' ? undefined : nextItem(list.rows, current, refusals);
   const id = following?.id;
   const agenda = following?.type === 'agenda';
   const version = following?.at;
@@ -28,9 +28,8 @@ export function useNextItem(runtime: AgendaRuntime, current: string, place: Plac
       nextItem(
         runtime.store.list(daemon, OPEN_QUERY).rows,
         current,
-        place,
         runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
       ),
-    [runtime, daemon, current, place],
+    [runtime, daemon, current],
   );
 }
