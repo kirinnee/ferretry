@@ -61,6 +61,7 @@ packages/core/gate/tests/unit/daemon/registry-visibility-admission.test.ts
 packages/core/gate/tests/unit/daemon/routes.test.ts
 packages/core/gate/tests/unit/daemon/security/security-claim.test.ts
 packages/core/gate/tests/unit/daemon/sync-fleet-use.test.ts
+packages/core/gate/tests/unit/daemon/update-press.test.ts
 packages/core/gate/tests/unit/daemon/usage-insights-caller.test.ts
 packages/core/gate/tests/unit/daemon/warden-routes-caller.test.ts
 packages/core/gate/tests/unit/daemon/watch-routes-admission.test.ts
