@@ -3,7 +3,11 @@ import { describe, expect, it } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 import { TOOL_ORDER } from '@ferretry/plugin-logins/contract';
 
-const scene = visualScene({ entry: 'fixtures/installing-scene.tsx', from: import.meta.dir, shots: 'INSTALLING' });
+const scene = visualScene({
+  entry: 'fixtures/installing-scene.tsx',
+  from: `${import.meta.dir}/../integration/app`,
+  shots: 'INSTALLING',
+});
 // 'all' is every agent the tool order offers, and EACH one in turn is the one that failed: a longer name cannot push the page past the window.
 const CASES = ['three', 'seven', 'all', 'failed', 'ready', ...TOOL_ORDER.map(key => `all&failed=${key}`)];
 const CELLS = [

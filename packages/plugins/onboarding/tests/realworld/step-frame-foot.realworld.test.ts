@@ -13,7 +13,11 @@ import type { Page } from 'playwright-core';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
-const scene = visualScene({ entry: 'fixtures/setup-flow-scene.tsx', from: import.meta.dir, shots: 'FOOT' });
+const scene = visualScene({
+  entry: 'fixtures/setup-flow-scene.tsx',
+  from: `${import.meta.dir}/../integration/app`,
+  shots: 'FOOT',
+});
 
 const CELLS = [
   { width: 390, height: 844, mode: 'light' as const },
