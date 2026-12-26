@@ -608,7 +608,7 @@ when nothing more is expected." It never says it is the ferret's turn to hand th
 
 **An answer to the owner never stands only in the chat** (the turn-end check, `daemon/lib/turn-nudge.ts`). Only the agenda is sure to reach the owner,
 so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, `task spec`, an ask tool;
-a `notify` is no answer), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
+a `notify` is no answer, and it never counts for a question the reply asks; it is a word to the owner, so a turn that ended with nothing else is left alone), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
 the send ledger (a "Read the file" pointer names its send or its turn; a turn no send started is read from its turn document). A ferret's,
 a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a slash command, an unknown author, a helper, an auto ferret's first
 prompt and a turn that ended on a limit say nothing; an owner's `[re ^A5 …]` keeps its own line above. Gap: Board, Lessons and Voice send in the owner's name, so only their words tell a notice from the owner.

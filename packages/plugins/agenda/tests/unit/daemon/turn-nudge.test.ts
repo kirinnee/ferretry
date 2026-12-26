@@ -66,12 +66,11 @@ const ASKING = 'Done.\n\n## Waiting on you\n- Approve the deploy\n- Pick a regio
 const subject: NudgeSubject = { parent: false, mode: 'interactive', agenda: true };
 
 describe('what counts as a raised item', () => {
-  test('a shell command running agenda add, edit or answer, or notify', () => {
+  test('a shell command running agenda add, edit or answer, and never a notify', () => {
     for (const command of [
       'fy agenda add --title x',
       'fy agenda edit A1',
       'fy agenda answer A1 hi',
-      'fy notify "x"',
       'fy topic agenda new --file a.yaml',
       'fy topic agenda put A13 --file a.yaml',
       'fy agenda doc new --file a.yaml',
@@ -79,6 +78,7 @@ describe('what counts as a raised item', () => {
     ])
       expect(raisesAgendaItem(call('Bash', { command }))).toBe(true);
     expect(raisesAgendaItem(call('Bash', { command: 'ls' }))).toBe(false);
+    expect(raisesAgendaItem(call('Bash', { command: 'fy notify "x"' }))).toBe(false);
   });
 
   test('an ask_owner tool, the harness question tool, or a page opened with askOwner', () => {
@@ -109,6 +109,7 @@ describe('the last finished turn of a transcript tail', () => {
       opener: 'deploy it',
       reply: `part one\n${ASKING}`.trim(),
       raised: 1,
+      noticed: false,
       wrote: 1,
       discussed: [],
       handled: [],
@@ -132,6 +133,7 @@ describe('the last finished turn of a transcript tail', () => {
       opener: '',
       reply: 'hello',
       raised: 0,
+      noticed: false,
       wrote: 0,
       discussed: [],
       handled: [],
@@ -272,11 +274,51 @@ describe('the nudge words', () => {
   });
 });
 
+describe('a turn that sent a notice', () => {
+  const NOTIFY = { command: 'fy notify "the build is out"' };
+  const ended = (reply: string, ...tools: TranscriptEvent[]): FinishedTurn => {
+    const turn = finishedTurn([
+      said('user', 'please deploy it to the test server'),
+      ...tools,
+      ...(reply === '' ? [] : [said('assistant', reply)]),
+    ]);
+    return turn as FinishedTurn;
+  };
+  const nudged = (turn: FinishedTurn): string | undefined =>
+    attentionNudge(turn, subject, 'fy', undefined, true)?.message;
+  const ONE = 'Done.\n\n## Waiting on you\n- Approve the deploy\n';
+
+  test('one question and one notice: the question is still not raised', () => {
+    const message = nudged(ended(ONE, call('Bash', NOTIFY), result()));
+    expect(message).toContain('- Approve the deploy');
+    expect(message).not.toContain('You raised');
+  });
+
+  test('two questions and one notice: both are named, and the notice is not counted as raised', () => {
+    const message = nudged(ended(ASKING, call('Bash', NOTIFY), result()));
+    expect(message).toContain('- Approve the deploy\n- Pick a region');
+    expect(message).not.toContain('You raised');
+  });
+
+  test('two questions, one item and one notice: one was raised', () => {
+    const add = call('Bash', { command: 'fy agenda add --title x' });
+    expect(nudged(ended(ASKING, add, result(), call('Bash', NOTIFY), result()))).toContain('You raised 1 this turn');
+  });
+
+  test('no word but a notice: nothing is said, unless the notice was refused or only the switch was typed', () => {
+    expect(nudged(ended('', call('Bash', NOTIFY), result()))).toBeUndefined();
+    const silent = silentNudgeMessage('fy');
+    expect(nudged(ended('', call('Bash', { command: 'fy notify agenda on' }), result()))).toBe(silent);
+    expect(nudged(ended('', call('Bash', NOTIFY), result('c1', true)))).toBe(silent);
+  });
+});
+
 describe('whether a finished turn gets a nudge', () => {
   const turn = (over: Partial<FinishedTurn> = {}): FinishedTurn => ({
     opener: 'go',
     reply: ASKING,
     raised: 0,
+    noticed: false,
     wrote: 0,
     discussed: [],
     handled: [],
