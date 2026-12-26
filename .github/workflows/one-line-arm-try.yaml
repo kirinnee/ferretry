@@ -7,10 +7,10 @@ jobs:
   try:
     name: The line that chooses, on linux arm64
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 150
+    timeout-minutes: 120
     env:
       FY_RELAY_DIRECTORY_ORIGIN: 'off'
-      WAIT_MINUTES: '0'
+      WAIT_MINUTES: 75
       SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
     steps:
       - name: A user service manager, the relay off
