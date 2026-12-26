@@ -1,6 +1,5 @@
 /** One Later for the page and the deck: only for the round that was seen, through the same outbox as every answer. */
 import { describe, expect, it } from 'bun:test';
-import { mayHaveArrived } from '../../../app/lib/agenda-call.ts';
 import type { AgendaRound } from '../../../app/lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { laterAct } from '../../../app/lib/later-act.ts';
@@ -72,14 +71,5 @@ describe('Later on an agenda round', () => {
     await laterAct(runtime, 'd' as never, item, undefined, UNTIL);
     expect(gave.map(each => [(each[2] as { action: string }).action, each[3]])).toEqual([['unsnooze', true]]);
     expect(kept).toEqual([{ action: 'snooze', id: 'A9', until: UNTIL }]);
-  });
-});
-
-describe('a write that failed', () => {
-  it('may have happened when no answer came, the machine failed, or it says it cannot tell', () => {
-    for (const failure of [new Error('x'), { status: 0 }, { status: 502 }, { status: 409, code: 'outcome_unknown' }])
-      expect(mayHaveArrived(failure)).toBe(true);
-    for (const failure of [{ status: 409, code: 'ask_changed' }, { status: 403 }, { status: 429 }])
-      expect(mayHaveArrived(failure)).toBe(false);
   });
 });

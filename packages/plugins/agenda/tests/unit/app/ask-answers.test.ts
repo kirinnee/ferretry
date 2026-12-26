@@ -90,9 +90,9 @@ describe('giving an answer', () => {
 describe('a refusal', () => {
   test('puts the ask back where it was with the daemon’s own words, and reads the lists again', async () => {
     const t = await setup();
-    t.world.daemon.answer = { status: 409, code: 'ask_changed', message: 'The ask changed.' };
+    t.world.daemon.answer = { status: 409, code: 'refused', message: 'The ask changed.' };
     const refused = await t.answers.give(D, row(1), { action: 'dismiss', id: 'A1' }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ status: 409, code: 'ask_changed', message: 'The ask changed.' });
+    expect(refused).toMatchObject({ status: 409, code: 'refused', message: 'The ask changed.' });
     expect(t.ids()).toEqual(['A1', 'A2']);
     expect(t.posts()).toHaveLength(1);
     // The ask is reread through the lists, not by the refusal itself.
