@@ -65,7 +65,8 @@ describe('the next item from a ferret’s chat', () => {
   });
 
   it('keeps what was refused first, but only of this ferret', () => {
-    expect(nextItem(both, 'A1', [{ itemId: 'A4' }, { itemId: 'A5' }], 'ferret-1')?.id as string).toBe('A5');
+    // A4 is ferret-2's: only A5 comes first among ferret-1's A1 A3 A5, so after A3 (the last of the order) it is A5.
+    expect(nextItem(both, 'A3', [{ itemId: 'A4' }, { itemId: 'A5' }], 'ferret-1')?.id as string).toBe('A5');
   });
 
   it('holds the chat it all began in for the third item too', () => {
