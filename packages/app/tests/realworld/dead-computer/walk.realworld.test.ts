@@ -19,7 +19,7 @@ import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext } from 'playwright-core';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import { sharedChromium } from '../../support/browser/index.ts';
 import {
