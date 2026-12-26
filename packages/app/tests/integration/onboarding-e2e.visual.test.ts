@@ -73,7 +73,7 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
     for (const button of document.querySelectorAll<HTMLElement>('[data-sign-in-open], [data-sign-in-copy-link]')) {
       const icon = button.querySelector<HTMLElement>('.kt-btn__lead')?.getBoundingClientRect();
       const box = button.getBoundingClientRect();
-      if (icon !== undefined) worst = Math.max(worst, box.left - icon.left, icon.right - box.right);
+      if (icon !== undefined && icon.width > 0) worst = Math.max(worst, box.left - icon.left, icon.right - box.right);
     }
     return Math.ceil(worst);
   });

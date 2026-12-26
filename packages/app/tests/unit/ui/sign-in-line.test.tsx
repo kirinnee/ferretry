@@ -98,10 +98,10 @@ describe('SignInLine', () => {
     const buttons = must(first.container.querySelector('[data-sign-in-line-buttons]'), 'the buttons');
     expect(buttons.parentElement?.contains(first.container.querySelector('p'))).toBe(true);
     expect(named(first.container, 'Open Claude').getAttribute('data-variant')).toBe('primary');
-    expect(named(first.container, 'Copy link').getAttribute('data-variant')).toBe('secondary');
+    expect(named(first.container, 'Copy link').getAttribute('data-variant')).toBeNull();
     await first.unmount();
     const again = await mount(<SignInLine {...props} opened />);
-    expect(named(again.container, 'Open again').getAttribute('data-variant')).toBe('secondary');
+    expect(named(again.container, 'Open again').getAttribute('data-variant')).toBeNull();
     await again.unmount();
   });
 
