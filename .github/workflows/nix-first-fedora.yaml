@@ -1,0 +1,38 @@
+name: Nix first, one try
+on:
+  push:
+    branches: [nixreal/nix-first]
+permissions: {}
+jobs:
+  fedora:
+    name: A real Fedora with SELinux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: The computer
+        run: |
+          sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils 2>&1 | tail -2; sudo chmod 666 /dev/kvm; ls -l /dev/kvm
+          curl -fsSL -o /tmp/f.qcow2 "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2"; echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  /tmp/f.qcow2" | sha256sum -c -; qemu-img resize /tmp/f.qcow2 20G
+          ssh-keygen -q -t ed25519 -N '' -f /tmp/k; printf '%s\n' '#cloud-config' 'ssh_authorized_keys:' "  - $(cat /tmp/k.pub)" >/tmp/ud; cloud-localds /tmp/seed.img /tmp/ud
+          qemu-system-x86_64 -enable-kvm -cpu host -smp 3 -m 8192 -drive file=/tmp/f.qcow2,if=virtio -drive file=/tmp/seed.img,if=virtio,format=raw -nic user,model=virtio,hostfwd=tcp::2222-:22 -display none -daemonize
+          cat >/tmp/v.sh <<'E'
+          exec ssh -q -i /tmp/k -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 fedora@127.0.0.1 "$@"
+          E
+          chmod +x /tmp/v.sh; for i in $(seq 1 60); do /tmp/v.sh true && break; sleep 3; done; /tmp/v.sh 'grep PRETTY /etc/os-release; getenforce; df -m / | tail -1; command -v sestatus semodule restorecon'
+        shell: bash --noprofile --norc {0}
+      - name: Install, use, start again, take away
+        run: |
+          cat >/tmp/one.sh <<'E'
+          curl -fsSL -o /tmp/nix-installer https://releases.nixos.org/nix/nix-2.36.1/nix-installer-x86_64-linux; echo "99568fe6f04a056b016c8af986cd905a81d5cb1f810bf51908abea511bd7eb81  /tmp/nix-installer" | sha256sum -c -; chmod 755 /tmp/nix-installer
+          B=$(date +%s); sudo /tmp/nix-installer install linux --no-confirm </dev/null 2>&1 | grep -v '^ *$' | tail -12 | cut -c1-250; echo "took $(( $(date +%s) - B )) s"; systemctl is-active nix-daemon.socket nix-daemon.service; systemctl is-enabled nix-daemon.socket
+          B=$(date +%s); env -i HOME=$HOME PATH=/usr/bin:/bin /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' profile add --profile ~/p $(for x in tmux git jq xvfb x11vnc liberation_ttf; do echo github:NixOS/nixpkgs/0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5#$x; done) </dev/null 2>&1 | tail -2 | cut -c1-250; echo "took $(( $(date +%s) - B )) s"; ~/p/bin/tmux -V; ~/p/bin/git --version; ~/p/bin/tmux new -d -s a 'sleep 60' && ~/p/bin/tmux ls
+          echo "a service of the person:"; systemd-run --user --wait --pipe -p Environment=PATH=$HOME/p/bin:/usr/bin:/bin sh -c 'command -v tmux; tmux -V' 2>&1 | head -3
+          echo "denials:"; sudo ausearch -m AVC -ts boot 2>/dev/null | grep -i nix | tail -5 | cut -c1-300
+          E
+          cat >/tmp/two.sh <<'E'
+          getenforce; systemctl is-active nix-daemon.socket nix-daemon.service; ~/p/bin/tmux -V; env -i HOME=$HOME PATH=/usr/bin:/bin /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' profile add --profile ~/p github:NixOS/nixpkgs/0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5#hello </dev/null 2>&1 | tail -1 | cut -c1-200; ~/p/bin/hello; systemctl is-active nix-daemon.service
+          echo "denials:"; sudo ausearch -m AVC -ts boot 2>/dev/null | grep -i nix | tail -5 | cut -c1-300
+          sudo /nix/nix-installer uninstall --no-confirm </dev/null 2>&1 | grep -v '^ *$' | tail -4 | cut -c1-250; ls -d /nix; ls /etc/nix; sudo semodule -l | grep -i nix; sudo find /etc -name '*nix*' | grep -v -i unix | head
+          E
+          /tmp/v.sh bash -s </tmp/one.sh; echo "##### a restart of the computer"; /tmp/v.sh sudo reboot; sleep 15; for i in $(seq 1 60); do /tmp/v.sh true && break; sleep 3; done; /tmp/v.sh bash -s </tmp/two.sh; true
+        shell: bash --noprofile --norc {0}
