@@ -80,7 +80,7 @@ export interface CallBoard {
 }
 
 /** What the page of the ferret that was opened says when it ended a call with another ferret. Plain words, dismissable. */
-export const CALL_ENDED_BY_OTHER_FERRET_SENTENCE = 'Voice mode ended, because you opened another ferret.';
+const CALL_ENDED_BY_OTHER_FERRET_SENTENCE = 'Voice mode ended, because you opened another ferret.';
 
 /** How often a followed name is read again, whether or not an event came: a refresh that failed, or an event that never arrived, is mended within this. */
 const NAME_POLL_MS = 30_000;

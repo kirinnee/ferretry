@@ -206,4 +206,29 @@ describe('a reply voice that is late or that failed once', () => {
     expect(r.out.nextSound()?.audio.failed).toBe('reply_voice_slow');
     expect(r.counts.warm).toBe(1);
   });
+
+  test('(h) a late load that FAILS while a line waits for it hands that line to the device at once, and the next line loads again', async () => {
+    let fail: (reason: Error) => void = () => undefined;
+    let loads = 0;
+    const r = rig({
+      warm: () => {
+        loads += 1;
+        return loads === 1 ? new Promise<void>((_, reject) => (fail = reject)) : Promise.resolve();
+      },
+    });
+    r.out.begin();
+    await settle();
+    await r.clock.advance(21_000);
+    await settle();
+    await r.line(0, 'Hello there.');
+    expect(r.out.state).toBe('loading');
+    fail(new Error('the voice broke'));
+    await settle();
+    expect(r.out.state).toBe('absent');
+    expect(r.out.nextSound()?.audio.failed).toBe('reply_voice_absent');
+    await r.line(1, 'And again.');
+    expect(r.out.state).toBe('ready');
+    expect(r.spoken).toEqual(['And again.']);
+    expect(r.counts.warm).toBe(2);
+  });
 });

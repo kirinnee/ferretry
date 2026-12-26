@@ -176,6 +176,20 @@ describe('the machine speaks the ferret lines from its tail', () => {
     expect(r.spoken).toEqual(['One.', 'Two.']);
   });
 
+  test('a tool call after a message with three blocks takes back the middle one nobody hears yet; the first and the last are said', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (open = resolve));
+    const r = await rig({ gate });
+    r.feed.push(user(), said('<voice>One.</voice> <voice>Two.</voice> <voice>Three.</voice>'));
+    await r.run(200);
+    r.feed.push(call());
+    await r.run(200);
+    open();
+    await r.run(2_000);
+    expect(r.spoken).toEqual(['One.', 'Three.']);
+    expect(r.audibleIds()).toEqual([0, 2]);
+  });
+
   test('a line already being heard is never taken back, even when it is known to be progress', async () => {
     const r = await rig();
     r.feed.push(user(), said('<voice>First.</voice>'), said('<voice>Narration here.</voice>', 'a2'));

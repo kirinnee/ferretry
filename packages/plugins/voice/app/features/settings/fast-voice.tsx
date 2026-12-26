@@ -29,7 +29,7 @@ const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).to
 type PartView = Pick<VoiceEngineView | ReplyVoiceView, 'state' | 'runtime' | 'doneBytes' | 'sizeBytes'>;
 
 /** The bytes a press would download for this part, when it runs the slow engine only because it was installed that way. */
-export const slowBytesOf = (view: PartView | null): number | undefined =>
+const slowBytesOf = (view: PartView | null): number | undefined =>
   view?.state === 'ready' && view.runtime?.kind === 'wasm' ? view.runtime.upgradeBytes : undefined;
 
 export interface FastVoiceFacts {
@@ -57,13 +57,12 @@ export const fastVoiceOf = (engine: PartView | null, reply: PartView | null): Fa
   };
 };
 
-export const SLOW_SENTENCE = 'This computer uses the slow voice.';
-export const switchSentence = (bytes: number): string =>
-  `${SLOW_SENTENCE} The fast one is much faster (${megabytes(bytes)}).`;
+const SLOW_SENTENCE = 'This computer uses the slow voice.';
+const switchSentence = (bytes: number): string => `${SLOW_SENTENCE} The fast one is much faster (${megabytes(bytes)}).`;
 
 /** What the person may need to know after a press: the part that did not switch, in plain words. The slow one keeps working. */
-export const FAILED_SENTENCE = 'Could not switch. The slow voice keeps working.';
-export const failureWords = (engine: PartView | null, reply: PartView | null): string | null => {
+const FAILED_SENTENCE = 'Could not switch. The slow voice keeps working.';
+const failureWords = (engine: PartView | null, reply: PartView | null): string | null => {
   const notSwitched = (view: PartView | null): boolean => slowBytesOf(view) !== undefined || view?.state === 'failed';
   if (!notSwitched(engine) && !notSwitched(reply)) return null;
   return FAILED_SENTENCE;
@@ -84,7 +83,7 @@ interface BodyProps {
 }
 
 /** The sentence, the progress and the one button, for the Settings row and for the notice (so they never say two things). */
-export function FastVoiceBody({ facts, pressed, inCall = false, failure, busy, onSwitch, beside }: BodyProps) {
+function FastVoiceBody({ facts, pressed, inCall = false, failure, busy, onSwitch, beside }: BodyProps) {
   const percent = facts.sizeBytes === 0 ? 0 : Math.min(100, Math.round((facts.doneBytes / facts.sizeBytes) * 100));
   const switching = pressed && facts.downloading;
   const done = pressed && !facts.downloading && failure === null && facts.totalBytes === 0;
