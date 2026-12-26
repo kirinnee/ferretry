@@ -29,6 +29,7 @@ import { generated } from '../../../src/generated/surfaces.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
+import { InstallPromptCapture } from '../../../src/shell/install-prompt.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { THEME_PREFERENCES_KEY, ThemePreferenceStore } from '../../../src/theme/preferences.ts';
@@ -176,10 +177,17 @@ const themes = new ThemePreferenceStore(storage);
 // A sweep changes the look on the LIVE page through this store, as the picker does (no reload per look).
 (window as unknown as { __fyThemes: ThemePreferenceStore }).__fyThemes = themes;
 
+// THROWAWAY: `?install=chrome|ios|none` is the browser's install state this device holds.
+const installKind = params.get('install') ?? 'none';
+const install = new InstallPromptCapture(installKind === 'ios' ? 'ios' : 'browser');
+if (installKind === 'chrome')
+  install.capture({ prompt: async () => undefined, userChoice: Promise.resolve({ outcome: 'dismissed' as const }) });
+
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
     <App
+      install={install}
       runtime={runtime}
       themes={themes}
       layouts={new DeviceLayoutStore(storage)}
