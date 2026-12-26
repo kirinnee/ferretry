@@ -543,6 +543,25 @@ describe('back', () => {
     expect(it.build()).toBe('fyd old');
   });
 
+  test('after an update by an older updater, which deletes the old programs at the end: the installer kept them, and back takes them', () => {
+    const it = updated();
+    const pair = join(it.user, it.kept()[0] ?? '');
+    renameSync(pair, `${pair}.kept`);
+    expect(it.back().code).toBe(0);
+    expect([it.data(), it.build(), it.running()]).toEqual(['old data', 'fyd old', true]);
+    expect(it.folders(/[.]kept$/u)).toEqual([]);
+  });
+
+  test('programs kept twice are kept once, and the installer hears that this updater keeps them itself', () => {
+    const it = machine({
+      installer: `[ "$FY_UPDATE_KEEPS_PROGRAMS" = 1 ] || exit 1; tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-preview/${ARCHIVE}" -C "$BIN_DIR"; : >"$HOME/../running"`,
+    });
+    expect(it.run().code).toBe(0);
+    mkdirSync(join(it.user, `${it.kept()[0]}.kept`));
+    expect(it.back().code).toBe(0);
+    expect([it.build(), it.folders(/[.]kept$/u), it.kept().length]).toEqual(['fyd old', [], 1]);
+  });
+
   test('and forward again: the newest version, and one more copy with the version from before', () => {
     const it = updated();
     expect(it.back().code).toBe(0);
