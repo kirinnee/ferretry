@@ -419,7 +419,7 @@ describe('answering an ask', () => {
     expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
     expect(root.querySelector('[data-ask-later-note]')?.textContent).toContain('Not sure');
     await click(root, { text: 'Done' });
-    expect(root.querySelector('[data-ask-sent]')?.textContent).toContain('may already have had it');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('Not sure this arrived.');
   });
 
   it('"Why" stands under the pick: directly under a short row, naming it, and inside its button in a list', async () => {
