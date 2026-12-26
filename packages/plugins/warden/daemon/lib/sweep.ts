@@ -89,7 +89,9 @@ import {
   wardenInvestigatorSequence,
 } from './protocol.ts';
 import { displayAgentName } from './foreign.ts';
-import type { JevJudgement, JevQuestionSet, TriageGuardPort } from './jev.ts';
+import type { DecisionSpend } from './decisions.ts';
+import { costToBook } from './spend-stop.ts';
+import { type JevJudgement, type JevQuestionSet, judgeAskChars, type TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
 import { moveTriggers, subjectOf } from './auto-move.ts';
@@ -279,6 +281,7 @@ import {
 } from './sweep-words.ts';
 import {
   effectiveLayers,
+  estimateAskUsd,
   forgetPassedOn,
   guardBackingOff,
   guardHealthAfter,
@@ -301,6 +304,7 @@ import {
   type WardenTextRedactor,
   type WardenTriageEvidence,
   wardenSavings,
+  withoutCost,
   wardenSpend,
 } from './triage.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
@@ -599,6 +603,8 @@ export interface WardenSweepPorts {
   readonly orphans: WardenOrphanList;
   /** The Jev guard, built for the guard settings in effect. It holds no key: see `speedups/jev.ts`. */
   readonly guard: (settings: WardenGuardConfig) => TriageGuardPort;
+  /** The one stop for every Jev ask (`spend-stop.ts`): the big check claims its room in one step and books its cost there. Unset (a test): the stored day only. */
+  readonly spend?: DecisionSpend;
   readonly evidence: WardenTriageEvidenceReader;
   /** The vault redactor every Jev snapshot passes through before anything leaves the machine. */
   readonly redactor: WardenTextRedactor;
@@ -711,6 +717,12 @@ interface TriageBudget {
 
 /** How many logins one spawn tries before it waits for the next sweep. */
 const MAX_SPAWN_ATTEMPTS = 3;
+
+/**
+ * How long after a look's end its price may be taken. The price is final once taken, and Usage may still hold a row from a pass made
+ * WHILE the look ran (a long look would be booked for ever at half its price): until this has passed the estimate stands.
+ */
+const PRICE_SETTLE_MS = 10 * 60_000;
 
 /** The account and model the last look ran on, read from the records the Warden keeps anyway (no new fact is stored). */
 export function lastLookOf(state: WardenRuntimeState): {
@@ -2080,11 +2092,25 @@ export class WardenSweepService {
       };
     }
     // ONE call per flag: every judgement still open after the facts, each its own yes/no question.
-    const asked = await this.judge(config, {
+    const request = {
       snapshot,
       questions: plan.judgements.map(id => ({ id, ...JEV_JUDGEMENT_QUESTIONS[id] })),
       ...(plan.nudgeMessages === undefined || !offered.includes('nudge') ? {} : { nudgeMessages: plan.nudgeMessages }),
-    });
+    };
+    // This ask's own estimate must fit the day and the hour with what is spent (the first ask is no exception to the stop): one that
+    // does not is not sent, and is said once on the page like any flag Jev's cap kept from being asked.
+    const askChars = judgeAskChars(request, config.guard.model);
+    // With the one stop bound the room is claimed in ONE step (what every lane has stored or on its way counts); a day that cannot be read is closed.
+    const ticket =
+      this.ports.spend === undefined ? undefined : await this.ports.spend.claim(askChars).catch(() => undefined);
+    if (
+      this.ports.spend === undefined
+        ? !jevWithinBudget(today, config.caps, nowMs, estimateAskUsd(askChars, config.guard.usdPerMillionInputTokens))
+        : ticket === undefined
+    )
+      return { state: await this.noteCapSkip(state, anomaly, config, investigating, nowMs) };
+    const asked = await this.judge(config, request);
+    ticket?.settle(asked === undefined ? 0 : costToBook(asked));
     // The provider was never called: nothing is recorded (no failure, no backoff, no spend) and the flag is asked again later.
     if (asked === undefined) return { state, offline: true };
     const judgement: JevJudgement = asked;
@@ -2101,7 +2127,12 @@ export class WardenSweepService {
     };
     let next: WardenRuntimeState = {
       ...state,
-      triageDay: recordGuardDecision(today, decision, outcome, nowMs),
+      triageDay: recordGuardDecision(
+        today,
+        this.ports.spend === undefined ? decision : withoutCost(decision),
+        outcome,
+        nowMs,
+      ),
       guard: guardHealthAfter(health, decision, nowMs),
     };
     this.ports.journal.record('fleet.warden_guarded', {
@@ -3409,7 +3440,9 @@ export class WardenSweepService {
     for (const record of records) {
       const finished = record.finishedAt ?? (live.has(record.id) || record.startedAt === at ? undefined : at);
       const finishedMs = finished === undefined ? undefined : Date.parse(finished);
-      const worthAsking = record.costUsd === undefined && finishedMs !== undefined && nowMs - finishedMs < 86_400_000;
+      const sinceEnd = finishedMs === undefined ? undefined : nowMs - finishedMs;
+      const worthAsking =
+        record.costUsd === undefined && sinceEnd !== undefined && sinceEnd >= PRICE_SETTLE_MS && sinceEnd < 86_400_000;
       // A finished investigator's report is the summary of its last `signal done`; only a read through the artifacts
       // adapter files it (masked, never over a report already filed). Done for every finished record, not only an
       // assignment's, and for a day — the summary may land after the session stops, so an absent one is retried.
@@ -3417,7 +3450,11 @@ export class WardenSweepService {
         await this.ports.artifacts.readReport(record.reportPath).catch(() => undefined);
       const costUsd = worthAsking ? await this.ports.costs.costUsd(record.id).catch(() => undefined) : undefined;
       if (costUsd !== undefined && Number.isFinite(costUsd) && costUsd >= 0)
-        average = { count: average.count + 1, totalUsd: average.totalUsd + costUsd };
+        average = {
+          count: average.count + 1,
+          totalUsd: average.totalUsd + costUsd,
+          maxUsd: Math.max(average.maxUsd ?? 0, costUsd),
+        };
       priced.push({
         ...record,
         ...(finished === undefined ? {} : { finishedAt: finished }),

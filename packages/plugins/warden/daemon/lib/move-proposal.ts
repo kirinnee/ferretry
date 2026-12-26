@@ -88,9 +88,32 @@ export function proposalWords(
   ferret: string,
   because: string,
   reading?: string,
+  standing?: number,
 ): MoveProposalWords {
   const who = clipAtWord(ferretInTitle(ferret), 22);
   const to = clipAtWord(proposal.to, 18);
+  // A login that ended is ONE question for every ferret that stands on it: a Yes moves them all, each once, a No leaves them all.
+  if (proposal.trigger === 'login_ended') {
+    const from = clipAtWord(proposal.from, 22);
+    const count =
+      standing === undefined || standing < 1
+        ? 'Ferrets stand on it.'
+        : `${String(standing)} ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on it.`;
+    return {
+      because,
+      title: `Move ${from} ferrets to ${to}?`,
+      why: `${clipAtWord(proposal.from, 40)} ended and needs signing in again. ${count} They move to ${clipAtWord(proposal.to, 40)} once you approve.`,
+      details: [
+        readyWords(proposal.to, reading),
+        reading !== undefined
+          ? 'The new login has no fresh usage reading, so the Warden needs your approval.'
+          : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.',
+        'This is one question for all of them. You can also move one yourself: `fy ferret move <ferret> -a <runtime>`',
+      ],
+      recommendation: `Approve, so the ferrets on ${clipAtWord(proposal.from, 60)} carry on from where they stopped on ${clipAtWord(proposal.to, 60)}.`,
+      howToResolve: `Approve to move all of them, each once. Reject to leave them all on ${clipAtWord(proposal.from, 60)} until it is signed in again.`,
+    };
+  }
   return {
     because,
     title: `Move ${who} to ${to}?`,
@@ -114,7 +137,9 @@ export const proposedFailover = (to: string): string => `Proposed moving it to $
 
 /** The same sentence, as a line in Recent actions. */
 export const proposedLine = (proposal: MoveProposal, because: string, reading?: string): string =>
-  `Proposed moving it from ${proposal.from} to ${proposal.to} because ${because}${reading === undefined ? '' : ` (${reading})`}. It waits for your approval.`;
+  proposal.trigger === 'login_ended'
+    ? `Asked you ONE question for every ferret on ${proposal.from}, to move them to ${proposal.to}, because ${because}${reading === undefined ? '' : ` (${reading})`}. They wait for your answer.`
+    : `Proposed moving it from ${proposal.from} to ${proposal.to} because ${because}${reading === undefined ? '' : ` (${reading})`}. It waits for your approval.`;
 
 /** What is said of the login to go to: ready and with room, or ready with no fresh number to say how much. */
 const readyWords = (login: string, reading: string | undefined): string =>

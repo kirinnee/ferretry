@@ -86,6 +86,20 @@ export interface WardenAutoMovePorts {
    */
   resume(sessionId: string, message: string): Promise<void>;
   /**
+   * ONE message to a ferret the owner drives, typed now or not at all (`sayNowOrTakeBack`): `sent` when it was typed (or its fate is not
+   * known, which counts as sent), `withdrawn` when Mailbox could only KEEP it (a person has text in the box) and it was taken back from the
+   * queue, so it can never arrive hours later and start a turn nobody wants. `sendId` is the same for the same reset, so a repeat after a
+   * lost ledger write is the same message, not another. Absent: such a ferret is never gone on for. Throws when the message was refused.
+   */
+  say?(sessionId: string, message: string, sendId: string): Promise<'sent' | 'withdrawn'>;
+  /**
+   * Whether the ferret's transcript shows any message or tool call AFTER `resetMs` (`moved-after-reset.ts`): the proof taken right before
+   * the one go-on message to a ferret the owner drives. `unread` when the end of the transcript cannot be read. Absent: nothing is sent.
+   */
+  movedSince?(sessionId: string, resetMs: number): Promise<'moved' | 'cancelled' | 'waiting' | 'quiet' | 'unread'>;
+  /** The identity of the ferret's current launch (it changes when the ferret is started again); `undefined` when it cannot be read. */
+  launchKeyOf?(sessionId: string): Promise<string | undefined>;
+  /**
    * The login the ferret is on NOW, read inside the mover's lock — a sweep and a budget stop may both have meant to
    * move it, and the second must see that the first already did. `undefined` when it cannot be read or is gone.
    */
@@ -116,7 +130,13 @@ export interface WardenAutoMovePorts {
    * reading: unknown (last read 4 min ago)"), so the owner is told it is not known to have room. `'raised'`, or why it could
    * not be asked (a full board, say).
    */
-  propose(proposal: MoveProposal, because: string, reading?: string): Promise<'raised' | { readonly refused: string }>;
+  propose(
+    proposal: MoveProposal,
+    because: string,
+    reading?: string,
+    /** For a login that ended: how many ferrets stand on it this look (the one question is for all of them). */
+    standing?: number,
+  ): Promise<'raised' | { readonly refused: string }>;
   /**
    * Put the ferret on the ONE machine notice of ferrets that wait for a login or could not move (never a notice of its own).
    * Throws when it was refused, so the Warden knows the owner was NOT told and tries again.
@@ -145,6 +165,11 @@ export interface WardenAutoMovePorts {
    * that fails: the lead is told the old way (`lead`).
    */
   readonly stops?: LimitStopPort;
+  /**
+   * Closes the open question "Move X to Y?" about a ferret's ENDED login (the login works again before the owner answered). Absent, or a
+   * failure: the question stays and a Yes then says the login works again, so nothing is moved.
+   */
+  withdraw?(sessionId: string, from: string): Promise<void>;
   /** Exact approvals and original raise times on this source login, including archived owner answers. Throws on unknown. */
   approvals(
     sessionId: string,
