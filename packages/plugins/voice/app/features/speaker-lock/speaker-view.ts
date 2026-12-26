@@ -10,6 +10,7 @@ import {
   SPEAKER_DROP_CODES,
   type SpeakerAnswer,
   ECHO_DROP_CODE,
+  LEVEL_DROP_CODE,
   type NotSentCode,
   type SpeakerSnapshot,
 } from '../../../contract/index.ts';
@@ -33,6 +34,7 @@ export const NOT_SENT_LABELS: Readonly<Record<NotSentCode, string>> = {
   [ECHO_DROP_CODE]: 'not sent, sounded like the reply',
   [SPEAKER_DROP_CODES.other]: 'not sent, another voice',
   [SPEAKER_DROP_CODES.unsure]: 'not sent, too short',
+  [LEVEL_DROP_CODE]: 'not sent, too quiet',
 };
 
 /** The small label on words the machine holds for more speech (an unfinished sentence, or a turn too short to tell): one message, not sent yet. */

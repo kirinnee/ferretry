@@ -26,6 +26,7 @@ import {
   decodeUplinkUnit,
   isStopWordOnly,
   loneWords,
+  LEVEL_DROP_CODE,
   SPEAKER_DROP_CODES,
 } from '../../../contract/index.ts';
 import { Announcer } from './announce.ts';
@@ -513,6 +514,7 @@ export class VoiceStream implements SocketHandler {
     if (this.spansHole()) return this.failTurn('engine_behind');
     this.seenLength = at;
     this.mutesSeen = mutes;
+    if (this.speaker.gating) this.speaker.liveQuiet(this.turn, this.samples.slice(this.turnStart, at));
     const last = spans[spans.length - 1];
     const spoken = last === undefined ? this.lastSpeechEnd : Math.max(this.lastSpeechEnd, from + last.end);
     this.lastSpeechEnd = this.speaker.limit(spoken, this.turnStart);
@@ -566,6 +568,7 @@ export class VoiceStream implements SocketHandler {
     // What the stream has not heard yet (the audio up to the cut), then the end of the turn.
     const audio = this.samples.slice(this.pushedTo, cut);
     const heardLength = Math.max(this.pushedTo, cut) - this.turnStart;
+    const turnLevel = this.speaker.gating ? this.speaker.loudness(this.samples.slice(this.turnStart, cut)) : 0;
     this.samples.dropBefore(this.speaker.dropPoint(cut, this.pushedTo));
     this.seenLength = 0;
     const [flushStartMs, heardMs] = [this.parts.clock.nowMs(), this.capture.through()];
@@ -621,6 +624,11 @@ export class VoiceStream implements SocketHandler {
       return this.settle({ turn, outcome: 'dropped', code: drop, ...(claimable ? { claimable: true as const } : {}) });
     }
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
+    // Sound far softer than the person's own turns of this call is no message, whoever made it (`level-gate.ts`): kept for "That was me".
+    if (this.speaker.tooQuiet(turn, turnLevel, text)) {
+      this.setWords(text, true);
+      return this.settle({ turn, outcome: 'dropped', code: LEVEL_DROP_CODE });
+    }
     // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, never sent, kept or joined. A too-short turn that scores as the caller's (`SHORT_HOLD`) is held below, nothing sent. A dropped turn with the caller's own stop word stops the ferret's work once (`bareStopped`).
     const other = this.speaker.judge(
       speechEndMs,

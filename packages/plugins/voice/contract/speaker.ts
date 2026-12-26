@@ -98,8 +98,14 @@ export type SpeakerDropCode = (typeof SPEAKER_DROP_CODES)[keyof typeof SPEAKER_D
  * machine kept the turn's words, so the person may send them with one press. A turn the lock heard only another voice say stays silent.
  */
 export const ECHO_DROP_CODE = 'echo';
+/**
+ * A turn far softer than the person's own turns of this call (`level-gate.ts`): not sent, its words kept for "That was me". It judges no
+ * voice, only loudness, and runs with the lock on or off. An older page does not know the code (`TurnOutcome.code` is any short string):
+ * it draws no chip for it, and breaks nothing.
+ */
+export const LEVEL_DROP_CODE = 'too_quiet';
 /** Every reason a turn can show as a chip with "That was me". */
-export type NotSentCode = SpeakerDropCode | typeof ECHO_DROP_CODE;
+export type NotSentCode = SpeakerDropCode | typeof ECHO_DROP_CODE | typeof LEVEL_DROP_CODE;
 
 /** What the machine asks (shown, and spoken when the reply voice is the machine's) once someone new has talked for a while. */
 export const SPEAKER_ASK_SENTENCE = 'Someone else is talking. Is that you?';

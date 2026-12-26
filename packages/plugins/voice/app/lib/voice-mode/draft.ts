@@ -26,6 +26,7 @@ import {
   type ClaimOutcome,
   SPEAKER_CLAIM_CODES,
   ECHO_DROP_CODE,
+  LEVEL_DROP_CODE,
   type NotSentCode,
   SPEAKER_DROP_CODES,
   type StreamSnapshot,
@@ -80,7 +81,7 @@ export const MAX_NOT_SENT = 2;
 
 /** A refused turn the person can claim: the lock's two codes, and the reply's own words when the machine kept them. */
 const notSentCodeOf = (last: TurnOutcome): NotSentCode | undefined =>
-  last.code === SPEAKER_DROP_CODES.other || last.code === SPEAKER_DROP_CODES.unsure
+  last.code === SPEAKER_DROP_CODES.other || last.code === SPEAKER_DROP_CODES.unsure || last.code === LEVEL_DROP_CODE
     ? last.code
     : last.code === ECHO_DROP_CODE && last.claimable === true
       ? ECHO_DROP_CODE

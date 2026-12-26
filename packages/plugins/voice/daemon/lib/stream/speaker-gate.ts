@@ -28,6 +28,7 @@ import { ClaimLog } from '../speaker/claim-log.ts';
 import { EmbedLane } from '../speaker/embed-lane.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
 import { LEAD_IN, SECOND } from './samples.ts';
+import { LevelGate, loudestHalfSecond } from './level-gate.ts';
 import { StopSeen } from './stop-seen.ts';
 import { TapCut } from './tap-cut.ts';
 import { bareStopFields, stopInOtherTurn, stopIsCallers } from './stop-verdict.ts';
@@ -98,6 +99,9 @@ export class SpeakerGate {
   private readonly short = new HeldShort();
   /** How the person's claims ended: the newest few, each shown in the snapshots for a while. */
   private readonly claims = new ClaimLog(() => this.parts.clock.nowMs());
+  /** Sound far softer than the person's own turns (`level-gate.ts`): what this call has sent, and the turn the live check calls too quiet. */
+  private readonly level = new LevelGate();
+  private quietTurn: number | undefined;
   private audioMs = 0;
   /** The audio handed to the engine so far (ms): the clock the engine's words and the windows share. */
   private fedMs = 0;
@@ -164,6 +168,52 @@ export class SpeakerGate {
         () => this.giveUp('probe_failed'),
       ),
     );
+  }
+
+  /**
+   * Whether the level gate runs: chat streams whose page asked for the `speaker` key (it draws the chip and sends "That was me").
+   * It runs with the lock on or off and judges no voice.
+   */
+  get gating(): boolean {
+    return this.reports;
+  }
+
+  /**
+   * The open turn so far, `audio` its sound from the onset: while its loudest half second is far under the person's own turns the snapshot
+   * calls it another voice's, so it makes no pause and its words stop nothing (the page's lock rules, `barge-speaker.ts`). The moment it is
+   * louder the snapshot goes back to saying nothing of it, and it is an ordinary turn with all its words from the start.
+   */
+  liveQuiet(turn: number, audio: Float32Array): void {
+    if (!this.reports) return;
+    this.quietTurn = this.level.quiet(loudestHalfSecond(audio)) ? turn : undefined;
+  }
+
+  /** How loud a turn's sound is (the gate's own measure). */
+  loudness(audio: Float32Array): number {
+    return loudestHalfSecond(audio);
+  }
+
+  /**
+   * The turn has ended with words that would be sent. True when it is far softer than the person's own turns of this call: then it is
+   * NOT sent and its words are kept for "That was me". Otherwise it counts as one of the person's. Logs the difference in dB, never a word.
+   */
+  tooQuiet(turn: number, level: number, words: string): boolean {
+    if (!this.reports) return false;
+    if (!this.level.quiet(level)) {
+      this.quietTurn = undefined;
+      this.level.pass(level);
+      return false;
+    }
+    this.quietTurn = turn;
+    this.level.keep(turn, level);
+    this.dropped.keep(turn, words, []);
+    const softer = this.level.softerBy(level);
+    this.parts.log.info('voice.stream.level_gate', {
+      stream: this.parts.streamId,
+      turn,
+      softerDb: softer === undefined ? 0 : Math.round(softer),
+    });
+    return true;
   }
 
   /** A turn is open: its audio is fed here as it is heard, and cut into windows. */
@@ -533,6 +583,7 @@ export class SpeakerGate {
    */
   claimOutcome(outcome: ClaimOutcome): void {
     this.claims.add(outcome);
+    if (outcome.outcome === 'sent') this.level.counted(outcome.turn); // a turn the person claimed is one of theirs
     if (outcome.outcome === 'sent') {
       const adapted = this.lock?.adaptFrom(this.dropped.sent(outcome.turn, outcome)) === true;
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, claim: 'sent', adapted });
@@ -594,6 +645,10 @@ export class SpeakerGate {
       this.mode === 'off' ? 'off' : this.mode === 'unavailable' ? 'unavailable' : (this.lock?.state ?? 'learning');
     const ask = this.mode === 'active' ? this.lock?.ask : undefined;
     const claims = this.claims.live();
+    // A turn far softer than the person's own is reported as another voice's (the page's lock rules then give it no pause and let its words
+    // stop nothing): the one word the page already understands, so an older page needs no change.
+    if (this.quietTurn === turn)
+      return { lock: 'locked', verdict: 'other', ...(claims.length === 0 ? {} : { claims }) };
     return {
       lock,
       ...(this.verdict?.turn === turn ? { verdict: this.verdict.verdict } : {}),

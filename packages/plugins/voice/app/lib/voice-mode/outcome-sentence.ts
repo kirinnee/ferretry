@@ -14,6 +14,7 @@ const SILENT_CODES: ReadonlySet<string> = new Set([
   'echo',
   'other_speaker',
   'speaker_unsure',
+  'too_quiet',
 ]);
 
 /** A turn the machine was too late with and gave up: what was said is NOT sent, and the person is asked out loud to say it again. */
