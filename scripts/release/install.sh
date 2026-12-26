@@ -232,7 +232,7 @@ tools_script() {
 
 # Whether this computer has Nix: then nothing is installed behind its configuration's back and only the line is said.
 has_nix() {
-  command -v nix >/dev/null 2>&1 || [ -d /nix/store ]
+  command -v nix >/dev/null 2>&1 || [ -d "${FY_INSTALL_NIX_STORE:-/nix/store}" ]
 }
 
 # Whether a program is there: on the search path, or where a Nix or per-user install puts it (nothing is asked for what is there).

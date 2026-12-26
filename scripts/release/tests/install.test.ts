@@ -220,6 +220,8 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
       // The older cases do not ask about git, Chrome or a sign-in window: a case that does sets this to 1 (and a stub shell).
       FY_INSTALL_EXTRAS: '0',
       FY_INSTALL_FONTS_ROOT: fontsRoot,
+      // The computer the test runs on may have Nix (a test server does): the cases meet a computer without it unless they say otherwise.
+      FY_INSTALL_NIX_STORE: join(root, 'no-nix-store'),
       USER: 'tester',
       SHELL: spec.stdoutIsTerminal || spec.realPty ? shell : '/bin/zsh',
       LOG: log,
