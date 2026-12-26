@@ -183,8 +183,8 @@ export function selectChromeExecutable(
   throw new BrowserControlError(
     'launch_failed',
     command === undefined
-      ? `Chrome is not installed on this machine: open Settings, Computer tools and press Install, or install Google Chrome or Chromium, or ${CHROME_OVERRIDE_HINT}.`
-      : `Chrome is not installed on this machine: open Settings, Computer tools and press Install, or run \`${command}\`, or ${CHROME_OVERRIDE_HINT}.`,
+      ? `Chrome is not installed on this machine: open Settings, Computer tools (it installs Chrome for you, or shows the line to run), or install Google Chrome or Chromium, or ${CHROME_OVERRIDE_HINT}.`
+      : `Chrome is not installed on this machine: open Settings, Computer tools (it installs Chrome for you, or shows the line to run), or run \`${command}\`, or ${CHROME_OVERRIDE_HINT}.`,
   );
 }
 

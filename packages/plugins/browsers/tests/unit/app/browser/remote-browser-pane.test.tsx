@@ -16,7 +16,7 @@ import {
 import type { RemoteBrowserSocket } from '../../../../app/features/browser/remote-browser-viewer.tsx';
 import type { RemoteBrowserScheduler, RemoteBrowserTransport } from '../../../../app/hooks/use-remote-browser.ts';
 import type { BrowserDaemon as DaemonConnection } from '../../../../app/lib/scope.ts';
-import { daemonConnection, grantOf } from '../../../support/app/client.ts';
+import { daemonConnection, grantOf, recordingClient } from '../../../support/app/client.ts';
 import type { BrowserSessionScope as DaemonSessionScope } from '../../../../app/lib/scope.ts';
 import { daemonSessionScope } from '../../../support/app/scope.ts';
 import { render, run, runAsync } from '@ferretry/app/testing';
@@ -1740,6 +1740,72 @@ describe('RemoteBrowserPane errors', () => {
     );
     expect(json(renderer)).not.toContain('Browser is stopped');
     expect(json(renderer)).toContain('Browser unavailable');
+  });
+
+  describe('a browser that could not start for want of Chrome', () => {
+    const SENTENCE = 'Chrome is not installed on this machine: open Settings, Computer tools.';
+    /** A computer whose grants say whether this device may change the fleet (what the tools page's install needs). */
+    const computer = (id: string, mayConfigure: boolean) =>
+      daemonConnection({
+        daemonId: id,
+        client: recordingClient(route =>
+          route === 'GET /v1/grants'
+            ? {
+                capabilities: [
+                  {
+                    capability: 'fleet',
+                    use: true,
+                    useRefusal: 'granted',
+                    configure: mayConfigure,
+                    configureRefusal: mayConfigure ? 'granted' : 'not-granted',
+                  },
+                ],
+              }
+            : undefined,
+        ).client,
+      });
+    const refusedWith = (code: string) => Object.assign(new Error(SENTENCE), { status: 503, code }) as Error;
+    const mountOn = async (daemon: DaemonConnection, failure: Error) => {
+      const transport = new FakeTransport(runningStatus());
+      transport.failure = failure;
+      const renderer = await mountPane(
+        <RemoteBrowserPane
+          daemon={daemon}
+          scope={daemonSessionScope(daemon, 'same-session')}
+          transport={transport}
+          schedule={pollSeam().schedule}
+        />,
+      );
+      await runAsync(async () => undefined);
+      return renderer;
+    };
+    const buttons = (renderer: ReactTestRenderer) =>
+      renderer.root.findAll(node => node.props['data-no-chrome-button'] !== undefined);
+
+    it('says so in plain words and offers Computer tools of THIS computer, when the daemon sent no_chrome', async () => {
+      const renderer = await mountOn(computer('daemon-chrome', true), refusedWith('no_chrome'));
+      expect(json(renderer)).toContain('There is no Chrome on this computer');
+      expect(json(renderer)).toContain('It installs Chrome for you, or shows the line to run.');
+      expect(json(renderer)).not.toContain('Browser unavailable');
+      const button = buttons(renderer).find(node => node.props.href !== undefined);
+      expect(button?.props.href).toBe('/d/daemon-chrome/settings/onboarding/tools');
+      expect(text(button as ReactTestInstance)).toBe('Open Computer tools');
+    });
+
+    it('a device that may not install sees the words and no button', async () => {
+      const renderer = await mountOn(computer('daemon-limited', false), refusedWith('no_chrome'));
+      expect(json(renderer)).toContain('There is no Chrome on this computer');
+      expect(json(renderer)).toContain('This device may not install it.');
+      expect(buttons(renderer)).toHaveLength(0);
+    });
+
+    it('a launch_failed (an older daemon, a crash) shows the message as it always did, with no button', async () => {
+      const renderer = await mountOn(computer('daemon-old', true), refusedWith('launch_failed'));
+      expect(json(renderer)).toContain('Browser unavailable');
+      expect(json(renderer)).toContain(SENTENCE);
+      expect(json(renderer)).not.toContain('There is no Chrome on this computer');
+      expect(buttons(renderer)).toHaveLength(0);
+    });
   });
 
   it('surfaces a failed daemon read and lets the reader dismiss it', async () => {

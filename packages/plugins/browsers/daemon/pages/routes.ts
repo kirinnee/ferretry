@@ -12,6 +12,7 @@ import { ferretOf, isFerretCall, isHumanAdminActor } from '@ferretry/core-gate/c
 import { type EndpointHandlers, serveEndpoints } from '@ferretry/kernel/manifest';
 import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
 import {
+  BROWSER_NO_CHROME_CODE,
   BrowserIdentityKeySchema,
   type BrowserLoginAction,
   BrowsersEndpoints,
@@ -323,14 +324,25 @@ function browserFailure(error: unknown): never {
 export function guarded<Call, Answer>(
   redaction: Redaction,
   handler: (call: Call) => Promise<Answer>,
+  noChrome?: () => boolean,
 ): (call: Call) => Promise<Answer> {
   return async call => {
     try {
       return await handler(call);
     } catch (error) {
-      throw await maskedRefusal(redaction, refusalOf(error));
+      throw await maskedRefusal(redaction, asNoChrome(refusalOf(error), noChrome));
     }
   };
+}
+
+/**
+ * A launch refused for want of a browser, when the look made right now (`noChrome`: the launch's own look, no program named) finds no
+ * Chrome here, carries its own code: the same words and status, so only a panel that knows the code does more.
+ */
+function asNoChrome(refused: unknown, noChrome: (() => boolean) | undefined): unknown {
+  return refused instanceof ApiError && refused.code === 'launch_failed' && noChrome?.() === true
+    ? new ApiError(refused.status, refused.message, BROWSER_NO_CHROME_CODE)
+    : refused;
 }
 
 /** The ferret a path names, refused when it could name anything but one ferret. */
@@ -603,6 +615,7 @@ export function pageRoutes(
   ferretGuard: FerretBrowserGuard,
   protection: ProtectionWindows,
   gate?: SealedGate,
+  noChrome?: () => boolean,
 ) {
   const handlers: EndpointHandlers<typeof rows> = {
     loginStatus: async ({ call }) => await answer(async () => await window.status(loginIdentity(call))),
@@ -615,7 +628,7 @@ export function pageRoutes(
   // Every failure leaves by one exit, translated and masked (see {@link guarded}), a refused body's sentence included.
   const served = serveEndpoints(rows, handlers);
   return Object.fromEntries(
-    Object.entries(served).map(([key, handler]) => [key, guarded(kernel.redaction, handler)]),
+    Object.entries(served).map(([key, handler]) => [key, guarded(kernel.redaction, handler, noChrome)]),
   ) as typeof served;
 }
 

@@ -605,6 +605,9 @@ export function buildBrowsers(
       }),
   });
   chromeQuestion.start();
+  // A person's refused launch says so when this computer has no Chrome right now: no program named, and the launch's own look finds none.
+  const noChromeNow = (): boolean =>
+    (host.environment.FY_CHROME_BIN ?? '').trim() === '' && !chromeIsHere(host, host.environment);
   const tools = new BrowserTools({
     chromeQuestion,
     browser: pages,
@@ -715,7 +718,7 @@ export function buildBrowsers(
       stopProxyWatch = ctx.uses.proxies.current()?.onWorkerProxyChange?.(() => remoteLaunches.changed());
     },
     routes: {
-      ...pageRoutes(kernel, login, pages, ferretGuard, protection, gate),
+      ...pageRoutes(kernel, login, pages, ferretGuard, protection, gate, noChromeNow),
       ...proxyRoutes({ tester, state: () => pages.overview() }),
       ...identityRoutes({
         config,
