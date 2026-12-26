@@ -7,6 +7,7 @@
  * the ferret list, so it is a link here; the unknown names are not in the text on purpose).
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import type { Page } from 'playwright-core';
 import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
@@ -18,7 +19,7 @@ const sceneHost = visualScene({
 
 const KINDS = ['agent', 'file', 'task', 'attention', 'topic', 'project', 'skill', 'surface'];
 
-const linkedKinds = (page: import('puppeteer-core').Page) =>
+const linkedKinds = (page: Page) =>
   page.evaluate(() => {
     const refs = [...document.querySelectorAll('[data-fy-reference]')];
     return refs
