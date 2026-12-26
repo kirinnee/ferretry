@@ -114,12 +114,20 @@ export function proposalWords(
       howToResolve: `Approve to move all of them, each once. Reject to leave them all on ${clipAtWord(proposal.from, 60)} until it is signed in again.`,
     };
   }
+  // One question per login: the others on it wait behind THIS answer, and the owner is told how many they are.
+  const others =
+    standing === undefined || standing < 1
+      ? []
+      : [
+          `${String(standing)} other ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on ${clipAtWord(proposal.from, 40)} too and wait behind this question.`,
+        ];
   return {
     because,
     title: `Move ${who} to ${to}?`,
     why: `${LEAD[proposal.trigger]} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`,
     details: [
       readyWords(proposal.to, reading),
+      ...others,
       proposal.trigger === 'verdict'
         ? 'This proposed move needs your approval, even between logins marked allowed.'
         : reading !== undefined

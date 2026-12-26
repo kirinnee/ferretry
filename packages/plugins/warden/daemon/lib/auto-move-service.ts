@@ -280,6 +280,8 @@ export class WardenAutoMoveService {
   private lookSubjects: ReadonlySet<string> = new Set();
   /** How many ferrets stand on each ended login this look: the number the one question says. */
   private lookEnded: ReadonlyMap<string, number> = new Map();
+  /** How many ferrets stand at a limit (or near it) on each login this look: the question about one says how many others wait behind it. Empty outside a look. */
+  private lookAtLimit: ReadonlyMap<string, number> = new Map();
   /** Where ferrets were moved to in the last ten minutes: a login's own number moves later than the ferrets do. */
   private placedLog: { readonly at: number; readonly target: string }[] = [];
 
@@ -320,6 +322,10 @@ export class WardenAutoMoveService {
       const standing = new Map<string, number>();
       for (const each of ended) standing.set(each.agent, (standing.get(each.agent) ?? 0) + 1);
       this.lookEnded = standing;
+      const atLimit = new Map<string, number>();
+      for (const each of subjects)
+        if (each.trigger !== 'login_ended') atLimit.set(each.agent, (atLimit.get(each.agent) ?? 0) + 1);
+      this.lookAtLimit = atLimit;
       // The owner's No to the question about an ended login is kept for the login and its end BEFORE anything is pruned: the ferret it was
       // asked about may have stopped since, and its own memory goes with it.
       const known = await this.rememberNo(read, opened.wave, nowMs);
@@ -368,6 +374,7 @@ export class WardenAutoMoveService {
         actions.push(...back.actions);
         for (const id of back.resumed) resumed.add(id);
       }
+      this.lookAtLimit = new Map();
       return { actions, moved, resumed };
     });
     // After every run, so a ferret since moved, stopped or gone leaves the list of ferrets the Warden could not move.
@@ -1500,7 +1507,9 @@ export class WardenAutoMoveService {
         proposal,
         because,
         reading,
-        subject.trigger === 'login_ended' ? this.lookEnded.get(subject.agent) : undefined,
+        subject.trigger === 'login_ended'
+          ? this.lookEnded.get(subject.agent)
+          : Math.max(0, (this.lookAtLimit.get(subject.agent) ?? 1) - 1),
       )
       .catch(error => ({ refused: failureMessage(error) }));
     if (outcome !== 'raised') {

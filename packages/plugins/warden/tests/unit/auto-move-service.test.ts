@@ -155,6 +155,8 @@ interface Recorded {
   readonly notices: { sessionId: string; title: string; subject: string; key?: string }[];
   readonly events: { sessionId: string; type: string; data: Readonly<Record<string, unknown>> }[];
   readonly journal: string[];
+  /** The "how many stand there" number each question was asked with. */
+  readonly standings: (number | undefined)[];
   /** The ledger as the mover last wrote it. */
   ledger: unknown;
   /** The login each ferret is on now: a move changes it, as the real move restamps the session. */
@@ -180,6 +182,7 @@ function subject(
       proposal: MoveProposal,
       because: string,
       reading?: string,
+      standing?: number,
     ) => Promise<'raised'> | 'raised' | { readonly refused: string };
     readonly readLedger?: () => unknown;
     readonly facts?: () => Promise<typeof fleetFacts>;
@@ -230,6 +233,7 @@ function subject(
     moves: [],
     keeps: [],
     proposed: [],
+    standings: [],
     resumed: [],
     resumeNotes: [],
     said: [],
@@ -278,9 +282,10 @@ function subject(
       recorded.moves.push({ sessionId, ...moved });
       recorded.agents.set(sessionId, request.agent);
     },
-    propose: async (proposal, because, reading) => {
+    propose: async (proposal, because, reading, standing) => {
       recorded.proposed.push({ ...proposal, because, ...(reading === undefined ? {} : { reading }) });
-      const outcome = (await options.propose?.(proposal, because, reading)) ?? 'raised';
+      recorded.standings.push(standing);
+      const outcome = (await options.propose?.(proposal, because, reading, standing)) ?? 'raised';
       if (outcome === 'raised' && !raised.some(row => row.from === proposal.from && row.trigger === proposal.trigger))
         raised.push({
           askId: 'A' + (raised.length + 1),
@@ -4939,5 +4944,51 @@ describe('WardenAutoMoveService: the move is counted BEFORE it is made', () => {
 
     // Assert
     should(countOf(r)).deepEqual([]);
+  });
+});
+
+describe('the question at a full login says how many other ferrets wait behind it', () => {
+  it('should tell the owner how many OTHER ferrets stand on the login, and say nothing for a ferret alone', () => {
+    const proposal: MoveProposal = {
+      sessionId: 's1',
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      trigger: 'rate_limited',
+      episode: 'r1',
+    };
+    const lineOf = (standing?: number) =>
+      proposalWords(proposal, 'wren', 'it hit its limit', undefined, standing).details?.find(line =>
+        line.includes('wait behind'),
+      );
+
+    should(lineOf(2)).equal('2 other ferrets stand on claude-a-wrapper too and wait behind this question.');
+    should(lineOf(1)).equal('1 other ferret stands on claude-a-wrapper too and wait behind this question.');
+    should(lineOf(0)).be.undefined();
+    should(lineOf(undefined)).be.undefined();
+  });
+
+  it('should ask the one question with the number of the others, counted from the ferrets this look found at a limit', async () => {
+    // Arrange: three ferrets at a limit on one login
+    const r = subject();
+    r.recorded.agents.set('s2', 'claude-a-wrapper');
+    r.recorded.agents.set('s3', 'claude-a-wrapper');
+    const fleet = [
+      limited('s1', 'rate_limited', 'claude-a-wrapper'),
+      limited('s2', 'rate_limited', 'claude-a-wrapper'),
+      limited('s3', 'rate_limited', 'claude-a-wrapper'),
+    ];
+
+    // Act
+    await r.sweep(NOW, config(), fleet);
+
+    // Assert: ONE question, about the first, with the other two counted; and nothing stays counted for a later call outside a look
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.standings).deepEqual([2]);
+  });
+
+  it('should ask with no others when the ferret stands alone at its limit', async () => {
+    const r = subject();
+    await r.sweep();
+    should(r.recorded.standings).deepEqual([0]);
   });
 });
