@@ -49,7 +49,7 @@ export class HeldFiles {
       await this.state.createPrivateDirectory(this.tree, name);
       const pipe = await this.spawn.run('mkfifo', ['-m', '600', this.path(name, HELD_FILES.input)]);
       if (pipe.exitCode !== 0) return err('no-pipe');
-      // The protocol number is on disk before anything can start the agent; `seen` starts the "no daemon" clock now.
+      // The protocol number is on disk before anything can start the agent; `seen` is what the holder's watcher looks at for "a daemon came".
       await this.state.write(this.tree, `${HELD_PIPE_FORMAT}\n` as never, `${name}/${HELD_FILES.format}`);
       await this.state.write(this.tree, '' as never, `${name}/${HELD_FILES.seen}`);
       await this.state.write(this.tree, `${generation}\n` as never, `${ferret}/current`);

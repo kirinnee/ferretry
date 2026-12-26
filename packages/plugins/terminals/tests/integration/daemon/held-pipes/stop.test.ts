@@ -201,6 +201,7 @@ async function craft(w: Held, pid: number, start: number): Promise<string> {
   const folder = w.folder(generation);
   await writeFile(join(folder, 'pid'), `${pid}\n`);
   await writeFile(join(folder, 'start'), `${start}\n`);
+  await writeFile(join(folder, 'out.jsonl'), '');
   return generation;
 }
 

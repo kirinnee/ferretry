@@ -35,7 +35,9 @@ for (const damaged of [undefined, '2\n', 'garbage', '1 extra', '']) {
     const folder = w.folder(first.generation);
     if (damaged === undefined) await rm(join(folder, 'format'));
     else await writeFile(join(folder, 'format'), damaged);
-    const sizeBefore = (await stat(written)).size;
+    // The agent has read nothing yet: the file it appends to may not exist.
+    const sizeOf = async () => (await stat(written).catch(() => undefined))?.size ?? 0;
+    const sizeBefore = await sizeOf();
     const answer = await w.pipes.reattach(w.ferret, { generation: first.generation, offset: 0 });
     if (!answer.ok || answer.value?.kind !== 'other-format') throw new Error('expected other-format');
     expect(answer.value.pid).toBe(first.pid);
@@ -45,7 +47,7 @@ for (const damaged of [undefined, '2\n', 'garbage', '1 extra', '']) {
     expect(answer.value.outputChangedAt).toBeGreaterThan(0);
     await Bun.sleep(300);
     // Nothing was written into the pipe (not even the fence), no second agent was started, the agent still runs.
-    expect((await stat(written)).size).toBe(sizeBefore);
+    expect(await sizeOf()).toBe(sizeBefore);
     expect(await w.files.current(w.ferret)).toBe(first.generation);
     expect(await hostProof.startOf(first.pid)).toBe(first.start);
     // It can still end exactly this agent.
@@ -112,6 +114,9 @@ test('a line that starts with erased bytes never reaches the caller', async () =
   await waitFor(() => sink.lines.length === 2000, 'lines');
   const upTo = sink.offset;
   expect((await first.erase(upTo)).ok).toBe(true);
+  // The erased block holds no newline either: only a later line ends the "line" that starts with zeros.
+  first.write('{"id":1}\n');
+  await waitFor(() => sink.lines.length === 2001, 'a line after the erased part');
   await first.detach();
   // A caller whose saved place was lost reads from zero by strict resume of an offset the files refuse to serve.
   const folder = w.folder(first.generation);
