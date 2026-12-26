@@ -13,7 +13,6 @@
  *   ?busy=<ferret>          that ferret's turn is running (its composer is the busy one: Interrupt & send)
  *   ?title=<text>           the ferret page's ferret carries that task name (the header's name panel)
  *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)      ?longProject=1 (one project named by a single long word)
- *   ?logins=<state>        what the machine's logins are (quota-together-logins.ts): busy, one, full, empty, signedout, none, old; hold (never answers), fail (refuses)
  *   ?look=default           a fresh browser's own look (Paint); every other scene starts on Studio by name (support/browser/studio-start.ts)
  *
  * `window.__fakeRequests` lists every path the page asked for that the fake daemon has no answer for (a probe aid).
@@ -36,7 +35,6 @@ import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts'
 import { answerFor, CONVERSATION_ROWS } from './mobile-fake-daemon.ts';
 import { conversationSync } from './conversation-sync.ts';
 import { startOnStudio } from '../../support/browser/studio-start.ts';
-import { quotaLogins } from './quota-together-logins.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -64,13 +62,6 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
         held[request.path],
       ),
     );
-  // `?logins=<state>`: the machine's logins as one state of "What is left" needs them.
-  if (params.get('logins') !== null && request.method === 'GET' && request.path === '/v1/logins') {
-    const state = params.get('logins') ?? 'busy';
-    if (state === 'hold') return new Promise(() => undefined);
-    if (state === 'fail') return json({ code: 'internal', error: 'the fake machine could not read its logins' }, 500);
-    return json(quotaLogins(state, Date.now()));
-  }
   // `?unlock=1`: the machine asks for a passkey on opening, so the app's real unlock prompt is on screen.
   if (params.get('unlock') === '1' && request.path !== '/v1/health' && !request.path.startsWith('/v1/access'))
     return json({ code: 'unlock_required', error: 'this machine asks for a passkey' }, 401);

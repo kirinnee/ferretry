@@ -2,6 +2,7 @@
  * What is left, all logins together (`contract/quota-together.ts`): the rules of the number, one row each. Every name and number
  * here is invented. The clock and the zone are passed in, never read.
  */
+import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { LoginView } from '../../../contract/index.ts';
 import { PAUSED_COUNTED, QUOTA_TOGETHER_NOTE, quotaTogether } from '../../../contract/quota-together.ts';
@@ -13,7 +14,7 @@ const ZONE = 'America/Los_Angeles';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-const iso = (ms: number): string => new Date(ms).toISOString();
+const iso = (ms: number): Instant => new Date(ms).toISOString() as Instant;
 
 const SIGNED_OUT = {
   word: 'needs_sign_in',

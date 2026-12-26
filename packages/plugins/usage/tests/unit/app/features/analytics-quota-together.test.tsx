@@ -1,3 +1,4 @@
+import type { Instant } from '@ferretry/std';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { render, runAsync } from '@ferretry/app/testing';
 import { LoginListSchema, type LoginView } from '@ferretry/plugin-logins/contract';
@@ -23,7 +24,7 @@ const claude = (id: string, used: number): LoginView =>
   sampleLogin(id, {
     store: 'ferretry',
     label: id,
-    usage: { fiveHour: {}, weekly: { usedPercent: used, resetsAt: new Date(NOW + DAY).toISOString() } },
+    usage: { fiveHour: {}, weekly: { usedPercent: used, resetsAt: new Date(NOW + DAY).toISOString() as Instant } },
   });
 const list = (...logins: LoginView[]) => LoginListSchema.parse({ format: 1, machine: 'x', logins });
 

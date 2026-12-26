@@ -18,6 +18,7 @@
  *
  * The clock and the zone are parameters, so a row of a test pins the words.
  */
+import { harnessWords } from './harness-words.ts';
 import { chipNames } from './login-names.ts';
 import type { LoginView, ProviderQuotaWindow } from './wire.ts';
 
@@ -210,8 +211,10 @@ function kindOfLogin(login: LoginView, measured: boolean): { readonly id: string
   if (login.provider === 'anthropic') return { id: 'claude', label: FIXED_LABELS.claude };
   if (login.provider === 'openai') return { id: 'chatgpt', label: FIXED_LABELS.chatgpt };
   if (login.store !== 'environment') {
-    if (login.harness === 'claude-code') return { id: 'claude', label: FIXED_LABELS.claude };
-    if (login.harness === 'codex') return { id: 'chatgpt', label: FIXED_LABELS.chatgpt };
+    // The account a harness signs in to (Logins' own words, `harness-words.ts`), never the harness key itself.
+    const account = harnessWords(login.harness)?.account;
+    if (account === 'Claude') return { id: 'claude', label: FIXED_LABELS.claude };
+    if (account === 'ChatGPT') return { id: 'chatgpt', label: FIXED_LABELS.chatgpt };
   }
   if (!measured) return undefined;
   if (login.store === 'environment') {
@@ -380,25 +383,26 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         continue;
       }
       const { facts, login } = entry;
-      const tighter = facts.fiveLeft !== undefined && facts.fiveLeft < facts.left;
+      const weekLeft: number = entry.facts.left;
+      const tighter = facts.fiveLeft !== undefined && facts.fiveLeft < weekLeft;
       const five =
         tighter && facts.fiveLeft !== undefined
           ? facts.fiveResetsAt !== undefined && facts.fiveResetsAt > now
             ? `5 h, ${refillsIn(facts.fiveResetsAt, now)}`
             : '5 h is tighter'
           : undefined;
-      counted.push({ entry, left: facts.left });
+      counted.push({ entry, left: weekLeft });
       members.push({
         id: login.id,
         name: entry.name,
-        left: facts.left,
+        left: weekLeft,
         ...(facts.resetsAt === undefined ? {} : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
         ...(login.budget !== undefined && login.budget.level !== 'ok' ? { paused: true as const } : {}),
         ...(five === undefined || facts.fiveLeft === undefined ? {} : { fiveHour: five, fiveLeft: facts.fiveLeft }),
       });
     }
     // Keep the lists in the order the logins came.
-    const order = new Map(logins.map((login, index) => [login.id, index]));
+    const order = new Map(logins.map((login, index) => [login.id as string, index]));
     const place = (loginId: string): number => order.get(loginId) ?? 0;
     members.sort((a, b) => place(a.id) - place(b.id));
     leftOut.sort((a, b) => place(a.id) - place(b.id));
