@@ -186,7 +186,7 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
     const rows = [...document.body.querySelectorAll<HTMLElement>('[data-context-menu] [role="menuitem"]')];
     expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining('Restart outdated (2)'), 'What is left']);
     const last = must(rows.at(-1), 'the last row');
-    expect(last.previousElementSibling?.getAttribute('role')).toBe('separator');
+    expect(last.previousElementSibling?.hasAttribute('data-menu-separator')).toBe(true);
     await click(last, 'What is left');
     expect(window.location.pathname).toBe('/d/alpha/insights');
     expect(document.body.querySelector('[data-context-menu]')).toBeNull();

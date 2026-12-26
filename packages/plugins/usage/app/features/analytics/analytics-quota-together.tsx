@@ -51,7 +51,11 @@ export function QuotaTogetherSection({ machines, request, now, timeZone }: Quota
 
   const named = machines.length > 1;
   return (
-    <section aria-label="What is left, all logins together" className="grid min-w-0 gap-3" data-quota-together="">
+    <section
+      aria-label="What is left, all logins together"
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3"
+      data-quota-together=""
+    >
       <h3 className="m-0 text-cell font-semibold text-fg">What is left</h3>
       {machines.map(machine => {
         const id = machine.connection.daemonId;
@@ -79,14 +83,14 @@ export function QuotaTogetherSection({ machines, request, now, timeZone }: Quota
         // Each login's own bar, lowest first, under the block of its computer.
         const members = together.kinds.flatMap(kind => kind.members).sort((a, b) => a.left - b.left);
         return (
-          <div className="grid min-w-0 gap-1" key={id}>
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1" key={id}>
             <QuotaTogether kinds={together.kinds} note={together.note} {...(named ? { computer: machine.name } : {})} />
             {members.length === 0 ? null : (
               <>
                 <TogetherRowsHeading />
-                <ul className="m-0 grid list-none gap-3 p-0">
+                <ul className="m-0 grid min-w-0 list-none grid-cols-[minmax(0,1fr)] gap-3 p-0">
                   {members.map(member => (
-                    <li key={member.id}>
+                    <li className="min-w-0" key={member.id}>
                       <LoginUsage
                         name={member.name}
                         tightest

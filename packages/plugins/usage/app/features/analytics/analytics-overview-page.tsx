@@ -332,6 +332,16 @@ export function AnalyticsOverviewPage({
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
+      {/* First: what is left is the answer Insights is opened for; the period buttons below do not change it. */}
+      {requestLogins === undefined ? null : (
+        <QuotaTogetherSection
+          machines={machines}
+          now={now}
+          request={requestLogins}
+          {...(timeZone === undefined ? {} : { timeZone })}
+        />
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-x-md gap-y-sm">
         <div className="grid min-w-0 gap-xs">
           {running === undefined ? null : (
@@ -367,15 +377,6 @@ export function AnalyticsOverviewPage({
           </div>
         </div>
       </div>
-
-      {requestLogins === undefined ? null : (
-        <QuotaTogetherSection
-          machines={machines}
-          now={now}
-          request={requestLogins}
-          {...(timeZone === undefined ? {} : { timeZone })}
-        />
-      )}
 
       {failed.length > 0 && (
         <ul role="status" className="m-0 grid list-none gap-xs p-0 text-meta text-warn" data-analytics-failed="">
