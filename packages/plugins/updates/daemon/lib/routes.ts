@@ -121,6 +121,9 @@ export function updateRoutes(
 }
 
 /** The rolling preview's two routes (docs/updating.md). */
+const provedDevice = (call: CallContext): boolean =>
+  call.credential?.kind === 'authenticated' && call.credential.tokenClass === 'device';
+
 export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, hostReady: () => Promise<boolean>) {
   return {
     /**
@@ -131,12 +134,15 @@ export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, h
 
     /**
      * "Update now", without a passkey and also from a locked device (the owner, 2026-12-26): the right is the grant alone
-     * (`PRESS_UPDATE`), and a ferret is refused here as everywhere. Nothing is read from the body, so a press can say nothing: not
+     * (`PRESS_UPDATE`), and a ferret is refused here as everywhere. That grant alone would also let in a connector and an admin token
+     * from outside, which no passkey ever could: only a paired device or the computer itself presses. Nothing is read from the body, so a press can say nothing: not
      * which build, not from where. A press never unlocks the device it came from.
      */
     'POST /v1/update-door': async (call: CallContext) => {
       if (isFerretCall(call))
         throw new ApiError(403, 'a ferret cannot update this machine; the owner does', 'forbidden');
+      if (call.governance?.governed === true && !provedDevice(call))
+        throw new ApiError(403, 'only a paired device or the computer itself can press this', 'forbidden');
       if (!(await hostReady())) return hostUnavailable();
       try {
         return jsonResponse(await preview.start(), 202);

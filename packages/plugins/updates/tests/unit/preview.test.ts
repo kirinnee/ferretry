@@ -352,6 +352,20 @@ describe('who may use the door', () => {
     expect(world.launched).toBe(2);
   });
 
+  test('a connector and an admin token from outside start nothing, though the grant alone would let them in', async () => {
+    const one = updates();
+    const press = previewRoutes(one.it, async () => true)['POST /v1/update-door'];
+    for (const credential of [
+      { kind: 'authenticated', tokenClass: 'connector', grant: 'cg_abcdefghij' },
+      { kind: 'authenticated', tokenClass: 'admin' },
+    ])
+      await expect(press(call({ ...device, credential } as never))).rejects.toMatchObject({
+        status: 403,
+        message: 'only a paired device or the computer itself can press this',
+      });
+    expect(one.world.launched).toBe(0);
+  });
+
   test('the body is never read, so no press can name a build, an address or a time', async () => {
     const one = updates();
     const read: string[] = [];
