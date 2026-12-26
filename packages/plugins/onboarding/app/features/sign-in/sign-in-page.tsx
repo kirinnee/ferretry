@@ -21,6 +21,7 @@ import {
   type Way,
   blocksNext,
   holdWords,
+  missingLine,
   needsLogin,
   nothingToAsk,
   offersKey,
@@ -242,6 +243,9 @@ export function SignInPage({
     // The detail stays while the row needs a login, so a flow that is under way (its login "checking" for a moment) is never unmounted.
     const open = current === row.key && needsLogin(row);
     const idle = state.kind !== 'checking';
+    // The row of quiet ways is drawn only when it holds a button, so an empty one never costs a gap.
+    const waysShown =
+      idle && ((offersSignIn(row) && way === 'key') || (offersKey(row) && !offersSignIn(row) && way !== 'key'));
     // THE OPEN ROW SAYS ONLY ITS NAME (its lines say the rest); another row is one low line: its name, and Ready with the account or nothing.
     const showsState = (!open && state.kind === 'ready') || state.kind === 'checking' || state.kind === 'fixed';
     return {
@@ -257,7 +261,7 @@ export function SignInPage({
       ...(open
         ? {
             detail: (
-              <div className="flex min-w-0 flex-col gap-3 px-4 pb-3" data-sign-in-detail={row.key}>
+              <div className="flex min-w-0 flex-col gap-2 px-4 pb-2" data-sign-in-detail={row.key}>
                 {row.refusal === undefined ? null : (
                   <p className="m-0 text-cell text-muted" data-sign-in-refusal="">
                     {row.refusal}
@@ -294,22 +298,24 @@ export function SignInPage({
                   )
                 )}
                 {/* A tool that takes keys only (or the person chose a key) has no sign-in lines: the way to one is a quiet button. */}
-                <div className="flex flex-wrap items-center gap-2" data-sign-in-ways={row.key}>
-                  {idle && offersSignIn(row) && way === 'key' ? (
-                    <Button variant="quiet" onClick={() => press(row)} data-sign-in-way="sign-in">
-                      Sign in instead
-                    </Button>
-                  ) : null}
-                  {idle && offersKey(row) && !offersSignIn(row) && way !== 'key' ? (
-                    <Button
-                      variant="quiet"
-                      onClick={() => setOpened({ key: row.key, way: 'key' })}
-                      data-sign-in-way="key"
-                    >
-                      {LOGIN_ACTION_LABEL['add-key']}
-                    </Button>
-                  ) : null}
-                </div>
+                {waysShown ? (
+                  <div className="flex flex-wrap items-center gap-2" data-sign-in-ways={row.key}>
+                    {offersSignIn(row) && way === 'key' ? (
+                      <Button variant="quiet" onClick={() => press(row)} data-sign-in-way="sign-in">
+                        Sign in instead
+                      </Button>
+                    ) : null}
+                    {!offersSignIn(row) && way !== 'key' ? (
+                      <Button
+                        variant="quiet"
+                        onClick={() => setOpened({ key: row.key, way: 'key' })}
+                        data-sign-in-way="key"
+                      >
+                        {LOGIN_ACTION_LABEL['add-key']}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ),
           }
@@ -347,7 +353,7 @@ export function SignInPage({
       )}
       {blocked ? (
         <p className="m-0 text-cell leading-base text-muted" data-sign-in-missing="">
-          {words}
+          {missingLine(rows)}
         </p>
       ) : null}
     </div>

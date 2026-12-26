@@ -12,6 +12,7 @@ import {
   blocksNext,
   commandWords,
   holdWords,
+  missingLine,
   needsLogin,
   nothingToAsk,
   offersKey,
@@ -158,6 +159,8 @@ describe('whether the page has anything to ask', () => {
     const rows = rowsOf(TOOLS, { agentsOn: 'claude-code,codex' }, list());
     expect(holdWords(rows)).toBe('Sign in to Claude Code and Codex, or press Skip for now.');
     expect(holdWords(rowsOf(TOOLS, { agentsOn: 'codex' }, list()))).toBe('Sign in to Codex, or press Skip for now.');
+    // The line under the list is the same sentence cut to fit one line; Skip for now is the footer's own button just below it.
+    expect(missingLine(rows)).toBe('Sign in to Claude Code and Codex.');
   });
 });
 

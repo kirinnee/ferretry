@@ -268,7 +268,7 @@ describe('Next', () => {
     expect(act?.label).toBe('Next');
     expect(act?.disabled).toBe(true);
     expect(view?.container.querySelector('[data-sign-in-missing]')?.textContent).toBe(
-      'Sign in to Claude Code and Codex, or press Skip for now.',
+      'Sign in to Claude Code and Codex.',
     );
   });
 

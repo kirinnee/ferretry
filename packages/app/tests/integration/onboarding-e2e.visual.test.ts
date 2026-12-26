@@ -48,8 +48,22 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
   await new Promise(resolve => setTimeout(resolve, 400));
   // How far the shell's main column (the box that scrolls) is taller than its window (0 = it fits without scrolling), kept beside the pictures.
   const over = await tab.evaluate(() => {
-    const box = document.querySelector<HTMLElement>('.fy-main');
-    return box === null ? -1 : box.scrollHeight - box.clientHeight;
+    // What must be in view without a scroll: the last thing the open row draws, and Next. A thing counts as cut when the window or any box that clips
+    // or scrolls around it ends above its bottom edge (the list box scrolls inside itself, which is a scroll too).
+    const last = document.querySelector<HTMLElement>('[data-sign-in-detail] > :last-child');
+    const next = document.querySelector<HTMLElement>('[data-step-next]');
+    if (last === null || next === null) return -1;
+    let worst = 0;
+    for (const target of [last, next]) {
+      const bottom = target.getBoundingClientRect().bottom;
+      worst = Math.max(worst, bottom - window.innerHeight);
+      for (let box = target.parentElement; box !== null; box = box.parentElement) {
+        const style = getComputedStyle(box);
+        if (style.overflowY === 'visible') continue;
+        worst = Math.max(worst, bottom - box.getBoundingClientRect().bottom);
+      }
+    }
+    return Math.ceil(worst);
   });
   if (shotsDir !== '') {
     await appendFile(`${shotsDir}/fit.txt`, `${variant.width} ${name} over=${over}\n`);
@@ -450,7 +464,7 @@ describe('the first run, end to end', () => {
           true,
         );
         expect(await tab.locator('[data-sign-in-missing]').innerText(), 'the line says what is missing').toContain(
-          'Sign in to Claude Code and Codex, or press Skip for now.',
+          'Sign in to Claude Code and Codex.',
         );
         expect(await keyOf(tab), 'the page stays on the sign-in').toBe('onboarding.sign-in');
         expect((await daemonOf(tab, A)).states['onboarding.sign-in'], 'a refused Next records nothing').toBeUndefined();
