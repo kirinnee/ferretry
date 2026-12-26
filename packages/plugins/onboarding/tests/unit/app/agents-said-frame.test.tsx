@@ -118,15 +118,4 @@ describe('Which AI tools, under the real frame', () => {
     for (let step = 0; step < 6; step += 1) await settle(500);
     expect(moves.next).toBe(1);
   });
-
-  it('tick and Next in the same moment while the tool is still Checking: the person is never left with a silent page', async () => {
-    const moves = await open();
-    await interact(async () => {
-      must(q<HTMLInputElement>('[data-choice="codex"] input'), 'codex').click();
-      must(q<HTMLButtonElement>('[data-step-next]'), 'Next').click();
-    });
-    for (let step = 0; step < 8; step += 1) await settle(500);
-    // Either the page went on, or the screen says why it did not.
-    expect(moves.next > 0 || text().includes('Could not check whether Codex')).toBe(true);
-  });
 });

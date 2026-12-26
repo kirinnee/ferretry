@@ -527,9 +527,10 @@ export function AgentsPage({
             const left = unknown();
             if (left.length > 0 && !warned.current) {
               warned.current = true;
-              throw new SaidOnPage(
-                `Could not check whether ${left.map(harness => harness.label).join(' and ')} is on this computer. Press Next to go on: you can install it on the sign-in page.`,
-              );
+              // The frame draws nothing for a SaidOnPage, so the page says it itself, above the list, until the next press.
+              const sentence = `Could not check whether ${left.map(harness => harness.label).join(' and ')} is on this computer. Press Next to go on: you can install it on the sign-in page.`;
+              setRetryWords(sentence);
+              throw new SaidOnPage(sentence);
             }
             if (wanted.current.length === 0) return;
             const done = await runInstall(wanted.current);
