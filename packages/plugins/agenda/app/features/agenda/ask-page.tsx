@@ -82,6 +82,7 @@ import {
   PanelSlot,
   ReferenceSurfaceProvider,
   useFerretWorkspace,
+  useOverlayOwnChat,
   useProjectReferences,
   useReferenceSurface,
   useRouter,
@@ -212,6 +213,7 @@ export function AskPage({
 }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
   const links = useAgendaLinks();
+  const overOwnChat = useOverlayOwnChat();
   const { navigate } = useRouter();
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
@@ -723,6 +725,8 @@ export function AskPage({
   const sendable =
     !away && phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
   const who = ferretLabel(names, ferret);
+  // In a sheet that is not over THIS ferret's own chat (another ferret's chat, another page, a cold link) the head names the ferret.
+  const namesFerret = overOwnChat !== undefined && overOwnChat !== `${daemon}/${ferret ?? ''}` && who !== undefined;
   const drawn =
     shown === undefined || (from === undefined && shown.raiser !== 'mcp' && shown.raiser !== 'loops')
       ? {}
@@ -1159,6 +1163,11 @@ export function AskPage({
       {/* Flat, from edge to edge; only in Sort quickly it is a card, which is swiped. */}
       <article className={deck === undefined ? 'fy-ask-sheet' : 'kt-panel fy-ask-sheet'}>
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
+          {namesFerret ? (
+            <p className="fy-ask-page__meta" data-ask-ferret="">
+              {who}
+            </p>
+          ) : null}
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
               {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
