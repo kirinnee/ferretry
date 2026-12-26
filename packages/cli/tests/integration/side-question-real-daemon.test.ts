@@ -136,7 +136,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       '--file',
       await file('a2.yaml', second),
       '--still-true',
-      'about',
+      'about,need',
     ]);
     expect([answered.code, answered.err]).toEqual([0, '']);
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('Thursday clashes');
@@ -159,7 +159,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       '--file',
       await file('a3.yaml', third),
       '--still-true',
-      'about',
+      'about,need',
     ]);
     expect([again.code, again.err]).toEqual([0, '']);
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('two days to fix');
