@@ -18,7 +18,7 @@ let world: World;
 let page: Page;
 
 beforeAll(async () => {
-  world = await startWorld({ seed: 12, board: false });
+  world = await startWorld({ seed: 12, talk: true, board: false });
   const hostFile = JSON.parse((await world.adminCall('GET', '/v1/config/file?path=host.yaml')).text) as {
     etag: string;
   };
