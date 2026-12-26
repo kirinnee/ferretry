@@ -98,7 +98,7 @@ function ProviderToolTile({
         <PanelSlot
           daemon={daemon}
           slot={MISSING_TOOL_SLOT}
-          props={{ harness: tool.key, label: tool.label, onInstalled: () => undefined }}
+          props={{ harness: tool.key, label: tool.label, onInstalled: () => undefined, quiet: true }}
         />
       )}
     </li>
@@ -121,8 +121,10 @@ function MachineToolTile({
   // A tool that is not on the machine shows the install card (Runtimes fills the slot) and nothing else; its own sign-in is drawn once it is here.
   // With no card placed there is nothing to wait for, so the sign-in stands as it always did.
   const cardPlaced = useSlotHasUsablePanels(daemon ?? '', MISSING_TOOL_SLOT);
-  const [here, setHere] = useState<boolean | undefined>(undefined);
-  const signInShown = daemon !== undefined && (!cardPlaced || here === true);
+  // What the card found: the tool is here, or missing, or the machine could not be looked at (then nothing is known, so the tool's own
+  // sign-in stands as it always did and is never hidden behind a card that only says it could not look).
+  const [found, setFound] = useState<'here' | 'missing' | 'unknown' | undefined>(undefined);
+  const signInShown = daemon !== undefined && (!cardPlaced || found === 'here' || found === 'unknown');
   // The tool's own sign-in panel (its plugin fills the `settings` slot with a panel named `sign-in`): drawn here, so a
   // person who finished setup can still sign in. Nothing is imported from that plugin; no panel placed, nothing drawn.
   return (
@@ -137,7 +139,13 @@ function MachineToolTile({
             <PanelSlot
               daemon={daemon}
               slot={MISSING_TOOL_SLOT}
-              props={{ harness: tool.key, label: tool.label, onInstalled: () => setHere(true), onChecked: setHere }}
+              props={{
+                harness: tool.key,
+                label: tool.label,
+                quiet: true,
+                onInstalled: () => setFound('here'),
+                onChecked: here => setFound(here === undefined ? 'unknown' : here ? 'here' : 'missing'),
+              }}
             />
           </div>
         )}

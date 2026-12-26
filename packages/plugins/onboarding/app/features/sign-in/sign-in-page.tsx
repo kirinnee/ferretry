@@ -134,6 +134,30 @@ export function SignInPage({
     );
   }, [readTools, readLogins]);
 
+  /**
+   * A missing row's card says the tool is here, but the page's own fact (the daemon's view of the tools) can lag a moment: ask again a few
+   * times, with a short wait, for as long as a row still says "Not installed", so the row never stays behind the card.
+   */
+  const rowsNow = useRef(rows);
+  rowsNow.current = rows;
+  const laterChecks = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const checkUntilKnown = useCallback((): void => {
+    check();
+    for (const timer of laterChecks.current.splice(0)) clearTimeout(timer);
+    for (const wait of [1000, 3000, 8000])
+      laterChecks.current.push(
+        setTimeout(() => {
+          if (rowsNow.current.some(row => row.state.kind === 'missing')) check();
+        }, wait),
+      );
+  }, [check]);
+  useEffect(
+    () => () => {
+      for (const timer of laterChecks.current.splice(0)) clearTimeout(timer);
+    },
+    [],
+  );
+
   // A login that changed is read again; the rows follow it. A first read that failed is not retried by an event.
   useEffect(
     () =>
@@ -220,7 +244,7 @@ export function SignInPage({
                   </p>
                 )}
                 {state.kind === 'missing' ? (
-                  flowOf(row, 'sign-in', onAct, check)
+                  flowOf(row, 'sign-in', onAct, checkUntilKnown)
                 ) : way === undefined ? null : state.kind === 'machine' ? (
                   commands[row.key] === undefined ? null : (
                     <MachineSignIn

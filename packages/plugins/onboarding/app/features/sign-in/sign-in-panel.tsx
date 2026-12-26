@@ -56,8 +56,8 @@ export function createSignInPanel(client: PluginClient) {
                   harness: row.key,
                   label: row.label,
                   onInstalled: refresh,
-                  onChecked: (here: boolean) => {
-                    if (here) refresh();
+                  onChecked: (here: boolean | undefined) => {
+                    if (here === true) refresh();
                   },
                 }}
               />

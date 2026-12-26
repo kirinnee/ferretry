@@ -11,7 +11,7 @@
  * the sign-in begins in the same place.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SetupScanSchema, ToolInstallProgressSchema, ToolInstallResultSchema } from '../../../../contract/index.ts';
+import { SetupScanSchema, ToolInstallResultSchema } from '../../../../contract/index.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
 import { Button } from '../../../ui.ts';
 import { InstallProgressList } from '../../import-kit/install-progress.tsx';
@@ -26,15 +26,16 @@ import {
   step as advance,
   type Watch,
 } from '../../import-kit/install-watch.ts';
+import { type FeedMember, installFeedOf, readScanShared } from '../../import-kit/install-feed.ts';
 import { readSetupScanAhead } from '../../import-kit/use-harness-scan.ts';
 import { changeRefusalSentence } from '../shell/apply-change.ts';
 
-const SCAN_ROUTE = 'GET /v1/runtimes/setup/scan' as const;
 const INSTALL_ROUTE = 'POST /v1/runtimes/machine/tools/install' as const;
-const PROGRESS_ROUTE = 'GET /v1/runtimes/machine/tools/install/progress' as const;
 
-/** How often the card asks what a running install is doing (a reload and a second device are found either way). */
+/** How often the page's one feed asks what a running install is doing, while something installs (a reload and a second device are found either way). */
 const PROGRESS_MS = 1500;
+/** The least time between two of this card's own tries when the daemon says it is busy: another install, or anything else that holds the installer. */
+export const RETRY_MS = 5000;
 
 type Plan =
   | { readonly kind: 'reading' }
@@ -54,8 +55,13 @@ export interface InstallHarnessProps {
   readonly label: string;
   /** Told after each try of this card, and whether the tool is on the machine now: the caller reads the machine again, or goes on. */
   readonly onInstalled: (here: boolean) => void;
-  /** Told whether the tool is here, each time the card has looked at the machine (the card draws nothing for a tool that is). */
-  readonly onChecked?: (here: boolean) => void;
+  /**
+   * Told whether the tool is here, each time the card has looked at the machine (the card draws nothing for a tool that is), and
+   * `undefined` when the machine could not be looked at: then nothing is known, and a caller must not take the tool for missing.
+   */
+  readonly onChecked?: (here: boolean | undefined) => void;
+  /** One primary button to a page: a card among several draws its button quiet; a card that stands alone stays primary. */
+  readonly quiet?: boolean;
   /** The classes of the install button. */
   readonly className?: string;
   /** Test seam: how often the card asks the daemon what runs. */
@@ -69,13 +75,15 @@ export function InstallHarness({
   onInstalled,
   onChecked,
   className,
+  quiet = false,
   progressMs = PROGRESS_MS,
 }: InstallHarnessProps) {
   const [plan, setPlan] = useState<Plan>({ kind: 'reading' });
   const [watch, setWatch] = useState<Watch>(() => initial(Date.now()));
   const watchNow = useRef(watch);
-  /** Pressed while another install ran: it starts by itself when that one has ended. */
+  /** Pressed while the installer was busy: it starts by itself when the daemon is free, at most every {@link RETRY_MS}. */
   const [queued, setQueued] = useState(false);
+  const lastTry = useRef(0);
   /** A refusal that is not an install ending (the machine changed, the connection said no): said above the button. */
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const onDone = useRef(onInstalled);
@@ -89,57 +97,75 @@ export function InstallHarness({
     setWatch(out.state);
   }, []);
 
-  const readPlan = useCallback(async (): Promise<Plan> => {
-    try {
-      const scan = SetupScanSchema.parse(await client.call(SCAN_ROUTE, { quiet: true }));
-      const tool = scan.tools.find(item => item.harness === harness);
-      const next: Plan =
-        tool === undefined
-          ? {
-              kind: 'by-hand',
-              sentence: `${label} is not on this computer, and this computer has no install step for it.`,
-            }
-          : tool.installed
-            ? { kind: 'here' }
-            : tool.install.kind === 'runnable'
-              ? { kind: 'runnable', command: tool.install.command, pinned: tool.install.pinned === true }
-              : {
-                  kind: 'by-hand',
-                  sentence: `${tool.install.reason}${tool.install.manualCommand === undefined ? '' : ` Run it yourself: ${tool.install.manualCommand}`}`,
-                };
-      setPlan(next);
-      onLooked.current?.(next.kind === 'here');
-      return next;
-    } catch (error) {
-      const next: Plan = { kind: 'unread', sentence: changeRefusalSentence(error) };
-      setPlan(next);
-      return next;
-    }
-  }, [client, harness, label]);
+  /** `fresh`: a press, or an install that ended, asks the machine again; cards that open together share one read. */
+  const readPlan = useCallback(
+    async (fresh = false): Promise<Plan> => {
+      try {
+        const scan = SetupScanSchema.parse(await readScanShared(client, fresh));
+        const tool = scan.tools.find(item => item.harness === harness);
+        const next: Plan =
+          tool === undefined
+            ? {
+                kind: 'by-hand',
+                sentence: `${label} is not on this computer, and this computer has no install step for it.`,
+              }
+            : tool.installed
+              ? { kind: 'here' }
+              : tool.install.kind === 'runnable'
+                ? { kind: 'runnable', command: tool.install.command, pinned: tool.install.pinned === true }
+                : {
+                    kind: 'by-hand',
+                    sentence: `${tool.install.reason}${tool.install.manualCommand === undefined ? '' : ` Run it yourself: ${tool.install.manualCommand}`}`,
+                  };
+        setPlan(next);
+        onLooked.current?.(next.kind === 'here');
+        return next;
+      } catch (error) {
+        const next: Plan = { kind: 'unread', sentence: changeRefusalSentence(error) };
+        setPlan(next);
+        // Nothing is known: the caller must not take the tool for missing.
+        onLooked.current?.(undefined);
+        return next;
+      }
+    },
+    [client, harness, label],
+  );
 
-  const readNow = useCallback(async (): Promise<void> => {
-    fire({ type: 'time', now: Date.now() });
-    fire({ type: 'sent' });
-    const id = watchNow.current.sent;
-    try {
-      const progress = ToolInstallProgressSchema.parse(await client.call(PROGRESS_ROUTE, { quiet: true }));
-      fire({ type: 'read', id, now: Date.now(), progress });
-    } catch {
-      fire({ type: 'lost', id, now: Date.now() });
-    }
-  }, [client, fire]);
+  /** What the page's one feed read, in order: the same events the setup's list feeds its model. */
+  const [feed, setFeed] = useState<FeedMember | null>(null);
+  useEffect(() => {
+    const joined = installFeedOf(client).join({
+      fastMs: progressMs,
+      onRead: read => {
+        fire({ type: 'time', now: Date.now() });
+        fire({ type: 'sent' });
+        const id = watchNow.current.sent;
+        if (read.kind === 'read') fire({ type: 'read', id, now: read.at, progress: read.progress });
+        else fire({ type: 'lost', id, now: read.at });
+      },
+    });
+    setFeed(joined);
+    return () => {
+      joined.leave();
+      setFeed(null);
+    };
+  }, [client, progressMs, fire]);
 
-  // The plan is read when the card opens; what runs is asked for as long as the card stands.
+  // The plan is read when the card opens (shared with the cards that open with it).
   useEffect(() => {
     void readPlan();
   }, [readPlan]);
-  useEffect(() => {
-    void readNow();
-    const timer = setInterval(() => void readNow(), progressMs);
-    return () => clearInterval(timer);
-  }, [readNow, progressMs]);
 
   const mineRunning = running(watch).has(harness);
+  const working = mineRunning || watch.own.size > 0;
+  // The feed asks only while this card has something to wait for: a tool to install. It asks quickly only while a press is in hand.
+  const wantsProgress = plan.kind === 'runnable';
+  useEffect(() => {
+    feed?.want(wantsProgress);
+  }, [feed, wantsProgress]);
+  useEffect(() => {
+    feed?.busy(working || queued);
+  }, [feed, working, queued]);
   const others = [...watch.found].filter(key => key !== harness);
   const elsewhere = !mineRunning && (others.length > 0 || foreign(watch));
   /** This card started the run that is ending: it tells the caller itself, once it has looked again. */
@@ -149,7 +175,7 @@ export function InstallHarness({
     // An install this card did not start has ended: the tool may be here now, and then the caller goes on.
     if (wasRunning.current && !mineRunning && ownRun.current) ownRun.current = false;
     else if (wasRunning.current && !mineRunning)
-      void readPlan().then(next => {
+      void readPlan(true).then(next => {
         if (next.kind === 'here') onDone.current(true);
       });
     wasRunning.current = mineRunning;
@@ -160,6 +186,7 @@ export function InstallHarness({
   const install = useCallback(async (): Promise<void> => {
     if (plan.kind !== 'runnable' || inFlight.current) return;
     inFlight.current = true;
+    lastTry.current = Date.now();
     ownRun.current = true;
     setRefusal(undefined);
     setQueued(false);
@@ -184,18 +211,19 @@ export function InstallHarness({
         answer = { kind: 'error' };
         setRefusal(changeRefusalSentence(error));
         // The command the machine would run now is not the one shown: read the plan again, so the next press shows the new one.
-        void readPlan();
+        void readPlan(true);
       }
     }
     fire({ type: 'answered', answer, now: Date.now() });
     inFlight.current = false;
-    await readNow();
+    await feed?.poke();
     readSetupScanAhead(client);
-    const now = await readPlan();
+    const now = await readPlan(true);
     onDone.current(now.kind === 'here');
-  }, [client, fire, harness, label, plan, readNow, readPlan]);
+  }, [client, feed, fire, harness, label, plan, readPlan]);
 
-  // Another install ended while this one waited: it goes on by itself.
+  // The installer was busy and nothing says it still is: this one goes on by itself, never sooner than {@link RETRY_MS} after its last try
+  // (the lock can be held by something that is not an install, which the progress never shows).
   useEffect(() => {
     // Only on what the daemon last said: right after the busy answer nothing has been read yet.
     if (
@@ -207,7 +235,13 @@ export function InstallHarness({
       plan.kind !== 'runnable'
     )
       return;
-    void install();
+    const wait = RETRY_MS - (Date.now() - lastTry.current);
+    if (wait <= 0) {
+      void install();
+      return;
+    }
+    const timer = setTimeout(() => void install(), wait);
+    return () => clearTimeout(timer);
   }, [queued, watch.progress, elsewhere, mineRunning, watch.own, plan.kind, install]);
 
   if (plan.kind === 'reading')
@@ -224,13 +258,12 @@ export function InstallHarness({
   const mine = cards(watch).filter(item => item.harness === harness);
   const failed = mine.find(item => item.stage === 'failed');
   const live = mine.filter(item => item.stage !== 'failed' && item.stage !== 'done');
-  const working = mineRunning || watch.own.size > 0;
   const size = plan.kind === 'runnable' ? sizeOfPlan(plan.command) : undefined;
 
   return (
     <div className="kt-panel flex min-w-0 flex-col gap-2 p-panel" data-install-panel={harness}>
       <p className="m-0 text-row font-semibold text-fg" data-install-title="">
-        Not on this computer yet
+        {plan.kind === 'unread' ? 'Could not look at this computer' : 'Not on this computer yet'}
       </p>
       {plan.kind === 'unread' ? (
         <>
@@ -242,7 +275,7 @@ export function InstallHarness({
             variant="secondary"
             className="w-fit"
             data-install-look=""
-            onClick={() => void readPlan()}
+            onClick={() => void readPlan(true)}
           >
             Try again
           </Button>
@@ -280,11 +313,15 @@ export function InstallHarness({
                     ? `Another install is running on this computer. ${label} goes on by itself when it has ended.`
                     : 'Another install is running on this computer. You can start this one when it has ended.'}
                 </p>
+              ) : queued ? (
+                <p className="m-0 text-cell text-muted" role="status" data-install-busy="">
+                  Something else is using the installer. Trying again in a few seconds…
+                </p>
               ) : null}
               <Button
                 type="button"
-                variant="primary"
-                disabled={elsewhere && queued}
+                variant={quiet ? 'secondary' : 'primary'}
+                disabled={queued}
                 className={className ?? 'w-fit'}
                 data-install-run={harness}
                 onClick={() => void install()}

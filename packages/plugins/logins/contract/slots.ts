@@ -52,20 +52,24 @@ export interface MissingToolSlotProps {
   /** Told, carrying nothing, once the tool is on the machine: the sign-in starts again by itself. */
   readonly onInstalled: () => void;
   /**
-   * Told whether the tool is on the machine, each time the card has looked (it draws nothing for a tool that is here). A card around
-   * the panel uses it to show the tool's own sign-in only once the tool is here. Optional: a caller that does not care leaves it out.
+   * Told whether the tool is on the machine, each time the card has looked (it draws nothing for a tool that is here), and
+   * `undefined` when the machine could not be looked at (nothing is known: it is NOT "missing"). A card around the panel uses it to
+   * show the tool's own sign-in once the tool is here, or when nothing could be read. Optional: a caller that does not care leaves it out.
    */
-  readonly onChecked?: (here: boolean) => void;
+  readonly onChecked?: (here: boolean | undefined) => void;
+  /** The panel draws its button quiet (secondary): the page already has another card, and a page has ONE primary button. */
+  readonly quiet?: boolean;
 }
 
 export function isMissingToolSlotProps(props: unknown): props is MissingToolSlotProps {
   if (typeof props !== 'object' || props === null) return false;
-  const { harness, label, onInstalled, onChecked } = props as Record<string, unknown>;
+  const { harness, label, onInstalled, onChecked, quiet } = props as Record<string, unknown>;
   return (
     typeof harness === 'string' &&
     typeof label === 'string' &&
     typeof onInstalled === 'function' &&
-    (onChecked === undefined || typeof onChecked === 'function')
+    (onChecked === undefined || typeof onChecked === 'function') &&
+    (quiet === undefined || typeof quiet === 'boolean')
   );
 }
 

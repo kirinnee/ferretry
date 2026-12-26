@@ -4,7 +4,7 @@
  * running install; another install running is said and waited for; a failure says the daemon's reason and "Try again" installs again.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { InstallHarness, sizeOfPlan } from '../../../app/features/fleet/runtimes/install-harness.tsx';
+import { InstallHarness, RETRY_MS, sizeOfPlan } from '../../../app/features/fleet/runtimes/install-harness.tsx';
 import { forgetPageLines, installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './features/fleet/account-support.ts';
@@ -53,7 +53,11 @@ const INSTALLED = {
 
 const card = async (
   routes: Parameters<typeof scripted>[0],
-  props: { onInstalled?: (here: boolean) => void; onChecked?: (here: boolean) => void } = {},
+  props: {
+    onInstalled?: (here: boolean) => void;
+    onChecked?: (here: boolean | undefined) => void;
+    quiet?: boolean;
+  } = {},
 ) => {
   const calls: Call[] = [];
   const view = await mount(
@@ -64,6 +68,7 @@ const card = async (
       progressMs={20}
       onInstalled={props.onInstalled ?? (() => undefined)}
       {...(props.onChecked === undefined ? {} : { onChecked: props.onChecked })}
+      {...(props.quiet === true ? { quiet: true } : {})}
     />,
   );
   mounted.push(view);
@@ -200,7 +205,10 @@ describe('the install card', () => {
     expect(text(view)).toContain('goes on by itself when it has ended');
     expect(tries).toBe(1);
     busyUntil = 0;
-    await settle(3000);
+    // The card's own tries are at least RETRY_MS apart: nothing is sent before that, and then it goes on by itself.
+    await settle(RETRY_MS - 500);
+    expect(tries).toBe(1);
+    await settle(1500);
     expect(tries).toBe(2);
   });
 
@@ -229,17 +237,134 @@ describe('the install card', () => {
 
   it('says so when the plan could not be read, and Try again reads it again', async () => {
     let reads = 0;
-    const { view } = await card({
-      [SCAN]: () => {
-        if (reads++ === 0) throw new Error('The machine did not answer.');
-        return missing(RUNNABLE);
+    const seen: (boolean | undefined)[] = [];
+    const { view } = await card(
+      {
+        [SCAN]: () => {
+          if (reads++ === 0) throw new Error('The machine did not answer.');
+          return missing(RUNNABLE);
+        },
+        [PROGRESS]: IDLE,
       },
-      [PROGRESS]: IDLE,
-    });
+      { onChecked: value => seen.push(value) },
+    );
+    expect(seen).toEqual([undefined]);
     expect(text(view)).toContain('The machine did not answer');
+    // A machine that could not be looked at is not a machine without the tool: nothing says "not on this computer".
+    expect(text(view)).toContain('Could not look at this computer');
+    expect(text(view)).not.toContain('Not on this computer yet');
     await press(view, '[data-install-look]');
     await settle();
     expect(view.container.querySelector('[data-install-run]')).not.toBeNull();
+  });
+});
+
+const HARNESSES = ['antigravity', 'kiro', 'opencode', 'copilot', 'dsh', 'codex', 'claude-code'] as const;
+const sevenMissing = {
+  ...base,
+  tools: HARNESSES.map(harness => ({ harness, label: harness, installed: false, install: RUNNABLE })),
+};
+const seven = async (routes: Parameters<typeof scripted>[0]) => {
+  const calls: Call[] = [];
+  const client = scripted(routes, calls);
+  const view = await mount(
+    <div>
+      {HARNESSES.map(harness => (
+        <InstallHarness
+          key={harness}
+          client={client}
+          harness={harness}
+          label={harness}
+          progressMs={1000}
+          onInstalled={() => undefined}
+        />
+      ))}
+    </div>,
+  );
+  mounted.push(view);
+  await settle();
+  return { view, calls };
+};
+const count = (calls: Call[], route: string): number => calls.filter(call => call.route === route).length;
+
+describe('seven cards on one page', () => {
+  it('make ONE scan read, and idle for a minute cost a handful of progress reads (not seven every 1.5 s)', async () => {
+    const { view, calls } = await seven({ [SCAN]: sevenMissing, [PROGRESS]: IDLE });
+    expect(view.container.querySelectorAll('[data-install-run]')).toHaveLength(7);
+    expect(count(calls, SCAN)).toBe(1);
+    expect(count(calls, PROGRESS)).toBe(1);
+    await settle(60_000);
+    expect(count(calls, SCAN)).toBe(1);
+    // Once on open, then one read every 15 s for the whole page: four more in the minute.
+    expect(count(calls, PROGRESS)).toBeGreaterThanOrEqual(4);
+    expect(count(calls, PROGRESS)).toBeLessThanOrEqual(6);
+  });
+
+  it('ask quickly only while something installs here, and slow down again when it has ended', async () => {
+    let running = true;
+    const going = { running: true, items: [{ harness: 'kiro', how: 'Downloads Kiro', stage: 'installing' }] };
+    const { calls } = await seven({ [SCAN]: sevenMissing, [PROGRESS]: () => (running ? going : IDLE) });
+    const before = count(calls, PROGRESS);
+    await settle(10_000);
+    // Ten seconds at the quick pace (1 s): about ten reads for all seven cards together.
+    expect(count(calls, PROGRESS) - before).toBeGreaterThanOrEqual(8);
+    expect(count(calls, PROGRESS) - before).toBeLessThanOrEqual(11);
+    running = false;
+    await settle(2_000);
+    const slow = count(calls, PROGRESS);
+    await settle(10_000);
+    expect(count(calls, PROGRESS)).toBe(slow);
+  });
+
+  it('ask nothing at all while no card is missing its tool', async () => {
+    const allHere = { ...base, tools: HARNESSES.map(harness => ({ harness, label: harness, installed: true })) };
+    const { view, calls } = await seven({ [SCAN]: allHere, [PROGRESS]: IDLE });
+    expect(view.container.textContent).toBe('');
+    await settle(60_000);
+    expect(count(calls, SCAN)).toBe(1);
+    expect(count(calls, PROGRESS)).toBe(0);
+  });
+
+  it('ask nothing while the page is hidden, and read again when it shows', async () => {
+    const hide = (state: 'hidden' | 'visible'): void => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    const { calls } = await seven({ [SCAN]: sevenMissing, [PROGRESS]: IDLE });
+    hide('hidden');
+    const before = count(calls, PROGRESS);
+    await settle(60_000);
+    expect(count(calls, PROGRESS)).toBe(before);
+    hide('visible');
+    await settle();
+    expect(count(calls, PROGRESS)).toBe(before + 1);
+  });
+});
+
+describe('the installer is busy with something that is not an install', () => {
+  it('the card tries again at most every five seconds, and says so', async () => {
+    const busy = () => {
+      throw Object.assign(new Error('Setup is busy.'), { status: 409, code: 'fleet_setup_busy' });
+    };
+    const { view, calls } = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE, [INSTALL]: busy });
+    await press(view, '[data-install-run]');
+    await settle(100);
+    expect(text(view)).toContain('Something else is using the installer. Trying again in a few seconds');
+    expect(count(calls, INSTALL)).toBe(1);
+    await settle(RETRY_MS * 2);
+    // One press, then one try every RETRY_MS: three requests in about eleven seconds, never a request per read.
+    expect(count(calls, INSTALL)).toBeGreaterThanOrEqual(2);
+    expect(count(calls, INSTALL)).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('one primary button to a page', () => {
+  it('a card among others is drawn quiet; one that stands alone is primary', async () => {
+    const alone = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE });
+    const quiet = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE }, { quiet: true });
+    const classOf = (view: Mounted): string =>
+      must(view.container.querySelector('[data-install-run]'), 'button').getAttribute('class') ?? '';
+    expect(classOf(quiet.view)).not.toBe(classOf(alone.view));
   });
 });
 
