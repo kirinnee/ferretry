@@ -696,7 +696,9 @@ export function RuntimesTab({
           (machine?.tools.some(tool => tool.harness === harness && tool.signIn === 'machine' && tool.installed) ? 1 : 0)
         }
         accountOf={row =>
-          data.credentials.logins.find(item => item.id === row.runtime.credential.id)?.email ?? row.words.login
+          data.credentials.logins.find(item => item.id === row.runtime.credential.id)?.email ??
+          row.runtime.credential.label ??
+          row.words.login
         }
         onAdd={harness => openDetail(`add:${harness}`)}
       />

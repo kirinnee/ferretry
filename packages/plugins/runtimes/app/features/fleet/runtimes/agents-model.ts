@@ -49,7 +49,11 @@ export const agentAbout = (
   group: Pick<AgentGroup, 'rows' | 'installed'> & { readonly takes?: string | undefined },
 ): string => {
   const here = group.rows.length;
-  return [group.takes, here === 0 ? undefined : `${String(here)} here`, group.installed ? undefined : 'Not installed']
+  return [
+    here === 0 ? group.takes : undefined,
+    here === 0 ? undefined : `${String(here)} here`,
+    group.installed ? undefined : 'Not installed',
+  ]
     .filter((part): part is string => part !== undefined && part !== '')
     .join(' · ');
 };

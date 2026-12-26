@@ -352,7 +352,7 @@ export function AddRuntimeForm({
   const usedBy = (item: PickableLogin): string =>
     runtimes
       .filter(runtime => runtime.credential.id === item.id)
-      .map(runtime => words.get(runtime.name)?.name ?? runtime.name)
+      .map(runtime => runtime.label ?? runtime.name)
       .join(', ');
   /** The quiet line under an account: how it stands, and who uses it. */
   const accountSub = (item: PickableLogin): string => {

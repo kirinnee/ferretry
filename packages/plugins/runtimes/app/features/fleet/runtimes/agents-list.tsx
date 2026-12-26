@@ -37,6 +37,14 @@ const addWordOf = (group: AgentGroup, way: ToolWay | undefined): string =>
       ? 'Add key'
       : 'Sign in';
 
+/** What a screen reader says for the button: the visible word, and whose it is. */
+const addName = (word: string, agent: string): string =>
+  word === 'Sign in'
+    ? `Sign in to ${agent}`
+    : word === 'Add key'
+      ? `Add a key for ${agent}`
+      : `Add a runtime to ${agent}`;
+
 function Group({ group, list }: { group: AgentGroup; list: AgentsListProps }): ReactNode {
   const addWord = addWordOf(group, list.takes?.get(group.harness));
   return (
@@ -51,7 +59,7 @@ function Group({ group, list }: { group: AgentGroup; list: AgentsListProps }): R
             type="button"
             variant="secondary"
             className="min-h-[44px]"
-            aria-label={`${addWord} ${group.label}`}
+            aria-label={addName(addWord, group.label)}
             data-add-agent={group.harness}
             onClick={() => list.onAdd(group.harness)}
           >
