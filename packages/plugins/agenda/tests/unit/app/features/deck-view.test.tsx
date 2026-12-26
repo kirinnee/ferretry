@@ -239,6 +239,60 @@ describe('the deck', () => {
     expect(root.querySelector('[data-ask-later]')).toBeNull();
   });
 
+  it('in the sheet of the Agenda, which is a dialog, the arrow keys and a swipe work on every card, not only the first', async () => {
+    const restore = wide();
+    try {
+      const root = await open(worldOf(choice(1), choice(2)));
+      root.setAttribute('role', 'dialog');
+      await key(root, 'ArrowLeft');
+      await settle();
+      expect(count(root)).toBe('2 of 2');
+      // The new card has the focus, and it stands in the dialog: that is not a field somebody types in.
+      expect(root.contains(document.activeElement)).toBe(true);
+      const stage = root.querySelector<HTMLElement>('[data-deck-stage]');
+      const at = (type: string, x: number) =>
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          pointerType: 'touch',
+          pointerId: 1,
+          clientX: x,
+          clientY: 200,
+        });
+      await interact(() => void stage?.dispatchEvent(at('pointerdown', 200)));
+      await interact(() => void stage?.dispatchEvent(at('pointermove', 140)));
+      expect(root.querySelector('.fy-deck__ground')).not.toBeNull();
+      await interact(() => void stage?.dispatchEvent(at('pointercancel', 140)));
+      root.removeAttribute('role');
+    } finally {
+      restore();
+    }
+  });
+
+  it('in that sheet a menu over the item keeps the arrow keys, and Escape on "All sorted" closes the deck alone', async () => {
+    const restore = wide();
+    try {
+      let closed = 0;
+      const root = await open(worldOf(choice(1), choice(2)), () => {
+        closed += 1;
+      });
+      root.setAttribute('role', 'dialog');
+      await click(root, '[data-ask-more]');
+      await key(root, 'ArrowLeft');
+      expect(count(root), 'the menu is open: its keys').toBe('1 of 2');
+      await click(document.body, { text: 'Skip' });
+      await settle();
+      await key(root, 'ArrowLeft');
+      expect(root.querySelector('[data-deck-done]')).not.toBeNull();
+      const pressed = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      await interact(() => void root.querySelector('[data-deck]')?.dispatchEvent(pressed));
+      expect(closed).toBe(1);
+      // Used up here: the sheet around it leaves such an Escape alone, so the Agenda stays open.
+      expect(pressed.defaultPrevented).toBe(true);
+      root.removeAttribute('role');
+    } finally {
+      restore();
+    }
+  });
+
   it('shows one card at a time, "1 of 2", and the card is the ask page', async () => {
     const root = await open(worldOf(choice(1), choice(2)));
     expect(count(root)).toBe('1 of 2');
