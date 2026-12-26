@@ -27,6 +27,14 @@ export function nixInstallLine(...packages: readonly string[]): string {
   return nixLine(`profile install ${packages.map(each => `"nixpkgs#${each}"`).join(' ')}`);
 }
 
+/**
+ * THE SAME LINE FOR AN UNFREE nixpkgs PACKAGE (Claude Code): nixpkgs refuses to evaluate it without `NIXPKGS_ALLOW_UNFREE=1`, which Nix reads only with `--impure`.
+ * Only a package known to be unfree takes this form; codex, chromium, xvfb, x11vnc, liberation_ttf, git and tmux do not need it.
+ */
+export function nixUnfreeInstallLine(pkg: string): string {
+  return `NIXPKGS_ALLOW_UNFREE=1 ${nixLine(`profile install --impure "nixpkgs#${pkg}"`)}`;
+}
+
 /** One manager: the program that proves it is there, and the line that installs a package with it. */
 interface PackageManager {
   readonly id: 'apt' | 'dnf' | 'yum' | 'pacman' | 'zypper' | 'apk' | 'brew' | 'nix';

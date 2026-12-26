@@ -3,6 +3,7 @@ import {
   gitAdvice,
   installLine,
   nixInstallLine,
+  nixUnfreeInstallLine,
   PACKAGE_MANAGER_PROGRAMS,
   PACKAGE_MANAGERS,
 } from '../../src/package-managers.ts';
@@ -55,6 +56,12 @@ describe('nixInstallLine', () => {
 
   test('several packages are one line, each from nixpkgs, in the order given', () => {
     expect(nixInstallLine('xvfb', 'x11vnc')).toBe(`${PREFIX} "nixpkgs#xvfb" "nixpkgs#x11vnc"`);
+  });
+
+  test('an unfree package is the same line with the unfree switch and --impure, which Nix reads it with', () => {
+    expect(nixUnfreeInstallLine('claude-code')).toBe(
+      'NIXPKGS_ALLOW_UNFREE=1 nix --extra-experimental-features "nix-command flakes" profile install --impure "nixpkgs#claude-code"',
+    );
   });
 
   test("is the table's own nix row", () => {

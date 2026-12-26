@@ -193,7 +193,7 @@ describe('updateRecipe', () => {
     const recipe = updateRecipe({ kind: 'nix-profile', element: 'claude-code' }, undefined);
     if (recipe.kind !== 'self') throw new Error('expected self');
     should(recipe.run.map(commandLine)).eql([
-      'nix --extra-experimental-features nix-command flakes profile upgrade --refresh claude-code',
+      'NIXPKGS_ALLOW_UNFREE=1 nix --extra-experimental-features nix-command flakes profile upgrade --impure --refresh claude-code',
     ]);
     should(recipe.pinsVersion).be.false();
     should(recipe.rollback?.('2.1.200').map(commandLine)).eql([

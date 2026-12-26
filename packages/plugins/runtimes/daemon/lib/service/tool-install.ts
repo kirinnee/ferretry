@@ -23,6 +23,7 @@
  * Afterwards the result is checked with the daemon's one harness resolver (`locateHarnessCommand`), so
  * "installed" means this daemon can now find the tool, not merely that a manager exited zero.
  */
+import { nixInstallLine, nixUnfreeInstallLine } from '@ferretry/std';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import { displayNameOf, harnessKeyOfKind, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
@@ -201,7 +202,7 @@ function planToolInstall(
         harness,
         kind: 'no-package-manager',
         reason: `this npm is read-only (nix), so ${displayNameOf(harness)} cannot be installed with it; install it with nix instead`,
-        manualCommand: `nix profile install nixpkgs#${(install as InstallWords).nixpkgs}`,
+        manualCommand: nixManualCommand((install as InstallWords).nixpkgs),
       };
     }
     return { harness, kind: 'runnable', manager, executable, args, command: display(manager, args) };
@@ -619,4 +620,9 @@ export class ToolInstallService {
         'an install is already running on this machine; wait for it to finish',
       );
   }
+}
+
+/** The nix line shown for a harness: Claude Code is unfree in nixpkgs and needs the form that allows it. */
+function nixManualCommand(nixpkgs: string): string {
+  return nixpkgs === 'claude-code' ? nixUnfreeInstallLine(nixpkgs) : nixInstallLine(nixpkgs);
 }
