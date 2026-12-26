@@ -609,3 +609,15 @@
     max-width: none;
   }
 }
+
+.u-mcol {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  align-content: start;
+  width: 100%;
+}
+.u-mcol > .u-cap {
+  justify-self: start;
+  margin: 0 4px;
+}

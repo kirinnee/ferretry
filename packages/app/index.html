@@ -242,8 +242,7 @@
               /></span>
             </li>
             <li class="wide">
-              <span class="tile"><img src="/landing/logos/deepseek.svg" alt="" height="40" /></span
-              ><span class="nm">DeepSeek dsh</span>
+              <span class="tile"><img src="/landing/logos/deepseek.svg" alt="DeepSeek dsh" height="40" /></span>
             </li>
           </ul>
           <p class="note">Early means it starts and runs, but we have tested it less.</p>
@@ -382,15 +381,15 @@
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/chat-diff-view-390-dark.webp"
+                  srcset="/landing/ui/f12r2-diff-view-390-dark.webp"
                   width="390"
-                  height="345"
+                  height="322"
                 />
                 <img
-                  src="/landing/ui/chat-diff-view-390-light.webp"
+                  src="/landing/ui/f12r2-diff-view-390-light.webp"
                   alt="The diff view of a file called login-form.ts: two lines removed in red and two lines added in green, with line numbers."
                   width="390"
-                  height="345"
+                  height="322"
                   loading="lazy"
                   decoding="async"
                 />
@@ -428,12 +427,12 @@
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/f12-chart-390-dark.webp"
+                  srcset="/landing/ui/f12r2-chart-390-dark.webp"
                   width="390"
                   height="459"
                 />
                 <img
-                  src="/landing/ui/f12-chart-390-light.webp"
+                  src="/landing/ui/f12r2-chart-390-light.webp"
                   alt="An answer in the chat that holds a bar chart of tokens used on each day of a week by three ferrets, with the key beneath."
                   width="390"
                   height="459"
@@ -529,13 +528,13 @@
                       media="(prefers-color-scheme: dark)"
                       srcset="/landing/ui/pack-talk-chat-390-dark.webp"
                       width="390"
-                      height="907"
+                      height="770"
                     />
                     <img
                       src="/landing/ui/pack-talk-chat-390-light.webp"
                       alt="Kai’s chat: the request, then messages that Kai sent to Mika and Nova, and the replies that came back from each, with a link to open their chats."
                       width="390"
-                      height="907"
+                      height="770"
                       loading="lazy"
                       decoding="async"
                     />
@@ -568,7 +567,7 @@
         </div>
         <ul class="u-feats c2" aria-label="More in the same pack">
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 352">
+            <figure class="u-win fixh" style="--ar: 390 / 309">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
@@ -590,29 +589,26 @@
             <p>Write one paragraph that says which model does which kind of task. Every ferret in the pack reads it.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 352">
+            <figure class="u-win fixh" style="--ar: 390 / 309">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
                   srcset="/landing/ui/f12-messages-390-dark.webp"
                   width="390"
-                  height="352"
+                  height="282"
                 />
                 <img
                   src="/landing/ui/f12-messages-390-light.webp"
                   alt="A board of the messages between ferrets: Kai to Mika, Mika to Kai, Kai to Nova and Nova to Kai, with the times."
                   width="390"
-                  height="352"
+                  height="282"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
             <h3>Who wrote to whom</h3>
-            <p>
-              A list of every message between your ferrets: who sent it, to whom, when and whether it arrived. Never the
-              words.
-            </p>
+            <p>A list of every message between your ferrets: who sent it, to whom and when. Never the words.</p>
           </li>
         </ul>
         <ul class="u-feats c2" aria-label="More in the same pack, part two">
@@ -675,34 +671,58 @@
         </div>
         <div class="u-stage">
           <div
-            class="u-main"
+            class="u-main two"
             role="group"
-            aria-label="A phone showing the list of your computers over the real terminal of one of them."
+            aria-label="Two phone screens: a computer’s real terminal, and the browser of your agent waiting at a sign-in page."
           >
-            <p class="u-cap">Pick a computer. Type in its own terminal.</p>
-            <figure class="u-win">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s3-main-390-dark.webp"
-                  width="390"
-                  height="702"
-                />
-                <img
-                  src="/landing/ui/s3-main-390-light.webp"
-                  alt="A phone: three of your computers listed, Nova-desktop picked, and under them its real terminal with the tests that ran and a bar of keys: ctrl, esc, tab and the arrows."
-                  width="390"
-                  height="702"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
+            <p class="u-cap">Its terminal, and the page it is waiting at.</p>
+            <div class="u-mcol">
+              <p class="u-cap">Pick a computer. Type in its own terminal.</p>
+              <figure class="u-win">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s3-main-r2-390-dark.webp"
+                    width="390"
+                    height="702"
+                  />
+                  <img
+                    src="/landing/ui/s3-main-r2-390-light.webp"
+                    alt="A phone: three of your computers listed, Nova-desktop picked, and under them its real terminal with the tests that ran and a bar of keys: ctrl, esc, tab and the arrows."
+                    width="390"
+                    height="702"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+            </div>
+            <div class="u-mcol">
+              <p class="u-cap">The page your agent is stuck on.</p>
+              <figure class="u-win">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s3-takeover-r2-390-dark.webp"
+                    width="390"
+                    height="702"
+                  />
+                  <img
+                    src="/landing/ui/s3-takeover-r2-390-light.webp"
+                    alt="The browser your agent works in, on your phone: a Kite Supplies sign-in page waiting for an email and a password."
+                    width="390"
+                    height="702"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+            </div>
           </div>
         </div>
-        <ul class="u-feats c3" aria-label="More about reaching your computer">
+        <ul class="u-feats c2" aria-label="More about reaching your computer">
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 484">
+            <figure class="u-win fixh" style="--ar: 390 / 509">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
@@ -724,47 +744,25 @@
             <p>ctrl, esc, tab and the arrows sit under the terminal, so a phone can drive it.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 484">
+            <figure class="u-win fixh" style="--ar: 390 / 509">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s3-feat2-browser-390-dark.webp"
+                  srcset="/landing/ui/s3-feat3-connection-r2-390-dark.webp"
                   width="390"
-                  height="484"
+                  height="509"
                 />
                 <img
-                  src="/landing/ui/s3-feat2-browser-390-light.webp"
-                  alt="The agent’s browser on a phone: an address bar, tabs and controls above a shop page."
+                  src="/landing/ui/s3-feat3-connection-r2-390-light.webp"
+                  alt="The Connection card on a phone: it names the live route, via relay, shows live numbers and says the relay cannot read what it carries."
                   width="390"
-                  height="484"
+                  height="509"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
-            <h3>See what your agent sees</h3>
-            <p>The page your agent opened is on your phone too, with its tabs and controls.</p>
-          </li>
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 484">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s3-feat3-connection-390-dark.webp"
-                  width="390"
-                  height="484"
-                />
-                <img
-                  src="/landing/ui/s3-feat3-connection-390-light.webp"
-                  alt="The Connection card on a phone: it names the live route, via relay, says why, and shows live numbers."
-                  width="390"
-                  height="484"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
-            <h3>Away from home, still sealed</h3>
+            <h3>Sealed on the way</h3>
             <p>It names the route in use and says why. The relay carries your data and cannot read it.</p>
           </li>
         </ul>
@@ -783,38 +781,40 @@
         <div class="u-stage">
           <div class="u-main" role="group" aria-label="The Add a device screen with a pairing code and its QR.">
             <p class="u-cap">Add a device: a code and a QR, made on your computer.</p>
-            <figure class="u-win">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s4-main-390-dark.webp"
-                  width="366"
-                  height="771"
-                />
-                <img
-                  src="/landing/ui/s4-main-390-light.webp"
-                  alt="The Add a device screen: a two-minute pairing code, its QR code, and how to use them on the new device."
-                  width="366"
-                  height="771"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
+            <div class="u-mcol">
+              <figure class="u-win">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s4-main-r2-390-dark.webp"
+                    width="390"
+                    height="345"
+                  />
+                  <img
+                    src="/landing/ui/s4-main-r2-390-light.webp"
+                    alt="The Add a device screen: a two-minute pairing code, its QR code, and how to use them on the new device."
+                    width="390"
+                    height="345"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+            </div>
           </div>
         </div>
         <ul class="u-feats c3" aria-label="More about keeping it safe">
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 374 / 279">
+            <figure class="u-win fixh" style="--ar: 390 / 279">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s4-feat1-passkey-390-dark.webp"
+                  srcset="/landing/ui/s4-feat1-passkey-r2-390-dark.webp"
                   width="374"
                   height="279"
                 />
                 <img
-                  src="/landing/ui/s4-feat1-passkey-390-light.webp"
+                  src="/landing/ui/s4-feat1-passkey-r2-390-light.webp"
                   alt="A passkey prompt: it asks you to confirm adding a device with your face, finger or PIN."
                   width="374"
                   height="279"
@@ -823,44 +823,44 @@
                 />
               </picture>
             </figure>
-            <h3>Your passkey, for each change</h3>
+            <h3>A passkey per change</h3>
             <p>Adding a device asks for your passkey, and that confirmation covers this one change.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win fixh pad" style="--ar: 374 / 279">
+            <figure class="u-win fixh pad" style="--ar: 390 / 279">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s4-feat2-secret-form-390-dark.webp"
+                  srcset="/landing/ui/s4-feat2-secret-form-r2-390-dark.webp"
                   width="366"
-                  height="201"
+                  height="196"
                 />
                 <img
-                  src="/landing/ui/s4-feat2-secret-form-390-light.webp"
+                  src="/landing/ui/s4-feat2-secret-form-r2-390-light.webp"
                   alt="A form to add a secret: a name and a masked value field."
                   width="366"
-                  height="201"
+                  height="196"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
             <h3>Type a password into a card</h3>
-            <p>The agent can use it and never sees it. The list shows no values.</p>
+            <p>The agent can use it and never sees it.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 374 / 279">
+            <figure class="u-win fixh" style="--ar: 390 / 279">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s4-feat4-approval-390-dark.webp"
-                  width="366"
+                  srcset="/landing/ui/s4-feat4-approval-r2-390-dark.webp"
+                  width="390"
                   height="213"
                 />
                 <img
-                  src="/landing/ui/s4-feat4-approval-390-light.webp"
+                  src="/landing/ui/s4-feat4-approval-r2-390-light.webp"
                   alt="A permission card from a ferret with the buttons Approve and Deny."
-                  width="366"
+                  width="390"
                   height="213"
                   loading="lazy"
                   decoding="async"
@@ -886,53 +886,55 @@
         <div class="u-stage">
           <div class="u-main" role="group" aria-label="The Time page of one ferret.">
             <p class="u-cap">Where the time went, in order.</p>
-            <figure class="u-win wide" style="--mw: 1088px">
-              <picture>
-                <source
-                  media="(max-width: 700px) and (prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s5-main-390-dark.webp"
-                  width="390"
-                  height="589"
-                />
-                <source
-                  media="(max-width: 700px)"
-                  srcset="/landing/ui/s5-main-390-light.webp"
-                  width="390"
-                  height="589"
-                />
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s5-main-1280-dark.webp"
-                  width="1088"
-                  height="857"
-                />
-                <img
-                  src="/landing/ui/s5-main-1280-light.webp"
-                  alt="The Time page of one ferret: a sentence on where its hour went, then each kind of minute with its share, and the one test that failed."
-                  width="1088"
-                  height="857"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
+            <div class="u-mcol">
+              <figure class="u-win wide" style="--mw: 760px">
+                <picture>
+                  <source
+                    media="(max-width: 700px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s5-main-r2-390-dark.webp"
+                    width="390"
+                    height="812"
+                  />
+                  <source
+                    media="(max-width: 700px)"
+                    srcset="/landing/ui/s5-main-r2-390-light.webp"
+                    width="390"
+                    height="812"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s5-main-r2-1280-dark.webp"
+                    width="760"
+                    height="752"
+                  />
+                  <img
+                    src="/landing/ui/s5-main-r2-1280-light.webp"
+                    alt="The Time page of one ferret: a sentence on where its hour went, each kind of minute with its share, and the work drawn in order as a timeline."
+                    width="760"
+                    height="752"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+            </div>
           </div>
         </div>
         <ul class="u-feats c2" aria-label="More about time and cost">
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 390">
+            <figure class="u-win fixh" style="--ar: 390 / 388">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s5-feat2b-splits-cost-390-dark.webp"
+                  srcset="/landing/ui/s5-feat2b-splits-cost-r2-390-dark.webp"
                   width="390"
-                  height="390"
+                  height="375"
                 />
                 <img
-                  src="/landing/ui/s5-feat2b-splits-cost-390-light.webp"
+                  src="/landing/ui/s5-feat2b-splits-cost-r2-390-light.webp"
                   alt="Two lists, by model and by runtime, with the equivalent API cost of each."
                   width="390"
-                  height="390"
+                  height="375"
                   loading="lazy"
                   decoding="async"
                 />
@@ -942,7 +944,7 @@
             <p>What each model and each sign-in would cost at API prices.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 390">
+            <figure class="u-win fixh" style="--ar: 390 / 388">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
@@ -964,50 +966,28 @@
             <p>Tests, builds and git: how often, how long, and how many failed.</p>
           </li>
         </ul>
-        <ul class="u-feats c2" aria-label="More about time and cost, part two">
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 230">
+        <ul class="u-feats c1" aria-label="More about time and cost, part two">
+          <li class="u-feat full">
+            <figure class="u-win">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s5-feat2-figures-390-dark.webp"
-                  width="390"
-                  height="230"
+                  srcset="/landing/ui/s5-feat4-plans-r2-390-dark.webp"
+                  width="376"
+                  height="166"
                 />
                 <img
-                  src="/landing/ui/s5-feat2-figures-390-light.webp"
-                  alt="Four figures for 14 days: equivalent API cost, tokens, turns and active time."
-                  width="390"
-                  height="230"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
-            <h3>Tokens and cost</h3>
-            <p>Cost at API prices, tokens, turns and active time over 14 days.</p>
-          </li>
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 230">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s5-feat4-plans-390-dark.webp"
-                  width="390"
-                  height="190"
-                />
-                <img
-                  src="/landing/ui/s5-feat4-plans-390-light.webp"
+                  src="/landing/ui/s5-feat4-plans-r2-390-light.webp"
                   alt="What is left on each sign-in: the five-hour and weekly windows with when they refill."
-                  width="390"
-                  height="190"
+                  width="376"
+                  height="166"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
             <h3>How full are my plans</h3>
-            <p>How much of each plan’s five-hour and weekly window is left, and when it refills.</p>
+            <p>How much of each plan is left, and when it refills.</p>
           </li>
         </ul>
         <p class="go">
@@ -1019,7 +999,7 @@
         <div class="u-head">
           <blockquote class="pain">“The tool almost fits how I work. Almost.”</blockquote>
           <h2 id="change-title">Ask for a feature. A ferret builds it. You approve it.</h2>
-          <p class="lead">Everything is a plugin, and every setting is a file.</p>
+          <p class="lead">What a ferret writes runs in a sealed panel of its own.</p>
         </div>
         <div class="u-stage">
           <div
@@ -1027,61 +1007,75 @@
             role="group"
             aria-label="A request for a game in the chat, and the game panel a ferret made beside it."
           >
-            <p class="u-cap">Ask in chat. The panel appears beside it.</p>
-            <figure class="u-win">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s6-main-390-dark.webp"
-                  width="390"
-                  height="590"
-                />
-                <img
-                  src="/landing/ui/s6-main-390-light.webp"
-                  alt="The chat: a person asks for a little game beside the chat, the ferret answers, and a tic-tac-toe panel runs beside it."
-                  width="390"
-                  height="590"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
+            <p class="u-cap">A little game, written by a ferret, in its own panel.</p>
+            <div class="u-mcol">
+              <figure class="u-win wide" style="--mw: 1280px">
+                <picture>
+                  <source
+                    media="(max-width: 700px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s6-main-r2-390-dark.webp"
+                    width="390"
+                    height="566"
+                  />
+                  <source
+                    media="(max-width: 700px)"
+                    srcset="/landing/ui/s6-main-r2-390-light.webp"
+                    width="390"
+                    height="566"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s6-main-r2-1280-dark.webp"
+                    width="1280"
+                    height="420"
+                  />
+                  <img
+                    src="/landing/ui/s6-main-r2-1280-light.webp"
+                    alt="The chat: a person asks for a little game, the ferret answers that the panel is approved and open, and a tic-tac-toe panel runs beside the chat."
+                    width="1280"
+                    height="420"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+            </div>
           </div>
         </div>
         <ul class="u-feats c3" aria-label="More about changing it">
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 481">
+            <figure class="u-win fixh" style="--ar: 390 / 459">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s6-feat1-plugins-390-dark.webp"
+                  srcset="/landing/ui/s6-feat1-plugins-r2-390-dark.webp"
                   width="390"
-                  height="481"
+                  height="456"
                 />
                 <img
-                  src="/landing/ui/s6-feat1-plugins-390-light.webp"
+                  src="/landing/ui/s6-feat1-plugins-r2-390-light.webp"
                   alt="Settings, Plugins: parts of Ferretry with a switch each and a line saying what it does."
                   width="390"
-                  height="481"
+                  height="456"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
             <h3>Everything is a plugin</h3>
-            <p>Switch off what you do not need. A change starts after a restart.</p>
+            <p>Switch off the parts you do not need.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 481">
+            <figure class="u-win fixh" style="--ar: 390 / 459">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s6-feat2-files-390-dark.webp"
+                  srcset="/landing/ui/s6-feat2-files-r2-390-dark.webp"
                   width="390"
                   height="459"
                 />
                 <img
-                  src="/landing/ui/s6-feat2-files-390-light.webp"
+                  src="/landing/ui/s6-feat2-files-r2-390-light.webp"
                   alt="Settings, Files: one row per file with its path and an Edit as YAML button."
                   width="390"
                   height="459"
@@ -1094,19 +1088,19 @@
             <p>Each setting lives in a file on your computer, with an Edit as YAML button.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 481">
+            <figure class="u-win fixh" style="--ar: 390 / 459">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s6-feat4-approve-390-dark.webp"
+                  srcset="/landing/ui/s6-feat4-approve-r2-390-dark.webp"
                   width="390"
-                  height="452"
+                  height="164"
                 />
                 <img
-                  src="/landing/ui/s6-feat4-approve-390-light.webp"
+                  src="/landing/ui/s6-feat4-approve-r2-390-light.webp"
                   alt="An agenda row: Approve the plugin tic-tac-toe?, with its buttons."
                   width="390"
-                  height="452"
+                  height="164"
                   loading="lazy"
                   decoding="async"
                 />
@@ -1130,53 +1124,55 @@
         <div class="u-stage">
           <div class="u-main" role="group" aria-label="The screen a teammate sees before installing.">
             <p class="u-cap">A teammate opens your link.</p>
-            <figure class="u-win wide" style="--mw: 718px">
-              <picture>
-                <source
-                  media="(max-width: 700px) and (prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s7-main-cropped-390-dark.webp"
-                  width="388"
-                  height="800"
-                />
-                <source
-                  media="(max-width: 700px)"
-                  srcset="/landing/ui/s7-main-cropped-390-light.webp"
-                  width="388"
-                  height="800"
-                />
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s7-main-signed-install-1280-dark.webp"
-                  width="718"
-                  height="778"
-                />
-                <img
-                  src="/landing/ui/s7-main-signed-install-1280-light.webp"
-                  alt="The install screen: who signed the link and the fingerprint of their machine, where it goes, the exact command it will run, and which of your own secrets it gets."
-                  width="718"
-                  height="778"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
+            <div class="u-mcol">
+              <figure class="u-win wide" style="--mw: 558px">
+                <picture>
+                  <source
+                    media="(max-width: 700px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s7-main-r2-390-dark.webp"
+                    width="388"
+                    height="528"
+                  />
+                  <source
+                    media="(max-width: 700px)"
+                    srcset="/landing/ui/s7-main-r2-390-light.webp"
+                    width="388"
+                    height="528"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s7-main-r2-1280-dark.webp"
+                    width="558"
+                    height="402"
+                  />
+                  <img
+                    src="/landing/ui/s7-main-r2-1280-light.webp"
+                    alt="The install screen: what it will run, the exact command, the network host, and which of your own secrets it gets, ending on the Install button that needs your passkey."
+                    width="558"
+                    height="402"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+            </div>
           </div>
         </div>
         <ul class="u-feats c2" aria-label="More about sharing">
           <li class="u-feat">
-            <figure class="u-win fixh pad" style="--ar: 368 / 364">
+            <figure class="u-win fixh" style="--ar: 388 / 533">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s7-feat1-share-link-390-dark.webp"
-                  width="368"
-                  height="364"
+                  srcset="/landing/ui/s7-feat1-share-link-r2-390-dark.webp"
+                  width="388"
+                  height="370"
                 />
                 <img
-                  src="/landing/ui/s7-feat1-share-link-390-light.webp"
+                  src="/landing/ui/s7-feat1-share-link-r2-390-light.webp"
                   alt="A made link: it opens once, with a Copy link button, a Share button and a QR code."
-                  width="368"
-                  height="364"
+                  width="388"
+                  height="370"
                   loading="lazy"
                   decoding="async"
                 />
@@ -1186,31 +1182,7 @@
             <p>The link opens once. Copy it, share it, or scan its QR code.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win fixh pad" style="--ar: 368 / 364">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s7-feat4-secrets-stay-home-390-dark.webp"
-                  width="368"
-                  height="361"
-                />
-                <img
-                  src="/landing/ui/s7-feat4-secrets-stay-home-390-light.webp"
-                  alt="The secrets an install asks for: the installer picks which of their own stored secrets the program receives."
-                  width="368"
-                  height="361"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
-            <h3>Secrets stay home</h3>
-            <p>It shows the exact command and lets the installer choose which of their own secrets it gets.</p>
-          </li>
-        </ul>
-        <ul class="u-feats c1" aria-label="More about sharing, part two">
-          <li class="u-feat full">
-            <figure class="u-win pad">
+            <figure class="u-win fixh" style="--ar: 388 / 533">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
@@ -1220,7 +1192,7 @@
                 />
                 <img
                   src="/landing/ui/s7-feat2-every-file-390-light.webp"
-                  alt="The review of a skill: What this brings, in full, with its files SKILL.md and scripts/clean.sh printed whole."
+                  alt="The review of a skill: What this brings, in full, with its files SKILL.md and trim.sh printed whole."
                   width="368"
                   height="533"
                   loading="lazy"
@@ -1230,6 +1202,33 @@
             </figure>
             <h3>Every file, in full</h3>
             <p>The review prints each file the setup brings, whole, so nobody installs blind.</p>
+          </li>
+        </ul>
+        <ul class="u-feats c1" aria-label="More about sharing, part two">
+          <li class="u-feat full">
+            <figure class="u-win pad">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/s7-feat4-pick-secret-r2-390-dark.webp"
+                  width="388"
+                  height="150"
+                />
+                <img
+                  src="/landing/ui/s7-feat4-pick-secret-r2-390-light.webp"
+                  alt="The secrets an install asks for: the installer picks which of their own stored secrets the program receives."
+                  width="388"
+                  height="150"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>You choose the secret</h3>
+            <p>
+              The installer picks which of their own stored secrets the program gets. Your secrets never travel with the
+              link.
+            </p>
           </li>
         </ul>
         <p class="go">
@@ -1242,46 +1241,60 @@
         <div class="u-head">
           <blockquote class="pain">“After an hour it lost the thread.”</blockquote>
           <h2 id="long-title">Plans, tasks and decisions that outlive the chat.</h2>
-          <p class="lead">One list of what needs you. A board of what is planned and done.</p>
+          <p class="lead">One list of what needs you, and a board of what is planned and done.</p>
         </div>
         <div class="u-stage">
           <div class="u-main" role="group" aria-label="The agenda inbox: what waits for you, with one-tap answers.">
-            <p class="u-cap">One list of what needs you.</p>
-            <figure class="u-win">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s8-main-agenda-390-dark.webp"
-                  width="390"
-                  height="761"
-                />
-                <img
-                  src="/landing/ui/s8-main-agenda-390-light.webp"
-                  alt="The agenda inbox: three questions waiting, each with its topic and its answer buttons, such as Approve, Got it and Use default."
-                  width="390"
-                  height="761"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
+            <p class="u-cap">What waits for you, with a one-tap answer.</p>
+            <div class="u-mcol">
+              <figure class="u-win">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s8-main-agenda-r2-390-dark.webp"
+                    width="390"
+                    height="770"
+                  />
+                  <img
+                    src="/landing/ui/s8-main-agenda-r2-390-light.webp"
+                    alt="The agenda inbox: three questions waiting, each with its topic and its answer buttons, such as Approve, Got it and Use default."
+                    width="390"
+                    height="770"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+            </div>
           </div>
         </div>
         <ul class="u-feats c1" aria-label="More about long work">
-          <li class="u-feat full">
+          <li class="u-feat full" style="--fw: 1100px">
             <figure class="u-win">
               <picture>
                 <source
+                  media="(max-width: 700px) and (prefers-color-scheme: dark)"
+                  srcset="/landing/ui/s8-board-r2-390-dark.webp"
+                  width="390"
+                  height="228"
+                />
+                <source
+                  media="(max-width: 700px)"
+                  srcset="/landing/ui/s8-board-r2-390-light.webp"
+                  width="390"
+                  height="228"
+                />
+                <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s8-feat-board-lane-390-dark.webp"
-                  width="366"
-                  height="221"
+                  srcset="/landing/ui/s8-board-r2-1280-dark.webp"
+                  width="1100"
+                  height="272"
                 />
                 <img
-                  src="/landing/ui/s8-feat-board-lane-390-light.webp"
-                  alt="The board on a phone: the Doing lane with two tasks, one lane at a time."
-                  width="366"
-                  height="221"
+                  src="/landing/ui/s8-board-r2-1280-light.webp"
+                  alt="The board: tasks in their lanes, New, Discovery, Spec and Ready, each with who owns it; on a phone one lane at a time."
+                  width="1100"
+                  height="272"
                   loading="lazy"
                   decoding="async"
                 />
@@ -1297,15 +1310,15 @@
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s8-feat-topics-390-dark.webp"
+                  srcset="/landing/ui/s8-feat-topics-r2-390-dark.webp"
                   width="390"
-                  height="451"
+                  height="396"
                 />
                 <img
-                  src="/landing/ui/s8-feat-topics-390-light.webp"
+                  src="/landing/ui/s8-feat-topics-r2-390-light.webp"
                   alt="The topics list: each long job with how many open agendas it has."
                   width="390"
-                  height="451"
+                  height="396"
                   loading="lazy"
                   decoding="async"
                 />
@@ -1319,12 +1332,12 @@
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s8-feat-plan-first-390-dark.webp"
+                  srcset="/landing/ui/s8-feat-plan-first-r2-390-dark.webp"
                   width="390"
                   height="525"
                 />
                 <img
-                  src="/landing/ui/s8-feat-plan-first-390-light.webp"
+                  src="/landing/ui/s8-feat-plan-first-r2-390-light.webp"
                   alt="A task page in the Spec lane: the ask, then the plan with its steps."
                   width="390"
                   height="525"
