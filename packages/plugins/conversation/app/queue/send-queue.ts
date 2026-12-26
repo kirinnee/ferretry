@@ -10,7 +10,9 @@ import type { UploadedFile } from '../chat/own-message-files.ts';
 import { z } from 'zod';
 import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
+import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
+import { markTakenBack } from './taken-back.ts';
 import {
   type OutboxEntry,
   type OutboxFile,
@@ -71,6 +73,11 @@ export interface QueueView {
    * turn: the oldest member's. Only set on a message that is NOT that send itself.
    */
   readonly deliveredAs?: string;
+  /**
+   * When the person SAID this spoken line (the queue's `enqueuedAt`, which never changes), set only on their own spoken words
+   * that still wait. A line tried again is accepted again, so the ledger's time moves; lines that wait are sorted by this one.
+   */
+  readonly saidAt?: string;
 }
 
 /** Which page of the queue a read asks for: none is the daemon's window (the newest page and every open message). */
@@ -189,9 +196,42 @@ const joinedFate = (row: LedgerSendRecord, state: QueuedMessage['state']): Ledge
   return row.fate === 'timed_out' || row.fate === 'unaccounted' ? 'accepted' : row.fate;
 };
 
+/** The person's own spoken words: sent by the owner, no ferret or Ferretry feature behind it, and the voice markers on it. */
+const isOwnSpoken = (message: QueuedMessage): boolean =>
+  message.sender === 'human' &&
+  message.from === undefined &&
+  message.fromName === undefined &&
+  (message.by === undefined || message.by.kind === 'owner') &&
+  readVoiceMessage(message.text) !== null;
+
+/**
+ * The ledger row as the queue's word leaves it. A tombstone ("nothing was typed": the ferret was busy, so the typing was
+ * refused) on a SPOKEN message of the person's, while the queue still holds the same message as waiting or has delivered it, is
+ * not a take-back: the queue goes on with it. Without this the tombstone kept its flag, the queue message counted as seen,
+ * and the fold dropped the row, so the person's words stood nowhere. A message this device just took back never revives, and
+ * a queue that cancelled or gave the message up keeps the tombstone. A typed message keeps today's rule.
+ */
+const revived = (row: LedgerSendRecord, message: QueuedMessage, takenBack: ReadonlySet<string>): LedgerSendRecord => {
+  if (row.withdrawn !== true || !isOwnSpoken(message) || takenBack.has(row.sendId)) return row;
+  const live = message.state === 'queued' || message.state === 'typing' || isQueueArrived(message.state);
+  if (!live) return row;
+  const { withdrawn: _withdrawn, ...open } = row;
+  return { ...open, fate: 'accepted' };
+};
+
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
-const joinedRow = (row: LedgerSendRecord, message: QueuedMessage): LedgerSendRecord => {
-  const view = viewOf(message);
+const joinedRow = (
+  held: LedgerSendRecord,
+  message: QueuedMessage,
+  takenBack: ReadonlySet<string>,
+): LedgerSendRecord => {
+  const row = revived(held, message, takenBack);
+  const view: QueueView = {
+    ...viewOf(message),
+    ...(isOwnSpoken(message) && (message.state === 'queued' || message.state === 'typing')
+      ? { saidAt: message.enqueuedAt }
+      : {}),
+  };
   const fate = joinedFate(row, message.state);
   if (fate === 'delivered') {
     const { unread: _unread, held: _held, typedNotSent: _typed, retryable: _retryable, ...rest } = row;
@@ -227,6 +267,7 @@ const joinedRow = (row: LedgerSendRecord, message: QueuedMessage): LedgerSendRec
 export const joinQueue = (
   records: readonly LedgerSendRecord[],
   queue: readonly QueuedMessage[],
+  takenBack: ReadonlySet<string> = new Set(),
 ): readonly LedgerSendRecord[] => {
   if (queue.length === 0) return records;
   const byId = new Map(queue.map(message => [message.id, message] as const));
@@ -235,7 +276,7 @@ export const joinQueue = (
     const message = byId.get(row.sendId);
     if (message === undefined) return row;
     seen.add(row.sendId);
-    return joinedRow(row, message);
+    return joinedRow(row, message, takenBack);
   });
   for (const message of queue) if (!seen.has(message.id)) joined.push(synthesize(message));
   return joined;
@@ -342,10 +383,13 @@ export const queueActions = (
     },
     cancel: async record => {
       if ((await outbox?.cancel(record.sendId)) === 'cancelled') {
+        markTakenBack(record.sendId);
         refresh();
         return true;
       }
-      return await run(record.sendId, { route: 'DELETE' });
+      const done = await run(record.sendId, { route: 'DELETE' });
+      if (done) markTakenBack(record.sendId);
+      return done;
     },
   };
 };
