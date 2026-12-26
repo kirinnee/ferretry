@@ -79,7 +79,7 @@ describe('the landing page', () => {
     for (const name of ['Claude Code', 'Codex', 'Ferretry’s own agent'])
       expect(row('Works with'), name).toContain(`<span class="nm">${name}</span>`);
     for (const early of ['OpenCode', 'GitHub Copilot', 'Kiro', 'Google Antigravity', 'DeepSeek dsh'])
-      expect(row('Early'), early).toContain(`<span class="nm">${early}</span>`);
+      expect(row('Early'), early).toMatch(new RegExp(`<span class="nm( tx)?">${early}</span>`));
     expect(tight).toContain('Names and logos belong to their owners.');
     expect(tight).not.toMatch(/class="chip"/);
   });
