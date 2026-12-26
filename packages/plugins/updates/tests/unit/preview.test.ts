@@ -412,8 +412,8 @@ describe('who may use the door', () => {
   test('only the door is open while the computer is locked, and the press alone asks for the grant and no passkey', () => {
     const exempt = manifest.actions.routes.filter(route => 'unlockExempt' in route && route.unlockExempt === true);
     expect(exempt.map(route => route.key)).toEqual(['GET /v1/update-door', 'POST /v1/update-door']);
-    const byGrant = manifest.actions.routes.filter(route => 'grantOnly' in route.capability);
-    expect(byGrant.map(route => [route.key, route.capability])).toEqual([
+    const demands = manifest.actions.routes.map((route): readonly [string, unknown] => [route.key, route.capability]);
+    expect(demands.filter(([, demand]) => JSON.stringify(demand)?.includes('grantOnly') === true)).toEqual([
       ['POST /v1/update-door', { capability: 'fleet', axis: 'configure', grantOnly: true }],
     ]);
   });
