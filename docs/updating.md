@@ -136,7 +136,9 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
   `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Ferretry runs when it ends, also when it was off before. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
-  line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`). After a good update that folder goes.
+  line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
+- **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
+  Only the one of the last update is kept; the older ones go when an update ended well.
 - **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.
@@ -259,17 +261,27 @@ Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
 
 Linux only. On a Mac the script refuses.
 
-**Installed with the install line.** An update keeps the programs from before only when the new ones do not run; its last line names both folders. Restart the computer first: that ends the ferrets, which would go on writing. Then, with the date of your copy in place of `<date>`:
+**Installed with the install line.** An update keeps the version from before beside its copy of the data. To go back to both:
 
 ```bash
-fy daemon stop
+UPDATE_LINE back
+```
+
+It finds out itself how Ferretry was installed, so it is right for a Nix install too. What is said above holds here: it says what will happen, waits for Enter,
+ends the running ferrets, keeps what you did since the copy in a folder called …-newer-…, and deletes nothing.
+
+- Only the version of the last update is kept, so it goes one update back, no further.
+- The update that brings a build of Dec 27, 2026 or later is still made by the older `fy`, which throws the version from before away. The update after that one keeps it, and so does [the one line](#a-computer-that-is-too-old-for-the-press) when that update is made with it.
+- The new version must still answer `fy --version` and `fy daemon stop`. When it does not, restart the computer, which ends the ferrets, and put both back by
+  hand, with the date of your copy in place of `<date>`:
+
+```bash
+systemctl --user stop fyd
 mv ~/.ferretry ~/.ferretry-newer
 cp -a ~/.ferretry-before-<date> ~/.ferretry
 cp --remove-destination ~/.ferretry-before-<date>.programs/* ~/.local/bin/
 fy daemon restart
 ```
-
-What you did since the copy is in `~/.ferretry-newer`. What is said above about the app and about paired browsers holds here too.
 
 ### Back to one Ferretry when the installer ran on a Nix computer
 

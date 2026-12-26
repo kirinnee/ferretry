@@ -4,10 +4,11 @@ fy_update_started=0
 trap '[ "${fy_update_started}" = 1 ] || { echo "❌ the download was cut short, so nothing was done. Run the line again." >&2; exit 1; }' EXIT
 set -euo pipefail
 
-# Update Ferretry 5 on Linux, whichever way it was installed, with a copy of its data first.
+# Update Ferretry 5 on Linux, whichever way it was installed, with a copy of its data first, and go back to that copy.
 #
 #   fy update                 (this file is compiled into fy, which gives it the stamp of its own build)
 #   bash <(curl -fsSL --connect-timeout 30 --max-time 60 <this file at ONE fixed commit>)
+#   bash <(curl … the same …) back
 #
 # WHY IT CHOOSES: the installer's line on a Nix install puts a second Ferretry into ~/.local/bin and gives it the service, and the
 # Nix line refuses from then on. A person should not have to know which line is theirs.
@@ -19,16 +20,21 @@ set -euo pipefail
 #     The version that is here already is said to be the newest one, and nothing stops. `fy` never gets an older one than itself:
 #     an older program may not know what a newer one has stored.
 #   - No copy, no update; a copy gets its real name only when it is complete.
-#   - The programs from before stand beside the copy until the new ones run. An installer that broke off half way gets them put back;
-#     when all the new ones are in and do not run, the last line says where the old ones are.
+#   - The programs from before stand beside the copy, those of the last update only: a copy alone is no way back, for an older build
+#     refuses what a newer one stored. An installer that broke off half way gets them put back.
+#   - `back` moves the newer folder aside and deletes nothing. The data goes back before the programs, so no older program ever runs
+#     on newer data, and only once no ferret writes into the folder any more.
 #   - Ferretry that was stopped by this script is started again, also after Ctrl-C, and the last line says what is true.
 #     One that was off before runs too: an update always ends with Ferretry on. When it does not start, that line says why.
 #   - It deletes nothing of yours.
 #
 # Functions, against the shell rules' default: `main` keeps a cut download from running, and `finish` is the one way out after
-# Ferretry was stopped. The copy is made as `nix-update.sh` makes it; that file is run from a fixed commit, so nothing is shared.
+# Ferretry was stopped. The copy is made, and the ferrets are ended, as `nix-update.sh` does it; that file is run from a fixed commit,
+# so nothing is shared.
 
 NIX_UPDATE="https://raw.githubusercontent.com/kirinnee/ferretry/881d52c32f0e6058e6b944e0380fbf0d2c06d59f/scripts/release/nix-update.sh"
+
+how_back="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#going-back-to-an-older-build"
 
 fail() {
   echo "❌ $1" >&2
@@ -49,6 +55,11 @@ download() {
 
 main() {
   fy_update_started=1
+  mode=update
+  if [ "${1:-}" = back ]; then
+    mode=back
+    shift
+  fi
   stopped=no
   off=no
   said="Nothing was changed."
@@ -56,6 +67,8 @@ main() {
   work=""
   keep=""
   back=no
+  staged=""
+  meanwhile="Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
   trap finish EXIT
   trap 'exit 130' INT
   trap 'exit 129' HUP
@@ -86,7 +99,7 @@ by_nix() {
   # It has its own last line, so `finish` says nothing after it.
   trap - EXIT
   status=0
-  bash "${scratch}/nix-update.sh" update "$1" || status=$?
+  bash "${scratch}/nix-update.sh" "${mode}" "$1" || status=$?
   rm -rf "${scratch}"
   exit "${status}"
 }
@@ -94,6 +107,12 @@ by_nix() {
 by_installer() {
   home="${FY_HOME:-${HOME}/.ferretry}"
   case "${home}" in /*) ;; *) fail "FY_HOME must be a full path, not ${home}" ;; esac
+  # A run of `back` that was cut off between its two renames leaves no folder at all, and the newest data beside it.
+  if [ ! -e "${home}" ]; then
+    real="$(readlink -m "${home}")"
+    moved="$(find "$(dirname "${real}")" -maxdepth 1 -type d -name "$(basename "${real}")-newer-*" 2>/dev/null | sort | tail -n 1 || true)"
+    [ -z "${moved}" ] || fail "${real} is missing: going back was cut off. Your data is safe at ${moved}. Run mv -T ${moved@Q} ${real@Q}, then this line again"
+  fi
   [ -f "${home}/home.json" ] || fail "${home} is not a Ferretry 5 folder"
   # The folder itself, also when its name is a link: a copy of the link would be no copy. The installer gets the name as it was
   # given: its service names that one, and it refuses another.
@@ -107,23 +126,28 @@ by_installer() {
   if service_programs | grep -Eq '/nix/store/|/\.nix-profile/|/nix/profile/'; then
     fail "there are two Ferretrys here: ${fy}, and one from Nix, which is the one that runs. Run export PATH=\"\$HOME/.nix-profile/bin:\$PATH\", then this line again"
   fi
-  # The installer needs both, also for files that are here: it would ask for them, and for a password, after the stop.
-  for tool in curl tmux; do
-    command -v "${tool}" >/dev/null || fail "${tool} is not installed. Install it (on Ubuntu and Debian: sudo apt install ${tool}), then run this line again"
-  done
   # The same lock as nix-update.sh. The daemon that is started below never keeps it (9<&-).
   exec 9<"${home}/home.json"
   flock -n 9 || fail "an update runs already"
 
-  copy="${home}-before-$(date +%Y%m%d-%H%M%S)"
+  stamp="$(date +%Y%m%d-%H%M%S)"
   bin="$(dirname "$(readlink -f "${fy}")")"
+  if [ "${mode}" = back ]; then go_back; else update_programs; fi
+}
+
+update_programs() {
+  # The installer needs both, also for files that are here: it would ask for them, and for a password, after the stop.
+  for tool in curl tmux; do
+    command -v "${tool}" >/dev/null || fail "${tool} is not installed. Install it (on Ubuntu and Debian: sudo apt install ${tool}), then run this line again"
+  done
+  copy="${home}-before-${stamp}"
   echo "📝 This Ferretry was installed with the install line."
   echo "📝 1. It downloads the newest version while Ferretry goes on running."
   echo "📝 2. It stops Ferretry for a moment and copies ${home} to ${copy}."
   echo "📝 3. It installs the new version and starts Ferretry again. Your ferrets go on running."
-  echo "📝 4. It deletes nothing of yours."
+  echo "📝 4. It deletes nothing of yours, and keeps the version from before beside the copy. To go back later: ${how_back}"
   start_if_off
-  need_space
+  need_space "${home}"
   get_names
   if is_older; then
     said="There is no newer version than the one you have. Nothing was changed"
@@ -146,7 +170,7 @@ by_installer() {
   stop_ferretry
   echo "📦 Copying your data"
   said="Your data was not changed. An unfinished copy is at ${copy}.part: you may delete it"
-  copy_folder "${copy}.part"
+  copy_folder "${home}" "${copy}.part"
   still_stopped
   mv -T "${copy}.part" "${copy}"
   keep_programs
@@ -171,11 +195,120 @@ keep_programs() {
 
 # Each one whole beside its place first: a ferret can be running the file that is replaced. The daemon of a new set starts last, so
 # a set that is not whole never touched the data.
-put_programs_back() {
-  for program in "${keep}"/*; do
-    program="$(basename "${program}")"
-    cp -p "${keep}/${program}" "${bin}/.${program}.back" && mv -f "${bin}/.${program}.back" "${bin}/${program}" || return 1
+stage_programs() {
+  staged="$1"
+  for program in "$1"/*; do
+    cp -p "${program}" "${bin}/.$(basename "${program}").back" || return 1
   done
+  sync -f "${bin}"
+}
+
+# Only renames: nothing here needs room on the disk.
+place_programs() {
+  for program in "$1"/*; do
+    program="$(basename "${program}")"
+    mv -f "${bin}/.${program}.back" "${bin}/${program}" || return 1
+  done
+  staged=""
+}
+
+# The version of the last update is enough, and each is some hundred MB. Only folders with the exact name this script gives.
+drop_older_programs() {
+  for older in "${home}"-before-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].programs; do
+    if [ "${older}" = "$1" ] || [ -L "${older}" ] || [ ! -d "${older}" ] || [ ! -O "${older}" ]; then continue; fi
+    rm -rf --one-file-system "${older}"
+  done
+}
+
+# Every process of this folder's ferrets: the first one of each terminal, and whatever they started. Everything in a terminal
+# of tmux carries TMUX=<socket>,… and keeps it when its terminal, or an earlier run of this line, is long gone.
+ferret_processes() {
+  { tmux -S "${socket}" list-panes -a -F '#{pane_pid}' 2>/dev/null || true; }
+  { grep -lszF -e "TMUX=${socket}," -e "TMUX=${named}/state/terminals/tmux.sock," /proc/[0-9]*/environ 2>/dev/null || true; } | cut -d/ -f3
+}
+
+# End the ferrets of this folder and wait until they are gone: they outlive the daemon, and would go on writing by path into
+# whatever stands at that place.
+end_ferrets() {
+  processes="$(ferret_processes)"
+  tmux -S "${socket}" kill-server 2>/dev/null || true
+  for ((tick = 0; tick < 100; tick++)); do
+    alive=""
+    for pid in ${processes}; do
+      if kill -0 "${pid}" 2>/dev/null; then alive="${alive} ${pid}"; fi
+    done
+    [ -n "${alive}" ] || return 0
+    sleep 0.2
+  done
+  names=""
+  for pid in ${alive}; do names="${names} ${pid} ($(cat "/proc/${pid}/comm" 2>/dev/null || true))"; done
+  fail "what your ferrets started did not end within 20 seconds:${names}. End it (kill${alive}), then run this line again"
+}
+
+# The newest copy that has its programs beside it. A person may delete either of the two.
+find_copy() {
+  copy=""
+  while IFS= read -r programs; do
+    if [ -f "${programs}/fy" ] && [ -f "${programs}/fyd" ] && [ -f "${programs%.programs}/home.json" ]; then copy="${programs%.programs}"; fi
+  done < <(find "$(dirname "${home}")" -maxdepth 1 -type d -name "$(basename "${home}")-before-*.programs" | sort)
+  programs="${copy}.programs"
+}
+
+go_back() {
+  find_copy
+  [ -n "${copy}" ] || fail "there is no copy with its version beside ${home}. An update keeps one; one made by an older Ferretry did not"
+  before="$("${programs}/fy" --version 2>/dev/null | head -n 1 || true)"
+  case "${before}" in 5.*) ;; *) fail "the version in ${programs} does not answer" ;; esac
+  ! mountpoint -q "${home}" || fail "${home} is a disk of its own, so it cannot be moved aside"
+  aside="${home}-newer-${stamp}"
+  second="${home}-back-${stamp}"
+  socket="${home}/state/terminals/tmux.sock"
+  ferrets=0
+  if [ -S "${socket}" ]; then
+    command -v tmux >/dev/null || fail "tmux is not there, so the running ferrets could not be ended"
+    # By its tty, and by TMUX for a shell that was started from one (screen, a pipe): this would wait for itself.
+    own="this terminal is one of Ferretry's own and would be closed: run the line in a normal terminal or over SSH"
+    case "${TMUX:-}" in "${socket},"* | "${named}/state/terminals/tmux.sock,"*) fail "${own}" ;; esac
+    here="$(tty || true)"
+    if { tmux -S "${socket}" list-panes -a -F '#{pane_tty}' 2>/dev/null || true; } | grep -xF "${here}" >/dev/null; then fail "${own}"; fi
+    # A ferret's terminal is called fy-<id>; fy-webterm-<id> is a terminal opened in the app.
+    ferrets="$({ tmux -S "${socket}" list-sessions -F '#{session_name}' 2>/dev/null || true; } | awk '/^fy-/ && !/^fy-webterm-/ { n++ } END { print n + 0 }')"
+  fi
+
+  echo "📝 This goes back to the version and the data of ${copy}."
+  echo "📝 1. It ends the ferrets that run now (${ferrets}) and closes the terminals open in the app. Not all ferrets start again by themselves."
+  echo "📝 2. What you did since that copy is not in Ferretry any more. It is kept in ${aside}."
+  echo "📝 3. A login you renewed since then may ask you to sign in again."
+  echo "📝 4. The app in your browser stays new. If it then asks for an update, it cannot use this older version: only fy in the terminal works until you update again."
+  echo "📝 5. A browser or phone you removed since that copy can get in again, and one you paired since then must be paired again. When you are back, look with fy device ls and remove what should not be there with fy device revoke <id>."
+  echo "📝 6. It deletes nothing."
+  echo "📝 Press Enter to go back, or Ctrl-C to leave everything as it is."
+  read -r _ || fail "nobody answered: run it in a terminal"
+  need_space "${copy}"
+
+  # Whole second ones of both first, so the folder is missing only between two renames and the copy itself stays.
+  said="Nothing was changed. An unused second copy is at ${second}: you may delete it"
+  copy_folder "${copy}" "${second}"
+  stage_programs "${programs}" || fail "the copy of the programs failed"
+  stop_ferretry
+  said="Your data was not changed, but your ferrets were ended. An unused second copy is at ${second}: you may delete it"
+  end_ferrets
+  still_stopped
+  # From here to the end nothing interrupts: the folder is missing between the two renames.
+  trap '' INT HUP TERM
+  # -T: a folder that appeared at the target is a failure, never a place to move into.
+  mv -T "${home}" "${aside}"
+  said="Your newer data is at ${aside}, the older data at ${second}: rename one of them to ${home}, then run fy daemon restart"
+  mv -T "${second}" "${home}"
+  said="The older data is in place, but not the whole older version: run this line again. The copy ${copy} is untouched, and what you did since it is kept in ${aside}"
+  place_programs "${programs}" || fail "the programs could not be put back"
+  sync -f "${home}" || true
+  # One that began before the renames may show only now, and it can be the newer version on the older data. The copy was not touched,
+  # so the next run starts from clean older data.
+  said="The older version and the older data are in place, but another Ferretry was already using them. The copy ${copy} is untouched, and what you did since it is kept in ${aside}"
+  sleep 3
+  if is_running || is_starting; then fail "${meanwhile}"; fi
+  said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one"
 }
 
 # Which build is the newest one, checked. Everything is put beside the folder and not in /tmp: that can be memory, and the whole
@@ -292,29 +425,29 @@ stop_ferretry() {
 still_stopped() {
   sleep 3
   if is_running || is_starting || [ -n "$(find "${home}/run" \( -newer "${scratch}/stopped" -o -newercm "${scratch}/stopped" \) 2>/dev/null)" ]; then
-    fail "Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
+    fail "${meanwhile}"
   fi
 }
 
-# Room for the copy and as much again left over (a full disk would stop Ferretry itself), and 3 GB for the new version on its way
+# Room for one more copy of $1 and as much again left over (a full disk would stop Ferretry itself), and 3 GB for the new version on its way
 # and the programs from before.
 need_space() {
-  needed="$({ du -sk "${home}" 2>/dev/null || true; } | awk '{ print $1 * 2 + 3145728 }')"
+  needed="$({ du -sk "$1" 2>/dev/null || true; } | awk '{ print $1 * 2 + 3145728 }')"
   free="$(df -Pk "$(dirname "${home}")" | awk 'NR == 2 { print $4 }')"
   [ "${free}" -gt "${needed}" ] || fail "not enough free disk space: $((needed / 1024)) MB needed, $((free / 1024)) MB free"
 }
 
-# tar and not cp: ferrets go on writing, and a file that changes or disappears under tar is its exit 1, while everything that
+# Folder $1 to $2. tar and not cp: ferrets go on writing, and a file that changes or disappears under tar is its exit 1, while everything that
 # makes a bad copy (a full disk above all) is 2.
 copy_folder() {
-  mkdir -m 700 "$1"
+  mkdir -m 700 "$2"
   set +e
-  tar -C "${home}" --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$1" -xpf -
+  tar -C "$1" --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$2" -xpf -
   parts=("${PIPESTATUS[@]}")
   set -e
   if [ "${parts[0]}" -gt 1 ] || [ "${parts[1]}" != 0 ]; then fail "the copy failed"; fi
-  cmp -s "${home}/home.json" "$1/home.json" || fail "the copy failed"
-  sync -f "$1"
+  cmp -s "$1/home.json" "$2/home.json" || fail "the copy failed"
+  sync -f "$2"
 }
 
 # Start it, and keep what it said: the last line of a start that failed is the reason a person reads. Into a file and not a pipe: a
@@ -340,14 +473,14 @@ finish() {
   trap - EXIT
   set +e
   if [ -n "${keep}" ] && [ "${status}" != 0 ] && ! same_programs; then
-    if put_programs_back; then
+    if stage_programs "${keep}" && place_programs "${keep}"; then
       back=yes
       said="The installer did not finish, so the programs from before are back. Your data was not changed, and a copy of it is at ${copy}. Run this line again"
     fi
   fi
   # After anything but a good end it is started again without a look first: a stop that Ctrl-C cut off goes on by itself, so a
   # Ferretry that still answers now can be off a second later.
-  if [ "${stopped}" = yes ] && { [ "${status}" != 0 ] || ! runs_well; }; then
+  if [ "${stopped}" = yes ] && [ -d "${home}" ] && { [ "${status}" != 0 ] || ! runs_well; }; then
     for pause in 5 15 40; do
       start_ferretry && break
       echo "📝 Ferretry does not run as it should yet, looking again in ${pause} seconds"
@@ -362,7 +495,16 @@ finish() {
     fi
   fi
   if [ -n "${keep}" ]; then
-    if [ "${status}" = 0 ] || [ "${back}" = yes ]; then rm -rf "${keep}"; else said="${said%.}. The programs from before are at ${keep}. How to go back: https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#going-back-to-an-older-build"; fi
+    if [ "${back}" = yes ]; then
+      rm -rf "${keep}"
+    elif [ "${status}" = 0 ]; then
+      drop_older_programs "${keep}"
+    else
+      said="${said%.}. The programs from before are at ${keep}. How to go back: ${how_back}"
+    fi
+  fi
+  if [ -n "${staged}" ]; then
+    for program in "${staged}"/*; do rm -f "${bin}/.$(basename "${program}").back"; done
   fi
   if [ "${off}" = yes ] && runs_well; then said="${said%.}. Ferretry was off and runs now"; fi
   rm -rf "${scratch}" ${work:+"${work}"}
