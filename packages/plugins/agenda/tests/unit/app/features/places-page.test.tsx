@@ -970,9 +970,14 @@ describe('an agenda answered on its row', () => {
     expect(root.querySelector('[data-refused-answer]')).toBeNull();
     const gone = row(9, { type: 'agenda', title: 'Paint the lid' });
     await interact(async () => {
-      const posted = await table.answers.reply(DAEMON, gone, { etag: 'A9.v1' }, { type: 'got-it' });
+      const posted = await table.answers.reply(
+        table.runtime.connection.daemonId,
+        gone,
+        { etag: 'A9.v1' },
+        { type: 'got-it' },
+      );
       await posted.outcome.catch(() => undefined);
-      table.store.settle(DAEMON, 'A9');
+      table.store.settle(table.runtime.connection.daemonId, 'A9');
     });
     await spin();
     expect(root.querySelector('[data-refused-answer="A9"]')?.textContent).toBe(

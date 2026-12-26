@@ -1,6 +1,6 @@
 /**
- * "WITH YOUR FERRET: <ANSWER>", one line that outlives the item page: an answer sent from the page leaves the page by itself, and the
- * place it goes back to says what was sent. Kept in memory only, for a few seconds; it holds an answer's label, never its words.
+ * "ANSWERED: <ANSWER>", one line that outlives the item page: a press leaves the page at once, and the next item (or the place it goes
+ * back to) says what was pressed. Kept in memory only, for a few seconds; it holds an answer's label, never its words.
  */
 
 import { type Sent, sentLine } from './answer-words.ts';
@@ -21,6 +21,14 @@ const changed = (): void => {
 /** Says what was sent, for a few seconds. */
 export const noteAnswered = (sent: Sent | undefined): void => {
   line = sentLine(sent);
+  if (timer !== undefined) clearTimeout(timer);
+  timer = setTimeout(clearAnswered, NOTICE_MS);
+  changed();
+};
+
+/** Says that an item was put off, and until when: the page left it at once, so this line is where the owner reads the time. */
+export const noteLater = (title: string, at: string): void => {
+  line = `Later: ${title}. Back at ${at}.`;
   if (timer !== undefined) clearTimeout(timer);
   timer = setTimeout(clearAnswered, NOTICE_MS);
   changed();

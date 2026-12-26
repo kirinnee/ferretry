@@ -66,13 +66,15 @@ const seamOf = () => {
   return { seam, events, facts };
 };
 
-/** An answer route that waits until the test lets it go. */
+/** A device that keeps nothing: an answer waits for the machine, and the test lets it go. */
 const slow = (table: ReturnType<typeof tableOf>) => {
   const gate: { release: (outcome: 'sent' | 'maybe') => void } = { release: () => undefined };
-  table.runtime.answers.give = () =>
-    new Promise(resolve => {
+  table.runtime.answers.post = async () => ({
+    kept: false,
+    outcome: new Promise(resolve => {
       gate.release = resolve;
-    });
+    }),
+  });
   return gate;
 };
 
@@ -273,7 +275,7 @@ describe('the deck', () => {
     expect(root.querySelector('[data-deck-fresh]')?.hasAttribute('inert')).toBe(false);
   });
 
-  it('a pressed answer is sent at once and the card leaves by itself, with "With your ferret"', async () => {
+  it('a pressed answer is sent at once and the card leaves by itself, with "Answered"', async () => {
     const table = worldOf(choice(1), choice(2));
     const root = await open(table);
     await settle();
@@ -281,7 +283,7 @@ describe('the deck', () => {
     await spin();
     expect(posts(table)).toHaveLength(1);
     expect(count(root)).toBe('2 of 2');
-    expect(root.querySelector('[data-deck-sent]')?.textContent).toBe('With your ferret: Blue');
+    expect(root.querySelector('[data-deck-sent]')?.textContent).toBe('Answered: Blue');
   });
 
   it('ONE ACT AT A TIME: while a pressed answer is on its way Skip and the arrows do nothing, and the card stays', async () => {

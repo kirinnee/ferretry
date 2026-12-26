@@ -1,5 +1,5 @@
 /**
- * ONE ASK'S PAGE (G1): the answer buttons its kind offers, an answer sent through `runtime.answers.give` (it says Sent, or the
+ * ONE ASK'S PAGE (G1): the answer buttons its kind offers, an answer sent through `runtime.answers.post` (it says Sent, or the
  * machine's own refusal, or that the machine may already have had it), and the owner's own part drawn by RAISER.
  */
 
@@ -294,7 +294,7 @@ describe('answering an ask', () => {
 
   it('says so in plain words when a refusal has no words of its own', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = async () => {
+    (table.runtime.answers as { post: unknown }).post = async () => {
       throw 'nope';
     };
     const root = await open(table);
@@ -304,7 +304,10 @@ describe('answering an ask', () => {
 
   it('says the machine may already have had it when it settled the answer elsewhere', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = async () => 'maybe';
+    (table.runtime.answers as { post: unknown }).post = async () => ({
+      kept: false,
+      outcome: Promise.resolve('maybe'),
+    });
     const root = await open(table);
     await click(root, { text: 'Done' });
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent — the machine may already have had it.');
@@ -312,7 +315,7 @@ describe('answering an ask', () => {
 
   it('shows Sending… while the answer is on its way', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = () => new Promise(() => undefined);
+    (table.runtime.answers as { post: unknown }).post = () => new Promise(() => undefined);
     const root = await open(table);
     await click(root, { text: 'Done' });
     expect(root.textContent).toContain('Sending…');
@@ -321,7 +324,7 @@ describe('answering an ask', () => {
   it('spins only the pressed button while the answer is on its way, sends once, and stops spinning on a refusal', async () => {
     const table = setup({ from: 'ferret-1' });
     const gives: { reject: (failure: unknown) => void }[] = [];
-    (table.runtime.answers as { give: unknown }).give = () =>
+    (table.runtime.answers as { post: unknown }).post = () =>
       new Promise((_resolve, reject) => void gives.push({ reject }));
     const root = await open(table);
     const buttons = () => [
