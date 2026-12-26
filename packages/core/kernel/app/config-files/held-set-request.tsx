@@ -221,7 +221,7 @@ export function HeldSetCard({
         {maker} wants to change {String(files.length)} {files.length === 1 ? 'thing' : 'things'}. Nothing changes until
         you say yes.
       </p>
-      {group('Raises a limit or a right', onTop, true)}
+      {group('Can cost money or give a right', onTop, true)}
       {group(onTop.length === 0 ? undefined : 'Also needs your yes', rest, false)}
       {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
       <span className="flex min-w-0 flex-wrap items-center gap-2">

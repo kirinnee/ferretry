@@ -1,6 +1,6 @@
 /**
  * WHICH FILES OF A LIST STAND BELOW THE REST. The order is turned round so that nothing can hide: every file stands on TOP (under
- * "Raises a limit or a right") unless EVERY sentence of it is KNOWN to be harmless, and the known-harmless go below under "Also
+ * "Can cost money or give a right") unless EVERY sentence of it is KNOWN to be harmless, and the known-harmless go below under "Also
  * needs your yes". NOTHING is ever left out of the list, only ordered. The app reads this from the sentences it already gets (the
  * daemon's own words, no new field on the wire).
  *

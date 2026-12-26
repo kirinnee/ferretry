@@ -71,7 +71,7 @@ function card(
 }
 
 describe('the card of a list of held changes', () => {
-  it('puts every file on top under Raises a limit or a right today (no sentence is known harmless yet) and hides nothing', async () => {
+  it('puts every file on top under Can cost money or give a right today (no sentence is known harmless yet) and hides nothing', async () => {
     const quiet = file('models/quiet.yaml', ['a new model may be listed']);
     const money = file('limits.yaml', ['the daily spend cap was raised from 50 to 200']);
     const unknown = file('proxy.yaml', ['the proxy goes out directly']);
@@ -79,7 +79,7 @@ describe('the card of a list of held changes', () => {
     const view = await mount(w.element);
     const groups = [...view.container.querySelectorAll('[data-held-set-group]')];
     expect(groups.map(group => group.getAttribute('data-held-set-group'))).toEqual(['top']);
-    expect(groups[0]?.textContent).toContain('Raises a limit or a right');
+    expect(groups[0]?.textContent).toContain('Can cost money or give a right');
     for (const each of [quiet, money, unknown]) expect(groups[0]?.textContent).toContain(each.path);
     expect(view.container.querySelectorAll('[data-held-set-file]')).toHaveLength(3);
     expect(view.container.querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
