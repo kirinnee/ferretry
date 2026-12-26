@@ -8,22 +8,20 @@
  * stays in `EARLIER`, for the messages that carried it.
  */
 export const AGENDA_NOTES = {
-  on: 'Agenda is now ON for you, from this message on. If your instructions have no part about it, read it first: `fy instructions --text agenda`.',
+  on: 'Agenda is now ON for you. The agenda part of your instructions holds again, from this message on.',
   off: 'Agenda is OFF for you. This stands over the agenda part of your instructions: answer in this chat, the answer first, your questions too, and make no new agenda item. Are you asked to put something on the agenda: say that it is off for you and is turned on under Options, Agenda, and give the thing itself here. Your open items stay. `fy notify` only for a blocker. Passwords, codes and approvals go as before.',
 } as const;
 /** Work (the Board's tasks) switched for one ferret: `fy task new` is refused while off; what it holds goes on. */
 export const WORK_NOTES = {
-  on: 'Work is now ON for you, from this message on. If your instructions have no part about it, read it first: `fy instructions --text work`.',
+  on: 'Work is now ON for you. The work part of your instructions holds again, from this message on.',
   off: 'Work is OFF for you. This stands over the work part of your instructions: make no new task (`fy task new` is refused); the tasks you hold stay and go on, and your pull request still moves its task. Passwords, codes and approvals go as before.',
 } as const;
 /** Topics switched for one ferret: `fy topic new` is refused while off; open topics stay. */
 export const TOPICS_NOTES = {
-  on: 'Topics are now ON for you, from this message on. If your instructions have no part about it, read it first: `fy instructions --text topics`.',
+  on: 'Topics are now ON for you. The topics part of your instructions holds again, from this message on.',
   off: 'Topics are OFF for you. This stands over the topics part of your instructions: make no new topic (`fy topic new` is refused); your open topics stay. Passwords, codes and approvals go as before.',
 } as const;
-const EARLIER: readonly string[] = [
-  'Agenda is now ON for you. The agenda part of your instructions holds again, from this message on.',
-];
+const EARLIER: readonly string[] = [];
 const PARTS: readonly { readonly part: string; readonly notes: Readonly<Record<'on' | 'off', string>> }[] = [
   { part: 'Agenda', notes: AGENDA_NOTES },
   { part: 'Work', notes: WORK_NOTES },
