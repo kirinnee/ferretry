@@ -1,0 +1,119 @@
+name: Nix first, one try
+on:
+  push:
+    branches: [nixreal/nix-first]
+permissions: {}
+jobs:
+  host:
+    name: The installer on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x86_64-linux, sha: 99568fe6f04a056b016c8af986cd905a81d5cb1f810bf51908abea511bd7eb81 }
+          - { os: ubuntu-24.04-arm, arch: aarch64-linux, sha: 1f2811c62deb6ce3bb0a0e580f03618a6e8f4217081b952b65552cb44f1e2c30 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - name: Before
+        run: |
+          uname -rm; sysctl kernel.apparmor_restrict_unprivileged_userns || true; ls -ld /nix 2>&1 || true; df -m / | tail -1
+          sudo find /etc /usr/local /usr/share/fish -xdev 2>/dev/null | sort >/tmp/etc0.txt; cut -d: -f1 /etc/passwd | sort >/tmp/pw0.txt; cut -d: -f1 /etc/group | sort >/tmp/gr0.txt
+          sudo sh -c 'cd /etc && find . -xdev -type f -print0 | sort -z | xargs -0 sha256sum' >/tmp/sum0.txt
+      - name: The pinned file
+        run: |
+          date -u +%T
+          curl -fsSL -o /tmp/nix-installer "https://releases.nixos.org/nix/nix-2.36.1/nix-installer-${{ matrix.arch }}"
+          echo "${{ matrix.sha }}  /tmp/nix-installer" | sha256sum -c -
+          chmod 700 /tmp/nix-installer; ls -l /tmp/nix-installer; file /tmp/nix-installer
+          strings /tmp/nix-installer | grep -a -o -i -E 'https?://[a-z0-9./_-]*(install\.determinate|telemetry|diagnostic|sentry)[a-z0-9./_-]*' | sort -u | head || true
+      - name: Too little room
+        run: |
+          sudo mkdir /nix && sudo mount -t tmpfs -o size=100m tmpfs /nix
+          sudo /tmp/nix-installer install linux --no-confirm </dev/null >/tmp/full.txt 2>&1; echo "exit $?"; tail -12 /tmp/full.txt | cut -c1-300
+          ls -la /nix; getent passwd nixbld1 || echo "no build users left"; systemctl list-unit-files 'nix*' --no-legend || true; ls -la /etc/nix 2>&1 | head -5
+          [ -x /nix/nix-installer ] && { sudo /nix/nix-installer uninstall --no-confirm </dev/null 2>&1 | tail -4; } || true
+          sudo umount /nix && sudo rmdir /nix; ls -ld /nix 2>&1 || true
+        shell: bash --noprofile --norc {0}
+      - name: Cut in the middle
+        run: |
+          sudo /tmp/nix-installer install linux --no-confirm </dev/null >/tmp/cut.txt 2>&1 & sleep 2.5; P=$(pgrep -x -f '/tmp/nix-installer install linux --no-confirm' | tail -1); echo "own pid $P"; sudo kill -9 $P; sleep 1; tail -4 /tmp/cut.txt | cut -c1-200
+          ls -la /nix 2>&1 | head; ls -l /nix/receipt.json 2>&1; getent passwd | grep -c nixbld
+          echo "=== again over the half one"; sudo /tmp/nix-installer install linux --no-confirm </dev/null 2>&1 | tail -8 | cut -c1-300
+          echo "=== take the half one away"; if [ -e /nix/receipt.json ]; then sudo /tmp/nix-installer uninstall --no-confirm </dev/null 2>&1 | tail -6 | cut -c1-300; else echo "no receipt"; fi
+          ls -la /nix 2>&1 | head -5; getent passwd | grep -c nixbld; systemctl list-unit-files 'nix*' --no-legend; ls /etc/nix 2>&1
+          [ -d /nix ] && [ ! -e /nix/var/nix/daemon-socket ] && sudo rm -rf /nix; true
+        shell: bash --noprofile --norc {0}
+      - name: The install
+        run: |
+          df -m / | tail -1; B=$(date +%s); sudo /tmp/nix-installer install linux --no-confirm </dev/null 2>&1 | tail -15 | cut -c1-300; echo "took $(( $(date +%s) - B )) s"
+          df -m / | tail -1; sudo du -sm /nix; cat /etc/nix/nix.conf; systemctl is-active nix-daemon.socket nix-daemon.service; systemctl is-enabled nix-daemon.socket
+          ls -la ~/.nix-profile 2>&1 | head -2
+        shell: bash --noprofile --norc {0}
+      - name: Programs for one person, own profile, no flakes switched on, a daemon's bare environment
+        run: |
+          cat >/tmp/n.sh <<'E'
+          exec env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' "$@"
+          E
+          chmod +x /tmp/n.sh; R=0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5; P=$HOME/.local/share/ferretry-try/nix-profile; mkdir -p "$(dirname "$P")"
+          for set in "tmux git gh jq" "nodejs" "liberation_ttf xvfb x11vnc" "chromium"; do
+            B=$(date +%s); M=$(df -m / | tail -1 | awk '{print $3}'); L=; for x in $set; do L="$L github:NixOS/nixpkgs/$R#$x"; done
+            /tmp/n.sh profile install --profile "$P" $L </dev/null >/tmp/p.txt 2>&1; echo "exit $? [$set] $(( $(date +%s) - B )) s, $(( $(df -m / | tail -1 | awk '{print $3}') - M )) MB"; tail -2 /tmp/p.txt | cut -c1-250
+          done
+          ls "$P/bin" | tr '\n' ' '; echo; ls -la ~/.nix-profile ~/.local/state/nix 2>&1 | head -4
+          for p in tmux git gh jq node; do case $p in tmux) a=-V;; *) a=--version;; esac; env -i "$P/bin/$p" $a | head -1; done
+          echo "=== kept through a clean-up"; sudo -i nix-collect-garbage -d 2>&1 | tail -1; env -i "$P/bin/tmux" -V
+          echo "=== a second time"; /tmp/n.sh profile install --profile "$P" "github:NixOS/nixpkgs/$R#tmux" </dev/null 2>&1 | tail -2; echo "exit $?"; /tmp/n.sh profile list --profile "$P" 2>&1 | grep -c '^Name'
+          echo "=== take one away"; /tmp/n.sh profile remove --profile "$P" jq </dev/null 2>&1 | tail -1; ls "$P/bin" | grep -c '^jq$'
+        shell: bash --noprofile --norc {0}
+      - name: The person's own profile, nix-env first, then nix profile
+        run: |
+          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; R=0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5
+          nix-env -f "https://github.com/NixOS/nixpkgs/archive/$R.tar.gz" -iA tmux 2>&1 | tail -1; nix-env -q
+          /tmp/n.sh profile install "github:NixOS/nixpkgs/$R#tmux" 2>&1 | tail -6 | cut -c1-250; echo "== then jq"; /tmp/n.sh profile install "github:NixOS/nixpkgs/$R#jq" 2>&1 | tail -3 | cut -c1-250
+          echo "== nix-env after it"; nix-env -q 2>&1 | tail -2 | cut -c1-250
+        shell: bash --noprofile --norc {0}
+      - name: Chromium's sandbox
+        run: |
+          C=$HOME/.local/share/ferretry-try/nix-profile/bin/chromium; "$C" --version
+          t() { timeout 60 "$C" "$@" --headless=new --disable-gpu --user-data-dir=$(mktemp -d) --dump-dom 'data:text/html,<p>Tea and bread</p>' </dev/null >/tmp/c.txt 2>&1; echo "exit $? page: $(grep -a -c 'Tea and bread' /tmp/c.txt)  $(grep -a -i -m2 -E 'sandbox|namespace' /tmp/c.txt | cut -c1-220)"; }
+          for v in 1 0; do sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=$v; echo "with the sandbox:"; t; done
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1; echo "without the sandbox:"; t --no-sandbox
+          echo "=== Google Chrome or Chromium of the system, sandbox on, closed"; for g in google-chrome-stable; do command -v $g && { C=$g; t; }; done; ls /etc/apparmor.d | grep -i -E 'chrom|nix' || true
+        shell: bash --noprofile --norc {0}
+      - name: After a restart of the service, with nothing but the search path
+        run: |
+          sudo systemctl restart nix-daemon.socket nix-daemon.service; /tmp/n.sh store info 2>&1 | head -3 || /tmp/n.sh store ping
+          systemd-run --user --wait --pipe -p Environment=PATH=$HOME/.local/share/ferretry-try/nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin sh -c 'command -v tmux nix node; tmux -V' 2>&1 | tail -6 || true
+        shell: bash --noprofile --norc {0}
+      - name: Take Nix away
+        run: |
+          B=$(date +%s); sudo /nix/nix-installer uninstall --no-confirm </dev/null 2>&1 | tail -8 | cut -c1-300; echo "took $(( $(date +%s) - B )) s"
+          ls -ld /nix 2>&1; sudo find /etc /usr/local /usr/share/fish -xdev 2>/dev/null | sort | diff /tmp/etc0.txt - ; cut -d: -f1 /etc/passwd | sort | diff /tmp/pw0.txt - && echo "users as before"; cut -d: -f1 /etc/group | sort | diff /tmp/gr0.txt - && echo "groups as before"
+          sudo sh -c 'cd /etc && find . -xdev -type f -print0 | sort -z | xargs -0 sha256sum' | diff /tmp/sum0.txt - | head; ls -la ~ | grep -i nix; ls -la ~/.local/state/nix ~/.cache/nix ~/.local/share/ferretry-try 2>&1 | head -20; systemctl list-unit-files 'nix*' --no-legend; sudo ls -la /root | grep -i nix
+        shell: bash --noprofile --norc {0}
+  box:
+    name: No systemd, ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'debian:13', 'fedora:latest']
+    steps:
+      - name: Bare container
+        run: |
+          curl -fsSL -o /tmp/nix-installer https://releases.nixos.org/nix/nix-2.36.1/nix-installer-x86_64-linux
+          echo "99568fe6f04a056b016c8af986cd905a81d5cb1f810bf51908abea511bd7eb81  /tmp/nix-installer" | sha256sum -c -; chmod 755 /tmp/nix-installer
+          cat >/tmp/in.sh <<'E'
+          ls /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt 2>&1 | cut -c1-90
+          echo "=== as if there were systemd"; /tmp/nix-installer install linux --no-confirm </dev/null 2>&1 | tail -6 | cut -c1-300; ls -d /nix
+          echo "=== --init none"; /tmp/nix-installer install linux --init none --no-confirm </dev/null 2>&1 | tail -5 | cut -c1-300
+          N="/nix/var/nix/profiles/default/bin/nix --extra-experimental-features nix-command --extra-experimental-features flakes"; R=github:NixOS/nixpkgs/0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5
+          env -i HOME=/root PATH=/usr/bin:/bin $N profile install --profile /root/p $R#jq 2>&1 </dev/null | tail -4 | cut -c1-300; /root/p/bin/jq --version
+          echo "=== with Nix's own certificates"; env -i HOME=/root PATH=/usr/bin:/bin NIX_SSL_CERT_FILE=/nix/var/nix/profiles/default/etc/ssl/certs/ca-bundle.crt $N profile install --profile /root/p2 $R#tmux 2>&1 </dev/null | tail -4 | cut -c1-300; /root/p2/bin/tmux -V
+          useradd -m tea 2>/dev/null; echo "=== an ordinary person"; su tea -c "env -i HOME=/home/tea PATH=/usr/bin:/bin NIX_SSL_CERT_FILE=/nix/var/nix/profiles/default/etc/ssl/certs/ca-bundle.crt $N profile install --profile /home/tea/p $R#jq" 2>&1 </dev/null | tail -3 | cut -c1-300
+          /nix/nix-installer uninstall --no-confirm </dev/null 2>&1 | tail -2; ls -ld /nix 2>&1
+          E
+          docker run --rm -v /tmp/nix-installer:/tmp/nix-installer:ro -v /tmp/in.sh:/in.sh:ro ${{ matrix.image }} bash /in.sh
+        shell: bash --noprofile --norc {0}
