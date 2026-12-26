@@ -298,7 +298,20 @@ export class Uploads {
           await this.cancelNow(ferret, current.uploadId);
           return undefined;
         }
-        if (current.phase === 'done') return await this.progress(ferret, current, current.size);
+        if (current.phase === 'done') {
+          // A large file the ferret MOVED away (into the project) is not there any more: this record must not answer "done" for a file
+          // that is gone. It is forgotten (the file is left alone) and the same file sent again is a new upload.
+          const there =
+            current.size <= this.smallBytes ||
+            current.done === undefined ||
+            (await door.sizeOf(current.done, deliveredFilename(current.filename)).catch(() => undefined)) ===
+              current.size;
+          if (!there) {
+            await this.cancelNow(ferret, current.uploadId);
+            return undefined;
+          }
+          return await this.progress(ferret, current, current.size);
+        }
         if (current.phase === 'receiving') {
           const held = await door.held(current.uploadId);
           if (held === undefined) {
@@ -471,10 +484,15 @@ export class Uploads {
         sha256: id.slice(4),
         createdAt: new Date(this.needs.nowMs()).toISOString() as Instant,
       };
-      void name;
+      // An earlier note stands only while ITS file is there: when the ferret moved it away, the same bytes may arrive under another
+      // name, and the note must point at the file that is on the disk now.
       const earlier = await this.needs.state.read(ATTACHMENT_LARGE_STATE, nameOf(ferret, id));
-      if (!earlier.ok || earlier.value === undefined)
-        await this.needs.state.write(ATTACHMENT_LARGE_STATE, note, nameOf(ferret, id));
+      const old = earlier.ok ? earlier.value : undefined;
+      const door = await this.door(ferret);
+      const stands =
+        old !== undefined &&
+        (await door.sizeOf(id, deliveredFilename(old.filename)).catch(() => undefined)) === old.size;
+      if (!stands) await this.needs.state.write(ATTACHMENT_LARGE_STATE, note, nameOf(ferret, id));
     }
     this.hashing.delete(record.uploadId);
     const latest = await this.record(ferret, record.uploadId).catch(() => record);

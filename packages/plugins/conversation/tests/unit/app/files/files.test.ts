@@ -49,7 +49,7 @@ describe('what a stored file is to look at', () => {
   });
 
   test('the key and the token are the id and the name the agent was handed it under', () => {
-    expect(fileKey(file())).toBe(`${ID}/My-clip-1-.mov`);
+    expect(fileKey(file())).toBe('ababababab/My-clip-1-.mov');
     expect(fileToken(file({ filename: 'clip.mov' }))).toBe('%attachment:ababababab/clip.mov');
   });
 
@@ -232,7 +232,8 @@ describe('Conversation proves its own %attachment: tokens from the list of store
     const scope = { ferret: 'F1' };
     const stop = proof.watch(scope);
     await flush();
-    const key = fileKey(file());
+    // A WHOLE id the complete list lacks is proved gone; a short start that fits none proves nothing.
+    const key = `${ID}/My-clip-1-.mov`;
     proof.want?.([key], scope);
     await flush();
     expect(proof.prove(key, scope)?.state).toBe('closed');

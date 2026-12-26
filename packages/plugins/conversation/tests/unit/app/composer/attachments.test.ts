@@ -37,7 +37,9 @@ describe('attachments', () => {
     );
     for (const audio of ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/webm', 'audio/ogg'])
       expect(attachmentTypeLabel(audio)).toBe('Audio recording');
-    expect(attachmentTypeLabel('video/mp4')).toBe('video/mp4');
+    expect(attachmentTypeLabel('video/mp4')).toBe('Video');
+    expect(attachmentTypeLabel('video/webm')).toBe('Video');
+    expect(attachmentTypeLabel('application/x-nobody')).toBe('application/x-nobody');
     expect(attachmentTypeLabel(undefined)).toBe('File');
     expect(isBrowserOpenableAttachment('text/x-markdown')).toBe(true);
     expect(isBrowserOpenableAttachment('application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe(

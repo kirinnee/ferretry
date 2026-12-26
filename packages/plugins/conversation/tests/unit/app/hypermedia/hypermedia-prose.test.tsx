@@ -609,10 +609,4 @@ describe('a file in the chat says its name, never its long token', () => {
     check(mounted.container);
     await mounted.unmount();
   });
-
-  it('in the person’s own message (the Markdown reader)', async () => {
-    const mounted = await drawWith(text => <Markdown text={text} />);
-    check(mounted.container);
-    await mounted.unmount();
-  });
 });

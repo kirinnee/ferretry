@@ -415,6 +415,43 @@ describe('the upload door', () => {
     expect((await finishAll(uploads, again.uploadId)).id).toBe(view.id);
   });
 
+  test('a large file the ferret moved away can be sent again: it arrives, and the note points at what is on the disk', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(2 * MIB);
+    const one = await begin(uploads, bytes);
+    await send(uploads, one.uploadId, bytes);
+    const view = await finishAll(uploads, one.uploadId);
+    // The ferret moves the file into the project: the folder under attachments/large goes, the note and the done record stay.
+    await rm(`${w.folder}/attachments/large/${view.id}`, { recursive: true, force: true });
+    // The same file sent again (same name) is a new upload, never "done" for a file that is gone.
+    const again = await begin(uploads, bytes);
+    expect(again.uploadId).not.toBe(one.uploadId);
+    expect(again.next).toBe(0);
+    await send(uploads, again.uploadId, bytes);
+    expect((await finishAll(uploads, again.uploadId)).id).toBe(view.id);
+    expect(sha(new Uint8Array(await readFile(`${w.folder}/attachments/large/${view.id}/clip.mov`)))).toBe(sha(bytes));
+    // …and the same bytes under ANOTHER name, after the file was moved away once more: the note names the new file.
+    await rm(`${w.folder}/attachments/large/${view.id}`, { recursive: true, force: true });
+    const renamed = await begin(uploads, bytes, 'other-name.mov');
+    await send(uploads, renamed.uploadId, bytes);
+    expect((await finishAll(uploads, renamed.uploadId)).id).toBe(view.id);
+    expect(await readdir(`${w.folder}/attachments/large/${view.id}`)).toEqual(['other-name.mov']);
+    const listed = await uploads.list('F1');
+    expect(listed.filter(file => file.id === view.id)).toMatchObject([{ filename: 'other-name.mov', present: true }]);
+  });
+
+  test('a file that is still there is answered done from its record, as before', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(2 * MIB);
+    const one = await begin(uploads, bytes);
+    await send(uploads, one.uploadId, bytes);
+    await finishAll(uploads, one.uploadId);
+    const again = await begin(uploads, bytes);
+    expect(again.uploadId).toBe(one.uploadId);
+  });
+
   test('the same piece twice at once is written once, and finish is good', async () => {
     const w = await world(MIB);
     const uploads = w.uploads();

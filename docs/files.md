@@ -123,6 +123,9 @@ card when it is the ferret's own stored file.
 
 ## Declared gaps
 
+- The copy before an update takes the large files too: 20 GB of video need 20 GB more room for each update (a later cure: hard links for `attachments/large`).
+- A message that only NAMES many small files by tokens reads up to 20 of them into memory to hand them over (at most 640 MB at once).
+- The same bytes sent under a second name are stored twice (the note of a large file points at the one name on the disk).
 - **macOS** writes a part by the held folder's own `openat` (the second way `openFile` has), tested on Linux with the
   descriptor path off and the descriptor calls on. **It has not been run on a Mac (none was available).**
 - The relay line ("This goes over the relay. Another connection can be faster.") is a sentence, not yet a link to the
