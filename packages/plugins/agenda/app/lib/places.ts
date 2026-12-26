@@ -77,7 +77,7 @@ export const INBOX_FILTERS = ['needs', 'updates', 'later', 'done'] as const;
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
 
 export const INBOX_FILTER_LABELS: Readonly<Record<InboxFilter, string>> = {
-  needs: 'Needs an answer',
+  needs: 'Needs you',
   updates: 'Updates',
   later: 'Later',
   done: 'Done',
@@ -89,7 +89,7 @@ const openFilterOf = (row: AskRow): Exclude<InboxFilter, 'done'> =>
 
 const isInboxRow = (row: AskRow): boolean => row.state === 'open' && row.type !== 'topic' && !isRequest(row);
 
-/** The rows under one open filter, in the order the page gave them; under Needs an answer the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
+/** The rows under one open filter, in the order the page gave them; under Needs you the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
 export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 'done'>): readonly AskRow[] =>
   questionsFirst(rows.filter(row => isInboxRow(row) && openFilterOf(row) === filter));
 

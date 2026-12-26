@@ -89,7 +89,7 @@ describe('the Inbox filters', () => {
     row(9),
   ];
 
-  it('put the Got its after the questions under Needs an answer, and count them', () => {
+  it('put the Got its after the questions under Needs you, and count them', () => {
     const mixed = [row(1, { gotIt: 'first' }), row(2), row(3, { gotIt: 'again' })];
     expect(ids(inboxRows(mixed, 'needs'))).toEqual(['A2', 'A1', 'A3']);
     expect(inboxCounts(mixed).needs).toBe(3);

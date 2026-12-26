@@ -282,18 +282,6 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
-/* The filters and "Sort" on one row (at 390 this lifts the first item). */
-.fy-asks__head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--gap-xs);
-}
-.kt-btn.fy-asks__head-search {
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  padding: 0;
-  justify-content: center;
-}
 /* The "…" menu at the page's head: the rare things (clearing what background ferrets asked). */
 .fy-more-menu {
   position: relative;
@@ -322,4 +310,74 @@
   border-radius: var(--radius-panel);
   display: flex;
   flex-direction: column;
+}
+
+/* THE ONE LINE of the Inbox, 48px: it stays in sight while the rows scroll under it. The filters slide sideways, without a scroll bar. */
+.fy-inbox-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  margin-inline: calc(-1 * var(--gap-md));
+  padding: 2px var(--gap-xs) 2px var(--gap-sm);
+  border-bottom: var(--divider-width) solid var(--divider-color);
+  background: var(--surface);
+}
+.fy-inbox-head__filters {
+  flex: 1 1 0;
+  gap: 0;
+  /* What does not fit fades out at the end, so a cut word reads as "there is more"; the last filter can be slid clear of it. */
+  padding-inline-end: 1rem;
+  mask-image: linear-gradient(to right, #000 calc(100% - 1rem), transparent);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.fy-inbox-head__filters::-webkit-scrollbar {
+  display: none;
+}
+.fy-inbox-head__filters .kt-tab {
+  flex: none;
+  min-height: 2.25rem;
+}
+@media (pointer: coarse) {
+  .fy-inbox-head__filters .kt-tab {
+    min-height: 2.75rem;
+  }
+}
+.fy-inbox-head__tool,
+.kt-btn.fy-inbox-head__tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+.fy-inbox-head__tool:not(.kt-btn) {
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.fy-inbox-head__tool[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* The line is the top of the sheet or of the page: nothing stands above it, and the rows keep one margin, not two. */
+.fy-asks:has(> .fy-inbox-head) {
+  gap: var(--gap-sm);
+  padding-block-start: 0;
+}
+.fy-overlay__body:has(.fy-inbox-head) {
+  padding: 0;
+}
+@media (max-width: 767.98px) {
+  .fy-main:has(.fy-inbox-head) {
+    padding: 0;
+  }
 }

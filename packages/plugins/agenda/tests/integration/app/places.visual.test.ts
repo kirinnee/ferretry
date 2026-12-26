@@ -15,7 +15,7 @@ describe('the agenda inbox (phone)', () => {
       expect(
         await page.textContent('[data-inbox-filter="needs"]'),
         'a cut read never shows an exact-looking number',
-      ).toMatch(/Needs an answer \d+\+$/u);
+      ).toMatch(/Needs you \d+\+$/u);
       // The writer rewrote A7's round after it was drawn: the machine refuses the tap, and the row is back with the reason.
       await page.click('[data-ask="A7"] [data-row-answer]');
       await page.waitForSelector('[data-ask="A7"] [data-row-refused]');

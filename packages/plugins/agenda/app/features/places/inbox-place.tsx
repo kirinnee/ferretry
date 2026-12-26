@@ -1,5 +1,5 @@
 /**
- * INBOX: every other open agenda, in one list, under four filters (Needs an answer, Updates, Later, Done). Rows act in place
+ * INBOX: every other open agenda, in one list, under four filters (Needs you, Updates, Later, Done). Rows act in place
  * (an old ask's one-tap answer, or an agenda's got-it / recommended option), each shows its topic as a chip, and an empty list
  * is a clear "All done". The open rows are the page's own read (shared with Requests); Done is the closed list.
  */
@@ -15,17 +15,7 @@ import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { requestWaits } from './requests-feed.ts';
-import {
-  CLOSED_QUERY,
-  countLabel,
-  doneOf,
-  INBOX_FILTER_LABELS,
-  INBOX_FILTERS,
-  type InboxFilter,
-  inboxCounts,
-  inboxRows,
-  inPlaceAnswer,
-} from '../../lib/places.ts';
+import { CLOSED_QUERY, doneOf, type InboxFilter, inboxRows, inPlaceAnswer } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { useRowMenu } from '../agenda/row-menu.tsx';
 import { InboxRow } from './inbox-row.tsx';
@@ -57,8 +47,6 @@ export function InboxPlace({
   runtime,
   open,
   filter,
-  onFilter,
-  cut,
   topics,
   topicRows,
   onOpen,
@@ -69,9 +57,6 @@ export function InboxPlace({
   readonly runtime: AgendaRuntime;
   readonly open: ShownAskList;
   readonly filter: InboxFilter;
-  readonly onFilter: (filter: InboxFilter) => void;
-  /** The open read was cut (more pages wait behind it): the counts on the filters are floors. */
-  readonly cut: boolean;
   readonly topics: TopicsSnapshot;
   /** The topics on the page by id: a chip names one, and a tap opens it. */
   readonly topicRows: ReadonlyMap<string, AskRow>;
@@ -79,7 +64,7 @@ export function InboxPlace({
   readonly onOpenTopic: (topic: AskRow) => void;
   /** An answer was refused because the round changed: the row's button no longer stands for anything. */
   readonly onStale: (id: string) => void;
-  /** Tells the page which rows "Sort quickly" (in the head's menu) would open the deck over: Needs an answer and Updates only; Later and Done are not waiting. */
+  /** Tells the page which rows "Sort quickly" (in the head's menu) would open the deck over: Needs you and Updates only; Later and Done are not waiting. */
   readonly onSortable: (rows: readonly AskRow[] | undefined) => void;
 }) {
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.
@@ -91,7 +76,6 @@ export function InboxPlace({
   const allRefusals = useSyncExternalStore(outbox.subscribe, outbox.refusals, outbox.refusals);
   const kept = useMemo(() => allRefusals.filter(each => each.daemonId === daemon), [allRefusals, daemon]);
   const rows = filter === 'done' ? doneOf(closed.list.rows) : refusedFirst(inboxRows(open.list.rows, filter), kept);
-  const counts = inboxCounts(open.list.rows);
   const sortKey = rows.map(each => each.id).join(',');
   // biome-ignore lint/correctness/useExhaustiveDependencies: the rows are compared by their ids
   useEffect(() => {
@@ -157,23 +141,6 @@ export function InboxPlace({
 
   return (
     <section aria-label="Inbox" className="fy-places__section" data-place-body="inbox">
-      <fieldset className="fy-places__filters">
-        <legend className="fy-places__legend">Inbox filters</legend>
-        {INBOX_FILTERS.map(each => (
-          <button
-            aria-pressed={each === filter}
-            className="kt-tab"
-            data-inbox-filter={each}
-            key={each}
-            onClick={() => onFilter(each)}
-            type="button"
-          >
-            {INBOX_FILTER_LABELS[each]}
-            {each !== 'done' && counts[each] > 0 ? ` ${countLabel(counts[each], cut)}` : ''}
-          </button>
-        ))}
-      </fieldset>
-
       <RefusedAnswers
         onSeen={id => outbox.dismissRefusal(id)}
         // Only what no row can say: the item was closed or answered elsewhere meanwhile, so it stands in no list.

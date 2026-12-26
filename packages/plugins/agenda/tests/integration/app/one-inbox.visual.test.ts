@@ -22,6 +22,18 @@ describe('the one inbox', () => {
           await page.waitForSelector('[data-place-group="requests"]');
           expect(await page.$('[data-places-nav]')).toBeNull();
           expect(await page.textContent('.fy-asks__title')).toBe('Inbox');
+          // every option is on ONE line, and the list starts right under it
+          expect(
+            await page.evaluate(() => {
+              const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+              const filters = document.querySelector('.fy-inbox-head__filters');
+              return {
+                line: (box('.fy-inbox-head')?.height ?? 99) <= 50,
+                slides: filters === null || filters.clientHeight >= filters.scrollHeight,
+                list: (box('[data-place-group="requests"]')?.top ?? 999) < 120,
+              };
+            }),
+          ).toEqual({ line: true, slides: true, list: true });
           expect(await page.textContent('.fy-places__heading')).toBe('Agenda');
           // no "Needs you" on a row (the filter says it); the topic is quiet words in the row's one line, beside the answer
           expect(await page.$$eval('[data-row-state]', nodes => nodes.map(node => node.textContent))).toEqual([]);
