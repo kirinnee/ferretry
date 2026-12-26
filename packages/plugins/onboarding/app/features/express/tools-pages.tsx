@@ -79,6 +79,13 @@ export function AskPage({
     wasAsking.current = asking;
   }, [asking, fieldOpen, fieldRef]);
   const runs = useMemo(() => whatRuns(view, plan.ids), [view, plan.ids]);
+  const fromLine =
+    plan.via === 'nix'
+      ? passwordFromLine(
+          view.tools.filter(row => plan.ids.includes(row.id)),
+          plan.via,
+        )
+      : undefined;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const send = (): void => {
     if (!field.filled || paused || asking) return;
@@ -137,9 +144,9 @@ export function AskPage({
             runs={runs}
           />
         )}
-        {plan.via === 'nix' && !plan.nixThere && !paused && !field.timedOut ? (
+        {fromLine !== undefined && !paused && !field.timedOut ? (
           <p className="m-0 text-cell text-muted" data-express-from="">
-            {passwordFromLine}
+            {fromLine}
           </p>
         ) : null}
       </div>

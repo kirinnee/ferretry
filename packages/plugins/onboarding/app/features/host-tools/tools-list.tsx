@@ -27,7 +27,7 @@ import {
   type ToolWay,
 } from '../../../contract/index.ts';
 import './tools-pick.css';
-import { fromWords, nixBox, offeredWords, noBoxLine, nixUsable, offLine } from './nix-words.ts';
+import { managerWord, fromWords, nixBox, offeredWords, noBoxLine, nixUsable, offLine } from './nix-words.ts';
 import { PasswordAsk, passwordLine } from './password-ask.tsx';
 import { usePasswordField, usePasswordPause } from './password-field.ts';
 import {
@@ -511,7 +511,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           title: row.label,
           value:
             row.offered === true
-              ? offeredWords(view.manager, nixLook?.there === true, row.sizeMb?.nix)
+              ? offeredWords(row, view.manager, nixLook?.there === true)
               : [row.use, fromWords(row, way ?? 'system') ?? `from ${sourceOf(view, row, viaNix)}`]
                   .filter(word => word !== '' && word !== 'from ')
                   .join(' · '),
@@ -663,15 +663,15 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
         </p>
       ) : null}
       {askView || handRows.length === 0 ? null : <ToolRows rows={handRows} />}
-      {!askView && jobRows === undefined && (nixLook !== undefined || mainRows.length > 0 || extraRows.length > 0) ? (
+      {!askView && jobRows === undefined && (mainRows.length > 0 || extraRows.length > 0) ? (
         <div className="fy-tp" data-tools-pick="">
           {box === undefined ? (
             nixLook === undefined || nixUsable(nixLook) || mainRows.length === 0 ? null : (
               <p className="m-0 text-cell text-muted" data-tools-nix-line="">
-                {noBoxLine(sourceOf(view, mainRows[0] as MachineRow, false), nixLook.reason)}
+                {noBoxLine(managerWord(view.manager), nixLook.reason)}
               </p>
             )
-          ) : (
+          ) : mainRows.length === 0 ? null : (
             <ChoiceList
               label="How to install"
               mode="many"
@@ -685,7 +685,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
                     {
                       id: 'nix',
                       title: box.title,
-                      value: viaNix ? box.line : offLine(sourceOf(view, mainRows[0] as MachineRow, false)),
+                      value: viaNix ? box.line : offLine(managerWord(view.manager)),
                     },
                   ],
                 },

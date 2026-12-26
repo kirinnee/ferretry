@@ -141,7 +141,7 @@ export function installRows(view: ToolsView | undefined): readonly Task[] {
   if (view === undefined) return [];
   const job = view.job;
   const nix = job?.nix;
-  const manager = WAYS[view.manager] ?? 'the system';
+  const manager = WAYS[view.manager];
   const rows: Task[] = [];
   if (nix !== undefined) {
     const row = nixRow(nix.state, manager);

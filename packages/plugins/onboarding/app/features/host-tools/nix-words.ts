@@ -46,8 +46,26 @@ export const noBoxLine = (manager: string, reason: string | undefined): string =
 export const offLine = (manager: string): string =>
   `Off: everything but Chrome comes from ${manager}, this computer’s own packages.`;
 
-/** The one line on the password page, and its first line. */
-export const passwordFromLine = 'From Nix: tmux, git, fonts, sign-in window. From Google: Chrome.';
+/** A package manager as a person says it; "the system" where the daemon knows none. */
+export const managerWord = (manager: 'apt' | 'dnf' | 'brew' | 'nix' | 'none'): string =>
+  ({ apt: 'apt', dnf: 'dnf', brew: 'Homebrew', nix: 'Nix', none: 'the system' })[manager];
+
+/** The one line on the password page: built from what is REALLY installed ("From Nix: tmux, git. From Google: Chrome."); nothing when no row says. */
+export function passwordFromLine(rows: readonly ToolRow[], way: ToolWay): string | undefined {
+  const groups = new Map<string, string[]>();
+  for (const row of rows) {
+    const source = row.from?.[way] ?? row.from?.system;
+    if (source === undefined) continue;
+    const name = row.label.startsWith('Google ')
+      ? row.label
+      : `${row.label.charAt(0).toLowerCase()}${row.label.slice(1)}`;
+    groups.set(SOURCE_WORDS[source], [...(groups.get(SOURCE_WORDS[source]) ?? []), name]);
+  }
+  if (groups.size === 0) return undefined;
+  return [...groups].map(([source, names]) => `From ${source}: ${names.join(', ')}.`).join(' ');
+}
+
+/** The first line of the password page, said only where Nix really is installed. */
 export const passwordInstallLine = (computer: string): string =>
   `To install Nix and the missing programs on ${computer}.`;
 
@@ -57,10 +75,14 @@ export const nixFootWords = (): string => 'Nix is installing. You can go on.';
 /** The two rows at the top of the first-ferret list (E4, E5). */
 export function nixRow(
   state: 'waiting' | 'installing' | 'ready' | 'left-out',
-  manager: string,
+  manager: string | undefined,
 ): { words: string; neutral: boolean } {
   if (state === 'ready') return { words: 'Nix is ready', neutral: false };
-  if (state === 'left-out') return { words: `Nix was left out, so we use ${manager}`, neutral: true };
+  if (state === 'left-out')
+    return {
+      words: manager === undefined ? 'Nix was left out' : `Nix was left out, so we use ${manager}`,
+      neutral: true,
+    };
   return { words: 'Installing Nix', neutral: false };
 }
 
@@ -72,11 +94,13 @@ export const ONE_LINE_TITLE = 'One line for you';
  * so the system's manager is never touched; where Google has no Chrome at all, Chromium from Nix is offered with its size.
  */
 export function offeredWords(
+  row: ToolRow,
   manager: 'apt' | 'dnf' | 'brew' | 'nix' | 'none',
   nixThere: boolean,
-  nixMb: number | undefined,
 ): string {
-  if (nixThere && (manager === 'apt' || manager === 'dnf'))
-    return `Google’s Chrome needs ${manager}, so we left it out. Tick it to install it.`;
-  return `Google has no Chrome for this system. Chromium from Nix: about ${nixMb === undefined ? '2' : Math.round(nixMb / 1000)} GB.`;
+  // Nix was there before us and Google's Chrome needs the system's manager (a Mac's Homebrew too): we leave it out and never touch it unasked.
+  if (nixThere && row.from?.system === 'google' && manager !== 'none' && manager !== 'nix')
+    return `Google’s Chrome needs ${managerWord(manager)}, so we left it out. Tick it to install it.`;
+  const mb = row.sizeMb?.nix;
+  return `Google has no Chrome for this system. Chromium from Nix: about ${mb === undefined ? '2' : Math.round(mb / 1000)} GB.`;
 }

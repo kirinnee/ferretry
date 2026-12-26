@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'bun:test';
 import type { NixLook, ToolRow, ToolsView } from '../../../contract/index.ts';
 import { installLine, installRows, planOf } from '../../../app/features/express/express-tools.ts';
-import { fromWords, nixBox, noBoxLine, offeredWords, offLine } from '../../../app/features/host-tools/nix-words.ts';
+import {
+  fromWords,
+  nixBox,
+  nixRow,
+  noBoxLine,
+  offeredWords,
+  offLine,
+  passwordFromLine,
+} from '../../../app/features/host-tools/nix-words.ts';
 import { initialTicks } from '../../../app/features/host-tools/tools-model.ts';
 
 const look = (more: Partial<NixLook> = {}): NixLook => ({
@@ -87,13 +95,28 @@ describe('nix words, Express', () => {
 });
 
 describe('nix words, a row that is only offered', () => {
-  it('says why Chrome was left out where Nix was there before us, else offers Chromium with its size', () => {
-    expect(offeredWords('apt', true, 2000)).toBe(
+  const chrome = row('chrome', { offered: true, from: { nix: 'google', system: 'google' }, sizeMb: { nix: 2000 } });
+  it('says why Chrome was left out where Nix was there before us, a Mac with Homebrew included', () => {
+    expect(offeredWords(chrome, 'apt', true)).toBe(
       'Google’s Chrome needs apt, so we left it out. Tick it to install it.',
     );
-    expect(offeredWords('dnf', true, undefined)).toContain('needs dnf');
-    expect(offeredWords('none', false, 2000)).toBe(
+    expect(offeredWords(chrome, 'dnf', true)).toContain('needs dnf');
+    expect(offeredWords(chrome, 'brew', true)).toContain('needs Homebrew');
+  });
+  it('offers Chromium with its size where Google has no Chrome', () => {
+    const none = row('chrome', { offered: true, from: { nix: 'nix' }, sizeMb: { nix: 2000 } });
+    expect(offeredWords(none, 'none', false)).toBe(
       'Google has no Chrome for this system. Chromium from Nix: about 2 GB.',
     );
+  });
+  it('builds the password line from what really installs, and the dash row has no "so we use" without a manager', () => {
+    const git = row('git', { from: { nix: 'nix', system: 'apt' } });
+    const tmux = row('tmux', { from: { nix: 'nix', system: 'apt' } });
+    expect(passwordFromLine([tmux, git, row('chrome', { from: { nix: 'google', system: 'google' } })], 'nix')).toBe(
+      'From Nix: tmux, git. From Google: Google Chrome.',
+    );
+    expect(passwordFromLine([row('git')], 'nix')).toBeUndefined();
+    expect(nixRow('left-out', undefined).words).toBe('Nix was left out');
+    expect(nixRow('left-out', 'apt').words).toBe('Nix was left out, so we use apt');
   });
 });
