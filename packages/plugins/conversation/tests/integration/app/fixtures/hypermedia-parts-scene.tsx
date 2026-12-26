@@ -5,6 +5,7 @@
  *
  *   ?fixture=<name>   a Durian fixture, `format/<file>` or `hostile/<file>`, as the server names it
  *   ?text=<message>   the message itself, instead of a fixture
+ *   ?composer=1       a box of the composer's kind under the conversation, as a chat has one
  *   ?theme=<family>-<mode>
  *   ?palette=<id>     the palette (default `studio`)
  *
@@ -12,6 +13,7 @@
  */
 
 import { ReferenceSurfaceProvider } from '@ferretry/app';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { chatReferenceSurface } from '../../../../app/chat/reference-surface.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
@@ -42,6 +44,11 @@ const view = (text: string) => (
           <Transcript agentName="Zoe" daemonId="daemon-h4" entries={entriesOf(text)} sessionId="mvh4scene-5e7d0b1e" />
         </div>
       </div>
+      {params.get('composer') === null ? null : (
+        <div className="fy-composer" style={{ padding: 12 }}>
+          <textarea aria-label="Message" rows={5} />
+        </div>
+      )}
     </div>
   </ReferenceSurfaceProvider>
 );
@@ -50,8 +57,27 @@ const root = document.getElementById('root');
 const fixture = params.get('fixture');
 if (root !== null) {
   const app = createRoot(root);
+  const fetched = async (name: string): Promise<string> => await (await fetch(`/fixture/${name}`)).text();
+  // The message is read in the Durian worker (r12 H11), so it is on the page a moment after it is rendered: ready is when it
+  // is a document or says why it is not (a message over the author's cap is plain text with no note: the deadline covers it).
+  const show = (body: string): void => {
+    app.render(view(body));
+    const deadline = performance.now() + 10_000;
+    const look = (): void => {
+      if (document.querySelector('.dh-doc, [data-fy-plain-note]') !== null || performance.now() > deadline)
+        Object.assign(window, { fyPartsReady: true });
+      else setTimeout(look, 20);
+    };
+    look();
+  };
   Object.assign(window, {
     fyStream: (text: string) => app.render(view(text)),
+    /** Takes the message off the page and draws another fixture in its place, as a chat that is opened after another. */
+    fyNext: (name: string): void => {
+      Object.assign(window, { fyPartsReady: false });
+      flushSync(() => app.render(null));
+      void fetched(name).then(show);
+    },
     /** The milliseconds the main thread spends reading one message (the parse, before anything draws). */
     fyRead: (text: string): number => {
       const started = performance.now();
@@ -60,22 +86,6 @@ if (root !== null) {
     },
   });
   const literal = params.get('text');
-  const text =
-    literal !== null
-      ? Promise.resolve(literal)
-      : fixture === null
-        ? Promise.resolve('')
-        : fetch(`/fixture/${fixture}`).then(response => response.text());
-  void text.then(body => {
-    app.render(view(body));
-    // The message is read in the Durian worker (r12 H11), so it is on the page a moment after it is rendered: ready is when it
-    // is a document or says why it is not (a message over the author's cap is plain text with no note: the deadline covers it).
-    const deadline = performance.now() + 10_000;
-    const look = (): void => {
-      if (document.querySelector('.dh-doc, [data-fy-plain-note]') !== null || performance.now() > deadline)
-        Object.assign(window, { fyPartsReady: true });
-      else setTimeout(look, 20);
-    };
-    look();
-  });
+  const text = literal !== null ? Promise.resolve(literal) : fixture === null ? Promise.resolve('') : fetched(fixture);
+  void text.then(show);
 }

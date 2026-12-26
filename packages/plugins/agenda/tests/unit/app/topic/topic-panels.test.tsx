@@ -179,14 +179,19 @@ describe('Decisions', () => {
     expect(reads()).toBeGreaterThan(before);
   });
 
-  it('words a call that never got an answer', async () => {
+  it('a call that never got an answer refuses nothing: it is on this device, says so, and is not sent as a second one', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2)] });
     world.agendas = { A2: openAgenda(2) };
     world.answer = { status: 0 };
     const root = await draw(world, { tab: 'decisions' });
     await click(root, { text: 'Yes' });
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The machine did not take that answer.');
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(root.querySelector('[data-agenda="A2"] [role="status"]')?.textContent).toBe('Sent.');
+    expect([...root.querySelectorAll<HTMLButtonElement>('[data-agenda="A2"] button')].every(b => b.disabled)).toBe(
+      true,
+    );
+    expect(world.runtime.answers.outbox.snapshot()).toHaveLength(1);
   });
 
   it('draws a form as a note to answer it with the CLI, and a got-it as its button', async () => {

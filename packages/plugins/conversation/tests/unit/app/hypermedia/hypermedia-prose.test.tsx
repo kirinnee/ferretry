@@ -556,7 +556,7 @@ describe('a Work view warms the worker that reads its text', () => {
     await interact(() => Promise.resolve());
     expect(warmed).toBe(1);
     await interact(() => Promise.resolve());
-    expect(mounted.container.querySelector('.fy-term__word')?.textContent).toBe('cache');
+    expect(mounted.container.querySelector('.glossary-term')?.textContent).toBe('cache');
     await mounted.unmount();
   });
 });

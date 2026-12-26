@@ -1,6 +1,6 @@
 import { useHasProcessors, useSeenOnScreen, useViewPlace } from '@ferretry/app';
 import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
-import type { Document } from 'durian-hypermedia';
+import type { Document } from 'durian-markdown';
 import { Component, lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { RunData } from './plugin-run.tsx';
 import { type Inline, mapProseRuns } from './with-references.ts';

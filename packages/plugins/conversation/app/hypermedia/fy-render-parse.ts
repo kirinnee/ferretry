@@ -1,5 +1,6 @@
-import type { BlockDef } from 'durian-hypermedia';
-import { type CommonMarkFence, DURIAN_FENCE, linesOf, type SettledFences } from './fence-boundaries.ts';
+import type { BlockDef } from 'durian-markdown';
+import { DURIAN_FENCE } from '../../contract/durian-fences.ts';
+import { type CommonMarkFence, linesOf, type SettledFences } from './fence-boundaries.ts';
 import {
   bodyKey,
   type DrawableFyRenderBodiesMap,

@@ -151,6 +151,12 @@ export interface ScreenDecl<Id extends string = string> {
   };
   /** `none`: the screen is drawn WITHOUT the shell's chrome (no drawer, bottom nav, side column, title bar or command bar); first-run setup. */
   readonly chrome?: 'none';
+  /**
+   * `overlay`: the screen keeps its address but is drawn OVER the page the person was on (a panel when wide, a sheet on a phone), which stays
+   * mounted with its scroll place, draft and voice; the machine's home page stands under it when there was no page (a link opened cold).
+   * Back, Escape and the close button close it.
+   */
+  readonly layer?: 'overlay';
 }
 
 export interface PanelDecl<Id extends string = string> {

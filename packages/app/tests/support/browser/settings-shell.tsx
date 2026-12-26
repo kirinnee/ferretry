@@ -281,6 +281,8 @@ export function WithRegisteredSurfaces({
     // No plugin's app hook is provided here: a surface that reads one (Board's, for the agenda) is drawn without it.
     appHook: (): unknown => undefined,
     deviceSync: (): undefined => undefined,
+    // Nor who opens an outside link: a text's link is then the browser's own.
+    linkProvision: (): undefined => undefined,
     subscribe: () => () => undefined,
   };
   return (

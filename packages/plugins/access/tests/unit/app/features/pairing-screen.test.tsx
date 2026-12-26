@@ -101,18 +101,63 @@ describe('PairingScreen cold open (a computer)', () => {
     await screen.unmount();
   });
 
-  it('keeps the install command in one disclosure, closed by default', async () => {
-    const screen = await screenWith();
+  it('has ONE quiet button, "Ferretry isn\'t on that computer yet", that opens /start, and no install line of its own', async () => {
+    const opened: string[] = [];
+    const screen = await screenWith({ onInstall: () => opened.push('/start') });
 
-    const details = must(screen.container.querySelector('details[data-pair-install]'), 'the install disclosure');
-    expect(details.hasAttribute('open')).toBe(false);
-    expect(details.querySelector('summary')?.textContent).toBe("Ferretry isn't on that computer yet");
-    expect(details.textContent).toContain('fy daemon start');
-    expect(details.textContent).toContain('fy pair');
+    const button = buttonNamed(screen.container, "Ferretry isn't on that computer yet");
+    expect(screen.container.querySelectorAll('[data-pair-install]')).toHaveLength(1);
+    expect(screen.container.querySelector('details')).toBeNull();
+    // No command is taught here any more: the stepper owns every install line.
+    expect(screen.container.textContent).not.toContain('curl');
+    expect(screen.container.textContent).not.toContain('fy daemon start');
+    await interact(() => button.click());
+    expect(opened).toEqual(['/start']);
     // The old chooser, the install stage and the open-from-terminal stage are gone.
     expect(screen.container.textContent).not.toContain('fy pair --open');
     expect(screen.container.querySelector('[data-onboarding], [data-pair-ways]')).toBeNull();
     await screen.unmount();
+  });
+
+  it('draws no install button when the host gives no way to /start', async () => {
+    const screen = await screenWith();
+    expect(screen.container.querySelector('[data-pair-install]')).toBeNull();
+    await screen.unmount();
+  });
+
+  it('is the PAIR STEP of the stepper: its bar, its Back, its title by device, its troubleshooting, and no daemons list or install button', async () => {
+    const backs: string[] = [];
+    const stepper = {
+      progress: {
+        segments: [
+          { id: 'computer', label: 'Computer' },
+          { id: 'install', label: 'Install' },
+          { id: 'pair', label: 'Pair' },
+        ],
+        current: 'pair',
+        step: 3,
+        of: 3,
+        pages: true as const,
+      },
+      onBack: () => backs.push('back'),
+      trouble: <p data-test-trouble="">Something wrong?</p>,
+    };
+    const computer = await screenWith({ stepper, connections: records, onInstall: () => {} });
+    expect(computer.container.textContent).toContain('Paste the link from that terminal');
+    expect(computer.container.querySelector('[role=progressbar]')?.getAttribute('aria-valuetext')).toBe(
+      'Step 3 of 3 · Pair',
+    );
+    expect(computer.container.querySelector('input[aria-label="Pairing link"]')).not.toBeNull();
+    expect(computer.container.querySelector('[data-test-trouble]')).not.toBeNull();
+    expect(computer.container.querySelector('[data-pair-install]')).toBeNull();
+    expect(computer.container.querySelector('ul[aria-label="Paired daemons"]')).toBeNull();
+    await interact(() => (must(computer.container.querySelector('[data-step-back]'), 'Back') as HTMLElement).click());
+    expect(backs).toEqual(['back']);
+    await computer.unmount();
+
+    const phone = await screenWith({ stepper, device: 'mobile', scanHost: idleHost });
+    expect(phone.container.textContent).toContain('Scan the code from that terminal');
+    await phone.unmount();
   });
 
   it('turns Continue on once a link is typed, and starts the camera from the quiet action', async () => {

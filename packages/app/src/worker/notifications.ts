@@ -351,6 +351,7 @@ const isAppPage = (pathname: string): boolean =>
   // `/join` is left out on purpose: a notification tap must not route a tab away mid-join and drop the code.
   pathname === '/shared' ||
   pathname === '/pair' ||
+  pathname === '/start' ||
   pathname.startsWith('/pair/');
 
 /** The slice of a `WindowClient` the choice reads; `focused` and `visibilityState` are optional for tests. */

@@ -52,6 +52,7 @@ import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from '.
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
 import { useAway } from './use-away.ts';
+import { useHeldWalkedSteps, withWalkedSteps } from './walked-steps.ts';
 import {
   advance,
   AGENTS_KEY,
@@ -140,6 +141,8 @@ export interface SetupFlow {
   readonly upcoming: readonly FlowStep[];
   readonly canBack: boolean;
   readonly progress: ProgressRead | undefined;
+  /** The steps walked in the /start stepper, held from when this setup opened: Express draws them in front of its own bar too. */
+  readonly walked: readonly string[];
   /** Every answer the machine did not take, oldest first; one entry per step. */
   readonly unsaved: readonly Unsaved[];
   /** The move counter of this run: pass it back with `next`, `back`, `later` and `skip` so a stale page's call is ignored. */
@@ -498,7 +501,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     );
   const memoryOf = (plugin: string) => memory.current.get(plugin) ?? {};
   const picked = pickedOf(memoryOf('onboarding'));
-  const progress =
+  // The steps walked in the /start stepper: held from when this setup opened, so ten idle minutes on one page cannot take them away.
+  const walked = useHeldWalkedSteps(page?.key);
+  const progress = withWalkedSteps(
     ready === undefined || page === undefined
       ? undefined
       : progressOf(
@@ -521,7 +526,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
               .map(candidate => candidate.key),
           ]),
           page.key,
-        );
+        ),
+    walked,
+  );
   return {
     loading: loading.kind,
     flow: ready?.flow,
@@ -532,6 +539,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     upcoming,
     canBack: live.trail.some(key => !hidden.has(key)),
     progress,
+    walked,
     unsaved: Object.values(failed),
     visit: live.visit,
     target,

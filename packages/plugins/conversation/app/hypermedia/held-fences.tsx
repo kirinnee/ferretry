@@ -1,4 +1,4 @@
-import type { BlockDef, HostBlock } from 'durian-hypermedia';
+import type { BlockDef, HostBlock } from 'durian-markdown';
 import type { ComponentType } from 'react';
 import { type HeldFenceData, HELD_BLOCKS } from './held-fence-parse.ts';
 import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';

@@ -8,6 +8,7 @@ import { howToEnableLocationHook } from './lib/location-steps-hook.ts';
 import { accessPasskey } from './step-up-shell.tsx';
 import { passkeyStepPanel } from './features/onboarding/passkey-step-panel.tsx';
 import { PairedToast } from './features/pairing/paired-toast.tsx';
+import { startPage } from './features/start/start-page.tsx';
 import { daemonlessPlaceholder, PAIR_SCREEN_ID, pairPage } from './pair-page.tsx';
 import { pairPhoneCommands } from './pair-phone-host.tsx';
 import {
@@ -31,8 +32,8 @@ import {
 export default provideToShell(
   implementApp(manifest, {
     build: ({ client }) => ({
-      // `pair` is daemon-less: the shell draws it from `shell.daemonless`, never from a machine's half.
-      screens: { pair: daemonlessPlaceholder },
+      // `pair` and `start` are daemon-less: the shell draws it from `shell.daemonless`, never from a machine's half.
+      screens: { pair: daemonlessPlaceholder, start: daemonlessPlaceholder },
       settings: {
         devices: devicesTab(client),
         grants: grantsTab(client),
@@ -63,7 +64,7 @@ export default provideToShell(
     // A pairing link's fragment on `/pair` is a live credential: the shell takes it off the address bar and the history
     // entry before the first render and before this half's lazy chunk (shell contract S3); `/pair` takes it from there.
     fragments: [{ form: 'path', screen: PAIR_SCREEN_ID }],
-    daemonless: ports => ({ pair: pairPage(ports) }),
+    daemonless: ports => ({ pair: pairPage(ports), start: startPage(ports) }),
     // Settings › This device: this browser's permissions and each machine's Web Push, one section per machine (S4).
     deviceSettings: { notifications: NotificationsDevicePanel },
     // Agenda's `agenda.item-opened`: opening an ask closes this device's alert lines for it and tells the machine.

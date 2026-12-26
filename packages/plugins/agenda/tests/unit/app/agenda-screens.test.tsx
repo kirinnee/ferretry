@@ -14,6 +14,8 @@ import {
   WithAppHooks,
 } from '@ferretry/app/testing';
 import { ScreenHrefProvider } from '@ferretry/app';
+import { CloseOverlayProvider } from '@ferretry/app/testing/router';
+import { useRouter } from '../../../app/shell.ts';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { AGENDA_ITEM_OPENED_HOOK } from '../../../contract/app-hooks.ts';
@@ -137,6 +139,54 @@ describe('the ask screen', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
+  describe('drawn over a page (the Agenda as an overlay)', () => {
+    const overlay = async (path: string[], close: () => void) => {
+      const w = world();
+      w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
+      const table = tableOf(w, DAEMON);
+      const Screen = createAgendaAskScreen(table.runtime);
+      let go: ((to: string) => void) | undefined;
+      const Walk = () => {
+        go = useRouter().navigate;
+        return null;
+      };
+      goTo(`/d/${DAEMON}/page`);
+      mounted = await mount(
+        <Shell screens={AGENDA_SCREENS}>
+          <CloseOverlayProvider value={close}>
+            <Walk />
+            <Screen {...props('ferret-1', 'A1')} />
+          </CloseOverlayProvider>
+        </Shell>,
+      );
+      await spin();
+      for (const step of path) await interact(() => go?.(step));
+      await spin();
+      return mounted.container;
+    };
+    const entries = (): number => window.history.length;
+
+    it('takes ONE real step back to the list when the list is the entry behind it, adding none', async () => {
+      const closed: number[] = [];
+      const root = await overlay([`/d/${DAEMON}/agenda`, `/d/${DAEMON}/agenda/ferret-1/A1`], () => void closed.push(1));
+      const before = entries();
+      await click(root, '[data-ask-close]');
+      await spin();
+      expect(here()).toBe(`/d/${DAEMON}/agenda`);
+      expect(entries(), 'no entry added').toBe(before);
+      expect(closed).toHaveLength(0);
+    });
+
+    it('closes the overlay (its own steps out) when the page is the entry behind it', async () => {
+      const closed: number[] = [];
+      const root = await overlay([`/d/${DAEMON}/agenda/ferret-1/A1`], () => void closed.push(1));
+      const before = entries();
+      await click(root, '[data-ask-close]');
+      expect(closed).toHaveLength(1);
+      expect(entries(), 'no entry added').toBe(before);
+    });
+  });
+
   it('its X goes back to the ferret’s chat when the chat opened it', async () => {
     const w = world();
     w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
@@ -160,7 +210,8 @@ describe('the ask screen', () => {
   });
 
   it('goes back to the ferret’s chat by itself once an answer is in: no second press', async () => {
-    const w = world();
+    // The only item that needs him: with another one the page goes on to that (`features/answer-at-once.test.tsx`).
+    const w = askWorld({ '': page([row(1, { from: 'ferret-1' })]) });
     w.daemon.asks.A1 = full(1, { from: 'ferret-1', type: 'yesno' });
     const table = tableOf(w, DAEMON);
     goTo(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
@@ -214,6 +265,7 @@ describe('the surfaces', () => {
       'ferret-agenda',
       'ferret-agenda-line',
       'ferret-agenda-mode',
+      'agenda-message',
       'home-needs',
       'topic-decisions',
       'topic-log',

@@ -59,6 +59,7 @@ import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BunPlugin } from 'bun';
 import { installedPrebuild, nodeDataChannelPrebuild } from './node-datachannel-prebuild.ts';
+import { durianBun } from '../../packages/plugins/conversation/app/vite-durian.ts';
 import { pluginRegistryFor, pluginWorkers, type WorkerHalf } from './plugin-workers.ts';
 
 interface Rewrite {
@@ -241,7 +242,7 @@ const result = await Bun.build({
   },
   define: options.define,
   external: UNUSED_OPTIONAL_MODULES,
-  plugins: [playwrightPortable, nodeDataChannelEmbedded(options.target)],
+  plugins: [durianBun.partLists, playwrightPortable, nodeDataChannelEmbedded(options.target)],
 });
 if (!result.success) {
   for (const log of result.logs) console.error(log);

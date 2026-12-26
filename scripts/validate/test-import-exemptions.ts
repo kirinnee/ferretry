@@ -67,6 +67,15 @@ const ROWS: readonly Row[] = [
         to === area &&
         resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target!),
     ),
+  // A browser scene must draw with the parts the app ships, so the scene builder resolves Durian through the same build seam as
+  // `vite.config.ts` (`app/vite-durian.ts`); a second copy of those rules here would let a scene show what no build holds.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.kind === 'shell' &&
+    inside(edge) === 'tests/support/browser/build-scene.ts' &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'app' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'app/vite-durian.ts'),
   // FT-13: one linked native-key proof needs the actual Claude translator, never a guessed transcript key.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&

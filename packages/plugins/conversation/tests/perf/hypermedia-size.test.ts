@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { durianBuild } from '../../app/vite-durian.ts';
+import { anyButEndings, KEPT_ANY_BUT } from '../support/css-endings.ts';
 import { type BundleSize, measureBundle } from './support/bundle-size.ts';
 
 /**
@@ -63,8 +64,8 @@ const overBudget = (size: BundleSize): string[] => [
     : []),
 ];
 
-/** The Durian source modules by the path under `durian-hypermedia/src/` (a source path may be a symlinked or hashed install). */
-const durianModule = (path: string): string | undefined => /durian-hypermedia\/(src\/.*)$/u.exec(path)?.[1];
+/** The Durian source modules by the path under `durian-markdown/src/` (a source path may be a symlinked or hashed install). */
+const durianModule = (path: string): string | undefined => /durian-markdown\/(src\/.*)$/u.exec(path)?.[1];
 
 const conversation = resolve(import.meta.dir, '../..');
 const entry = resolve(import.meta.dir, 'fixtures/transcript-entry.tsx');
@@ -104,20 +105,20 @@ describe('the transcript bundle', () => {
       ...worker.lazy.flatMap(chunk => chunk.modules),
     ];
     const chart = everything.filter(path =>
-      /\/(core\/(chart|chart-llm|expr)\.ts|ui\/(chart|chart-config)\.tsx?|react\/chart\.tsx)$|\/node_modules\/chart\.js\//u.test(
+      /\/(core\/(chart|chart-llm|chart11|pagecharts)\.ts|engine\/charts\/.*|ui\/(chart|chart-config)\.tsx?|react\/chart\.tsx)$|\/node_modules\/chart\.js\//u.test(
         path,
       ),
     );
     expect(chart).toEqual([]);
-    // What stands in for the parser's chart reader is ours, and it is in the worker, which holds the parser (since r12 H11).
-    expect(worker.firstModules.some(path => path.endsWith('hypermedia/durian-shims/chart-held.ts'))).toBe(true);
+    // What stands in for the parser's engines is ours, and it is in the worker, which holds the parser (since r12 H11).
+    expect(worker.firstModules.some(path => path.endsWith('hypermedia/durian-shims/held-engines.ts'))).toBe(true);
   });
 
-  test('NO scene compiler and NO 3D stage is in the page or in the parser worker: the parser reaches the compiler through our door', () => {
+  test('NO scene compiler and NO 3D stage is in the page or in the parser worker: an animation is held as code', () => {
     // Since H11 nothing imports the 2D engine (an animation is held as code until H14), so the compiler is in no chunk at all. The page's
     // alignment grid imported it for one function through Durian's chip widths until `text-width.ts` stood in (r12 H13: +81 KB gzip).
     const heavy =
-      /^src\/(core\/(scene|scenes|story|camera|route|depth|data|still9|readable|edge10)|ui\/(anim|anim3d|cam3d|geo3d))\./u;
+      /^src\/(core\/(scene|scenes|story|camera|route|depth|data|still9|readable|edge10|diagrams|stage(?!-budget)[\w-]*)|ui\/(anim|anim3d|cam3d|geo3d|stage[\w-]*)|engine)[./]/u;
     for (const size of [real, worker]) {
       const found = [...size.firstModules, ...size.lazy.flatMap(chunk => chunk.modules)]
         .map(durianModule)
@@ -129,9 +130,14 @@ describe('the transcript bundle', () => {
         ),
       ).toEqual([]);
     }
-    expect(worker.firstModules.some(path => path.endsWith('hypermedia/durian-shims/scene-late.ts'))).toBe(true);
     // The alignment grid is the page's, so the text-width stand-in is in the page's first load.
     expect(real.firstModules.some(path => path.endsWith('hypermedia/durian-shims/text-width.ts'))).toBe(true);
+  });
+
+  test('the page measures no room around a message (it styled every message twice at 1280 px)', () => {
+    const found = [...real.firstModules, ...real.lazy.flatMap(chunk => chunk.modules)];
+    expect(found.some(path => durianModule(path) === 'src/ui/frame-box.ts')).toBe(false);
+    expect(found.some(path => path.endsWith('hypermedia/durian-shims/frame-box.ts'))).toBe(true);
   });
 
   test('no YAML reader is in the first load: no part a message draws reads YAML', () => {
@@ -179,10 +185,15 @@ describe('the transcript bundle', () => {
   });
 
   test('Durian’s stylesheet IS in the first load: the plugin keeps the bare import of a side-effect-free package', () => {
-    // Durian's own selectors, not ours: the animation stage's mode button and the part chrome.
+    // Durian's own selectors, not ours: the part chrome and the card of a word; and none of the sheets that are left out.
     const css = real.firstStyles.map(style => style.text).join('\n');
     expect(css).toContain('.dh-doc');
-    expect(css).toContain('.scn-mode');
+    expect(css).toContain('.term-chrome');
+    expect(css).toContain('.glossary-term');
+    expect(css).not.toContain('.gantt');
+    // The block that made the browser style a whole chat again at every row (`HOLD_THEN_SHOW` in app/vite-durian.ts), and any like it.
+    expect(css).not.toMatch(/data-dh-shown|dh-late|dh-show\b/u);
+    expect(anyButEndings(css)).toEqual([...KEPT_ANY_BUT]);
   });
 
   test('a fake +200 KB import fails the budget', async () => {

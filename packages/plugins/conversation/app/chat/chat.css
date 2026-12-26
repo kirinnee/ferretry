@@ -38,6 +38,15 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* THE CARD OF A CITATION OR A WORD is drawn inside its message and may lie over the composer. A mask cuts everything outside the scroller's
+   own box, a fixed child too, and so does a piece whose offscreen layout is skipped: neither holds while a card is open. */
+.fy-transcript:has(.dh-pop) {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.fy-transcript-content > .fy-transcript-piece[data-transcript-held]:has(.dh-pop) {
+  content-visibility: visible;
+}
 /* The bottom padding is the one gap between the conversation's last line and the composer: a whole
    scale step, so the newest message, the live row and the box under them never touch. */
 .fy-transcript-content {

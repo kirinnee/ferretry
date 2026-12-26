@@ -40,6 +40,8 @@ export const STARTUP_BUDGET_MS = 8_000;
 export const STREAM_INTERVAL_MS = 100;
 /** The most the cache may hold, in characters: a source counts once, a read document up to {@link DOCUMENT_WEIGHT} times more. */
 export const CACHE_WEIGHT = 16_000_000;
+/** How many word lists the reader keeps a number for: a page has one, a board of tasks one for each task on screen. */
+const MOST_LISTS = 200;
 /** What a read document weighs against its source: the most `limits.ts` lets it be (most are far less). */
 const DOCUMENT_WEIGHT = DOCUMENT_BYTES_PER_BYTE;
 
@@ -53,7 +55,7 @@ export type Reading =
   | {
       readonly kind: 'rich';
       readonly read: ReadMessage;
-      /** The text this document was read from: a term's tip belongs to it (`glossary-term.tsx`), so a rewrite ends the tip. */
+      /** The text this document was read from. */
       readonly source: string;
       /** The id prefix this document was read with: the same for every message of the same text, so the document can be kept. */
       readonly prefix: string;
@@ -128,7 +130,13 @@ class WeightedLru {
 export interface Slot {
   /** The ask waiting to be sent: replaced by every newer one. `order` says which ask it was, counted per slot. */
   job:
-    | { readonly source: string; readonly arriving: boolean; readonly order: number; readonly file: string | undefined }
+    | {
+        readonly source: string;
+        readonly arriving: boolean;
+        readonly order: number;
+        readonly file: string | undefined;
+        readonly words: string;
+      }
     | undefined;
   /** The last document this message drew, kept while its next one is awaited. */
   drawn: Reading | undefined;
@@ -157,11 +165,16 @@ interface Running {
   readonly source: string;
   readonly arriving: boolean;
   readonly file: string | undefined;
+  readonly words: string;
   readonly timer: unknown;
 }
 
-/** The cache key of a text: a file's is read under other limits than a message's, so the same words are kept apart. */
-const cacheKey = (source: string, file: boolean): string => (file ? `\u0000file\u0000${source}` : source);
+/**
+ * The cache key of a text: a file's is read under other limits than a message's, and a text read with a word list is another document than
+ * the same text read without, so they are kept apart. `list` is the number the reader gave that list (0: none).
+ */
+const cacheKey = (source: string, file: boolean, list: number): string =>
+  `${file ? '\u0000file\u0000' : ''}${list === 0 ? '' : `\u0000words ${String(list)}\u0000`}${source}`;
 
 /** The id prefix of a message: made of its text, so it is the same every time the message is read (and so cached). */
 export function idPrefixOf(source: string): string {
@@ -182,9 +195,9 @@ export interface DurianReader {
   /** A fresh slot for one message on screen. */
   slot(): Slot;
   /** What the message is now: from the cache, else (a streaming text, or the end of a stream) the document it last drew, else pending: a rewrite is plain until read. Stable until something changes. */
-  snapshot(slot: Slot, source: string, arriving: boolean, file?: string): Reading;
-  /** Asks for the message to be read (the latest ask of a slot replaces its earlier one). */
-  want(slot: Slot, source: string, arriving: boolean, file?: string): void;
+  snapshot(slot: Slot, source: string, arriving: boolean, file?: string, words?: string): Reading;
+  /** Asks for the message to be read (the latest ask of a slot replaces its earlier one). `words` is its word list (`prose-words.ts`). */
+  want(slot: Slot, source: string, arriving: boolean, file?: string, words?: string): void;
   /** Starts the worker if there is none and nothing is starting it, so the first text read waits for no load. */
   warm(): void;
   /** The message is gone from the screen: its waiting ask is dropped. */
@@ -208,16 +221,29 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
   let startupTimer: unknown;
   let running: Running | undefined;
   let nextId = 1;
+  // The word lists met lately, each once: a key holds the list's number, not its words. A number is never given twice, so a list that
+  // was let go and comes back is only read again.
+  const lists = new Map<string, number>();
+  let nextList = 1;
+  const listOf = (words: string): number => {
+    if (words === '') return 0;
+    const number = lists.get(words) ?? nextList++;
+    lists.delete(words);
+    lists.set(words, number);
+    if (lists.size > MOST_LISTS) lists.delete(lists.keys().next().value as string);
+    return number;
+  };
 
-  const cached = (source: string, arriving: boolean, file: boolean): Reading | undefined => {
+  const cached = (source: string, arriving: boolean, file: boolean, words: string): Reading | undefined => {
     if (exceedsMessageCap(source)) return OVER_CAP;
-    const known = settled[arriving ? 1 : 0].get(cacheKey(source, file));
+    const key = cacheKey(source, file, listOf(words));
+    const known = settled[arriving ? 1 : 0].get(key);
     if (known !== undefined) return known;
     // THE PRE-PARSE LIMITS (r12 H11a) COME BEFORE THE WORKER IS ASKED: one linear pass over the text on this thread, and a message
     // over a limit is plain text without a worker ever being started for it. The outcome is kept, so the pass runs once per text.
     // A FILE is not held to them (the parse budget and the author's cap decide): the chat and Work texts keep them.
     if (file || !exceedsPreParseLimits(source)) return undefined;
-    settled[arriving ? 1 : 0].set(cacheKey(source, file), OVER_LIMIT);
+    settled[arriving ? 1 : 0].set(key, OVER_LIMIT);
     return OVER_LIMIT;
   };
   const notify = (): void => {
@@ -282,8 +308,9 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     arriving: boolean,
     reading: Reading,
     file: string | undefined,
+    words: string,
   ): void => {
-    settled[arriving ? 1 : 0].set(cacheKey(source, file !== undefined), reading);
+    settled[arriving ? 1 : 0].set(cacheKey(source, file !== undefined, listOf(words)), reading);
     draw(slot, order, source, arriving, reading, file);
   };
 
@@ -309,7 +336,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     running = undefined;
     if (done === undefined) return;
     timers.clear(done.timer);
-    keep(done.slot, done.order, done.source, done.arriving, reading, done.file);
+    keep(done.slot, done.order, done.source, done.arriving, reading, done.file, done.words);
     notify();
   };
 
@@ -319,7 +346,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     for (const slot of waiting.splice(0)) {
       const job = slot.job;
       slot.job = undefined;
-      if (job !== undefined) keep(slot, job.order, job.source, job.arriving, plain('unavailable'), job.file);
+      if (job !== undefined) keep(slot, job.order, job.source, job.arriving, plain('unavailable'), job.file, job.words);
     }
     notify();
   };
@@ -382,7 +409,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     let next: Slot | undefined;
     for (next = waiting.shift(); next !== undefined; next = waiting.shift()) {
       const job = next.job;
-      const known = job === undefined ? undefined : cached(job.source, job.arriving, job.file !== undefined);
+      const known = job === undefined ? undefined : cached(job.source, job.arriving, job.file !== undefined, job.words);
       if (job !== undefined && known === undefined) break;
       // An ask another slot's parse has answered meanwhile is drawn from the cache now, as `want` does: the slot's next held draw is this one.
       if (job !== undefined && known !== undefined) draw(next, job.order, job.source, job.arriving, known, job.file);
@@ -394,7 +421,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       if (!starting) start();
       return;
     }
-    const { source, arriving, order, file } = next.job;
+    const { source, arriving, order, file, words } = next.job;
     next.job = undefined;
     next.lastSent = timers.now();
     const id = nextId++;
@@ -405,6 +432,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       idPrefix: idPrefixOf(source),
       arriving,
       ...(file === undefined ? {} : { file: true }),
+      ...(words === '' ? {} : { words }),
     };
     const slot = next;
     const sentTo = worker;
@@ -415,6 +443,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       source,
       arriving,
       file,
+      words,
       timer: timers.set(() => {
         // The only thing that can stop a parse that is still running.
         if (running?.id !== id) return;
@@ -444,12 +473,12 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       lastSent: Number.NEGATIVE_INFINITY,
       timer: undefined,
     }),
-    snapshot: (slot, source, arriving, file) =>
-      cached(source, arriving, file !== undefined) ?? held(slot, source, arriving, file) ?? PENDING,
+    snapshot: (slot, source, arriving, file, words = '') =>
+      cached(source, arriving, file !== undefined, words) ?? held(slot, source, arriving, file) ?? PENDING,
     warm() {
       if (worker === undefined && !starting) start();
     },
-    want(slot, source, arriving, file) {
+    want(slot, source, arriving, file, words = '') {
       const order = ++slot.asks;
       slot.asked = source;
       slot.askedArriving = arriving;
@@ -458,14 +487,14 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
         slot.drawn = undefined;
         slot.drawnFile = undefined;
       }
-      const known = cached(source, arriving, file !== undefined);
+      const known = cached(source, arriving, file !== undefined, words);
       if (known !== undefined) {
         slot.job = undefined;
         // What the message now shows is this ask's answer: nothing older may be drawn over it.
         draw(slot, order, source, arriving, known, file);
         return;
       }
-      slot.job = { source, arriving, order, file };
+      slot.job = { source, arriving, order, file, words };
       if (slot.timer !== undefined) return;
       const wait = slot.lastSent + streamInterval - timers.now();
       if (!arriving || wait <= 0) {

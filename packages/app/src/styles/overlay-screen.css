@@ -1,0 +1,85 @@
+/* AN OVERLAY SCREEN (shell/overlay-layers.tsx): drawn over the page the person was on, which stays mounted under it.
+   WIDE: a panel on the right of the main area, the rest dimmed and still readable. PHONE: a sheet over the whole visible height. */
+.fy-columns {
+  position: relative;
+}
+.fy-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+  min-height: 0;
+}
+/* The panel is focused when it opens, only so keys and the Tab trap are in it: no ring round the whole panel (the general :focus-visible rule
+   has the same weight and comes later). */
+.fy-overlay__panel:focus-visible {
+  outline: none;
+}
+.fy-overlay__scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: var(--scrim, rgb(0 0 0 / 0.4));
+  cursor: default;
+}
+.fy-overlay__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(44rem, 100%);
+  min-height: 0;
+  background: var(--surface);
+  border-left: var(--border-width) solid var(--border);
+  outline: none;
+}
+.fy-overlay__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: var(--border-width) solid var(--border);
+}
+.fy-overlay__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.fy-overlay__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.fy-overlay__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+@media (max-width: 767.98px) {
+  /* The sheet fills the columns, as the panel does wide, and the phone's title bar and bottom bar are not drawn while it is open (the frame),
+     so it is the whole page, and the status strip above it (a call's bar, the offline line) stays in sight and can be pressed. */
+  .fy-overlay {
+    z-index: 60;
+  }
+  /* No bottom bar draws the phone's home indicator while the sheet is open, so the sheet's own end does. */
+  .fy-overlay__body:not(:has([data-safe-bottom])) {
+    padding-bottom: max(16px, var(--safe-bottom, 0px));
+  }
+  .fy-overlay__panel {
+    width: 100%;
+    border-left: 0;
+  }
+  .fy-overlay__scrim {
+    display: none;
+  }
+}

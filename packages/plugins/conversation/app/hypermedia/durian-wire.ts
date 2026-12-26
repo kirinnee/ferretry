@@ -1,4 +1,4 @@
-import type { Document } from 'durian-hypermedia';
+import type { Document } from 'durian-markdown';
 
 /**
  * WHAT CROSSES BETWEEN THE PAGE AND THE DURIAN WORKER: plain data, nothing else (structured-clone safe, which
@@ -16,6 +16,8 @@ export interface ReadRequest {
   readonly arriving: boolean;
   /** The text is a file's: read without the pre-parse limits (the budget and the cap still hold). Absent: a message. */
   readonly file?: boolean;
+  /** The word list the text is read with, as `prose-words.ts` writes it. Absent: none. */
+  readonly words?: string;
 }
 
 /** The bodies of `fy-render` fences the code slot may draw, as `[key, bodies]` pairs (a `Map` is rebuilt on the page). */
@@ -40,7 +42,8 @@ export const isReadRequest = (value: unknown): value is ReadRequest =>
   typeof value.source === 'string' &&
   typeof value.idPrefix === 'string' &&
   typeof value.arriving === 'boolean' &&
-  (value.file === undefined || typeof value.file === 'boolean');
+  (value.file === undefined || typeof value.file === 'boolean') &&
+  (value.words === undefined || typeof value.words === 'string');
 
 /** Whether `value` is a well-formed {@link WorkerMessage}: what the page reads, so it trusts nothing else. */
 export function isWorkerMessage(value: unknown): value is WorkerMessage {
