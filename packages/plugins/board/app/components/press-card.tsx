@@ -7,7 +7,8 @@
  * reading of it and replaces nothing.
  */
 
-import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '@ferretry/app';
+import { Markdown, useReferenceSurface } from '@ferretry/app';
+import { browserClipboardWriter, type ClipboardWriter, CopyButton } from '@ferretry/app/ui';
 import type { SpecPress } from '../../contract/index.ts';
 import { useId, useState } from 'react';
 
