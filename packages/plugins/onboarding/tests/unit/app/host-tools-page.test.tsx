@@ -402,7 +402,7 @@ describe('ToolsList in the first run', () => {
     expect(text()).not.toContain(' ; ');
   });
 
-  it('"Without tmux no ferret can start yet." stands whenever tmux is missing and nothing runs, also after a job that did not get it', async () => {
+  it('no amber sentence about tmux: its own row says it is needed (the daemon\'s words), also after a job that did not get it', async () => {
     const harness = stepHarness();
     const failed = job('finished', [
       {
@@ -423,7 +423,8 @@ describe('ToolsList in the first run', () => {
     await interact(() => lastAct(harness.calls)?.onClick());
     await wait(60);
     expect(lastAct(harness.calls)?.label).toBe('Try again');
-    expect(text()).toContain('Without tmux no ferret can start yet.');
+    expect(text()).not.toContain('Without tmux no ferret can start yet.');
+    expect(text()).toContain('tmux');
   });
 
   describe('the password part: one field where sudo asks, nothing where it does not', () => {
@@ -905,7 +906,7 @@ describe('ToolsList in the first run', () => {
     });
   });
 
-  it('without tmux it says that no ferret can start yet', async () => {
+  it('without tmux and nothing Ferretry can run: the tmux row and its one line, and no amber sentence', async () => {
     const harness = stepHarness();
     view = await mount(
       <ToolsList
@@ -923,7 +924,7 @@ describe('ToolsList in the first run', () => {
         install={async () => job('running', [])}
       />,
     );
-    expect(text()).toContain('Without tmux no ferret can start yet.');
+    expect(text()).not.toContain('Without tmux no ferret can start yet.');
     expect(text()).toContain('sudo apt-get install -y tmux');
     expect(lastAct(harness.calls)?.label).toBe('Check again');
   });
