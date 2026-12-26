@@ -68,7 +68,8 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
     if (!drawn) setOpen(false);
   }, [drawn]);
   if (!drawn) return null;
-  const count = chipCount(groups, typeof list.next === 'string');
+  const cut = typeof list.next === 'string';
+  const count = chipCount(groups, cut);
   return (
     <>
       {open ? (
@@ -76,6 +77,7 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
           count={count}
           groups={groups}
           id={sheet}
+          onAll={cut ? () => navigate(links.agenda(daemon)) : undefined}
           onClose={close}
           onOpen={(row, board) => navigate(links.askInChat(daemon, board, row.id))}
           runtime={runtime}

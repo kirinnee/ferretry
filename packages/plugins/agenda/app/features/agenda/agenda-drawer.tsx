@@ -44,6 +44,7 @@ export function AgendaDrawer({
   groups,
   count,
   onOpen,
+  onAll,
   onClose,
 }: {
   readonly runtime: AgendaRuntime;
@@ -51,6 +52,8 @@ export function AgendaDrawer({
   readonly groups: readonly AskGroup[];
   readonly count: ChipCount;
   readonly onOpen: (row: AskRow, board: string) => void;
+  /** Given while more items wait than the rows here: the way to all of them, so an old one is never out of sight without a word. */
+  readonly onAll?: (() => void) | undefined;
   readonly onClose: () => void;
 }) {
   const layer = useRef<HTMLDivElement | null>(null);
@@ -125,6 +128,11 @@ export function AgendaDrawer({
               </ul>
             </section>
           ))}
+          {onAll === undefined ? null : (
+            <button className="fy-asks__more" data-agenda-drawer-all="" onClick={onAll} type="button">
+              More items wait. See all in the Agenda
+            </button>
+          )}
         </div>
         {menu}
       </section>

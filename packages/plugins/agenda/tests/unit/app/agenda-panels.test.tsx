@@ -102,8 +102,8 @@ describe('a ferret’s agenda panel', () => {
 describe('the agenda chip above the composer', () => {
   const line = (root: HTMLElement) => root.querySelector('[data-agenda-line]');
   const sheet = (root: HTMLElement) => root.querySelector('[data-agenda-drawer]');
-  const chipOf = async (rows: readonly ReturnType<typeof row>[]) => {
-    const table = tableOf(askWorld({ '': page([...rows]) }), DAEMON);
+  const chipOf = async (rows: readonly ReturnType<typeof row>[], next: string | null = null) => {
+    const table = tableOf(askWorld({ '': page([...rows], next) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     return { table, root: await draw(<Panel {...props('ferret-1')} />) };
@@ -196,6 +196,17 @@ describe('the agenda chip above the composer', () => {
     expect(sheet(root)).not.toBeNull();
     await press(-1);
     expect(sheet(root)).toBeNull();
+  });
+
+  it('leads to the whole Agenda when more items wait than it lists, and says nothing of it otherwise', async () => {
+    const whole = await chipOf([...MIXED]);
+    await click(whole.root, '[data-agenda-line]');
+    expect(sheet(whole.root)?.querySelector('[data-agenda-drawer-all]')).toBeNull();
+    await mounted?.unmount();
+    const { root } = await chipOf([...MIXED], 'page-2');
+    await click(root, '[data-agenda-line]');
+    await click(root, '[data-agenda-drawer-all]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
   it('has a menu on every row, and a press in that menu leaves the list open', async () => {
