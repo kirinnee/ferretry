@@ -347,7 +347,7 @@ describe('the install line, only when nothing else waits', () => {
   test('a place still reading, one that failed, one that is held, or one the page waits for and has not heard: no line', async () => {
     setWidth(390);
     const holder = held('browser', true).holder;
-    const cases: readonly Parameters<typeof page>[1][] = [
+    const cases: readonly NonNullable<Parameters<typeof page>[1]>[] = [
       { daemon: 'fy_daemon_a', others: { 'asks.home-needs': undefined } },
       { daemon: 'fy_daemon_a', others: { 'asks.home-needs': { reading: true } } },
       { daemon: 'fy_daemon_a', others: { 'logins.logins-needs': { failed: 'sign-ins' } } },
