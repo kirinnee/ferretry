@@ -15,6 +15,7 @@ import type { NoticesState } from '../../../contract/index.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 import {
   ENDED_HOW_TO_RESOLVE,
+  endedHowTo,
   endedContext,
   endedSubject,
   endedWhy,
@@ -278,7 +279,7 @@ export class LoginNotices {
         latest,
         { subject: endedSubject(row), why: endedWhy(row), context: endedContext(row, reason) },
         BLOCKING_URGENCY,
-        ENDED_HOW_TO_RESOLVE,
+        endedHowTo(row),
       );
       // The request is also its own small topic (once per key): a failure to make it never fails the notice, and the next pass tries again.
       await asks
