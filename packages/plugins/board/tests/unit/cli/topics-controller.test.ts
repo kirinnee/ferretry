@@ -61,20 +61,20 @@ describe('fy topic tasks', () => {
   test('prints the counts, the lanes and the live to-do list; --json prints the answer', async () => {
     const { controller, out } = rig();
     await controller.tasks('^a1', false);
-    expect(out[0]).toContain('^A1 Big topic · lead lead');
+    expect(out[0]).toContain('#T1 Big topic · lead lead');
     expect(out[0]).toContain('2 open · 0 closed · 2 in all');
     expect(out[0]).toContain('&F1 [work] First — helper  waits: build-after &F9, which?, access');
     expect(out[0]).toContain('&F2 [new] Second');
     await controller.tasks('A1', true);
     expect(JSON.parse(out[1]!).top).toEqual(['F1', 'F2']);
-    expect(await refusal(controller.tasks('topic', false))).toContain('the topic must be an ask id like A12');
+    expect(await refusal(controller.tasks('topic', false))).toContain('"topic" is no topic: write it like T12');
   });
 
   test('says when nothing is open, when the topic is archived and when the list was cut', () => {
     const text = renderTopicTasks(
       tree({ topic: { id: 'A1', title: 'T', state: 'archived' }, todo: [], lanes: {}, truncated: true }),
     );
-    expect(text).toContain('^A1 T (archived)');
+    expect(text).toContain('#T1 T (archived)');
     expect(text).toContain('lanes: none');
     expect(text).toContain('nothing open');
     expect(text).toContain('(cut:');
@@ -108,10 +108,10 @@ describe('fy board decisions', () => {
     await controller.decisions('A1', true);
     expect(out).toEqual([
       'no owner decisions are open',
-      'no owner decisions are open on ^A1',
+      'no owner decisions are open on #T1',
       JSON.stringify({ decisions: [], topic: 'A1' }, null, 2),
     ]);
-    expect(await refusal(controller.decisions('nope', false))).toContain('--topic must be an ask id');
+    expect(await refusal(controller.decisions('nope', false))).toContain('--topic: "nope" is no topic');
   });
 });
 
@@ -125,7 +125,7 @@ describe('fy topic split', () => {
     });
     expect(raised).toHaveLength(1);
     const { agenda, urgency, newItem } = raised[0]!.body;
-    expect(newItem?.reason).toBe('split of ^A1 into “Small topic”');
+    expect(newItem?.reason).toBe('split of #T1 into “Small topic”');
     expect(urgency).toBe(1);
     expect(agenda.title).toBe(splitAgendaTitle('Big topic', 'Small topic'));
     expect(String(agenda.topic)).toBe('A1');
@@ -141,7 +141,7 @@ describe('fy topic split', () => {
     ]);
     expect(agenda.whereWeAre).toContain('2 tasks are open');
     expect(out[0]).toContain('asked the owner (^A5)');
-    expect(out[0]).toContain('fy topic move ^A1 &F1 &F2 --to <new topic> --agenda A5');
+    expect(out[0]).toContain('fy topic move T1 &F1 &F2 --to <new topic> --agenda A5');
     await rig().controller.split('A1', ['F1'], { title: 'Small topic', why: 'x', json: true });
   });
 
@@ -170,7 +170,7 @@ describe('fy topic split', () => {
     expect(await refusal(controller.split('A1', ['F1'], { ...words, title: '  ' }))).toContain('--title');
     expect(await refusal(controller.split('A1', ['F1'], { ...words, why: undefined }))).toContain('--why');
     expect(await refusal(controller.split('A1', ['F1'], { ...words, why: ' ' }))).toContain('--why');
-    expect(await refusal(controller.split('A1', ['F7'], words))).toContain('&F7 is not a top task of ^A1');
+    expect(await refusal(controller.split('A1', ['F7'], words))).toContain('&F7 is not a top task of #T1');
     expect(await refusal(controller.split('A1', ['nonsense'], words))).toContain('expected a task id');
     expect(await refusal(controller.split('A1', ['F1'], { ...words, why: 'x'.repeat(3000) }))).toContain('not usable');
     expect(raised).toEqual([]);
@@ -186,16 +186,30 @@ describe('fy topic move', () => {
       ['A1', { to: 'A2', tasks: ['F1', 'F2'], agenda: 'A5' }],
       ['A1', { to: 'A2', tasks: ['F1'] }],
     ]);
-    expect(out[0]).toBe('moved &F1 &F2 from ^A1 to ^A2');
+    expect(out[0]).toBe('moved &F1 &F2 from #T1 to #T2');
     expect(JSON.parse(out[1]!).moved).toEqual(['F1']);
     expect(await refusal(controller.move('A1', ['F1'], { to: undefined, agenda: undefined, json: false }))).toContain(
-      '--to A13',
+      '--to T13',
     );
   });
 
   test('says what was already there', () => {
     expect(renderMove({ from: 'A1', to: 'A2', moved: [], already: ['F1'] })).toBe(
-      'moved nothing from ^A1 to ^A2\nalready there: &F1',
+      'moved nothing from #T1 to #T2\nalready there: &F1',
     );
+  });
+});
+
+describe('how a board verb names a topic', () => {
+  test('takes T1 and "#T1", and with no topic is an error with the cure that asks and moves nothing', async () => {
+    const { controller, moved } = rig();
+    await controller.move('T1', ['F1'], { to: '#T2', agenda: undefined, json: true });
+    expect(moved).toEqual([['A1', { to: 'A2', tasks: ['F1'] }]]);
+    moved.length = 0;
+    const cure = 'no topic is named: write it like T12, without the sign';
+    expect(await refusal(controller.move('', [], { to: 'T2', agenda: undefined, json: false }))).toContain(cure);
+    expect(await refusal(controller.split('', [], { title: 'x', why: 'y', json: false }))).toContain(cure);
+    expect(await refusal(controller.tasks('', false))).toContain(cure);
+    expect(moved).toEqual([]);
   });
 });
