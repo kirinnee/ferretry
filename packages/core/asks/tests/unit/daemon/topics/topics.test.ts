@@ -356,7 +356,7 @@ describe('an agenda', () => {
       expect((await put(`${made.id}.v2`, { ...rewritten, topic: 'A1' })).status).toBe(400);
     });
 
-    test('moves on after the reply: the answered round is frozen with it and the agenda waits again', async () => {
+    test('moves on after the reply: the answered round is frozen with it, and a Got it leaves the agenda asleep', async () => {
       const topic = await makeTopic();
       const first = [{ action: CHOICE, after: 'Then it ships.' }];
       const made = await makeAgenda(topic.id, first);
@@ -377,7 +377,7 @@ describe('an agenda', () => {
       expect((await put(answered.etag, [...next, next[1]])).status).toBe(400);
       expect(jsonBody(await put(answered.etag, next))).toMatchObject({ changed: true });
       const moved = await readAgenda(made.id);
-      expect(moved).toMatchObject({ state: 'open', waiting: 'owner', action: { type: 'got-it' } });
+      expect(moved).toMatchObject({ state: 'open', waiting: 'ferret', action: { type: 'got-it' } });
       expect(moved.agenda.rounds[0].reply).toMatchObject({ answer: { effect: 'choose', choice: 'now' } });
       expect(moved.agenda.rounds[1].reply).toBeUndefined();
       // the new round is answered in its turn
@@ -427,7 +427,7 @@ describe('an agenda', () => {
       const next = [...first, { action: { type: 'got-it' }, after: 'It is done.' }];
       const moved = await put({ ...agendaBody(topic.id, next), title: 'Spec ready, but wider' });
       expect(jsonBody(moved)).toMatchObject({ changed: true });
-      expect(await readAgenda(made.id)).toMatchObject({ state: 'open', waiting: 'owner' });
+      expect(await readAgenda(made.id)).toMatchObject({ state: 'open', waiting: 'ferret' });
       expect((await readAgenda(made.id)).closedAs).toBeUndefined();
     });
 

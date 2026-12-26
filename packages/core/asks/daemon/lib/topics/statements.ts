@@ -150,23 +150,29 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite):
 
 /**
  * The whole write of an existing object: the row, the document and a new version, only when nobody moved it first. `reopen` brings
- * back what was parked: an archived topic is open again, and an answered agenda whose thread moved on waits for its owner again.
+ * back what was parked: an archived topic is open again, and an answered agenda whose thread moved on is open again, waiting for whoever
+ * `turn` says (`new-need.ts`): its owner when the new round asks something, its ferret when it does not.
  */
 export function rewriteObject(input: {
   readonly id: number;
   readonly version: number;
   readonly write: ObjectWrite;
   readonly reopen: boolean;
+  /** Whose turn an agenda is from now on; absent: a reopened one is its owner's, any other keeps its turn. */
+  readonly turn?: 'owner' | 'ferret' | undefined;
   readonly at: string;
 }): Statement[] {
   const { id, version, write, at } = input;
   // A topic written again after it was archived is back as of now (`closed_at` then says when, so the pruning's clock restarts); an
-  // agenda whose thread moves on is open and waits for its owner again.
+  // agenda whose thread moves on is open again.
+  const turn = input.turn === 'ferret' ? "'ferret'" : "'owner'";
   const reopening = input.reopen
     ? ", state = 'open', waiting = " +
-      (write.kind === 'topic' ? "'ferret', closed_at = ?" : "'owner', closed_at = NULL") +
+      (write.kind === 'topic' ? "'ferret', closed_at = ?" : `${turn}, closed_at = NULL`) +
       ', close_reason = NULL, answer_json = NULL, answered_by = NULL, snoozed_until = NULL'
-    : '';
+    : input.turn === undefined
+      ? ''
+      : `, waiting = ${turn}`;
   return [
     {
       sql: `UPDATE asks SET title = ?, why = ?, context = ?, urgency = ?, summary = ?, wording = ?, version = version + 1${reopening}
