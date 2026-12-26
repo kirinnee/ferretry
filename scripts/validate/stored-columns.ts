@@ -79,7 +79,8 @@ const pick = async <T>(load: Load, file: string, name: string): Promise<T> => {
 };
 
 /** The shape of a schema the program exports (a refined object still has its `shape`). */
-const shapeOf = (schema: z.ZodType): Record<string, z.ZodType> => (schema as unknown as { shape: Record<string, z.ZodType> }).shape;
+const shapeOf = (schema: z.ZodType): Record<string, z.ZodType> =>
+  (schema as unknown as { shape: Record<string, z.ZodType> }).shape;
 const unwrap = (schema: z.ZodType): z.ZodType => (schema as unknown as { unwrap: () => z.ZodType }).unwrap();
 
 /** An agenda's document: what `item-writes.ts` and `agenda-writes.ts` store (`whereWeAre`, `rounds`, `links`, and `page` for an item). */
@@ -116,7 +117,9 @@ async function projectedTopic(load: Load): Promise<z.ZodType> {
   return z.strictObject({
     autonomy: body.autonomy as z.ZodType,
     pinned: body.pinned as z.ZodType,
-    tabs: z.array(z.strictObject({ id: tab.id as z.ZodType, title: tab.title as z.ZodType, type: tab.type as z.ZodType })),
+    tabs: z.array(
+      z.strictObject({ id: tab.id as z.ZodType, title: tab.title as z.ZodType, type: tab.type as z.ZodType }),
+    ),
   });
 }
 
@@ -162,17 +165,46 @@ async function cardBody(load: Load): Promise<z.ZodType> {
 
 /** A finding's `json`: the words the reviewer sent; `id`, `issue` and `reviewer` live in their own columns. */
 async function findingWords(load: Load): Promise<z.ZodType> {
-  const { id: _id, issue: _issue, reviewer: _reviewer, ...rest } = shapeOf(await pick<z.ZodType>(load, LOOPS_FINDING, 'FindingSchema'));
+  const {
+    id: _id,
+    issue: _issue,
+    reviewer: _reviewer,
+    ...rest
+  } = shapeOf(await pick<z.ZodType>(load, LOOPS_FINDING, 'FindingSchema'));
   return z.strictObject(rest);
 }
 
 /** Every JSON column of every worker-db store, one entry each. A new one is added here, or `stored-columns.test.ts` goes red. */
 export const COLUMNS: readonly ColumnSpec[] = [
   // asks.sqlite
-  { store: 'asks:asks.sqlite', table: 'asks', column: 'options_json', read: 'cast', build: async load => z.array(await pick<z.ZodType>(load, ASKS_INPUT, 'AskOptionSchema')) },
-  { store: 'asks:asks.sqlite', table: 'asks', column: 'fields_json', read: 'cast', build: async load => await raised(load, 'fields') },
-  { store: 'asks:asks.sqlite', table: 'asks', column: 'answer_json', read: 'cast', build: async load => await pick<z.ZodType>(load, ASKS_INPUT, 'AnswerInputSchema') },
-  { store: 'asks:asks.sqlite', table: 'ask_acts', column: 'answer_json', read: 'cast', build: async load => await pick<z.ZodType>(load, ASKS_INPUT, 'AnswerInputSchema') },
+  {
+    store: 'asks:asks.sqlite',
+    table: 'asks',
+    column: 'options_json',
+    read: 'cast',
+    build: async load => z.array(await pick<z.ZodType>(load, ASKS_INPUT, 'AskOptionSchema')),
+  },
+  {
+    store: 'asks:asks.sqlite',
+    table: 'asks',
+    column: 'fields_json',
+    read: 'cast',
+    build: async load => await raised(load, 'fields'),
+  },
+  {
+    store: 'asks:asks.sqlite',
+    table: 'asks',
+    column: 'answer_json',
+    read: 'cast',
+    build: async load => await pick<z.ZodType>(load, ASKS_INPUT, 'AnswerInputSchema'),
+  },
+  {
+    store: 'asks:asks.sqlite',
+    table: 'ask_acts',
+    column: 'answer_json',
+    read: 'cast',
+    build: async load => await pick<z.ZodType>(load, ASKS_INPUT, 'AnswerInputSchema'),
+  },
   { store: 'asks:asks.sqlite', table: 'ask_versions', column: 'content_json', read: 'cast', build: versionContent },
   { store: 'asks:asks.sqlite', table: 'ask_objects', column: 'body_json', read: 'cast', build: objectDocument },
   {
@@ -182,12 +214,32 @@ export const COLUMNS: readonly ColumnSpec[] = [
     read: 'cast',
     gap: 'an interface only (PendingAnswer): no schema on either side',
   },
-  { store: 'asks:asks.sqlite', table: 'ask_requests', column: 'request_json', read: 'parse', build: async load => await pick<z.ZodType>(load, 'packages/core/asks/contract/v2/requests.ts', 'StoredRequestSchema') },
+  {
+    store: 'asks:asks.sqlite',
+    table: 'ask_requests',
+    column: 'request_json',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/core/asks/contract/v2/requests.ts', 'StoredRequestSchema'),
+  },
   // board.sqlite
   { store: 'board:board.sqlite', table: 'tasks', column: 'body', read: 'parse', build: cardBody },
-  { store: 'board:board.sqlite', table: 'card_events', column: 'data', read: 'parse', build: async load => await pick<z.ZodType>(load, 'packages/plugins/board/contract/wire.ts', 'CardEventSchema') },
+  {
+    store: 'board:board.sqlite',
+    table: 'card_events',
+    column: 'data',
+    read: 'parse',
+    build: async load => await pick<z.ZodType>(load, 'packages/plugins/board/contract/wire.ts', 'CardEventSchema'),
+  },
   // loops.sqlite
-  { store: 'loops:loops.sqlite', table: 'round_runs', column: 'config', read: 'parse', build: async load => await pick<z.ZodType>(load, 'packages/plugins/loops/contract/round-run.ts', 'RoundRunConfigSchema') },
+  {
+    store: 'loops:loops.sqlite',
+    table: 'round_runs',
+    column: 'config',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/plugins/loops/contract/round-run.ts', 'RoundRunConfigSchema'),
+  },
   {
     store: 'loops:loops.sqlite',
     table: 'rounds',
@@ -196,8 +248,21 @@ export const COLUMNS: readonly ColumnSpec[] = [
     gap: 'free JSON a reviewer sends, bounded by its size only: no schema on either side',
   },
   { store: 'loops:loops.sqlite', table: 'findings', column: 'json', read: 'parse', build: findingWords },
-  { store: 'loops:loops.sqlite', table: 'rulings', column: 'evidence_seen', read: 'parse', build: async load => z.array(await pick<z.ZodType>(load, LOOPS_FINDING, 'EvidenceSchema')) },
-  { store: 'loops:loops.sqlite', table: 'round_outbox', column: 'message', read: 'parse', build: async load => await pick<z.ZodType>(load, 'packages/plugins/loops/daemon/lib/rounds/ledger.ts', 'OutboxMessageSchema') },
+  {
+    store: 'loops:loops.sqlite',
+    table: 'rulings',
+    column: 'evidence_seen',
+    read: 'parse',
+    build: async load => z.array(await pick<z.ZodType>(load, LOOPS_FINDING, 'EvidenceSchema')),
+  },
+  {
+    store: 'loops:loops.sqlite',
+    table: 'round_outbox',
+    column: 'message',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/plugins/loops/daemon/lib/rounds/ledger.ts', 'OutboxMessageSchema'),
+  },
   {
     store: 'loops:loops.sqlite',
     table: 'round_outbox',
@@ -212,9 +277,29 @@ export const COLUMNS: readonly ColumnSpec[] = [
     read: 'cast',
     gap: 'NeedMarks, an interface only: no schema on either side',
   },
-  { store: 'loops:loops.sqlite', table: 'round_judgements', column: 'reasons', read: 'parse', build: async () => z.array(z.string()) },
-  { store: 'loops:loops.sqlite', table: 'watches', column: 'spec_json', read: 'parse', build: async load => await pick<z.ZodType>(load, 'packages/plugins/loops/contract/watch/spec.ts', 'WatchSpecSchema') },
-  { store: 'loops:loops.sqlite', table: 'watches', column: 'stats_json', read: 'parse', build: async load => await pick<z.ZodType>(load, 'packages/plugins/loops/contract/watch-wire.ts', 'WatchStatsSchema') },
+  {
+    store: 'loops:loops.sqlite',
+    table: 'round_judgements',
+    column: 'reasons',
+    read: 'parse',
+    build: async () => z.array(z.string()),
+  },
+  {
+    store: 'loops:loops.sqlite',
+    table: 'watches',
+    column: 'spec_json',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/plugins/loops/contract/watch/spec.ts', 'WatchSpecSchema'),
+  },
+  {
+    store: 'loops:loops.sqlite',
+    table: 'watches',
+    column: 'stats_json',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/plugins/loops/contract/watch-wire.ts', 'WatchStatsSchema'),
+  },
 ];
 
 /**
@@ -226,15 +311,28 @@ export const NOT_JSON: Readonly<Record<string, string>> = {};
 // ─── "wider": what the check can prove ────────────────────────────────────────────────────────────────────────────
 
 type Json = Record<string, unknown>;
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isObject = (value: unknown): value is Json =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Keywords that say nothing about which documents are right. */
-const NOTES = new Set(['$schema', '$id', 'id', 'title', 'description', 'examples', 'deprecated', '$comment', 'readOnly', 'writeOnly']);
+const NOTES = new Set([
+  '$schema',
+  '$id',
+  'id',
+  'title',
+  'description',
+  'examples',
+  'deprecated',
+  '$comment',
+  'readOnly',
+  'writeOnly',
+]);
 const LOWER = new Set(['minLength', 'minItems', 'minimum', 'exclusiveMinimum', 'minProperties']);
 const UPPER = new Set(['maxLength', 'maxItems', 'maximum', 'exclusiveMaximum', 'maxProperties']);
 const SAME = new Set(['pattern', 'format', 'multipleOf', 'uniqueItems', 'contentEncoding', 'contentMediaType']);
 
-const stripNotes = (schema: Json): Json => Object.fromEntries(Object.entries(schema).filter(([key]) => !NOTES.has(key)));
+const stripNotes = (schema: Json): Json =>
+  Object.fromEntries(Object.entries(schema).filter(([key]) => !NOTES.has(key)));
 const same = (a: unknown, b: unknown): boolean => canonical(a) === canonical(b);
 const valuesOf = (schema: Json): readonly unknown[] | undefined =>
   Array.isArray(schema.enum) ? schema.enum : 'const' in schema ? [schema.const] : undefined;
@@ -247,7 +345,12 @@ const typesOf = (schema: Json): readonly string[] | undefined =>
  * requirement dropped. A new property with a `default` is refused on a column the reader only CASTS (a cast fills no default).
  * Everything else, and every keyword it does not know, is refused.
  */
-export function widerProblem(before: unknown, after: unknown, options: { readonly cast: boolean }, path = '$'): string | undefined {
+export function widerProblem(
+  before: unknown,
+  after: unknown,
+  options: { readonly cast: boolean },
+  path = '$',
+): string | undefined {
   if (same(before, after)) return undefined;
   if (!isObject(before) || !isObject(after)) return `${path}: a schema is not an object`;
   const o = stripNotes(before);
@@ -266,7 +369,13 @@ export function widerProblem(before: unknown, after: unknown, options: { readonl
   return undefined;
 }
 
-function unionProblem(o: Json, n: Json, key: string, options: { readonly cast: boolean }, path: string): string | undefined {
+function unionProblem(
+  o: Json,
+  n: Json,
+  key: string,
+  options: { readonly cast: boolean },
+  path: string,
+): string | undefined {
   const members = (schema: Json): readonly unknown[] | undefined => {
     const list = schema[key];
     if (!Array.isArray(list)) return Object.keys(schema).length === 0 ? undefined : [schema];
@@ -274,7 +383,8 @@ function unionProblem(o: Json, n: Json, key: string, options: { readonly cast: b
   };
   const was = members(o);
   const now = members(n);
-  if (was === undefined || now === undefined) return `${path}: a union changed together with other keywords: not proven wider`;
+  if (was === undefined || now === undefined)
+    return `${path}: a union changed together with other keywords: not proven wider`;
   for (const [index, member] of was.entries()) {
     if (!now.some(candidate => widerProblem(member, candidate, options, `${path}.${key}[${index}]`) === undefined))
       return `${path}: member ${index} of the union is gone or narrower (no member of the new union accepts all of what it accepted)`;
@@ -282,19 +392,31 @@ function unionProblem(o: Json, n: Json, key: string, options: { readonly cast: b
   return undefined;
 }
 
-function keywordProblem(key: string, was: unknown, now: unknown, o: Json, n: Json, options: { readonly cast: boolean }, path: string): string | undefined {
+function keywordProblem(
+  key: string,
+  was: unknown,
+  now: unknown,
+  o: Json,
+  n: Json,
+  options: { readonly cast: boolean },
+  path: string,
+): string | undefined {
   const at = `${path}.${key}`;
   if (key === 'type') {
     const before = typesOf(o);
     const after = typesOf(n);
-    return before !== undefined && after !== undefined && before.every(type => after.includes(type)) ? undefined : `${at}: the type changed`;
+    return before !== undefined && after !== undefined && before.every(type => after.includes(type))
+      ? undefined
+      : `${at}: the type changed`;
   }
   if (key === 'enum' || key === 'const') {
     const before = valuesOf(o);
     const after = valuesOf(n);
     if (before === undefined) return after === undefined ? undefined : `${at}: a value list was added (tighter)`;
     if (after === undefined) return undefined; // the list went: every value is accepted still
-    return before.every(value => after.some(candidate => same(value, candidate))) ? undefined : `${at}: an enum member is gone`;
+    return before.every(value => after.some(candidate => same(value, candidate)))
+      ? undefined
+      : `${at}: an enum member is gone`;
   }
   if (key === 'properties') return propertiesProblem(o, n, options, path);
   if (key === 'required') {
@@ -306,11 +428,25 @@ function keywordProblem(key: string, was: unknown, now: unknown, o: Json, n: Jso
     if (was === false) return undefined; // extras were refused; now they are not (or are checked): wider
     if (now === false) return `${at}: extra keys were allowed and are refused now`;
     if (isObject(was) && isObject(now)) return widerProblem(was, now, options, at);
-    return was === undefined || was === true ? (now === undefined || now === true ? undefined : `${at}: tighter`) : `${at}: not proven wider`;
+    return was === undefined || was === true
+      ? now === undefined || now === true
+        ? undefined
+        : `${at}: tighter`
+      : `${at}: not proven wider`;
   }
   if (key === 'items' || key === 'propertyNames') return widerProblem(was, now, options, at);
-  if (LOWER.has(key)) return typeof now === 'number' && typeof was === 'number' && now <= was ? undefined : now === undefined ? undefined : `${at}: a tighter lower limit`;
-  if (UPPER.has(key)) return typeof now === 'number' && typeof was === 'number' && now >= was ? undefined : now === undefined ? undefined : `${at}: a tighter upper limit`;
+  if (LOWER.has(key))
+    return typeof now === 'number' && typeof was === 'number' && now <= was
+      ? undefined
+      : now === undefined
+        ? undefined
+        : `${at}: a tighter lower limit`;
+  if (UPPER.has(key))
+    return typeof now === 'number' && typeof was === 'number' && now >= was
+      ? undefined
+      : now === undefined
+        ? undefined
+        : `${at}: a tighter upper limit`;
   if (SAME.has(key)) return `${at}: changed`;
   if (key === 'default') return `${at}: a default changed or was added to an existing value`;
   return `${at}: the comparison does not know "${key}", so it cannot prove the change is wider`;

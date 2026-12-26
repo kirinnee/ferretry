@@ -3,15 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import * as ops from '../../packages/core/kernel/worker-db/ops.ts';
-import {
-  type Computed,
-  type Kernel,
-  type Row,
-  columnFileFindings,
-  judge,
-  load,
-  memory,
-} from './store-schemas.ts';
+import { type Computed, type Kernel, type Row, columnFileFindings, judge, load, memory } from './store-schemas.ts';
 import {
   COLUMNS,
   NOT_JSON,
@@ -33,7 +25,10 @@ const specOf = (key: string) => {
   return found;
 };
 const builtJson = async (key: string): Promise<Record<string, unknown>> =>
-  jsonSchemaOf(await (specOf(key).build as NonNullable<ReturnType<typeof specOf>['build']>)(loadModule)) as Record<string, unknown>;
+  jsonSchemaOf(await (specOf(key).build as NonNullable<ReturnType<typeof specOf>['build']>)(loadModule)) as Record<
+    string,
+    unknown
+  >;
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 const BODY = 'asks:asks.sqlite#ask_objects.body_json';
@@ -52,32 +47,74 @@ describe('widerProblem: only a proven wider schema passes, every other change is
   const old = objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] } }, ['a']);
 
   test('green: a new property that is not required, a new enum member, a looser limit, a dropped requirement', () => {
-    expect(widerProblem(old, objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] }, b: { type: 'number' } }, ['a']), cast)).toBeUndefined();
-    expect(widerProblem(old, objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y', 'z'] } }, ['a']), cast)).toBeUndefined();
-    expect(widerProblem(old, objectOf({ a: { type: 'string', maxLength: 20 }, kind: { enum: ['x', 'y'] } }, ['a']), cast)).toBeUndefined();
-    expect(widerProblem(old, objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] } }, []), cast)).toBeUndefined();
+    expect(
+      widerProblem(
+        old,
+        objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] }, b: { type: 'number' } }, ['a']),
+        cast,
+      ),
+    ).toBeUndefined();
+    expect(
+      widerProblem(
+        old,
+        objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y', 'z'] } }, ['a']),
+        cast,
+      ),
+    ).toBeUndefined();
+    expect(
+      widerProblem(old, objectOf({ a: { type: 'string', maxLength: 20 }, kind: { enum: ['x', 'y'] } }, ['a']), cast),
+    ).toBeUndefined();
+    expect(
+      widerProblem(old, objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] } }, []), cast),
+    ).toBeUndefined();
   });
   test('green: a new member of a union, and a note changed', () => {
     const one = { anyOf: [objectOf({ t: { const: 'a' } }, ['t'])] };
     const two = { anyOf: [objectOf({ t: { const: 'a' } }, ['t']), objectOf({ t: { const: 'b' } }, ['t'])] };
     expect(widerProblem(one, two, cast)).toBeUndefined();
-    expect(widerProblem({ type: 'string', description: 'old' }, { type: 'string', description: 'new' }, cast)).toBeUndefined();
+    expect(
+      widerProblem({ type: 'string', description: 'old' }, { type: 'string', description: 'new' }, cast),
+    ).toBeUndefined();
   });
   test('red: a property gone or renamed, one that became required, a new required one, a type changed', () => {
     expect(widerProblem(old, objectOf({ kind: { enum: ['x', 'y'] } }, []), cast)).toContain('gone or renamed');
-    expect(widerProblem(objectOf({ a: { type: 'string' }, b: { type: 'string' } }, ['a']), objectOf({ a: { type: 'string' }, b: { type: 'string' } }, ['a', 'b']), cast)).toContain('became required');
-    expect(widerProblem(old, objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] }, c: { type: 'string' } }, ['a', 'c']), cast)).toContain('required');
-    expect(widerProblem(old, objectOf({ a: { type: 'number' }, kind: { enum: ['x', 'y'] } }, ['a']), cast)).toContain('type changed');
+    expect(
+      widerProblem(
+        objectOf({ a: { type: 'string' }, b: { type: 'string' } }, ['a']),
+        objectOf({ a: { type: 'string' }, b: { type: 'string' } }, ['a', 'b']),
+        cast,
+      ),
+    ).toContain('became required');
+    expect(
+      widerProblem(
+        old,
+        objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] }, c: { type: 'string' } }, [
+          'a',
+          'c',
+        ]),
+        cast,
+      ),
+    ).toContain('required');
+    expect(widerProblem(old, objectOf({ a: { type: 'number' }, kind: { enum: ['x', 'y'] } }, ['a']), cast)).toContain(
+      'type changed',
+    );
   });
   test('red: an enum member gone, a tighter limit, a union member gone, a strict object that was loose', () => {
-    expect(widerProblem(old, objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x'] } }, ['a']), cast)).toContain('enum member');
-    expect(widerProblem(old, objectOf({ a: { type: 'string', maxLength: 5 }, kind: { enum: ['x', 'y'] } }, ['a']), cast)).toContain('tighter');
+    expect(
+      widerProblem(old, objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x'] } }, ['a']), cast),
+    ).toContain('enum member');
+    expect(
+      widerProblem(old, objectOf({ a: { type: 'string', maxLength: 5 }, kind: { enum: ['x', 'y'] } }, ['a']), cast),
+    ).toContain('tighter');
     const two = { anyOf: [objectOf({ t: { const: 'a' } }, ['t']), objectOf({ t: { const: 'b' } }, ['t'])] };
     expect(widerProblem(two, { anyOf: [objectOf({ t: { const: 'a' } }, ['t'])] }, cast)).toContain('union');
     expect(widerProblem({ type: 'object', properties: {} }, objectOf({}), cast)).toContain('refused now');
   });
   test('red: a new property with a DEFAULT on a column the reader only casts; green when the reader parses', () => {
-    const next = objectOf({ a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] }, d: { type: 'number', default: 1 } }, ['a']);
+    const next = objectOf(
+      { a: { type: 'string', maxLength: 10 }, kind: { enum: ['x', 'y'] }, d: { type: 'number', default: 1 } },
+      ['a'],
+    );
     expect(widerProblem(old, next, cast)).toContain('a cast fills no default');
     expect(widerProblem(old, next, { cast: false })).toBeUndefined();
   });
@@ -94,13 +131,16 @@ describe('red first, on the REAL agenda document (what today lets through: the C
     if (typeof json !== 'object' || json === null) return undefined;
     const props = (json as { properties?: Record<string, unknown> }).properties;
     if (props !== undefined && property in props) return json as Record<string, unknown>;
-    return Object.values(json).map(item => holder(item, property)).find(found => found !== undefined);
+    return Object.values(json)
+      .map(item => holder(item, property))
+      .find(found => found !== undefined);
   };
   const pageOf = (json: unknown): Record<string, unknown> => {
     const found = holder(json, 'page') as { properties: { page: Record<string, unknown> } };
     return found.properties.page;
   };
-  const pageObject = (json: unknown): { properties: Record<string, unknown>; required: string[] } => pageOf(json) as never;
+  const pageObject = (json: unknown): { properties: Record<string, unknown>; required: string[] } =>
+    pageOf(json) as never;
 
   test('the real document has an item page with its own properties', async () => {
     const page = pageObject(await before());
@@ -129,7 +169,9 @@ describe('red first, on the REAL agenda document (what today lets through: the C
   test('RED: a round action type goes (a union member of the thread)', async () => {
     const old = await before();
     const next = clone(old);
-    const rounds = (holder(next, 'rounds') as { properties: { rounds: { items: { properties: { action: { anyOf: unknown[] } } } } } }).properties.rounds;
+    const rounds = (
+      holder(next, 'rounds') as { properties: { rounds: { items: { properties: { action: { anyOf: unknown[] } } } } } }
+    ).properties.rounds;
     rounds.items.properties.action.anyOf = rounds.items.properties.action.anyOf.slice(1);
     expect(widerProblem(old, next, cast)).toContain('union');
   });
@@ -169,10 +211,24 @@ describe('a changed column is judged against the base: covered only when proven 
     store: 'demo:demo.sqlite',
     ...over,
   });
-  const rowOf = (store: Computed, covered = 'initial'): Row => ({ id: store.id, kind: store.kind, format: store.format, statements: 0, hash: store.hash, covered });
+  const rowOf = (store: Computed, covered = 'initial'): Row => ({
+    id: store.id,
+    kind: store.kind,
+    format: store.format,
+    statements: 0,
+    hash: store.hash,
+    covered,
+  });
   const v1 = column(objectOf({ a: { type: 'string' } }, ['a']));
   const run = (now: Computed, record: Row[], base?: Row[], baseJson?: Map<string, unknown>) =>
-    judge({ stores: [now], uncovered: [], record, ...(base === undefined ? {} : { base }), ...(baseJson === undefined ? {} : { baseJson }), kernel });
+    judge({
+      stores: [now],
+      uncovered: [],
+      record,
+      ...(base === undefined ? {} : { base }),
+      ...(baseJson === undefined ? {} : { baseJson }),
+      kernel,
+    });
   const said = (found: readonly { message: string }[]): string => found.map(finding => finding.message).join('\n');
 
   test('RED: a property of the document is dropped, the record updated by hand', () => {
@@ -216,7 +272,8 @@ describe('a changed column is judged against the base: covered only when proven 
 
 /** Every key of the document, at every depth, is still in what the schema parsed: nothing was left over (stripped). */
 const lost = (doc: unknown, out: unknown, path = '$'): string[] => {
-  if (Array.isArray(doc)) return doc.flatMap((item, index) => lost(item, (out as unknown[] | undefined)?.[index], `${path}[${index}]`));
+  if (Array.isArray(doc))
+    return doc.flatMap((item, index) => lost(item, (out as unknown[] | undefined)?.[index], `${path}[${index}]`));
   if (typeof doc !== 'object' || doc === null) return [];
   const parsed = (out ?? {}) as Record<string, unknown>;
   return Object.keys(doc).flatMap(key =>
@@ -228,62 +285,153 @@ const passes = async (key: string, text: unknown): Promise<void> => {
   const schema = await (specOf(key).build as NonNullable<ReturnType<typeof specOf>['build']>)(loadModule);
   const document = JSON.parse(text as string) as unknown;
   const result = schema.safeParse(document);
-  if (!result.success) throw new Error(`${key}: ${result.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`);
+  if (!result.success)
+    throw new Error(
+      `${key}: ${result.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`,
+    );
   expect(lost(document, result.data)).toEqual([]);
 };
 
 const AT = '2026-10-30T01:00:00.000Z';
-const paramOf = (statements: readonly { sql: string; params?: readonly unknown[] }[], needle: string, index: number): unknown =>
-  statements.find(statement => statement.sql.includes(needle))?.params?.[index];
+const paramOf = (
+  statements: readonly { sql: string; params?: readonly unknown[] }[],
+  needle: string,
+  index: number,
+): unknown => statements.find(statement => statement.sql.includes(needle))?.params?.[index];
 
 describe('what the real writers write passes the schema the check puts together, strictly (no key left over)', () => {
   test('a plain ask: options_json, fields_json, content_json, and the answer of both tables', async () => {
-    const { RaiseInputSchema, AnswerInputSchema } = (await loadModule('packages/core/asks/contract/v2/input.ts')) as Record<string, z.ZodType>;
+    const { RaiseInputSchema, AnswerInputSchema } = (await loadModule(
+      'packages/core/asks/contract/v2/input.ts',
+    )) as Record<string, z.ZodType>;
     const store = (await loadModule('packages/core/asks/daemon/lib/store/statements.ts')) as {
       insertAsk: (ask: unknown) => { sql: string; params: unknown[] };
       insertVersion: (id: number, version: number, at: string, input: unknown) => { sql: string; params: unknown[] }[];
       insertAct: (act: unknown) => { sql: string; params: unknown[] }[];
       moveAsk: (id: number, version: number, set: unknown) => { sql: string; params: unknown[] };
     };
-    const choice = (RaiseInputSchema as z.ZodType).parse({ kind: 'choice', title: 'Which way', why: 'Two ways exist', options: [{ label: 'Left', description: 'the left one' }, { label: 'Right' }], raisedBy: 'human' });
-    const form = (RaiseInputSchema as z.ZodType).parse({ kind: 'form', title: 'Fill this', why: 'We need two facts', fields: [{ id: 'region', type: 'text', label: 'Which region?' }, { id: 'size', type: 'one', label: 'Size?', options: [{ label: 'S' }, { label: 'L' }] }], raisedBy: 'human' });
-    const columns = 'id, kind, state, title, why, recommendation, how_to_resolve, context, options_json, fields_json'.split(', ');
+    const choice = (RaiseInputSchema as z.ZodType).parse({
+      kind: 'choice',
+      title: 'Which way',
+      why: 'Two ways exist',
+      options: [{ label: 'Left', description: 'the left one' }, { label: 'Right' }],
+      raisedBy: 'human',
+    });
+    const form = (RaiseInputSchema as z.ZodType).parse({
+      kind: 'form',
+      title: 'Fill this',
+      why: 'We need two facts',
+      fields: [
+        { id: 'region', type: 'text', label: 'Which region?' },
+        { id: 'size', type: 'one', label: 'Size?', options: [{ label: 'S' }, { label: 'L' }] },
+      ],
+      raisedBy: 'human',
+    });
+    const columns =
+      'id, kind, state, title, why, recommendation, how_to_resolve, context, options_json, fields_json'.split(', ');
     const insert = (input: unknown) => store.insertAsk({ id: 1, input, raiser: 'owner', raiseKey: null, at: AT });
     await passes('asks:asks.sqlite#asks.options_json', insert(choice).params[columns.indexOf('options_json')]);
     await passes('asks:asks.sqlite#asks.fields_json', insert(form).params[columns.indexOf('fields_json')]);
-    await passes('asks:asks.sqlite#ask_versions.content_json', paramOf(store.insertVersion(1, 1, AT, choice), 'INSERT INTO ask_versions', 4));
-    await passes('asks:asks.sqlite#ask_versions.content_json', paramOf(store.insertVersion(1, 1, AT, form), 'INSERT INTO ask_versions', 4));
-    const answer = (AnswerInputSchema as z.ZodType).parse({ effect: 'choose', choice: 'Left', text: 'because', values: { region: 'west', pick: ['a', 'b'] }, version: 1 });
-    await passes('asks:asks.sqlite#ask_acts.answer_json', paramOf(store.insertAct({ answerId: 'x1', askId: 1, raiser: 'r', raiseKey: null, by: 'owner', answer, at: AT }), 'INSERT INTO ask_acts', 6));
+    await passes(
+      'asks:asks.sqlite#ask_versions.content_json',
+      paramOf(store.insertVersion(1, 1, AT, choice), 'INSERT INTO ask_versions', 4),
+    );
+    await passes(
+      'asks:asks.sqlite#ask_versions.content_json',
+      paramOf(store.insertVersion(1, 1, AT, form), 'INSERT INTO ask_versions', 4),
+    );
+    const answer = (AnswerInputSchema as z.ZodType).parse({
+      effect: 'choose',
+      choice: 'Left',
+      text: 'because',
+      values: { region: 'west', pick: ['a', 'b'] },
+      version: 1,
+    });
+    await passes(
+      'asks:asks.sqlite#ask_acts.answer_json',
+      paramOf(
+        store.insertAct({ answerId: 'x1', askId: 1, raiser: 'r', raiseKey: null, by: 'owner', answer, at: AT }),
+        'INSERT INTO ask_acts',
+        6,
+      ),
+    );
     await passes('asks:asks.sqlite#asks.answer_json', store.moveAsk(1, 1, { answer }).params[0]);
     // a finished item adds `finished` to the version row
-    const { withFinished } = (await loadModule('packages/core/asks/daemon/lib/finished.ts')) as { withFinished: (c: Record<string, unknown>, a: boolean) => Record<string, unknown> };
-    const plain = JSON.parse(paramOf(store.insertVersion(1, 1, AT, choice), 'INSERT INTO ask_versions', 4) as string) as Record<string, unknown>;
+    const { withFinished } = (await loadModule('packages/core/asks/daemon/lib/finished.ts')) as {
+      withFinished: (c: Record<string, unknown>, a: boolean) => Record<string, unknown>;
+    };
+    const plain = JSON.parse(
+      paramOf(store.insertVersion(1, 1, AT, choice), 'INSERT INTO ask_versions', 4) as string,
+    ) as Record<string, unknown>;
     await passes('asks:asks.sqlite#ask_versions.content_json', JSON.stringify(withFinished(plain, true)));
   });
 
   test('an agenda written as an item, a topic, and an old item: body_json and the version row', async () => {
     const page = (await loadModule('packages/core/asks/contract/v2/item-page.ts')) as {
       ItemDocumentSchema: z.ZodType;
-      projectItem: (item: unknown, context: { topic: string; tabTitles: Record<string, string> }) => Record<string, unknown>;
+      projectItem: (
+        item: unknown,
+        context: { topic: string; tabTitles: Record<string, string> },
+      ) => Record<string, unknown>;
       pageOf: (projection: unknown, ticks: unknown) => unknown;
     };
     const topics = (await loadModule('packages/core/asks/daemon/lib/topics/statements.ts')) as {
       insertObject: (input: unknown) => { sql: string; params: unknown[] }[];
       writeProjection: (id: number, projection: unknown, at: string) => { params: unknown[] };
     };
-    const existing = (await loadModule('packages/core/asks/daemon/lib/topics/existing.ts')) as { projectionOfTopic: (topic: unknown) => unknown };
-    const { TopicBodySchema } = (await loadModule('packages/core/asks/contract/v2/topics.ts')) as { TopicBodySchema: z.ZodType };
-    const item = page.ItemDocumentSchema.parse({ topic: 'A1', title: 'T', type: 'got-it', about: 'a', where: 'b', need: 'c', tabs: [{ id: 'one', 'from-topic': 'plan' }], after: 'd' });
+    const existing = (await loadModule('packages/core/asks/daemon/lib/topics/existing.ts')) as {
+      projectionOfTopic: (topic: unknown) => unknown;
+    };
+    const { TopicBodySchema } = (await loadModule('packages/core/asks/contract/v2/topics.ts')) as {
+      TopicBodySchema: z.ZodType;
+    };
+    const item = page.ItemDocumentSchema.parse({
+      topic: 'A1',
+      title: 'T',
+      type: 'got-it',
+      about: 'a',
+      where: 'b',
+      need: 'c',
+      tabs: [{ id: 'one', 'from-topic': 'plan' }],
+      after: 'd',
+    });
     const projection = page.projectItem(item, { topic: 'A1', tabTitles: {} });
-    const agenda = { whereWeAre: projection.whereWeAre, rounds: projection.rounds, links: projection.links, page: page.pageOf(projection, { round: 1, done: {} }) };
-    const written = (write: unknown) => topics.insertObject({ id: 7, write, raiser: 'r', raisedBy: 'agent', from: 'r', at: AT });
-    const agendaWrite = { kind: 'agenda', title: 'T', premise: projection.premise, context: projection.context, document: agenda, topicId: 1, urgency: 1 };
+    const agenda = {
+      whereWeAre: projection.whereWeAre,
+      rounds: projection.rounds,
+      links: projection.links,
+      page: page.pageOf(projection, { round: 1, done: {} }),
+    };
+    const written = (write: unknown) =>
+      topics.insertObject({ id: 7, write, raiser: 'r', raisedBy: 'agent', from: 'r', at: AT });
+    const agendaWrite = {
+      kind: 'agenda',
+      title: 'T',
+      premise: projection.premise,
+      context: projection.context,
+      document: agenda,
+      topicId: 1,
+      urgency: 1,
+    };
     const statements = written(agendaWrite);
     await passes(BODY, paramOf(statements, 'INSERT INTO ask_objects', 2));
     await passes('asks:asks.sqlite#ask_versions.content_json', paramOf(statements, 'INSERT INTO ask_versions', 4));
-    const topic = TopicBodySchema.parse({ title: 'Topic', premise: 'Why', tabs: [{ id: 'plan', title: 'Plan', type: 'plan', body: 'words' }], pinned: [{ id: 'p', text: 'a pin' }], autonomy: 'own' });
-    const topicWrite = { kind: 'topic', title: 'Topic', premise: 'Why', context: '', document: { ...(existing.projectionOfTopic(topic) as object), tabs: (topic as { tabs: unknown }).tabs }, topicId: null, urgency: 1 };
+    const topic = TopicBodySchema.parse({
+      title: 'Topic',
+      premise: 'Why',
+      tabs: [{ id: 'plan', title: 'Plan', type: 'plan', body: 'words' }],
+      pinned: [{ id: 'p', text: 'a pin' }],
+      autonomy: 'own',
+    });
+    const topicWrite = {
+      kind: 'topic',
+      title: 'Topic',
+      premise: 'Why',
+      context: '',
+      document: { ...(existing.projectionOfTopic(topic) as object), tabs: (topic as { tabs: unknown }).tabs },
+      topicId: null,
+      urgency: 1,
+    };
     const topicStatements = written(topicWrite);
     await passes(BODY, paramOf(topicStatements, 'INSERT INTO ask_objects', 2));
     await passes('asks:asks.sqlite#ask_versions.content_json', paramOf(topicStatements, 'INSERT INTO ask_versions', 4));
@@ -295,16 +443,34 @@ describe('what the real writers write passes the schema the check puts together,
       cardRow: (task: unknown, local: () => boolean) => { body: string };
       eventParams: (id: string, event: unknown) => unknown[];
     };
-    const support = (await loadModule('packages/plugins/board/tests/support/board.ts')) as { boardTask: (given?: Record<string, unknown>) => { history: unknown[] }; ferretActor: (ferret: string) => unknown };
+    const support = (await loadModule('packages/plugins/board/tests/support/board.ts')) as {
+      boardTask: (given?: Record<string, unknown>) => { history: unknown[] };
+      ferretActor: (ferret: string) => unknown;
+    };
     const first = support.boardTask();
-    const task = { ...first, history: [...first.history, { seq: 2, at: AT, actor: support.ferretActor('lead'), type: 'note', text: 'hello' }] };
+    const task = {
+      ...first,
+      history: [...first.history, { seq: 2, at: AT, actor: support.ferretActor('lead'), type: 'note', text: 'hello' }],
+    };
     await passes('board:board.sqlite#tasks.body', rows.cardRow(task, () => true).body);
-    for (const event of task.history) await passes('board:board.sqlite#card_events.data', rows.eventParams('F1', event).at(-1));
+    for (const event of task.history)
+      await passes('board:board.sqlite#card_events.data', rows.eventParams('F1', event).at(-1));
   });
 
   test('a finding: the words without the three facts the engine owns', async () => {
-    const { FindingSchema } = (await loadModule('packages/plugins/loops/contract/round/finding.ts')) as { FindingSchema: z.ZodType };
-    const finding = FindingSchema.parse({ id: 'fnd-1', issue: 'iss-1', reviewer: 'rev', lens: 'bugs', severity: 'high', text: 'it breaks', evidence: [], outsideDiff: false });
+    const { FindingSchema } = (await loadModule('packages/plugins/loops/contract/round/finding.ts')) as {
+      FindingSchema: z.ZodType;
+    };
+    const finding = FindingSchema.parse({
+      id: 'fnd-1',
+      issue: 'iss-1',
+      reviewer: 'rev',
+      lens: 'bugs',
+      severity: 'high',
+      text: 'it breaks',
+      evidence: [],
+      outsideDiff: false,
+    });
     const { id: _id, issue: _issue, reviewer: _reviewer, ...words } = finding as Record<string, unknown>;
     await passes('loops:loops.sqlite#findings.json', JSON.stringify(words));
   });
@@ -351,7 +517,11 @@ describe('the guard: a column that holds JSON names its schema (or says why not)
       const text = sources(join(root, store.pkg as string))
         .map(path => readFileSync(path, 'utf8'))
         .join('\n');
-      const own = new Set((store.list ?? []).flatMap(statement => [...statement.matchAll(/CREATE TABLE (\w+)/gu)].map(match => match[1] as string)));
+      const own = new Set(
+        (store.list ?? []).flatMap(statement =>
+          [...statement.matchAll(/CREATE TABLE (\w+)/gu)].map(match => match[1] as string),
+        ),
+      );
       const db = memory();
       try {
         kernel.installSchema(db, store.list ?? [], store.id);
@@ -363,7 +533,8 @@ describe('the guard: a column that holds JSON names its schema (or says why not)
             const parsed =
               new RegExp(`JSON\\.parse\\(\\s*(?:[\\w$.?!]*\\.)?(?:${names})\\s*\\)`, 'u').test(text) ||
               new RegExp(`json_(?:extract|each|valid|type|set)\\(\\s*(?:\\w+\\.)?(?:${names})\\b`, 'u').test(text);
-            if ((/_json$/u.test(column.name) || parsed) && !declared.has(key) && NOT_JSON[key] === undefined) missing.push(key);
+            if ((/_json$/u.test(column.name) || parsed) && !declared.has(key) && NOT_JSON[key] === undefined)
+              missing.push(key);
           }
         }
       } finally {

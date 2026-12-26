@@ -237,7 +237,10 @@ export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
   },
   // Documents whose def carries no schema because the reader (in `daemon/`) parses with its own: a `schema` on a def would change
   // the read, so the schema the reader really uses is named here. Nothing about how a file is read or written changes.
-  'accounts:accounts.json': { file: 'packages/plugins/accounts/contract/routes/accounts.ts', name: 'AccountIndexDocumentSchema' },
+  'accounts:accounts.json': {
+    file: 'packages/plugins/accounts/contract/routes/accounts.ts',
+    name: 'AccountIndexDocumentSchema',
+  },
   'accounts:copy-rules.json': {
     file: 'packages/plugins/accounts/daemon/adapters/secure-copy/file-paste-rules.ts',
     name: 'RulesDocumentSchema',
@@ -264,7 +267,10 @@ export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
     file: 'packages/plugins/registry/daemon/lib/shared-registries/document.ts',
     name: 'RegistryDocumentSchema',
   },
-  'registry:links.json': { file: 'packages/plugins/registry/daemon/lib/registry-links/document.ts', name: 'LinksDocumentSchema' },
+  'registry:links.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-links/document.ts',
+    name: 'LinksDocumentSchema',
+  },
   'registry:members.json': {
     file: 'packages/plugins/registry/daemon/lib/registry-members/document.ts',
     name: 'MembersDocumentSchema',
@@ -285,8 +291,14 @@ export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
     file: 'packages/plugins/registry/daemon/lib/registry-installs/first-seen.ts',
     name: 'FirstSeenStateSchema',
   },
-  'registry:pulls.json': { file: 'packages/plugins/registry/daemon/lib/pulls/state.ts', name: 'RegistryPullsStateSchema' },
-  'registry:sites.json': { file: 'packages/plugins/registry/daemon/lib/sites/service.ts', name: 'RegistrySitesDocumentSchema' },
+  'registry:pulls.json': {
+    file: 'packages/plugins/registry/daemon/lib/pulls/state.ts',
+    name: 'RegistryPullsStateSchema',
+  },
+  'registry:sites.json': {
+    file: 'packages/plugins/registry/daemon/lib/sites/service.ts',
+    name: 'RegistrySitesDocumentSchema',
+  },
   'registry:member-passkeys.json': {
     file: 'packages/plugins/registry/daemon/adapters/member-passkey-store.ts',
     name: 'MemberPasskeysDocumentSchema',
@@ -311,7 +323,8 @@ export function schemaOf(mod: Readonly<Record<string, unknown>>, entry: NamedSch
 export const NO_DOCUMENT: Readonly<Record<string, string>> = {
   'connections:advertisement.json': 'declared, but no code reads or writes it through the def: no shape to protect',
   'ferrets:limits-applied.json': 'declared, but no code reads or writes it through the def: no shape to protect',
-  'ferrets:moves/*.json': 'declared, but no code reads or writes it through the def (the move report is move-inflight.md, opaque)',
+  'ferrets:moves/*.json':
+    'declared, but no code reads or writes it through the def (the move report is move-inflight.md, opaque)',
   'browsers:data.json': 'declared, but no code reads or writes it through the def: no shape to protect',
   'ferrets:monitor-tick.json': 'rewritten at every tick, nothing kept; written from a JSON text, read by no schema',
 };
@@ -940,7 +953,10 @@ export async function load(root: string): Promise<Loaded> {
       if (schema === undefined) unnamed.set(id, `its named schema ${entry.name} is not exported by ${entry.file}`);
       else external.set(id, schema);
     } catch (error) {
-      unnamed.set(id, `its named schema ${entry.name} (${entry.file}) does not import here (${(error as Error).message})`);
+      unnamed.set(
+        id,
+        `its named schema ${entry.name} (${entry.file}) does not import here (${(error as Error).message})`,
+      );
     }
   }
   const testTexts = new Map<string, string>();
@@ -985,7 +1001,11 @@ export async function load(root: string): Promise<Loaded> {
     const id = columnId(spec);
     const store = computed.stores.find(other => other.id === spec.store && other.kind === 'sqlite');
     if (store === undefined) {
-      computed.uncovered.push({ id, where: spec.store, why: `its store ${spec.store} is not a hashed sqlite file here` });
+      computed.uncovered.push({
+        id,
+        where: spec.store,
+        why: `its store ${spec.store} is not a hashed sqlite file here`,
+      });
       continue;
     }
     if (spec.build === undefined) {

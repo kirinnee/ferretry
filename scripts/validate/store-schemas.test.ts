@@ -551,12 +551,21 @@ describe('files whose reader parses in daemon/: a changed form is seen (red firs
   });
   test('a gap that gets its schema is not refused (the first hash of a file is initial), and a new file is clean', () => {
     const v1 = hashed(STATES_V1);
-    const gapRow: Row = { id: v1.id, kind: 'uncovered', format: 0, statements: 0, hash: '-', covered: 'a json file with no zod schema on its def' };
+    const gapRow: Row = {
+      id: v1.id,
+      kind: 'uncovered',
+      format: 0,
+      statements: 0,
+      hash: '-',
+      covered: 'a json file with no zod schema on its def',
+    };
     expect(run([v1], [row(v1)], [gapRow]).findings).toEqual([]);
     expect(run([v1], [row(v1)]).findings).toEqual([]);
   });
   test('a named schema that does not import is a gap that says so, not the generic sentence', () => {
-    const out = compute([storeOf()], new Map(), kernel, { unnamed: new Map([['demo:demo.json', 'its named schema X is not exported by f.ts']]) });
+    const out = compute([storeOf()], new Map(), kernel, {
+      unnamed: new Map([['demo:demo.json', 'its named schema X is not exported by f.ts']]),
+    });
     expect(out.uncovered[0]?.why).toContain('is not exported');
   });
   test('an envelope the reader parses by hand is put together over its entry schema, strictly', () => {
