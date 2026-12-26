@@ -28,7 +28,7 @@
 }
 /* A table on a page is at least as wide as a line of its words: a small one in a wide column reads as something cut off. */
 .fy-item__panel .md-table-scroll {
-  min-width: min(100%, var(--ask-measure, 64ch));
+  min-width: min(100%, var(--ask-measure, 75rem));
 }
 .fy-item__panel .md table {
   font-size: 14px;
@@ -54,6 +54,11 @@
 }
 .fy-item__card[data-item-part='need'] .fy-item__heading {
   color: var(--accent);
+}
+/* What he acts in ends where the words end. */
+.fy-item[data-item-type='todo'],
+.fy-item__answer {
+  max-width: var(--ask-measure, 75rem);
 }
 /* The to-do. */
 .fy-item__steps,

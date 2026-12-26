@@ -45,7 +45,7 @@ export const ASK_KINDS = [
   'agenda',
 ] as const;
 type AskKindName = (typeof ASK_KINDS)[number];
-/** What `agenda:summary` counts the small agenda of a one-off request under (a code to type, an approval on the phone, a login to sign in again): the request has a line of its own. */
+/** What `agenda:summary` counts a request under that is stored as a notice (an approval on the phone, a login to sign in again): it has a line of its own, and it is no notice that asks nothing. */
 export const ONE_OFF_COUNT = 'oneoff';
 
 /**

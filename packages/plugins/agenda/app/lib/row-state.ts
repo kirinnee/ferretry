@@ -19,6 +19,9 @@ const CLOSED: Readonly<Record<Exclude<AskRow['state'], 'open'>, RowState>> = {
   archived: { words: 'Archived' },
 };
 
+/** The word for a row that is over, in the quiet line of a row under Done: "answered", "not needed", "archived". */
+export const closedWord = (state: Exclude<AskRow['state'], 'open'>): string => CLOSED[state].words.toLowerCase();
+
 /** `from`: the ferret's name, for a row that rests with it. */
 export const rowState = (
   row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil'>,
