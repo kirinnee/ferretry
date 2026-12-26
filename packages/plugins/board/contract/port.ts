@@ -126,12 +126,6 @@ export interface BoardApi {
      * not raised again. Same answer and throw rules as {@link roundPassed}. Optional like the rest of `work`.
      */
     loopResult?(task: TaskId, result: LoopResult): Promise<Result<LoopResultHanded, BoardRefusal>>;
-    /**
-     * Loop or no loop, as it was answered for this task (`state/board/loops.json`): `'yes'` or `'no'`, `undefined` when none was decided or the file
-     * cannot be read (then a review is asked for as before). Loops does not ask it: `fy round start` is the word that a loop builds the task, and
-     * `fy round stop` ends one that runs.
-     */
-    loopOf(task: TaskId): Promise<'yes' | 'no' | undefined>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');
