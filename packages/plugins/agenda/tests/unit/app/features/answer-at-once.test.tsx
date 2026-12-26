@@ -154,6 +154,8 @@ describe('a press while the machine has not answered', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
     expect(root.querySelector('[data-ask="A1"]')).toBeNull();
     expect(answeredNotice.snapshot()).toBe('Answered “Ask 1”: Red');
+    // Inside the page, not beside it: Sort quickly fills the page, and a line beside it would push the message box off the screen.
+    expect(root.querySelector('[data-asks-page] [data-agenda-answered]')?.textContent).toContain('Red');
   });
 
   it('leaves by a real step back after the last one, so Back never opens the answered item', async () => {
