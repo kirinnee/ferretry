@@ -127,6 +127,7 @@ export function UpdatesWaiting({
   const press = door !== undefined && shown?.door?.can === 'press' && (shown.door.behind === true || under);
   // After an update the page is built again (the computer restarted) and starts from nothing: the door's own answer says it is done.
   const current = shown?.door?.can === 'press' && shown.door.behind === false && !under;
+  const unknown = shown?.door?.can === 'press' && shown.door.behind === null && !under;
   return (
     <>
       {press ? (
@@ -140,6 +141,8 @@ export function UpdatesWaiting({
         <p role="status" data-updates-waiting-current="">
           This computer has the newest version.
         </p>
+      ) : unknown ? (
+        <p role="status">Could not see yet whether a newer version is there.</p>
       ) : (
         <Loading kind="page" label="Reading the update state…" />
       )}

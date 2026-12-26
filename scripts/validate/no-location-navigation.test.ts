@@ -47,6 +47,11 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
     reason:
       'the stop page\'s "Reload" asks the network again after a machine stopped answering: a fresh document is the point; so does an update pressed on that page, once it is done',
   },
+  'packages/app/src/shell/updates-behind.tsx': {
+    places: 1,
+    reason:
+      'Settings > Updates of a computer older than the app: once the press has taken the new version a fresh document is the point, as on the stop page',
+  },
   'packages/app/src/shell/newer-app.ts': {
     places: 1,
     reason:

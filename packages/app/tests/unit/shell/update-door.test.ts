@@ -78,6 +78,28 @@ describe('one press on a machine that is behind', () => {
     expect(waiting()).toBe(false);
   });
 
+  test('a page drawn anew finds the update running: words true at every step, and they never go back to "Downloading"', async () => {
+    const { store, world, look } = page(door({ running: true, behind: true }));
+    await settle();
+    expect(store.view()).toMatchObject({ phase: 'updating', ours: false, down: false });
+    expect(updateNowWords(store.view())).toStartWith('An update is running.');
+    expect(updateNowWords(store.view())).not.toContain('Downloading');
+    world.answer = GONE;
+    await look();
+    expect(updateNowWords(store.view())).toStartWith('Putting the new version in.');
+    world.answer = door({ running: true, behind: false });
+    await look();
+    expect(updateNowWords(store.view())).toStartWith('Putting the new version in.');
+  });
+
+  test('the store that pressed says "Downloading" until the computer goes away', async () => {
+    const { store } = page(door());
+    await settle();
+    await store.press();
+    expect(store.view()).toMatchObject({ phase: 'updating', ours: true });
+    expect(updateNowWords(store.view())).toStartWith('Downloading the new version.');
+  });
+
   test('an old report is never taken for the end of this press', async () => {
     const { store, world, look } = page(door({ last: { ok: true, ended: 'yesterday' } }));
     await settle();

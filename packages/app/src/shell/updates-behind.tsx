@@ -15,7 +15,7 @@ const reload = (): void => window.location.reload();
  */
 export function UpdatesBehind({
   calls,
-  write = browserClipboardWriter,
+  write = browserClipboardWriter(),
 }: {
   readonly calls: UpdateDoorCalls;
   /** The clipboard the command's copy button writes to (injected in tests, like every other copy button). */

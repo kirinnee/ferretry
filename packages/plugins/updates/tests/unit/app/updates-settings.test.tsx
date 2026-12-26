@@ -173,9 +173,14 @@ describe('Settings › Updates › while the page cannot be read yet (a locked b
     expect(markup).not.toContain('Reading the update state');
     expect(markup).not.toContain('Update now');
   });
+  test('a door that cannot say whether a newer version is there: one line says so, and there is no button', () => {
+    const markup = waiting(door('press', null));
+    expect(markup).toContain('Could not see yet whether a newer version is there.');
+    expect(markup).not.toContain('Reading the update state');
+    expect(markup).not.toContain('Update now');
+  });
   test('a door that cannot press, no door, an unknown answer and a door still being asked add nothing: the page waits as before', () => {
     for (const hold of [
-      door('press', null),
       door('line', true),
       undefined,
       { ...door('press', true), view: { ...door('press', true).view, phase: 'looking' as const, door: undefined } },
