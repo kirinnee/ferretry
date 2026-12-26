@@ -97,11 +97,16 @@ An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an ope
 ferret's real message box**, never over a text box of its own. One column, always in this order:
 
 1. **Its short topic, a clock, "…" and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
-   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), sent at once; the page then says "Back at 9:00 AM tomorrow · Change · Undo". **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One act at a time**: while an answer or a Later is on its way everything else waits, and "Back at" is said only once the machine has it. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
+   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), an answer like any other: the page goes on to the next item, under the line "Later: <title>. Back at 9:00 AM tomorrow. Undo" (with this browser keeping nothing the page stays and says "Back at 9:00 AM tomorrow · Change · Undo"). **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One answer per item at a time**: an item opened again while its answer is on its way says so and takes no second one. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
 2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
 3. **What I need from you**: the ask, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
    one under the other. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
-   **Once an answer is sent the page leaves by itself**, back to where it was opened, which says "With your ferret: <answer>" (a chat shows the answer itself); a refusal or a doubt keeps the page with its sentence (there is no "Next": one click is one answer).
+   **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
+   same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry), or, when there is none,
+   the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>". The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a
+   form, a to-do, Approve, Got it, Not needed, Later, a tap on an Inbox row.
+   **What the machine refuses comes back**: the item is first in its list again with the reason ("This changed after you answered. Look at it again."), and its page has the owner's words and picks in it. That refusal is kept on
+   this device until its page was opened. An item that is in no list any more says so in one line over the list. **A browser that keeps nothing** (no IndexedDB) waits for the machine on the page, as before. A secure entry never goes this way.
 4. The ferret's further tabs, closed until opened.
 
 - **How Skip and Later are shown and what they mean is the owner's, per device** (Settings › Agenda › Agenda, `lib/sort-preferences.ts`, kept in this
@@ -1637,17 +1642,17 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
     nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the
     device's own time zone; the bar then says "Back at 9:00 AM tomorrow · Change · Undo" until the next act. Change offers 1 hour, 4 hours,
-    Tomorrow 9 AM and the device's own date and time; Undo brings the item back (an unsnooze). A refused Later brings the item back
-    with the machine's sentence; one nobody knows arrived says so and brings it back. On a wide screen ← and → do the same,
+    Tomorrow 9 AM and the device's own date and time; Undo brings the item back (an unsnooze). The item leaves as soon as the Later is on this
+    device; a refused one comes again at the end of the deck, with the reason. Undo and Change wait for the machine. On a wide screen ← and → do the same,
     read on the deck's own surface: not a repeat, not in a field, not under a menu or dialog. Up and down only scroll. The item
     moves with the finger and the ground it uncovers says what letting go does. A swipe works on EVERY item (an approval, a form too):
     it sends no answer. Where the machine takes no Later (a notice, an agenda round that is not a choice or a got-it) the right
     swipe springs back and says "Only Skip here". A drag never starts on a button or a field and never takes the page's own
     scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
     stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
-  - **An answer is only pressed**, on the page, and goes out at once through the page's own path. When the machine has it the item
-    leaves by itself, the bar says "With your ferret: <the answer>" and the next item comes. Refused or unknown: the item stays,
-    with the page's own sentence. The page's own Skip is the same Skip as left; "Not needed" closes (its own "close it?" step).
+  - **An answer is only pressed**, on the page, and goes out at once through the page's own path. The item
+    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. Refused: the deck says so, and the item comes
+    again at the end with the reason and the owner's words. The page's own Skip is the same Skip as left; "Not needed" closes (its own "close it?" step).
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
   - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows what letting go does above it.

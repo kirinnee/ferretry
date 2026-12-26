@@ -208,6 +208,110 @@ describe('an answer the daemon refused', () => {
   });
 });
 
+describe('an answer whose screen went on at once', () => {
+  const round = (itemId: string) =>
+    answer({
+      itemId,
+      title: `Title of ${itemId}`,
+      leaves: true,
+      drafts: { [`daemon-a/${itemId}/words`]: 'not yet, the roof first' },
+      request: { route: 'round', body: { etag: `${itemId}.v1`, reply: { type: 'got-it' } } },
+    });
+
+  it('is on this device before anything is sent, as a row an app from before the rounds leaves alone', async () => {
+    const h = outboxHarness();
+    h.reachable = false;
+    const sub = await h.outbox.submit(round('A1'));
+    expect(sub.kept).toBe(true);
+    expect(h.tries).toEqual([]);
+    expect(await h.backend.all()).toMatchObject([
+      { id: 'req-1', format: 2, title: 'Title of A1', request: { route: 'round' } },
+    ]);
+    // An ordinary act keeps the format every app reads.
+    await h.outbox.submit(answer());
+    expect((await h.backend.all())[1]?.format).toBe(1);
+  });
+
+  it('is refused: its row stays with the machine’s words and the owner’s, over a reload, and is never sent again', async () => {
+    const refused: string[] = [];
+    const h = outboxHarness({ onRefused: entry => void refused.push(entry.id) });
+    h.script.push(async () => {
+      throw refusal(409, 'ask_changed', 'It changed.');
+    });
+    const sub = await h.outbox.submit(round('A1'));
+    await expect(sub.settled).rejects.toMatchObject({ code: 'ask_changed' });
+    expect(refused).toEqual(['req-1']);
+    expect(h.outbox.snapshot()).toEqual([]);
+
+    const after = outboxHarness({ backend: h.backend });
+    await after.outbox.start();
+    await after.outbox.drainDaemon('daemon-a');
+    await flush();
+    expect(after.tries).toEqual([]);
+    expect(after.outbox.snapshot()).toEqual([]);
+    expect(after.outbox.refusals()).toEqual([
+      {
+        id: 'req-1',
+        daemonId: 'daemon-a',
+        ferretId: 'ferret-1',
+        itemId: 'A1',
+        title: 'Title of A1',
+        message: 'It changed.',
+      },
+    ]);
+    expect((await h.backend.all())[0]).toMatchObject({
+      format: 2,
+      drafts: { 'daemon-a/A1/words': 'not yet, the roof first' },
+    });
+
+    after.outbox.dismissRefusal('req-1');
+    after.outbox.dismissRefusal('req-1');
+    await flush();
+    expect(after.outbox.refusals()).toEqual([]);
+    expect(await h.backend.all()).toEqual([]);
+  });
+
+  it('two in a row, the first refused: the second still goes, once', async () => {
+    const h = outboxHarness();
+    h.script.push(async () => {
+      throw refusal(409, 'closed', 'Closed.');
+    });
+    const [first, second] = [await h.outbox.submit(round('A1')), await h.outbox.submit(round('A2'))];
+    await expect(first.settled).rejects.toMatchObject({ code: 'closed' });
+    expect(await second.settled).toEqual({ ok: true });
+    expect(h.tries.map(each => each.id)).toEqual(['req-1', 'req-2']);
+    expect(h.outbox.refusals().map(each => each.itemId)).toEqual(['A1']);
+    expect((await h.backend.all()).map(each => each.id)).toEqual(['req-1']);
+  });
+
+  it('is seen, or its machine unpaired, while the refusal is being written: the row does not come back', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const h = outboxHarness({ backend });
+    const put = backend.put.bind(backend);
+    h.script.push(async () => {
+      backend.put = async entry => {
+        h.outbox.dismissRefusal(entry.id);
+        await put(entry);
+      };
+      throw refusal(403, 'forbidden', 'No.');
+    });
+    const sub = await h.outbox.submit(round('A1'));
+    await expect(sub.settled).rejects.toMatchObject({ status: 403 });
+    expect(await backend.all()).toEqual([]);
+    expect(h.outbox.refusals()).toEqual([]);
+  });
+
+  it('says that nothing is kept where the store does not outlive the page, or cannot be written', async () => {
+    const memory = outboxHarness({ backend: new MemoryAgendaOutboxBackend(false) });
+    expect((await memory.outbox.submit(round('A1'))).kept).toBe(false);
+    const broken = new MemoryAgendaOutboxBackend();
+    broken.put = async () => {
+      throw new Error('full');
+    };
+    expect((await outboxHarness({ backend: broken }).outbox.submit(round('A1'))).kept).toBe(false);
+  });
+});
+
 describe('an answer a previous page left behind', () => {
   it('is sent at start, and the fleet is told it reached the daemon', async () => {
     const backend = new MemoryAgendaOutboxBackend();

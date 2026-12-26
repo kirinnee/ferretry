@@ -3,9 +3,11 @@
  * (`AskPage`, same parts, same buttons, same real message box). A swipe NEVER answers: left is Skip (nothing sent, the item stays
  * open, the next card), right is Later (the page's own snooze, with Change and Undo). An answer is only ever pressed on the page.
  *
- * ONE ACT AT A TIME: while an answer, a Later, an Undo or a Change is on its way the deck holds ONE lock ({item, act}); every
- * button, key and swipe is off (X excepted), and the card of that item stays on screen until the machine has said. Only a "yes"
- * moves the card away. A new card is inert for half a second, whole, so the thumb that pressed the last one cannot act on it.
+ * AN ANSWER AND A LATER DO NOT WAIT FOR THE MACHINE (Kirin, 2026-12-25: "it should be instant"): the card leaves as soon as the act is on
+ * this device (`ask-answers.ts`), and one the machine refuses comes back at the END of the deck, with the reason and the owner's words.
+ * Undo and Change do wait: they are about a Later that must have arrived first. While an act is being kept, or an Undo or a Change is on
+ * its way, the deck holds ONE lock ({item, act}) and every button, key and swipe is off (X excepted). Where this device can keep nothing
+ * an answer holds the lock until the machine has said. A new card is inert for half a second, whole, so the thumb that pressed the last one cannot act on it.
  *
  * The list is taken ONCE when the deck opens. An item answered, put off or closed elsewhere drops out; one raised since waits for
  * "All sorted", which offers it.
@@ -24,6 +26,7 @@ import {
 import { X } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
 import { Button } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -94,6 +97,8 @@ type Bar =
       readonly title: string;
       readonly at: Date;
       readonly later: LaterAct;
+      /** How the Later ended on the machine: an Undo and a Change go after it, never before. */
+      readonly gone: Promise<AnswerOutcome>;
       /** The Change row is open. */
       readonly changing: boolean;
     };
@@ -191,6 +196,26 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     });
   }, []);
 
+  // A card that left on the press and was then refused: it comes back at the end, never under the thumb that is on another card.
+  const daemon = runtime.connection.daemonId;
+  const { outbox } = runtime.answers;
+  const refusals = useSyncExternalStore(outbox.subscribe, outbox.refusals, outbox.refusals);
+  const told = useRef(new Set<string>());
+  useEffect(() => {
+    for (const refusal of refusals) {
+      const id = opened.find(each => each === refusal.itemId);
+      if (refusal.daemonId !== daemon || id === undefined || !passed.has(id) || told.current.has(refusal.id)) continue;
+      told.current.add(refusal.id);
+      setOpened(known => [...known.filter(each => each !== id), id]);
+      pass(id, false);
+      setBar(held => (held?.kind === 'later' && held.id === id ? null : held));
+      const title = plainTitle(refusal.title ?? '').trim();
+      setNotice(
+        `${title === '' ? 'One answer' : `“${title}”`} was not taken. ${refusal.message} It comes again at the end.`,
+      );
+    }
+  }, [refusals, opened, passed, pass, daemon]);
+
   const seam = useMemo<AskDeckSeam>(
     () => ({
       facts: setFact,
@@ -244,19 +269,19 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     setBar(null);
   };
 
-  /** Runs one act on `item` under the lock; `done` hears a definite yes. */
+  /** Runs one act on `item` under the lock. A Later that is on this device is a yes at once; every other act is one when the machine says so. */
   const run = async (
     item: string,
     act: Lock['act'],
-    send: () => Promise<'sent' | 'maybe'>,
-    yes: () => void,
+    send: () => Promise<PostedAnswer>,
+    yes: (gone: Promise<AnswerOutcome>) => void,
     no: (failure: string | undefined) => void,
   ): Promise<void> => {
     if (!take(item, act)) return;
     setNotice(null);
     try {
-      const outcome = await send();
-      if (outcome === 'sent') yes();
+      const posted = await send();
+      if ((act === 'later' && posted.kept) || (await posted.outcome) === 'sent') yes(posted.outcome);
       else no(undefined);
     } catch (failure) {
       no(wordsOf(failure));
@@ -289,7 +314,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       now.id,
       'later',
       () => act(at.toISOString()),
-      () => {
+      gone => {
         pass(now.id, true);
         setBar({
           kind: 'later',
@@ -297,6 +322,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           title: plainTitle(rows.find(each => each.id === now.id)?.title ?? '').trim(),
           at,
           later: act,
+          gone,
           changing: false,
         });
       },
@@ -316,7 +342,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       : void run(
           shown.id,
           'undo',
-          () => shown.later(null),
+          () => shown.gone.catch(() => undefined).then(() => shown.later(null)),
           () => {
             pass(shown.id, false);
             setBar(null);
@@ -331,7 +357,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       : void run(
           shown.id,
           'change',
-          () => shown.later(at.toISOString()),
+          () => shown.gone.catch(() => undefined).then(() => shown.later(at.toISOString())),
           () => setBar({ ...shown, at, changing: false }),
           failure => setNotice(failure ?? NOT_SURE),
         );

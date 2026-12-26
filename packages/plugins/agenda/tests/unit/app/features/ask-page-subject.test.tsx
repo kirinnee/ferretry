@@ -1,6 +1,7 @@
 /** Regression probes: a slow full-page read and fast diff reads must still describe the same subject. */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
@@ -8,6 +9,8 @@ import { click, mountShell, Shell, spin, tableOf } from '../../../support/app/ag
 
 ensureDom();
 let mounted: Mounted | null = null;
+// What another suite's page said a moment ago is not this page's.
+beforeEach(() => answeredNotice.clear());
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;

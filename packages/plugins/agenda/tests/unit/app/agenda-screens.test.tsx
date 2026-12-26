@@ -210,7 +210,8 @@ describe('the ask screen', () => {
   });
 
   it('goes back to the ferret’s chat by itself once an answer is in: no second press', async () => {
-    const w = world();
+    // The only item that needs him: with another one the page goes on to that (`features/answer-at-once.test.tsx`).
+    const w = askWorld({ '': page([row(1, { from: 'ferret-1' })]) });
     w.daemon.asks.A1 = full(1, { from: 'ferret-1', type: 'yesno' });
     const table = tableOf(w, DAEMON);
     goTo(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
