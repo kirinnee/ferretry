@@ -1,0 +1,655 @@
+/**
+ * JOIN B WALK (kaiya), the rows of saturday-walk-order.md, at phone size: a person's usual things with the agenda, over a real daemon and a real Chrome.
+ * Test-only and throwaway: made-up words, no model, no login, nothing leaves loopback. Findings are printed as text lines:
+ *   WALK <n> | PASS|FAIL|NOTE | what | detail
+ * and pictures go to FY_WALK_SHOTS (JPEG). Every step is wrapped, so one broken step never hides the next.
+ */
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdir, readFile } from 'node:fs/promises';
+import type { BrowserContext, Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(900_000);
+const shots = process.env.FY_WALK_SHOTS ?? '/tmp/fy-walk-shots';
+let world: World;
+let page: Page;
+let context: BrowserContext;
+const ids: Record<string, string> = {};
+const consoleErrors: string[] = [];
+let n = 0;
+
+type Call = (method: string, path: string, body: unknown, ferret: string) => Promise<{ status: number; text: string }>;
+const asTalk = (method: string, path: string, body?: unknown) =>
+  (world.adminCall as unknown as Call)(method, path, body, TALK_FERRET);
+
+const say = (kind: 'PASS' | 'FAIL' | 'NOTE', what: string, detail = ''): void => {
+  console.log(`WALK ${String(n)} | ${kind} | ${what}${detail === '' ? '' : ` | ${detail.replace(/\s+/gu, ' ').slice(0, 600)}`}`);
+};
+const sleep = (ms: number) => page.waitForTimeout(ms);
+const shot = async (name: string): Promise<void> => {
+  await page.screenshot({ path: `${shots}/${String(n).padStart(2, '0')}-${name}.jpg`, type: 'jpeg', quality: 70 });
+};
+
+/** What is wrong with the page as a person sees it, without a model: sideways scroll, raw words, an error page. */
+const pageProblems = async (): Promise<string[]> => {
+  const found = await page.evaluate(() => {
+    const out: string[] = [];
+    const root = document.documentElement;
+    if (root.scrollWidth > window.innerWidth + 1) out.push(`sideways scroll: page ${root.scrollWidth} wide in ${window.innerWidth}`);
+    const text = document.body.innerText;
+    if (/\bundefined\b|\[object |\bNaN\b|\bnull\b/u.test(text)) out.push('raw word on the page (undefined / [object / NaN / null)');
+    if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/u.test(text)) out.push('a raw id (uuid) is visible');
+    if (/something went wrong|unexpected error/iu.test(text)) out.push('an error screen');
+    for (const el of Array.from(document.querySelectorAll('button, a, [role=button]'))) {
+      const box = el.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0 && (box.height < 24 || box.width < 24) && (el.textContent ?? '').trim() !== '')
+        out.push(`small tap target ${Math.round(box.width)}x${Math.round(box.height)}: ${(el.textContent ?? '').trim().slice(0, 30)}`);
+    }
+    return out.slice(0, 6);
+  });
+  return found;
+};
+
+const step = async (name: string, body: () => Promise<void>): Promise<void> => {
+  n += 1;
+  try {
+    await body();
+  } catch (error) {
+    say('FAIL', name, error instanceof Error ? error.message.split('\n')[0] : String(error));
+    await shot(`FAIL-${name.replace(/[^a-z0-9]+/giu, '-').slice(0, 30)}`).catch(() => undefined);
+  }
+};
+
+/** The in-process daemon starts a ferret with the process PATH: give it ONLY the rig's harness folder (the stand-in claude and git), as the rig's own wrapper does while it boots. */
+const useHarnessPath = async (): Promise<string> => {
+  const fsx = await import('node:fs');
+  const tmp = process.env.TMPDIR ?? '/tmp';
+  const dirs = fsx.readdirSync(tmp).filter(d => d.startsWith('fy-bn-harness-')).map(d => `${tmp}/${d}`);
+  const dir = dirs.at(-1) ?? '';
+  process.env.PATH = dir;
+  return dir;
+};
+const raise = async (key: string, title: string, extra: Record<string, unknown>): Promise<void> => {
+  const answered = await asTalk('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, {
+    action: 'add',
+    title,
+    subject: title,
+    why: 'Made-up words for a walk of the agenda.',
+    premise: 'The family trip is almost planned.',
+    context: 'Nothing else waits on it.',
+    ...extra,
+  });
+  if (answered.status !== 200) {
+    say('FAIL', `raising ${key}`, `${answered.status}: ${answered.text.slice(0, 300)}`);
+    return;
+  }
+  const items = (JSON.parse(answered.text) as { items: { id: string; subject: string }[] }).items;
+  const fresh = items.find(item => item.subject === title);
+  if (fresh !== undefined) ids[key] = fresh.id;
+  else say('FAIL', `raising ${key}`, 'no item came back');
+};
+
+// ─── the rows ────────────────────────────────────────────────────────────────────────────────────────────────────────
+const row = (no: string, verdict: 'SEEN' | 'WRONG' | 'NOT SEEN', what: string, detail = ''): void => {
+  console.log(`ROW ${no} | ${verdict} | ${what}${detail === '' ? '' : ` | ${detail.replace(/\s+/gu, ' ').slice(0, 700)}`}`);
+};
+/** One row, never able to hide the next: a thrown step is "NOT SEEN" with the rig's own words and a picture. */
+const rowRun = async (no: string, body: () => Promise<void>): Promise<void> => {
+  n += 1;
+  try {
+    await body();
+  } catch (error) {
+    row(no, 'NOT SEEN', 'the rig step failed', error instanceof Error ? error.message.split('\n')[0] ?? '' : String(error));
+    await shot(`FAIL-row-${no}`).catch(() => undefined);
+  }
+};
+
+const agendaUrl = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda`;
+const openAgenda = async (): Promise<void> => { await page.goto(agendaUrl()); await page.waitForLoadState('domcontentloaded'); await sleep(2_500); await tidy(); };
+const openItem = async (words: string): Promise<void> => {
+  const rowEl = page.getByText(words, { exact: false }).first();
+  await rowEl.waitFor({ timeout: 15_000 });
+  await rowEl.click();
+  await sleep(1_500);
+};
+const base = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}`;
+const chatUrl = () => `${base()}/ferrets/${TALK_FERRET}/chat`;
+const queueUrl = () => `${base()}/queues`;
+const bodyText = async (): Promise<string> => (await page.locator('body').innerText()).replace(/\s+/gu, ' ');
+const gotoPage = async (url: string, wait = 3_500): Promise<void> => {
+  await page.goto(url);
+  await page.waitForLoadState('domcontentloaded');
+  await sleep(wait);
+  await tidy();
+};
+const composer = () => page.locator('.fy-composer-input-layer textarea, .fy-composer-input-layer [contenteditable="true"], .fy-composer-input-layer [role="textbox"], .fy-composer textarea').first();
+const sendButton = () => page.getByRole('button', { name: /^send/iu }).first();
+/** A 4x4 PNG, made up here: no owner picture, nothing from a real screen. */
+const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFklEQVR4nGP8z8Dwn4EIwDiqkL4KAAD/PwQCSr3M4QAAAABJRU5ErkJggg==', 'base64');
+const typeAndSend = async (words: string, withPicture = false): Promise<void> => {
+  const box = composer();
+  await box.click({ timeout: 10_000 });
+  if (withPicture) await page.locator('input[type="file"][accept="image/*"][multiple]').first().setInputFiles({ name: 'tiny.png', mimeType: 'image/png', buffer: TINY_PNG });
+  if (withPicture) await sleep(800);
+  await page.keyboard.type(words);
+  await sleep(300);
+  await sendButton().click({ timeout: 8_000 });
+};
+const ownRowOf = (words: string) => page.locator('[data-transcript-kind="user"]', { hasText: words }).last();
+const ferretRows = async (): Promise<string[]> => {
+  const r = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/conversation-rows`);
+  try { return ((JSON.parse(r.text) as { rows?: { kind?: string; text?: string }[] }).rows ?? []).map(x => `${x.kind}: ${x.text ?? ''}`); } catch { return [`HTTP ${r.status}`]; }
+};
+
+const chooserText = async (): Promise<string> => {
+  const opener = page.locator('[aria-haspopup], [role="combobox"], select').first();
+  const found = await page.evaluate(() => Array.from(document.querySelectorAll('button, [role=combobox], select, [aria-haspopup]')).map(b => ((b.getAttribute('aria-label') ?? '') + '|' + (b.textContent ?? '')).trim().replace(/\s+/gu, ' ').slice(0, 36)).slice(0, 18));
+  say('NOTE', 'the controls on the New ferret page', found.join(' ; '));
+  if ((await opener.count()) > 0) { await opener.click({ timeout: 3_000 }).catch(() => undefined); await sleep(1_200); }
+  const opts = await page.evaluate(() => Array.from(document.querySelectorAll('option, [role=option], [role=menuitem], [role=menuitemradio]')).map(o => (o.textContent ?? '').trim().replace(/\s+/gu, ' ').slice(0, 50)));
+  return (await bodyText()) + ' OPTIONS: ' + opts.join(' ; ');
+};
+
+const queueDump = async (when: string): Promise<string> => {
+  const q = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/queue`);
+  let s = q.text.slice(0, 200);
+  try { s = ((JSON.parse(q.text) as { messages?: { text?: string; state?: string; attachmentIds?: string[]; lane?: string }[] }).messages ?? []).slice(-4).map(m => `[${m.state} ${m.lane ?? ''} att=${(m.attachmentIds ?? []).length} "${(m.text ?? '').replace(/\s+/gu, ' ').slice(0, 90)}"]`).join(' '); } catch { /* keep raw */ }
+  const f = (await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}`)).text.match(/"state":"[a-z_]+"/u)?.[0] ?? '?';
+  say('NOTE', 'queue ' + when, `ferret ${f}: ${s}`);
+  return s;
+};
+const chatUserRows = async (): Promise<string> => (await page.evaluate(() => Array.from(document.querySelectorAll('[data-transcript-kind="user"]')).slice(-4).map(e => `{imgs=${e.querySelectorAll('img').length} ${(e as HTMLElement).innerText.replace(/\s+/gu, ' ').slice(0, 130)}}`).join(' ')));
+beforeAll(async () => {
+  await mkdir(shots, { recursive: true });
+  world = await startWorld({ seed: 11, talk: true, board: false, ...(process.env.FY_WALK_FYD ? { daemonBinary: process.env.FY_WALK_FYD } : {}) });
+  const hostFile = JSON.parse((await world.adminCall('GET', '/v1/config/file?path=host.yaml')).text) as { etag: string };
+  await world.adminCall('PUT', '/v1/config/file', { path: 'host.yaml', text: 'name: Garden computer\n', etag: hostFile.etag });
+  const opts = (...labels: string[]) => ({ kind: 'multiple-choice', options: labels.map(label => ({ label })) });
+  await raise('c1', 'Pick the picnic blanket', { why: 'The old blanket is torn.', premise: 'The picnic is on Saturday.', context: 'Only the colour is open.', howToResolve: 'Which colour?', ask: opts('Green', 'Blue') });
+  await raise('c2', 'Choose the music for the walk', { why: 'The walk needs a tune.', premise: 'A small speaker is packed.', context: 'Two playlists exist.', howToResolve: 'Which playlist?', ask: opts('Calm', 'Lively') });
+  await raise('c3', 'Name the garden gnome', { why: 'The gnome has no name yet.', premise: 'It stands by the gate.', context: 'Any name will do.', howToResolve: 'Give a name.', ask: { kind: 'open-question' } });
+  const target = await world.pairTarget();
+  ({ context, page } = await world.phone());
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 200)); });
+  page.on('pageerror', error => consoleErrors.push(`pageerror: ${error.message.slice(0, 200)}`));
+  await page.goto(target.url);
+  await page.evaluate(fragment => { window.location.hash = fragment; }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, { timeout: 240_000, polling: 500 });
+});
+afterAll(async () => { await world?.stop(); });
+const tidy = async (): Promise<void> => {
+  const later = page.getByRole('button', { name: 'Not now' }).first();
+  if ((await later.count()) > 0) await later.click({ timeout: 3_000 }).catch(() => undefined);
+  for (let round = 0; round < 3; round += 1) {
+    const close = page.locator('button[aria-label^="Dismiss" i], button[aria-label^="Close" i]').first();
+    if ((await close.count()) === 0 || !(await close.isVisible())) return;
+    await close.click().catch(() => undefined);
+    await sleep(250);
+  }
+};
+
+test('JOIN B rows at 390 wide', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const only = (process.env.WALK_ROWS ?? '').split(',').filter(Boolean);
+  const want = (no: string): boolean => only.length === 0 || only.includes(no);
+
+  // ROW 20: "Sort quickly" on the phone with ONE LONG item among short ones
+  if (only.includes('20')) await rowRun('20', async () => {
+    const para = (n: number) => `Paragraph ${n}: the long garden plan names every bed, every row of beans, the watering days, the order of the weeding and the name of each helper, so that a person has to scroll to reach the end of it.`;
+    const longWhy = Array.from({ length: 10 }, (_, i) => para(i + 1)).join('\n\n').slice(0, 2000);
+    await raise('long', 'Long item about the whole garden plan', { why: longWhy, premise: Array.from({ length: 10 }, (_, i) => para(40 + i)).join('\n\n').slice(0, 2000), context: (Array.from({ length: 8 }, (_, i) => para(60 + i)).join('\n\n').slice(0, 1700) + '\n\nTHE END OF THE LONG ITEM stands here, last.'), howToResolve: 'Which bed first?', ask: { kind: 'multiple-choice', options: [{ label: 'Beans first' }, { label: 'Peas first' }, { label: 'Herbs first' }] } });
+    await raise('short1', 'Short item one', { howToResolve: 'Pick one.', ask: { kind: 'multiple-choice', options: [{ label: 'Alpha one' }, { label: 'Beta one' }] } });
+    await raise('short2', 'Short item two', { howToResolve: 'Pick one.', ask: { kind: 'multiple-choice', options: [{ label: 'Alpha two' }, { label: 'Beta two' }] } });
+    for (const k of ['c1', 'c2', 'c3']) if (ids[k] !== undefined) say('NOTE', `row 20 the ferret withdraws ${k}`, String((await asTalk('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: ids[k] })).status));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoPage(agendaUrl());
+    await page.getByRole('button', { name: /sort quickly/iu }).first().click({ timeout: 8_000 });
+    await sleep(2_500);
+    await shot('row20-start');
+    const probe = () => page.evaluate(() => {
+      const vh = window.innerHeight;
+      const all = Array.from(document.querySelectorAll('*')) as HTMLElement[];
+      const scrollers = all.filter(e => e.scrollHeight > e.clientHeight + 20 && /(auto|scroll)/u.test(getComputedStyle(e).overflowY) && e.clientHeight > 100).map(e => ({ e, room: e.scrollHeight - e.clientHeight }));
+      scrollers.sort((x, y) => y.room - x.room);
+      const sc = scrollers[0]?.e;
+      const heading = (document.querySelector('h1, h2, [role=heading]') as HTMLElement | null)?.innerText?.slice(0, 50) ?? '';
+      const counter = all.find(e => e.children.length === 0 && /^\d+\/\d+$/u.test((e.textContent ?? '').trim()));
+      const titleOf = counter?.parentElement?.innerText.replace(/\s+/gu, ' ').slice(0, 60) ?? heading;
+      const buttons = Array.from(document.querySelectorAll('button')).filter(b => /^(beans first|peas first|herbs first|alpha one|beta one|alpha two|beta two|green|blue|calm|lively|got it)$/iu.test((b.textContent ?? '').trim())) as HTMLElement[];
+      const info = buttons.map(b => { const r = b.getBoundingClientRect(); const cx = r.left + r.width / 2; const cy = Math.min(Math.max(r.top + r.height / 2, 0), vh - 1); const top = document.elementFromPoint(cx, cy); return { t: (b.textContent ?? '').trim().slice(0, 18), top: Math.round(r.top), bottom: Math.round(r.bottom), inView: r.top >= 0 && r.bottom <= vh, free: top === b || b.contains(top) }; });
+      const endEl = all.find(e => e.children.length === 0 && /THE END OF THE LONG ITEM/u.test(e.textContent ?? ''));
+      const er = endEl?.getBoundingClientRect();
+      return { title: titleOf, scrollerTop: sc === undefined ? -1 : Math.round(sc.scrollTop), scrollRoom: sc === undefined ? -1 : Math.round(scrollers[0]!.room), endVisible: er === undefined ? null : er.top >= 0 && er.bottom <= vh, endTop: er === undefined ? null : Math.round(er.top), buttons: info, docScrollable: document.documentElement.scrollHeight > vh + 20, vh };
+    });
+    const scrollEnd = () => page.evaluate(() => { const all = Array.from(document.querySelectorAll('*')) as HTMLElement[]; const sc = all.filter(e => e.scrollHeight > e.clientHeight + 20 && /(auto|scroll)/u.test(getComputedStyle(e).overflowY) && e.clientHeight > 100).sort((x, y) => (y.scrollHeight - y.clientHeight) - (x.scrollHeight - x.clientHeight))[0]; if (sc !== undefined) sc.scrollTop = sc.scrollHeight; else window.scrollTo(0, document.documentElement.scrollHeight); });
+    const out: string[] = [];
+    let longSeen = false; let longOk = false; let topOk = true; let nextOk = true; let steps = 0;
+    for (; steps < 5; steps += 1) {
+      const p0 = await probe();
+      say('NOTE', `row 20 step ${steps} first look`, JSON.stringify(p0));
+      const isLong = p0.scrollRoom > 100;
+      await shot(`row20-step${steps}-top`);
+      if (isLong) {
+        longSeen = true;
+        const reachedBefore = p0.buttons.length > 0 && p0.buttons.every(b => b.inView && b.free);
+        await scrollEnd(); await sleep(800);
+        const p1 = await probe();
+        say('NOTE', `row 20 step ${steps} long item scrolled to its end`, JSON.stringify(p1));
+        await shot(`row20-step${steps}-end`);
+        longOk = p1.endVisible === true && p1.buttons.length > 0 && p1.buttons.every(b => b.inView && b.free);
+        out.push(`long item: scroll room ${p0.scrollRoom}px; end line visible after scrolling: ${String(p1.endVisible)}; answers (${p1.buttons.map(b => b.t + (b.inView ? '' : ' OUT OF VIEW') + (b.free ? '' : ' COVERED')).join(', ')}); answers already reachable before scrolling: ${String(reachedBefore)}`);
+      }
+      const choice = page.getByRole('button', { name: /^(beans first|alpha one|alpha two|green|calm|got it)$/iu }).first();
+      if ((await choice.count()) === 0) { out.push('no answer button at step ' + steps); break; }
+      await choice.click({ timeout: 6_000 }).catch(() => out.push('answer press failed at step ' + steps));
+      await sleep(2_500);
+      const p2 = await probe();
+      say('NOTE', `row 20 step ${steps} after the answer`, JSON.stringify(p2));
+      if (p2.title === p0.title && p2.buttons.length > 0) nextOk = false;
+      if (p2.scrollerTop > 4) topOk = false;
+      if (/agenda$|^$/u.test(p2.title) && p2.buttons.length === 0) break;
+    }
+    const later = page.getByRole('button', { name: /^later/iu }).first();
+    say('NOTE', 'row 20 Later control', String(await later.count()));
+    await shot('row20-end');
+    row('20', longSeen && longOk && topOk && nextOk ? 'SEEN' : longSeen ? 'WRONG' : 'NOT SEEN', 'Sort quickly at 390 with one long item: end reachable by scrolling, answers reachable and pressable, next item at its top', `topOk=${topOk} nextMoved=${nextOk} steps=${steps}; ${out.join(' | ')}`);
+  });
+
+  // ROW 1: a ferret writes two messages: no bubble round them; only the person's own message has one
+  if (want('1')) await rowRun('1', async () => {
+    await gotoPage(chatUrl());
+    await typeAndSend('A first word from me');
+    await sleep(2_000);
+    world.talk!.transcript.append(['The first message of the ferret.', 'The second message, right after.']);
+    await page.waitForFunction(() => document.body.innerText.includes('The second message, right after.'), null, { timeout: 30_000 });
+    await sleep(1_000);
+    const styles = await page.evaluate(() => {
+      const pick = (needle: string) => {
+        const el = Array.from(document.querySelectorAll('[data-transcript-kind]')).filter(e => (e as HTMLElement).innerText.includes(needle)).pop() as HTMLElement | undefined;
+        if (el === undefined) return null;
+        const walkUp = (node: Element | null): Element[] => { const out: Element[] = []; for (let k = 0; k < 3 && node; k += 1, node = node.parentElement) out.push(node); return out; };
+        const probe = [el, ...Array.from(el.querySelectorAll('[class*="body"], [data-body], p'))].slice(0, 4);
+        return probe.map(p => { const s = getComputedStyle(p as Element); return { tag: (p as Element).tagName, cls: String((p as Element).className).slice(0, 60), bg: s.backgroundColor, border: s.borderTopWidth + ' ' + s.borderTopStyle, radius: s.borderTopLeftRadius, shadow: s.boxShadow === 'none' ? 'none' : 'shadow' }; });
+      };
+      return { own: pick('A first word from me'), first: pick('The first message of the ferret.'), second: pick('The second message, right after.') };
+    });
+    say('NOTE', 'row 1 computed styles', JSON.stringify(styles));
+    const bubbled = (list: { bg: string; border: string; radius: string }[] | null) => list?.some(s => (s.bg !== 'rgba(0, 0, 0, 0)' && s.bg !== 'transparent') || (!s.border.startsWith('0px') && !s.border.includes('none'))) === true;
+    const ownB = bubbled(styles.own); const aB = bubbled(styles.first) || bubbled(styles.second);
+    await shot('row1-chat');
+    row('1', ownB && !aB ? 'SEEN' : 'WRONG', 'bubbles: own message ' + (ownB ? 'has one' : 'has none') + ', ferret messages ' + (aB ? 'HAVE one' : 'have none'), JSON.stringify(styles).slice(0, 500));
+  });
+
+  // ROW 2: an own message with a small picture: the picture itself, not a path; again after loading the page anew
+  if (want('2')) await rowRun('2', async () => {
+    await gotoPage(chatUrl());
+    await typeAndSend('Here is a small picture', true);
+    await sleep(6_000);
+    const look = async (when: string) => {
+      const info = await page.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll('[data-transcript-kind="user"], [data-transcript-kind="ledger"], [data-send-row]')).filter(e => (e as HTMLElement).innerText.includes('small picture'));
+        const r = rows.at(-1) as HTMLElement | undefined;
+        if (r === undefined) return { found: false } as const;
+        const imgs = Array.from(r.querySelectorAll('img')).map(i => ({ w: (i as HTMLImageElement).naturalWidth, src: (i.getAttribute('src') ?? '').slice(0, 24) }));
+        return { found: true, imgs, text: r.innerText.replace(/\s+/gu, ' ').slice(0, 240), pathy: /\.(png|jpe?g)\b|\/state\/|\/tmp\/|attachments\//iu.test(r.innerText) } as const;
+      });
+      say('NOTE', 'row 2 ' + when, JSON.stringify(info));
+      return info;
+    };
+    const first = await look('just sent');
+    await shot('row2-sent');
+    await gotoPage(chatUrl());
+    const again = await look('after loading the page anew');
+    await shot('row2-anew');
+    const ok = (i: typeof first) => i.found && i.imgs.length > 0 && !i.pathy;
+    row('2', ok(first) && ok(again) ? 'SEEN' : 'WRONG', 'the small picture in the message', 'just sent: ' + JSON.stringify(first).slice(0, 260) + ' | anew: ' + JSON.stringify(again).slice(0, 260));
+  });
+
+  // ROW 2b: a BUSY ferret: the picture on the queue page, also after an edit of the words, then it lands once with the picture
+  if (want('2b')) await rowRun('2b', async () => {
+    await gotoPage(chatUrl());
+    await typeAndSend('HOLD-BUSY please keep working');
+    await sleep(2_000); await queueDump('2 s after HOLD-BUSY');
+    await sleep(5_000); await queueDump('7 s after HOLD-BUSY');
+    await typeAndSend('Queued with a picture', true);
+    await sleep(3_000); await queueDump('3 s after the picture message');
+    say('NOTE', 'row 2b the chat rows now', await chatUserRows());
+    await shot('row2b-chat-after-send');
+    const qa = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/queue`);
+    say('NOTE', 'row 2b the queue API right after the second send', qa.text.slice(0, 900));
+    say('NOTE', 'row 2b the ferret state', (await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}`)).text.match(/"state":"[a-z_]+"/u)?.[0] ?? '?');
+    await gotoPage(queueUrl(), 4_000);
+    const queued = async (when: string) => {
+      const info = await page.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll('[data-queue-row]')).filter(e => /Queued with a picture|Edited words/u.test((e as HTMLElement).innerText));
+        const r = rows.at(-1) as HTMLElement | undefined;
+        if (r === undefined) return { found: false, page: document.body.innerText.replace(/\s+/gu, ' ').slice(0, 300) } as const;
+        return { found: true, imgs: Array.from(r.querySelectorAll('img')).map(i => (i as HTMLImageElement).naturalWidth), text: r.innerText.replace(/\s+/gu, ' ').slice(0, 220), pathy: /\.(png|jpe?g)\b|\/state\/|\/tmp\/|attachments\//iu.test(r.innerText) } as const;
+      });
+      say('NOTE', 'row 2b ' + when, JSON.stringify(info));
+      return info;
+    };
+    const before = await queued('queue page, before the edit');
+    await shot('row2b-queue-before');
+    say('NOTE', 'row 2b queue page rows', await page.evaluate(() => Array.from(document.querySelectorAll('[data-queue-row]')).map(e => `{state=${e.getAttribute('data-queue-state')} imgs=${e.querySelectorAll('img').length} ${(e as HTMLElement).innerText.replace(/\s+/gu, ' ').slice(0, 160)}}`).join(' ')));
+    const qrow = page.locator('[data-queue-row]').filter({ hasText: /Queued with a picture/u }).first();
+    await qrow.getByRole('button', { name: /^edit/iu }).click({ timeout: 8_000 });
+    await sleep(800);
+    const field = page.locator('textarea[aria-label="Message text"]').first();
+    await field.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('Edited words with the picture');
+    await page.getByRole('button', { name: /^save/iu }).first().click({ timeout: 8_000 });
+    await sleep(2_500);
+    const after = await queued('queue page, after the edit');
+    await shot('row2b-queue-after');
+    await sleep(60_000);
+    const rows = await ferretRows();
+    const landed = rows.filter(r => /Edited words/u.test(r));
+    await gotoPage(chatUrl());
+    const chat = await page.evaluate(() => { const r = Array.from(document.querySelectorAll('[data-transcript-kind="user"]')).filter(e => /Edited words/u.test((e as HTMLElement).innerText)).at(-1) as HTMLElement | undefined; return r === undefined ? { found: false } : { found: true, imgs: r.querySelectorAll('img').length, text: r.innerText.replace(/\s+/gu, ' ').slice(0, 200) }; });
+    say('NOTE', 'row 2b the landed message', JSON.stringify({ rows: landed.map(x => x.slice(0, 160)), chat }));
+    await shot('row2b-landed');
+    const good = before.found && before.imgs.length > 0 && !before.pathy && after.found && after.imgs.length > 0 && !after.pathy && landed.length === 1;
+    row('2b', good ? 'SEEN' : 'WRONG', 'busy ferret: picture on the queue page, after the edit, landed once', `before ${JSON.stringify(before).slice(0, 180)} | after ${JSON.stringify(after).slice(0, 180)} | landed rows ${landed.length} | chat ${JSON.stringify(chat).slice(0, 200)} | NOTE the stand-in writes text only, so the picture inside the landed transcript row cannot be seen in this rig`);
+  });
+
+  // ROW 3: the agenda from the chat: it lies OVER the chat; Escape and Back close one thing at a time
+  if (want('3')) await rowRun('3', async () => {
+    await gotoPage(chatUrl());
+    const state = async (what: string) => {
+      const s = await page.evaluate(() => ({ url: location.pathname, dialogs: document.querySelectorAll('[role="dialog"], [data-overlay]').length, composer: !!document.querySelector('.fy-composer'), text: document.body.innerText.replace(/\s+/gu, ' ').slice(0, 160) }));
+      say('NOTE', 'row 3 ' + what, JSON.stringify(s));
+      return s;
+    };
+    const s0 = await state('chat before');
+    await page.getByText(/^Agenda/u).first().click({ timeout: 8_000 });
+    await sleep(2_000);
+    const s1 = await state('agenda opened from the chat');
+    await shot('row3-agenda-over-chat');
+    await page.locator('[data-agenda-row], [role="listitem"], li').filter({ hasText: /blanket|music|gnome/iu }).first().click({ timeout: 8_000 }).catch(async () => { await page.getByText(/blanket|music|gnome/iu).first().click({ timeout: 8_000 }); });
+    await sleep(1_500);
+    const s2 = await state('an item opened');
+    await page.keyboard.press('Escape');
+    await sleep(1_200);
+    const s3 = await state('after Escape 1');
+    await page.keyboard.press('Escape');
+    await sleep(1_200);
+    const s4 = await state('after Escape 2');
+    await page.getByText(/^Agenda/u).first().click({ timeout: 8_000 });
+    await sleep(1_500);
+    await page.getByText(/blanket|music|gnome/iu).first().click({ timeout: 8_000 });
+    await sleep(1_500);
+    await page.goBack();
+    await sleep(1_200);
+    const s5 = await state('after Back 1');
+    await page.goBack();
+    await sleep(1_200);
+    const s6 = await state('after Back 2');
+    const over = s1.url.includes('/chat') && s1.composer && s1.dialogs > 0;
+    const oneByOne = s3.dialogs === 0 && s3.url.includes('/chat') && s4.url === s3.url && s5.dialogs === 0 && s5.url.includes('/chat');
+    row('3', over && oneByOne ? 'SEEN' : 'WRONG', 'the agenda lies OVER the chat (url stays the chat, a dialog is open); opening an item stays in the same overlay (url /agenda/<ferret>/A..); ONE Escape closes it, a second Escape does nothing more; Back closes it once and stays on the chat', JSON.stringify({ s0, s1, s2, s3, s4, s5, s6 }).slice(0, 640));
+  });
+
+  // ROW 4: answer an item (a choice, then one with own text): the answer goes at once, the next item opens; in the chat a reply CARD
+  if (want('4')) await rowRun('4', async () => {
+    await gotoPage(agendaUrl());
+    await openItem('picnic blanket');
+    const t0 = Date.now();
+    await page.getByRole('button', { name: 'Green' }).first().click({ timeout: 8_000 });
+    await sleep(1_500);
+    const next = await bodyText();
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    await shot('row4-after-choice');
+    say('NOTE', 'row 4 page 1.5 s after the choice', next.slice(0, 300));
+    await openAgenda();
+    await openItem('Name the garden gnome');
+    const box = page.locator('[data-ask-reply] textarea, [data-ask-reply] [contenteditable="true"], [data-ask-reply] [role="textbox"]').first();
+    await box.click();
+    await page.keyboard.type('Gnome Gnorbert the Brave');
+    await page.getByRole('button', { name: /^send|^reply|^answer/iu }).first().click({ timeout: 8_000 });
+    await sleep(2_500);
+    await gotoPage(chatUrl(), 6_000);
+    const chatRows = await page.evaluate(() => Array.from(document.querySelectorAll('[data-transcript-kind="user"]')).filter(e => /blanket|gnome|Gnorbert|Green/iu.test((e as HTMLElement).innerText)).map(e => ({ board: e.hasAttribute('data-board-press'), text: (e as HTMLElement).innerText.replace(/\s+/gu, ' ').slice(0, 200) })));
+    await shot('row4-chat');
+    const plainCaret = chatRows.filter(r => /\^A\d+/u.test(r.text) && !/^You said: (Reply|Answered)/u.test(r.text));
+    row('4', plainCaret.length === 0 && chatRows.length > 0 ? 'SEEN' : 'WRONG', 'answers in the chat as cards, never "^A.." as plain text; the choice took ' + secs + ' s to move on', JSON.stringify(chatRows).slice(0, 600) + ' | NOTE a choice answer is two lines; my stand-in claude writes two transcript rows for it, which can show plain text in THIS rig');
+  });
+
+  // ROW 4b: an answer with own text AND a small picture: the card with title, answer and the picture itself
+  if (want('4b')) await rowRun('4b', async () => {
+    await raise('c4', 'Draw the garden gate', { why: 'The gate needs a picture.', premise: 'A sign is being made.', context: 'A sketch is enough.', howToResolve: 'Describe it and send a sketch.', ask: { kind: 'open-question' } });
+    await gotoPage(agendaUrl());
+    await openItem('Draw the garden gate');
+    const box = page.locator('[data-ask-reply] textarea, [data-ask-reply] [contenteditable="true"], [data-ask-reply] [role="textbox"]').first();
+    await box.click();
+    await page.keyboard.type('A wooden gate with a round top');
+    const controls = await page.evaluate(() => ({ files: document.querySelectorAll('input[type="file"]').length, inReply: document.querySelectorAll('[data-ask-reply] input[type="file"]').length, buttons: Array.from(document.querySelectorAll('[data-ask-reply] button, [data-ask-reply] [role=button], [aria-label*="photo" i], [aria-label*="Attach" i], [aria-label*="picture" i]')).map(b => ((b.getAttribute('aria-label') ?? '') + '|' + (b.textContent ?? '')).trim().replace(/\s+/gu, ' ').slice(0, 40)).slice(0, 14) }));
+    say('NOTE', 'row 4b the controls near the answer box', JSON.stringify(controls));
+    if (controls.files === 0) { await shot('row4b-no-control'); row('4b', 'NOT SEEN', 'the answer box offers no picture control the rig could find (no file input on the page)', JSON.stringify(controls)); return; }
+    const fileInput = page.locator('[data-ask-reply] input[type="file"], input[type="file"]').first();
+    await fileInput.setInputFiles({ name: 'gate.png', mimeType: 'image/png', buffer: TINY_PNG });
+    await sleep(1_000);
+    await shot('row4b-typed');
+    const sends = await page.getByRole('button', { name: /^send/iu }).evaluateAll(bs => bs.map(b => (b.getAttribute('aria-label') ?? '') + '|' + (b.textContent ?? '') + '|disabled=' + String((b as HTMLButtonElement).disabled)));
+    say('NOTE', 'row 4b the Send buttons on the page', sends.join(' ; '));
+    await page.getByRole('button', { name: /^send/iu }).first().click({ timeout: 8_000 });
+    const refusedWords = /An answer is words only[^.]*\.[^.]*\./u.exec(await bodyText())?.[0] ?? '';
+    const keep = await page.evaluate(() => { const box = document.querySelector('.fy-composer-input-layer textarea, .fy-composer-input-layer [contenteditable="true"], .fy-composer-input-layer [role="textbox"], .fy-composer textarea') as (HTMLTextAreaElement & HTMLElement) | null; return { words: box === null ? 'NO BOX' : (box.value ?? box.innerText ?? '').replace(/\s+/gu, ' '), itemOpen: /Draw the garden gate/u.test(document.body.innerText), fileChipStays: /gate\.png/u.test(document.body.innerText), url: location.pathname.slice(-40) }; });
+    say('NOTE', 'row 4b after the refusal: words in the box, item open, file chip', JSON.stringify(keep));
+    say('NOTE', 'row 4b the words under the box right after Send', refusedWords === '' ? '(none)' : refusedWords);
+    for (const s of [5, 20, 35]) { await sleep(s === 5 ? 5_000 : 15_000); await queueDump(`row 4b ${s === 5 ? 5 : s === 20 ? 20 : 55} s after the answer`); say('NOTE', `row 4b the page ${s === 5 ? 5 : s === 20 ? 20 : 55} s after the answer`, (await chatUserRows()) + ' || ' + (await bodyText()).slice(0, 300)); await shot('row4b-after-' + s); }
+    say('NOTE', 'row 4b what the ferret got', (await ferretRows()).slice(-4).join(' || ').slice(0, 600));
+    // the way the red sentence names: the same picture and words, but as a MESSAGE ("Not about <item>: send a plain message")
+    let viaMessage = 'not tried';
+    if (refusedWords !== '') {
+      const plain = page.locator('[aria-label^="Not about"], [title^="Not about"]').first();
+      say('NOTE', 'row 4b the plain-message control', String(await plain.count()) + ' ' + (await plain.evaluate(b => (b.getAttribute('aria-label') ?? '') + '|' + (b.textContent ?? '')).catch(() => '?')));
+      say('NOTE', 'row 4b the plain-message control is a', await plain.evaluate(b => `${b.tagName} role=${b.getAttribute('role')} pressed=${b.getAttribute('aria-pressed')} checked=${b.getAttribute('aria-checked')}`).catch(() => 'not found'));
+      say('NOTE', 'row 4b the plain-message control box', JSON.stringify(await plain.evaluate(b => { const r = b.getBoundingClientRect(); const s = getComputedStyle(b); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), vis: s.visibility, disp: s.display, op: s.opacity, parent: (b.parentElement?.outerHTML ?? '').slice(0, 260) }; }).catch(() => 'not found')));
+      await plain.click({ timeout: 5_000, force: true }).catch(() => undefined);
+      await sleep(500);
+      say('NOTE', 'row 4b the plain-message control after the press', await plain.evaluate(b => `role=${b.getAttribute('role')} pressed=${b.getAttribute('aria-pressed')} checked=${b.getAttribute('aria-checked')}`).catch(() => 'not found'));
+      await sleep(1_000);
+      say('NOTE', 'row 4b after the plain-message control', (await bodyText()).slice(-400));
+      await shot('row4b-plain-message-mode');
+      await page.getByRole('button', { name: /^send/iu }).first().click({ timeout: 6_000 }).catch(() => undefined);
+      await sleep(6_000);
+      await queueDump('row 4b 6 s after sending it as a message');
+      viaMessage = await chatUserRows();
+      say('NOTE', 'row 4b the chat after sending it as a message', viaMessage);
+      if (!/gate/u.test(viaMessage)) {
+        // the person's own way: close the item, the words and the file stay in the chat's box; press Send there
+        await page.keyboard.press('Escape'); await sleep(1_500);
+        say('NOTE', 'row 4b after closing the item: words in the box and file chip', JSON.stringify(await page.evaluate(() => ({ url: location.pathname.slice(-30), box: ((document.querySelector('.fy-composer textarea, .fy-composer-input-layer textarea, [role=textbox]') as HTMLTextAreaElement | null)?.value ?? '?'), chip: /gate\.png/u.test(document.body.innerText) }))));
+        await shot('row4b-item-closed');
+        await page.getByRole('button', { name: /^send/iu }).first().click({ timeout: 6_000 }).catch(() => undefined);
+        await sleep(7_000);
+        await queueDump('row 4b 7 s after Send in the chat, item closed');
+        await gotoPage(chatUrl(), 6_000);
+        viaMessage = 'closing the item then Send: ' + (await chatUserRows());
+        say('NOTE', 'row 4b the chat after closing the item and sending', viaMessage);
+        await shot('row4b-as-message');
+      }
+    }
+    const look = async (when: string) => {
+      await gotoPage(chatUrl(), 6_000);
+      const r = await page.evaluate(() => { const e = Array.from(document.querySelectorAll('[data-transcript-kind="user"]')).filter(x => /garden gate|wooden gate|gate/iu.test((x as HTMLElement).innerText)).at(-1) as HTMLElement | undefined; return e === undefined ? { found: false } : { found: true, imgs: e.querySelectorAll('img').length, text: e.innerText.replace(/\s+/gu, ' ').slice(0, 220), pathy: /\.(png|jpe?g)\b|\/state\/|\/tmp\/|attachments\//iu.test(e.innerText) }; });
+      say('NOTE', 'row 4b ' + when, JSON.stringify(r));
+      await shot('row4b-' + when.replace(/\W+/gu, '-'));
+      return r as { found: boolean; imgs?: number; pathy?: boolean };
+    };
+    const a = await look('first look'); const b = await look('after loading the page anew');
+    const ok = (x: { found: boolean; imgs?: number; pathy?: boolean }) => x.found && (x.imgs ?? 0) > 0 && x.pathy !== true;
+    row('4b', refusedWords !== '' ? (keep.words.includes('wooden gate') && keep.itemOpen ? 'SEEN' : 'WRONG') : ok(a) && ok(b) ? 'SEEN' : 'WRONG', refusedWords === '' ? 'reply card with title, answer and the picture' : 'an answer with a picture is refused with a clear sentence, as on LIVE: "' + refusedWords + '"; nothing sent; as a plain message instead: ' + viaMessage.slice(0, 300) + ' | after the refusal: ' + JSON.stringify(keep), JSON.stringify({ a, b }));
+  });
+
+  // ROW 5: the ferret updates the same item and ticks something off: it stays asleep; a NEW question comes back
+  if (want('5')) await rowRun('5', async () => {
+    const q = await world.adminCall('GET', '/v1/questions');
+    say('NOTE', 'row 5 open questions now', q.text.slice(0, 300));
+    const mine = ids.c3 ?? ids.c1;
+    const edit = await asTalk('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'edit', id: mine, why: 'Rewritten words from the ferret, same question.' });
+    say('NOTE', 'row 5 the ferret edits the answered item', `${edit.status} ${edit.text.slice(0, 240)}`);
+    const tick = await asTalk('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'progress', id: mine, step: 0, done: true });
+    say('NOTE', 'row 5 the ferret ticks a step', `${tick.status} ${tick.text.slice(0, 240)}`);
+    await sleep(5_000);
+    await gotoPage(agendaUrl());
+    const asleep = !(await bodyText()).includes('Name the garden gnome');
+    await shot('row5-after-edit');
+    await raise('c5', 'Pick the lantern colour', { why: 'The boat needs a lantern.', premise: 'Night sailing is planned.', context: 'Only colour is open.', howToResolve: 'Which colour?', ask: { kind: 'multiple-choice', options: [{ label: 'Red' }, { label: 'Teal' }] } });
+    await sleep(3_000);
+    await gotoPage(agendaUrl());
+    const back = (await bodyText()).includes('Pick the lantern colour');
+    await shot('row5-new-question');
+    row('5', asleep && back ? 'SEEN' : 'WRONG', 'answered item stays asleep after the ferret edits/ticks it; a NEW question comes', `asleep=${asleep} newQuestionShown=${back} edit=${edit.status} tick=${tick.status}`);
+  });
+
+  // ROW 6: a topic exists, no item is open: the agenda counts 0
+  if (want('6')) await rowRun('6', async () => {
+    const t = await world.adminCall('GET', '/v1/topics');
+    say('NOTE', 'row 6 topics', `${t.status} ${t.text.slice(0, 300)}`);
+    await gotoPage(agendaUrl());
+    say('NOTE', 'row 6 agenda page', (await bodyText()).slice(0, 300));
+    row('6', 'NOT SEEN', 'needs every item answered first and a topic left standing; read the NOTE lines above (topics list and the agenda head)', `topics HTTP ${t.status}`);
+  });
+
+  // ROW 8: runtime with a working login: its real name, never "Claude · Sign in"
+  if (want('8')) await rowRun('8', async () => {
+    await gotoPage(`${base()}/new`, 4_000);
+    const chooser = await bodyText();
+    say('NOTE', 'row 8 the New ferret page', chooser.slice(0, 900));
+    await shot('row8-new-ferret');
+    const chooser2 = await chooserText();
+    say('NOTE', 'row 8 after opening the chooser', chooser2.slice(0, 900));
+    await shot('row8-chooser-open');
+    await gotoPage(`${base()}/settings`, 3_000);
+    await page.getByText(/Agents and tools/u).last().click({ timeout: 4_000 }).catch(() => undefined);
+    await sleep(2_000);
+    const settings = await bodyText();
+    say('NOTE', 'row 8 Settings, Agents and tools', settings.slice(0, 900));
+    await shot('row8-settings');
+    const all = chooser + ' ' + chooser2 + ' ' + settings;
+    const bad = /Claude\s*[·•.-]\s*Sign in/iu.test(all);
+    const names = /claude-default|Claude Code|claude/iu.test(all);
+    row('8', bad ? 'WRONG' : names ? 'SEEN' : 'NOT SEEN', bad ? '"Claude · Sign in" stands somewhere' : names ? 'a runtime name stands with no "Claude · Sign in" on the New ferret page, the chooser or Settings' : 'no runtime name found on the pages I read; see the NOTE lines', all.slice(0, 200));
+  });
+
+  // ROW 9: add a login and a runtime in a second window; the first window shows it with no reload
+  if (want('9')) await rowRun('9', async () => {
+    await gotoPage(`${base()}/new`, 4_000);
+    const before = await chooserText();
+    say('NOTE', 'row 9 the chooser before', before.slice(-500));
+    await page.keyboard.press('Escape');
+    const put = async (path: string, text: string) => {
+      const cur = await world.adminCall('GET', `/v1/config/file?path=${encodeURIComponent(path)}`);
+      let etag: string | undefined; try { etag = (JSON.parse(cur.text) as { etag?: string }).etag; } catch { /* new file */ }
+      return await world.adminCall('PUT', '/v1/config/file', { path, text, ...(etag === undefined ? {} : { etag }) });
+    };
+    const l = await put('logins/walk2.yaml', 'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:BN_TALK_TOKEN}\n');
+    const r = await put('runtimes/walk2-rt.yaml', 'login: walk2\nprofile: plain\n');
+    say('NOTE', 'row 9 the second window adds a login and a runtime', `login ${l.status}, runtime ${r.status}`);
+    const st = await world.adminCall('GET', '/v1/config/status');
+    try { for (const held of ((JSON.parse(st.text) as { pending?: { path: string; etag: string }[] }).pending ?? [])) if (/walk2/u.test(held.path)) await world.adminCall('POST', '/v1/config/confirm', { path: held.path, etag: held.etag }); } catch { /* nothing held */ }
+    await sleep(12_000);
+    const after = await chooserText();
+    say('NOTE', 'row 9 the chooser after, same window, no reload', after.slice(-500));
+    await shot('row9-first-window');
+    const needs = (t: string) => /(\d+) needs? setup/iu.exec(t)?.[1] ?? '?';
+    await gotoPage(`${base()}/new`, 5_000);
+    const anew = await bodyText();
+    say('NOTE', 'row 9 after loading the page anew', anew.slice(0, 700));
+    const liveCount = needs(before) !== needs(after) && needs(after) !== '?';
+    const shown = (/walk2/iu.test(after) && !/walk2/iu.test(before)) || liveCount;
+    row('9', shown ? 'SEEN' : 'WRONG', 'the new runtime walk2-rt shows in the OPEN first window without loading the page (chooser)', `runtime tile says "${needs(before)} need setup" before, "${needs(after)}" in the SAME open window 12 s after (no reload), "${needs(anew)}" after loading anew; the name walk2 stands there: ${/walk2/iu.test(after)}; login HTTP ${l.status}, runtime HTTP ${r.status}; the rig login uses an environment token, so no runtime can START and the tile only counts it`);
+  });
+
+  // ROW 10: the list of tools with Chrome missing: Chrome and Antigravity with what they are for and one press to install (NOT pressed)
+  if (want('10')) await rowRun('10', async () => {
+    await gotoPage(`${base()}/settings/onboarding/tools`, 5_000);
+    const t = await bodyText();
+    say('NOTE', 'row 10 Computer tools (Settings, onboarding/tools)', t.slice(0, 2200));
+    const btn = await page.evaluate(() => Array.from(document.querySelectorAll('button, a')).map(b => (b.textContent ?? '').trim().replace(/\s+/gu, ' ').slice(0, 40)).filter(x => /install|chrome|antigravity|check/iu.test(x)));
+    say('NOTE', 'row 10 the buttons about tools', btn.join(' ; '));
+    await shot('row10-tools');
+    const installs = await page.getByRole('button', { name: /install/iu }).count();
+    row('10', /Chrome/u.test(t) && /Antigravity/u.test(t) && installs > 0 ? 'SEEN' : /Chrome|Antigravity/u.test(t) ? 'WRONG' : 'NOT SEEN', 'Chrome and Antigravity listed with what they are for and an Install button (not pressed)', `install buttons ${installs}; ${t.slice(0, 500)}`);
+  });
+
+  // ROW 11: two computers, one switched off: needs a second linked computer
+  row('11', 'NOT SEEN', 'needs a second linked computer that is switched off; my rig has one daemon and no linked second machine');
+
+  // ROW 17: open a "Got it" item at 390 and 1280: nothing below the answer, button not too tall, full width, "What changed" moved away
+  if (want('17')) await rowRun('17', async () => {
+    await raise('gi', 'The kettle is on', { kind: 'info', why: 'Tea is ready.', premise: 'The kettle clicked off.', context: 'Nothing is needed.', howToResolve: 'Nothing to decide.' });
+    for (const [w, h] of [[390, 844], [1280, 800]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await gotoPage(agendaUrl());
+      await page.getByRole('button', { name: /^Updates/u }).first().click({ timeout: 4_000 }).catch(() => undefined);
+      await sleep(800);
+      await openItem('The kettle is on');
+      await shot(`row17-${w}`);
+      say('NOTE', `row 17 the whole item at ${w}`, await bodyText());
+      const m = await page.evaluate(() => { const b = Array.from(document.querySelectorAll('button')).find(x => /^got it/iu.test((x.textContent ?? '').trim())) as HTMLElement | undefined; const r = b?.getBoundingClientRect(); return { text: document.body.innerText.replace(/\s+/gu, ' ').slice(0, 600), buttonH: r === undefined ? -1 : Math.round(r.height), buttonW: r === undefined ? -1 : Math.round(r.width), vw: window.innerWidth }; });
+      const t = m.text;
+      const bad = /After you reply: Nothing more|Or answer in your own words below|What changed/u.test(t);
+      row('17', bad || m.buttonH < 0 || m.buttonH > 64 ? 'WRONG' : 'SEEN', `Got it item at ${w} wide`, `buttonH ${m.buttonH}px, buttonW ${m.buttonW}px of ${m.vw}; leftover words: ${bad ? 'YES' : 'none'}; ${t.slice(0, 260)}`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+  });
+
+  // ROW 18: "Later" where the ferret refuses it: said ONCE on its row (needs the item to refuse Later)
+  if (want('18')) await rowRun('18', async () => {
+    await gotoPage(agendaUrl());
+    row('18', 'NOT SEEN', 'I found no way to make the daemon refuse Later on an item in this rig (the refusal exists only while a round attempt is out); the plain Later press on a normal item is the agenda walk row put-off', '');
+  });
+
+  // ROW 19: "What is left" of a login made in the terminal: a number or "Not known yet", never 0 (first page, 390 and 1280)
+  if (want('19')) await rowRun('19', async () => {
+    const put = async (path: string, text: string) => {
+      const cur = await world.adminCall('GET', `/v1/config/file?path=${encodeURIComponent(path)}`);
+      let etag: string | undefined; try { etag = (JSON.parse(cur.text) as { etag?: string }).etag; } catch { /* new file */ }
+      return await world.adminCall('PUT', '/v1/config/file', { path, text, ...(etag === undefined ? {} : { etag }) });
+    };
+    const made = [];
+    for (const name of ['termlogin', 'termlogin2']) {
+      made.push((await put(`logins/${name}.yaml`, 'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:BN_TALK_TOKEN}\n')).status);
+      made.push((await put(`runtimes/${name}-rt.yaml`, `login: ${name}\nprofile: plain\n`)).status);
+    }
+    const st = await world.adminCall('GET', '/v1/config/status');
+    try { for (const held of ((JSON.parse(st.text) as { pending?: { path: string; etag: string }[] }).pending ?? [])) if (/termlogin/u.test(held.path)) await world.adminCall('POST', '/v1/config/confirm', { path: held.path, etag: held.etag }); } catch { /* nothing held */ }
+    await sleep(8_000);
+    const lg = await world.adminCall('GET', '/v1/logins');
+    say('NOTE', 'row 19 the logins as the daemon reads them', lg.text.replace(/\s+/gu, ' ').slice(0, 900));
+    const seen: string[] = [];
+    let zero = false; let any = false;
+    for (const [w, h] of [[390, 844], [1280, 800]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await gotoPage(base(), 9_000);
+      await page.mouse.wheel(0, 900);
+      await sleep(1_000);
+      const t = await bodyText();
+      const at = t.search(/What is left|No usage data|Not known yet/iu);
+      const snippet = at < 0 ? '(no "What is left" on the first page)' : t.slice(Math.max(0, at - 60), at + 360);
+      if (at >= 0) any = true;
+      if (/What is left[^.]{0,80}\b0\b(?!\.)/iu.test(t) || /What is left[\s\S]{0,40}\$0(\.00)?\b/iu.test(t)) zero = true;
+      const heads = await page.evaluate(() => Array.from(document.querySelectorAll('h1,h2,h3,[role=heading],summary')).map(h => (h.textContent ?? '').trim().replace(/\s+/gu, ' ').slice(0, 40)).join(' ; '));
+      say('NOTE', `row 19 Home headings at ${w}`, heads + ' || ' + t.slice(0, 700));
+      seen.push(`${w}: ${snippet}`);
+      await shot(`row19-${w}`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    say('NOTE', 'row 19 first page text near "What is left"', seen.join(' || '));
+    row('19', !any ? 'NOT SEEN' : zero ? 'WRONG' : 'SEEN', 'What is left of terminal logins: a number or "Not known yet", never 0', `config HTTP ${made.join(',')}; ${seen.join(' || ')} | NOTE I cannot give a login a made-up answer of the usage read (no stub of the provider's usage page offline): only the "nothing known" case is shown`);
+  });
+
+  console.log(`ROW ALL | console errors: ${[...new Set(consoleErrors)].slice(0, 6).join(' ; ')}`);
+  expect(true).toBe(true);
+});
