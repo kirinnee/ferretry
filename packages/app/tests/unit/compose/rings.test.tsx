@@ -1,0 +1,61 @@
+import { describe, expect, test } from 'bun:test';
+import { render } from '@ferretry/app/testing';
+import {
+  ContextRingFallback,
+  ComposerRingsProvider,
+  RingsGroup,
+  ringNumber,
+  ringTone,
+  useComposerRings,
+} from '../../../src/compose/rings.tsx';
+
+const context = { usedTokens: 100_000, windowTokens: 200_000, percent: 50, at: '2026-12-26T20:00:00.000Z' };
+
+function Claimer() {
+  useComposerRings();
+  return null;
+}
+
+describe('rings', () => {
+  test('tones and numbers', () => {
+    expect(ringTone(69.4)).toBe('ok');
+    expect(ringTone(70)).toBe('warn');
+    expect(ringTone(90)).toBe('err');
+    expect(ringTone(undefined)).toBe('ok');
+    expect(ringNumber(undefined)).toBe('unknown');
+    expect(ringNumber(34.4)).toBe('34%');
+  });
+
+  test('the composer draws its own context ring until a panel claims the place', () => {
+    const alone = render(
+      <ComposerRingsProvider context={context}>
+        <ContextRingFallback />
+      </ComposerRingsProvider>,
+    );
+    expect(alone.root.findAllByProps({ 'data-context-ring': '' }).length).toBeGreaterThan(0);
+    const claimed = render(
+      <ComposerRingsProvider context={context}>
+        <Claimer />
+        <ContextRingFallback />
+      </ComposerRingsProvider>,
+    );
+    expect(claimed.root.findAllByProps({ 'data-context-ring': '' })).toHaveLength(0);
+  });
+
+  test('a press opens one sheet with a line for every ring', () => {
+    const tree = render(
+      <RingsGroup
+        note="work login · read 2 min ago"
+        rings={[
+          { key: '5h', word: '5 h', short: '5h', percent: 34 },
+          { key: 'week', word: 'week', short: 'wk' },
+        ]}
+      />,
+    );
+    expect(tree.root.findAllByProps({ role: 'dialog' })).toHaveLength(0);
+    tree.root.findAllByType('button')[0]?.props.onClick({ currentTarget: null });
+    expect(tree.root.findAllByProps({ role: 'dialog' })).toHaveLength(1);
+    expect(tree.root.findAllByProps({ className: 'fy-rings-sheet__line' })).toHaveLength(2);
+    expect(JSON.stringify(tree.toJSON())).toContain('read 2 min ago');
+  });
+});

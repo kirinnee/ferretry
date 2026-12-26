@@ -576,6 +576,7 @@ export * from './compose/step-page-frame.tsx';
 export * from './compose/step-progress.tsx';
 export * from './compose/context-readout.ts';
 export * from './compose/context-ring.tsx';
+export * from './compose/rings.tsx';
 export * from './compose/use-location-share.ts';
 export * from './compose/composer-draft.ts';
 export { type DevicePreference, devicePreference } from './storage/device-preference.ts';
