@@ -72,6 +72,17 @@ test('an ended file is reduced to its ended facts, again without its tokens', as
   expect(JSON.stringify(read)).not.toContain('fake-');
 });
 
+test('a file that is half written (no JSON) is found, says nothing about the sign-in, and carries no digest', async () => {
+  const { roots, userHome, file } = await world();
+  await writeFile(file, '{"claudeAiOauth":{"accessToken":"fake-half-writ', { mode: 0o600 });
+  const read = await readHostClaudeCredential(roots, userHome);
+  expect(read.outcome).toBe('found');
+  // No digest: which sign-in it is cannot be told, so no number is tied to it and nothing is written for it.
+  expect(read).not.toHaveProperty('signIn');
+  expect(read).not.toMatchObject({ facts: { shape: { kind: 'tokens' } } });
+  expect(JSON.stringify(read)).not.toContain('fake-');
+});
+
 test('a missing file is absent (macOS keeps the login in the keychain)', async () => {
   const { roots, userHome } = await world();
   expect(await readHostClaudeCredential(roots, userHome)).toEqual({ outcome: 'absent' });
