@@ -19,7 +19,13 @@ const settle = async (): Promise<void> => {
 
 /** A machine whose answers a test changes, and a clock that moves only when the test looks again. */
 function page(first: unknown) {
-  const world = { answer: first, pressAnswer: door({ running: true }) as unknown, pressed: 0, now: 0 };
+  const world = {
+    answer: first,
+    pressAnswer: door({ running: true }) as unknown,
+    pressed: 0,
+    now: 0,
+    givenUp: undefined as AbortSignal | undefined,
+  };
   let next: (() => void) | undefined;
   const answer = async (value: unknown): Promise<unknown> => {
     if (value instanceof Error) throw value;
@@ -27,8 +33,9 @@ function page(first: unknown) {
   };
   const store = new UpdateDoorStore({
     read: async () => await answer(world.answer),
-    press: async () => {
+    press: async givenUp => {
       world.pressed += 1;
+      world.givenUp = givenUp;
       return await answer(world.pressAnswer);
     },
     later: work => {
@@ -39,7 +46,7 @@ function page(first: unknown) {
     },
     now: () => world.now,
   });
-  store.start();
+  const leave = store.start();
   const look = async (after = 3_000): Promise<void> => {
     world.now += after;
     const work = next;
@@ -47,7 +54,7 @@ function page(first: unknown) {
     work?.();
     await settle();
   };
-  return { store, world, look, waiting: () => next !== undefined };
+  return { store, world, look, leave, waiting: () => next !== undefined };
 }
 const GONE = new Error('not reachable');
 
@@ -98,11 +105,69 @@ describe('one press on a machine that is behind', () => {
     await store.press();
     expect(store.view()).toMatchObject({
       phase: 'open',
-      note: 'You did not confirm that it is you, so nothing was changed.',
+      note: 'You did not confirm that it is you, so nothing was changed. On the computer itself, fy update does the same.',
     });
     world.pressAnswer = new Error('this computer is updated by hand.');
     await store.press();
     expect(store.view().note).toBe('The update did not start: this computer is updated by hand.');
+  });
+
+  test('a browser that is never asked for a passkey does not wait for ever: after ten seconds the command is named', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    let answer: (value: unknown) => void = () => undefined;
+    world.pressAnswer = new Promise(resolve => {
+      answer = resolve;
+    });
+    const pressed = store.press();
+    expect(updateNowWords(store.view())).toBe('Confirm that it is you.');
+    await look(10_000);
+    expect(updateNowWords(store.view())).toBe(
+      'Does nothing ask you here? Then run fy update in a terminal on the computer.',
+    );
+    // A passkey given after that still starts the update.
+    answer(door({ running: true }));
+    await pressed;
+    expect(store.view()).toMatchObject({ phase: 'updating', slow: false });
+    expect(world.givenUp?.aborted).toBe(false);
+  });
+
+  test('the wait for a passkey ends by itself after two minutes, and a passkey that comes after all starts nothing', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    let answer: (value: unknown) => void = () => undefined;
+    world.pressAnswer = new Promise(resolve => {
+      answer = resolve;
+    });
+    const pressed = store.press();
+    await look(10_000);
+    await look(110_000);
+    await pressed;
+    expect(store.view()).toMatchObject({
+      phase: 'open',
+      slow: false,
+      note: 'You did not confirm that it is you, so nothing was changed. On the computer itself, fy update does the same.',
+    });
+    // The client sends nothing for a call whose signal is aborted; the store takes no late answer either.
+    expect(world.givenUp?.aborted).toBe(true);
+    answer(door({ running: true }));
+    await settle();
+    expect(store.view().phase).toBe('open');
+    // And the button works again.
+    world.pressAnswer = door({ running: true });
+    await store.press();
+    expect([store.view().phase, world.pressed]).toEqual(['updating', 2]);
+  });
+
+  test('pressed, the page left while the passkey is asked for: the press is given up', async () => {
+    const { store, world, leave } = page(door());
+    await settle();
+    world.pressAnswer = new Promise(() => undefined);
+    void store.press();
+    expect(world.givenUp?.aborted).toBe(false);
+    leave();
+    // An aborted call is never sent again, whatever is confirmed later (`passkey-retry.test.ts`).
+    expect(world.givenUp?.aborted).toBe(true);
   });
 
   test('five minutes without an end is said, and it goes on looking', async () => {

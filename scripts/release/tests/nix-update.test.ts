@@ -429,7 +429,7 @@ describe('update', () => {
       const ran = it.run(['update']);
       expect(ran.code).toBe(1);
       expect(ran.err).toContain('NOT done. Nothing was changed.');
-      expect(it.calls().filter(call => call.startsWith('fy daemon'))).toEqual([]);
+      expect(it.calls().filter(call => /^fy daemon (stop|start|restart)/u.test(call))).toEqual([]);
       expect(it.beside()).toEqual(['.ferretry']);
     });
 

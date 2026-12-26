@@ -28,7 +28,7 @@ set -euo pipefail
 # Functions, against the shell rules' default: `main` keeps a cut download from running, and `finish` is the one way out after
 # Ferretry was stopped. The copy is made as `nix-update.sh` makes it; that file is run from a fixed commit, so nothing is shared.
 
-NIX_UPDATE="https://raw.githubusercontent.com/kirinnee/ferretry/3ce647bce6cb2c4c6f814645813f440f893e400f/scripts/release/nix-update.sh"
+NIX_UPDATE="https://raw.githubusercontent.com/kirinnee/ferretry/881d52c32f0e6058e6b944e0380fbf0d2c06d59f/scripts/release/nix-update.sh"
 
 fail() {
   echo "❌ $1" >&2
@@ -326,7 +326,8 @@ start_ferretry() {
 }
 
 why_not() {
-  { sed -e 's/\x1b\[[0-9;]*m//g' -e 's/^[^[:alnum:]~/]*//' "${scratch}/start" 2>/dev/null || true; } | awk 'NF { last = $0 } END { print substr(last, 1, 400) }'
+  [ ! -f "${scratch}/start" ] || awk 'NF { last = $0 }
+    END { gsub(/\033\[[0-9;]*m/, "", last); sub(/^[^[:alnum:]~\/]+/, "", last); print substr(last, 1, 400) }' "${scratch}/start"
 }
 
 # The one way out. Ferretry runs, also when it was off before, and only then is said how it ended.

@@ -11,7 +11,7 @@ import {
   nixUpdateWithCopy,
   UPDATE_LINE,
   UPDATE_SCRIPT_COMMIT,
-} from '@ferretry/std';
+} from '../../../packages/std/src/install-lines.ts';
 
 const root = join(import.meta.dir, '../../..');
 const git = (...args: string[]) => {
