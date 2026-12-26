@@ -203,6 +203,8 @@ const resetOfEpisode = (episode: string): number | undefined => {
   const named = /^r(\d+)/u.exec(episode)?.[1];
   return named === undefined ? undefined : Number(named);
 };
+/** A Yes for a login that ended lives as long as the login's own Yes (`loginYes`, forgotten after two days). */
+const ENDED_LOGIN_YES_MS = 48 * 60 * 60_000;
 /** A ferret at its limit that has worked on this long without the limit coming back is past it. */
 const WORKED_ON_PROOF_MS = 5 * 60_000;
 /** How long the next question says that an earlier Yes ran out. */
@@ -1802,9 +1804,8 @@ export class WardenAutoMoveService {
     await this.ports.waits?.update(change);
   }
 
-  /** Whether a limit a Yes was given for is over, from proof only; anything unknown says no (the Yes keeps waiting inside its 60 minutes). */
+  /** Whether a limit a Yes was given for is over, from proof other than its reset (the caller looks at that first); anything unknown says no (the Yes keeps waiting inside its 60 minutes). */
   private async limitIsOver(id: string, wait: ApprovedWait, config: WardenConfig, nowMs: number): Promise<boolean> {
-    if (wait.resetsAt !== undefined && nowMs >= wait.resetsAt) return true;
     if (wait.near === true) {
       // A ferret near its limit that works (a job ended, so it started a turn) or whose number is unknown proves nothing: only a young number under the threshold does.
       const facts = await this.ports.facts();
@@ -1871,7 +1872,8 @@ export class WardenAutoMoveService {
       if (file.waits[subject.id] !== undefined) throw new Error('it already waits to be moved for a Yes you gave');
       return { ...file, waits: { ...file.waits, [subject.id]: entry } };
     });
-    const detail = `Your Yes is taken. It moves to ${target.wrapper} as soon as its background jobs end (at most ${String(APPROVED_WAIT_MINUTES)} minutes): ${jobList(jobs)}.`;
+    // For a login that ended there is no time limit: the Yes holds for all its ferrets, and they can do nothing else.
+    const detail = `Your Yes is taken. It moves to ${target.wrapper} as soon as its background jobs end${subject.trigger === 'login_ended' ? '' : ` (at most ${String(APPROVED_WAIT_MINUTES)} minutes)`}: ${jobList(jobs)}.`;
     return { ...this.hold(subject, memory, nowMs, 'waits_for_jobs', detail), moved: false, waiting: true };
   }
 
@@ -1966,7 +1968,7 @@ export class WardenAutoMoveService {
           } else
             await finish(
               agent === wait.from
-                ? `The daemon stopped while it was moving it to ${wait.to}, and it is still on ${wait.from}. The Warden will not try that move again by itself. You can move it yourself: fy ferret move ${id} -a ${wait.to}`
+                ? `It is not known whether the move to ${wait.to} was finished (the daemon stopped, or the move timed out); it is still on ${wait.from}. The Warden will not try that move again by itself. You can move it yourself: fy ferret move ${id} -a ${wait.to}`
                 : `Its move to ${wait.to} was cancelled: a person moved it to ${agent}.`,
             );
           continue;
@@ -1977,7 +1979,19 @@ export class WardenAutoMoveService {
         }
         const base = wait.episode.replace(/-w\d+$/u, '');
         const before = file.ranOut[id];
-        if (nowMs - wait.at >= APPROVED_WAIT_MINUTES * 60_000) {
+        if (wait.trigger === 'login_ended') {
+          // A Yes for a login that ENDED is for every ferret of it, and a ferret on a dead login can do nothing else: it waits for its jobs with no
+          // 60 minutes. It ends only with the Yes of the login itself (48 hours), a No, a person's move, or the login signed in again.
+          if (nowMs - wait.at >= ENDED_LOGIN_YES_MS) {
+            await finish(`Your Yes to moving it to ${wait.to} is over after 48 hours. The Warden asks you again.`, {
+              episode: base,
+              at: nowMs,
+              count: before?.episode === base ? before.count + 1 : 1,
+              over: true,
+            });
+            continue;
+          }
+        } else if (nowMs - wait.at >= APPROVED_WAIT_MINUTES * 60_000) {
           const jobs = await this.ports.blockingJobs(id).catch(() => [] as readonly AgentJob[]);
           await finish(
             `Your Yes to moving it to ${wait.to} ran out after ${String(APPROVED_WAIT_MINUTES)} minutes${jobs.length === 0 ? '' : `: its background jobs still run (${jobList(jobs)})`}. The Warden asks you again.`,
@@ -1997,10 +2011,12 @@ export class WardenAutoMoveService {
         }
         if (wait.trigger === 'rate_limited') {
           const here = atLimit.has(id) || subjects.some(each => each.id === id && each.agent === wait.from);
-          if (here) {
+          // The reset is looked at first: a ferret that still reads "rate_limited" after it is resumed by the Warden, never moved for nothing.
+          const resetPassed = wait.resetsAt !== undefined && nowMs >= wait.resetsAt;
+          if (here && !resetPassed) {
             // The limit is there: whatever "worked on" was counted is over.
             if (wait.workedSince !== undefined) await this.markWorked(id, undefined);
-          } else if (await this.limitIsOver(id, wait, config, nowMs)) {
+          } else if (resetPassed || (await this.limitIsOver(id, wait, config, nowMs))) {
             // Over for certain: the reset passed, a young number under the threshold, or five minutes of work. If it comes back in the
             // same episode, the question is a NEW one (the closed ask keeps its key), without words about the 60 minutes.
             await finish(`Its move to ${wait.to} is not needed any more: its limit is over.`, {
@@ -2015,7 +2031,13 @@ export class WardenAutoMoveService {
         // From here nothing else may move it, ask about it or resume it, whatever the checks below say.
         waiting.add(id);
         // A Yes for a ferret near its limit is carried out at a quiet prompt, as the Warden's own near moves are: looked at again when its turn is over.
-        if (wait.near === true && fleet.find(view => view.config.id === id)?.state.turnState !== 'your-turn') continue;
+        // A limit that is FULL now is no near one: nothing waits for a quiet prompt then.
+        if (
+          wait.near === true &&
+          !atLimit.has(id) &&
+          fleet.find(view => view.config.id === id)?.state.turnState !== 'your-turn'
+        )
+          continue;
         // The Warden is switched off: nothing is moved (the time still runs, and ends the Yes above when it is over).
         if (!config.enabled || !config.autoMove.enabled) continue;
         const plan = await this.approvedPlan(
@@ -2025,6 +2047,14 @@ export class WardenAutoMoveService {
         if ('refused' in plan) {
           if (plan.worksAgain === true)
             await finish(`Its move to ${wait.to} is not needed any more: ${wait.from} works again (it is signed in).`);
+          else if (wait.trigger === 'login_ended')
+            // The login of the Yes cannot take it any more: ONE new question, never another login by itself.
+            await finish(`Its move to ${wait.to} cannot go on: ${plan.refused} The Warden asks you once more.`, {
+              episode: base,
+              at: nowMs,
+              count: before?.episode === base ? before.count + 1 : 1,
+              over: true,
+            });
           continue;
         }
         const result = await this.carryOut(
