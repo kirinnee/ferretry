@@ -154,8 +154,8 @@ describe('what keeps the plan and the yes as they were', () => {
   });
 
   it('should ask about a ferret’s own tiny idea unless its topic says "own", and never about the owner’s own wish', async () => {
-    const own = { A7: { autonomy: 'own' } as never };
-    const ask = { A7: { autonomy: 'ask' } as never };
+    const own = { A7: { autonomy: 'own' as const, pinned: [] } };
+    const ask = { A7: { autonomy: 'ask' as const, pinned: [] } };
     const write = async (askedBy: 'person' | 'agent', options: Parameters<typeof workWorld>[1], title?: string) => {
       const task = atSpec(tiny(), {
         askedBy,

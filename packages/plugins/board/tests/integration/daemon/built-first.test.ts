@@ -299,6 +299,9 @@ describe('a lead that builds before its task is at work', () => {
     expect(told).toHaveLength(1);
     expect(told[0]).not.toMatch(/\bloops?\b|\brounds?\b|somebody else/iu);
     expect(told[0]).toContain('fy task spec --template make');
+    // The press settles it: the same work is no second question.
+    await w.turn('go on', [edit('src/card.ts')]);
+    expect(w.items()).toHaveLength(1);
     await w.host.stop();
   });
 

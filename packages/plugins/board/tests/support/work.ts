@@ -73,8 +73,6 @@ export const workWorld = (
     readonly hisPress?: SpecEffects['hisPress'];
     /** Loop or no loop as an older build kept it (`loops.json`), in memory. */
     readonly loops?: MemoryLoopDecisions;
-    /** The owner is answering the open plan item just now, so it cannot be taken back. */
-    readonly answeringNow?: true;
     /** Asking about the same version of a plan again fails with this message. */
     readonly askedAnewFails?: string;
     /** Whoever takes part in a task beside its own ferret (`board.course`); absent: nobody. */
@@ -129,7 +127,6 @@ export const workWorld = (
   /** Every topic whose word was ever raised, in any state: closing or answering the agenda never takes it out. */
   const everRaised = new Set<string>();
   /** The plan items that were taken back, for a new one of the same version to take their place. */
-  const takenBack = new Set<SpecApprovalDraft>();
   const asks: SpecAsks = {
     // Asks answers a raise of the same key with the same ask: a repeat is no second question.
     approval: async draft => {
@@ -153,18 +150,9 @@ export const workWorld = (
       const draft = raised.approvals.findLast(
         each => each.task.id === found?.[1] && String(each.version) === found?.[2],
       );
-      if (draft !== undefined && takenBack.has(draft)) return undefined;
       return draft === undefined || raised.withdrawn.includes(entry)
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
-    },
-    takeBack: async entry => {
-      if (options.answeringNow === true) return 'busy';
-      const id = await asks.open(entry);
-      const draft = id === undefined ? undefined : raised.approvals[Number(id.slice(1)) - 1];
-      if (id === undefined || draft === undefined) return undefined;
-      takenBack.add(draft);
-      return { id };
     },
     withdraw: async (entry, reason, note) => {
       if (options.firstWithdrawalLost === true && !lost) {

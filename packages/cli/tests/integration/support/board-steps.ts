@@ -237,13 +237,13 @@ export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: str
     expect(ran.err).not.toMatch(USAGE);
     if (!loops) expect(ran.err + ran.out).toMatch(/off|not (running|available)|turned off|does not have/iu);
   }
-  if (loops) await aTaskNamesNoLoop(fy, id, scratch);
+  if (loops) await aTaskNamesNoLoop(fy, scratch);
   return transcript;
 }
 
-/** Loops on: a ferret's own tiny task whose plan is taken with no word of the owner's. A task is just a task: the answer names no loop to start. */
-async function aTaskNamesNoLoop(fy: RealDaemon['fy'], parent: string, scratch: string): Promise<void> {
-  const made = await fy('fx-lead', [
+/** Loops on: a tiny wish of the owner's, whose plan is taken with no second word of the owner's. A task is just a task: the answer names no loop to start. */
+async function aTaskNamesNoLoop(fy: RealDaemon['fy'], scratch: string): Promise<void> {
+  const made = await fy('owner', [
     'task',
     'new',
     'Badge corner',
@@ -253,8 +253,8 @@ async function aTaskNamesNoLoop(fy: RealDaemon['fy'], parent: string, scratch: s
     'Round the corner of the badge.',
     '--ask-source',
     'https://example.test/chat/5',
-    '--parent',
-    parent,
+    '--assignee',
+    'fx-lead',
     '--json',
   ]);
   expect(made.code, made.err).toBe(0);

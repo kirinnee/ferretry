@@ -155,11 +155,6 @@ export interface SpecAsks {
   raised(entry: string): Promise<boolean>;
   /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
   open(entry: string): Promise<string | undefined>;
-  /**
-   * Takes the entry's open agenda back, so that no yes can be given to it any more, and answers its id; `undefined` when none is open.
-   * `'busy'`: the owner is answering it, or it was changed just now, and it was left as it is.
-   */
-  takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined>;
 }
 
 /** What stopping running work needs: E6's pause at the end of the round. Absent until E6 lands: the note names who to stop. */
