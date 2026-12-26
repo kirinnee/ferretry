@@ -28,6 +28,7 @@ import {
 } from '../../../contract/index.ts';
 import { agendaListSnapshot, listedBoard } from '../../../contract/snapshot/agenda-list.ts';
 import { ANSWER_ON_ITEM } from '../../../contract/snapshot/agenda-message.ts';
+import { KIND_GONE } from '../../../contract/snapshot/agenda-shape.ts';
 import {
   AgendaConversationPageSchema,
   AgendaConversationQuerySchema,
@@ -98,8 +99,8 @@ export interface AskRouteContext {
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
 const QUESTION_KINDS: ReadonlySet<string> = new Set(['choice', 'yesno', 'form', 'reply', 'review']);
-/** What a ferret may raise with its agenda off: a notice, and what blocks it (a value to type, an approval). */
-const BESIDE_THE_AGENDA: ReadonlySet<AskKind> = new Set<AskKind>(['notice', 'input', 'permission']);
+/** What a ferret may raise with its agenda off: a notice. (What a PROGRAM raises, an approval or a value to type, never comes through this door.) */
+const BESIDE_THE_AGENDA: ReadonlySet<AskKind> = new Set<AskKind>(['notice']);
 /** The kinds of a ferret's own that a near check compares. */
 const NEAR_COMPARED: ReadonlySet<AskKind> = new Set<AskKind>(['choice', 'yesno', 'form', 'reply']);
 
@@ -833,6 +834,13 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     }
     const unplaced = unplacedRefusal(request);
     if (unplaced !== null) throw new NoEffectError(400, unplaced, 'not_shown');
+    // `--kind` (other than a notice) and `--field` are gone for a ferret: the sentence shows the item form.
+    if (
+      caller !== undefined &&
+      request.notice !== true &&
+      ((request.kind !== undefined && request.kind !== 'info') || request.fields !== undefined)
+    )
+      throw new NoEffectError(400, KIND_GONE, 'invalid_request');
     const kind = kindOf(request);
     if (caller !== undefined && !BESIDE_THE_AGENDA.has(kind)) await refuseWhileOff(ctx.agendaOn, caller);
     if (request.ack === false && request.notice !== true)

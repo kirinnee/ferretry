@@ -28,23 +28,29 @@ import { kindOfAsk } from './agenda-task.ts';
  * The refusals a raise that mixes shapes gets, from the CLI and from the daemon alike: each says what was wrong
  * AND the shape to write instead, so a ferret fixes the item in one go.
  */
+/**
+ * What `--kind` and `--field` of `fy agenda add` and `edit` (and the same words in a request body) are answered: one sentence that shows
+ * the item form and the line to type. `--kind info` (a notice) is never refused: `fy notify` goes through the same door.
+ */
+export const KIND_GONE =
+  '--kind and --field are gone. Write the item as a file with a type (todo, choice, form, long-form or got-it) and add it: fy agenda add --file item.yaml (the parts are in docs/agenda.md, "Put: the item as one document"). To ask for a yes: type: choice, options Approve and Deny, and in need exactly what you will do. For a password or a code use terminal_request_input or browser_request_input. A notice stays: fy notify.';
+
 export const AGENDA_SHAPE_ERRORS = {
   severalQuestions:
-    'several questions → write them as a numbered list for the owner to answer in the reply: one --question each, --kind reply; no --option',
+    'several questions → write them as a numbered list for the owner to answer in the reply: one --question each; no --option',
   optionsOnlyChoice:
-    '--option is only for a choice: ONE question, 2–3 options, each explained (--kind choice). Several questions or a mix → one --question each, --kind reply, the owner answers in the reply',
+    '--option is only for a choice: ONE question, 2–3 options, each explained. Several questions or a mix → one --question each, the owner answers in the reply',
   stepsOnlyTodo:
-    '--step is only for a to-do (--kind todo): steps, then Mark as done. Steps AND a question are a mix → put each answer you need in a --question (--kind reply) and the instructions in --body-file',
+    '--step is only for a to-do: steps, then Mark as done. Steps AND a question are a mix → put each answer you need in a --question and the instructions in --body-file',
   todoAsksNothing:
-    'a to-do asks nothing: steps, then Mark as done. To ask something as well → one --question each, --kind reply (the instructions in --body-file)',
-  formNeedsFields:
-    'a form is its --field list: --field "1|one|Which region?|EU: data stays in Europe|US: cheapest" --field "2|yesno|OK to restart?" --field "3|text|Anything else?" (--kind form)',
+    'a to-do asks nothing: steps, then Mark as done. To ask something as well → one --question each (the instructions in --body-file)',
+  formNeedsFields: 'a form is its list of fields: write it as an item with type: form (fy agenda add --file item.yaml)',
   fieldsOnlyForm:
-    '--field is only for a form (--kind form): several structured answers, free text in the reply. One choice → --kind choice with --option; open questions → --kind reply with --question',
+    'fields are only for a form (type: form): several structured answers, free text in the reply. One choice → --option; open questions → --question',
   formAsksInFields:
     'a form asks in its fields: no --question, --option or --step. Anything free-form is one "text" field, answered in the reply box',
   infoAsksNothing:
-    'an info item only tells: no --question, --option or --step; the owner taps Got it. To ask → --kind reply',
+    'an info item only tells: no --question, --option or --step; the owner taps Got it. To ask, write an item with a type (fy agenda add --file item.yaml)',
 } as const;
 
 /**
