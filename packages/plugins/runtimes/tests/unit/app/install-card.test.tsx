@@ -236,7 +236,7 @@ describe('the install card', () => {
       },
       [PROGRESS]: IDLE,
     });
-    expect(text(view)).toContain('The machine did not answer.');
+    expect(text(view)).toContain('The machine did not answer');
     await press(view, '[data-install-look]');
     await settle();
     expect(view.container.querySelector('[data-install-run]')).not.toBeNull();

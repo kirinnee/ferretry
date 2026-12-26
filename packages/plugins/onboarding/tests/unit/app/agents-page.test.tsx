@@ -1095,11 +1095,12 @@ describe('a tool the page knows nothing about yet is never passed over in silenc
     expect(box('codex').checked).toBe(true);
     const saving = held.save?.();
     expect(saving).toBeDefined();
-    await settle(1500);
+    // Renders flush when each settle ends, so the look is moved on in several short steps.
+    for (let step = 0; step < 4; step += 1) await settle(500);
     expect(pageText()).toContain('Looking at whether Codex is on this computer…');
     expect(installs).toEqual([]);
     arrived = true;
-    await settle(3000);
+    for (let step = 0; step < 6; step += 1) await settle(500);
     await saving;
     expect(installs.map(run => run.map(target => target.harness.key))).toEqual([['codex']]);
     expect(pageText()).not.toContain('Looking at whether');

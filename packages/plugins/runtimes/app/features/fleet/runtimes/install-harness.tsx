@@ -142,10 +142,13 @@ export function InstallHarness({
   const mineRunning = running(watch).has(harness);
   const others = [...watch.found].filter(key => key !== harness);
   const elsewhere = !mineRunning && (others.length > 0 || foreign(watch));
+  /** This card started the run that is ending: it tells the caller itself, once it has looked again. */
+  const ownRun = useRef(false);
   const wasRunning = useRef(false);
   useEffect(() => {
     // An install this card did not start has ended: the tool may be here now, and then the caller goes on.
-    if (wasRunning.current && !mineRunning)
+    if (wasRunning.current && !mineRunning && ownRun.current) ownRun.current = false;
+    else if (wasRunning.current && !mineRunning)
       void readPlan().then(next => {
         if (next.kind === 'here') onDone.current(true);
       });
@@ -157,6 +160,7 @@ export function InstallHarness({
   const install = useCallback(async (): Promise<void> => {
     if (plan.kind !== 'runnable' || inFlight.current) return;
     inFlight.current = true;
+    ownRun.current = true;
     setRefusal(undefined);
     setQueued(false);
     fire({ type: 'started', keys: [harness], now: Date.now() });
