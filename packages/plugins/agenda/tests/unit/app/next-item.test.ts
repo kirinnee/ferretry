@@ -42,6 +42,40 @@ describe('the next item', () => {
   });
 });
 
+describe('the next item from a ferret’s chat', () => {
+  // Two ferrets with items: A1 A3 A5 are ferret-1's, A2 A4 A6 ferret-2's.
+  const both = [1, 2, 3, 4, 5, 6].map(n => row(n, { from: n % 2 === 1 ? 'ferret-1' : 'ferret-2' }));
+
+  it('is of THIS ferret only, and never jumps to another one', () => {
+    expect(nextItem(both, 'A1', [], 'ferret-1')?.id as string).toBe('A3');
+    expect(nextItem(both, 'A3', [], 'ferret-1')?.id as string).toBe('A5');
+    expect(nextItem(both, 'A5', [], 'ferret-1')?.id as string).toBe('A1');
+    expect(nextItem(both, 'A2', [], 'ferret-2')?.id as string).toBe('A4');
+  });
+
+  it('is none when this ferret has nothing else, so the page goes back to its chat', () => {
+    expect(
+      nextItem([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' })], 'A1', [], 'ferret-1'),
+    ).toBeUndefined();
+  });
+
+  it('goes on across every ferret when opened from the Inbox, the search or Sort quickly', () => {
+    expect(nextItem(both, 'A1')?.id as string).toBe('A2');
+    expect(nextItem(both, 'A1', [], undefined)?.id as string).toBe('A2');
+  });
+
+  it('keeps what was refused first, but only of this ferret', () => {
+    expect(nextItem(both, 'A1', [{ itemId: 'A4' }, { itemId: 'A5' }], 'ferret-1')?.id as string).toBe('A5');
+  });
+
+  it('holds the chat it all began in for the third item too', () => {
+    const second = searchForNext('?from=chat', 'ferret-1');
+    expect(second).toBe('?from=chat&chat=ferret-1');
+    // The second item may belong to another ferret by its address; the third still answers to the first chat.
+    expect(chatOpenedFrom(searchForNext(second, 'ferret-2'), 'ferret-2')).toBe('ferret-1');
+  });
+});
+
 describe('the address of the next item', () => {
   it('keeps the place and the chat it all began in, and not the last item', () => {
     expect(searchForNext('', 'ferret-1')).toBe('');
