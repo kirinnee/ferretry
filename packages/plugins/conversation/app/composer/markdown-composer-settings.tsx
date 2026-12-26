@@ -50,7 +50,7 @@ const DOCK_LAYOUTS: readonly { readonly value: ComposerDockLayout; readonly labe
   ];
 
 export const DOCK_LAYOUT_EXPLANATION =
-  'On a phone, attach and the mic sit on the left of the box, Send on the right. Stacked and One row never move as you start or stop typing; Auto switches between them, so the buttons move when the first letter goes in. A desktop always keeps them in one row. Kept on this device.';
+  'On a phone, attach and the mic sit on the left of the box, Send on the right. One row puts the text over the whole width with all the buttons in one row under it; Stacked keeps a column of buttons on each side of the text. Both never move as you start or stop typing; Auto switches between side by side and stacked, so the buttons move when the first letter goes in. A desktop always keeps its buttons in one row beside the text. Kept on this device.';
 
 export const VIM_COMPOSER_EXPLANATION =
   'Modal Vim keys — normal and insert — in every editor style, with the mode shown under the message box. Off by default. Leaving insert mode is Escape, which a phone’s on-screen keyboard does not offer, so this is only useful with a physical keyboard (the mode indicator also switches modes).';
