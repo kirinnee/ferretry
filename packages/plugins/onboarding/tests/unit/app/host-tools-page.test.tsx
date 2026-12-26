@@ -1,9 +1,28 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
-import { type HostToolRow, type HostToolsView, HostToolsViewSchema } from '../../../contract/index.ts';
+import type { StepCall } from '../../../contract/index.ts';
+import {
+  type HostToolRow,
+  type HostToolsView,
+  HostToolsViewSchema,
+  type InstallJob,
+  type ToolId,
+  type ToolRow,
+  type ToolsView,
+  ToolsViewSchema,
+} from '../../../contract/index.ts';
 import { stepHarness } from '../../../contract/testing/index.ts';
-import { HostToolsPage } from '../../../app/features/host-tools/host-tools-page.tsx';
-import { hostToolsPage, optionalGapsLine } from '../../../app/features/host-tools/host-tools-model.ts';
+import { optionalGapsLine } from '../../../app/features/host-tools/host-tools-model.ts';
+import { ToolsList } from '../../../app/features/host-tools/tools-list.tsx';
+import {
+  byHandRows,
+  initialTicks,
+  mainLabel,
+  pressIds,
+  showsInFirstRun,
+  titleOf,
+  whatRuns,
+} from '../../../app/features/host-tools/tools-model.ts';
 
 ensureDom();
 
@@ -13,6 +32,286 @@ afterEach(async () => {
   view = undefined;
 });
 
+// ─── the tools page ──────────────────────────────────────────────────────────────────────────────────────────────
+
+const PRELUDE = ['exec </dev/null', "echo '@@begin'"];
+const END = ["echo '@@end'"];
+
+const tool = (over: Partial<ToolRow> & Pick<ToolRow, 'id'>): ToolRow => ({
+  label: over.id,
+  use: `what ${over.id} is for`,
+  need: 'recommended',
+  state: 'missing',
+  get: { command: `one ${over.id} install ${over.id}`, from: [`${over.id} from this system’s own package source`] },
+  ...over,
+});
+const present = (id: ToolId, need: ToolRow['need'] = 'recommended'): ToolRow => ({
+  id,
+  label: id,
+  use: `what ${id} is for`,
+  need,
+  state: 'present',
+});
+const viewOf = (tools: readonly ToolRow[], job?: InstallJob): ToolsView =>
+  ToolsViewSchema.parse({
+    platform: 'linux',
+    manager: 'apt',
+    tools,
+    prelude: PRELUDE,
+    end: END,
+    ...(job ? { job } : {}),
+  });
+
+const tmux = tool({ id: 'tmux', need: 'required' });
+const git = tool({ id: 'git' });
+const gh = tool({ id: 'gh', need: 'extra' });
+const cloudByHand = tool({ id: 'cloudflared', need: 'extra', get: { byHand: 'Follow Cloudflare’s own steps' } });
+
+describe('the tools page decisions', () => {
+  it('the first-run page shows only when a needed or recommended tool is missing; an extra alone never opens it', () => {
+    expect(showsInFirstRun(viewOf([present('tmux', 'required'), gh]))).toBe(false);
+    expect(showsInFirstRun(viewOf([present('tmux', 'required'), git]))).toBe(true);
+    expect(showsInFirstRun(viewOf([tmux]))).toBe(true);
+  });
+
+  it('ticks every needed and recommended tool Ferretry can get, never an extra and never one that has only a line for a terminal', () => {
+    const v = viewOf([tmux, git, gh, cloudByHand, tool({ id: 'chrome', get: { byHand: 'a line' } })]);
+    expect(initialTicks(v)).toEqual(['tmux', 'git']);
+    expect(pressIds(v, ['tmux', 'gh', 'cloudflared', 'chrome'])).toEqual(['tmux', 'gh']);
+  });
+
+  it('says how many tools are missing and what the button does', () => {
+    expect(titleOf(viewOf([tmux]))).toBe('One tool is missing');
+    expect(titleOf(viewOf([tmux, git]))).toBe('A few tools are missing');
+    expect(mainLabel(1)).toBe('Install 1 tool');
+    expect(mainLabel(4)).toBe('Install 4 tools');
+  });
+
+  it('"What runs" is the whole script: the fixed lines, the ticked tools’ lines in order, the fixed end; and where each comes from', () => {
+    const v = viewOf([tmux, git, gh]);
+    const shown = whatRuns(v, ['git', 'tmux']);
+    expect(shown?.lines).toBe(
+      ['exec </dev/null', "echo '@@begin'", 'one tmux install tmux', 'one git install git', "echo '@@end'"].join('\n'),
+    );
+    expect(shown?.from).toEqual([
+      'tmux from this system’s own package source',
+      'git from this system’s own package source',
+    ]);
+    expect(whatRuns(v, [])).toBeUndefined();
+  });
+
+  it('a tool with only a line for a terminal is listed with that line', () => {
+    expect(byHandRows(viewOf([tmux, cloudByHand]))).toEqual([
+      { id: 'cloudflared', label: 'cloudflared', line: 'Follow Cloudflare’s own steps' },
+    ]);
+  });
+});
+
+const lastAct = (calls: readonly StepCall[]) => {
+  const acts = calls.filter(call => call.kind === 'act');
+  const last = acts.at(-1);
+  return last?.kind === 'act' ? last.spec : undefined;
+};
+const wait = async (ms = 40): Promise<void> => {
+  await interact(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms));
+  });
+};
+const text = (): string => view?.container.textContent ?? '';
+
+const job = (state: InstallJob['state'], tools: InstallJob['tools']): InstallJob => ({ id: 'tools-1', state, tools });
+
+describe('ToolsList in the first run', () => {
+  it('skips itself as not-needed, drawing nothing, when only an extra is missing', async () => {
+    const harness = stepHarness();
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () => viewOf([present('tmux', 'required'), gh])}
+        install={async () => job('running', [])}
+      />,
+    );
+    expect(harness.decision).toBe('skipped');
+    expect(harness.skippedWhy).toBe('not-needed');
+    expect(text()).toBe('');
+  });
+
+  it('shows the missing tools, the shell’s button is the press with the count, and "Not now" always works', async () => {
+    const harness = stepHarness();
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () => viewOf([tmux, git, gh])}
+        install={async () => job('running', [])}
+      />,
+    );
+    expect(harness.decision).toBe('shown');
+    expect(text()).toContain('tmux');
+    expect(text()).toContain('what git is for');
+    const act = lastAct(harness.calls);
+    expect(act?.label).toBe('Install 2 tools');
+    expect(act?.quiet?.label).toBe('Not now');
+    act?.quiet?.onClick();
+    expect(harness.count('next')).toBe(1);
+    const said = harness.calls.findLast(call => call.kind === 'say');
+    expect(said?.kind === 'say' ? said.words?.title : '').toBe('A few tools are missing');
+  });
+
+  it('the press sends exactly the ticked ids, shows each row’s own state while it runs and says "Here" only from the machine’s reading', async () => {
+    const harness = stepHarness();
+    const sent: ToolId[][] = [];
+    let reads = 0;
+    const read = async (): Promise<ToolsView> => {
+      reads += 1;
+      if (reads === 1) return viewOf([tmux, git, gh]);
+      if (reads === 2)
+        return viewOf(
+          [tmux, git],
+          job('running', [
+            { id: 'tmux', state: 'installing' },
+            { id: 'git', state: 'waiting' },
+          ]),
+        );
+      return viewOf(
+        [present('tmux', 'required'), present('git')],
+        job('finished', [
+          { id: 'tmux', state: 'here' },
+          { id: 'git', state: 'here' },
+        ]),
+      );
+    };
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={read}
+        install={async ids => {
+          sent.push([...ids]);
+          return job('running', [
+            { id: 'tmux', state: 'waiting' },
+            { id: 'git', state: 'waiting' },
+          ]);
+        }}
+        pollMs={10}
+      />,
+    );
+    await interact(() => lastAct(harness.calls)?.onClick());
+    expect(sent).toEqual([['tmux', 'git']]);
+    await wait(80);
+    expect(lastAct(harness.calls)?.label).toBe('Continue');
+    expect(text()).toContain('Here');
+    expect(view.container.querySelector('[data-testid="tools-list"]')?.getAttribute('data-outcome')).toBe('all-here');
+  });
+
+  it('a tool that did not work keeps its reason and its line, and the button says Try again for that one only', async () => {
+    const harness = stepHarness();
+    const sent: ToolId[][] = [];
+    const finished = job('finished', [
+      { id: 'tmux', state: 'here' },
+      {
+        id: 'git',
+        state: 'failed',
+        why: 'It did not install. The line below is the way to try it in your own terminal.',
+        byHand: 'sudo apt-get install -y git',
+      },
+    ]);
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () => viewOf([present('tmux', 'required'), git], finished)}
+        install={async ids => {
+          sent.push([...ids]);
+          return job('running', [{ id: 'git', state: 'waiting' }]);
+        }}
+        pollMs={10}
+      />,
+    );
+    // a finished job from an earlier press is not shown again; press, then read the finished one
+    await interact(() => lastAct(harness.calls)?.onClick());
+    await wait(60);
+    expect(text()).toContain('Did not work');
+    expect(text()).toContain('sudo apt-get install -y git');
+    const act = lastAct(harness.calls);
+    expect(act?.label).toBe('Try again');
+    await interact(() => act?.onClick());
+    expect(sent.at(-1)).toEqual(['git']);
+  });
+
+  it('without tmux it says that no ferret can start yet', async () => {
+    const harness = stepHarness();
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () =>
+          viewOf([tool({ id: 'tmux', need: 'required', get: { byHand: 'sudo apt-get install -y tmux' } })])
+        }
+        install={async () => job('running', [])}
+      />,
+    );
+    expect(text()).toContain('Without tmux no ferret can start yet.');
+    expect(text()).toContain('sudo apt-get install -y tmux');
+    expect(lastAct(harness.calls)).toBeNull();
+  });
+
+  it('a machine that does not answer says it could not check, claims nothing, and Check again reads again', async () => {
+    const harness = stepHarness();
+    let reads = 0;
+    const read = async (): Promise<ToolsView> => {
+      reads += 1;
+      if (reads === 1) throw new Error('offline');
+      return viewOf([tmux]);
+    };
+    view = await mount(<ToolsList step={harness.host} read={read} install={async () => job('running', [])} />);
+    expect(text()).toContain('Couldn’t check');
+    await interact(() => view?.container.querySelector<HTMLButtonElement>('[data-tools-again]')?.click());
+    expect(reads).toBe(2);
+    expect(text()).toContain('tmux');
+  });
+
+  it('"What runs" stands closed and holds the exact lines', async () => {
+    const harness = stepHarness();
+    view = await mount(
+      <ToolsList step={harness.host} read={async () => viewOf([tmux])} install={async () => job('running', [])} />,
+    );
+    const details = view.container.querySelector<HTMLDetailsElement>('[data-tools-what-runs]');
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain('one tmux install tmux');
+    expect(details?.textContent).toContain("echo '@@begin'");
+  });
+});
+
+describe('ToolsList in Settings', () => {
+  it('says "All tools are here." with Check again when nothing is missing', async () => {
+    view = await mount(
+      <ToolsList
+        read={async () => viewOf([present('tmux', 'required'), present('git')])}
+        install={async () => job('running', [])}
+      />,
+    );
+    expect(text()).toContain('All tools are here.');
+    expect(view.container.querySelector('[data-tools-again]')).not.toBeNull();
+    expect(view.container.querySelector('[data-tools-press]')).toBeNull();
+  });
+
+  it('draws its own button with the count when something is missing, and an extra stands unticked', async () => {
+    const sent: ToolId[][] = [];
+    view = await mount(
+      <ToolsList
+        read={async () => viewOf([present('tmux', 'required'), git, gh])}
+        install={async ids => {
+          sent.push([...ids]);
+          return job('running', [{ id: 'git', state: 'waiting' }]);
+        }}
+      />,
+    );
+    const press = view.container.querySelector<HTMLButtonElement>('[data-tools-press]');
+    expect(press?.textContent).toBe('Install 1 tool');
+    await interact(() => press?.click());
+    expect(sent).toEqual([['git']]);
+  });
+});
+
+// ─── the closing page's line ─────────────────────────────────────────────────────────────────────────────────────
+
 const row = (over: Partial<HostToolRow> & Pick<HostToolRow, 'id'>): HostToolRow => ({
   label: over.id,
   state: 'present',
@@ -20,154 +319,44 @@ const row = (over: Partial<HostToolRow> & Pick<HostToolRow, 'id'>): HostToolRow 
   line: `${over.id} is here.`,
   ...over,
 });
-const viewOf = (tools: readonly HostToolRow[]): HostToolsView =>
+const hostViewOf = (tools: readonly HostToolRow[]): HostToolsView =>
   HostToolsViewSchema.parse({ platform: 'linux', tools });
-
-const tmuxGone = row({
-  id: 'tmux',
-  state: 'missing',
-  needed: 'required',
-  line: 'Claude Code and Codex ferrets need tmux, and it is not on this machine.',
-  fix: 'Install it with `sudo apt install tmux`.',
-});
 const cloudGone = row({
   id: 'cloudflared',
   state: 'missing',
-  line: 'The tunnel carrier needs cloudflared, and it is not on this machine. Relay works without it.',
-  fix: 'Leave it: nothing else changes.',
+  line: 'The tunnel carrier needs cloudflared.',
+  fix: 'Leave it.',
 });
-
-describe('hostToolsPage (the decision)', () => {
-  it('hides when every tool is here', () => {
-    expect(hostToolsPage({ kind: 'view', view: viewOf([row({ id: 'tmux' }), row({ id: 'git' })]) })).toEqual({
-      kind: 'hide',
-    });
-  });
-
-  it('lists a required gap before an optional one', () => {
-    const page = hostToolsPage({ kind: 'view', view: viewOf([cloudGone, tmuxGone]) });
-    expect(page).toMatchObject({ kind: 'show', outcome: 'required' });
-    if (page.kind === 'show') expect(page.rows.map(r => r.id)).toEqual(['tmux', 'cloudflared']);
-  });
-
-  it('an optional-only gap is no page: it is left to the closing page (one line)', () => {
-    expect(hostToolsPage({ kind: 'view', view: viewOf([cloudGone]) })).toEqual({ kind: 'hide' });
-  });
-
-  it('a required tool that could not be checked is shown, not passed over as fine', () => {
-    const page = hostToolsPage({
-      kind: 'view',
-      view: viewOf([row({ id: 'tmux', needed: 'required', state: 'unknown' })]),
-    });
-    expect(page).toMatchObject({ kind: 'show', outcome: 'required' });
-  });
-
-  it('a required gap still lists the optional ones with it', () => {
-    const page = hostToolsPage({ kind: 'view', view: viewOf([cloudGone, tmuxGone]) });
-    expect(page).toMatchObject({ kind: 'show', outcome: 'required' });
-  });
-
-  it('a failed read says it could not check and claims nothing about any tool', () => {
-    const page = hostToolsPage({ kind: 'unreadable' });
-    expect(page).toMatchObject({ kind: 'show', outcome: 'unreadable', rows: [] });
-  });
-});
-
-describe('HostToolsPage', () => {
-  it('skips itself as not-needed, drawing nothing, when nothing is missing', async () => {
-    const harness = stepHarness();
-    view = await mount(<HostToolsPage step={harness.host} read={async () => viewOf([row({ id: 'tmux' })])} />);
-    expect(harness.decision).toBe('skipped');
-    expect(harness.skippedWhy).toBe('not-needed');
-    expect(view.container.textContent).toBe('');
-  });
-
-  it('an optional-only gap passes the page over as not-needed, drawing nothing', async () => {
-    const harness = stepHarness();
-    view = await mount(
-      <HostToolsPage step={harness.host} read={async () => viewOf([cloudGone, row({ id: 'git' })])} />,
-    );
-    expect(harness.decision).toBe('skipped');
-    expect(harness.skippedWhy).toBe('not-needed');
-    expect(view.container.textContent).toBe('');
-  });
-
-  it('shows each missing tool as one sentence and the line that fixes it, and lifts the loading cover', async () => {
-    const harness = stepHarness();
-    view = await mount(
-      <HostToolsPage step={harness.host} read={async () => viewOf([tmuxGone, cloudGone, row({ id: 'git' })])} />,
-    );
-    expect(harness.decision).toBe('shown');
-    const text = view.container.textContent ?? '';
-    expect(text).toContain('Claude Code and Codex ferrets need tmux');
-    expect(text).toContain('sudo apt install tmux');
-    expect(text).toContain('Relay works without it');
-    expect(text).not.toContain('git is here');
-    expect(view.container.querySelectorAll('[data-tool]').length).toBe(2);
-    expect(harness.count('done')).toBe(0);
-  });
-
-  it('a machine that does not answer shows "Couldn’t check" with a retry, and the retry reads again', async () => {
-    const harness = stepHarness();
-    let reads = 0;
-    const read = async (): Promise<HostToolsView> => {
-      reads += 1;
-      if (reads === 1) throw new Error('offline');
-      return viewOf([tmuxGone]);
-    };
-    view = await mount(<HostToolsPage step={harness.host} read={read} />);
-    expect(view.container.querySelector('[data-testid="host-tools-step"]')?.getAttribute('data-outcome')).toBe(
-      'unreadable',
-    );
-    expect(view.container.textContent).toContain('Couldn’t check');
-    await interact(() => view?.container.querySelector<HTMLButtonElement>('[data-host-tools-again]')?.click());
-    expect(reads).toBe(2);
-    expect(view.container.querySelector('[data-testid="host-tools-step"]')?.getAttribute('data-outcome')).toBe(
-      'required',
-    );
-  });
-
-  it('"Check again" after the person installed the tool hides the page', async () => {
-    const harness = stepHarness();
-    let installed = false;
-    const read = async (): Promise<HostToolsView> => viewOf([installed ? row({ id: 'tmux' }) : tmuxGone]);
-    view = await mount(<HostToolsPage step={harness.host} read={read} />);
-    installed = true;
-    await interact(() => view?.container.querySelector<HTMLButtonElement>('[data-host-tools-again]')?.click());
-    expect(view.container.textContent).toBe('');
-    expect(harness.skippedWhy).toBe('not-needed');
-  });
-});
+const tmuxGone = row({ id: 'tmux', state: 'missing', needed: 'required', line: 'Needs tmux.', fix: 'Install it.' });
 
 describe('optionalGapsLine (the closing page)', () => {
   const unknown = row({ id: 'chrome', state: 'unknown', line: 'Could not tell.' });
 
-  it('names the optional tools that are missing and says where to see how to get them', () => {
-    expect(optionalGapsLine(viewOf([cloudGone, row({ id: 'git' })]))).toBe(
-      'Optional tools not on this machine: cloudflared (the tunnel). Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
+  it('names the optional tools that are missing and says where to get them: Settings, Tools', () => {
+    expect(optionalGapsLine(hostViewOf([cloudGone, row({ id: 'git' })]))).toBe(
+      'Optional tools not on this machine: cloudflared (the tunnel). Each adds one feature. Get them in Settings, Tools.',
     );
   });
 
   it('names a tool the way a person reads it (its label), not its id', () => {
     expect(
       optionalGapsLine(
-        viewOf([row({ id: 'chrome', label: 'Google Chrome', state: 'missing', line: 'No browser pages.' })]),
+        hostViewOf([row({ id: 'chrome', label: 'Google Chrome', state: 'missing', line: 'No browser pages.' })]),
       ),
     ).toContain('Optional tools not on this machine: Google Chrome (browser pages).');
   });
 
   it('says a tool it could not check was not checked, and never calls it fine', () => {
-    expect(optionalGapsLine(viewOf([unknown]))).toBe(
+    expect(optionalGapsLine(hostViewOf([unknown]))).toBe(
       'Optional tools that could not be checked: chrome (browser pages). To look again, run fy onboard --check on this machine.',
     );
-    expect(optionalGapsLine(viewOf([cloudGone, unknown]))).toContain('Could not be checked');
-    // How to get a tool is said only behind a missing one, never behind a tool that could not be checked.
-    expect(optionalGapsLine(viewOf([unknown]))).not.toContain('how to get');
-    expect(optionalGapsLine(viewOf([cloudGone, unknown]))).toContain('how to get');
+    expect(optionalGapsLine(hostViewOf([cloudGone, unknown]))).toContain('Could not be checked');
+    expect(optionalGapsLine(hostViewOf([unknown]))).not.toContain('Settings');
+    expect(optionalGapsLine(hostViewOf([cloudGone, unknown]))).toContain('Get them in Settings, Tools.');
   });
 
   it('says nothing when every optional tool is here, or only a required one is missing', () => {
-    expect(optionalGapsLine(viewOf([row({ id: 'git' })]))).toBeUndefined();
-    expect(optionalGapsLine(viewOf([tmuxGone]))).toBeUndefined();
+    expect(optionalGapsLine(hostViewOf([row({ id: 'git' })]))).toBeUndefined();
+    expect(optionalGapsLine(hostViewOf([tmuxGone]))).toBeUndefined();
   });
 });

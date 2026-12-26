@@ -1,0 +1,111 @@
+/**
+ * WHAT THE TOOLS PAGE DECIDES from one read of the machine and the install job (pure: no React, no clock). The same decisions draw
+ * the first-run page and the Settings tab, so the two never say different things.
+ */
+import type { InstallJob, JobTool, ToolId, ToolNeed, ToolRow, ToolsView } from '../../../contract/index.ts';
+
+export type ToolsRead = { readonly kind: 'view'; readonly view: ToolsView } | { readonly kind: 'unreadable' };
+
+/** Whether the first-run page shows: a required or recommended tool is missing. Extras alone never open it. */
+export const showsInFirstRun = (view: ToolsView): boolean =>
+  view.tools.some(row => row.state === 'missing' && row.need !== 'extra');
+
+/** A missing tool Ferretry can get with its own command (a tool with only a line for a terminal is not tickable). */
+export const isTickable = (row: ToolRow): boolean =>
+  row.state === 'missing' && row.get !== undefined && 'command' in row.get;
+
+/** What is ticked when the page opens: every required and recommended tool Ferretry can get, never an extra. */
+export const initialTicks = (view: ToolsView): readonly ToolId[] =>
+  view.tools.filter(row => isTickable(row) && row.need !== 'extra').map(row => row.id);
+
+/** The ids a press sends: ticked AND still missing and tickable (a tool that arrived meanwhile is not sent). */
+export const pressIds = (view: ToolsView, ticked: readonly ToolId[]): readonly ToolId[] =>
+  view.tools.filter(row => isTickable(row) && ticked.includes(row.id)).map(row => row.id);
+
+export const mainLabel = (count: number): string => `Install ${count} ${count === 1 ? 'tool' : 'tools'}`;
+
+/** The heading: how many tools the page offers to get. */
+export function titleOf(view: ToolsView): string {
+  const missing = view.tools.filter(row => row.state === 'missing' && row.need !== 'extra').length;
+  return missing === 1 ? 'One tool is missing' : 'A few tools are missing';
+}
+
+/** Whether the machine still lacks tmux: no ferret can start without it. */
+export const lacksTmux = (view: ToolsView): boolean =>
+  view.tools.some(row => row.id === 'tmux' && row.state === 'missing');
+
+export const NO_TMUX_WORDS = 'Without tmux no ferret can start yet.';
+
+/** The one line under the heading: only what is true for this machine. */
+export function lineOf(view: ToolsView): string {
+  const tickable = view.tools.some(row => isTickable(row) && row.need !== 'extra');
+  const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row));
+  if (tickable && byHand)
+    return 'Ferretry can get some of them for you. For the rest it shows the line to run in your own terminal.';
+  if (tickable) return 'Ferretry gets them for you.';
+  return 'Ferretry cannot get these for you here. Each one has the line to run in your own terminal.';
+}
+
+export const NEED_WORDS: Readonly<Record<ToolNeed, string>> = {
+  required: 'Needed',
+  recommended: 'One feature',
+  extra: 'Extra',
+};
+
+/** The group heading each need is listed under. */
+export const GROUP_WORDS: Readonly<Record<ToolNeed, string>> = {
+  required: 'Needed to start ferrets',
+  recommended: 'Recommended',
+  extra: 'Extras',
+};
+
+export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
+  waiting: 'Waiting',
+  installing: 'Installing…',
+  here: 'Here',
+  failed: 'Did not work',
+};
+
+/** The tickable tools of one need, in the page's order. */
+export const rowsOfNeed = (view: ToolsView, need: ToolNeed): readonly ToolRow[] =>
+  view.tools.filter(row => row.need === need && isTickable(row));
+
+/** The tools that only have a line for the person's own terminal, with that line. */
+export function byHandRows(
+  view: ToolsView,
+): readonly { readonly id: ToolId; readonly label: string; readonly line: string }[] {
+  return view.tools.flatMap(row =>
+    row.state === 'missing' && row.get !== undefined && 'byHand' in row.get
+      ? [{ id: row.id, label: row.label, line: row.get.byHand }]
+      : [],
+  );
+}
+
+/**
+ * "What runs": the EXACT lines for the ticked tools, in the page's order, and where each comes from. `lines` is the whole script's text
+ * (the fixed lines before, each tool's own lines, the fixed lines after): what is shown is what runs.
+ */
+export function whatRuns(
+  view: ToolsView,
+  ticked: readonly ToolId[],
+): { readonly from: readonly string[]; readonly lines: string } | undefined {
+  const rows = view.tools.filter(row => isTickable(row) && ticked.includes(row.id));
+  if (rows.length === 0) return undefined;
+  const commands = rows.flatMap(row => (row.get !== undefined && 'command' in row.get ? [row.get.command] : []));
+  const from = rows.flatMap(row => (row.get !== undefined && 'command' in row.get ? row.get.from : []));
+  return { from, lines: [...view.prelude, ...commands, ...view.end].join('\n') };
+}
+
+/** Whether a job is still going: the page reads the machine every second while it is. */
+export const isRunning = (job: InstallJob | undefined): boolean => job?.state === 'running';
+
+/** After a finished job: every tool is here, or some did not work. */
+export function outcomeOf(job: InstallJob): 'all-here' | 'some-failed' {
+  return job.tools.every(tool => tool.state === 'here') ? 'all-here' : 'some-failed';
+}
+
+/** The tools of a finished job that did not work (the press "Try again" sends them). */
+export const failedIds = (job: InstallJob): readonly ToolId[] =>
+  job.tools.filter(tool => tool.state === 'failed').map(tool => tool.id);
+
+export const COULD_NOT_READ = 'Couldn’t check which tools this machine has. That says nothing about any of them.';

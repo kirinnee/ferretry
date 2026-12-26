@@ -195,7 +195,11 @@ export default definePlugin({
       screen('setup', { path: 'setup' }),
     ],
     // The way back to the steps screen for a machine that was paired but not set up: nothing else links to it.
-    settings: [settingsTab('setup', { icon: 'rocket', group: 'agents', label: 'Setup', order: 60 })],
+    settings: [
+      settingsTab('setup', { icon: 'rocket', group: 'agents', label: 'Setup', order: 60 }),
+      // The tools list (tmux, git, Chrome, ...) with its one install button: the same component as the first-run page.
+      settingsTab('tools', { icon: 'download', group: 'agents', label: 'Tools', order: 61 }),
+    ],
     // Home: the first-run stepper (Pair > Passkey > Name > Claude Code > Codex > Project) while any step is open.
     panels: [
       panel('daemon.status', { id: 'first-run-stepper', order: 1 }),
