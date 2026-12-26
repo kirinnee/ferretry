@@ -108,7 +108,7 @@ export function SentMessageRow({
           one quiet word when it waits for a reply, the time and ticks at the end. A failure's reason, in the CLI's own words,
           is the one thing that takes a line of its own, and it stays in the open. */}
       <header className="fy-sent-head">
-        <span className="fy-sent-label">to</span>
+        <span className="fy-sent-to">to</span>
         <PeerName peer={{ name: sent.to }} surface={surface} />
         <span
           className="fy-sent-state"

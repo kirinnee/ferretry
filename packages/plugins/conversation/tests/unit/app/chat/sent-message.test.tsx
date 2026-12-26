@@ -51,7 +51,7 @@ describe('a message this ferret sent', () => {
     const task = must(view.container.querySelector<HTMLElement>('.fy-message-sent'), 'the card');
     expect(task.dataset['sentState']).toBe('delivered');
     expect(task.dataset['transcriptDensity']).toBe('message');
-    expect(task.querySelector('.fy-sent-label')?.textContent).toBe('to');
+    expect(task.querySelector('.fy-sent-to')?.textContent).toBe('to');
     expect(must(task.querySelector('a'), 'the recipient link').getAttribute('href')).toBe(
       '/d1/conversation/chat?ferret=mvtanna-1',
     );
