@@ -492,7 +492,7 @@ export function PairingScreen({
           stepper !== undefined
             ? phone
               ? 'Point the camera at the code the terminal shows.'
-              : 'Paste the link it printed.'
+              : 'The link works for 2 minutes and once.'
             : first
               ? phone
                 ? 'Ferretry runs on your computer. Run fy pair there, then scan the code it shows.'

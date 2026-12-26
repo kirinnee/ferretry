@@ -173,7 +173,7 @@ describe('step 1, Which computer', () => {
     await open(rig, '/start');
     const text = must(view, 'page').container.textContent ?? '';
     expect(text).toContain('Which computer will Ferretry run on?');
-    expect(text).toContain('Your AI tools run there. It can be another one than this.');
+    expect(text).toContain('Your AI tools run there. It does not have to be this one.');
     for (const card of ['Mac', 'Apple chip, M1 or newer', 'Ubuntu or Debian', 'Fedora', 'Another Linux'])
       expect(text).toContain(card);
     expect(text).toContain('Windows: Ferretry does not run there yet.');
@@ -181,6 +181,8 @@ describe('step 1, Which computer', () => {
     expect(chosen?.value).toBe('mac');
     expect(view?.container.querySelector('[data-start-nix] [role=switch]')?.getAttribute('aria-checked')).toBe('false');
     expect(view?.container.querySelector('[data-start-nix]')?.textContent).toContain('I use Nix');
+    // the cards are title (and line) only, so all of the step fits one phone screen; the shared cards are untouched
+    expect(view?.container.querySelectorAll('.fy-cc__icon')).toHaveLength(0);
     expect(progressText()).toBe('Step 1 of 3 · Computer — next: Install');
   });
 
@@ -333,7 +335,7 @@ describe('step 2, Install, on a phone', () => {
     );
     // The line wraps: never cut off, never a sideways scroll.
     expect(view?.container.querySelector('[data-start-line]')?.className).toContain('whitespace-pre-wrap');
-    expect(view?.container.querySelector('[data-start-line]')?.className).toContain('break-all');
+    expect(view?.container.querySelector('[data-start-line]')?.className).toContain('break-words');
     expect(button('I see the code')).toBeDefined();
     // the line sits in a quiet box of its own, with its own framed button in the box's row
     const box = view?.container.querySelector('[data-start-line-box]');
@@ -508,6 +510,8 @@ describe('step 4, Pair', () => {
     await open(rig, '/start?step=pair');
     const text = must(view, 'page').container.textContent ?? '';
     expect(text).toContain('Paste the link from that terminal');
+    expect(text).toContain('The link works for 2 minutes and once.');
+    expect(text).not.toContain('Paste the link it printed.');
     expect(view?.container.querySelector('input[aria-label="Pairing link"]')).not.toBeNull();
     expect(progressText()).toBe('Step 3 of 3 · Pair');
     const details = must(view?.container.querySelector('details[data-start-trouble]'), 'the troubleshooting');

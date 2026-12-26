@@ -5,18 +5,10 @@
  * other computer's terminal, so nothing here claims a check it did not make: the way on is the person's own press ("I've run it").
  * What is said about the installer is what `scripts/release/install.sh` and INSTALLATION.md say; a sentence they do not carry is not here.
  */
-import {
-  ChoiceCards,
-  SettingRow,
-  SettingSwitch,
-  type StepPageBack,
-  StepPageFrame,
-  type StepProgressProps,
-} from '@ferretry/app';
+import { ChoiceCards, SettingSwitch, type StepPageBack, StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { Button, type ClipboardWriter } from '@ferretry/app/ui';
 import { type ComputerId, type InstallPlan, installPlan, START_COMMAND } from '@ferretry/std';
-import { Apple, Laptop, Server, Terminal } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { CommandBlock } from '../../components/command-block.tsx';
 import type { DeviceKind } from '../../lib/device-kind.ts';
 import { PAIR_COMMAND } from '../../lib/install-facts.ts';
@@ -28,13 +20,6 @@ const COMPUTER_CARDS: readonly { readonly id: ComputerId; readonly title: string
   { id: 'fedora', title: 'Fedora' },
   { id: 'linux', title: 'Another Linux' },
 ];
-
-const CARD_ICON: Readonly<Record<ComputerId, ReactNode>> = {
-  mac: <Apple size={18} aria-hidden="true" />,
-  debian: <Laptop size={18} aria-hidden="true" />,
-  fedora: <Server size={18} aria-hidden="true" />,
-  linux: <Terminal size={18} aria-hidden="true" />,
-};
 
 /** The chosen kind, said as a person says it. */
 const YOUR_COMPUTER: Readonly<Record<ComputerId, string>> = {
@@ -126,6 +111,25 @@ interface StepProps {
   readonly back?: StepPageBack;
 }
 
+/**
+ * "I use Nix": ONE row no taller than a card, on the cards' own surface and border, the switch at the row's right edge. Not a `SettingRow`:
+ * that lays its control out at 40 % of the row and draws on the page's surface, which read as a second kind of thing under the cards.
+ */
+function NixRow({ nix, onNix }: { readonly nix: boolean; readonly onNix: (next: boolean) => void }) {
+  const labelId = useId();
+  return (
+    <div
+      className="flex min-h-[44px] min-w-0 items-center justify-between gap-3 rounded-panel border border-border-strong bg-surface-2 pl-panel pr-2"
+      data-start-nix=""
+    >
+      <span id={labelId} className="text-ui font-semibold text-fg">
+        I use Nix
+      </span>
+      <SettingSwitch checked={nix} onChange={onNix} labelledBy={labelId} />
+    </div>
+  );
+}
+
 export interface ComputerStepProps extends StepProps {
   readonly computer: ComputerId;
   readonly nix: boolean;
@@ -140,7 +144,7 @@ export function ComputerStep({ progress, back, computer, nix, onComputer, onNix,
     <StepPageFrame
       page="start-computer"
       title="Which computer will Ferretry run on?"
-      line="Your AI tools run there. It can be another one than this."
+      line="Your AI tools run there. It does not have to be this one."
       pose="sit"
       progress={progress}
       {...(back === undefined ? {} : { back })}
@@ -155,16 +159,10 @@ export function ComputerStep({ progress, back, computer, nix, onComputer, onNix,
           options={COMPUTER_CARDS.map(card => ({
             id: card.id,
             title: card.title,
-            icon: CARD_ICON[card.id],
             ...(card.line === undefined ? {} : { line: card.line }),
           }))}
         />
-        <ul className="kt-groupcard kt-groupcard--flat m-0 list-none p-0" data-start-nix="">
-          <SettingRow
-            name="I use Nix"
-            control={labelId => <SettingSwitch checked={nix} onChange={onNix} labelledBy={labelId} />}
-          />
-        </ul>
+        <NixRow nix={nix} onNix={onNix} />
         <p className="m-0 text-meta text-muted">Windows: Ferretry does not run there yet.</p>
       </div>
     </StepPageFrame>
@@ -283,7 +281,7 @@ export function InstallStep(props: InstallStepProps) {
               data-start-line-box=""
             >
               <pre
-                className="m-0 w-full whitespace-pre-wrap break-all font-mono text-meta leading-base text-code-fg"
+                className="m-0 w-full whitespace-pre-wrap break-words font-mono text-meta leading-base text-code-fg"
                 data-start-line=""
               >
                 {plan.install}
