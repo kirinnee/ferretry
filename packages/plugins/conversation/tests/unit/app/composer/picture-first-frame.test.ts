@@ -39,7 +39,7 @@ describe('a send that carries an uploaded picture', () => {
     const [entry] = held.snapshot();
     expect(entry?.attachmentIds).toEqual(['att_1']);
     expect(entry?.uploaded).toEqual(uploaded);
-    const [record] = joinOutbox([], held.snapshot());
+    const [record] = joinOutbox([], held.snapshot(), new Set());
     expect(record?.outbox?.uploaded).toEqual([{ id: 'att_1', filename: 'onboarding.png', mime: 'image/png' }]);
   });
 });

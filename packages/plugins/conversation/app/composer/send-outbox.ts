@@ -213,6 +213,8 @@ export interface OutboxEnqueue {
   readonly ferretId: string;
   readonly message: string;
   readonly attachmentIds?: readonly string[];
+  /** See {@link OutboxEntry.uploaded}: known at once for a file the composer uploaded when it was picked. */
+  readonly uploaded?: readonly { readonly id: string; readonly name: string; readonly type: string }[];
   readonly files?: readonly OutboxFile[];
   readonly now?: boolean;
   /** The Agenda items it is about; see {@link OutboxEntry.references}. */
@@ -408,6 +410,7 @@ export class SendOutbox {
       message: input.message,
       ...(input.references === undefined || input.references.length === 0 ? {} : { references: [...input.references] }),
       attachmentIds: [...(input.attachmentIds ?? [])],
+      ...(input.uploaded === undefined || input.uploaded.length === 0 ? {} : { uploaded: [...input.uploaded] }),
       files: [...(input.files ?? [])],
       now: input.now === true,
       ...(input.sharedDraft === undefined || input.sharedDraft instanceof Promise
