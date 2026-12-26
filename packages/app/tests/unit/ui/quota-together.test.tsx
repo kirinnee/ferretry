@@ -210,6 +210,10 @@ describe('Check now, and the words of the NOON round', () => {
     const view = await mount(<QuotaTogether check={{ onCheck: kind => asked.push(kind) }} kinds={[none()]} note="" />);
     expect(view.container.querySelector('.fy-together__none')?.textContent).toBe('Not known yet.');
     expect(view.container.querySelector('.fy-together__check')?.textContent).toBe('Check now');
+    // The button stands in the SAME row as the words (at its right), so the card stays low.
+    const row = view.container.querySelector('.fy-together__nothingrow');
+    expect(row?.querySelector('.fy-together__none')).not.toBeNull();
+    expect(row?.querySelector('.fy-together__check')).not.toBeNull();
     expect(asked).toEqual([]);
     await pressed(view);
     expect(asked).toEqual(['claude']);

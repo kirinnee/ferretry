@@ -176,32 +176,34 @@ function Kind({
         )}
       </div>
       {percent === undefined ? (
-        <p className="fy-together__none">
-          {kind.nothing === 'not-known'
-            ? checkable || (kind.checkIds?.length ?? 0) === 0
-              ? NOT_KNOWN_ALONE
-              : NOT_KNOWN_LINE
-            : 'No login of this kind counts right now.'}
-        </p>
-      ) : null}
-      {percent === undefined && checkable ? (
-        <div className="fy-together__checkrow">
-          <button
-            aria-busy={running ? 'true' : undefined}
-            className="fy-together__check"
-            data-check-kind={kind.id}
-            disabled={check?.running !== undefined}
-            onClick={() => check?.onCheck(kind.id)}
-            type="button"
-          >
-            {running ? 'Checking…' : 'Check now'}
-          </button>
-          {said === undefined || running ? null : (
-            <p className="fy-together__said" data-check-said={kind.id} role="status">
-              {said}
-            </p>
-          )}
+        // The button stands at the RIGHT of the line that says nothing is known, to keep the height small; where the two do not fit
+        // side by side (a narrow phone) it drops under the words, never over them.
+        <div className="fy-together__nothingrow">
+          <p className="fy-together__none">
+            {kind.nothing === 'not-known'
+              ? checkable || (kind.checkIds?.length ?? 0) === 0
+                ? NOT_KNOWN_ALONE
+                : NOT_KNOWN_LINE
+              : 'No login of this kind counts right now.'}
+          </p>
+          {checkable ? (
+            <button
+              aria-busy={running ? 'true' : undefined}
+              className="fy-together__check"
+              data-check-kind={kind.id}
+              disabled={check?.running !== undefined}
+              onClick={() => check?.onCheck(kind.id)}
+              type="button"
+            >
+              {running ? 'Checking…' : 'Check now'}
+            </button>
+          ) : null}
         </div>
+      ) : null}
+      {percent === undefined && checkable && said !== undefined && !running ? (
+        <p className="fy-together__said" data-check-said={kind.id} role="status">
+          {said}
+        </p>
       ) : null}
       <Refreshes label={kind.label} rows={rowsOf(kind, onlyNext)} />
       {kind.leftOut.length === 0 || (kind.nothing === 'not-known' && kind.of < 2) ? null : (

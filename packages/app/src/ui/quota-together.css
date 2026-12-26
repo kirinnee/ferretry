@@ -194,11 +194,19 @@
   text-transform: uppercase;
 }
 /* "Check now" under a kind with no number: a 44 px button, and what came of the press under it, in the text colour (it is news). */
-.fy-together__checkrow {
-  display: grid;
-  justify-items: start;
-  gap: 4px;
-  margin-top: 6px;
+.fy-together__nothingrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-top: 4px;
+}
+.fy-together__nothingrow > .fy-together__none {
+  margin: 0;
+}
+.fy-together__nothingrow > .fy-together__check {
+  margin-inline-start: auto;
 }
 .fy-together__check {
   display: inline-flex;
@@ -219,7 +227,7 @@
   opacity: 0.6;
 }
 .fy-together__said {
-  margin: 0;
+  margin: 6px 0 0;
   /* Not the grey of the lines around it: it is news, so it reads in the text colour and a weight heavier. */
   color: var(--fg);
   font-size: max(13px, var(--text-sm));

@@ -14,6 +14,7 @@
  *     next; "must unlock", "may not" and "no answer" stop it at once); the words are
  *     the ones the caller's own refusal sentence gives, so the button says what the Logins button says.
  */
+import { chipNames } from './login-names.ts';
 import { quotaTogether } from './quota-together.ts';
 import type { LoginView } from './wire.ts';
 
@@ -66,7 +67,21 @@ export async function checkTogetherKind(loginIds: readonly string[], hands: Quot
   }
   if (quotaTogether(checked, hands.now()).kinds.some(kind => kind.percent !== undefined)) return { kind: 'number' };
   if (failure !== undefined) return { kind: 'failed', words: failure };
-  // The reason the program knows: a login that is not ready says why in Logins' own words.
-  const known = checked.find(login => login.status.word !== 'ready' && login.status.explanation.trim() !== '');
-  return { kind: 'no-number', words: known === undefined ? NO_NUMBER_WORDS : known.status.explanation };
+  const known = checked.flatMap(login => {
+    const why = knownReason(login);
+    return why === undefined ? [] : [`${chipNames([login])[0] ?? ''}: ${why}`];
+  });
+  return { kind: 'no-number', words: known.length === 0 ? NO_NUMBER_WORDS : known.join(' ') };
+}
+
+/**
+ * The reason the program KNOWS for a login that answered with no number, in easy words, or nothing where it does not know (the caller
+ * then says what to do). Never a guess: only what the login's own status says.
+ */
+function knownReason(login: LoginView): string | undefined {
+  if (login.status.reason === 'usage_scope_unavailable') return 'it works, but its kind gives no usage numbers.';
+  if (login.status.reason === 'access_expired_refreshable') return 'no number until it is used again.';
+  if (login.status.word === 'ready') return undefined;
+  const said = login.status.explanation.trim();
+  return said === '' ? undefined : said;
 }

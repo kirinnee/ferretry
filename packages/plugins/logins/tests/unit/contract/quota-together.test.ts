@@ -168,10 +168,19 @@ describe('what does not count is named, never 0', () => {
     expect(kind.leftOut[0]).toMatchObject({ id: 'bea', reason: 'switched-off', words: 'switched off' });
   });
 
-  it('a login whose week was not measured, even with a five-hour number', () => {
+  it('a login that was read but has no week says so, and a press could not change that: no button for it', () => {
     const kind = kindOf([ok, claude('bea', 'bea', { five: 10, fiveReset: NOW + HOUR })], 'claude');
     expect(kind.percent).toBe(50);
-    expect(kind.leftOut[0]).toMatchObject({ id: 'bea', reason: 'not-measured', words: 'not known yet' });
+    expect(kind.leftOut[0]).toMatchObject({ id: 'bea', reason: 'no-week', words: 'no weekly number' });
+    expect(kind.missing).toBe('1 no weekly number');
+    const alone = kindOf([claude('bea', 'bea', { five: 10, fiveReset: NOW + HOUR })], 'claude');
+    expect(alone.checkIds).toEqual([]);
+    expect(alone.nothing).toBe('other');
+  });
+
+  it('a login with nothing read at all is not known yet, and a press can read it', () => {
+    const alone = kindOf([claude('bea', 'bea', {})], 'claude');
+    expect(alone.leftOut[0]).toMatchObject({ reason: 'not-measured', words: 'not known yet' });
   });
 
   it('a week whose reset has passed since the last reading', () => {
@@ -407,7 +416,7 @@ describe('one sign-in counts once', () => {
     expect(kind).toMatchObject({ counted: 1, of: 1, percent: 50 });
     expect(kind.members).toHaveLength(1);
     expect(kind.sameSignIn).toEqual([{ id: 'copy', as: 'Claude · main' }]);
-    expect(kind.members[0]?.resets).toBe('refills Mon');
+    expect(kind.members[0]?.resets).toBe('refills Mon 10:00 AM');
   });
 
   it('does not merge a host sign-in of Claude with one of Codex', () => {

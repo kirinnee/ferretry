@@ -69,9 +69,45 @@ describe('checking the logins of one kind', () => {
         lastCheckInconclusive: false,
       },
     });
+    // The reason names its login, so with several logins of a kind a person knows which one it is about.
     expect(await checkTogetherKind(['main'], hands({ main: signedOut }))).toEqual({
       kind: 'no-number',
-      words: 'Signed out. Sign in again in Logins.',
+      words: 'Claude · main: Signed out. Sign in again in Logins.',
+    });
+  });
+
+  it('says a login whose token ran out and renews itself in easy words, naming it', async () => {
+    const renews = sampleLogin('ember', {
+      label: 'ember',
+      usage: { fiveHour: {}, weekly: {} },
+      status: {
+        word: 'refresh_due',
+        label: 'Refresh due',
+        reason: 'access_expired_refreshable',
+        explanation: 'The access token has expired. It renews itself the next time it is used.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const said = await checkTogetherKind(['ember'], hands({ ember: renews }));
+    expect(said).toEqual({ kind: 'no-number', words: 'Claude · ember: no number until it is used again.' });
+  });
+
+  it('a login that works but whose kind gives no usage numbers is a known reason: trying again will not help', async () => {
+    const works = sampleLogin('ember', {
+      label: 'ember',
+      usage: { fiveHour: {}, weekly: {} },
+      status: {
+        word: 'ready',
+        label: 'Ready',
+        reason: 'usage_scope_unavailable',
+        explanation: 'Signed in. Its usage cannot be read.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const said = await checkTogetherKind(['ember'], hands({ ember: works }));
+    expect(said).toEqual({
+      kind: 'no-number',
+      words: 'Claude · ember: it works, but its kind gives no usage numbers.',
     });
   });
 

@@ -36,7 +36,13 @@ const DAY_MS = 24 * HOUR_MS;
 const WEEK_READING_MS = 7 * DAY_MS;
 const FIVE_HOUR_READING_MS = 5 * HOUR_MS;
 
-export type LeftOutReason = 'signed-out' | 'switched-off' | 'not-measured' | 'refilled-not-read' | 'not-read-recently';
+export type LeftOutReason =
+  | 'signed-out'
+  | 'switched-off'
+  | 'not-measured'
+  | 'no-week'
+  | 'refilled-not-read'
+  | 'not-read-recently';
 
 /** A login of a kind that does not count, and why, in words a person reads after its name. */
 export interface LeftOut {
@@ -251,9 +257,6 @@ export function quotaWhen(at: number, now: number, zone?: string, weekday: 'long
   return `${day}${date} ${part({ hour: 'numeric', minute: '2-digit' })}`;
 }
 
-/** "Tue" for "Tue 8:41 AM" (and "Tue Jan 5" for "Tue Jan 5 8:41 AM"): the hour goes, so a name beside it is not cut for it. */
-const dayOf = (when: string): string => when.replace(/ \d{1,2}:\d{2} [AP]M$/u, '');
-
 const refillsIn = (at: number, now: number): string => {
   const minutes = Math.max(1, Math.round((at - now) / MINUTE_MS));
   const hours = Math.floor(minutes / 60);
@@ -285,6 +288,9 @@ function verdictOf(entry: Entry, now: number, zone: string | undefined): Verdict
   if (login.status.word === 'needs_sign_in')
     return { counts: false, reason: 'signed-out', words: login.store === 'environment' ? 'needs a key' : 'signed out' };
   if (login.disabled !== undefined) return { counts: false, reason: 'switched-off', words: 'switched off' };
+  // Read, but this kind has no week to read (a one-window plan): said as it is, and nothing a press could change.
+  if (facts.left === undefined && facts.fiveLeft !== undefined)
+    return { counts: false, reason: 'no-week', words: 'no weekly number' };
   if (facts.left === undefined) return { counts: false, reason: 'not-measured', words: NOT_KNOWN_YET };
   if (facts.resetsAt !== undefined && facts.resetsAt <= now)
     return {
@@ -422,9 +428,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         id: login.id,
         name: entry.name,
         left: weekLeft,
-        ...(facts.resetsAt === undefined
-          ? {}
-          : { resets: `refills ${dayOf(quotaWhen(facts.resetsAt, now, zone, 'short'))}` }),
+        ...(facts.resetsAt === undefined ? {} : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
         ...(paused ? { paused: true as const } : {}),
         ...(paused && five === undefined ? { weekWords: `week ${String(weekLeft)}% left` } : {}),
         ...(five === undefined || facts.fiveLeft === undefined ? {} : { fiveHour: five, fiveLeft: facts.fiveLeft }),
@@ -479,6 +483,7 @@ const MISSING_WORDS: Readonly<Record<LeftOutReason, string>> = {
   'signed-out': 'signed out',
   'switched-off': 'switched off',
   'not-measured': NOT_KNOWN_YET,
+  'no-week': 'no weekly number',
   'refilled-not-read': 'not read since its refill',
   'not-read-recently': 'not read lately',
 };
@@ -489,6 +494,7 @@ function missingWords(leftOut: readonly LeftOut[]): string {
     'signed-out',
     'switched-off',
     'not-measured',
+    'no-week',
     'refilled-not-read',
     'not-read-recently',
   ];
