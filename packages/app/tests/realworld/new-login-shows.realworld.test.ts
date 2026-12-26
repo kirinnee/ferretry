@@ -35,12 +35,21 @@ beforeAll(async () => {
   }, target.fragment);
   await pageSettled(page);
   await page.getByRole('button', { name: 'Connect' }).click();
+  // A machine with a tool on it opens its own setup (and a passkey offer) over the page: both are declined, as a person would.
+  const dismissDialogs = async (): Promise<void> => {
+    for (let round = 0; round < 4; round += 1) {
+      const close = page.locator('.fy-dialog__close').first();
+      if (!(await close.isVisible().catch(() => false))) return;
+      await close.click({ timeout: 5_000 }).catch(() => undefined);
+      await page.waitForTimeout(500);
+    }
+  };
   // Paired: the app leaves the pair page (for the machine's setup, or after a passkey offer a person declines).
   const offer = page.locator('[data-first-passkey-offer]');
   await page
     .waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 })
     .catch(async () => {
-      if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).first().click();
+      await dismissDialogs();
       await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
     });
 });
@@ -113,6 +122,7 @@ for (const [index, phase] of phases.entries()) {
     const id = `live-${String.fromCharCode(97 + index)}`;
     await page.goto(at(phase.path));
     await page.waitForLoadState('load');
+    await dismissDialogs();
     // The page reads what it shows once, then is still: give that read the time it takes, then count from here.
     await page.waitForTimeout(6_000);
     await page.evaluate(() => {
