@@ -192,10 +192,12 @@ export const byHandAll = (view: ToolsView, ids: readonly ToolId[]): string => {
   return lines.length === 0 ? '' : [...(view.handFirst === undefined ? [] : [view.handFirst]), ...lines].join(' ; ');
 };
 
-/** The tools the page ticks by itself: every required and recommended one that is missing, never an extra. */
+/** The tools the page ticks by itself: every required and recommended one that is missing, never an extra and never one that is only OFFERED. */
 export const preTicked = (view: ToolsView): readonly ToolId[] =>
   view.tools
-    .filter(row => row.state === 'missing' && row.need !== 'extra' && 'command' in (row.get ?? {}))
+    .filter(
+      row => row.state === 'missing' && row.need !== 'extra' && row.offered !== true && 'command' in (row.get ?? {}),
+    )
     .map(row => row.id);
 
 /** Whether the page shows itself in the first run: a required or recommended tool is missing. */

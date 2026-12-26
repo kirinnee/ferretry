@@ -60,7 +60,8 @@ export const NIXPKGS = {
 } as const;
 
 /** The flake address of the pinned package list, with its hash. */
-export const nixpkgsAddress = (): string => `github:NixOS/nixpkgs/${NIXPKGS.rev}?narHash=${NIXPKGS.narHash}`;
+export const nixpkgsAddress = (): string =>
+  `github:NixOS/nixpkgs/${NIXPKGS.rev}?narHash=${encodeURIComponent(NIXPKGS.narHash)}`;
 
 /** The folder name of this pin under `$FY_HOME/nix/`: one folder per pin, one link `now` that says which is in use. */
 export const pinFolder = (): string => NIXPKGS.rev.slice(0, 12);

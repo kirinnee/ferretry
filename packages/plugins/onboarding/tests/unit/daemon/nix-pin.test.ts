@@ -19,7 +19,8 @@ describe('the Nix pin', () => {
   });
 
   test('the address names both, and the folder is the short revision', () => {
-    expect(nixpkgsAddress()).toBe(`github:NixOS/nixpkgs/${NIXPKGS.rev}?narHash=${NIXPKGS.narHash}`);
+    expect(nixpkgsAddress()).toBe(`github:NixOS/nixpkgs/${NIXPKGS.rev}?narHash=${encodeURIComponent(NIXPKGS.narHash)}`);
+    expect(nixpkgsAddress()).not.toMatch(/[+ ]/u);
     expect(pinFolder()).toBe(NIXPKGS.rev.slice(0, 12));
   });
 
