@@ -99,8 +99,8 @@ export function HeldSetCard({
   const ticked = files.filter(file => !cannot(file) && !blocked(file) && !unticked.has(file.path));
   const busy = doing.status === 'busy';
   const maker = makerName(files.find(file => file.madeByLine !== undefined)?.madeByLine);
-  const onTop = files.filter(file => !fileIsKnownHarmless(file.changes));
-  const rest = files.filter(file => fileIsKnownHarmless(file.changes));
+  const onTop = files.filter(file => !fileIsKnownHarmless(file.changes, file.removal));
+  const rest = files.filter(file => fileIsKnownHarmless(file.changes, file.removal));
 
   const run = (act: 'allow' | 'refuse'): void => {
     if (ticked.length === 0) return;

@@ -71,24 +71,18 @@ function card(
 }
 
 describe('the card of a list of held changes', () => {
-  it('puts everything not KNOWN to be harmless on top (a raised limit, a right, a sentence it does not know), the known-harmless under Also needs your yes, and hides nothing', async () => {
+  it('puts every file on top under Raises a limit or a right today (no sentence is known harmless yet) and hides nothing', async () => {
     const quiet = file('models/quiet.yaml', ['a new model may be listed']);
-    const unknown = file('proxy.yaml', ['the proxy goes out directly']);
     const money = file('limits.yaml', ['the daily spend cap was raised from 50 to 200']);
-    const rights = file('profiles/p.yaml', ['a profile may run tools without asking']);
-    const w = card(() => ({}), { files: [quiet, money, rights, unknown] });
+    const unknown = file('proxy.yaml', ['the proxy goes out directly']);
+    const w = card(() => ({}), { files: [quiet, money, unknown] });
     const view = await mount(w.element);
     const groups = [...view.container.querySelectorAll('[data-held-set-group]')];
-    expect(groups.map(group => group.getAttribute('data-held-set-group'))).toEqual(['top', 'rest']);
+    expect(groups.map(group => group.getAttribute('data-held-set-group'))).toEqual(['top']);
     expect(groups[0]?.textContent).toContain('Raises a limit or a right');
-    expect(groups[0]?.textContent).toContain('limits.yaml');
-    expect(groups[0]?.textContent).toContain('profiles/p.yaml');
-    expect(groups[0]?.textContent).toContain('proxy.yaml');
-    expect(groups[1]?.textContent).toContain('Also needs your yes');
-    expect(groups[1]?.textContent).not.toContain('proxy.yaml');
-    expect(groups[1]?.textContent).toContain('models/quiet.yaml');
-    expect(view.container.querySelectorAll('[data-held-set-file]')).toHaveLength(4);
-    expect(view.container.querySelectorAll('input[type="checkbox"]')).toHaveLength(4);
+    for (const each of [quiet, money, unknown]) expect(groups[0]?.textContent).toContain(each.path);
+    expect(view.container.querySelectorAll('[data-held-set-file]')).toHaveLength(3);
+    expect(view.container.querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
     expect(view.container.querySelector('input[type="checkbox"]')?.className).toContain('accent-accent');
     await view.unmount();
   });
