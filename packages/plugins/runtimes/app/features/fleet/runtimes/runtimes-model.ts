@@ -202,6 +202,13 @@ export const profileSummary = (profile: LayeredProfileView, harness?: HarnessKin
 };
 
 /** Whether this runtime's harness is installed here (R5, E29). */
+/**
+ * The agents a login is OFFERED for when something new is made on it: the daemon's `offeredFor`, else every agent that can run it
+ * (`harnesses`). A runtime set up another way keeps running; this only decides what the Add page and the counts offer.
+ */
+export const offeredAgents = (login: Pick<PickableLogin, 'harnesses' | 'offeredFor'>): readonly HarnessKind[] =>
+  login.offeredFor ?? login.harnesses;
+
 export const harnessInstalled = (machine: MachineView | null, harness: HarnessKind): boolean =>
   machine === null || machine.tools.some(tool => tool.harness === harness && tool.installed);
 
@@ -211,6 +218,8 @@ export const harnessInstalled = (machine: MachineView | null, harness: HarnessKi
  */
 export interface PickableLogin extends WordsLogin {
   readonly harnesses: readonly HarnessKind[];
+  /** The agents the daemon offers this login for NEWLY (narrower than `harnesses`); absent: every one of `harnesses`. */
+  readonly offeredFor?: readonly HarnessKind[] | undefined;
   readonly status: { readonly word: LoginStatusWord; readonly planType?: string | undefined };
   /** The sign-in is the tool's own CLI's, once per machine: no login record is read or spent. */
   readonly machine?: { readonly label: string; readonly signedIn: string };

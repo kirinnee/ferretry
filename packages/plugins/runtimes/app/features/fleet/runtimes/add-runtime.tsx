@@ -33,6 +33,7 @@ import { LONGEST_NAME } from './rename-in-place.tsx';
 import {
   harnessInstalled,
   machineSignInLogins,
+  offeredAgents,
   type PickableLogin,
   profileFit,
   sameLoginAndProfile,
@@ -163,12 +164,19 @@ export function AddRuntimeForm({
   // The page opens on an agent, and the accounts that agent can use are the ones offered: another agent's accounts are never listed.
   const opened = splitOn(on, registered);
   const agent = draft.harness ?? opened.agent;
+  // Offered newly only for the agents the daemon offers it for; an account the link names stays allowed when the agent can run it.
   const candidates =
-    agent === undefined ? credentials : credentials.filter(item => credentialHarnesses(item).includes(agent));
+    agent === undefined
+      ? credentials
+      : credentials.filter(
+          item =>
+            offeredAgents(item).includes(agent) ||
+            (item.id === opened.account && credentialHarnesses(item).includes(agent)),
+        );
+  // A link whose account the agent cannot use picks none: the person chooses.
   const credential =
     candidates.find(item => item.id === draft.login) ??
-    candidates.find(item => item.id === opened.account) ??
-    candidates[0];
+    (opened.account === undefined ? candidates[0] : candidates.find(item => item.id === opened.account));
   const names = loginWords(runtimes, logins, true);
   const loginName = (item: PickableLogin): string => item.machine?.label ?? names.get(item.id)?.name ?? item.id;
 
@@ -180,7 +188,7 @@ export function AddRuntimeForm({
       ? [agent]
       : credential === undefined
         ? []
-        : credentialHarnesses(credential).filter(key => registered.has(key));
+        : offeredAgents(credential).filter(key => registered.has(key));
   const here = usable.filter(installed);
   // The one tool order (Logins' tool-order.ts), whether the tool is here or not.
   const harnesses = inToolOrder(here.length === 0 ? usable : here, key => key);
@@ -258,6 +266,7 @@ export function AddRuntimeForm({
 
   const set = (patch: Partial<Draft>): void => {
     changes.clear();
+    setAutoFor(null);
     setDraft(current => ({ ...current, ...patch }));
   };
   const pickLogin = (login: string): void =>

@@ -51,6 +51,7 @@ import {
   harnessInstalled,
   launchLabel,
   layerRows,
+  offeredAgents,
   modelRows,
   modelSetNote,
   runtimeProfileLine,
@@ -692,7 +693,7 @@ export function RuntimesTab({
         machineName={machineName}
         takes={data.takes}
         accountsOf={harness =>
-          data.credentials.logins.filter(item => item.harnesses.includes(harness as never)).length +
+          data.credentials.logins.filter(item => offeredAgents(item).includes(harness as never)).length +
           (machine?.tools.some(tool => tool.harness === harness && tool.signIn === 'machine' && tool.installed) ? 1 : 0)
         }
         accountOf={row =>
