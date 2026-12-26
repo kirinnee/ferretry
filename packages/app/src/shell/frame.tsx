@@ -15,7 +15,7 @@ import { BottomNav } from './drawer-nav.tsx';
 import { Drawer, useDrawerShortcut } from './drawer.tsx';
 import { useFindShortcut } from './drawer-find.tsx';
 import { RightSide } from './side-column.tsx';
-import { isChatRoute, routeDaemon } from './nav-targets.ts';
+import { isChatRoute, routeDaemon, showsNameStep } from './nav-targets.ts';
 import type { Route } from '../router/routes.ts';
 import { OverlayFrame, UnderPage, useLayers } from './overlay-layers.tsx';
 import { useRouter } from '../router/router.tsx';
@@ -214,10 +214,11 @@ export function Frame() {
                 {daemon === undefined ? null : (
                   <MachineOfflineLine daemon={daemon} away={away} words={openedAwayWords} />
                 )}
-                {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable). */}
+                {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable),
+      on its Home only: not mounted elsewhere, the offer is not used up unseen and holds no other banner back. */}
                 {/* Not on a chrome-less screen: first-run setup owns the whole frame and draws its own Machine-name page,
       so the strip would be a second name form above it, pushing Back/Next off screen. */}
-                {daemon !== undefined && !bare && runtime.daemons.namePending(daemon) ? (
+                {daemon !== undefined && !bare && showsNameStep(runtime.daemons, daemon, route) ? (
                   <NameThisMachine key={daemon} daemon={daemon} />
                 ) : null}
               </div>
