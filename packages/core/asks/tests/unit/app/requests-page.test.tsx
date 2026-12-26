@@ -70,7 +70,7 @@ for (const agenda of ['on', 'off'] as const) {
       }
     });
 
-    it('Later takes the Request off the page and out of the count, until tomorrow 9 AM, and says it to the daemon once', async () => {
+    it('Later moves the Request into the closed Later group and out of the count, until tomorrow 9 AM, says it to the daemon once, and Bring back puts it on top again', async () => {
       const { world, root } = await draw(agenda);
       await interact(() =>
         must(
@@ -88,8 +88,26 @@ for (const agenda of ['on', 'off'] as const) {
       const until = asked?.until ?? '';
       expect(new Date(until).getHours()).toBe(9);
       expect(Date.parse(until)).toBeGreaterThan(Date.now());
-      expect(root.querySelector(`[data-request="${KINDS.phone.id}"]`)).toBeNull();
+      expect(root.querySelector(`[data-requests-open] [data-request="${KINDS.phone.id}"]`)).toBeNull();
       expect(countOf(root)).toBe(String(ALL.length - 1));
+      // It stands in a group of its own, closed by default, with its time and one button: nothing is lost behind the Later.
+      const group = must(root.querySelector('[data-requests-later]'), 'the Later group') as HTMLDetailsElement;
+      expect(group.open).toBe(false);
+      expect([...group.querySelectorAll('[data-request]')].map(each => each.getAttribute('data-request'))).toEqual([
+        KINDS.phone.id,
+      ]);
+      expect(group.querySelector('[data-request-back]')?.textContent).toMatch(/^Back /u);
+      await interact(() =>
+        must(group.querySelector('[data-request-bring-back]'), 'Bring back').dispatchEvent(
+          new MouseEvent('click', { bubbles: true }),
+        ),
+      );
+      await settle();
+      const back = world.calls.filter(call => call.route === 'POST /v1/requests/:id/later').at(-1);
+      expect(back?.body).toEqual({ until: null });
+      expect(root.querySelector('[data-requests-later]')).toBeNull();
+      expect(root.querySelector(`[data-requests-open] [data-request="${KINDS.phone.id}"]`)).not.toBeNull();
+      expect(countOf(root)).toBe(String(ALL.length));
     });
 
     it('put away takes an ended login off the page and says so to the daemon', async () => {

@@ -33,6 +33,44 @@ const NOW = (): Date => new Date();
 /** What a row of the "ended" list says it is. */
 const endedWord = (row: AskRow): string => (row.state === 'answered' ? 'Answered' : 'Ended');
 
+/** When a parked Request comes back, in the device's own words ("Back tomorrow 9:00 AM"). */
+const backAt = (row: AskRow): string =>
+  row.snoozedUntil === undefined
+    ? ''
+    : `Back ${new Date(row.snoozedUntil).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+
+/** One parked Request: what it is, when it comes back, and the one button that brings it back now. */
+function LaterRow({ row, view }: { readonly row: AskRow; readonly view: RequestRowsView }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <li
+      className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 rounded-card border border-line bg-surface p-3"
+      data-request={row.id}
+      data-request-state="later"
+    >
+      <span className="min-w-0 break-words font-semibold text-fg">{row.title}</span>
+      <span className="text-cell text-muted" data-request-back="">
+        {backAt(row)}
+      </span>
+      <button
+        className="cursor-pointer border-0 bg-transparent p-0 text-cell text-fg underline disabled:opacity-50"
+        data-request-bring-back=""
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          view.bringBack(row.id).then(
+            () => setBusy(false),
+            () => setBusy(false),
+          );
+        }}
+        type="button"
+      >
+        Bring back
+      </button>
+    </li>
+  );
+}
+
 function Row({
   row,
   daemon,
@@ -187,6 +225,17 @@ export function RequestsSection({
           More Requests wait than are listed here.
         </p>
       ) : null}
+      {read.later.length === 0 ? null : (
+        // Closed by default and not counted in the number: a Request on Later is not waiting on the owner, but it stands somewhere he can take it back.
+        <details className="min-w-0" data-requests-later="">
+          <summary className="cursor-pointer text-base font-semibold text-fg">Later ({read.later.length})</summary>
+          <ul className="m-0 mt-3 flex min-w-0 list-none flex-col gap-3 p-0">
+            {read.later.map(row => (
+              <LaterRow key={row.id} row={row} view={view} />
+            ))}
+          </ul>
+        </details>
+      )}
       {read.ended.length === 0 ? null : (
         <>
           <h2 className="m-0 text-base font-semibold text-fg">Ended</h2>

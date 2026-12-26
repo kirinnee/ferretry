@@ -15,6 +15,7 @@ const ROUTE = 'GET /v1/requests/rows';
 const AnswerSchema = z.looseObject({
   open: z.array(z.unknown()),
   ended: z.array(z.unknown()),
+  later: z.array(z.unknown()).optional(),
   moreOpen: z.literal(true).optional(),
 });
 
@@ -22,6 +23,8 @@ const AnswerSchema = z.looseObject({
 export interface RequestRows {
   /** Waiting on the owner, most urgent first, each once. */
   readonly open: readonly AskRow[];
+  /** Parked until later (open, not waiting on the owner now), the one coming back first. */
+  readonly later: readonly AskRow[];
   /** Ended or answered lately, newest first. */
   readonly ended: readonly AskRow[];
   /** More Requests wait than were read: a count made of these is a floor. */
@@ -55,6 +58,9 @@ export async function laterRequest(client: RowsClient, id: string, until: string
 }
 
 /** Put away: take an ended login or a signed-out GitHub account off the page (the daemon refuses anything else). */
+/** Bring a parked Request back: it waits on the owner again at once. */
+export const bringBackRequest = (client: RowsClient, id: string): Promise<void> => laterRequest(client, id, null);
+
 export async function putAwayRequest(client: RowsClient, id: string): Promise<void> {
   await client.call('POST /v1/requests/:id/put-away', {
     params: { id },
@@ -66,10 +72,12 @@ export async function readRequestRows(client: RowsClient, options: { readonly qu
   const answer = AnswerSchema.parse(await client.call(ROUTE, { quiet: options.quiet }));
   const open = rowsOf(answer.open);
   const ended = rowsOf(answer.ended);
+  const later = rowsOf(answer.later ?? []);
   return {
     open: open.rows,
+    later: later.rows,
     ended: ended.rows,
     moreOpen: answer.moreOpen === true,
-    unreadable: open.unreadable + ended.unreadable,
+    unreadable: open.unreadable + ended.unreadable + later.unreadable,
   };
 }

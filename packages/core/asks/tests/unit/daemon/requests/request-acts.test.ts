@@ -106,14 +106,43 @@ describe('the Requests page list', () => {
     const r = rig();
     const ok = await r.call({ method: 'GET', path: '/v1/requests/rows', headers: human as never });
     expect(ok.status).toBe(200);
-    expect(jsonBody(ok)).toEqual({ open: [], ended: [] });
+    expect(jsonBody(ok)).toEqual({ open: [], later: [], ended: [] });
     expect(r.asked).toMatchObject([
       { requests: 'only', state: ['open'], in: 'me', sort: '-urgency' },
+      { requests: 'only', state: ['open'], sort: '-at' },
       { requests: 'only', state: ['answered', 'dismissed'], sort: '-at' },
     ]);
     expect(
       (await r.call({ method: 'GET', path: '/v1/requests/rows', headers: agentIn('ferret-1') as never })).status,
     ).toBe(404);
+  });
+
+  it('lists a Request the owner parked in a Later group of its own (soonest back first), never among the open ones', async () => {
+    const parked = (id: string, until: string) => ({ id, waiting: 'snoozed', snoozedUntil: until, state: 'open' });
+    const reads: RequestRows = {
+      find: async query =>
+        ((query as { in?: string }).in === 'me'
+          ? { rows: [{ id: 'A1', waiting: 'owner', state: 'open' }], next: null }
+          : {
+              rows: [
+                { id: 'A1', waiting: 'owner', state: 'open' },
+                parked('A9', '2027-01-03T09:00:00.000Z'),
+                { id: 'A5', waiting: 'ferret', state: 'open' },
+                parked('A8', '2027-01-02T09:00:00.000Z'),
+              ],
+              next: null,
+            }) as never,
+      row: async () => undefined,
+      snooze: async () => undefined,
+      close: async () => undefined,
+    };
+    const call = routeDispatcher({ ...requestRoutes({} as never, reads) });
+    const body = jsonBody(await call({ method: 'GET', path: '/v1/requests/rows', headers: human as never })) as {
+      open: { id: string }[];
+      later: { id: string }[];
+    };
+    expect(body.open.map(row => row.id)).toEqual(['A1']);
+    expect(body.later.map(row => row.id)).toEqual(['A8', 'A9']);
   });
 
   it('says there are more open Requests than one read gives, when the store says the list goes on', async () => {

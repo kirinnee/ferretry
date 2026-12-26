@@ -45,7 +45,7 @@ export interface RowsWorld {
     readonly body?: unknown;
   }[];
   /** What the list route answers next (replaced by a press). */
-  rows: { open: readonly AskRow[]; ended: readonly AskRow[]; moreOpen?: true };
+  rows: { open: readonly AskRow[]; later?: readonly AskRow[]; ended: readonly AskRow[]; moreOpen?: true };
   /** A change the daemon would announce (`AsksChangedV2`). */
   announce: () => void;
 }
@@ -72,9 +72,25 @@ export function rowsWorld(rows: RowsWorld['rows'], inner?: AsksClient): RowsWorl
         });
         if (route === 'GET /v1/requests/rows') return world.rows as Answer;
         if (route === 'POST /v1/requests/:id/later') {
-          world.rows = { ...world.rows, open: world.rows.open.filter(row => row.id !== init?.params?.id) };
+          const id = init?.params?.id;
           const asked = init?.body as { until: string | null } | undefined;
-          return { later: asked?.until ?? null } as Answer;
+          const until = asked?.until ?? null;
+          const parked = world.rows.later ?? [];
+          const row = [...world.rows.open, ...parked].find(each => each.id === id);
+          const rest = world.rows.open.filter(each => each.id !== id);
+          world.rows =
+            until === null
+              ? {
+                  ...world.rows,
+                  open: row === undefined ? rest : [row, ...rest],
+                  later: parked.filter(each => each.id !== id),
+                }
+              : {
+                  ...world.rows,
+                  open: rest,
+                  later: row === undefined ? parked : [...parked, { ...row, waiting: 'snoozed', snoozedUntil: until }],
+                };
+          return { later: until } as Answer;
         }
         if (route === 'POST /v1/requests/:id/put-away') {
           world.rows = { ...world.rows, open: world.rows.open.filter(row => row.id !== init?.params?.id) };

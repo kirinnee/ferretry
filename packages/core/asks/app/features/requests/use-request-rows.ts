@@ -7,7 +7,14 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AsksChangedV2 } from '../../../contract/v2/index.ts';
 import { reasonOf } from '../asks/asks-api.ts';
-import { laterRequest, laterUntil, putAwayRequest, type RequestRows, readRequestRows } from './requests-rows.ts';
+import {
+  bringBackRequest,
+  laterRequest,
+  laterUntil,
+  putAwayRequest,
+  type RequestRows,
+  readRequestRows,
+} from './requests-rows.ts';
 
 type RowsClient = Pick<PluginClient, 'call' | 'subscribe'>;
 
@@ -24,6 +31,8 @@ export interface RequestRowsView {
   readonly refresh: (loud: boolean) => void;
   /** Later: park one Request until tomorrow at 9 AM; the page is read again after, whatever came of it. */
   readonly later: (id: string) => Promise<void>;
+  /** Bring a parked Request back to the top of the page; the page is read again after. */
+  readonly bringBack: (id: string) => Promise<void>;
   /** Put away an ended login or a signed-out GitHub account; the page is read again after. */
   readonly putAway: (id: string) => Promise<void>;
 }
@@ -60,6 +69,7 @@ export function useRequestRows(client: RowsClient): RequestRowsView {
     [refresh],
   );
   const later = useCallback((id: string) => act(() => laterRequest(client, id, laterUntil(new Date()))), [act, client]);
+  const bringBack = useCallback((id: string) => act(() => bringBackRequest(client, id)), [act, client]);
   const putAway = useCallback((id: string) => act(() => putAwayRequest(client, id)), [act, client]);
 
   useEffect(() => {
@@ -67,5 +77,5 @@ export function useRequestRows(client: RowsClient): RequestRowsView {
     return client.subscribe(AsksChangedV2, () => refresh(false));
   }, [client, refresh]);
 
-  return { read, refresh, later, putAway };
+  return { read, refresh, later, bringBack, putAway };
 }

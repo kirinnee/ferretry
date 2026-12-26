@@ -84,8 +84,11 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows) {
     // a Request is (`request-rows.ts`); nothing here reads a title.
     'GET /v1/requests/rows': guarded(async call => {
       if (!isOwner(actorId(call)) || reads === undefined) throw new NoEffectError(404, 'not found', 'not-found');
-      const [open, closed] = await Promise.all([
+      const [open, parked, closed] = await Promise.all([
         reads.find({ requests: 'only', state: ['open'], in: 'me', sort: '-urgency', limit: OPEN_REQUESTS_LISTED }),
+        // Later: open Requests the owner parked. `in: 'me'` leaves them out, and no Agenda list shows a Request, so without this
+        // read a Request on Later would stand nowhere until it comes back (and could not be taken back).
+        reads.find({ requests: 'only', state: ['open'], sort: '-at', limit: OPEN_REQUESTS_LISTED }),
         reads.find({
           requests: 'only',
           state: ['answered', 'dismissed'],
@@ -95,6 +98,9 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows) {
       ]);
       return jsonResponse({
         open: withoutTwins(open.rows),
+        later: [...withoutTwins(parked.rows.filter(row => row.waiting === 'snoozed'))].sort(
+          (a, b) => Date.parse(a.snoozedUntil ?? '') - Date.parse(b.snoozedUntil ?? '') || a.id.localeCompare(b.id),
+        ),
         ended: withoutTwins(closed.rows).slice(0, ENDED_REQUESTS_LISTED),
         ...(open.next === null ? {} : { moreOpen: true }),
       });
