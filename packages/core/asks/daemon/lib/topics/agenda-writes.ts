@@ -49,6 +49,7 @@ import { type ObjectDb, type ObjectWrite, planObject, wordingOfObject } from './
 import { numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, requestOfStored, objectOf, createdOf, replacedOf } from './write-parts.ts';
 import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
+import { asksTheOwner, turnAfter } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import {
   NAME_THE_AGENDAS_TOPIC,
@@ -460,7 +461,12 @@ export async function replaceAgenda(
           'invalid',
         );
       const parent = movesOn && object.topic_id !== null ? await ctx.deps.store.ask(object.topic_id) : undefined;
-      return { write, reopen: movesOn, wake: parent?.kind === 'topic' ? parent.id : undefined };
+      // A ferret's own round follows the one rule of whose turn it is; a part of the machine and a Request keep their way: the owner's.
+      const turn =
+        row.raised_by === 'agent' && asked === undefined && lastAction !== undefined
+          ? turnAfter(row, asksTheOwner(lastAction))
+          : undefined;
+      return { write, reopen: movesOn, turn, wake: parent?.kind === 'topic' ? parent.id : undefined };
     },
   );
 }

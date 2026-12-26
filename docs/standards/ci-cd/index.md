@@ -1473,7 +1473,7 @@ that nothing downstream needed; a new step in this chain states what it makes la
 A fresh machine installs the CURRENT 5.0 test build with one command, and running it again updates (owner, 2026-12-14: "we dont have to
 'Release' i wanna test continuously for now"). It is one GitHub **pre-release** with the fixed, non-semver tag `v5-preview`, replaced each
 time the app of a newer green build of `rebuild/5.0-after` goes live. The tag is `v5-preview`, which `cd.yaml`'s `v*.*.*` filter does not match, so no release, cask, Gemfury
-push or signature job runs for it.
+push or signature job runs for it. The `build` job's one checkout is cut at 3 minutes and tried once more identically (2026-12-25: it hung for 16 minutes while the same step takes about 10 seconds); a second failure leaves the job red.
 
 **The app and the public build move together** (2026-12-23). A new machine installs this build and then opens ferretry-v5.pages.dev, and that app
 refuses a machine of other code. Until then a build was public the minute it was green and its app followed up to an hour later, so a person who

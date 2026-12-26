@@ -1,4 +1,4 @@
-import { readCutProgram } from '../cut-command.ts';
+import { readCutProgram, readOpenWork } from '../cut-command.ts';
 import { milliseconds } from '@ferretry/std';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import { findAll, QUESTION_TYPES } from '../ask-reads.ts';
@@ -93,6 +93,8 @@ function register({
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await late.facts.facts(), login),
     cutCommand: async id => await readCutProgram(conversation, kernel, id),
+    endedBetweenTurns: async id => await ferrets.endedBetweenTurns?.(id as FerretId),
+    openWork: async id => await readOpenWork(conversation, kernel, id),
     ownerHold: async id => {
       if (host.accounts?.()?.ownerHold?.(id) !== false)
         return 'a person holds it, or the owner-hold check is unavailable';

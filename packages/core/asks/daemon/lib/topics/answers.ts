@@ -24,6 +24,9 @@ import { numberOf, type StoredAgenda } from './service-parts.ts';
 import { objectOf } from './write-parts.ts';
 import type { TopicsContext } from './context.ts';
 
+/** Typed words on what only a press answers: a part of the machine, or a Request (a yes to money, a sign-in, something deleted). */
+const WORDS_ARE_NO_ANSWER = 'words do not answer this one: press one of its buttons';
+
 /**
  * The owner's (or a lead's) reply to the CURRENT round. It must fit the round's action, and the etag must be the one the
  * agenda was read at, so a reply to a round the writer has since rewritten is refused. The answer itself is the asks service's
@@ -63,6 +66,8 @@ export async function answerAgenda(
     const asked = (stored.rounds.at(-1) as AgendaRound).action;
     if (parsed.reply.type === 'later' && asked.type !== 'later' && !isOwner(by))
       throw new AskRefusedError(`this round asks for ${asked.type}; the reply is later`, 'invalid');
+    if (parsed.reply.type === 'words' && (row.raised_by !== 'agent' || request !== undefined))
+      throw new AskRefusedError(WORDS_ARE_NO_ANSWER, 'invalid');
     const problem = replyProblem(asked, parsed.reply);
     if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
     // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.

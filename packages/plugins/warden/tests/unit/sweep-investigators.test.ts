@@ -3,7 +3,7 @@ import { WARDEN_INVESTIGATOR_MAX_SEQUENCE } from '../../daemon/lib/protocol.ts';
 import should from 'should';
 import { agentSpokenName, displayAgentName } from '../../daemon/lib/foreign.ts';
 import { WardenCallsignTakenError, type WardenFleetSession } from '../../daemon/lib/index.ts';
-import { at, enabled, harness, journalTypes, NOW, session } from './sweep-harness.ts';
+import { at, enabled, harness, journalTypes, NOW, roomyCaps, session } from './sweep-harness.ts';
 
 const INVESTIGATOR = /^warden-[0-9a-f]{6}$/u;
 
@@ -58,10 +58,10 @@ describe('naming the investigators', () => {
 
   it('should carry the sequence across restarts through the stored state', async () => {
     // Arrange
-    const first = harness({ config: enabled(), fleet: [suspect('s1')] });
+    const first = harness({ config: enabled({ caps: roomyCaps }), fleet: [suspect('s1')] });
     await first.service.run({ force: false });
     const stored = JSON.parse(JSON.stringify(first.state()));
-    const second = harness({ config: enabled(), fleet: [suspect('s9')], state: stored });
+    const second = harness({ config: enabled({ caps: roomyCaps }), fleet: [suspect('s9')], state: stored });
 
     // Act
     await second.service.run({ force: false });

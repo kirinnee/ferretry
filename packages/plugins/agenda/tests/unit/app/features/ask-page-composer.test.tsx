@@ -810,6 +810,112 @@ describe('the words left in the message box, named before the press (read 2, blo
   });
 });
 
+/**
+ * TYPED WORDS ARE AN ANSWER (the owner, 2026-12-25, after a real test: "after replying one, it doesn't stay slept"): a reply typed on an item a
+ * ferret raised went out as a chat line, the item was never answered and stayed on the list.
+ */
+describe('words typed on an item a ferret raised', () => {
+  const ITEM = { type: 'agenda', title: 'Colour for the garden door', about: { kind: 'machine' } } as never;
+  const colour = (over: Record<string, unknown> = {}) => ({
+    before: (table: ReturnType<typeof tableOf>) => {
+      const action = {
+        type: 'choice',
+        options: [
+          { id: 'green', label: 'Green' },
+          { id: 'blue', label: 'Blue' },
+        ],
+        recommended: 'green',
+        why: 'It matches the hedge.',
+      };
+      table.world.daemon.agendas.A1 = {
+        id: 'A1',
+        etag: 'etag-1',
+        state: 'open',
+        waiting: 'owner',
+        topic: 'A7',
+        agenda: {
+          title: 'Colour for the garden door',
+          topic: 'A7',
+          premise: 'The door is bare.',
+          context: '',
+          whereWeAre: 'Nothing is painted.',
+          links: { tasks: [], artifacts: [] },
+          rounds: [{ action, after: 'I paint it.' }],
+        },
+        action,
+        ...over,
+      };
+    },
+  });
+  const send = async (box: Box) =>
+    await interact(() => {
+      (box.props.answerForm as () => void)();
+    });
+
+  it('are its answer: sent once to the item, the box is empty and the page leaves', async () => {
+    const { root, box, posts, type } = await open(ITEM, undefined, colour());
+    expect(root.querySelector('[data-ask-in-words]')?.textContent).toBe('Or answer in your own words below.');
+    await type('Green, but only the outside.');
+    await send(box);
+    await spin();
+    expect(posts().map(each => [each.route, each.body])).toEqual([
+      [
+        'POST /v1/agendas/:id/answer',
+        { etag: 'etag-1', reply: { type: 'words', text: 'Green, but only the outside.' } },
+      ],
+    ]);
+    expect(box.draft).toBe('');
+    expect(box.closed).toBe(1);
+  });
+
+  it('stay a message while a part is asked about, and an answer again when the owner says so', async () => {
+    const { root, box, type } = await open(ITEM, undefined, colour());
+    await type('> The door is bare.\n\nWhich side?');
+    expect(box.props.answerForm).toBeUndefined();
+    await interact(() => (box.props.onReplied as () => void)());
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('This stays open until you answer it.');
+    const answer = [...root.querySelectorAll('button')].find(each => each.textContent === 'It is my answer');
+    await interact(() => answer?.click());
+    expect(box.props.answerForm).toBeDefined();
+  });
+
+  it('are kept in the box when they are too long, with how much is too much; nothing is sent', async () => {
+    const { box, posts, type } = await open(ITEM, undefined, colour());
+    await type('x'.repeat(2_050));
+    expect(() => (box.props.answerForm as () => void)()).toThrow('2 characters too long');
+    expect(box.draft).toHaveLength(2_050);
+    expect(posts()).toEqual([]);
+  });
+
+  it('beside a pressed option: the line says they do not go with it and that Send makes them the answer', async () => {
+    const { root, type, posts } = await open(ITEM, undefined, colour());
+    await type('Only the outside.');
+    await click(root, '[data-answer]');
+    expect(root.querySelector('[data-ask-held]')?.textContent).toContain('Send them as your answer, or');
+    expect(posts()).toEqual([]);
+  });
+
+  it('wait while the item is still being read, and say so when it could not be', async () => {
+    const reading = await open(ITEM);
+    await reading.type('Green');
+    expect(() => (reading.box.props.answerForm as () => void)()).toThrow('What is asked could not be read');
+    expect(reading.posts()).toEqual([]);
+  });
+
+  it.each([
+    ['a part of the machine asks', { raisedBy: 'daemon', raiser: 'board' }, {}],
+    ['it is a Request', {}, { request: { place: 'request' } }],
+  ])('are a message where only a press counts (%s), and the page says so', async (_case, ask, round) => {
+    const { root, box } = await open({ ...(ITEM as object), ...ask } as never, undefined, colour(round));
+    expect(box.props.answerForm).toBeUndefined();
+    expect(root.querySelector('[data-ask-in-words]')).toBeNull();
+    await interact(() => (box.props.onReplied as () => void)());
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toMatch(
+      /^Your words went to .+\. The answer needs the button\.$/u,
+    );
+  });
+});
+
 describe('an ask approved from outside while its page is open', () => {
   const approve = async (world: ReturnType<typeof askWorld>, over: Parameters<typeof full>[1] = {}) => {
     world.daemon.asks.A1 = full(1, {
