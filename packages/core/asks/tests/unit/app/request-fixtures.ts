@@ -29,7 +29,13 @@ export const KINDS = {
   deviceCode: requestRow('A13', { raiser: 'accounts', title: 'Enter this device code: ABCD-1234' }),
   endedLogin: requestRow('A14', { raiser: 'logins', title: 'The login for Example Cloud ended', putAway: true }),
   held: requestRow('A15', { raiser: 'kernel', title: 'A setting is held until you allow it' }),
-  allow: requestRow('A16', { type: 'permission', raiser: 'conversation', title: 'Allow the command: npm install' }),
+  allow: requestRow('A16', {
+    type: 'permission',
+    raiser: 'conversation',
+    raisedBy: 'agent',
+    from: 'ferret-1',
+    title: 'Allow the command: npm install',
+  }),
   github: requestRow('A17', {
     raiser: 'git-accounts',
     title: 'The GitHub account example-user is signed out',
@@ -53,7 +59,11 @@ export interface RowsWorld {
 }
 
 /** A client over a made-up list: the rows route, the two acts, and nothing else (every other route answers an empty board). */
-export function rowsWorld(rows: RowsWorld['rows'], inner?: AsksClient): RowsWorld {
+export function rowsWorld(
+  rows: RowsWorld['rows'],
+  inner?: AsksClient,
+  ferrets: readonly { id: string; name: string }[] = [],
+): RowsWorld {
   const calls: RowsWorld['calls'][number][] = [];
   const handlers = new Set<() => void>();
   const world: RowsWorld = {
@@ -104,7 +114,7 @@ export function rowsWorld(rows: RowsWorld['rows'], inner?: AsksClient): RowsWorl
           return { putAway: true } as Answer;
         }
         if (inner !== undefined) return await inner.call<Answer>(route, init as never);
-        if (route === 'GET /v1/ferrets') return [] as Answer;
+        if (route === 'GET /v1/ferrets') return ferrets as Answer;
         if (route === 'GET /v1/questions') return { questions: [], more: false } as Answer;
         throw new Error(`unexpected ${route}`);
       },

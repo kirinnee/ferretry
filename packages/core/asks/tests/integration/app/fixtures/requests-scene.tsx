@@ -4,12 +4,14 @@
  * of these has its card on top). A layout check on a scripted machine, not the render check on a real daemon.
  *
  *   ?agenda=on|off   the Agenda is on (the page is Requests alone) or off (the Requests stand on top of the page that was)
+ *   ?cards=1         a card kind is registered for the open Requests (as in the product), so each has its Open with the Agenda off too
  *   ?empty=1         nothing waits
  *   ?later=1         two Requests are parked on Later (the closed group)
  *   ?ended=1         two Requests ended or were answered lately
  *   ?theme=studio-light|studio-dark
  */
 import { WithAppHooks, noteClientDaemon } from '@ferretry/app/testing/settings-shell';
+import { type RequestKind, useRegisterRequestKind } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
 import { RequestsScreen } from '../../../../app/features/requests/requests-screen.tsx';
 import { KINDS, requestRow, rowsWorld } from '../../../unit/app/request-fixtures.ts';
@@ -64,13 +66,33 @@ grow.textContent =
   'html, body, #root { height: auto !important; min-height: 0 !important; overflow: visible !important; }';
 document.head.append(grow);
 
-const world = rowsWorld({ open, later, ended });
+// One ferret raised the command to allow: the page names it (the Agenda-off page would read its board, which this scene has none of).
+const ferrets = agendaOn ? [{ id: 'ferret-1', name: 'ms-98' }] : [];
+const world = rowsWorld({ open, later, ended }, undefined, ferrets);
 noteClientDaemon(world.client, 'scene');
+
+const cardKind: RequestKind = {
+  list: async () =>
+    open.map((row, rank) => ({
+      key: row.id,
+      ask: row.id,
+      pending: true,
+      rank,
+      raisedAt: row.at,
+      title: row.title,
+      render: () => null,
+    })),
+};
+function Cards() {
+  useRegisterRequestKind('scene', 'scene-cards', cardKind);
+  return null;
+}
 
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
     <WithAppHooks provided={agendaOn ? AGENDA_ON : {}}>
+      {params.get('cards') === '1' ? <Cards /> : null}
       <RequestsScreen client={world.client} daemon="scene" />
     </WithAppHooks>,
   );

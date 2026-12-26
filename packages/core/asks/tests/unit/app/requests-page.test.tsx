@@ -26,8 +26,14 @@ const settle = async (): Promise<void> => {
 
 const ALL = Object.values(KINDS);
 
-const draw = async (agenda: 'on' | 'off', open = ALL, ended: typeof ALL = [], later: typeof ALL = []) => {
-  const world = rowsWorld({ open, ended, later });
+const draw = async (
+  agenda: 'on' | 'off',
+  open = ALL,
+  ended: typeof ALL = [],
+  later: typeof ALL = [],
+  ferrets: readonly { id: string; name: string }[] = [],
+) => {
+  const world = rowsWorld({ open, ended, later }, undefined, ferrets);
   noteClientDaemon(world.client, 'alpha');
   mounted = await mount(
     <WithAppHooks provided={agenda === 'on' ? AGENDA_ON : {}}>
@@ -96,7 +102,7 @@ for (const agenda of ['on', 'off'] as const) {
       expect([...group.querySelectorAll('[data-request]')].map(each => each.getAttribute('data-request'))).toEqual([
         KINDS.phone.id,
       ]);
-      expect(group.querySelector('[data-request-back]')?.textContent).toMatch(/^Back /u);
+      expect(group.querySelector('[data-request-meta]')?.textContent).toMatch(/Back Tomorrow, 9:00 AM$/u);
       await interact(() =>
         must(group.querySelector('[data-request-bring-back]'), 'Bring back').dispatchEvent(
           new MouseEvent('click', { bubbles: true }),
@@ -154,6 +160,47 @@ for (const agenda of ['on', 'off'] as const) {
       expect(countOf(root)).toBe('1');
     });
 
+    it('says who asks (a ferret by its name, the machine as This computer), the number in one line, one form of time in the same place in every row, and the same closing sentence', async () => {
+      const { root } = await draw(agenda, ALL, [], [], agenda === 'on' ? [{ id: 'ferret-1', name: 'ms-98' }] : []);
+      expect(root.querySelector('[data-requests-line]')?.textContent).toBe(
+        `${String(ALL.length)} requests wait for you.`,
+      );
+      expect(root.querySelector('[data-requests-line]')?.textContent).toBe(
+        `${String(ALL.length)} requests wait for you.`,
+      );
+      const who = (id: string) => rowOf(root, id).querySelector('[data-request-who]')?.textContent;
+      expect(who(KINDS.allow.id)).toBe(agenda === 'on' ? 'Ms-98' : 'Ferret-1');
+      for (const row of ALL.filter(each => each.id !== KINDS.allow.id))
+        expect(who(row.id), row.title).toBe('This computer');
+      for (const row of ALL) {
+        const meta = rowOf(root, row.id).querySelector('[data-request-meta]')?.textContent ?? '';
+        expect(meta, `${row.id} says its time in capitals`).toMatch(/ · .*\d:\d\d (AM|PM)$/u);
+        expect(
+          rowOf(root, row.id).children[1]?.hasAttribute('data-request-meta'),
+          'the meta line is the second line of every row',
+        ).toBe(true);
+      }
+      const closing = agenda === 'on' ? '[data-requests-closing]' : '[data-asks-empty]';
+      expect(root.querySelector(closing)?.textContent).toBe('Nothing else is waiting on you.');
+    });
+
+    it('draws Open as the ordinary primary button, Later and Put away as ordinary quiet ones, and says what Put away does under it', async () => {
+      const { root } = await draw(agenda, ALL, [], [], []);
+      const code = rowOf(root, KINDS.endedLogin.id);
+      const button = (row: Element, text: string) =>
+        must(
+          [...row.querySelectorAll('button, a')].find(each => each.textContent?.trim() === text),
+          text,
+        );
+      if (agenda === 'on') expect(button(code, 'Open').getAttribute('data-variant')).toBe('primary');
+      for (const text of ['Later', 'Put away']) {
+        expect(button(code, text).classList.contains('kt-btn'), `${text} is the house button`).toBe(true);
+        expect(button(code, text).getAttribute('data-variant')).toBeNull();
+      }
+      expect(code.querySelector('[data-request-put-away-says]')?.textContent).toBe('Takes it off this page.');
+      expect(rowOf(root, KINDS.phone.id).querySelector('[data-request-put-away-says]')).toBeNull();
+    });
+
     it('says one quiet sentence when nothing waits, and keeps a more-than-listed floor honest', async () => {
       const { root } = await draw(agenda, []);
       expect(root.textContent).toMatch(/No Request is waiting on you\.|Nothing is waiting on you\./u);
@@ -174,7 +221,12 @@ for (const agenda of ['on', 'off'] as const) {
 describe('the page of the Agenda on reads Requests only', () => {
   it('asks no board and no question, and says nothing of notices', async () => {
     const { world, root } = await draw('on');
-    expect(world.calls.map(call => call.route).filter(route => route !== 'GET /v1/requests/rows')).toEqual([]);
+    // The rows and the ferrets' names (for the line that says who asks): no board, no question.
+    expect(
+      world.calls
+        .map(call => call.route)
+        .filter(route => route !== 'GET /v1/requests/rows' && route !== 'GET /v1/ferrets'),
+    ).toEqual([]);
     expect(root.querySelector('[data-notices-need-agenda]')).toBeNull();
   });
 });

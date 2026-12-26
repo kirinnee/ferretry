@@ -7,6 +7,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AsksChangedV2 } from '../../../contract/v2/index.ts';
 import { reasonOf } from '../asks/asks-api.ts';
+import { readFerretNames } from './ferret-names.ts';
 import {
   bringBackRequest,
   laterRequest,
@@ -27,6 +28,8 @@ type RequestRowsRead =
 
 export interface RequestRowsView {
   readonly read: RequestRowsRead;
+  /** The ferrets' names by id, for the line that says who asks (empty until read, and when the list cannot be). */
+  readonly names: ReadonlyMap<string, string>;
   /** Read again; `loud` is a press the owner made, so the passkey is asked for if the daemon wants it. */
   readonly refresh: (loud: boolean) => void;
   /** Later: park one Request until tomorrow at 9 AM; the page is read again after, whatever came of it. */
@@ -37,9 +40,12 @@ export interface RequestRowsView {
   readonly putAway: (id: string) => Promise<void>;
 }
 
+const NO_NAMES: ReadonlyMap<string, string> = new Map();
+
 export function useRequestRows(client: RowsClient): RequestRowsView {
   const [read, setRead] = useState<RequestRowsRead>({ status: 'loading' });
   const generation = useRef(0);
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(NO_NAMES);
 
   const refresh = useCallback(
     (loud: boolean): void => {
@@ -73,9 +79,14 @@ export function useRequestRows(client: RowsClient): RequestRowsView {
   const putAway = useCallback((id: string) => act(() => putAwayRequest(client, id)), [act, client]);
 
   useEffect(() => {
+    // The names come once: a ferret keeps its name, and a row that has none yet says its id.
+    readFerretNames(client).then(setNames, () => undefined);
+  }, [client]);
+
+  useEffect(() => {
     refresh(false);
     return client.subscribe(AsksChangedV2, () => refresh(false));
   }, [client, refresh]);
 
-  return { read, refresh, later, bringBack, putAway };
+  return { read, names, refresh, later, bringBack, putAway };
 }

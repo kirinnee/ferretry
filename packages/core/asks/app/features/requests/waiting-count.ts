@@ -22,3 +22,18 @@ export function waitingCount({ requests, asks, questions, agendaOn }: WaitingPar
   const requestIds = new Set(requests.map(row => row.id));
   return requests.length + asks.filter(ask => !requestIds.has(ask.id)).length + questions;
 }
+
+/**
+ * THE LINE AT THE TOP OF THE PAGE: the number, in a sentence, the same number the menu wears. When every one of them is a Request it says
+ * "requests"; with the Agenda off the number also holds questions and asks, and then it says "things" rather than call them what they are not.
+ * Nothing waiting: no line (the closing sentence says it).
+ */
+export function waitingLine(count: number, requests: number): string | null {
+  if (count <= 0) return null;
+  const noun = count === requests ? 'request' : 'thing';
+  return `${String(count)} ${noun}${count === 1 ? '' : 's'} ${count === 1 ? 'waits' : 'wait'} for you.`;
+}
+
+/** The last sentence of the page, the same with the Agenda on and off: all of it, or what is left beside the Requests above. */
+export const closingSentence = (openRequests: number): string =>
+  openRequests === 0 ? 'Nothing is waiting on you.' : 'Nothing else is waiting on you.';

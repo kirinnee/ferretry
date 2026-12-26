@@ -17,7 +17,7 @@ import { QuestionList } from '../asks/question-list.tsx';
 import { useAsks } from '../asks/use-asks.ts';
 import { useQuestions } from '../asks/use-questions.ts';
 import { RequestsSection } from './requests-section.tsx';
-import { waitingCount } from './waiting-count.ts';
+import { closingSentence, waitingCount, waitingLine } from './waiting-count.ts';
 import { useCardAsks } from './use-card-asks.ts';
 import { useRequestRows } from './use-request-rows.ts';
 
@@ -32,22 +32,22 @@ export function RequestsScreen({ client, daemon }: RequestsScreenProps) {
   const agendaOn = useAppHook(daemon, AGENDA_PROVIDES, AGENDA_PLUGIN) !== undefined;
   const rows = useRequestRows(client);
   const cards = useCardAsks(daemon);
-  if (agendaOn)
+  if (agendaOn) {
+    const requests = rows.read.status === 'ready' ? rows.read.open : [];
+    const count = waitingCount({ requests, asks: [], questions: 0, agendaOn: true });
     return (
-      <main
-        className={PAGE}
-        data-requests-count={waitingCount({
-          requests: rows.read.status === 'ready' ? rows.read.open : [],
-          asks: [],
-          questions: 0,
-          agendaOn: true,
-        })}
-        data-requests-page="agenda"
-      >
+      <main className={PAGE} data-requests-count={count} data-requests-page="agenda">
         <h1 className="m-0 text-lg font-semibold text-fg">Requests</h1>
-        <RequestsSection agendaOn cards={cards} daemon={daemon} view={rows} />
+        <RequestsSection
+          agendaOn
+          cards={cards}
+          daemon={daemon}
+          line={rows.read.status === 'ready' ? waitingLine(count, requests.length) : null}
+          view={rows}
+        />
       </main>
     );
+  }
   return <WithoutAgenda cards={cards} client={client} daemon={daemon} rows={rows} />;
 }
 
@@ -85,26 +85,24 @@ function WithoutAgenda({
     rows.refresh(true);
     view.refresh(true);
   };
-  // Nothing at all waits: said once, by the last list, in one sentence.
-  const noRequests = rows.read.status === 'ready' && rows.read.open.length === 0 && rows.read.ended.length === 0;
+  // The count (the menu wears the same one) and the closing sentence, said once by the last list.
+  const requests = rows.read.status === 'ready' ? rows.read.open : [];
+  const count = waitingCount({
+    requests,
+    asks: view.read.status === 'ready' ? view.read.asks.map(ask => ({ id: ask.item.id })) : [],
+    questions: questions.read.status === 'ready' ? questions.read.questions.length : 0,
+    agendaOn: false,
+  });
   return (
-    <main
-      className={PAGE}
-      data-requests-count={waitingCount({
-        requests: rows.read.status === 'ready' ? rows.read.open : [],
-        asks: view.read.status === 'ready' ? view.read.asks.map(ask => ({ id: ask.item.id })) : [],
-        questions: questions.read.status === 'ready' ? questions.read.questions.length : 0,
-        agendaOn: false,
-      })}
-      data-requests-page=""
-    >
+    <main className={PAGE} data-requests-count={count} data-requests-page="">
       <h1 className="m-0 text-lg font-semibold text-fg">Requests</h1>
       <RequestsSection
         agendaOn={false}
         cards={cards}
+        closing={false}
         daemon={daemon}
-        empty={null}
         hide={drawnBelow}
+        line={rows.read.status === 'ready' ? waitingLine(count, requests.length) : null}
         onConfirm={confirmAll}
         view={rows}
       />
@@ -117,7 +115,7 @@ function WithoutAgenda({
       {rowsConfirm || (noAsks && !nothing) ? null : (
         <AsksList
           asks={ready => newestFirst(ready).filter(ask => !requestsWithCard.has(ask.item.id))}
-          empty={noRequests ? 'Nothing is waiting on you.' : 'Nothing else is waiting on you.'}
+          empty={closingSentence(requests.length)}
           ferretLink={ask => (
             <RouteLink
               className="min-w-0 break-words font-semibold text-fg underline"
