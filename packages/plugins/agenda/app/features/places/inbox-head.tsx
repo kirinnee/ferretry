@@ -4,7 +4,7 @@
  */
 
 import { Search, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { countLabel, INBOX_FILTER_LABELS, INBOX_FILTERS, type InboxFilter } from '../../lib/places.ts';
 import { Button, useCloseOverlay, useOwnOverlayHead } from '../../shell.ts';
 
@@ -29,10 +29,28 @@ export function InboxHead({
 }) {
   useOwnOverlayHead();
   const close = useCloseOverlay();
+  /** Whether filters wait beyond an edge of the line: only then that edge fades. */
+  const strip = useRef<HTMLFieldSetElement>(null);
+  const [more, setMore] = useState<'none' | 'start' | 'end' | 'both'>('none');
+  const measure = useCallback((): void => {
+    const line = strip.current;
+    if (line === null) return;
+    const start = line.scrollLeft > 1;
+    const end = line.scrollLeft + line.clientWidth < line.scrollWidth - 1;
+    setMore(start && end ? 'both' : start ? 'start' : end ? 'end' : 'none');
+  }, []);
+  // Every drawing: a count that arrives makes the line longer without changing the size of its box.
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    if (strip.current === null || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(strip.current);
+    return () => watch.disconnect();
+  }, [measure]);
   return (
     <header className="fy-inbox-head">
       <h1 className="fy-asks__title sr-only">Inbox</h1>
-      <fieldset className="fy-places__filters fy-inbox-head__filters">
+      <fieldset className="fy-places__filters fy-inbox-head__filters" data-more={more} onScroll={measure} ref={strip}>
         <legend className="fy-places__legend">Inbox filters</legend>
         {INBOX_FILTERS.map(each => (
           <button
@@ -40,7 +58,11 @@ export function InboxHead({
             className="kt-tab"
             data-inbox-filter={each}
             key={each}
-            onClick={() => onFilter(each)}
+            onClick={event => {
+              // A filter that stood half behind the fade slides into sight when it is chosen.
+              event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+              onFilter(each);
+            }}
             type="button"
           >
             {INBOX_FILTER_LABELS[each]}

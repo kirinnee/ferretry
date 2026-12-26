@@ -169,7 +169,7 @@ describe('the counts on the filters when the open read was cut', () => {
       if (query.type !== 'topic') cursors.push(query.cursor);
       return page([row(300 + n, { urgency: 3 })], n < 4 ? `c${n + 1}` : null) as never;
     };
-    const { root } = await draw({}, 'requests', () => undefined, world);
+    const { root } = await draw({}, () => undefined, world);
     expect(cursors.at(-1)).toBe('c3');
     expect(titles(root, 'requests')).toHaveLength(4);
     await click(root, '[data-asks-more]');
