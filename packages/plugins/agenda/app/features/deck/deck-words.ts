@@ -28,11 +28,5 @@ export const laterStamp = (at: Date, now: Date): string => {
   return `Later: ${day} ${time}`;
 };
 
-/** The one quiet line that tells a touch screen it can swipe, made from the settings so it stays true; `null` when nothing is on either side. */
+/** What a side of the finger does on one card. */
 export type DeckSide = 'skip' | 'later' | 'nothing';
-export const swipeHint = (left: DeckSide, right: DeckSide): string | null => {
-  if (left === 'nothing' && right === 'nothing') return null;
-  if (right === 'nothing') return `Swipe left: ${left}.`;
-  if (left === 'nothing') return `Swipe right: ${right}.`;
-  return `Swipe left: ${left}. Right: ${right}.`;
-};

@@ -15,13 +15,14 @@ describe('the ferrets that wait on the owner', () => {
     ]);
   });
 
-  it('leaves out a machine’s own ask, a notice, an ask resting on its ferret and a closed one', () => {
+  it('leaves out a machine’s own ask, a notice, an ask resting on its ferret, a closed one and a topic', () => {
     expect(
       needsYouFerrets([
         row(1, { from: undefined }),
         row(2, { type: 'notice' }),
         row(3, { waiting: 'ferret' }),
         row(4, { state: 'answered' }),
+        row(5, { type: 'topic' }),
       ]),
     ).toEqual([]);
   });

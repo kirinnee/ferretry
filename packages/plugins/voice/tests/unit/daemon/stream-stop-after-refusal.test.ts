@@ -8,7 +8,7 @@ import { page } from '../../support/daemon/tv-turn.ts';
 /**
  * A RETRY OF A WORK STOP IS NEVER A SECOND INTERRUPT (review 3919 round 3): the Mailbox presses stop BEFORE it delivers, and before it
  * looks at the send id, so a send-now that is refused AFTER the stop has already ended the work. Voice then gave the stop back and sent it
- * again as a send-now under another id (`spk123:stop:2`): the replacement work the ferret had started was interrupted too (two interrupts
+ * again as a send-now under another id (`spk123-stop-2`): the replacement work the ferret had started was interrupted too (two interrupts
  * for one turn). Now the claim is taken once: a retry of the stop goes PLAIN (no `now`), and the ferret still hears it.
  * The REAL `VoiceStream`, the real page wiring, a native engine (word times) and a ferret that stays busy.
  */
@@ -94,9 +94,9 @@ describe('his late stop in an accepted turn closing before the page’s bound', 
       await w.r.talk(2_000, false);
       expect(w.r.snapshot().last).toMatchObject({ outcome: 'failed' });
       expect(w.ferret.state.interrupts).toBe(1); // the refused send-now had ended the work; the replacement work was left alone
-      expect(w.attempts.filter(each => each.now).map(each => each.id)).toEqual(['spk123:2']); // one turn, one send-now
-      expect(w.attempts.filter(each => each.id.includes(':stop:') && each.now)).toEqual([]); // the retry is plain, never another interrupt
-      expect(w.attempts.filter(each => each.id.includes(':stop:'))).toHaveLength(1); // ...and it did go: the stop is not lost
+      expect(w.attempts.filter(each => each.now).map(each => each.id)).toEqual(['spk123-2']); // one turn, one send-now
+      expect(w.attempts.filter(each => each.id.includes('-stop-') && each.now)).toEqual([]); // the retry is plain, never another interrupt
+      expect(w.attempts.filter(each => each.id.includes('-stop-'))).toHaveLength(1); // ...and it did go: the stop is not lost
       expect(w.ferret.state.queued).toHaveLength(1); // the plain stop waits for the next turn boundary
     },
   );

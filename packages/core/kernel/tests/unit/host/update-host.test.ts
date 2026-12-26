@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { UpdateHostPort } from '../../../contract/ports.ts';
-import { undeclaredUpdateHost, updateHostFor } from '../../../host/adapters/update-host.ts';
+import { serviceOfCgroup, undeclaredUpdateHost, updateHostFor } from '../../../host/adapters/update-host.ts';
 import { bootHost } from '../../../host/host.ts';
 import { state } from '../../../host/index.ts';
 import { realAdapters } from '../../../host/wiring.ts';
@@ -25,6 +25,16 @@ const facts = {
   workingDirectory: '/',
   platform: 'linux',
 };
+
+describe('the service a daemon runs in', () => {
+  test('is the last name of the unified line, and only when that is a service', () => {
+    const user = '/user.slice/user-1000.slice/user@1000.service';
+    expect(serviceOfCgroup(`0::${user}/app.slice/fyd.service\n`)).toBe('fyd.service');
+    expect(serviceOfCgroup(`0::${user}/app.slice/fy5.service\n`)).toBe('fy5.service');
+    expect(serviceOfCgroup(`0::${user}/session.scope\n`)).toBeUndefined();
+    expect(serviceOfCgroup('12:cpu:/fyd.service\n')).toBeUndefined();
+  });
+});
 
 describe('XX kernel.updateHost', () => {
   test('the release, compiled, and the executable with its links resolved', async () => {
@@ -239,7 +249,7 @@ describe('XX kernel.updateHost: the restart launch', () => {
   test('a spawn that fails, an error that is not an Error, or a plugin without the permission launches nothing and says so', async () => {
     const root = await mkdtemp(`${tmpdir()}/update-restart-`);
     roots.push(root);
-    const make = (spawn: () => void) =>
+    const make = (spawn: () => number) =>
       updateHostFor({ home: root, binary: 'fy', release: '5.0.0', process: facts, spawn })('updates', files);
     expect(
       await make(() => {

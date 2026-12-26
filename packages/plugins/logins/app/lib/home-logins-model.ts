@@ -67,15 +67,18 @@ export type LeftCard =
       readonly rows: readonly LeftRow[];
       /** Logins nobody measured, by name. */
       readonly unmeasured: readonly string[];
+      /** The ids of those logins, in the same order (a view that names some of them elsewhere says only the rest). */
+      readonly unmeasuredIds: readonly string[];
     };
 
 const isSignedOut = (login: LoginView): boolean => login.status.word === 'needs_sign_in';
 const isPausedByBudget = (login: LoginView): boolean => login.budget !== undefined && login.budget.level !== 'ok';
+const isSwitchedOff = (login: LoginView): boolean => login.disabled !== undefined;
 
 interface Ranked {
   readonly row: LeftRow;
-  /** 0: at its limit or paused; 1: has a window, lowest tighter-window first; 2: money. */
-  readonly group: 0 | 1 | 2;
+  /** 0: at its limit or paused; 1: has a window, lowest tighter-window first; 2: money; 3: switched off. */
+  readonly group: 0 | 1 | 2 | 3;
   readonly tight: number;
 }
 
@@ -85,6 +88,7 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
   const names = chipNames(logins);
   const ranked: Ranked[] = [];
   const unmeasured: string[] = [];
+  const unmeasuredIds: string[] = [];
   let signedIn = 0;
   logins.forEach((login, index) => {
     if (isSignedOut(login)) return;
@@ -92,6 +96,7 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
     const name = names[index] ?? login.id;
     const facts = quotaOf(login);
     const paused = isPausedByBudget(login);
+    const off = isSwitchedOff(login);
     const fiveUsed = facts?.fiveHourPercent;
     const weekUsed = facts?.weeklyPercent;
     const fiveResets = fullAgain(login.usage.fiveHour.resetsAt, now);
@@ -102,8 +107,9 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
         : `${formatQuotaMoney(facts.balance.amount, facts.balance.currency)} left`;
     const atLimit = facts?.atLimit === true;
     const measured = fiveUsed !== undefined || weekUsed !== undefined || money !== undefined || atLimit;
-    if (!measured && !paused) {
+    if (!measured && !paused && !off) {
       unmeasured.push(name);
+      unmeasuredIds.push(login.id);
       return;
     }
     const fiveHour: LeftWindow | undefined =
@@ -116,7 +122,13 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
         : { left: percentLeft(weekUsed), ...(weekResets === undefined ? {} : { resets: weekResets }) };
     // "0% left" already says it: the words are for a limit the number does not show.
     const empty = [fiveHour, week].some(window => window !== undefined && Math.round(window.left) <= 0);
-    const state = paused ? 'Paused by your limit' : atLimit && !empty ? 'Out of quota' : undefined;
+    const state = off
+      ? 'Switched off'
+      : paused
+        ? 'Paused by your limit'
+        : atLimit && !empty
+          ? 'Out of quota'
+          : undefined;
     const row: LeftRow = {
       id: login.id,
       name,
@@ -127,14 +139,14 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
     };
     const lefts = [fiveHour?.left, week?.left].filter((left): left is number => left !== undefined);
     const tight = lefts.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...lefts);
-    ranked.push({ row, group: atLimit || paused ? 0 : lefts.length > 0 ? 1 : 2, tight });
+    ranked.push({ row, group: off ? 3 : atLimit || paused ? 0 : lefts.length > 0 ? 1 : 2, tight });
   });
   if (signedIn === 0) return { kind: 'all-signed-out' };
   const order = ranked
     .map((entry, at) => ({ entry, at }))
     .sort((a, b) => a.entry.group - b.entry.group || a.entry.tight - b.entry.tight || a.at - b.at)
     .map(({ entry }) => entry.row);
-  return { kind: 'rows', rows: order, unmeasured };
+  return { kind: 'rows', rows: order, unmeasured, unmeasuredIds };
 }
 
 /** "No usage data: OpenRouter, ElevenLabs". */

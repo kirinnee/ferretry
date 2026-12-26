@@ -43,6 +43,13 @@ describe('the lines `fy update check` prints', () => {
     expect(out).toContain('latest    not checked yet');
     expect(out.some(line => line.startsWith('behind'))).toBe(false);
   });
+  test('a preview says whether a newer one is there, and never that it is the newest when nobody could look', () => {
+    const preview = (previewBehind: boolean | null) =>
+      lines({ check: { state: 'never' }, available: false, previewBehind }).find(line => line.startsWith('preview'));
+    expect(preview(true)).toBe('preview   a newer one is there: fy update puts it in');
+    expect(preview(false)).toBe('preview   the newest one');
+    expect(preview(null)).toBe('preview   could not see yet whether a newer one is there');
+  });
   test('a failed check with no earlier answer says the latest is unknown, with the reason', () => {
     const out = lines({
       check: { state: 'failed', checkedAt: '2026-10-18T09:00:00.000Z', reason: 'offline' },

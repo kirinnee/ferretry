@@ -13,6 +13,9 @@ import { useConversationClient, useConversationDaemon } from '../client.ts';
 import type { SendOutbox } from '../composer/send-outbox.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { RESEND_RISK_COPY } from '../chat/ledger-message.tsx';
+import { HandoffFiles, type HandoffFileSource, LocalPictures } from '../chat/handoff-message.tsx';
+import { type OwnMessageFiles, readOwnMessageFiles } from '../chat/own-message-files.ts';
+import { daemonConnection } from '../composer/seam.ts';
 import { NOT_SURE_SENT } from '../../contract/send-words.ts';
 import {
   DUE_NOW_COPY,
@@ -139,9 +142,19 @@ function QueueResend({
 }
 
 /** A message's words, drawn as the chat draws them, folded behind "Show more" when they run long. */
-function QueueBody({ text }: { readonly text: string }) {
+function QueueBody({
+  row,
+  files,
+  source,
+}: {
+  readonly row: QueueRow;
+  readonly files: OwnMessageFiles | null;
+  readonly source: HandoffFileSource;
+}) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
+  // The words without the list the machine wrote under them; the files are drawn under the words, as in the chat.
+  const text = files === null ? row.text : files.message;
   const clamped = needsClamp(text);
   return (
     <div className="fy-queue-message">
@@ -151,7 +164,7 @@ function QueueBody({ text }: { readonly text: string }) {
         data-queue-clamped={clamped && !open ? '' : undefined}
         id={bodyId}
       >
-        <QueueProse text={text} />
+        {text.trim() === '' ? null : <QueueProse text={text} />}
       </div>
       {clamped ? (
         <button
@@ -165,6 +178,9 @@ function QueueBody({ text }: { readonly text: string }) {
           {open ? 'Show less' : 'Show more'}
         </button>
       ) : null}
+      {/* The files stand under the folded words, never inside the fold: a long message cannot hide or cut its picture. */}
+      {files === null ? null : <HandoffFiles attachments={files.attachments} source={source} />}
+      {row.local === undefined ? null : <LocalPictures files={row.local} source={source} />}
     </div>
   );
 }
@@ -183,7 +199,22 @@ function QueueRowView({
   const ago = queuedAgo(row.at, now);
   const send = rowSend(row, now);
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(row.text);
+  // The files this message carries, read as the chat reads them; Edit changes only the words and puts the list back as it was.
+  const files = useMemo(
+    () =>
+      readOwnMessageFiles(row.text, {
+        ferretId: row.ferretId,
+        attachmentIds: row.attachmentIds,
+        uploaded: row.uploaded,
+      }),
+    [row.text, row.ferretId, row.attachmentIds, row.uploaded],
+  );
+  const words = files === null ? row.text : files.message;
+  const source = useMemo(
+    () => ({ daemon: daemonConnection(row.daemonId), sessionId: row.ferretId }),
+    [row.daemonId, row.ferretId],
+  );
+  const [text, setText] = useState(words);
   const [resent, setResent] = useState(false);
   const { sendAgain } = handlers;
   const {
@@ -236,6 +267,9 @@ function QueueRowView({
             onChange={event => setText(event.target.value)}
             value={text}
           />
+          {/* The files stay under the box while the words change: the list goes back as it was when this is saved. */}
+          {files === null ? null : <HandoffFiles attachments={files.attachments} source={source} />}
+          {row.local === undefined ? null : <LocalPictures files={row.local} source={source} />}
           <div className="fy-queue-actions">
             <Button
               aria-busy={pending ? true : undefined}
@@ -243,8 +277,12 @@ function QueueRowView({
               busyLabel="Saving…"
               className="kt-btn"
               data-variant="primary"
-              disabled={pending || text.trim().length === 0}
-              onClick={() => void act(() => handlers.edit(row, text.trim())).then(done => done && setEditing(false))}
+              disabled={pending || (text.trim().length === 0 && (files === null || files.list === ''))}
+              onClick={() =>
+                void act(() => handlers.edit(row, files === null ? text.trim() : `${text.trim()}${files.list}`)).then(
+                  done => done && setEditing(false),
+                )
+              }
               type="button"
             >
               Save
@@ -253,7 +291,7 @@ function QueueRowView({
               className="kt-btn"
               disabled={pending}
               onClick={() => {
-                setText(row.text);
+                setText(words);
                 setEditing(false);
               }}
               type="button"
@@ -263,7 +301,7 @@ function QueueRowView({
           </div>
         </div>
       ) : (
-        <QueueBody text={row.text} />
+        <QueueBody files={files} row={row} source={source} />
       )}
       {note === null ? null : (
         <p className="fy-queue-note" role="status">
@@ -285,7 +323,7 @@ function QueueRowView({
             className="fy-queue-action"
             disabled={pending}
             onClick={() => {
-              setText(row.text);
+              setText(words);
               setEditing(true);
             }}
             type="button"

@@ -51,12 +51,32 @@ export interface MissingToolSlotProps {
   readonly label: string;
   /** Told, carrying nothing, once the tool is on the machine: the sign-in starts again by itself. */
   readonly onInstalled: () => void;
+  /**
+   * Told whether the tool is on the machine, each time the card has looked (it draws nothing for a tool that is here), and
+   * `undefined` when the machine could not be looked at (nothing is known: it is NOT "missing"). A card around the panel uses it to
+   * show the tool's own sign-in once the tool is here, or when nothing could be read. Optional: a caller that does not care leaves it out.
+   */
+  readonly onChecked?: (here: boolean | undefined) => void;
+  /** The panel draws its button quiet (secondary): the page already has another card, and a page has ONE primary button. */
+  readonly quiet?: boolean;
+  /** The plain look for a ROW of a list that already says "not installed": no frame and no second title above a plan (the card's own words all stay). */
+  readonly bare?: boolean;
+  /** Told whether the card has an install running, each time that changes: a row's badge can say "Installing…" while it does. Optional. */
+  readonly onWorking?: (working: boolean) => void;
 }
 
 export function isMissingToolSlotProps(props: unknown): props is MissingToolSlotProps {
   if (typeof props !== 'object' || props === null) return false;
-  const { harness, label, onInstalled } = props as Record<string, unknown>;
-  return typeof harness === 'string' && typeof label === 'string' && typeof onInstalled === 'function';
+  const { harness, label, onInstalled, onChecked, quiet, bare, onWorking } = props as Record<string, unknown>;
+  return (
+    typeof harness === 'string' &&
+    typeof label === 'string' &&
+    typeof onInstalled === 'function' &&
+    (onChecked === undefined || typeof onChecked === 'function') &&
+    (quiet === undefined || typeof quiet === 'boolean') &&
+    (bare === undefined || typeof bare === 'boolean') &&
+    (onWorking === undefined || typeof onWorking === 'function')
+  );
 }
 
 /**
