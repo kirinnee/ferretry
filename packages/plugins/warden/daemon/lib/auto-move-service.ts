@@ -24,10 +24,13 @@ import type {
 import type { WardenAction, WardenConfig } from './protocol.ts';
 import {
   becauseOf,
+  nearBecause,
   nearAsked,
   nearCandidate,
   nearHold,
   nearNumberOld,
+  nearReadingOf,
+  nearLimitPercentOf,
   nearLimitOn,
   nearLimitSubjects,
   nearNoRoomWords,
@@ -190,6 +193,13 @@ const limitPassed = (subject: Pick<AutoMoveSubject, 'trigger' | 'resetAt'>, nowM
 const PLACED_KEPT_MS = 10 * 60_000;
 /** A move marked as being made on the old login is judged only after this long: Ferrets may still be taking it up again after a restart. */
 const MAKING_GRACE_MS = 5 * 60_000;
+/** The reset a limit's episode names ("r<ms>", with the stay's suffix after it), or none for an hour-based one. */
+const resetOfEpisode = (episode: string): number | undefined => {
+  const named = /^r(\d+)/u.exec(episode)?.[1];
+  return named === undefined ? undefined : Number(named);
+};
+/** A ferret at its limit that has worked on this long without the limit coming back is past it. */
+const WORKED_ON_PROOF_MS = 5 * 60_000;
 /** How long the next question says that an earlier Yes ran out. */
 const RAN_OUT_SAID_MS = 24 * 60 * 60_000;
 
@@ -1533,7 +1543,7 @@ export class WardenAutoMoveService {
         subject.trigger === 'login_ended'
           ? this.lookEnded.get(subject.agent)
           : Math.max(0, (this.lookAtLimit.get(subject.agent) ?? 1) - 1),
-        earlier === undefined
+        earlier === undefined || earlier.over === true
           ? undefined
           : `Your earlier Yes ran out after ${String(APPROVED_WAIT_MINUTES)} minutes${earlier.jobs === undefined ? '' : `: its background jobs still ran (${earlier.jobs})`}.`,
       )
@@ -1696,7 +1706,7 @@ export class WardenAutoMoveService {
           await this.proposalBecause(proposal),
           askId,
           true,
-          { episode: proposal.episode },
+          { episode: proposal.episode, near: await this.askedAboutNear(proposal, askId) },
         );
         failure = result.failure;
         const settled =
@@ -1743,9 +1753,43 @@ export class WardenAutoMoveService {
     }
   }
 
+  /** Whether the open question the owner answered was asked for a ferret NEAR its limit: its first line says so (the note a move carries does not). */
+  private async askedAboutNear(proposal: MoveProposal, askId: string): Promise<boolean> {
+    if (proposal.trigger !== 'rate_limited') return false;
+    const seen = await this.ports.approvals(proposal.sessionId, proposal.from, 0, askId).catch(() => undefined);
+    return seen?.approval?.because !== undefined && nearBecause(seen.approval.because);
+  }
+
   /** One atomic change of the file of waiting Yes. Throws when it cannot be written. */
   private async keepWaits(change: (file: ApprovedWaitsFile) => ApprovedWaitsFile): Promise<void> {
     await this.ports.waits?.update(change);
+  }
+
+  /** Whether a limit a Yes was given for is over, from proof only; anything unknown says no (the Yes keeps waiting inside its 60 minutes). */
+  private async limitIsOver(id: string, wait: ApprovedWait, config: WardenConfig, nowMs: number): Promise<boolean> {
+    if (wait.resetsAt !== undefined && nowMs >= wait.resetsAt) return true;
+    if (wait.near === true) {
+      // A ferret near its limit that works (a job ended, so it started a turn) or whose number is unknown proves nothing: only a young number under the threshold does.
+      const facts = await this.ports.facts();
+      const own = facts.runtimes.find(runtime => runtimeNamed(runtime, wait.from));
+      const reading = own === undefined ? undefined : nearReadingOf(own, facts);
+      return reading !== undefined && reading.usedPercent < nearLimitPercentOf(config.autoMove);
+    }
+    // A ferret AT its limit reads "running" for some seconds after a job ends, until the limit answers again: five minutes of work are the proof.
+    if (wait.workedSince === undefined) {
+      await this.markWorked(id, nowMs);
+      return false;
+    }
+    return nowMs - wait.workedSince >= WORKED_ON_PROOF_MS;
+  }
+
+  private async markWorked(sessionId: string, at: number | undefined): Promise<void> {
+    await this.keepWaits(file => {
+      const wait = file.waits[sessionId];
+      if (wait === undefined) return file;
+      const { workedSince: _was, ...rest } = wait;
+      return { ...file, waits: { ...file.waits, [sessionId]: at === undefined ? rest : { ...rest, workedSince: at } } };
+    });
   }
 
   /** The mark that a move is being made now (`at`), or none: written BEFORE the move, so a crash is never followed by a blind repeat. */
@@ -1770,7 +1814,7 @@ export class WardenAutoMoveService {
     because: string,
     askId: string,
     jobs: readonly AgentJob[],
-    yes: { readonly episode: string; readonly resume?: ApprovedWait },
+    yes: { readonly episode: string; readonly near?: boolean; readonly resume?: ApprovedWait },
   ): Promise<Considered> {
     // Carried on from its wait: still waiting, nothing said (a look says a thing only when something changed).
     if (yes.resume !== undefined) return { memory, moved: false, waiting: true };
@@ -1782,6 +1826,9 @@ export class WardenAutoMoveService {
       trigger: subject.trigger,
       episode: yes.episode,
       because: because.slice(0, 512) || 'it needs another login',
+      // What the Yes was given for: the question's own words say a ferret near its limit, the episode ("r<reset>") the reset of a full one.
+      ...(yes.near === true ? { near: true } : {}),
+      ...(resetOfEpisode(yes.episode) === undefined ? {} : { resetsAt: resetOfEpisode(yes.episode) as number }),
     };
     await this.keepWaits(file => {
       if (file.waits[subject.id] !== undefined) throw new Error('it already waits to be moved for a Yes you gave');
@@ -1891,10 +1938,10 @@ export class WardenAutoMoveService {
           await finish(`Its move to ${wait.to} was cancelled: a person moved it to ${agent}.`);
           continue;
         }
+        const base = wait.episode.replace(/-w\d+$/u, '');
+        const before = file.ranOut[id];
         if (nowMs - wait.at >= APPROVED_WAIT_MINUTES * 60_000) {
           const jobs = await this.ports.blockingJobs(id).catch(() => [] as readonly AgentJob[]);
-          const base = wait.episode.replace(/-w\d+$/u, '');
-          const before = file.ranOut[id];
           await finish(
             `Your Yes to moving it to ${wait.to} ran out after ${String(APPROVED_WAIT_MINUTES)} minutes${jobs.length === 0 ? '' : `: its background jobs still run (${jobList(jobs)})`}. The Warden asks you again.`,
             {
@@ -1911,23 +1958,38 @@ export class WardenAutoMoveService {
           await finish(`Its move to ${wait.to} was cancelled: you said No after your Yes.`);
           continue;
         }
-        if (
-          wait.trigger === 'rate_limited' &&
-          !atLimit.has(id) &&
-          !subjects.some(each => each.id === id && each.agent === wait.from)
-        ) {
-          await finish(`Its move to ${wait.to} is not needed any more: its limit is over.`);
-          continue;
+        if (wait.trigger === 'rate_limited') {
+          const here = atLimit.has(id) || subjects.some(each => each.id === id && each.agent === wait.from);
+          if (here) {
+            // The limit is there: whatever "worked on" was counted is over.
+            if (wait.workedSince !== undefined) await this.markWorked(id, undefined);
+          } else if (await this.limitIsOver(id, wait, config, nowMs)) {
+            // Over for certain: the reset passed, a young number under the threshold, or five minutes of work. If it comes back in the
+            // same episode, the question is a NEW one (the closed ask keeps its key), without words about the 60 minutes.
+            await finish(`Its move to ${wait.to} is not needed any more: its limit is over.`, {
+              episode: base,
+              at: nowMs,
+              count: before?.episode === base ? before.count + 1 : 1,
+              over: true,
+            });
+            continue;
+          }
         }
         // From here nothing else may move it, ask about it or resume it, whatever the checks below say.
         waiting.add(id);
+        // A Yes for a ferret near its limit is carried out at a quiet prompt, as the Warden's own near moves are: looked at again when its turn is over.
+        if (wait.near === true && fleet.find(view => view.config.id === id)?.state.turnState !== 'your-turn') continue;
         // The Warden is switched off: nothing is moved (the time still runs, and ends the Yes above when it is over).
         if (!config.enabled || !config.autoMove.enabled) continue;
         const plan = await this.approvedPlan(
           { sessionId: id, from: wait.from, to: wait.to, trigger: wait.trigger, episode: wait.episode },
           config,
         );
-        if ('refused' in plan) continue;
+        if ('refused' in plan) {
+          if (plan.worksAgain === true)
+            await finish(`Its move to ${wait.to} is not needed any more: ${wait.from} works again (it is signed in).`);
+          continue;
+        }
         const result = await this.carryOut(
           plan.subject,
           config,
@@ -1980,7 +2042,7 @@ export class WardenAutoMoveService {
     proposal: MoveProposal,
     config: WardenConfig,
   ): Promise<
-    | { readonly refused: string }
+    | { readonly refused: string; readonly worksAgain?: true }
     | {
         readonly subject: AutoMoveSubject;
         readonly target: FleetRuntimeView;
@@ -1993,7 +2055,7 @@ export class WardenAutoMoveService {
     if (proposal.trigger === 'login_ended') {
       const login = facts.credentials.find(credential => credential.id === own.credential.id);
       if (login !== undefined && login.ended === undefined)
-        return { refused: `${proposal.from} works again (it is signed in), so nothing was moved` };
+        return { refused: `${proposal.from} works again (it is signed in), so nothing was moved`, worksAgain: true };
     }
     const trigger = proposal.trigger === 'verdict' ? undefined : proposal.trigger;
     const launch = await this.ports.launchOf(proposal.sessionId);
@@ -2238,7 +2300,7 @@ export class WardenAutoMoveService {
     askId?: string,
     approved = false,
     /** An owner's Yes: the proposal's episode, and (when it is carried on from its wait) the wait itself. */
-    yes?: { readonly episode: string; readonly resume?: ApprovedWait },
+    yes?: { readonly episode: string; readonly near?: boolean; readonly resume?: ApprovedWait },
   ): Promise<Considered> {
     // The wait for its jobs may clear its mark (the jobs ended), so what follows works on this copy.
     let memory = incoming;

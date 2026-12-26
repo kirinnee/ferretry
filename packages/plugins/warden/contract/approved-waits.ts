@@ -20,6 +20,12 @@ const ApprovedWaitSchema = z.strictObject({
   episode: z.string().min(1),
   /** The trigger's own sentence, for the note the ferret is handed when it moves. */
   because: z.string().min(1).max(512),
+  /** The Yes was given for a ferret NEAR its limit (it stood at a quiet prompt), not at it. */
+  near: z.boolean().optional(),
+  /** When the window the Yes was given for resets (epoch ms), if it was known: a limit is over for certain after it. */
+  resetsAt: z.number().int().nonnegative().optional(),
+  /** Since when the ferret has worked on without its limit coming back (epoch ms): five minutes of it end a Yes for a ferret AT its limit. */
+  workedSince: z.number().int().nonnegative().optional(),
   /** Set just before the move is made and never repeated blind: found after a crash, it is looked at, not made again. */
   making: z.number().int().nonnegative().optional(),
 });
@@ -33,6 +39,8 @@ const WaitRanOutSchema = z.strictObject({
   at: z.number().int().nonnegative(),
   /** How many Yes of this episode ran out: the question's key carries it. */
   count: z.number().int().positive(),
+  /** The Yes ended because its limit was over (not because 60 minutes ran out): a question that follows it does not say "ran out". */
+  over: z.literal(true).optional(),
   /** The jobs that were still running, in the words the owner reads. */
   jobs: z.string().max(240).optional(),
 });

@@ -246,6 +246,8 @@ function subject(
   let asked = '';
   const { approvals } = options;
   const raised: NonNullable<AutoMoveSessionMemory['proposed']>[] = [];
+  /** The first line of each question, by ask: what the owner reads, and what a Yes reads back. */
+  const becauses = new Map<string, string>();
   const recorded: Recorded = {
     leads: [],
     moves: [],
@@ -335,6 +337,7 @@ function subject(
           from: proposal.from,
           trigger: proposal.trigger,
         });
+      if (outcome === 'raised') becauses.set('A' + String(raised.length), because);
       return outcome;
     },
     resume: async (sessionId, message) => {
@@ -411,7 +414,14 @@ function subject(
           answeredYes: { askId: yes.askId, raiseKey: proposalKey(yes.proposal) ?? '', at: yes.at },
         };
       const rows = raised.filter(row => row.from === from && (askId === undefined || row.askId === askId));
-      return { open: rows.length, rejected: false, ...(rows[0] === undefined ? {} : { approval: rows[0] }) };
+      // Only a rig with the file of waiting Yes reads the first line of the question back (a Yes needs it to know a near limit).
+      const said =
+        rows[0]?.askId === undefined || options.waits === undefined ? undefined : becauses.get(rows[0].askId);
+      return {
+        open: rows.length,
+        rejected: false,
+        ...(rows[0] === undefined ? {} : { approval: said === undefined ? rows[0] : { ...rows[0], because: said } }),
+      };
     },
   });
   const ledger = (): AutoMoveMemory => (recorded.ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory;
@@ -5409,7 +5419,6 @@ describe('WardenAutoMoveService: the owner’s Yes that waits for background job
 
   it('should ask nothing afterwards when the limit is over, the ferret is gone, a person moved it or a No came since', async () => {
     const endings: [string, (r: ReturnType<typeof subject>) => void, string, WardenSessionView[]][] = [
-      ['the limit is over', () => undefined, 'its limit is over', [limited('s1', 'running', FROM)]],
       ['the ferret is gone', () => undefined, 'the ferret is gone', []],
       [
         'a person moved it',
@@ -5435,7 +5444,191 @@ describe('WardenAutoMoveService: the owner’s Yes that waits for background job
     }
   });
 
-  it('should end the Yes, and move nothing, when a No came after it', async () => {
+  it('should end the Yes with a row, and ask nothing, when the reset of its limit has passed', async () => {
+    // Arrange: the limit showed its reset 30 minutes after the click
+    const reset = NOW + 30 * MINUTE;
+    const { r } = await yesWithAJob({}, reset);
+    const quiet = [limited('s1', 'running', FROM)];
+
+    // Act: before the reset it proves nothing; after it, the limit is over for certain
+    await r.sweep(NOW + 20 * MINUTE, config(), quiet);
+    const before = r.recorded.waits.waits.s1;
+    await r.sweep(NOW + 31 * MINUTE, config(), quiet);
+
+    // Assert
+    should(before?.resetsAt).equal(reset);
+    should(r.recorded.waits.waits).deepEqual({});
+    should(r.recorded.actions.some(action => action.detail?.includes('its limit is over'))).be.true();
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should keep a Yes at a full limit when the ferret reads "running" for a look, and drop the count when the limit comes back', async () => {
+    // Arrange
+    const { r, end } = await yesWithAJob();
+
+    // Act: one look of "running", then the limit answers again, then the jobs end
+    await r.sweep(NOW + 1 * MINUTE, config(), [limited('s1', 'running', FROM)]);
+    const marked = r.recorded.waits.waits.s1?.workedSince;
+    await r.sweep(NOW + 2 * MINUTE);
+    const cleared = r.recorded.waits.waits.s1?.workedSince;
+    end();
+    await r.sweep(NOW + 3 * MINUTE);
+
+    // Assert
+    should(marked).equal(NOW + MINUTE);
+    should(cleared).be.undefined();
+    should(r.recorded.moves).have.length(1);
+    should(r.recorded.proposed).have.length(1);
+  });
+
+  it('should end a Yes at a full limit only after five minutes of work, and say it is over', async () => {
+    // Arrange
+    const { r } = await yesWithAJob();
+    const quiet = [limited('s1', 'running', FROM)];
+
+    // Act
+    await r.sweep(NOW + 1 * MINUTE, config(), quiet);
+    await r.sweep(NOW + 5 * MINUTE, config(), quiet);
+    const stillThere = r.recorded.waits.waits.s1 !== undefined;
+    await r.sweep(NOW + 7 * MINUTE, config(), quiet);
+
+    // Assert
+    should(stillThere).be.true();
+    should(r.recorded.waits.waits).deepEqual({});
+    should(r.recorded.actions.some(action => action.detail?.includes('its limit is over'))).be.true();
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  describe('a Yes for a ferret NEAR its limit', () => {
+    const nearFacts = (percent: number | undefined) =>
+      facts({
+        runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+        credentials: [
+          credential(
+            'claude-a-login',
+            percent === undefined
+              ? {}
+              : {
+                  usage: {
+                    fiveHour: { usedPercent: percent, resetsAt: new Date(NOW + 3 * HOUR).toISOString() },
+                    weekly: {},
+                  },
+                },
+          ),
+          credential('claude-b-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+          credential('claude-c-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        ],
+        tools: [tool('claude', true)],
+      });
+    const view = (turnState: 'your-turn' | 'working') => [
+      {
+        config: { id: 's1', mode: 'auto', agent: FROM, harness: 'claude', model: 'exact-model' },
+        state: { status: 'running', turnState },
+        hasLiveMonitor: true,
+      } as WardenSessionView,
+    ];
+    async function nearYes() {
+      let running: readonly AgentJob[] = [];
+      let percent: number | undefined = 96;
+      const r = subject({ waits: true, jobs: () => running, stopsJobs: false, facts: async () => nearFacts(percent) });
+      await r.sweep(NOW, config(), view('your-turn'));
+      running = [job];
+      should(await r.approve()).equal('waiting');
+      return {
+        r,
+        end: () => {
+          running = [];
+        },
+        number: (next: number | undefined) => {
+          percent = next;
+        },
+      };
+    }
+
+    it('should keep the Yes while the ferret works after its job ended, and move it once at its next quiet prompt, with no second question', async () => {
+      // Arrange
+      const { r, end } = await nearYes();
+      end();
+
+      // Act: Claude starts a turn of its own to read the result, for two looks; then the prompt is quiet
+      await r.sweep(NOW + 2 * MINUTE, config(), view('working'));
+      await r.sweep(NOW + 3 * MINUTE, config(), view('working'));
+      const keptWhileWorking = r.recorded.waits.waits.s1 !== undefined;
+      const movedWhileWorking = r.recorded.moves.length;
+      await r.sweep(NOW + 4 * MINUTE, config(), view('your-turn'));
+      await r.sweep(NOW + 5 * MINUTE, config(), view('your-turn'));
+
+      // Assert
+      should(keptWhileWorking).be.true();
+      should(movedWhileWorking).equal(0);
+      should(r.recorded.moves).have.length(1);
+      should(r.recorded.proposed).have.length(1);
+    });
+
+    it('should keep waiting while its number is unknown for three looks', async () => {
+      // Arrange: the jobs still run, and the login has no reading for a while
+      const { r, number } = await nearYes();
+      number(undefined);
+
+      // Act
+      for (const minute of [1, 2, 3]) await r.sweep(NOW + minute * MINUTE, config(), view('working'));
+
+      // Assert
+      should(r.recorded.waits.waits.s1?.at).equal(NOW);
+      should(r.recorded.moves).deepEqual([]);
+      should(r.recorded.proposed).have.length(1);
+    });
+
+    it('should end the Yes, and ask nothing, when a young number says the login is below the threshold', async () => {
+      // Arrange
+      const { r, number } = await nearYes();
+      number(40);
+
+      // Act
+      await r.sweep(NOW + 2 * MINUTE, config(), view('working'));
+
+      // Assert
+      should(r.recorded.waits.waits).deepEqual({});
+      should(r.recorded.actions.some(action => action.detail?.includes('its limit is over'))).be.true();
+      should(r.recorded.proposed).have.length(1);
+      should(r.recorded.moves).deepEqual([]);
+    });
+  });
+
+  it('should end the Yes for an ended login that is signed in again, with the words "works again", not after 60 minutes', async () => {
+    // Arrange
+    const ended = config({ when: ['login_ended'] });
+    let signedIn = false;
+    const endedFacts = (back: boolean) =>
+      facts({
+        runtimes: [runtime('claude-a'), runtime('claude-b')],
+        credentials: [
+          credential(
+            'claude-a-login',
+            back
+              ? {}
+              : { ended: { signIn: 1, reason: 'time_limit', since: new Date(NOW - HOUR).toISOString() } as never },
+          ),
+          credential('claude-b-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        ],
+        tools: [tool('claude', true)],
+      });
+    const quiet = [limited('s1', 'running', FROM)];
+    const r = subject({ waits: true, jobs: () => [job], stopsJobs: false, facts: async () => endedFacts(signedIn) });
+    await r.sweep(NOW, ended, quiet);
+    should(await r.approve(ended)).equal('waiting');
+    signedIn = true;
+
+    // Act
+    await r.sweep(NOW + 2 * MINUTE, ended, quiet);
+
+    // Assert
+    should(r.recorded.waits.waits).deepEqual({});
+    should(r.recorded.actions.some(action => action.detail?.includes('works again'))).be.true();
+  });
+
+  it('should end the Yes, and ask nothing, when a No came after it', async () => {
     // Arrange
     let no: number | undefined;
     const { r } = await yesWithAJob({ rejectedAt: () => no });

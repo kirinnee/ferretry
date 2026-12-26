@@ -202,6 +202,9 @@ export function becauseOf(subject: AutoMoveSubject): string {
   return `${subject.agent} is at ${String(near.usedPercent)}% of ${WINDOW_WORDS[near.window] ?? 'its limit'}`;
 }
 
+/** Whether these are the words of a ferret NEAR its limit (what {@link becauseOf} says for one): a Yes carries no other record of it. */
+export const nearBecause = (because: string): boolean => /^.+ is at \d+% of /u.test(because);
+
 /** What the move needs to be at a quiet moment: the ports it reads (`WardenAutoMovePorts` has all of them). */
 export interface NearQuietPorts {
   ownerHold(sessionId: string): Promise<string | undefined>;

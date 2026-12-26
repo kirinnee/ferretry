@@ -606,6 +606,32 @@ describe('Warden permanent approval holds with the real Asks queue and database'
       }
     });
 
+    test('a Yes ended as "limit over" and a limit that comes back in the same episode is a NEW open question, without the words about 60 minutes', async () => {
+      const w = await world();
+      try {
+        const id = await askedAbout(w);
+        await w.owner.answer(id, { effect: 'approve' }, { requestId: 'yes', by: 'host' });
+        // The ferret reads "running" for five minutes and more: the limit is over, the Yes is ended
+        w.clock(1 * MINUTE);
+        await w.sweep('running');
+        w.clock(7 * MINUTE);
+        await w.sweep('running');
+        expect(w.waitsFile().waits).toEqual({});
+        expect(w.proposals).toHaveLength(1);
+        // The same limit comes back in the same hour: the closed ask keeps its key, so the question has a new one
+        w.clock(8 * MINUTE);
+        await w.sweep('rate_limited');
+        expect(w.proposals).toHaveLength(2);
+        const open = (await w.api.find({ state: ['open'] })).rows;
+        expect(open).toHaveLength(1);
+        expect(open[0]?.id).not.toBe(id);
+        expect(JSON.stringify(await w.api.show(open[0]!.id))).not.toContain('ran out after 60 minutes');
+        expect(w.moves).toEqual([]);
+      } finally {
+        await w.rig.dispose();
+      }
+    });
+
     test('a Yes that ran out is asked about again as a NEW open question that says why, and the old one stays closed', async () => {
       const w = await world();
       try {
