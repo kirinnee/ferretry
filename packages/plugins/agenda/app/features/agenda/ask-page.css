@@ -447,7 +447,10 @@
     padding: var(--gap-xs) var(--gap-sm);
   }
   /* THE MESSAGE BOX IS ONE LINE until somebody types: attach, the mic, the words and send in one row, however narrow the row. */
-  .fy-ask-reply .fy-composer[data-composer-layout='phone'] .fy-composer-row .fy-composer-dock[data-composer-dock] {
+  .fy-ask-reply
+    .fy-composer[data-composer-layout='phone'][data-composer-empty]
+    .fy-composer-row
+    .fy-composer-dock[data-composer-dock] {
     flex-direction: row;
   }
   .fy-ask-page__title {
