@@ -159,6 +159,15 @@ export function VoiceModeSlot({
   const state = useVoiceMode(store, ferretId);
   // With a call host on this machine the call is the host's, and goes on when this chat leaves the screen.
   const hosted = useCall(call?.board, board => board?.held(call?.daemon ?? '') ?? false);
+  // VOICE MODE BELONGS TO ONE FERRET (owner 2026-12-25): this slot is mounted ONLY by a ferret's own chat page (Conversation draws it in
+  // `conversation.composer`, never under an agenda item's reply box, a preview or a side pane), so its mounting IS "this ferret's chat was
+  // opened". A call with another ferret ends here, before this chat seats itself, and what the device was still saying goes quiet.
+  // Once per opening: a re-seat (a new client) or a re-render never asks again.
+  const reader = useReadAloudController();
+  const board = call?.board;
+  useLayoutEffect(() => {
+    if (board?.opened(ferretId) === true) reader.stop('person');
+  }, [board, ferretId, reader]);
   useLayoutEffect(() => call?.board.seat(ferretId, { daemon: call.daemon, client }), [call, ferretId, client]);
   // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
   useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
@@ -183,7 +192,6 @@ export function VoiceModeSlot({
           <span>{state.notice}</span>
           {state.stopped === true && client.call !== undefined ? (
             <ResumeFerretButton
-              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
@@ -192,7 +200,6 @@ export function VoiceModeSlot({
           ) : null}
           {state.retry === true && client.call !== undefined ? (
             <RetryTalkButton
-              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
