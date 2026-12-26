@@ -327,6 +327,8 @@ describe('Requests', () => {
     lists.open = [{ ...ended, waiting: 'snoozed', snoozedUntil: '2026-12-20T17:00:00.000Z' }];
     await interact(() => world.changed());
     await spin();
+    // A Request that is put off stands in the fold under Later.
+    await click(root, '[data-inbox-filter="later"]');
     await choose(/^Bring back now/u);
     await choose(/^Put away/u);
     expect(sent).toEqual([
