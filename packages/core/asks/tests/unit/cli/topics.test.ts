@@ -141,6 +141,13 @@ describe('fy topic agenda', () => {
     expect(bodies).toEqual([{ type: 'later' }, { type: 'later', until: '2027-02-01T00:00:00.000Z' }]);
   });
 
+  test('a form’s own field may be called topic: its value is an answer, never read as a topic', async () => {
+    const r = run({ 'v.yaml': 'topic: Cars\n' });
+    expect(await r.verb('topic agenda answer <id>', ['A2'], { etag: 'A2.v1', values: 'v.yaml' })).toBe(0);
+    const reply = (r.calls.at(-1) as { init: { body: { reply: unknown } } }).init.body.reply;
+    expect(reply).toEqual({ type: 'form', values: { topic: 'Cars' } });
+  });
+
   test('a pick-many reply is a list of the options picked, sent as a list', async () => {
     const r = run({ 'v.yaml': 'regions:\n  - eu\n  - us\n' });
     expect(await r.verb('topic agenda answer <id>', ['A2'], { etag: 'A2.v1', values: 'v.yaml' })).toBe(0);

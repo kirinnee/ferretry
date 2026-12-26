@@ -32,6 +32,7 @@ import {
   nextThread,
   requireOwnerOrRaiser,
   threadProblem,
+  topicReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
 import { nearItem, nearSentence } from '../near.ts';
@@ -198,11 +199,12 @@ async function itemCreatedOf(
           );
       }
       if (verdict !== undefined) {
+        const named = topicReference(verdict.item.id);
         const empty = verdict.own && !(await hasAgendas(ctx, verdict.item.id));
         throw new AskRefusedError(
           empty
-            ? `^${verdict.item.id} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${verdict.item.id}\` in your file instead of \`newTopic:\`.`
-            : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic', 'item'),
+            ? `${named} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`
+            : nearSentence(verdict, named, 'fy', 'topic', 'item'),
           'invalid',
         );
       }

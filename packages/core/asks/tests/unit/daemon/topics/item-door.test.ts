@@ -192,7 +192,7 @@ describe('an item is written whole and read in both versions', () => {
       { id: 'a-new-request', strict: true },
     );
     expect(repeat.status).toBe(400);
-    expect(repeat.body).toContain(`topic: ${second.id}`);
+    expect(repeat.body).toContain(`topic: T${second.id.slice(1)}`);
     expect(repeat.body).toContain('no item on it');
   });
 });

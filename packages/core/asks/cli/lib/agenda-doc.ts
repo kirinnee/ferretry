@@ -83,7 +83,7 @@ export class AgendaDocController {
   }
 
   async newAgenda(file: string | undefined, distinct = false, reason?: string): Promise<void> {
-    const document = await this.#document(file, `${this.agendaVerb} new --file <path | ->`);
+    const document = withTopicId(await this.#document(file, `${this.agendaVerb} new --file <path | ->`));
     if (distinct && (reason === undefined || reason.trim() === ''))
       throw new Error('--new needs --reason "<why this is a different agenda>"');
     if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
@@ -110,7 +110,7 @@ export class AgendaDocController {
   }
 
   async putAgenda(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
-    const document = await this.#document(file, `${this.agendaVerb} put ${id} --file <path | ->`);
+    const document = withTopicId(await this.#document(file, `${this.agendaVerb} put ${id} --file <path | ->`));
     needsEtag(document, this.agendaVerb, id);
     const written = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
     const body =
@@ -173,7 +173,7 @@ export class AgendaDocController {
 
   /** `fy agenda add --file f`: a ferret writes an item (a file with `type:` and `topic:` or `newTopic:`); the daemon projects it. */
   async addItem(file: string | undefined, distinct = false, reason?: string): Promise<void> {
-    const document = await this.#document(file, 'agenda add --file <path | ->');
+    const document = withTopicId(await this.#document(file, 'agenda add --file <path | ->'));
     if (distinct && (reason === undefined || reason.trim() === ''))
       throw new Error('--new needs --reason "<why this is a different question>"');
     if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
@@ -188,7 +188,7 @@ export class AgendaDocController {
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
   async putItem(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
-    const document = await this.#document(file, `agenda put ${id} --file <path | ->`);
+    const document = withTopicId(await this.#document(file, `agenda put ${id} --file <path | ->`));
     needsEtag(document, 'agenda', id);
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
     const written = this.#parse(
@@ -274,7 +274,7 @@ export class AgendaDocController {
       );
     const lost = lostWordsIn(written);
     if (lost !== undefined) throw new Error(`${path}, ${lost}`);
-    return withTopicId(read.read.value);
+    return read.read.value;
   }
 
   #parse<Schema extends z.ZodType>(schema: Schema, value: unknown, path: string | undefined): z.output<Schema> {
