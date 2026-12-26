@@ -1563,6 +1563,35 @@ button.fy-receipt {
   > .fy-composer-dock[data-composer-dock=''] {
   grid-area: end;
 }
+/* J11 WITH A CALL (voice-mode.css makes the end dock `display: contents` and gives the call's group `order: 2`, which would let the grid place the
+   group and Send by themselves: with an empty box the group fell into the wide middle cell, and the first typed word put Send there and sent the
+   group to the right end). In One row the places are FIXED and nothing moves when a word is typed: the start dock is the start cell, the end dock
+   (the call's group, then Send) is the row's middle and end cells, the group stands at the LEFT of the middle cell, and Send is the end cell
+   (it is not drawn while the box is empty, and its cell then stays empty). The group keeps its four parts whole (voice-mode.css). */
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock='']:has(.fy-voice-talk-group) {
+  display: flex;
+  grid-column: 2 / 4;
+  grid-row: 2;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-voice-talk-group {
+  flex: 0 0 auto;
+  margin-inline: 0 auto;
+  order: 0;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-voice-talk-group .fy-voice-wave {
+  flex: 0 1 72px;
+  margin-inline-end: 0;
+  width: 72px;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-dock:has(.fy-voice-talk-group)
+  > [data-composer-send] {
+  order: 1;
+}
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {
   align-self: stretch;
   display: flex;
