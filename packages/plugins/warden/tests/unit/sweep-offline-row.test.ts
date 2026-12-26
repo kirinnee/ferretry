@@ -67,6 +67,8 @@ async function world(
     /** The ferrets are owed to the boot pass (the core handed them over after a restart of the computer). */
     readonly ledger?: boolean;
     readonly restarted?: boolean;
+    /** How many minutes ago the ferrets ended (default 1). */
+    readonly endedAgo?: number;
     readonly causes?: () => RebootRead;
     readonly events?: readonly ReviveEvent[];
     readonly config?: WardenConfig;
@@ -135,7 +137,7 @@ async function world(
     ...n.ports,
     ...(options.state === undefined ? {} : { state: options.state }),
     unobservedRevive: new WardenReviveService(ports),
-    fleet: ids.map(id => session({ id, status: 'failed', state: { finishedAt: at(-1) } })),
+    fleet: ids.map(id => session({ id, status: 'failed', state: { finishedAt: at(-(options.endedAgo ?? 1)) } })),
   });
   const rounds = async (count: number) => {
     for (let i = 0; i < count; i++) {
@@ -248,7 +250,7 @@ describe('the waiting row, while the internet is away', () => {
   });
 
   it('should write no second row when the internet goes a second time before the ferret started', async () => {
-    const w = await world();
+    const w = await world({ ledger: true });
     await w.rounds(2);
     w.n.w.up = true;
     await w.n.c.retest();
@@ -275,6 +277,12 @@ describe('the waiting row, while the internet is away', () => {
 
   it('should write no row for a death from before the switch was turned on', async () => {
     const w = await world({ state: { revive: { ...EMPTY_REVIVE_STATE, armedAt: at(0) } } });
+    await w.rounds(2);
+    should(w.waiting()).eql([]);
+  });
+
+  it('should write no row for a death too old for the revive window (and not in the ledger)', async () => {
+    const w = await world({ restarted: false, endedAgo: 24 * 60 });
     await w.rounds(2);
     should(w.waiting()).eql([]);
   });
