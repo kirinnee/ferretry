@@ -74,9 +74,9 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const hasPlace = place !== null;
   useEffect(() => {
     if (!read) return undefined;
-    chatLineMode.report(daemon, ferret, hasPlace);
+    chatLineMode.report(daemon, ferret, drawn);
     return () => chatLineMode.forget(daemon, ferret);
-  }, [daemon, ferret, read, hasPlace]);
+  }, [daemon, ferret, read, drawn]);
   // The number went (the last item is done): its list goes with it, and does not spring open when another item comes.
   useEffect(() => {
     if (!drawn) setOpen(false);
