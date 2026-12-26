@@ -159,6 +159,29 @@ describe('registerHealth', () => {
     should(s.forgotten()).be.above(0);
   });
 
+  it("the terminal's own Claude sign-in is looked at beside the owned ones: marked on the second proving look a minute on, never renewed", async () => {
+    const s = setup();
+    const deps: HealthDeps = {
+      ...s.deps,
+      status: {
+        ...s.deps.status,
+        hostClaudeHealth: async () => ({ kind: 'ended', reason: 'refresh_expired', proof: 'x' }),
+      } as never,
+    };
+    const { health } = registerHealth(s.context, deps);
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    should(health.peek('host')?.ended).be.undefined();
+    await s.clock.sleep(60_000 as never);
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    should(health.peek('host')?.ended?.reason).equal('refresh_expired');
+    should(s.marks).containEql('ended:host:0:refresh_expired');
+    should(s.renewed).not.containEql('host');
+    // only a Claude login in the terminal's folder is looked at: no owned login and no Codex one is marked from it
+    for (const id of ['signedout', 'unreadable', 'broken']) should(health.peek(id)?.ended).be.undefined();
+  });
+
   it('the first pass is the same pass', async () => {
     const s = setup();
     registerHealth(s.context, s.deps);
