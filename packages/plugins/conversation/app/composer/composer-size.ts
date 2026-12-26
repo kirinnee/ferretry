@@ -32,8 +32,25 @@ export function useComposerSize(phone: boolean): ComposerSize {
   return chosen === 'default' ? startingComposerSize(phone) : chosen;
 }
 
-/** Above this the field holds two lines (a phone's one line is 36 px, two are 60). */
-const TWO_LINES_PX = 48;
+/** Above this the words hold two lines (a line is 24 px, two are 48). */
+const TWO_LINES_PX = 36;
+
+/**
+ * THE HEIGHT OF THE WORDS THEMSELVES, never of the field around them: on a phone the field is stretched to the height of its row, and a
+ * folded cover's keys stand in a column (two keys are 88 px), so the field is tall while the box is empty. The live editor's own lines
+ * are measured from the first one's top to the last one's bottom; a plain textarea holds the height the composer gave it from its text.
+ */
+function wordsHeight(layer: HTMLElement): number {
+  const editor = layer.querySelector<HTMLElement>('.fy-live-editor');
+  if (editor !== null) {
+    const first = editor.firstElementChild;
+    const last = editor.lastElementChild;
+    if (first === null || last === null) return 0;
+    return last.getBoundingClientRect().bottom - first.getBoundingClientRect().top;
+  }
+  const area = layer.querySelector<HTMLTextAreaElement>('textarea');
+  return area === null ? 0 : Number.parseFloat(area.style.height) || 0;
+}
 
 /**
  * A COMPACT PHONE BOX THAT HOLDS TWO LINES takes the Large shape (J11) and keeps it until the draft is empty: measured once on the way
@@ -48,9 +65,11 @@ export function useBoxTall(form: RefObject<HTMLElement | null>, active: boolean,
     const layer = form.current?.querySelector<HTMLElement>('.fy-composer-input-layer');
     if (!active || layer === null || layer === undefined || typeof ResizeObserver === 'undefined') return undefined;
     const watch = new ResizeObserver(() => {
-      if (layer.getBoundingClientRect().height > TWO_LINES_PX) setTall(true);
+      if (wordsHeight(layer) > TWO_LINES_PX) setTall(true);
     });
     watch.observe(layer);
+    const words = layer.querySelector('.fy-live-editor, textarea');
+    if (words !== null) watch.observe(words);
     return () => watch.disconnect();
   }, [form, active]);
   return active && tall;

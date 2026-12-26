@@ -1548,6 +1548,7 @@ button.fy-receipt {
   > .fy-composer-dock[data-composer-dock=''] {
   grid-area: end;
 }
+/* THE RULES FOR THE CALL'S GROUP, WAVE AND SEND CARRY ONE ATTRIBUTE MORE THAN voice-mode.css's PHONE RULES (`[data-composer-size][data-composer-size]`): with the same weight the later sheet wins, and voice's comes later, which brought back its `flex: 1 1 100%` and `order: 2` (Send in front of the call's keys, the group filling the row). */
 /* LARGE WITH A CALL (voice-mode.css makes the end dock `display: contents` and gives the call's group `order: 2`, which would let the grid place
    the group and Send by themselves: with an empty box the group fell into the wide middle cell, and the first typed word put Send there and sent
    the group to the right end). In Large the places are FIXED and nothing moves when a word is typed: the start dock is the start cell, the end
@@ -1565,7 +1566,7 @@ button.fy-receipt {
   justify-content: flex-start;
   min-width: 0;
 }
-.fy-composer[data-composer-size='large'] .fy-voice-talk-group,
+.fy-composer[data-composer-size='large'][data-composer-size] .fy-voice-talk-group,
 .fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-voice-talk-group {
   /* The WAVE gives way, never a key: the group may shrink when the lock's mark is in it too, the keys stay 44 px (they do not shrink) and the
      wave goes from 72 px down to its own 36 px floor. */
@@ -1574,14 +1575,16 @@ button.fy-receipt {
   min-width: 0;
   order: 0;
 }
-.fy-composer[data-composer-size='large'] .fy-voice-talk-group .fy-voice-wave,
+.fy-composer[data-composer-size='large'][data-composer-size] .fy-voice-talk-group .fy-voice-wave,
 .fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-voice-talk-group .fy-voice-wave {
   flex: 0 1 72px;
   margin-inline-end: 0;
   min-width: 36px;
   width: 72px;
 }
-.fy-composer[data-composer-size='large'] .fy-composer-dock:has(.fy-voice-talk-group) > [data-composer-send],
+.fy-composer[data-composer-size='large'][data-composer-size]
+  .fy-composer-dock:has(.fy-voice-talk-group)
+  > [data-composer-send],
 .fy-composer[data-composer-layout='phone'][data-composer-tall]
   .fy-composer-dock:has(.fy-voice-talk-group)
   > [data-composer-send] {

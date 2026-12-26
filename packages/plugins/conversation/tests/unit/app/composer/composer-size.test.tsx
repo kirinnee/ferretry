@@ -18,9 +18,12 @@ describe('a compact phone box with two lines', () => {
     Reflect.deleteProperty(globalThis, 'ResizeObserver');
   });
 
-  /** A field whose height the test sets, and a ResizeObserver that reports it when told. */
+  /**
+   * A field STRETCHED to 88 px (a folded cover's two keys in a column), holding words whose height the test sets, and a ResizeObserver
+   * that reports when told: only the words' height may decide.
+   */
   const harness = () => {
-    const state = { height: 36, notify: () => {} };
+    const state = { height: 24, notify: () => {} };
     class FakeObserver {
       constructor(callback: () => void) {
         state.notify = callback;
@@ -37,9 +40,17 @@ describe('a compact phone box with two lines', () => {
           <div
             className="fy-composer-input-layer"
             ref={node => {
-              if (node !== null) node.getBoundingClientRect = () => ({ height: state.height }) as DOMRect;
+              if (node !== null) node.getBoundingClientRect = () => ({ height: 88 }) as DOMRect;
             }}
-          />
+          >
+            <div className="fy-live-editor">
+              <div
+                ref={node => {
+                  if (node !== null) node.getBoundingClientRect = () => ({ top: 0, bottom: state.height }) as DOMRect;
+                }}
+              />
+            </div>
+          </div>
         </form>
       );
     }
@@ -53,14 +64,22 @@ describe('a compact phone box with two lines', () => {
     mounted = await mount(<Probe active empty={false} />);
     state.notify();
     expect(tall(mounted)).toBe(false);
-    state.height = 60;
+    state.height = 48;
     await interact(() => state.notify());
     expect(tall(mounted)).toBe(true);
     // The wider field makes the text one line again: the box does not flip back under the thumb.
-    state.height = 36;
+    state.height = 24;
     await interact(() => state.notify());
     expect(tall(mounted)).toBe(true);
     await mounted.render(<Probe active empty />);
+    expect(tall(mounted)).toBe(false);
+  });
+
+  test('a stretched field with an empty box (a folded cover, keys in a column) is not tall', async () => {
+    const { state, Probe } = harness();
+    state.height = 24;
+    mounted = await mount(<Probe active empty />);
+    await interact(() => state.notify());
     expect(tall(mounted)).toBe(false);
   });
 
