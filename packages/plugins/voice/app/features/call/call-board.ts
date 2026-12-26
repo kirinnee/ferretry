@@ -8,9 +8,15 @@
  * reads the replies. It holds no audio, no words and no secret.
  *
  * ONE CALL AT A TIME. The voice-mode store is per ferret; the board ends any other call the moment one starts.
+ *
+ * VOICE MODE BELONGS TO ONE FERRET (owner 2026-12-25: "when switching to other ferrets, voice mode should NOT be allowed"; this
+ * REPLACES the 2026-12-21 "the call goes on when you leave the chat" for a move to ANOTHER FERRET'S chat only). The call goes on
+ * across Home, Settings, Agenda and Board, as before, but the moment another ferret's chat is OPENED (its composer's voice-mode
+ * slot mounts: `opened`) the call ends there and then, and that page says so once. Going back does not start it again.
  */
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
+import { BEHIND_END_NOTICE } from '../../lib/voice-mode/voice-mode-state.ts';
 import type { VoiceModeStore } from '../../lib/voice-mode/voice-mode-store.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
 import { callNameOf, readCallNameFacts } from './call-name.ts';
@@ -51,6 +57,12 @@ export interface CallBoard {
   /** A call host is mounted for this machine. Returns how it leaves; a call it was running ends with it. */
   readonly hold: (daemon: string) => () => void;
   readonly held: (daemon: string) => boolean;
+  /**
+   * This ferret's chat was OPENED: its voice-mode slot mounted (once per opening, not on a re-seat). A call with another ferret
+   * ends here and then (stream closed, microphone released, nothing more spoken) and THIS ferret's page says why. Nothing starts
+   * on this ferret by itself. Returns whether a call was ended, so the caller can silence what the device was still saying.
+   */
+  readonly opened: (ferretId: string) => boolean;
   /** This ferret's chat is on screen with its composer. Returns how it leaves. */
   readonly show: (ferretId: string, view: CallView) => () => void;
   readonly view: (ferretId: string) => CallView | undefined;
@@ -67,6 +79,12 @@ export interface CallBoard {
   readonly followName: (ferretId: string, client: CallClient) => () => void;
 }
 
+/** What the page of the ferret that was opened says when it ended a call with another ferret. Plain words, dismissable. */
+export const CALL_ENDED_BY_OTHER_FERRET_SENTENCE = 'Voice mode ended, because you opened another ferret.';
+
+/** Said after it when the machine was late with the person's last words, so they were not sent (the store's own sentence for that). */
+const WORDS_LOST_SUFFIX = ` ${BEHIND_END_NOTICE}`;
+
 /** How often a followed name is read again, whether or not an event came: a refresh that failed, or an event that never arrived, is mended within this. */
 const NAME_POLL_MS = 30_000;
 
@@ -81,6 +99,8 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
   const listeners = new Set<() => void>();
   let live: LiveCall | undefined;
   let ended: LiveCall | undefined;
+  /** The ferret whose chat was opened last. */
+  let arrived: string | undefined;
   const tell = (): void => {
     for (const listener of [...listeners]) listener();
   };
@@ -133,6 +153,27 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
       seats.set(ferretId, seat);
       void readName(ferretId, seat.client);
       look();
+    },
+    opened: ferretId => {
+      // A press that was still waiting (speech installing, a Resume out) was for the chat the person has now left.
+      if (arrived !== undefined && arrived !== ferretId) voiceMode.claim();
+      arrived = ferretId;
+      const others = [...seats.keys()].filter(id => id !== ferretId);
+      // The sentence is about the page it was said on: it does not wait for the person on another ferret's page.
+      for (const id of others)
+        if (voiceMode.get(id).notice?.startsWith(CALL_ENDED_BY_OTHER_FERRET_SENTENCE) === true) voiceMode.dismiss(id);
+      const running = others.filter(id => voiceMode.get(id).active);
+      if (running.length === 0) return false;
+      let lost = false;
+      for (const id of running) {
+        voiceMode.end(id);
+        // Ending a call that was late with the person's words leaves that sentence on the ended call: read it before it is put away,
+        // because words said and not sent must not vanish in silence. This page says it, once, with the rest.
+        if (voiceMode.get(id).notice === BEHIND_END_NOTICE) lost = true;
+        voiceMode.dismiss(id);
+      }
+      voiceMode.end(ferretId, `${CALL_ENDED_BY_OTHER_FERRET_SENTENCE}${lost ? WORDS_LOST_SUFFIX : ''}`);
+      return true;
     },
     live: () => live,
     ended: () => ended,
