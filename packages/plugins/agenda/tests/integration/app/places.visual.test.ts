@@ -29,4 +29,25 @@ describe('the agenda inbox (phone)', () => {
       ).toBe(true);
       expect(run.errors).toEqual([]);
     }));
+
+  it('shows the whole number on a place’s tab', () =>
+    scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=studio-light&place=inbox');
+      await page.waitForSelector('[data-place="inbox"] [data-place-count]');
+      await settled(page);
+      const cut = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-places-nav] [data-place]')].flatMap(tab => {
+          const box = tab.getBoundingClientRect();
+          const nav = (tab.parentElement as HTMLElement).getBoundingClientRect();
+          return [...tab.querySelectorAll('span')].flatMap(part => {
+            const inner = part.getBoundingClientRect();
+            const inside =
+              inner.top >= Math.max(box.top, nav.top) && inner.bottom <= Math.min(box.bottom, nav.bottom) + 0.5;
+            return inside ? [] : [`${tab.getAttribute('data-place')}: ${part.textContent}`];
+          });
+        }),
+      );
+      expect(cut).toEqual([]);
+      expect(run.errors).toEqual([]);
+    }));
 });
