@@ -146,9 +146,6 @@
   .fy-agenda-drawer {
     animation: fy-agenda-open 160ms ease-out;
   }
-  .fy-agenda-chip__open {
-    transition: transform 160ms ease;
-  }
 }
 @keyframes fy-agenda-open {
   from {
