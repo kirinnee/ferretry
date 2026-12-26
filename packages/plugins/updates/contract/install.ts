@@ -48,7 +48,7 @@ export interface InstallFacts {
   /** The `nix profile` element whose store paths contain the resolved path, when one does. */
   readonly nixProfileElement?: string | undefined;
   /** Where that element came from (`nix profile list --json` `originalUrl`), when the list says. A fact only: the method does not carry it. */
-  readonly nixProfileOriginalUrl?: string | undefined;
+  readonly nixProfileUrl?: string | undefined;
   /** Whether the user's nix profile is a home-manager generation (`home-manager-path` element). */
   readonly homeManagerProfile?: boolean | undefined;
   /** Whether the launched path's symbolic-link chain passes through a `home-manager-path` store path. */
@@ -443,43 +443,6 @@ export function parseNixProfileList(value: unknown, candidates: readonly string[
     ...(originalUrl === undefined ? {} : { originalUrl }),
     homeManager: entries.some(isHomeManager),
   };
-}
-
-const PREVIEW_REPOSITORY = 'kirinnee/ferretry';
-const PREVIEW_REF = 'rebuild/preview';
-
-/**
- * Whether a profile entry follows the preview build: this repository AND `ref=rebuild/preview`, in the two forms Nix writes.
- *  - `git+https://github.com/kirinnee/ferretry?ref=rebuild/preview` (seen on a real computer; other query keys may stand beside the
- *    ref in any order, and the slash may be written `%2F`),
- *  - `github:kirinnee/ferretry/rebuild/preview` (by reading, not seen).
- * Another repository, another ref, a pinned `rev`, a login or a port in the address, or a text that does not parse is false: it is
- * parsed, never searched for a word.
- */
-export function followsPreview(originalUrl: string | undefined): boolean {
-  if (originalUrl === undefined) return false;
-  const where = originalUrl.indexOf('?');
-  if (originalUrl.startsWith('github:')) {
-    if (originalUrl.includes('#')) return false;
-    const query = new URLSearchParams(where === -1 ? '' : originalUrl.slice(where + 1));
-    if (query.has('rev') || query.has('ref')) return false;
-    try {
-      const path = (where === -1 ? originalUrl : originalUrl.slice(0, where)).slice('github:'.length);
-      return path.split('/').map(decodeURIComponent).join('/') === `${PREVIEW_REPOSITORY}/${PREVIEW_REF}`;
-    } catch {
-      return false;
-    }
-  }
-  let url: URL;
-  try {
-    url = new URL(originalUrl);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== 'git+https:' || url.hostname !== 'github.com' || url.port !== '' || url.hash !== '')
-    return false;
-  if (url.username !== '' || url.password !== '' || url.pathname !== `/${PREVIEW_REPOSITORY}`) return false;
-  return url.searchParams.getAll('ref').join('\n') === PREVIEW_REF && !url.searchParams.has('rev');
 }
 
 // ---------------------------------------------------------------------------------------------------

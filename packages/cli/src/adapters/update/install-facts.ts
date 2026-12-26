@@ -101,7 +101,7 @@ export class HostInstallFacts implements IInstallFactsPort {
       return {
         ...base,
         nixProfileElement: profile.element,
-        nixProfileOriginalUrl: profile.originalUrl,
+        nixProfileUrl: profile.originalUrl,
         homeManagerProfile: profile.homeManager,
         viaHomeManagerPath: passesThroughHomeManagerPath(hops),
       };

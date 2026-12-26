@@ -558,50 +558,6 @@ describe('parseNixProfileList hands on where the entry came from', () => {
   });
 });
 
-describe('followsPreview', () => {
-  it('is true for this repository on rebuild/preview, in the forms Nix writes', () => {
-    for (const text of [
-      'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview',
-      'git+https://github.com/kirinnee/ferretry?ref=rebuild%2Fpreview',
-      'git+https://github.com/kirinnee/ferretry?dir=x&ref=rebuild/preview',
-      'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview&dir=x',
-      'github:kirinnee/ferretry/rebuild/preview',
-      'github:kirinnee/ferretry/rebuild%2Fpreview',
-    ])
-      should([text, update.followsPreview(text)]).deepEqual([text, true]);
-  });
-
-  it('is false for another repository, another ref, a pinned rev, a bare product and anything unreadable', () => {
-    for (const text of [
-      'git+https://github.com/someone/ferretry?ref=rebuild/preview',
-      'git+https://github.com/kirinnee/ferretry-fork?ref=rebuild/preview',
-      'git+https://github.com/kirinnee/ferretry/sub?ref=rebuild/preview',
-      'git+https://github.com/kirinnee/ferretry?ref=main',
-      'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview2',
-      'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview&ref=main',
-      'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview&rev=0123456789012345678901234567890123456789',
-      'git+https://github.com/kirinnee/ferretry',
-      'git+https://gitlab.com/kirinnee/ferretry?ref=rebuild/preview',
-      'git+https://user@github.com/kirinnee/ferretry?ref=rebuild/preview',
-      'git+https://github.com:8443/kirinnee/ferretry?ref=rebuild/preview',
-      'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview#frag',
-      'git+ssh://github.com/kirinnee/ferretry?ref=rebuild/preview',
-      'github:kirinnee/ferretry',
-      'github:kirinnee/ferretry/main',
-      'github:kirinnee/ferretry/0123456789012345678901234567890123456789',
-      'github:kirinnee/ferretry/rebuild/preview/extra',
-      'github:kirinnee/ferretry/rebuild/preview?rev=0123456789012345678901234567890123456789',
-      'github:someone/ferretry/rebuild/preview',
-      'github:kirinnee/ferretry/rebuild/%E0%A4%A',
-      'text that mentions kirinnee/ferretry and rebuild/preview',
-      'not a url',
-      '',
-    ])
-      should([text, update.followsPreview(text)]).deepEqual([text, false]);
-    should(update.followsPreview(undefined)).equal(false);
-  });
-});
-
 describe('parseNixProfileList and the link chain', () => {
   const OUTER = '/nix/store/c2shzv960i5hnnspql90apvg2f2d7bah-ferretry';
   const INNER = '/nix/store/xlkmzv960i5hnnspql90apvg2f2d7bah-fyd-4.31.0';

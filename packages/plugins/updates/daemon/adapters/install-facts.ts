@@ -52,7 +52,7 @@ export function factCommand(spawn: SpawnPort): FactCommand {
 /** The link-chain and nix profile facts of one executable: what a store path's install is decided by. */
 type ExecutableNixFacts = Pick<
   InstallFacts,
-  'nixProfileElement' | 'nixProfileOriginalUrl' | 'homeManagerProfile' | 'viaHomeManagerPath'
+  'nixProfileElement' | 'nixProfileUrl' | 'homeManagerProfile' | 'viaHomeManagerPath'
 >;
 
 /** Walk the launched path's links and ask the nix profile which element holds it. */
@@ -78,7 +78,7 @@ async function executableNixFacts(
   }
   return {
     nixProfileElement: profile.element,
-    nixProfileOriginalUrl: profile.originalUrl,
+    nixProfileUrl: profile.originalUrl,
     homeManagerProfile: profile.homeManager,
     viaHomeManagerPath: passesThroughHomeManagerPath(hops),
   };

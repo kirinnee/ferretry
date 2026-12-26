@@ -43,7 +43,7 @@ describe('the host install facts', () => {
       fakeHost(),
       runner({ 'nix profile': { code: 0, stdout: profile } }),
     ).facts();
-    should(facts).containDeep({ nixProfileElement: 'v5', nixProfileOriginalUrl: url });
+    should(facts).containDeep({ nixProfileElement: 'v5', nixProfileUrl: url });
     should(classifyInstallMethod(facts)).deepEqual({ kind: 'nix-profile', element: 'v5' });
   });
 

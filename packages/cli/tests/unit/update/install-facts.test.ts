@@ -76,12 +76,12 @@ describe('HostInstallFacts', () => {
     const withUrl = JSON.stringify({ version: 3, elements: { v5: { storePaths: [STORE], originalUrl: url } } });
     should(await facts({ answers: { nix: ok(withUrl) }, realPath: store }).subject.facts(daemon('/x'))).match({
       nixProfileElement: 'v5',
-      nixProfileOriginalUrl: url,
+      nixProfileUrl: url,
     });
     const without = JSON.stringify({ version: 3, elements: { v5: { storePaths: [STORE] } } });
     const bare = await facts({ answers: { nix: ok(without) }, realPath: store }).subject.facts(daemon('/x'));
     should(bare.nixProfileElement).equal('v5');
-    should(bare.nixProfileOriginalUrl).be.undefined();
+    should(bare.nixProfileUrl).be.undefined();
   });
 
   it('treats a failed or unreadable profile list as no element', async () => {
