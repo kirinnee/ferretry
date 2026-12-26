@@ -169,7 +169,7 @@ describe('one to three answers stand on the message box', () => {
     ]);
     expect(inItem(root)).toBe(0);
     const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);
-    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickIt is free.']);
+    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickit is free.']);
   });
 
   it('one press answers, with the words in the box, exactly once', async () => {
@@ -255,7 +255,7 @@ describe('the composer under an open ask', () => {
     expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
   });
 
-  it('puts the words in one order: about, what I need, the options, then where we are, background, the links, the ferret’s other tabs', async () => {
+  it('puts the words in one order: about, what I need, then where we are, background, the links, the ferret’s other tabs; the answers stand on the message box', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },
       { name: 'Numbers', body: 'forty two' },
@@ -265,12 +265,12 @@ describe('the composer under an open ask', () => {
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
       'about',
       'need',
-      'option',
-      'option',
       'where',
       'background',
       'links',
       'tab',
+      'option',
+      'option',
     ]);
     expect(root.querySelector('[data-recommended]')?.textContent).toContain('Home server');
     expect(root.querySelectorAll('[data-recommended]')).toHaveLength(1);
