@@ -49,6 +49,9 @@ export interface AskDeskPorts {
 /** The sentence said in the chat when the agent goes on with a question nobody answered. */
 export const WENT_ON_WITHOUT_YES = 'The agent went on without a yes from Ferretry.';
 
+/** Said on a card whose answer was on its way when the daemon was away: nothing is sent again by itself. */
+export const NOT_SURE_ARRIVED = 'Not sure your answer arrived: answer again.';
+
 /** The tool states that mean a tool is running or done: the agent has gone on with it. `pending` is it still waiting. */
 const GONE_ON: ReadonlySet<string> = new Set(['in_progress', 'completed', 'failed']);
 
@@ -78,7 +81,7 @@ export class AskDesk {
   /** After a join: whether the head's answer was on its way (the card says "not sure your answer arrived"), then answerable again. */
   reopen(): boolean {
     const unsure = this.#line.head?.answering === true;
-    this.#line = this.#line.reopen();
+    this.#line = this.#line.reopen(NOT_SURE_ARRIVED);
     return unsure;
   }
 

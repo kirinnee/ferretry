@@ -333,7 +333,9 @@ Said plainly, because "zero trust" sounds like more than it is:
   pipe and so type a message, or a yes to a question, as if Ferretry had. A process of your account could already do the
   same to the tmux pane of a Claude or Codex ferret. The folder's name is in no command line and no variable the agent
   sees, but it is not a secret from your own account. No sandbox closes this
-  ([details](security/held-pipes-same-user.md)).
+  ([details](security/held-pipes-same-user.md)). What Ferretry does do is SEE such a yes: when the agent goes on with a
+  question nobody answered through Ferretry, the security log gets one line, the chat says "The agent went on without a yes
+  from Ferretry", and the card closes ([audit](audit.md#a-yes-nobody-gave)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped

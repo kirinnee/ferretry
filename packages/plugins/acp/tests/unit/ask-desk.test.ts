@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Log } from '@ferretry/kernel/contract';
 import type { PermissionParams } from '../../contract/index.ts';
 import type { SavedAsk } from '../../contract/run.ts';
-import { AskDesk, type AskDeskPorts, WENT_ON_WITHOUT_YES } from '../../daemon/lib/ask-desk.ts';
+import { AskDesk, type AskDeskPorts, NOT_SURE_ARRIVED, WENT_ON_WITHOUT_YES } from '../../daemon/lib/ask-desk.ts';
 import type { AskLine } from '../../daemon/lib/ask-line.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import type { SessionEvent } from '../../daemon/lib/session.ts';
@@ -382,6 +382,9 @@ describe('a join', () => {
     const r = rig([answering]);
     expect(r.desk.head?.requestId).toBe('card-1');
     expect(r.desk.reopen()).toBe(true);
+    const question = (r.desk.head?.view as { question?: string } | undefined)?.question ?? '';
+    expect(question.startsWith(NOT_SURE_ARRIVED)).toBe(true);
+    expect(question.length).toBeLessThanOrEqual(300);
     expect(r.desk.reopen()).toBe(false);
     expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
   });
