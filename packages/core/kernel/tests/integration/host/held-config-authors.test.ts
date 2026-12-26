@@ -170,8 +170,8 @@ async function boot() {
     home,
     version: '5.0.0',
     adapters: realAdapters(home, () => {}, { binary: 'fy' }),
-    // These rows are about WHO made an edit; the wait that groups a ferret's files into one item is the set tests' subject.
-    heldSets: { quietMs: 0, maxWaitMs: 0 },
+    // These rows are about WHO made an edit and what an Allow covers, one edit at a time; a ferret's files as ONE item is the set tests' subject.
+    heldSets: 'off',
     implementations: [
       implementDaemon(gate, { build: () => ({ provides: { admission: admission() } }) }),
       implementDaemon(asksPlugin, { build: () => ({ provides: { asksV2: asks.api } }) }),

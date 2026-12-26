@@ -381,8 +381,8 @@ export interface HostOptions {
   readonly claudeScratch?: string;
   /** `FYD_TEST_TIMINGS` as `fyd` parsed it (R247); absent is the shipped numbers exactly. */
   readonly timings?: DaemonTimings;
-  /** How long a ferret's held files wait to be asked about as ONE item: quiet time and the longest wait. Absent: 20 s and 2 min. */
-  readonly heldSets?: { readonly quietMs: number; readonly maxWaitMs: number };
+  /** How long a ferret's held files wait to be asked about as ONE item: quiet time and the longest wait. Absent: 20 s and 2 min. `'off'`: every held edit is its own item, as before lists existed. */
+  readonly heldSets?: { readonly quietMs: number; readonly maxWaitMs: number } | 'off';
   readonly relayDirectory?: KernelPorts['relayDirectory']; // absent: FY_RELAY_DIRECTORY_ORIGIN, read once at boot
   /** `FYD_BACKGROUND_DELAY_SECONDS` as `fyd` parsed it: when the `worker` job lane opens after start. */
   readonly backgroundDelayMs?: number;
@@ -899,11 +899,15 @@ async function bootLocked(
     callsignOf: ferret => boundValue(AgentControlPort)?.callsignOf?.(ferret as FerretId),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
     // What one ferret made is ONE item and ONE touch; who made which file survives a restart.
-    sets: {
-      quietMs: options.heldSets?.quietMs ?? SET_QUIET_MS,
-      maxWaitMs: options.heldSets?.maxWaitMs ?? SET_MAX_WAIT_MS,
-      now: () => clock.nowMs(),
-    },
+    ...(options.heldSets === 'off'
+      ? {}
+      : {
+          sets: {
+            quietMs: options.heldSets?.quietMs ?? SET_QUIET_MS,
+            maxWaitMs: options.heldSets?.maxWaitMs ?? SET_MAX_WAIT_MS,
+            now: () => clock.nowMs(),
+          },
+        }),
     ...(config.heldMakers === undefined ? {} : { makers: config.heldMakers() }),
     log,
   });
