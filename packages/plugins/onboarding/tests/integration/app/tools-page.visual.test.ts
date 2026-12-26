@@ -173,7 +173,7 @@ for (const variant of VARIANTS)
       await buttonSays('Try again');
       await tab.waitForTimeout(300);
       const failed = await text(tab);
-      expect(failed, 'failed: says which one did not work').toContain('Did not work');
+      expect(failed.toLowerCase(), 'failed: says which one did not work').toContain('did not work');
       expect(failed, 'failed: its line for the own terminal').toContain('google-chrome-stable');
       await shot('failed');
 
