@@ -1,6 +1,7 @@
 /** Updates' route handlers: parse, ask the service, answer. Refusals are final sentences with a code. */
 import {
   ApiError,
+  arrivedOnHost,
   type CallContext,
   errorResponse,
   jsonResponse,
@@ -121,6 +122,11 @@ export function updateRoutes(
 }
 
 /** The rolling preview's two routes (docs/updating.md). */
+/** Who may press, said from the credential: the Gate hands a `grantOnly` door no grants to read (`update-now-locked.test.tsx`, over a real daemon). */
+const mayPress = ({ credential, request }: CallContext): boolean =>
+  credential?.kind === 'authenticated' &&
+  (credential.tokenClass === 'device' || arrivedOnHost(request, credential.tokenClass === 'admin'));
+
 export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, hostReady: () => Promise<boolean>) {
   return {
     /**
@@ -129,10 +135,17 @@ export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, h
      */
     'GET /v1/update-door': async () => (!(await hostReady()) ? hostUnavailable() : jsonResponse(await preview.door())),
 
-    /** Admitted exactly as `POST /v1/daemon/update` is. Nothing is read from the body: a later app may send what it likes. */
+    /**
+     * "Update now", without a passkey and also from a locked device (the owner, 2026-12-26): the right is the grant alone
+     * (`PRESS_UPDATE`), and a ferret is refused here as everywhere. That grant alone would also let in a connector and an admin token
+     * from outside, which no passkey ever could: only a paired device or the computer itself presses. Nothing is read from the body, so a press can say nothing: not
+     * which build, not from where. A press never unlocks the device it came from.
+     */
     'POST /v1/update-door': async (call: CallContext) => {
-      const refused = claimOwnerOnly(call, 'update this machine');
-      if (refused !== undefined) return refused;
+      if (isFerretCall(call))
+        throw new ApiError(403, 'a ferret cannot update this machine; the owner does', 'forbidden');
+      if (!mayPress(call))
+        throw new ApiError(403, 'only a paired device or the computer itself can press this', 'forbidden');
       if (!(await hostReady())) return hostUnavailable();
       try {
         return jsonResponse(await preview.start(), 202);

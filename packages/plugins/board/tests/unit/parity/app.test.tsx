@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
 import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import type { PanelProps, PluginClient, RendererProps, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
@@ -353,8 +354,13 @@ describe('the app half the shell builds', () => {
 describe('the old card address', () => {
   it('O18 /card/<id> shows the task and moves the address to /task/<id>: links in old transcripts keep working', async () => {
     await at('/d/studio/card/F1');
+    const Card = half?.screens.card as FunctionComponent<ScreenProps>;
     const root = await draw<ScreenProps>(
-      half?.screens.card,
+      (props: ScreenProps) => (
+        <RouterProvider>
+          <Card {...props} />
+        </RouterProvider>
+      ),
       { params: { id: 'F1' } },
       node => (node.textContent ?? '').includes('Fix the scroller'),
       'the task page of F1, reached by its old address',

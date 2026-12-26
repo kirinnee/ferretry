@@ -444,6 +444,49 @@
 .fy-sbar__pin[aria-pressed='true'] {
   opacity: 1;
 }
+/* J4 (the owner's "more space for content"): WITH A MOUSE the room for the pin and the ⋯ is kept only while the row is hovered or a part of it
+   has the keyboard focus, so a title is cut at the row's real end, not 52px early. Nothing jumps: the title keeps ONE width, and the two
+   buttons then lie over its last stretch (the title fades out under them, so no colour has to match the row's own). The chevron (it
+   always shows its count) and a PINNED ferret's pin (always drawn) keep their room all the time. The order from the right is now
+   chevron, ⋯, pin. Touch is unchanged (the coarse block below). */
+@media (hover: hover) and (pointer: fine) {
+  .fy-sbar__line {
+    --sbar-pinned: 0;
+    --w-room: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin));
+  }
+  .fy-sbar__line:has(> .fy-sbar__pin[aria-pressed='true']) {
+    --sbar-pinned: 1;
+  }
+  /* A folder that would cut the title is not drawn in the row (use-dir-cut.ts measures it); it stays in the row's tooltip. */
+  .fy-sbar__dir[data-sbar-dir-cut] {
+    display: none;
+  }
+  .fy-sbar__line > .fy-sbar__session {
+    padding-right: calc(var(--sbar-branch) * var(--w-branch) + var(--sbar-pinned) * var(--w-room) + 2px);
+  }
+  .fy-sbar__branch {
+    right: 2px;
+  }
+  .fy-sbar__more {
+    right: calc(var(--sbar-branch) * var(--w-branch) + 2px);
+  }
+  .fy-sbar__pin {
+    right: calc(var(--sbar-branch) * var(--w-branch) + var(--sbar-more) * var(--w-more) + 2px);
+  }
+  .fy-sbar__line:has(:focus-visible) > .fy-sbar__more,
+  .fy-sbar__line:has(:focus-visible) > .fy-sbar__pin {
+    opacity: 1;
+  }
+  .fy-sbar__line:is(:hover, :has(:focus-visible)):not(:has(> .fy-sbar__pin[aria-pressed='true']))
+    > .fy-sbar__session
+    .fy-sbar__title {
+    mask-image: linear-gradient(
+      to right,
+      #000 calc(100% - var(--w-room) - 14px),
+      transparent calc(100% - var(--w-room))
+    );
+  }
+}
 .fy-sbar__pin[aria-pressed='true'] {
   color: var(--accent);
 }

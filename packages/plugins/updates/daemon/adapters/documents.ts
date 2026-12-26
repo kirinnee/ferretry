@@ -1,6 +1,13 @@
 import type { Log, StatePort } from '@ferretry/kernel/contract';
-import { type UpdateCheck, UPDATES_LATEST, UPDATES_REPORT, type UpdateReport } from '../../contract/index.ts';
-import type { UpdateDocuments } from '../lib/ports.ts';
+import { epochMs, instantFromEpochMs } from '@ferretry/std';
+import {
+  type UpdateCheck,
+  UPDATES_LATEST,
+  UPDATES_PRESSES,
+  UPDATES_REPORT,
+  type UpdateReport,
+} from '../../contract/index.ts';
+import type { UpdateDocuments, UpdatePresses } from '../lib/ports.ts';
 
 /**
  * The update's documents, inside this plugin's state folder: the last check, and the report the update leaves when it
@@ -37,5 +44,19 @@ export class StateUpdateDocuments implements UpdateDocuments {
       return undefined;
     }
     return read.value as Shape | undefined;
+  }
+}
+
+/** The starts of the press on the preview. Unlike the documents above, a damaged file here is not "never written": the caller is told. */
+export class StateUpdatePresses implements UpdatePresses {
+  constructor(private readonly state: StatePort) {}
+
+  async read(): Promise<readonly number[] | undefined> {
+    const read = await this.state.read(UPDATES_PRESSES);
+    return read.ok ? (read.value?.starts ?? []).map(at => epochMs(at)) : undefined;
+  }
+
+  async write(starts: readonly number[]): Promise<void> {
+    await this.state.write(UPDATES_PRESSES, { starts: starts.map(at => instantFromEpochMs(at)) });
   }
 }

@@ -3,7 +3,7 @@
  * sub-task runs on — the asking ferret in its system prompt, Jev when Jev decides — edited here with the
  * model names marked as they are typed, and cleaned up on request against this machine's harness setup.
  *
- * Save writes `models-guide.yaml` › `prompt` through the configuration-file routes and drops `suggested`,
+ * Save writes `packs.yaml` › `routing` › `prompt` through the configuration-file routes and drops `suggested`,
  * because saved text is the owner's words; an empty Save removes `prompt` and the default applies. Write it
  * for me and Clean up are one builder in two modes and each spends one model run, only on a press: Write it
  * for me posts a short optional idea (and the prompt in the box, if the owner has one) and the ferret WRITES a

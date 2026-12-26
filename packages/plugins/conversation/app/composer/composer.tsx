@@ -1659,6 +1659,8 @@ export function Composer({
             )}
           </span>
           <span className="fy-composer-spacer" />
+          {/* T3: the place for the agenda number (Agenda draws its button here by a portal): empty, it takes no room. */}
+          <span className="fy-composer-agenda" data-dock-place="agenda" />
           {vimMode ? (
             <>
               {/* One transition, one polite announcement. The word itself is the

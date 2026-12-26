@@ -294,3 +294,72 @@ describe('what Asks holds of the move approvals on a ferret', () => {
     should(await agenda.moveApprovals('f1', 'claude-a-wrapper').catch(error => error)).be.instanceOf(Error);
   });
 });
+
+describe('the owner’s Yes to a move, read from the closed ask, and the question that follows a Yes that ran out', () => {
+  const proposal = (episode: string) =>
+    ({ sessionId: 'f1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'rate_limited', episode }) as const;
+  const words = { title: 'Move it?', why: 'w', recommendation: 'r', howToResolve: 'h' };
+  const yes = async (w: ReturnType<typeof wardenAsks>, effect: 'approve' | 'reject', by = 'host') => {
+    const [row] = await findAll(w.asks, { in: 'ferret:f1', state: ['open'] });
+    if (row === undefined) throw new Error('nothing is open to answer');
+    await w.store.view('asks').answer(row.id as never, { effect }, { requestId: `r-${effect}-${by}`, by });
+    return row.id;
+  };
+
+  it('should read the ONE answered Yes of this exact ask as the Yes being carried out, with the key that names the move', async () => {
+    // Arrange
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    const id = await yes(w, 'approve');
+
+    // Act
+    const seen = await agenda.moveApprovals('f1', 'claude-a-wrapper', 0, id);
+
+    // Assert: closed, so no open approval; the Yes is named by its key
+    should(seen.open).equal(0);
+    should(seen.answeredYes?.askId).equal(id);
+    should(seen.answeredYes?.raiseKey).containEql('f1');
+    should(seen.answeredYes?.raiseKey).containEql('claude-b-wrapper');
+  });
+
+  it('should not read a Reject, or an ask nobody answered, or a list without an ask id, as a Yes being carried out', async () => {
+    // Arrange
+    const rejected = wardenAsks();
+    const agenda = new AsksWardenAgenda(rejected.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    const id = await yes(rejected, 'reject');
+    const quiet = wardenAsks();
+    const open = new AsksWardenAgenda(quiet.asks, new NoticeEntries());
+    await open.proposeMove(proposal('h1'), words);
+    const [row] = await findAll(quiet.asks, { in: 'ferret:f1', state: ['open'] });
+
+    // Act / Assert
+    should((await agenda.moveApprovals('f1', 'claude-a-wrapper', 0, id)).answeredYes).be.undefined();
+    should((await open.moveApprovals('f1', 'claude-a-wrapper', 0, row?.id)).answeredYes).be.undefined();
+    const accepted = wardenAsks();
+    const again = new AsksWardenAgenda(accepted.asks, new NoticeEntries());
+    await again.proposeMove(proposal('h1'), words);
+    await yes(accepted, 'approve');
+    should((await again.moveApprovals('f1', 'claude-a-wrapper')).answeredYes).be.undefined();
+  });
+
+  it('should find the OLD closed ask for the same key, and a NEW open question for the key with a counter behind it', async () => {
+    // Arrange: a Yes was given and ran out
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    await yes(w, 'approve');
+
+    // Act: the same key again says "no new ask"; the counted key is a new open question
+    await agenda.proposeMove(proposal('h1'), words);
+    const same = await agenda.moveApprovals('f1', 'claude-a-wrapper');
+    await agenda.proposeMove(proposal('h1-w1'), words);
+    const fresh = await agenda.moveApprovals('f1', 'claude-a-wrapper');
+
+    // Assert
+    should(same.open).equal(0);
+    should(fresh.open).equal(1);
+    should(fresh.approval?.raiseKey).containEql('h1-w1');
+  });
+});
