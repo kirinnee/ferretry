@@ -13,13 +13,13 @@ describe('the project-wide history query', () => {
   });
 
   test('a topic is an ask id, however it is written', () => {
-    for (const written of ['A12', '^A12', '!A12', ' A12 ']) {
+    for (const written of ['A12', '^A12', ' A12 ']) {
       expect(ProjectHistoryQuerySchema.parse({ topic: written }).topic).toBe('A12');
     }
   });
 
   test('a topic that is not an ask id is refused', () => {
-    for (const written of ['F12', 'A', 'A0', '12', '^^A1']) {
+    for (const written of ['F12', 'A', 'A0', '12', '^^A1', '!A12', '?A12']) {
       expect(ProjectHistoryQuerySchema.safeParse({ topic: written }).success).toBe(false);
     }
   });
