@@ -70,6 +70,15 @@ describe('the ferrets.needs-you provider', () => {
     release();
   });
 
+  it('says nothing of a ferret that only keeps a topic: no number on its row in the list, none on the chat’s side', async () => {
+    const daemon = scripted(() => [row(1, { from: 'gardener', type: 'topic' })]);
+    const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
+    const release = hook.watch();
+    await settle();
+    expect(hook.needing().size).toBe(0);
+    release();
+  });
+
   it('tells its listeners when the answer changes, and reads again when an ask changes', async () => {
     let held = [row(1, { from: 'one' })];
     const daemon = scripted(() => held);

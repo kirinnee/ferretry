@@ -9,6 +9,7 @@
  * ONE {@link pageInit}, so the two always name the same key.
  */
 
+import { ASK_KINDS } from '@ferretry/core-asks/contract/v2';
 import { peekHeld, type HeldReadInit } from '@ferretry/kernel/manifest';
 import {
   AGENDA_CHILD_PAGE,
@@ -40,15 +41,27 @@ export interface AskQuery {
   readonly cursor?: string;
 }
 
-/** The first screen's one query: every open ask, urgent first, one page of 25 (PLAN §8). */
-export const AGENDA_QUERY: AskQuery = { state: ['open'], sort: '-urgency', limit: AGENDA_FIRST_PAGE };
+/**
+ * Every kind but a topic: a topic asks for nothing, so it is no item of the Agenda (owner, 25 Dec 2026). Left out where the rows are READ, so
+ * topics never fill the page an item should stand on, nor make a count say "n+".
+ */
+const ITEM_KINDS = ASK_KINDS.filter(kind => kind !== 'topic');
+
+/** The first screen's one query: every open item, urgent first, one page of 25 (PLAN §8). */
+export const AGENDA_QUERY: AskQuery = {
+  state: ['open'],
+  type: ITEM_KINDS,
+  sort: '-urgency',
+  limit: AGENDA_FIRST_PAGE,
+};
 
 /** What waits on the owner right now (the nav badge, the Needs you panel and `ferrets.needs-you`): one page, newest first. */
 export const ME_QUERY: AskQuery = { state: ['open'], in: 'me', sort: '-at', limit: AGENDA_FIRST_PAGE };
 
-/** One ferret's open asks, for its panel. */
+/** One ferret's open items, for its panel. */
 export const ferretQuery = (ferret: string): AskQuery => ({
   state: ['open'],
+  type: ITEM_KINDS,
   in: `ferret:${ferret}`,
   sort: '-urgency',
   limit: AGENDA_FIRST_PAGE,
