@@ -20,7 +20,7 @@ import { BrowserTransportError } from '../worker/protocol.ts';
 
 /** The ask's raise key: ONE item for this computer, found again after a restart. */
 export const NO_CHROME_KEY = 'browsers.no-chrome';
-/** A dismissed item does not come back for this long. */
+/** An item the owner closed (dismissed, or Done with Chrome still missing) does not come back for this long. */
 export const NO_CHROME_QUIET_MS = 24 * 60 * 60 * 1000;
 /** How often an open item looks for Chrome. */
 export const NO_CHROME_LOOK_MS = 60_000;
@@ -109,7 +109,8 @@ export class ChromeQuestion {
     if (asks === undefined) return;
     // One item: an open one is enough, and the look is already running or is started again.
     if ((await this.#open(asks)) !== undefined) return this.#look();
-    // The newest closed one: dismissed less than a day ago means the owner said no for now.
+    // The newest closed one: ANY close but our own (Chrome was there: source-gone) is the owner saying no for now, whether they
+    // dismissed it or pressed Done while Chrome was still missing.
     const found = await asks.find({
       key: NO_CHROME_KEY,
       state: ['answered', 'dismissed', 'archived'],
@@ -118,7 +119,7 @@ export class ChromeQuestion {
     });
     const closed = found.rows[0];
     const before = closed === undefined ? undefined : await asks.show(closed.id);
-    if (before?.closeReason === 'dismissed') {
+    if (before !== undefined && before.closeReason !== 'source-gone') {
       const at = before.closedAt === undefined ? Number.NaN : Date.parse(before.closedAt);
       if (!Number.isFinite(at) || this.deps.clock.nowMs() - at < NO_CHROME_QUIET_MS) return;
     }

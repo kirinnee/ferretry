@@ -154,6 +154,25 @@ describe('the owner is asked once when a ferret finds no Chrome', () => {
     expect(await later.rows()).toHaveLength(1);
   });
 
+  test('Done while Chrome is still missing is quiet for a day too, then the question is asked again', async () => {
+    const w = world();
+    w.question.asked('f1');
+    await w.question.idle();
+    const first = (await w.rows())[0]!;
+    await w.owner.ownerAction({ action: 'resolve', ask: first.id }, { requestId: 'done-1', by: 'host' });
+    const shown = (await w.asks.show(first.id))!;
+    expect(shown.state).toBe('answered');
+    const closedAt = Date.parse(shown.closedAt!);
+    const near = world({ clock: { ...w.clock, nowMs: () => closedAt + NO_CHROME_QUIET_MS - 1 } }, w.store, w.clock);
+    expect(near.question.asked('f2')).toBe(NO_CHROME_SENTENCE);
+    await near.question.idle();
+    expect(await near.rows()).toHaveLength(0);
+    const later = world({ clock: { ...w.clock, nowMs: () => closedAt + NO_CHROME_QUIET_MS } }, w.store, w.clock);
+    later.question.asked('f2');
+    await later.question.idle();
+    expect(await later.rows()).toHaveLength(1);
+  });
+
   test('another launch failure (a Chrome IS there): no item, and the ferret keeps its own words', async () => {
     const w = world();
     w.state.chrome = true;
