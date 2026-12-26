@@ -181,7 +181,7 @@ export function Frame() {
   };
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <UnderPage under={under}>
+      <UnderPage covered={over !== undefined} under={under}>
         <UnsavedChangesGuard>
           <div
             ref={setFrameRoot}

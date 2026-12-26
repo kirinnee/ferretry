@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
+import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { ScreenHrefProvider } from '@ferretry/app';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
@@ -324,6 +325,30 @@ describe('a voice call goes on when the person opens another page', () => {
     expect(r.micStops()).toBe(1);
     expect(r.unfollowed()).toBe(1);
     expect(q('[data-call-bar]')).toBeNull();
+  });
+
+  test('an overlay over the call’s own chat brings the call bar with Mute and End; closing it gives the chat its controls back', async () => {
+    const r = await onCall();
+    const under = (covered: boolean) => <PageCoveredProvider value={covered}>{r.app(A)}</PageCoveredProvider>;
+    await mounted?.render(under(false));
+    await settle();
+    expect(q('[data-call-bar]')).toBeNull();
+    const opened = r.opened();
+    await mounted?.render(under(true));
+    await settle();
+    expect(q(`[data-call-bar="${A}"]`), 'the chat cannot be pressed, so the bar stands').not.toBeNull();
+    expect(q('[data-call-bar-mute]')).not.toBeNull();
+    expect(r.store.get(A).active).toBe(true);
+    expect(r.opened(), 'the same stream').toBe(opened);
+    await mounted?.render(under(false));
+    await settle();
+    expect(q('[data-call-bar]')).toBeNull();
+    expect(r.opened()).toBe(opened);
+    await mounted?.render(under(true));
+    await settle();
+    await click('[data-call-bar-end]');
+    expect(r.store.get(A).active).toBe(false);
+    expect(r.micStops()).toBeGreaterThan(0);
   });
 
   test('Talk on another ferret asks first; Cancel keeps the call, End starts the new one', async () => {
