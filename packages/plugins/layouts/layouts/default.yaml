@@ -4,13 +4,14 @@ nav:
   side: left
   style: dock
   labels: icons
-  items: [ferrets, agenda, asks, board, projects, insights, settings]
+  items: [ferrets, agenda, projects, insights, settings]
 side: { show: wide-only, holds: ferrets, at: left }
 top: [daemon-picker, search]
 composer.tools: [attachments, dictation, voice-mode-button, runtime-picker, composer-quota]
 panels:
   ferret.side:
     [
+      topic,
       ferret-agenda,
       queue,
       cards-of-ferret,

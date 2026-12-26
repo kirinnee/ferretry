@@ -55,7 +55,7 @@ const agendaManifest = {
   api: 5,
   core: false,
   kinds: ['view'],
-  ui: { screens: [{ id: 'agenda', path: 'agenda' }] },
+  ui: { screens: [{ id: 'agenda', path: 'agenda', nav: { label: 'Inbox', order: 1 } }] },
 } as unknown as Manifest;
 
 const usageManifest = {
@@ -493,7 +493,7 @@ describe('the app shell', () => {
     await settle();
     const nav = view.container.querySelector('nav[data-slot="nav"]');
     expect(nav?.className).toContain('fy-nav--dock');
-    expect([...(nav?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href'))).toContain('/d/d1/board');
+    expect([...(nav?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href'))).toContain('/d/d1/agenda');
     expect(document.documentElement.dataset.theme).toBe('mission-light');
     await view.unmount();
   });

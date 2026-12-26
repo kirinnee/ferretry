@@ -105,8 +105,7 @@ describe('Ctrl+K at rest', () => {
     const places = found.groups.find(group => group.heading === 'Go to')?.entries ?? [];
     expect(places.map(entry => entry.label)).toEqual([
       'Ferrets',
-      'Agenda',
-      'Waiting on you',
+      'Inbox',
       'Queue',
       'Board',
       'Projects',
@@ -130,7 +129,7 @@ describe('Ctrl+K at rest', () => {
     );
   });
 
-  it('offers the list of topics only on a machine whose Agenda is off', async () => {
+  it('offers no list of topics at all (they belong to their ferret), and one Inbox with the Agenda on or off', async () => {
     const labels = async (off: readonly string[]) => {
       const { sources } = sourcesOn(undefined, off);
       commandBarResults(sources, '');
@@ -138,11 +137,16 @@ describe('Ctrl+K at rest', () => {
       const found = commandBarResults(sources, '');
       return (found.groups.find(group => group.heading === 'Go to')?.entries ?? []).map(entry => entry.label);
     };
-    expect(await labels([])).not.toContain('Topics');
-    const without = await labels(['agenda', 'board']);
-    expect(without).toContain('Topics');
-    expect(without).not.toContain('Agenda');
-    expect(await labels(['agenda', 'topics'])).not.toContain('Topics');
+    for (const off of [[], ['agenda', 'board'], ['agenda', 'topics']] as const) {
+      const shown = await labels(off);
+      expect(shown, off.join()).not.toContain('Topics');
+      expect(
+        shown.filter(label => label === 'Inbox'),
+        off.join(),
+      ).toHaveLength(1);
+      expect(shown, off.join()).not.toContain('Agenda');
+      expect(shown, off.join()).not.toContain('Waiting on you');
+    }
   });
 
   it('S-0553 S-0554 opens each place at its own address, the Sharing tabs (Subscriptions, Publish skills…) included', async () => {
@@ -224,7 +228,8 @@ describe('typing in Ctrl+K', () => {
     const { sources } = sourcesOn();
     const first = (query: string) => commandBarResults(sources, query).results[0]?.label;
     expect(first('kanban')).toBe('Board');
-    expect(first('inbox')).toBe('Agenda');
+    expect(first('inbox')).toBe('Inbox');
+    expect(first('agenda')).toBe('Inbox');
     expect(first('spend')).toBe('Insights');
     expect(first('failover')).toBe('Warden');
     expect(first('publish')).toBe('Publish skills…');
@@ -279,27 +284,12 @@ describe('the app nav', () => {
       )
       .map(entry => (entry.kind === 'screen' ? entry.screen.label : entry.item));
 
-  it('has Topics where the Agenda stood on a machine whose Agenda is off, and no place of a part that is off', () => {
-    expect(navWithout(['agenda', 'board', 'loops'])).toEqual([
-      'Ferrets',
-      'Topics',
-      'Waiting on you',
-      'Projects',
-      'Insights',
-      'settings',
-    ]);
+  it('has the one Inbox where the Agenda stood on a machine whose Agenda is off, and no place of a part that is off', () => {
+    expect(navWithout(['agenda', 'board', 'loops'])).toEqual(['Ferrets', 'Inbox', 'Projects', 'Insights', 'settings']);
     expect(navWithout(['agenda', 'topics'])).not.toContain('Topics');
   });
 
-  it('has no Conversations place (O8-12) and carries Projects between Board and Insights, as v4’s bar did', () => {
-    expect(navWithout([])).toEqual([
-      'Ferrets',
-      'Agenda',
-      'Waiting on you',
-      'Board',
-      'Projects',
-      'Insights',
-      'settings',
-    ]);
+  it('has no Conversations place (O8-12), no Board and no second inbox: the bar is Ferrets, Inbox, Projects, Insights, Settings', () => {
+    expect(navWithout([])).toEqual(['Ferrets', 'Inbox', 'Projects', 'Insights', 'settings']);
   });
 });

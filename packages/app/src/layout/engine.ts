@@ -189,11 +189,18 @@ const standInsFor = (item: string, views: Views): readonly NavEntry[] =>
 function navEntries(nav: ResolvedLayout['nav'], views: Views): readonly NavEntry[] {
   const shellNav: readonly string[] = SHELL_ITEMS.nav;
   const listed: NavEntry[] = [];
-  for (const item of nav.items) {
+  const namesAgenda = nav.items.some(name => name === 'agenda' || name === 'agenda.agenda');
+  for (const given of nav.items) {
+    // Asks' own page IS the Inbox (it has no nav of its own): where a saved list names it, the Inbox stands once (the Agenda's page, or the
+    // page without an Agenda through its stand-in), unless that list names the Agenda too, which already is it.
+    const item = given === 'asks' || given === 'asks.asks' ? (namesAgenda ? undefined : 'agenda') : given;
+    if (item === undefined) continue;
     if (shellNav.includes(item)) listed.push({ kind: 'shell', item: item as (typeof SHELL_ITEMS.nav)[number] });
     else {
       const screen = views.screens.get(item);
-      if (screen !== undefined) listed.push({ kind: 'screen', screen });
+      // A screen that declares no nav (Asks' overlay page, the Board) is no entry of the nav: a saved layout or a browser override that
+      // still names it would draw it twice (a second "Inbox") or with no icon.
+      if (screen !== undefined && screen.navOrder !== undefined) listed.push({ kind: 'screen', screen });
       listed.push(...standInsFor(item, views));
     }
   }

@@ -250,7 +250,7 @@ describe("a ferret's own asks, above its composer", () => {
   });
 });
 
-describe('Waiting on you', () => {
+describe('The Inbox without an Agenda', () => {
   it('lists every ferret’s asks, newest first, each with its answer controls and a link to its chat', async () => {
     // Arrange
     const w = await world();
@@ -325,11 +325,9 @@ describe('Waiting on you', () => {
     expect(w.calls.findLast(call => call.route === 'GET /v1/ferrets/:ferretId/agenda')?.quiet).toBe(false);
   });
 
-  it('says in one quiet sentence that notices show only with the Agenda on: only when the plugin list says Agenda is not there, with the list empty or not', async () => {
+  it('is the Inbox and speaks of no agenda, whatever the plugin list says, with the list empty or not', async () => {
     // Arrange
-    const SENTENCE = 'Notices from your ferrets and this machine show only with the Agenda on.';
     const w = await world();
-    const sentence = (root: Element) => root.querySelector('[data-notices-need-agenda]')?.textContent;
     const show = async (standing: Standing, hooks: Readonly<Record<string, unknown>> = {}) => {
       await mounted?.unmount();
       mounted = await mount(
@@ -341,25 +339,20 @@ describe('Waiting on you', () => {
       return mounted.container;
     };
 
-    // Act / Assert: the list positively says Agenda is absent, nothing waiting: said, beside the empty line
+    // Act / Assert: the list positively says Agenda is absent, nothing waiting: the Inbox, empty, no sentence about the Agenda
     const empty = await show('missing');
-    expect(sentence(empty)).toBe(SENTENCE);
+    expect(empty.querySelector('h1')?.textContent).toBe('Inbox');
+    expect(empty.querySelector('[data-notices-need-agenda]')).toBeNull();
+    expect(empty.textContent).not.toContain('Agenda');
     expect(empty.querySelector('[data-asks-empty]')).not.toBeNull();
 
-    // A question waiting: the question shows (it does show here) and so does the sentence
+    // A question waiting: the question shows, and still nothing about an agenda
     await w.raise('f1', CHOICE);
-    const asked = await show('missing');
-    expect(sentence(asked)).toBe(SENTENCE);
-    expect(asked.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
-
-    // The Agenda hook is gone but the plugin is still offered (list unread, other build, or listed and allowed): not said
-    for (const standing of ['unread', 'different', 'offered'] as const)
-      expect(sentence(await show(standing)), standing).toBeUndefined();
-
-    // Agenda on: not said
-    const on = await show('offered', AGENDA_ON);
-    expect(sentence(on)).toBeUndefined();
-    expect(on.textContent).not.toContain('show only with the Agenda on');
+    for (const standing of ['missing', 'unread', 'different', 'offered'] as const) {
+      const asked = await show(standing);
+      expect(asked.querySelector('[data-ask="f1/A1"]'), standing).not.toBeNull();
+      expect(asked.textContent, standing).not.toContain('Agenda');
+    }
   });
 
   it('says nothing is waiting, and says where the asks are when Agenda is on', async () => {
@@ -387,7 +380,9 @@ describe('Waiting on you', () => {
       </WithAppHooks>,
     );
     await settle();
-    expect(mounted.container.querySelector('[data-waiting-on-you="agenda"]')?.textContent).toContain('Agenda is on');
+    expect(mounted.container.querySelector('[data-waiting-on-you="agenda"]')?.textContent).toContain(
+      'listed in the Inbox',
+    );
     expect(mounted.container.querySelector('[data-ask]')).toBeNull();
     expect(w.calls.length).toBe(before);
   });
@@ -519,8 +514,8 @@ describe('a standing recovery task', () => {
   });
 });
 
-describe('Open Agenda', () => {
-  it('moves the browser to Agenda when Agenda is on', async () => {
+describe('Open the Inbox', () => {
+  it("moves the browser to the Inbox (the Agenda's page) when Agenda is on", async () => {
     // Arrange
     const w = await world();
     mounted = await mount(
@@ -534,12 +529,12 @@ describe('Open Agenda', () => {
     const home = daemonHomeHref('alpha');
 
     // Act
-    const link = must(mounted.container.querySelector('a'), 'the Open Agenda link');
+    const link = must(mounted.container.querySelector('a'), 'the Open the Inbox link');
     await interact(() => link.click());
     await settle();
 
     // Assert
-    expect(link.textContent).toBe('Open Agenda');
+    expect(link.textContent).toBe('Open the Inbox');
     expect(window.location.pathname).toBe(`${home}/agenda`);
   });
 });

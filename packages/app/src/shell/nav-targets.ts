@@ -3,6 +3,7 @@ import { useRouter } from '../router/router.tsx';
 import { isPlaceOf, type NavEntry } from '../layout/engine.ts';
 import { useShell } from './context.tsx';
 import { navIconName } from './icons.tsx';
+import { useOverlayRoute } from './overlay-layers.tsx';
 
 /**
  * WHERE EACH NAV ENTRY GOES, once: the nav bar draws these as tabs and the chat's one menu lists the same places, so a
@@ -46,7 +47,9 @@ export const showsNameStep = (
 
 export function useNavTargets(daemon: string | undefined): readonly NavTarget[] {
   const { plan, routes, offeredOn } = useShell();
-  const { route } = useRouter();
+  const router = useRouter();
+  // An overlay open over the page is what is on screen: its place is the marked one, as when it was a page of its own.
+  const route = useOverlayRoute() ?? router.route;
   const href = (entry: NavEntry): string | undefined => {
     if (entry.kind === 'shell') {
       if (entry.item === 'settings')

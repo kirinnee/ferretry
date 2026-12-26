@@ -1,13 +1,12 @@
 /**
- * THE TOPIC'S PAGES AS TABS AND THE DATA PAGE (topic pages, plan 2): a tab for each page beside Now, the phone's list and its way back,
- * the address, only the open page drawn, all four views, `:::view` in a page, a rewrite while a page is open, a topic with no pages.
+ * THE TOPIC'S PAGES AS TABS AND THE DATA PAGE (topic pages, plan 2): a tab for each page beside Now, the address, only the open page drawn, all four views, `:::view` in a page, a rewrite while a page is open, a topic with no pages.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../app/features/topic-page.tsx';
 import { click, mountShell, spin } from '../../support/app/topic-mount.tsx';
-import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
+import { summary, topicRead, topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -64,49 +63,41 @@ const worldWith = (tabs = pagesOf()) => {
   return world;
 };
 const tabs = (root: HTMLElement): string[] =>
-  [...root.querySelectorAll('[role="tab"]')].map(
-    each => each.getAttribute('data-tab') ?? `page:${each.getAttribute('data-page-tab')}`,
-  );
+  [...root.querySelectorAll('[role="tab"]')].map(each => each.getAttribute('data-tab') ?? '');
 const panel = (root: HTMLElement): HTMLElement => root.querySelector('[role="tabpanel"]') as HTMLElement;
 
 describe('the topic with pages', () => {
-  it('has each page as a tab right after Now, and the one phone tab "Pages" with their number', async () => {
-    const root = await draw(worldWith());
-    expect(tabs(root)).toEqual([
-      'now',
-      'page:status',
-      'page:speed-data',
-      'page:log',
-      'page:later',
-      'pages',
-      'tasks',
-      'decisions',
-      'watches',
-      'log',
-    ]);
-    expect(root.querySelector('[data-tab="pages"] [data-count]')?.textContent).toBe('4');
+  it('has each page as a tab of its own name right after Now, before what else the topic holds', async () => {
+    const world = worldWith();
+    world.topic = { ...topicRead(), ...world.topic, agendas: [summary(2, { state: 'answered' })] };
+    const root = await draw(world);
+    expect(tabs(root)).toEqual(['now', 'page:status', 'page:speed-data', 'page:log', 'page:later', 'log']);
+    expect(root.querySelector('[data-tab="page:speed-data"]')?.textContent).toBe('Speed data');
     expect(root.querySelector('[data-tab="now"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
   it('opens a page, tells the address `page:<id>`, and draws only that page', async () => {
     const picked: string[] = [];
     const root = await draw(worldWith(), { onTab: next => void picked.push(next) });
-    await click(root, '[data-page-tab="status"]');
+    await click(root, '[data-tab="page:status"]');
     expect(picked).toEqual(['page:status']);
     expect(panel(root).textContent).toContain('Building the');
     expect(panel(root).querySelector('[data-data-page]')).toBeNull();
-    expect(root.querySelector('[data-page-tab="status"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(root.querySelector('[data-tab="page:status"]')?.getAttribute('aria-selected')).toBe('true');
     expect(root.querySelector('[data-tab="now"]')?.getAttribute('aria-selected')).toBe('false');
     expect(root.querySelectorAll('[data-page-open]')).toHaveLength(1);
   });
 
   it('keeps a page called "log" apart from the Log tab, in the address and on the screen', async () => {
-    const root = await draw(worldWith(), { tab: 'page:log' });
+    const world = worldWith();
+    world.topic = { ...topicRead(), ...world.topic, agendas: [summary(2, { state: 'answered' })] };
+    const root = await draw(world, { tab: 'page:log' });
     expect(panel(root).getAttribute('data-page')).toBe('log');
     expect(root.querySelector('[data-tab="log"]')?.getAttribute('aria-selected')).toBe('false');
     await mounted?.unmount();
-    const built = await draw(worldWith(), { tab: 'log' });
+    const built = await draw(world, { tab: 'log' });
     expect(panel(built).getAttribute('data-page')).toBeNull();
+    expect(built.querySelector('[data-tab="log"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
   it('opens on Now for the address of a page that is not there', async () => {
@@ -114,31 +105,16 @@ describe('the topic with pages', () => {
     expect(root.querySelector('[data-tab="now"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
-  it('is a LIST of pages under "Pages": a tap opens one, "All pages" goes back to the list', async () => {
-    const picked: string[] = [];
-    const root = await draw(worldWith(), { onTab: next => void picked.push(next) });
-    await click(root, '[data-tab="pages"]');
-    expect(picked).toEqual(['pages']);
-    const names = [...root.querySelectorAll('[data-open-page]')].map(each => each.getAttribute('data-open-page'));
-    expect(names).toEqual(['status', 'speed-data', 'log', 'later']);
-    expect(root.querySelector('[data-tab="pages"]')?.getAttribute('aria-selected')).toBe('true');
-    await click(root, '[data-open-page="speed-data"]');
-    expect(picked.at(-1)).toBe('page:speed-data');
-    expect(root.querySelector('[data-tab="pages"]')?.getAttribute('aria-selected')).toBe('true');
-    expect(root.querySelector('[data-page-list]')).toBeNull();
-    await click(root, { text: 'All pages' });
-    expect(picked.at(-1)).toBe('pages');
-    expect(root.querySelector('[data-page-list]')).not.toBeNull();
+  it('opens Now for an old link to the list of pages, which is no more', async () => {
+    const root = await draw(worldWith(), { tab: 'pages' });
+    expect(root.querySelector('[data-tab="now"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
-  it('looks as it did with no pages: five tabs, no Pages tab', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({ topic: { ...topicRead().topic, tabs: [] } });
-    const root = await draw(world);
-    expect(tabs(root)).toEqual(['now', 'tasks', 'decisions', 'watches', 'log']);
-    await mounted?.unmount();
-    const asked = await draw(world, { tab: 'pages' });
-    expect(asked.querySelector('[data-tab="now"]')?.getAttribute('aria-selected')).toBe('true');
+  it('has no row at all with no pages and nothing else on the topic', async () => {
+    const root = await draw(worldWith([]));
+    expect(root.querySelector('[role="tablist"]')).toBeNull();
+    expect(root.querySelector('[role="tabpanel"]')).toBeNull();
+    expect(root.querySelector('[data-now]')).not.toBeNull();
   });
 });
 
@@ -353,7 +329,7 @@ describe('read 1: keys, a broken page, the choice that stays on its own page', (
     const root = await draw(world, { tab: 'page:one' });
     await click(root, { text: 'Table' });
     expect(root.querySelector('.fy-data__switch button[aria-pressed="true"]')?.textContent).toBe('Table');
-    await click(root, '[data-page-tab="two"]');
+    await click(root, '[data-tab="page:two"]');
     expect(root.querySelector('.fy-data__switch button[aria-pressed="true"]')?.textContent).toBe('By stage');
   });
 });

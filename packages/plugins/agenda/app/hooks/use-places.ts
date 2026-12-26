@@ -2,16 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AskRow } from '../../contract/index.ts';
-import { type AgendaCall, agendaCall } from '../lib/agenda-call.ts';
-import { AUDIT_LIST } from '../lib/agenda-wire.ts';
-import { AuditPageSchema, auditEntry, type LogEntry } from '../lib/places-log.ts';
+import type { AgendaCall } from '../lib/agenda-call.ts';
+import type { LogEntry } from '../lib/places-log.ts';
 import { PlacesSearch } from '../lib/places-search.ts';
 import { readTaskHistory, taskEntry } from '../lib/task-history.ts';
 import { TopicIndex } from '../lib/topic-index.ts';
 import { TopicSeen } from '../lib/topic-seen.ts';
-
-/** How many security-log records the Log asks for (the daemon's default page). */
-const AUDIT_PAGE = '50';
 
 /**
  * Each followed topic's open-agenda count, the topic of each agenda and the round each answer button stands for, re-read when the
@@ -63,24 +59,6 @@ export function usePlacesSearch(client: AgendaCall) {
   const view = useSyncExternalStore(search.subscribe, search.getSnapshot, search.getSnapshot);
   useEffect(() => () => search.stop(), [search]);
   return { search, view };
-}
-
-/** The security log's latest records as Log entries; a machine that will not show them (locked, refused) shows none. */
-export function useAuditEntries(client: AgendaCall): readonly LogEntry[] {
-  const [entries, setEntries] = useState<readonly LogEntry[]>([]);
-  useEffect(() => {
-    let live = true;
-    void agendaCall(client, AUDIT_LIST, { query: { limit: AUDIT_PAGE } })
-      .then(body => AuditPageSchema.safeParse(body))
-      .then(view => {
-        if (live && view.success) setEntries(view.data.records.map(auditEntry));
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [client]);
-  return entries;
 }
 
 /**
