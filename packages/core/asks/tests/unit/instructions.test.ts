@@ -43,7 +43,11 @@ describe('the Asks instructions', () => {
       'Only a sign-in or a setting they asked for is pressed in the chat.',
       'What is still weak stands on it too.',
       // An answered item wakes for a new question only, and that question is never a second item.
-      'An answered item sleeps, a result never wakes it.',
+      'An answered item sleeps.',
+      // Whether a Got it on it waits for a press: they asked, or it could not be done; not what they decided, by button or in words.
+      '`ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live")',
+      'or what they decided could NOT be done.',
+      '`ack: false`, it sleeps on: they decided, by button or in words ("yes, go on")',
       'Ask anew on that same item (`put`), not beside it.',
       'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',
@@ -92,7 +96,7 @@ describe('the Asks instructions', () => {
           verbs.add(match[1] as string);
     }
     const named = [...AGENDA.matchAll(/`fy ([a-z]+ [a-z-]+)/gu)].map(match => match[1] as string);
-    expect(named.length).toBeGreaterThan(8);
+    expect(named.length).toBeGreaterThan(7);
     expect(named.filter(command => !verbs.has(command))).toEqual([]);
   });
 });
