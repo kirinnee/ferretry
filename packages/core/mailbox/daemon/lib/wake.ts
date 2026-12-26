@@ -1,9 +1,58 @@
 import { AGENT_ORIGIN, type FerretId } from '@ferretry/core-ferrets/contract';
 import type { WakeDelivery, WakeReceipt } from '@ferretry/core-ferrets/contract';
+import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { QueueRefused, SendRefused, type SendResult, parseSessionId } from '../../contract/index.ts';
 import type { MailboxParts } from '../mailbox-api.ts';
 import { MailboxHostMissingError } from './host-slot.ts';
 import { SessionSendError } from './delivery/mounts/session-send.ts';
+import { pendingFor } from './wake-pending.ts';
+
+const instantOf = (text: string | undefined): Instant | undefined =>
+  text === undefined || Number.isNaN(Date.parse(text)) ? undefined : instantFromEpochMs(Date.parse(text));
+
+/**
+ * The instant a kept wake was TYPED into the pane: its ledger row's attempt time when the fate is delivered, or unaccounted
+ * (typed and not proved yet: the fate is PROVED from the transcript later, and a short turn can end before that), or still
+ * accepted while its queue message says it was handed over. The queue's own instant comes only AFTER the hand-over (the pane is
+ * read again, a third of a second and more on a busy computer): a quick answer can end before it, and would then never be counted
+ * as the answer. It stands only where no row says when. `undefined` when neither says (or neither can be read): the caller then
+ * names no instant of its own.
+ */
+async function deliveredAtOf(parts: () => MailboxParts, ferret: FerretId, key: string): Promise<Instant | undefined> {
+  try {
+    const { queue, ledger } = parts();
+    const id = parseSessionId(ferret);
+    const sent = (await ledger.list(id)).find(record => record.sendId === key);
+    if (sent?.fate === 'delivered' || sent?.fate === 'unaccounted') return instantOf(sent.attemptAt ?? sent.fateAt);
+    const message = (await queue.list(id)).find(entry => entry.id === key);
+    if (message?.state !== 'delivered' && message?.state !== 'read') return undefined;
+    const typed = sent?.fate === 'accepted' && sent.untyped !== true && sent.held !== true ? sent.attemptAt : undefined;
+    return instantOf(typed ?? message.stateAt);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A wake that was TYPED and not yet proved (`unconfirmed`, on the first try and on each repeat of its key) is neither refused
+ * nor lost: it sits in the box (`typedNotSent`, still `queued`) or it was typed and the helper may answer it already
+ * (`delivered`, at the instant it was typed). Taking it for a refusal made the judge ask again and again. It always says
+ * `unproven` with the send path's own words, so a caller that must know the ferret is awake still takes it for a failed wake.
+ */
+async function unconfirmedReceipt(
+  parts: () => MailboxParts,
+  ferret: FerretId,
+  key: string,
+  unproven: string,
+): Promise<WakeReceipt> {
+  const row = await parts()
+    .ledger.list(parseSessionId(ferret))
+    .then(rows => rows.find(record => record.sendId === key))
+    .catch((): undefined => undefined);
+  if (row?.typedNotSent === true) return { kind: 'accepted', sendId: key, state: 'queued', unproven };
+  const at = row === undefined ? undefined : instantOf(row.attemptAt ?? row.fateAt);
+  return { kind: 'accepted', sendId: key, state: 'delivered', ...(at === undefined ? {} : { at }), unproven };
+}
 
 /** Where a wake stands once the Mailbox kept it: still waiting its turn, or typed into the pane. */
 const stateOf = (result: SendResult): 'queued' | 'delivered' =>
@@ -28,6 +77,7 @@ const isRefusal = (error: unknown): error is Error =>
  */
 export function wakeDelivery(parts: () => MailboxParts): WakeDelivery {
   return {
+    pendingFor: async ferret => await pendingFor(parts, ferret),
     wake: async (ferret: FerretId, request): Promise<WakeReceipt> => {
       try {
         const { send } = parts();
@@ -35,8 +85,12 @@ export function wakeDelivery(parts: () => MailboxParts): WakeDelivery {
         const result =
           (await send.keptSend(id, request.key)) ??
           (await send.submit(id, { sendId: request.key, message: request.text, origin: AGENT_ORIGIN, monitor: true }));
-        return { kind: 'accepted', sendId: request.key, state: stateOf(result) };
+        const state = stateOf(result);
+        const at = state === 'delivered' ? await deliveredAtOf(parts, ferret, request.key) : undefined;
+        return { kind: 'accepted', sendId: request.key, state, ...(at === undefined ? {} : { at }) };
       } catch (error) {
+        if (error instanceof SessionSendError && error.failure === 'unconfirmed')
+          return await unconfirmedReceipt(parts, ferret, request.key, error.message);
         if (isRefusal(error)) return { kind: 'refused', reason: error.message };
         throw error;
       }

@@ -633,7 +633,7 @@ items and the messages it still owes a reply to. The **fixed layer** puts two mo
   gets nothing after a `/clear`: its four hooks only report and none prints, so it is a declared gap
   ([session-compaction.md](session-compaction.md)).
 
-Both are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**. A Codex ferret
+Both are in the `fixed-layer` fingerprint, so a ferret launched before them keeps the old ones until Restart CLI; the fixed layer is Ferretry’s own and never marks a ferret **Restart needed** (`outdatedReasons` in `launch-basis.ts`). A Codex ferret
 gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with each plugin's lines added the same way) through Codex's own
 compaction prompt, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
 and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. The
@@ -667,21 +667,30 @@ state). The **fixed layer** puts them in the same per-launch `--settings` overla
 (`daemon/lib/harness/signal-hook.ts` in the Claude Code plugin), so they exist only in a ferret's own launch and never in
 the owner's `~/.claude`, a repo's settings or the home's `settings.json`:
 
-| Claude event                                              | Report               |
-| --------------------------------------------------------- | -------------------- |
-| `Stop`                                                    | `turn-done`          |
-| `Notification`, matcher `permission_prompt`               | `waiting-permission` |
-| `Notification`, matcher `idle_prompt`                     | `waiting-idle`       |
-| `PreCompact` (beside the print hook)                      | `compaction-start`   |
-| `SessionStart`, matcher `compact` (beside the print hook) | `compaction-done`    |
-| `SessionStart` (every source), `UserPromptSubmit`         | `conversation-seen`  |
+| Claude event                                              | Report                         |
+| --------------------------------------------------------- | ------------------------------ |
+| `Stop`                                                    | `turn-done` (and `background`) |
+| `Notification`, matcher `permission_prompt`               | `waiting-permission`           |
+| `Notification`, matcher `idle_prompt`                     | `waiting-idle`                 |
+| `PreCompact` (beside the print hook)                      | `compaction-start`             |
+| `SessionStart`, matcher `compact` (beside the print hook) | `compaction-done`              |
+| `SessionStart` (every source), `UserPromptSubmit`         | `conversation-seen`            |
 
 Each runs ONE command that posts `{"kind": …}` to `POST /v1/ferrets/hook-event` on the daemon's own Unix socket
 (`$FY_HOME/run/fyd.sock`), as the ferret: `FY_SESSION_TOKEN`, handed to `curl` on its standard input so it is never on a
 command line. The `curl` runs in the background with a 1 s connect and 2 s total limit and every stream closed, and the
 command **exits 0 on every path** (no credential, no home, no `curl`, a daemon that is down, restarting or silent), so a
 daemon that is away never blocks or slows the harness; a report that does not arrive costs the Warden one minute (its
-timer) and nothing else. The state reports never read the hook's standard input, so a notification's message (which can quote a command) is not forwarded. The `conversation-seen` report reads ONE bounded piece of it (4 KB, in the background job, never waiting for the stream to end), takes the first real `"session_id":"…"` key (every `sed` runs with `LC_ALL=C`, so a character cut at the 4 KB edge cannot hide it; the job drains the rest of the stream on every path, a background `/fork` and a pane with no credential included, and never waits for `curl`, so a prompt of a megabyte never breaks Claude's pipe), accepts only letters, digits and dashes and sends `{"kind":"conversation-seen","conversation":<id>}`: never the prompt, the transcript path or any other field. It is not a `ferret.signal` (the Warden would take it for a turn) and counts in a rate window of its own (60 per minute), so it never pushes a `turn-done` out of the 30.
+timer) and nothing else. The `Stop` report reads its standard input to the end (a background job on a copy of the descriptor, drained on every path, so the
+hook still exits 0 at once and Claude's write never meets a closed pipe) for ONE fact: Claude's own `background_tasks` (shells and
+agents still running) and `session_crons` (timers). It looks for the UNESCAPED `"background_tasks":[` and `"session_crons":[` anywhere in
+the stream (inside a JSON string every quote is escaped, so a prompt or a last message that contains that text cannot say it) and sends
+`{"kind":"turn-done","background":"none"}` when both lists were there and empty, `"some"` when either held an entry, and just
+`{"kind":"turn-done"}` when either list is missing: not said is unknown. Never a command, a description or a prompt text. A launch with
+no `curl`, no credential or `CLAUDE_JOB_DIR` sends nothing, as before. The daemon keeps that word in memory for ONE end of a turn
+(an older word than the last sign of a new turn, a prompt submitted or the registry `working`, is unknown) and it feeds the judge of a
+helper's turn that ended without done ([pack-mode.md](pack-mode.md#parent-and-child)). The other state reports never read the hook's
+standard input, so a notification's message (which can quote a command) is not forwarded. The `conversation-seen` report reads ONE bounded piece of it (4 KB, in the background job, never waiting for the stream to end), takes the first real `"session_id":"…"` key (every `sed` runs with `LC_ALL=C`, so a character cut at the 4 KB edge cannot hide it; the job drains the rest of the stream on every path, a background `/fork` and a pane with no credential included, and never waits for `curl`, so a prompt of a megabyte never breaks Claude's pipe), accepts only letters, digits and dashes and sends `{"kind":"conversation-seen","conversation":<id>}`: never the prompt, the transcript path or any other field. It is not a `ferret.signal` (the Warden would take it for a turn) and counts in a rate window of its own (60 per minute), so it never pushes a `turn-done` out of the 30.
 
 The daemon (Ferrets, `daemon/features/hook-signal.feature.ts`) decides WHICH ferret from the caller's own credential,
 never from the body (a strict body that names a ferret, or carries anything but `kind`, is `400`), WHEN from its own clock,
@@ -692,7 +701,7 @@ between event sweeps), under the same `events` switches in `warden.yaml`: `turn-
 `turnEnd`, both waiting kinds are `question`. The sweep is the whole fleet's: there is no per-ferret sweep, so "sweep that
 ferret" is "sweep now".
 
-The report hooks are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**.
+The report hooks are in the `fixed-layer` fingerprint, so a ferret launched before them keeps the old ones until Restart CLI; the fixed layer is Ferretry’s own and never marks a ferret **Restart needed** (`outdatedReasons` in `launch-basis.ts`).
 Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
 are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
 sweep forward). **Codex sends `turn-done`, `waiting-permission` and both compaction kinds** from four hooks that

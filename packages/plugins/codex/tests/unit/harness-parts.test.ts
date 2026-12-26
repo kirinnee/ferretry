@@ -11,6 +11,7 @@ import { CODEX_HARNESS_PARTS } from '../../daemon/harness/parts/list.ts';
  */
 const BASE_MEMBERS = [
   'accepts',
+  'backgroundWork',
   'conversations',
   'credentials',
   'deliver',
@@ -46,6 +47,7 @@ const BASE_MEMBERS = [
 
 /** The pin: which part owns which members. A member moving to another part is a change to this table. */
 const OWNERS: Record<string, string[]> = {
+  backgroundPart: ['backgroundWork'],
   conversationPart: ['conversations', 'hasConversation', 'importConversation', 'provedConversation'],
   credentialsPart: ['credentials'],
   deliverPart: ['deliver'],

@@ -12,14 +12,19 @@
  */
 
 export {
+  browserClipboardWriter,
   Button,
+  type ClipboardWriter,
   cn,
   ContextMenu,
+  type ContextMenuItem,
+  CopyButton,
   RouteLink,
   SelectBox,
   Textarea,
   useBackDismiss,
   useDialogFocus,
+  useInputModality,
 } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
@@ -32,7 +37,9 @@ export {
   databaseName,
   daemonFerretScope,
   daemonOfClient,
+  Markdown,
   NeedLine,
+  type OpenedBy,
   openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
@@ -42,6 +49,7 @@ export {
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
+  type TabMenuGesture,
   useAppHook,
   useLiveRead,
   useNeeds,
@@ -56,10 +64,14 @@ export {
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,
+  useCloseOverlay,
+  useOwnOverlayHead,
   useOptionalRouter,
   usePluginOff,
   useRouter,
   useScreenHref,
+  useSwallowLiftClick,
+  useTabMenuGesture,
 } from '@ferretry/app';
 
 export {

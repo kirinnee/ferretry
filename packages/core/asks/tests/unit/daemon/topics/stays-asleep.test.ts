@@ -249,10 +249,93 @@ test('results that sleep never keep their ferret from asking: they do not count 
   expect(await turn(real)).toEqual(NEEDS_THE_OWNER);
 });
 
+describe('a second item beside the one they answered', () => {
+  // The door as the daemon opens it: with the check on a second item, which the other rows of this file leave out.
+  const add = async (item: object, more: object = {}) =>
+    await routeDispatcher(topicRoutes(topics))({
+      method: 'POST',
+      path: '/v1/agendas',
+      headers: lead as never,
+      body: JSON.stringify({ item, ...more }),
+    });
+  const refusal = async (item: object) => {
+    const done = await add(item);
+    return [done.status, String((jsonBody(done) as { error?: string }).error)];
+  };
+
+  test('is refused for the same question and for its result, just answered or asleep; a reason passes, a different question too', async () => {
+    const id = await raise(pick('Move the bird house to the oak?'));
+    await answer(id, { type: 'choice', choice: 'yes' });
+    const told = [
+      400,
+      expect.stringContaining(`^${id} «Move the bird house to the oak?», which the owner already answered`),
+    ];
+    expect(await refusal(pick('Move the bird house to the oak?'))).toEqual(told);
+    expect(await refusal(got('Move the bird house to the oak', 'It hangs there.'))).toEqual(told);
+    await ok(put(id, got('Move the bird house to the oak?', 'It hangs there.')));
+    expect(await refusal(pick('Move the bird house to the oak?'))).toEqual(told);
+    await ok(add(pick('Move the bird bath to the lawn?')));
+    await ok(add(pick('Move the bird house to the oak?'), { newItem: { reason: 'a second bird house' } }));
+  });
+
+  test('lets the next one of its kind through: the next pull request after a yes to the one before', async () => {
+    const id = await raise(pick('Merge PR 5143?'));
+    await answer(id, { type: 'choice', choice: 'yes' });
+    expect((await refusal(pick('Merge PR 5143?')))[0]).toBe(400);
+    await ok(add(pick('Merge PR 5144?')));
+  });
+
+  test('is a new question once they pressed Got it on the result', async () => {
+    const id = await raise(pick('Feed the hedgehog tonight?'));
+    await answer(id, { type: 'choice', choice: 'yes' });
+    await ok(put(id, got('Feed the hedgehog tonight?', 'It ate.')));
+    await answer(id, { type: 'got-it' });
+    await ok(add(pick('Feed the hedgehog tonight?')));
+  });
+
+  test('is a new question after three days', async () => {
+    const id = await raise(pick('Water the ferns twice?'));
+    await answer(id, { type: 'choice', choice: 'yes' });
+    const long = new Date(Date.now() - 73 * 60 * 60 * 1_000).toISOString();
+    await rig.db().mutate({
+      request: { caller: 'test', requestId: 'long-ago', digest: 'x', result: '{}' },
+      statements: [{ sql: 'UPDATE asks SET closed_at = ? WHERE id = ?', params: [long, Number(id.slice(1))] }],
+    });
+    await ok(add(pick('Water the ferns twice?')));
+  });
+});
+
 test('an item the owner never answered keeps its place when it becomes a Got it: they have not seen it yet', async () => {
   const id = await raise(pick('Paint the shed?'));
   await ok(put(id, got('Paint the shed?', 'I did it, it was one hour.')));
   expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+});
+
+describe('the label of a pick goes to the ferret, the id stays the answer', () => {
+  const told = async (title: string) => {
+    const rows = await rig
+      .db()
+      .read<{ payload: string }>(`SELECT payload FROM outbox WHERE payload LIKE '%${title}%' LIMIT 5`);
+    return rows.ok ? rows.value.map(row => (JSON.parse(row.payload) as { text?: string }).text) : rows;
+  };
+
+  test('the ferret reads the label with its id behind it; the stored answer is still the id every yes is compared with', async () => {
+    const title = 'Which budget for the shed?';
+    const id = await raise(
+      pick(title, { options: [{ label: '500 dollars' }, { label: 'Not now' }], recommended: '500 dollars' }),
+    );
+    await answer(id, { type: 'choice', choice: 'option-1' });
+    expect(await told(title)).toEqual([`The owner answered ^${id} (${title}): chose\n500 dollars (option-1)`]);
+    expect((await read(id)).agenda.rounds.at(-1)?.reply?.answer.choice).toBe('option-1');
+  });
+
+  test('a label whose id is a plain slug is said the same way', async () => {
+    const title = 'Which colour for the gate?';
+    const id = await raise(pick(title, { options: [{ label: 'Green' }, { label: 'Blue' }], recommended: 'Green' }));
+    await answer(id, { type: 'choice', choice: 'blue' });
+    expect(await told(title)).toEqual([`The owner answered ^${id} (${title}): chose\nBlue (blue)`]);
+    expect((await read(id)).agenda.rounds.at(-1)?.reply?.answer.choice).toBe('blue');
+  });
 });
 
 describe('the owner’s own words instead of a press', () => {

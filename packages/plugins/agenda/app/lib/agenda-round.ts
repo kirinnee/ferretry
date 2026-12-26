@@ -2,13 +2,13 @@
  * THE ROUND OF AN AGENDA OBJECT, as the Agenda page reads and answers it (E3' fix 2). An ask of kind `agenda` is one of Asks' E7a
  * objects, whoever raised it (a ferret through `fy topic agenda`, or the board's spec and autonomy questions): it carries its
  * own words, a thread of rounds and a current action, so the generic Done / Skip row cannot answer it. It is read from
- * `GET /v1/agendas/:id` and answered with `POST /v1/agendas/:id/answer` under the etag that read returned (a round rewritten
+ * `GET /v1/agendas/:id` and answered (through the outbox, `ask-answers.ts`) with `POST /v1/agendas/:id/answer` under the etag that read returned (a round rewritten
  * since refuses the reply instead of taking it). Nothing here is spec-specific.
  */
 
 import type { AgendaRead } from '@ferretry/core-asks/contract/v2';
-import { agendaCall, type AgendaCall, requestIdHeaders } from './agenda-call.ts';
-import { AGENDA_ANSWER, AGENDA_ONE } from './agenda-wire.ts';
+import { agendaCall, type AgendaCall } from './agenda-call.ts';
+import { AGENDA_ONE } from './agenda-wire.ts';
 
 /** What the page draws of one agenda: the words and the current round's action. */
 export type AgendaRound = Pick<AgendaRead, 'id' | 'etag' | 'state' | 'action' | 'request'> & {
@@ -62,17 +62,4 @@ export const roundMatch = (
   const match = round.request?.match;
   if (match === undefined || round.action.type !== 'choice') return undefined;
   return round.action.options.some(option => option.id === match.yes) ? match : undefined;
-};
-
-/** The owner's reply to the current round; sent once under one request id per press. */
-export const answerAgendaRound = async (
-  client: AgendaCall,
-  round: Pick<AgendaRound, 'id' | 'etag'>,
-  reply: AgendaRoundReply,
-): Promise<void> => {
-  await agendaCall(client, AGENDA_ANSWER, {
-    params: { id: round.id },
-    body: { etag: round.etag, reply },
-    headers: requestIdHeaders(),
-  });
 };

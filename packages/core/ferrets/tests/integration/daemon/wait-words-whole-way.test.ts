@@ -45,6 +45,7 @@ test('a helper in the start line is told to the lead in words about the helper, 
       wakes.push({ ferret, key: request.key, text: request.text });
       return { kind: 'accepted', sendId: request.key, state: 'delivered' };
     },
+    pendingFor: async () => ({ pending: 'none' }),
   };
   const heldFerrets: typeof ferrets = {
     ...ferrets,
@@ -213,6 +214,7 @@ test('a helper stopped while it waits is never started, its lead is told once, a
       wakes.push({ ferret, key: request.key, text: request.text });
       return { kind: 'accepted', sendId: request.key, state: 'delivered' };
     },
+    pendingFor: async () => ({ pending: 'none' }),
   };
   const heldFerrets: typeof ferrets = {
     ...ferrets,

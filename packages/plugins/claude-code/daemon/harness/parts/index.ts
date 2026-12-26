@@ -4,6 +4,7 @@
  * `<name>Part`. `list.ts` builds the ordered list from this namespace, so the line order carries no meaning (it sorts by
  * name), and two parts added at once merge without a conflict.
  */
+export * as background from './background.ts';
 export * as deliver from './deliver.ts';
 export * as dialogs from './dialogs.ts';
 export * as draft from './draft.ts';

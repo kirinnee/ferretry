@@ -34,6 +34,16 @@ export const routeDaemon = (route: Route): string | undefined =>
 /** The route is a ferret's own page: the chat. */
 export const isChatRoute = (route: Route): boolean => route.kind === 'screen' && route.params.ferret !== undefined;
 
+/**
+ * Whether the "Name this machine" step is drawn over the page on screen. The offer that comes BY ITSELF waits for the machine's Home:
+ * over a chat it takes a third of a phone. Pressed for, it shows where the person pressed.
+ */
+export const showsNameStep = (
+  daemons: { readonly namePending: (daemon: string) => boolean; readonly nameAsked: (daemon: string) => boolean },
+  daemon: string,
+  route: Route,
+): boolean => daemons.namePending(daemon) && (route.kind === 'daemon-home' || daemons.nameAsked(daemon));
+
 export function useNavTargets(daemon: string | undefined): readonly NavTarget[] {
   const { plan, routes, offeredOn } = useShell();
   const { route } = useRouter();

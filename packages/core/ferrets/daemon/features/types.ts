@@ -66,6 +66,8 @@ export interface FeatureContribution {
 export interface LateBindings {
   /** Releases a stopped or removed ferret's draft boundary and pending readers (the events feature). */
   forgetReplyDraft?: (ferret: FerretId) => void;
+  /** The over-without-done judge's inputs: a turn's end, a sign a turn began (the over-without-done feature). */
+  over?: Pick<import('../lib/over/service.ts').OverService, 'turnEnded' | 'turnBegan'>;
   /** Brings a ferret's next turn-watch look forward (the turn-watch feature). */
   wakeTurnWatch?: (ferret: FerretId) => void;
   /** Hands each pane look of the turn watch to that ferret's tail: the same look the turn uses, never a second capture (the composition, which owns the tails). */

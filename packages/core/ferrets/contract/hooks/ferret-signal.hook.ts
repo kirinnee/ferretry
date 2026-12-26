@@ -33,6 +33,14 @@ export type FerretSignalKind = z.infer<typeof FerretSignalKindSchema>;
 export const CONVERSATION_SEEN_KIND = 'conversation-seen';
 
 /**
+ * What Claude's own `Stop` report says about work that goes on INSIDE the harness after the turn (its `background_tasks` and
+ * `session_crons` lists): `none` when both lists were there and empty, `some` when either held an entry. NOT SAID is unknown,
+ * and unknown never lets the over-without-done judge ask. Never a command, a description or a prompt text.
+ */
+export const BackgroundReportSchema = z.enum(['none', 'some']);
+export type BackgroundReport = z.infer<typeof BackgroundReportSchema>;
+
+/**
  * The one thing a hook script may send: `POST /v1/ferrets/hook-event`. Strict, so a body that names a ferret, carries
  * text from the transcript or a command, or adds anything else is refused whole: WHICH ferret it is about is decided by
  * the caller's own credential, never by the body, and WHEN it happened by the daemon's own clock. The one extra field is
@@ -42,9 +50,13 @@ export const FerretSignalRequestSchema = z
   .strictObject({
     kind: z.enum([...FERRET_SIGNAL_KINDS, CONVERSATION_SEEN_KIND]),
     conversation: ConversationIdSchema.optional(),
+    background: BackgroundReportSchema.optional(),
   })
   .refine(request => (request.kind === CONVERSATION_SEEN_KIND) === (request.conversation !== undefined), {
     message: 'only a conversation-seen report carries a conversation, and it must',
+  })
+  .refine(request => request.background === undefined || request.kind === 'turn-done', {
+    message: 'only a turn-done report carries the background word',
   });
 export type FerretSignalRequest = z.infer<typeof FerretSignalRequestSchema>;
 
@@ -53,6 +65,8 @@ export const FerretSignalPayloadSchema = z.strictObject({
   kind: FerretSignalKindSchema,
   /** When the daemon received it (ISO, the daemon's clock). */
   at: z.string().min(1),
+  /** A `turn-done` report only: whether work goes on inside the harness (see {@link BackgroundReportSchema}); absent = not said. */
+  background: BackgroundReportSchema.optional(),
 });
 export type FerretSignalPayload = z.infer<typeof FerretSignalPayloadSchema>;
 

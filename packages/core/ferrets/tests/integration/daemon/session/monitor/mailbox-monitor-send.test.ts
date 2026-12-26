@@ -21,6 +21,7 @@ function mailbox(receipt: WakeReceipt) {
       calls.push({ ferret, key: request.key, text: request.text });
       return receipt;
     },
+    pendingFor: async () => ({ pending: 'unknown' as const }),
   };
   return { delivery, calls };
 }
@@ -55,6 +56,25 @@ describe('MailboxMonitorSend', () => {
       .should.be.rejectedWith('the wake was not accepted: the ferret is gone');
 
     should(harness.sent).eql([]);
+  });
+
+  it('should throw, as for a refusal, when the wake was typed and nothing proves that it landed', async () => {
+    for (const state of ['delivered', 'queued'] as const) {
+      const { delivery, calls } = mailbox({
+        kind: 'accepted',
+        sendId: REQUEST.sendId,
+        state,
+        unproven: 'the message was typed but not proved',
+      });
+      const harness = fallback();
+
+      await new MailboxMonitorSend(() => delivery, harness.send)
+        .send(REQUEST)
+        .should.be.rejectedWith('the wake was not accepted: the message was typed but not proved');
+
+      should(calls).have.length(1);
+      should(harness.sent).eql([]);
+    }
   });
 
   it('should call the harness fallback once and never a provider when nothing provides the wake', async () => {
