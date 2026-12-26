@@ -292,11 +292,11 @@ describe('on a host that reaches no open folder by a path (macOS), the part is o
     const part = named(root, 'up/part');
     const target = named(root, 'done/clip.bin');
     const whole = bytes('0123456789ab');
-    expect(await root.pieces?.begin(part)).toEqual({ outcome: 'begun' });
-    expect((await root.pieces?.write(part, 0, whole.subarray(0, 5)))?.size).toBe(5);
-    expect((await root.pieces?.write(part, 5, whole.subarray(5)))?.size).toBe(12);
-    expect(await root.pieces?.held(part)).toMatchObject({ size: 12 });
-    expect(await root.pieces?.finish(part, target, { size: 12, sha256: sha(whole) })).toEqual({ outcome: 'published' });
+    expect(await pieces(root).begin(part)).toEqual({ outcome: 'begun' });
+    expect((await pieces(root).write(part, 0, whole.subarray(0, 5)))?.size).toBe(5);
+    expect((await pieces(root).write(part, 5, whole.subarray(5)))?.size).toBe(12);
+    expect(await pieces(root).held(part)).toMatchObject({ size: 12 });
+    expect(await pieces(root).finish(part, target, { size: 12, sha256: sha(whole) })).toEqual({ outcome: 'published' });
     expect(new Uint8Array(await readFile(`${w.folder}/done/clip.bin`))).toEqual(whole);
     expect(await readdir(`${w.folder}/up`)).toEqual([]);
   });
@@ -306,25 +306,29 @@ describe('on a host that reaches no open folder by a path (macOS), the part is o
     const root = w.open(() => macOsLike());
     await mkdir(`${w.folder}/up`);
     const part = named(root, 'up/part');
-    expect(await root.pieces?.held(part)).toBeUndefined();
-    await expect(root.pieces?.write(part, 0, bytes('x'))).rejects.toBeDefined();
+    expect(await pieces(root).held(part)).toBeUndefined();
+    expect(await refusal(async () => await pieces(root).write(part, 0, bytes('x')))).toBeDefined();
     expect(await readdir(`${w.folder}/up`)).toEqual([]);
     await writeFile(`${w.parent}/outside`, 'OUTSIDE');
     await symlink(`${w.parent}/outside`, `${w.folder}/up/part`);
-    await expect(root.pieces?.write(part, 0, bytes('x'))).rejects.toBeDefined();
+    expect(await refusal(async () => await pieces(root).write(part, 0, bytes('x')))).toBeDefined();
     expect(await readFile(`${w.parent}/outside`, 'utf8')).toBe('OUTSIDE');
   });
 
-  test('a host with no descriptor calls at all still refuses no_descriptor_reach', async () => {
+  test('a host with no descriptor calls at all still refuses no_descriptor_reach, and writes nothing', async () => {
     const w = await world();
-    const blind = (): HostFs =>
+    const begun = w.open();
+    const part = named(begun, 'up/part');
+    await pieces(begun).begin(part);
+    const blind = w.open(() =>
       nodeFs(() => 'r', {
         descriptorFolder: '/nonexistent-descriptor-folder',
         descriptorCalls: () => {
           throw new Error('the C library could not be loaded');
         },
-      });
-    const root = w.open(() => blind());
-    await expect(root.pieces?.begin(named(root, 'up/part'))).rejects.toMatchObject({ refusal: 'no_descriptor_reach' });
+      }),
+    );
+    expect(await refusal(async () => await pieces(blind).write(part, 0, bytes('x')))).toBe('no_descriptor_reach');
+    expect(await readFile(`${w.folder}/up/part`, 'utf8')).toBe('');
   });
 });
