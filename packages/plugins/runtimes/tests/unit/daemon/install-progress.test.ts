@@ -104,6 +104,14 @@ describe('the bytes of a pinned download', () => {
     expect(item(progress)).toMatchObject({ bytes: { received: 4, total: 100 } });
   });
 
+  test('the last chunk (received = total) is always kept, inside the half second too: the bar never stands short while it unpacks', () => {
+    const progress = started();
+    progress.stage('kiro', 'installing');
+    progress.bytes('kiro', 90, 100, 10_000);
+    progress.bytes('kiro', 100, 100, 10_050);
+    expect(item(progress)).toMatchObject({ bytes: { received: 100, total: 100 } });
+  });
+
   test('that cannot be true (no total, past the total, fractions) are dropped, never shown', () => {
     const progress = started();
     progress.stage('kiro', 'installing');

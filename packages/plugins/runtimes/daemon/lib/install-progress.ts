@@ -52,7 +52,8 @@ export class InstallProgress {
     if (!Number.isInteger(received) || !Number.isInteger(total) || received < 0 || total <= 0 || received > total)
       return;
     const last = this.#bytesAt.get(harness);
-    if (last !== undefined && now - last < BYTES_EVERY_MS) return;
+    // The last chunk (received = total) is always kept: the bar never stands at 97 percent while the download is over and it unpacks.
+    if (last !== undefined && now - last < BYTES_EVERY_MS && received < total) return;
     this.#bytesAt.set(harness, now);
     this.#items.set(harness, { ...item, bytes: { received, total } });
   }
