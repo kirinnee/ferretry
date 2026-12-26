@@ -75,7 +75,12 @@ interface Ask {
 /** Asks by the name the real one provides it under, with the rules that matter here. */
 function standInAsks() {
   const asks: Ask[] = [];
+  const told: { readonly ferret: string; readonly text: string; readonly sendId: string }[] = [];
   const api = {
+    tell: async (ferret: string, text: string, sendId: string) => {
+      told.push({ ferret, text, sendId });
+      return 'queued' as const;
+    },
     raiseRequest: async (input: Ask['input'] & { readonly raiseKey: string }) => {
       // A raise key names ONE Request for life (the real Asks): a second raise under it joins the first.
       const known = asks.find(ask => ask.raiseKey === input.raiseKey);
@@ -106,7 +111,7 @@ function standInAsks() {
         : { raiseKey: found.raiseKey, ...(found.closeReason === undefined ? {} : { closeReason: found.closeReason }) };
     },
   };
-  return { asks, api };
+  return { asks, told, api };
 }
 const AsksByName = definePort<ReturnType<typeof standInAsks>['api']>('asks.v2');
 const asksPlugin = definePlugin({
@@ -430,6 +435,10 @@ describe('one item and one touch for what one ferret made (one approval)', () =>
     // The maker file is kept on disk before the item is ended: wait for the end itself, up to two seconds, never a fixed pause.
     for (let turn = 0; turn < 400 && asks.asks[0]?.state !== 'dismissed'; turn += 1) await Bun.sleep(5);
     expect(asks.asks.map(ask => ask.state)).toEqual(['dismissed']);
+    // The ferret hears ONE message for the whole list, naming the files and what became of them.
+    expect(asks.told).toHaveLength(1);
+    expect(asks.told[0]?.ferret).toBe('wren');
+    expect(asks.told[0]?.text).toContain('approved 2 (voice.yaml, warden.yaml)');
   });
 
   test('one file that changed after the owner looked is "changed", still held, and the other is confirmed', async () => {

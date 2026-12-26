@@ -48,7 +48,7 @@ export interface ConfigRouteSources {
   /** The binary's name, for the sentences that name a command. */
   readonly binary: string;
   /** The raiser of the owner's Requests for held edits: the person's own save claims itself, so it is never "nobody's". */
-  readonly held?: Pick<HeldRequests, 'writing'>;
+  readonly held?: Pick<HeldRequests, 'writing' | 'deciding'>;
 }
 
 const PathSchema = z.string().min(1);
@@ -130,6 +130,7 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
     admission: sources.admission,
     resolve,
     judge,
+    ...(sources.held === undefined ? {} : { deciding: sources.held.deciding }),
   };
 
   const issuesOf = (

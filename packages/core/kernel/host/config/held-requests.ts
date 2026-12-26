@@ -81,6 +81,8 @@ export interface HeldRequestAsks {
     reason: 'resolved' | 'cleared',
     meta: { readonly requestId: string },
   ): Promise<{ readonly ended: boolean }>;
+  /** Types one notice into a ferret's pane once (the same `sendId` twice is one message). Present on the kernel's view of Asks. */
+  tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
   find(query: {
     readonly key?: string;
     readonly keyPrefix?: string;
@@ -411,6 +413,13 @@ export interface HeldRequests {
     /** The maker whose files are asked about together with this one (one item, one touch); absent: this one stands alone. */
     readonly set?: string;
   };
+  /**
+   * A list is about to be decided: notes who made each file (the claims fall away once a file is no longer held) and answers
+   * what to call with what became of each, which tells each ferret ONCE, in one message, what the owner decided.
+   */
+  deciding(
+    items: readonly { readonly path: string; readonly etag: string }[],
+  ): (results: readonly { readonly path: string; readonly outcome: string }[]) => void;
   /** Starts listening and reconciles once (the edits already held at boot). Answers the stop. */
   start(): () => void;
 }
@@ -977,6 +986,45 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
           options.held().find(held => claimKey(held) === claimKey(edit))?.sentences ?? [],
           callsignOf(author.ferret),
         ),
+      };
+    },
+    deciding: items => {
+      const makers = new Map(
+        items.flatMap(item => {
+          const by = claims.get(claimKey(item))?.by;
+          return by !== undefined && 'ferret' in by ? [[item.path, by.ferret] as const] : [];
+        }),
+      );
+      const etags = new Map(items.map(item => [item.path, item.etag] as const));
+      return results => {
+        const told = new Map<string, { path: string; outcome: string }[]>();
+        for (const result of results) {
+          const ferret = makers.get(result.path);
+          if (ferret !== undefined) told.set(ferret, [...(told.get(ferret) ?? []), result]);
+        }
+        const asks = options.asks();
+        if (asks?.tell === undefined) return;
+        for (const [ferret, mine] of told) {
+          const say = (outcomes: readonly string[]) =>
+            mine.filter(result => outcomes.includes(result.outcome)).map(result => result.path);
+          const approved = say(['confirmed']);
+          const refused = say(['discarded']);
+          const waiting = say(['changed', 'gone', 'alone', 'cannot', 'refused']);
+          const parts = [
+            approved.length === 0 ? '' : `approved ${String(approved.length)} (${approved.join(', ')})`,
+            refused.length === 0 ? '' : `refused ${String(refused.length)} (${refused.join(', ')})`,
+            waiting.length === 0 ? '' : `left ${String(waiting.length)} waiting (${waiting.join(', ')})`,
+          ].filter(part => part !== '');
+          const text = `The owner decided on the ${String(mine.length)} held changes you made: ${parts.join('; ')}. Read them with config_read before you rely on them.`;
+          const lines = mine
+            .map(result => `${result.path}@${etags.get(result.path) ?? ''}:${result.outcome}`)
+            .sort()
+            .join('\n');
+          const sendId = `kernel.held.told:${ferret}:${createHash('sha256').update(lines).digest('hex').slice(0, 24)}`;
+          void asks.tell(ferret, text, sendId).catch(() => {
+            options.log.warn('the ferret could not be told what the owner decided about its held changes');
+          });
+        }
       };
     },
     start: () => {

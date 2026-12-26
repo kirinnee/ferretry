@@ -38,7 +38,12 @@ interface Ask {
 /** An in-memory Asks keeping one Request per raise key, as the real store does. */
 function fakeAsks() {
   const asks: Ask[] = [];
+  const told: { ferret: string; text: string; sendId: string }[] = [];
   const api = {
+    tell: async (ferret: string, text: string, sendId: string) => {
+      told.push({ ferret, text, sendId });
+      return 'queued' as const;
+    },
     raiseRequest: async (input: HeldRequestInput) => {
       const made: Ask = { id: `A${String(asks.length + 1)}`, key: input.raiseKey, input, state: 'open' };
       asks.push(made);
@@ -67,7 +72,7 @@ function fakeAsks() {
         : { raiseKey: found.key, ...(found.closeReason === undefined ? {} : { closeReason: found.closeReason }) };
     },
   };
-  return { asks, api: api as unknown as HeldRequestAsks };
+  return { asks, told, api: api as unknown as HeldRequestAsks };
 }
 
 type Row = { readonly path: string; readonly etag: string; readonly ferret: string; readonly item?: string };
@@ -350,6 +355,38 @@ describe('a long-lived ferret is asked about every new job (an item closed or en
     expect(second.fake.asks[1]?.key).toBe(setKeyOf('f-wren', 1));
     expect(second.fake.asks[1]?.input.context).toContain('models/b.yaml');
     expect(second.fake.asks[1]?.input.context).not.toContain('logins/a.yaml');
+  });
+});
+
+describe('the ferret hears what the owner decided, once', () => {
+  test('one message for the whole list, naming each file and what became of it; the same results are the same send', async () => {
+    const h = harness();
+    h.raiser.start();
+    await h.write(ferret('f-wren'), 'logins/a.yaml', 'e-a');
+    await h.write(ferret('f-wren'), 'runtimes/a.yaml', 'e-r');
+    await h.write({ owner: true }, 'logins/own.yaml', 'e-o');
+    await h.advance(SET_QUIET_MS + 1);
+    const items = [
+      { path: 'logins/a.yaml', etag: 'e-a' },
+      { path: 'runtimes/a.yaml', etag: 'e-r' },
+      { path: 'logins/own.yaml', etag: 'e-o' },
+    ];
+    const done = h.raiser.deciding(items);
+    const results = [
+      { path: 'logins/a.yaml', outcome: 'confirmed' },
+      { path: 'runtimes/a.yaml', outcome: 'changed' },
+      { path: 'logins/own.yaml', outcome: 'confirmed' },
+    ];
+    done(results);
+    await h.settle();
+    expect(h.fake.told).toHaveLength(1);
+    const [message] = h.fake.told;
+    expect(message?.ferret).toBe('f-wren');
+    expect(message?.text).toContain('approved 1 (logins/a.yaml)');
+    expect(message?.text).toContain('left 1 waiting (runtimes/a.yaml)');
+    expect(message?.text).not.toContain('logins/own.yaml');
+    done(results);
+    expect(h.fake.told[1]?.sendId).toBe(message?.sendId);
   });
 });
 

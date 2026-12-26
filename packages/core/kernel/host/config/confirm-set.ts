@@ -89,6 +89,10 @@ export interface ConfirmSetSources<T extends { readonly path: string }> {
   readonly admission: () => Admission | undefined;
   readonly resolve: (path: string) => T | undefined;
   readonly judge: (target: T, act: ConfigAct) => ConfigAccessVerdict;
+  /** About to decide a list: notes who made each file and answers what to call with the results (the ferret is told once). */
+  readonly deciding?: (
+    items: readonly ConfirmSetItem[],
+  ) => (results: readonly { readonly path: string; readonly outcome: string }[]) => void;
 }
 
 const refusedHere = (path: string): ApiError =>
@@ -124,6 +128,7 @@ function answer(results: readonly ConfirmSetResult[], act: 'confirm' | 'discard'
 export function confirmSetHandler<T extends { readonly path: string }>(sources: ConfirmSetSources<T>): RouteHandler {
   return async call => {
     const { items } = await parseBody(call.request, ConfirmSetBodySchema);
+    const told = sources.deciding?.(items);
     const writer = sources.writer();
     const held = writer.held();
     const looked = items.map(item => ({ item, ...lookAt(item, held, sources, 'confirm') }));
@@ -167,7 +172,9 @@ export function confirmSetHandler<T extends { readonly path: string }>(sources: 
     } finally {
       opened.end();
     }
-    return answer(inOrder(), 'confirm');
+    const decided = inOrder();
+    told?.(decided);
+    return answer(decided, 'confirm');
   };
 }
 
@@ -175,6 +182,7 @@ export function confirmSetHandler<T extends { readonly path: string }>(sources: 
 export function discardSetHandler<T extends { readonly path: string }>(sources: ConfirmSetSources<T>): RouteHandler {
   return async call => {
     const { items } = await parseBody(call.request, ConfirmSetBodySchema);
+    const told = sources.deciding?.(items);
     const writer = sources.writer();
     const held = writer.held();
     const results = new Map<string, ConfirmSetOutcome>();
@@ -186,9 +194,8 @@ export function discardSetHandler<T extends { readonly path: string }>(sources: 
       }
       results.set(item.path, (await writer.discard(looked.held.id)) ? 'discarded' : 'changed');
     }
-    return answer(
-      items.map(item => ({ path: item.path, outcome: results.get(item.path) ?? 'gone' })),
-      'discard',
-    );
+    const decided = items.map(item => ({ path: item.path, outcome: results.get(item.path) ?? 'gone' }));
+    told?.(decided);
+    return answer(decided, 'discard');
   };
 }
