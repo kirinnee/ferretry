@@ -799,7 +799,7 @@ describe('the first run, end to end', () => {
           await tab.locator('[data-step-later-means]:visible').count(),
           'the frame\'s "You can do this later in Settings." is not drawn on the passkey page',
         ).toBe(0);
-        // The page's act is the footer primary ("Add a passkey"); the way past is the frame's own *Skip for now* (the page has no quiet
+        // The page's act is its own button ("Add a passkey") and the footer Next stays dark; the way past is the frame's own *Skip for now* (the page has no quiet
         // "Not now" of its own: that one recorded the page DONE, and the end page then ticked a passkey nobody added).
         expect(await tab.locator('[data-step-quiet]').count(), 'the passkey page has no quiet action of its own').toBe(
           0,

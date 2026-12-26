@@ -43,8 +43,11 @@ export function GithubStep({
     onLinked,
     ...(keyFollow === undefined ? {} : { keyFollow }),
   });
-  // Nothing found to link (no GitHub repos, or no account yet) leaves Next lit: it waits only on a chosen, unlinked account.
-  const nothingFound = accounts.accounts !== null && accounts.accounts.length === 0;
+  // Nothing found to link (no GitHub repos, no account yet, or the read of them failed) leaves Next lit: it waits only on accounts that are
+  // here and not yet linked. While they are still being read the page says nothing about what is missing.
+  const readFailed = accounts.accounts === null && (accounts.error !== null || accounts.stepUp);
+  const nothingFound = (accounts.accounts !== null && accounts.accounts.length === 0) || readFailed;
+  const reading = accounts.accounts === null && !readFailed;
   const finished = setup.nothingToDo || nothingFound || setup.link.phase === 'done';
   const busy = setup.link.phase === 'busy';
   return (
@@ -63,7 +66,7 @@ export function GithubStep({
               </span>
             ),
           }
-        : finished
+        : finished || reading
           ? {}
           : { note: <span data-github-missing="">Link an account first.</span> })}
     >

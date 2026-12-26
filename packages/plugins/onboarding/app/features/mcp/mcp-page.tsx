@@ -9,7 +9,7 @@
  * "Skip" of its own recorded it done, and the end page then ticked a step nobody did).
  */
 import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
-import { Button, SegmentedChoice, SignInLine } from '@ferretry/app/ui';
+import { Button, SegmentedChoice, SignInLine, useButtonSettle } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -314,6 +314,8 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
     });
   };
 
+  // "Add" turns into "Test" in the same place, and Test RUNS commands on the computer: a tap meant for the first never counts on the second.
+  const settle = useButtonSettle(stage.kind);
   const untested = stage.kind === 'check' ? stage.servers.filter(awaitsTest).length : 0;
 
   // The footer only goes on: Next is dark until nothing is left to add, sign in to or test, and a line says what is missing.
@@ -380,7 +382,7 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
                 variant="primary"
                 busy={busy}
                 busyLabel="Testing…"
-                onClick={() => void testThese(awaitsTest)}
+                onClick={settle(() => void testThese(awaitsTest))}
                 data-mcp-test-all=""
               >
                 {`Test ${plural(untested, 'server')}`}
@@ -486,7 +488,7 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
           busy={busy}
           busyLabel="Adding…"
           disabled={needsProfile || picks.length === 0}
-          onClick={() => void add()}
+          onClick={settle(() => void add())}
           data-mcp-add=""
         >
           {needsProfile

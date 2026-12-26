@@ -1,5 +1,5 @@
 /**
- * THE MCP PAGE UNDER THE REAL FRAME: "Add 1 server" turns into "Test 1 server" in the same place, on the same page, once the add has
+ * THE MCP PAGE UNDER THE REAL FRAME: "Add 1 server" turns into "Test 1 server" in the same place (the page button now, guarded by useButtonSettle, the frame guard's own rule), on the same page, once the add has
  * finished. A second tap meant for Add (a double press) must not start the servers: the frame's settling time starts again when the work
  * ends. The page is the real `McpPage` over quick answers, in the real `FlowPage` and `StepPageFrame`; the presses are pointer clicks.
  */
@@ -140,8 +140,18 @@ const open = async () => {
 
 const checks = (calls: string[]): number => calls.filter(route => route === 'POST /v1/mcp/check').length;
 
-// The press now lives on the page, not in the footer: the footer's own double-press guard no longer applies, so only the plain press is held here.
 describe('Add 1 server turns into Test 1 server in place', () => {
+  for (const gap of [150, 300, 450])
+    it(`a second press ${gap} ms after the add finished starts no check`, async () => {
+      const world = await open();
+      await tap();
+      await wait(40);
+      expect(main().textContent).toContain('Test 1 server');
+      await wait(gap);
+      await tap();
+      expect(checks(world.calls)).toBe(0);
+    });
+
   it('a press 800 ms after the work ended counts', async () => {
     const world = await open();
     await tap();

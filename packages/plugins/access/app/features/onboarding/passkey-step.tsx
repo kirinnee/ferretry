@@ -1,9 +1,8 @@
 /**
- * THE `access.passkey` ONBOARDING STEP (side: client): "Add a passkey on this device", drawn through the setup flow's
- * `StepHost`, with two explicit buttons for the answer (never a selection: a radio fires on arrow keys). The buttons are the
- * footer's (O3): "Add a passkey" is a button in the page, the footer's Next is dark until a passkey is added, and the way past is the
- * frame's own *Skip for now*, which records the page as left for later (the page registers no quiet action of its own, so the frame
- * draws that one); the body draws only words.
+ * THE `access.passkey` ONBOARDING STEP (side: client): "Add a passkey on this device", drawn through the setup flow's `StepHost`.
+ * The act is the page's own button, [Add a passkey] (never a selection: a radio fires on arrow keys); the footer only goes on:
+ * its Next is dark until a passkey is added, and the way past is the frame's own *Skip for now*, which records the page as left for
+ * later (the page registers no quiet action of its own). The body draws the words and that one button.
  *
  * The page decides whether to show, never the shell: it reads this machine's passkeys once and
  *   - skips as `already-set` when this device already holds a passkey for the machine,
