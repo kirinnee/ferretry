@@ -438,7 +438,7 @@ describe('Name this machine', () => {
     await open.press('[data-name-machine-offer]');
     expect(open.step()).not.toBeNull();
     await open.go('/d/ws/over');
-    expect([open.step(), offer()]).toEqual([null, null]);
+    expect({ card: open.step() !== null, button: offer() !== null }).toEqual({ card: false, button: false });
     await open.go('/d/ws/plain');
     expect(open.step()).not.toBeNull();
   });
