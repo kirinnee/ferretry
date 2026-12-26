@@ -72,6 +72,17 @@ test("a sitrep's blockers are the ferret's open asks, by their machine ids", asy
   expect(sitrep?.blockers).toEqual([first as string]);
 });
 
+test('a topic is what stays true, never a blocker', async () => {
+  const rows = [
+    { id: 'A1', type: 'topic' },
+    { id: 'A2', type: 'agenda' },
+  ] as AskRow[];
+  const asks: Pick<AsksApiV2, 'find'> = {
+    find: async () => ({ v: 1, entity: 'ask', rows, next: null, version: 1, indexedAt: '2026-12-09T00:00:00.000Z' }),
+  };
+  expect((await service(asks).sitrep(ferretId('f1')))?.blockers).toEqual(['A2']);
+});
+
 test("a sitrep reads ONE bounded page of the ferret's open asks, never its whole board", async () => {
   const queries: AskFindQuery[] = [];
   const rows = Array.from({ length: 50 }, (_, n) => ({ id: `A${String(n + 1)}` }) as AskRow);

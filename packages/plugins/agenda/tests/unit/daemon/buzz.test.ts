@@ -157,6 +157,8 @@ describe('buzz policy', () => {
       row('A2', { waiting: 'ferret' }),
       row('A3', { waiting: 'snoozed', snoozedUntil: '2026-11-08T10:00:00.000Z' }),
       row('A4', { state: 'answered' }),
+      // A topic asks for nothing, whatever its row says: no message goes out for it.
+      row('A5', { type: 'topic' }),
     ];
     expect(waitingOnOwner(asks).map(ask => ask.id as string)).toEqual(['A1']);
   });

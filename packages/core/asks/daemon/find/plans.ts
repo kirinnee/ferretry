@@ -114,7 +114,8 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
   if (scope === 'machine-own') where.push("about_kind = 'machine' AND from_ferret IS NULL");
   else if (scope === 'me') {
     if (!forDelta) {
-      where.push("waiting = 'owner' AND (snoozed_until IS NULL OR snoozed_until <= ?)");
+      // A topic asks for nothing, so it never waits on the owner, whatever its row says.
+      where.push("kind <> 'topic' AND waiting = 'owner' AND (snoozed_until IS NULL OR snoozed_until <= ?)");
       params.push(now);
     }
   } else if (scope !== undefined && scope !== 'machine') {
