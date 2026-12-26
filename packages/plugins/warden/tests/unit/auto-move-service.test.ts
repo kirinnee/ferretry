@@ -1,4 +1,5 @@
 import { MovePreflightRefusal } from '../../daemon/lib/move-retry.ts';
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
@@ -3317,7 +3318,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
       move: () => {
         const to = it_.nextTarget();
         attempted.push(to);
-        if (broken.has(to)) throw new Error('the relaunch failed');
+        if (broken.has(to)) throw new MovePreflightRefusal({ code: 'failed', reason: 'the relaunch failed' });
       },
     });
     return Object.assign(it_, { attempted, listed, proposedTo: () => target });
@@ -3488,7 +3489,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
         attempted.push(to);
         if (to === 'claude-b-wrapper') {
           unreadable = true;
-          throw new Error('the relaunch failed');
+          throw new MovePreflightRefusal({ code: 'failed', reason: 'the relaunch failed' });
         }
       },
     });
@@ -3543,7 +3544,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
         const to = it_.nextTarget();
         attempted.push(to);
         if (to === 'claude-b-wrapper') mode = 'unreadable';
-        throw new Error('the relaunch failed');
+        throw new MovePreflightRefusal({ code: 'failed', reason: 'the relaunch failed' });
       },
     });
     await it_.sweep();
@@ -4828,5 +4829,115 @@ describe('the No to a question at a full login is kept for the login and its lim
     should(r.recorded.moves).deepEqual([]);
     should(new Set(r.recorded.leads.map(lead => lead.causeKey)).size).equal(1);
     should(JSON.stringify(r.recorded.leads[0]?.cause)).containEql('no_login');
+  });
+});
+
+describe('WardenAutoMoveService: the move is counted BEFORE it is made', () => {
+  const countOf = (r: ReturnType<typeof subject>) => r.ledger().sessions.s1?.moves ?? [];
+
+  it('should have the count on disk when the move starts, so a program that dies in that instant loses nothing', async () => {
+    // Arrange: the count as the store holds it WHILE the move is being made
+    let during: readonly string[] = [];
+    const r: ReturnType<typeof subject> = subject({
+      move: () => {
+        during = countOf(r);
+      },
+    });
+    await r.sweep();
+
+    // Act
+    await r.approve();
+
+    // Assert
+    should(during).deepEqual(['2026-11-01T12:00:00.000Z']);
+    should(countOf(r)).deepEqual(['2026-11-01T12:00:00.000Z']);
+  });
+
+  it('should take the count out again when Ferrets answers with its own refusal, a failed relaunch included', async () => {
+    for (const code of ['keep_changed', 'failed']) {
+      // Arrange
+      const r = subject({
+        move: () => {
+          throw new MovePreflightRefusal({ code, reason: 'it was not moved' });
+        },
+      });
+      await r.sweep();
+
+      // Act
+      const outcome = await r.approve();
+
+      // Assert
+      should(outcome).have.property('refused');
+      should(countOf(r)).deepEqual([]);
+    }
+  });
+
+  it('should take the count out again when the internet was down at the call: nothing was stopped, started or sent', async () => {
+    // Arrange
+    const r = subject({
+      move: () => {
+        throw new OfflineRefusedError();
+      },
+    });
+    await r.sweep();
+
+    // Act
+    await r.approve();
+
+    // Assert
+    should(countOf(r)).deepEqual([]);
+  });
+
+  it('should keep the count when the end is not known (a time-out or any error that is not Ferrets own answer)', async () => {
+    for (const thrown of [new Error('the call timed out'), new TypeError('unexpected')]) {
+      // Arrange
+      const r = subject({
+        move: () => {
+          throw thrown;
+        },
+      });
+      await r.sweep();
+
+      // Act
+      await r.approve();
+
+      // Assert: counted, because something may have moved
+      should(countOf(r)).deepEqual(['2026-11-01T12:00:00.000Z']);
+    }
+  });
+
+  it('should take out exactly this one count from the ledger as it stands NOW, never write back a copy from before', async () => {
+    // Arrange: while the move runs, another ferret's move is counted in the same ledger
+    const r: ReturnType<typeof subject> = subject({
+      move: () => {
+        r.recorded.ledger = recordMove(r.ledger(), 's2', NOW);
+        throw new MovePreflightRefusal({ code: 'unavailable', reason: 'not now' });
+      },
+    });
+    await r.sweep();
+
+    // Act
+    await r.approve();
+
+    // Assert: s1's own count is gone, s2's stays
+    should(countOf(r)).deepEqual([]);
+    should(r.ledger().sessions.s2?.moves).deepEqual(['2026-11-01T12:00:00.000Z']);
+  });
+
+  it('should leave the ledger alone when the count to take out is no longer there', async () => {
+    // Arrange: the count vanished (a pruned or reset ledger) before the refusal came
+    const r: ReturnType<typeof subject> = subject({
+      move: () => {
+        r.recorded.ledger = EMPTY_AUTO_MOVE_MEMORY;
+        throw new MovePreflightRefusal({ code: 'unavailable', reason: 'not now' });
+      },
+    });
+    await r.sweep();
+
+    // Act
+    await r.approve();
+
+    // Assert
+    should(countOf(r)).deepEqual([]);
   });
 });

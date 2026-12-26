@@ -83,6 +83,7 @@ import {
   learnReset,
   readMoveLaunch,
   recordEpisode,
+  MovePreflightRefusal,
   moveNeverSucceeds,
   retryableMoveRefusal,
   retryLater,
@@ -204,6 +205,39 @@ const DRIVEN_GO_ON_OWN_WAIT_MS = 5 * 60_000;
 /** Whether the Warden may continue this ferret by itself at its reset: an automatic one, or a driven one the table lets run. */
 const goesOnAlone = (mode: string, config: WardenConfig): boolean =>
   config.mayActAlone.resume && (mode === 'auto' || drivenMayRun('go-on-at-reset', 'interactive'));
+
+/** The ferret's move counted in the hour, and nothing else of its entry changed (`recordMove` also ends what it waited or was held for). */
+const withMove = (memory: AutoMoveMemory, sessionId: string, atMs: number): AutoMoveMemory =>
+  withSession(memory, sessionId, entry => ({
+    ...entry,
+    moves: [...entry.moves.filter(at => atMs - (instantMs(at) ?? 0) < HOUR_MS), isoFromMs(atMs)],
+  }));
+
+/** The same without ONE count made at `at` (the last such), everything else of the entry as it is. */
+const withoutMove = (memory: AutoMoveMemory, sessionId: string, at: string): AutoMoveMemory => {
+  const place = sessionMemory(memory, sessionId).moves.lastIndexOf(at);
+  return place < 0
+    ? memory
+    : withSession(memory, sessionId, entry => ({
+        ...entry,
+        moves: entry.moves.filter((_each, index) => index !== place),
+      }));
+};
+
+/**
+ * What this carry-out answers is written by its caller over the whole ledger, so the answer must hold what is stored NOW for every
+ * OTHER ferret (never a copy taken before the move): only this ferret's own entry comes from the one this carry-out worked on.
+ */
+const ownEntryOn = (stored: AutoMoveMemory, own: AutoMoveMemory, sessionId: string): AutoMoveMemory =>
+  withSession(stored, sessionId, () => sessionMemory(own, sessionId));
+
+/**
+ * Whether a refused move is a DEFINITE answer that it was not made: the internet was down at the call, or Ferrets answered with its own
+ * typed refusal (including a relaunch that failed: the ferret is then not on the new login). Anything else — a time-out, a thrown error
+ * of unknown origin — may have been made, and its count stays.
+ */
+const nothingMoved = (error: unknown): boolean =>
+  error instanceof OfflineRefusedError || error instanceof MovePreflightRefusal;
 
 export class WardenAutoMoveService {
   /**
@@ -2056,6 +2090,10 @@ export class WardenAutoMoveService {
       agent: target.wrapper,
       fromAgent: subject.agent,
     };
+    // THE MOVE IS COUNTED BEFORE IT IS MADE (the hourly cap): a program that dies between the move and the ledger write would otherwise
+    // lose the count, and one move an hour could become two. A move that cleanly did not happen takes its count out again below.
+    const counting = withMove(memory, subject.id, nowMs);
+    await this.ports.ledger.write(counting);
     try {
       // NEVER FORCED, force-stop or not. Stopping its jobs is all the owner allowed; the move's own safety
       // check then reads the pane afresh, and anything else in the way — work it cannot see, a blocker that is not
@@ -2068,15 +2106,21 @@ export class WardenAutoMoveService {
         keep: gate.keep,
       });
     } catch (error) {
+      // A DEFINITE refusal takes exactly this one count out of the ledger as it stands NOW (never a copy from before the move); a time-out
+      // or any other end is not known to be clean, so the count stays (a move counted that was not made costs an hour; two moves cost more).
+      const own = nothingMoved(error) ? withoutMove(counting, subject.id, isoFromMs(nowMs)) : counting;
+      const start = ownEntryOn(await this.load(), own, subject.id);
+      // The callers write only an answer that differs from what they held before the move, so the ledger is written here, once.
+      await this.ports.ledger.write(start);
       // The internet was down at the call: nothing moved and nothing failed, so nothing is held, listed, told or counted.
-      if (error instanceof OfflineRefusedError) return { memory, moved: false };
+      if (error instanceof OfflineRefusedError) return { memory: start, moved: false };
       // The owner approved ONE login, so their move is never taken to another. The Warden's own move tries the next one.
       const rotate = !approved && anotherLoginMayTakeIt(error);
       let next = rotate
-        ? failedOnto(memory, subject, target, nowMs, config)
+        ? failedOnto(start, subject, target, nowMs, config)
         : retryableMoveRefusal(error)
-          ? retryLater(memory, subject, nowMs, config, approved ? target.wrapper : undefined)
-          : withSession(memory, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
+          ? retryLater(start, subject, nowMs, config, approved ? target.wrapper : undefined)
+          : withSession(start, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
       // Unknown (the logins could not be read) is not "none left": it says nothing and the next sweep rotates on.
       const another = rotate ? await this.hasUntried(subject, config, failedTargets(next, subject)) : false;
       // Refused for good (the conversation cannot be resumed on another login): the harness's own sentence, whole, is the reason.
