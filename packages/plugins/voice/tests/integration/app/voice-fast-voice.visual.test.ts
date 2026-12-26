@@ -93,13 +93,21 @@ describe('One press to the fast voice', () => {
               if (state === 'offer') expect(sentence).toContain('This computer uses the slow voice.');
               if (state === 'switching') expect(sentence).toContain('Downloading the fast voice');
               if (state === 'switching' && part === 'notice') expect(sentence).toContain('Hearing pauses for a moment');
-              if (state === 'failed') expect(sentence).toMatch(/working the slow way/u);
+              if (state === 'failed') expect(sentence).toBe('Could not switch. The slow voice keeps working.');
               expect(
                 await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
               ).toBeLessThanOrEqual(0);
               const button = tab.locator('[data-fast-voice-switch]');
               if (viewport.touch && (await button.count()) > 0)
                 expect((await button.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+              if (part === 'notice' && state !== 'switching') {
+                // The notice's two buttons stand on one line (they wrap under each other only when the line is too narrow).
+                const [one, two] = await Promise.all([
+                  tab.locator('[data-fast-voice-switch]').boundingBox(),
+                  tab.locator('[data-fast-voice-not-now]').boundingBox(),
+                ]);
+                if (viewport.name === '1280') expect(Math.abs((one?.y ?? 0) - (two?.y ?? 99))).toBeLessThan(4);
+              }
               if (pictures !== undefined)
                 await tab.screenshot({ path: join(pictures, `fast-${part}-${state}-${viewport.name}-${mode}.png`) });
             }

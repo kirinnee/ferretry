@@ -11,7 +11,7 @@
  * slow way (a failed Install leaves the machine ready and says so in the runtime sentence).
  */
 import { Check, Zap } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReplyVoiceView, VoiceEngineView } from '../../../contract/index.ts';
 import { VOICE_FAST_OFFER_STORAGE_KEY } from '../../lib/storage-names.ts';
 import { apiClientOver, type VoicePluginClient } from '../../shell-voice.ts';
@@ -62,13 +62,11 @@ export const switchSentence = (bytes: number): string =>
   `${SLOW_SENTENCE} The fast one is much faster (${megabytes(bytes)}).`;
 
 /** What the person may need to know after a press: the part that did not switch, in plain words. The slow one keeps working. */
+export const FAILED_SENTENCE = 'Could not switch. The slow voice keeps working.';
 export const failureWords = (engine: PartView | null, reply: PartView | null): string | null => {
   const notSwitched = (view: PartView | null): boolean => slowBytesOf(view) !== undefined || view?.state === 'failed';
-  const left = [notSwitched(engine) ? 'hearing' : undefined, notSwitched(reply) ? 'the reply voice' : undefined].filter(
-    (part): part is string => part !== undefined,
-  );
-  if (left.length === 0) return null;
-  return `Could not switch ${left.join(' and ')} to the fast voice. ${left.length === 1 ? 'It keeps' : 'They keep'} working the slow way.`;
+  if (!notSwitched(engine) && !notSwitched(reply)) return null;
+  return FAILED_SENTENCE;
 };
 
 interface BodyProps {
@@ -81,10 +79,12 @@ interface BodyProps {
   readonly failure: string | null;
   readonly busy: boolean;
   readonly onSwitch: () => void;
+  /** Another button for the same row of buttons (the notice's "Not now"), so the two stand side by side. */
+  readonly beside?: ReactNode;
 }
 
 /** The sentence, the progress and the one button, for the Settings row and for the notice (so they never say two things). */
-export function FastVoiceBody({ facts, pressed, inCall = false, failure, busy, onSwitch }: BodyProps) {
+export function FastVoiceBody({ facts, pressed, inCall = false, failure, busy, onSwitch, beside }: BodyProps) {
   const percent = facts.sizeBytes === 0 ? 0 : Math.min(100, Math.round((facts.doneBytes / facts.sizeBytes) * 100));
   const switching = pressed && facts.downloading;
   const done = pressed && !facts.downloading && failure === null && facts.totalBytes === 0;
@@ -128,6 +128,7 @@ export function FastVoiceBody({ facts, pressed, inCall = false, failure, busy, o
             {failure !== null && pressed ? 'Try again' : 'Switch to the fast voice'}
           </button>
         )}
+        {beside}
       </div>
     </>
   );
@@ -245,23 +246,23 @@ export function FastVoiceNotice({ client }: { readonly client: VoicePluginClient
         inCall
         onSwitch={() => void press()}
         pressed={pressed}
+        beside={
+          pressed && facts.downloading ? null : (
+            <button
+              className="kt-btn kt-btn--sm"
+              data-fast-voice-not-now=""
+              onClick={() => {
+                putAway(key);
+                setHidden(true);
+                setPressed(false);
+              }}
+              type="button"
+            >
+              {pressed ? 'Dismiss' : 'Not now'}
+            </button>
+          )
+        }
       />
-      {!(pressed && facts.downloading) && (
-        <div className="fy-voice-mode-notice__actions">
-          <button
-            className="kt-btn kt-btn--sm"
-            data-fast-voice-not-now=""
-            onClick={() => {
-              putAway(key);
-              setHidden(true);
-              setPressed(false);
-            }}
-            type="button"
-          >
-            {pressed ? 'Dismiss' : 'Not now'}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

@@ -113,15 +113,14 @@ describe('Settings: the one row', () => {
     expect(text()).toContain('The fast voice is on.');
   });
 
-  test('one part that did not switch is named, and keeps working the slow way; the button says Try again', async () => {
+  test('a part that did not switch: one short sentence, the slow voice keeps working; the button says Try again', async () => {
     const calls: string[] = [];
     mounted = await mount(row(engineOf(), replyOf(), calls));
     await interact(() => (must(q('[data-fast-voice-switch]'), 'button') as HTMLButtonElement).click());
     await mounted.render(
       row(engineOf({ runtime: { ...SLOW, kind: 'native', upgradeBytes: undefined } }), replyOf(), calls),
     );
-    expect(text()).toContain('Could not switch the reply voice to the fast voice. It keeps working the slow way.');
-    expect(text()).not.toContain('Could not switch hearing');
+    expect(text()).toContain('Could not switch. The slow voice keeps working.');
     expect(q('[data-fast-voice-switch]')?.textContent).toContain('Try again');
   });
 
