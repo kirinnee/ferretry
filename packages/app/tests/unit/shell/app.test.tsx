@@ -56,6 +56,14 @@ const updatesManifest = {
   api: 5,
   core: false,
   kinds: ['view'],
+  actions: {
+    routes: ['GET /v1/update-door', 'POST /v1/update-door'].map(key => ({
+      key,
+      minimum: 'authenticated',
+      caller: 'any',
+      audit: 'skip',
+    })),
+  },
   ui: { settings: [{ id: 'updates', label: 'Updates', order: 60 }] },
 } as unknown as Manifest;
 const updatesApp = implementApp(updatesManifest, {
