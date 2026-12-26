@@ -982,7 +982,7 @@ export class DaemonUpdater {
         const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
         return await this.#commit(
           applied,
-          `${name} updated ${intent.current} → ${installed} in ${took}; the first start was slow because it changed how your data is stored`,
+          `${name} updated ${intent.current} → ${installed} in ${took}; the first start was slow${verdict.added === true ? '' : ' because it changed how your data is stored'}`,
         );
       }
       // Only a look that could not be made is looked at again, with the daemon stopped; a form that CHANGED stays.
@@ -1032,7 +1032,9 @@ export class DaemonUpdater {
     const client = this.deps.clientName;
     const why = verdict.unchecked
       ? `because it could not check whether your data was changed (${verdict.reason})`
-      : `because it already changed how your data is stored (${verdict.reason})`;
+      : verdict.added === true
+        ? `because new files were written since the update began (${verdict.reason})`
+        : `because it already changed how your data is stored (${verdict.reason})`;
     return `${client} left ${installed} in place ${why}. Nothing is lost. \`${client} daemon status\` says why; run ${client} update again when a newer version is out.`;
   }
 

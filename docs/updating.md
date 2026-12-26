@@ -162,6 +162,7 @@ there; `kernel/identity.json` and `kernel/fence-departed/*.json` never say a for
 folder, a new folder with stored files, a new database, a database that is gone, or a changed `user_version` or schema is **changed**.
 A look that cannot be made, a missing or damaged first look, a program still holding a database open, or a daemon that would not
 stop are **unchecked**, and unchecked also stays. The known limit: **a new kind of value inside an old form is not seen**.
+When the only difference is something **added** (a new database, or the first file of a new kind), nothing old was changed, but the new programs still stay and the words say "new files were written since the update began", never "changed how your data is stored".
 
 What the guard does when the new one does not report in time:
 
