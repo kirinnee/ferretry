@@ -29,6 +29,7 @@ import {
   VIEWPORTS,
   type Vp,
   type Mode,
+  type Probe,
   boot,
   breakIt,
   pair,
