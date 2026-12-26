@@ -15,7 +15,7 @@
  * from sent to landed.
  */
 
-import type { OwnerReply, OwnerReplyKind, OwnerReplyPart } from '@ferretry/core-asks/contract/v2';
+import { type OwnerReply, type OwnerReplyKind, type OwnerReplyPart } from '@ferretry/core-asks/contract/v2';
 import { Check } from 'lucide-react';
 import { useId, useState } from 'react';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '../shell.ts';
