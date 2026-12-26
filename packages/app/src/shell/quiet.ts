@@ -9,7 +9,7 @@
  */
 
 /** How long a computer may take to answer before the page stops waiting for it and says so. */
-export const QUIET_GRACE_MS = 5_000;
+const QUIET_GRACE_MS = 5_000;
 
 export interface Quiet {
   /** When the silence began (epoch ms): the page was opened on it, or it stopped answering. */

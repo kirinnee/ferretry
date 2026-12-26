@@ -38,8 +38,9 @@ export function DeviceSettingsPage() {
     selected !== null &&
     runtime.daemons.get(selected) !== undefined &&
     stopOf(runtime, selected) === undefined &&
-    // A machine that does not answer is not a place to send a person to: Settings opens HERE, where it can be removed.
-    computerStateOf(runtime, selected).kind === 'answering'
+    // A machine that is known not to answer (silent, turned this device away, replaced) is not a place to send a person to:
+    // Settings opens HERE, where it can be removed. One still connecting is: the redirect must not wait for it to answer.
+    ['answering', 'connecting'].includes(computerStateOf(runtime, selected).kind)
       ? deviceSettingsHref(selected)
       : undefined;
   useEffect(() => {

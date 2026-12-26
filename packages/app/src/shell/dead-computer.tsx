@@ -68,7 +68,7 @@ export function silentLine(machine: string, since: number, now: number): string 
 
 /** What Remove says before it does anything: said once, and plain. */
 export const removeConsequence = (machine: string): string =>
-  `This device forgets ${machine}. ${machine} itself is not changed: it still lists this device until you remove it there.`;
+  `This device forgets ${machine}. Messages and answers that were not sent to ${machine} yet, and drafts for it, are deleted here. ${machine} itself is not changed: it still lists this device until you remove it there.`;
 
 /** A living computer other than `daemon`, if any: the one the app offers when the one it was on is gone. */
 export function livingOther(runtime: ShellRuntime, daemon: string | undefined): PairedDaemon | undefined {
@@ -79,7 +79,7 @@ export function livingOther(runtime: ShellRuntime, daemon: string | undefined): 
 }
 
 /** Removes a computer from this device and goes where a person can carry on: a living one, else the start page (which pairs). */
-export function useRemoveComputer(): (daemon: string) => void {
+function useRemoveComputer(): (daemon: string) => void {
   const { runtime } = useShell();
   const router = useRouter();
   return daemon => {
@@ -91,7 +91,7 @@ export function useRemoveComputer(): (daemon: string) => void {
 }
 
 /** The question "Remove X?", asked once, with Cancel focused. `onConfirm` is the only thing that removes. */
-export function RemoveAsk({
+function RemoveAsk({
   machine,
   onConfirm,
   onCancel,
@@ -126,7 +126,7 @@ export function RemoveAsk({
 }
 
 /** Where "pair another computer" goes: Access's pair screen, or the start page when none is installed. */
-export function usePairHref(): string {
+function usePairHref(): string {
   const { views, routes } = useShell();
   const pair = views.screens.get(PAIR_SCREEN);
   return pair === undefined ? HOME_HREF : routes.href(pair, {});
