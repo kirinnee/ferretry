@@ -5,13 +5,18 @@
  */
 import { useCloseOverlay, useOverlayOwnChat } from '@ferretry/app';
 import { Inbox, Pencil } from 'lucide-react';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { daemonConnection, daemonFerretKey, daemonFerretScope } from './seam.ts';
 
 /** The sign in front of the first line; the field's first line is indented by its width (chat.css), so the second has the whole width. */
 export function ItemSign({ words }: { readonly words: boolean }) {
+  const mark = useRef<HTMLSpanElement | null>(null);
+  // An emptied field stands at its first line again, whether or not the browser tells of a scroll.
+  useEffect(() => {
+    if (!words) mark.current?.parentElement?.removeAttribute('data-scrolled');
+  }, [words]);
   return (
-    <span aria-hidden="true" className="fy-composer-sign" data-item-sign="">
+    <span aria-hidden="true" className="fy-composer-sign" data-item-sign="" ref={mark}>
       <Inbox size={16} />
       {words ? <span>Item</span> : null}
     </span>

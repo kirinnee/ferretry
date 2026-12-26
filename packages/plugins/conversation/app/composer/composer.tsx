@@ -158,8 +158,6 @@ export interface ComposerProps {
   readonly api?: ComposerApi;
   readonly busy?: boolean;
   readonly disabled?: boolean;
-  /** Send is allowed with an empty box: the host's send needs no words (a form card whose fields carry the answer). */
-  readonly allowEmptySend?: boolean;
   /**
    * Send answers a FORM CARD, not the chat: the press runs this, from that press and no later, and nothing is sent as a
    * message (no outbox entry, no wait on the shared draft), so it can never be replayed as chat or reach another item. It
@@ -434,7 +432,6 @@ export function Composer({
   api: apiProp,
   busy = false,
   disabled = false,
-  allowEmptySend = false,
   onFormSend,
   clearErrorOn,
   placeholder: placeholderProp,
@@ -863,7 +860,6 @@ export function Composer({
     !attachments.uploading &&
     attachments.failed.length === 0 &&
     (canSubmitComposer(draft, disabled, sending) ||
-      (allowEmptySend && !disabled && !sending) ||
       (!isDetached &&
         (attachmentIds.length > 0 || attachments.deferred.length > 0 || location?.kind === 'ready') &&
         !disabled &&

@@ -79,6 +79,21 @@ describe('the sign of an item’s box', () => {
       expect(words.q('[data-item] [data-sign]')?.dataset['sign']).toBe('words');
     });
 
+  test('hidden while the field is scrolled away from its first line, and back when the field is emptied', async () => {
+    const s = await scene({ item: 'A long answer' });
+    const layer = must(s.q('[data-item] [data-sign]'), 'the layer');
+    const field = must(s.q('[data-item] [role="textbox"]'), 'the field');
+    Object.defineProperty(field, 'scrollTop', { configurable: true, writable: true, value: 40 });
+    await interact(() => field.dispatchEvent(new Event('scroll')));
+    expect(layer.hasAttribute('data-scrolled')).toBe(true);
+    await interact(() => {
+      field.textContent = '';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(s.q('[data-item] [data-item-sign]')?.textContent).toBe('');
+    expect(layer.hasAttribute('data-scrolled')).toBe(false);
+  });
+
   test('no sign when the item was taken off the box: then the words are plain chat', async () => {
     const plain = await scene({ answering: false });
     expect(plain.q('[data-item-sign]')).toBeNull();

@@ -696,7 +696,6 @@ export function SessionChatPage({
                   {...(askId === undefined ? {} : { draftSlot: askId })}
                   {...(forForm
                     ? {
-                        allowEmptySend: true,
                         // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
                         onFormSend: answerForm,
                         ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),

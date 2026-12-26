@@ -87,6 +87,15 @@
   background: var(--surface);
   border-radius: var(--radius-control);
 }
+.fy-voice-notice-over::before {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: var(--flow-3, 12px);
+  background: linear-gradient(to top, var(--surface), transparent);
+  content: '';
+  pointer-events: none;
+}
 .fy-voice-mode-notice--offer {
   align-items: stretch;
   flex-direction: column;

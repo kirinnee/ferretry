@@ -587,7 +587,7 @@ describe('what is not final is not an all-clear (round 4)', () => {
     const limited = await draw([refusing('grant_device_not_granted'), refusing('grant_not_granted')]);
     expect(limited.titles()).toEqual([]);
     expect(limited.total()).toBe('0|read|');
-    for (const code of ['step_up_required', 'grant_undetermined', 'forbidden']) {
+    for (const code of ['grant_step_up_required', 'grant_undetermined', 'forbidden']) {
       await mounted?.unmount();
       const locked = await draw([refusing('grant_device_not_granted'), refusing(code)]);
       expect(locked.titles(), code).toEqual(['Could not check your requests']);

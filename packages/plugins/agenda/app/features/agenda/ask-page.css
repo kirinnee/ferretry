@@ -28,6 +28,9 @@
   overscroll-behavior: contain;
   scroll-padding-block: 4rem 1rem;
   background: var(--surface);
+  /* The chat's soft edge: where words run under the answers or the message box they fade. At rest the padding below the last word fills it. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
 }
 /* The topic and the X stay in reach while the words scroll under them, on the sheet's own paper. */
 .fy-ask-head {

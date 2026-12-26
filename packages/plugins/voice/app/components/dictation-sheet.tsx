@@ -416,7 +416,7 @@ export function DictationSheet({
             {title}
           </span>
           {stage === 'recording' && (
-            <span className="mono shrink-0 tabular-nums text-ui text-muted" aria-hidden="true">
+            <span className="mono ml-1.5 shrink-0 tabular-nums text-ui text-muted" aria-hidden="true">
               {formatElapsed(elapsedMs)}
             </span>
           )}
