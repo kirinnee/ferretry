@@ -455,7 +455,10 @@ describe('What is left (home.left)', () => {
     expect(view.container.querySelectorAll('.fy-together__kind')).toHaveLength(1);
     expect(text()).toContain('5 h: 8% left, refills in 1 h 40 min');
     // The five hours are said once: the row's own aside is gone.
-    expect(view.container.querySelector('.fy-login-usage__aside')).toBeNull();
+    expect(view.container.querySelector('.fy-hm__logins > li .fy-login-usage__aside')).not.toBeNull();
+    expect(
+      view.container.querySelectorAll('.fy-hm__logins > li')[0]?.querySelector('.fy-login-usage__aside'),
+    ).toBeNull();
     await view.unmount();
   });
 
