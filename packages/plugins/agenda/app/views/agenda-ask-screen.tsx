@@ -46,7 +46,7 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
       },
       [stepBack, previousPath, closeOverlay, links, chat],
     );
-    const next = useNextItem(runtime, ask.success ? ask.data : '');
+    const next = useNextItem(runtime, ask.success ? ask.data : '', chat);
     // Asked for at the press, before the answered item leaves the list; the address is replaced, so Back is the way out and not the last item.
     const onAnswering = useCallback(() => {
       const row = next();

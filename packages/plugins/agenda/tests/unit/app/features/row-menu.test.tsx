@@ -149,7 +149,12 @@ describe('what the menu offers', () => {
       await more(root, id);
       return now;
     };
-    expect(await offered('A1'), 'a notice is read, never put off').toEqual(['open', 'answer', 'reference', 'link']);
+    expect(await offered('A1'), 'a notice is read, never put off; its Got it stands on the row').toEqual([
+      'open',
+      'reference',
+      'link',
+    ]);
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
     expect(await offered('A2')).toEqual(['open', 'answer', 'back', ...LATER, 'reference', 'link', 'not-needed']);
     expect(await offered('A3'), 'nothing to put off while the ferret has it').toEqual([
       'open',

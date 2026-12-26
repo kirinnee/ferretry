@@ -20,6 +20,8 @@ interface AskToolsProps {
   readonly onSkip?: (() => void) | undefined;
   /** "Later: my own time…": the page draws the field under its head. */
   readonly onOwnTime: () => void;
+  /** "Ask about this": names the item in the message box, so what is typed is a question and never its answer. */
+  readonly onAskAbout?: (() => void) | undefined;
   readonly onCopyLink: () => void;
   /** "What changed": only on an item that was rewritten. */
   readonly onChanges?: (() => void) | undefined;
@@ -34,6 +36,7 @@ export function AskTools({
   laterTitle = 'Later',
   onSkip,
   onOwnTime,
+  onAskAbout,
   onCopyLink,
   onChanges,
   onNotNeeded,
@@ -53,6 +56,7 @@ export function AskTools({
           })),
           { key: 'own', label: 'Later: my own time…', onSelect: onOwnTime },
         ]),
+    ...(onAskAbout === undefined ? [] : [{ key: 'ask', label: 'Ask about this', onSelect: onAskAbout }]),
     ...(onChanges === undefined ? [] : [{ key: 'changes', label: 'What changed', onSelect: onChanges }]),
     { key: 'link', label: 'Copy link', onSelect: onCopyLink },
     ...(onNotNeeded === undefined
