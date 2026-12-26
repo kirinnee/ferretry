@@ -25,9 +25,12 @@ export const NO_CHROME_QUIET_MS = 24 * 60 * 60 * 1000;
 /** How often an open item looks for Chrome. */
 export const NO_CHROME_LOOK_MS = 60_000;
 
-/** What a ferret is told, in one sentence. It promises nothing the daemon cannot keep after a restart. */
+/**
+ * What a ferret is told. It is true in every case: after a dismissal, after a restart, and on a computer where the Agenda is off (the
+ * item then exists but no screen shows it), so it promises no item and no answer: the ferret tells the owner where the way is.
+ */
 export const NO_CHROME_SENTENCE =
-  'There is no Chrome on this computer. The owner is asked to install it; do not install it yourself. Go on without a browser if you can, or try again later.';
+  'There is no Chrome on this computer. Do not install it yourself: tell the owner once that Settings, Computer tools has the way to install it. Go on without a browser if you can, or try again later.';
 /** The item's how-to: true on every machine (Nix, or no sudo, shows a line and installs nothing). */
 export const NO_CHROME_HOW = 'Open Settings, Computer tools. It installs Chrome for you, or shows the line to run.';
 /** The note an item closes with when Chrome is there. */

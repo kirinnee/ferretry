@@ -97,8 +97,10 @@ describe('the owner is asked once when a ferret finds no Chrome', () => {
     expect(w.raised[0]?.howToResolve).toBe(NO_CHROME_HOW);
   });
 
-  test('the sentence tells the ferret not to install it, to go on without, and promises nothing a restart would break', () => {
-    expect(NO_CHROME_SENTENCE).toContain('do not install it yourself');
+  test('the sentence tells the ferret not to install it, to tell the owner where the way is, to go on without, and promises no item', () => {
+    expect(NO_CHROME_SENTENCE).toContain('Do not install it yourself');
+    expect(NO_CHROME_SENTENCE).toContain('tell the owner once that Settings, Computer tools has the way to install it');
+    expect(NO_CHROME_SENTENCE).not.toContain('is asked');
     expect(NO_CHROME_SENTENCE).toContain('Go on without a browser if you can');
     expect(NO_CHROME_SENTENCE).toContain('try again later');
     expect(NO_CHROME_SENTENCE).not.toContain('you are told');
