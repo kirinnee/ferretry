@@ -18,7 +18,7 @@ describe('what the first page says about the tools', () => {
 
   test('git and Google Chrome are named only beside a missing tmux', () => {
     expect(toolsLine(view(['tmux', 'missing'], ['git', 'missing']))?.why).toBe(
-      'git is missing too. Settings, Computer tools installs them.',
+      'git is missing too. Settings, Computer tools installs them, or shows the lines to run.',
     );
     expect(toolsLine(view(['tmux', 'missing'], ['chrome', 'missing']))?.why).toContain('Google Chrome is missing too.');
     expect(toolsLine(view(['tmux', 'missing'], ['git', 'missing'], ['chrome', 'missing']))?.why).toContain(
@@ -51,7 +51,7 @@ describe('what the first page says about the tools', () => {
     });
     expect(line?.hand).toBe('sudo apt-get install -y tmux ; sudo apt-get install -y git');
     expect(toolsLineWords(line)).toEqual([
-      'tools    No ferret can start yet: tmux is missing. git is missing too. Settings, Computer tools installs them.',
+      'tools    No ferret can start yet: tmux is missing. git is missing too. Settings, Computer tools installs them, or shows the lines to run.',
       '         Or in a terminal: sudo apt-get install -y tmux ; sudo apt-get install -y git',
     ]);
     expect(toolsLineWords(undefined)).toEqual([]);

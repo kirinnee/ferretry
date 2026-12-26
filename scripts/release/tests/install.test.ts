@@ -1633,6 +1633,42 @@ describe('install.sh on a FIRST install ends with ONE line naming what is missin
     expect(result.out).toMatch(/Still missing: tmux(, [^.]*)?\. The setup in the app, next, installs (it|them)/u);
   });
 
+  // A computer with Nix (a store folder is there): the system's manager is never named and the app is not said to install anything.
+  const NIX = { FY_INSTALL_NIX_STORE: '/' };
+
+  test('a Nix computer with apt beside it and tmux missing: the Nix line, nothing about apt or the app installing', async () => {
+    const result = await run({
+      stubs: { tmux: null, git: null, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      env: NIX,
+    });
+    expect(result.out).toContain(
+      'ℹ️  Still missing: tmux, git, Google Chrome. Ferrets need at least:  nix profile install nixpkgs#tmux',
+    );
+    expect(result.out).not.toContain('apt');
+    expect(result.out).not.toContain('The setup in the app');
+  });
+
+  test('a Nix computer with tmux there: the setup shows the line for each, and no install is promised', async () => {
+    const result = await run({ stubs: { git: null, ...manager('apt-get') }, env: NIX });
+    expect(result.out).toContain(
+      'ℹ️  Still missing: git, Google Chrome. The setup in the app, next, shows the line for each.',
+    );
+    expect(result.out).not.toContain('installs');
+    expect(result.out).not.toContain('apt');
+  });
+
+  test('an UPDATE on a Nix computer with tmux missing says the Nix line for tmux, never apt (the stop and the hint)', async () => {
+    // No manager to install with: the stop prints the line, and on a Nix computer it is the Nix line.
+    const stopped = await runUpdate({ stubs: { tmux: null }, env: NIX });
+    expect(stopped.err).toContain('Install tmux:  nix profile install nixpkgs#tmux');
+    const hint = await runUpdate({
+      stubs: { tmux: null, ...manager('apt-get') },
+      env: { ...NIX, FY_INSTALL_SKIP_PREFLIGHT: '1' },
+    });
+    expect(hint.out).toContain('To get it:  nix profile install nixpkgs#tmux');
+    expect(hint.out).not.toContain('sudo apt install tmux');
+  });
+
   test('nothing of the three missing: no line at all', async () => {
     const result = await run({ stubs: { 'google-chrome': 'exit 0' } });
     expect(result.out).not.toContain('Still missing');

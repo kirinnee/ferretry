@@ -247,6 +247,16 @@ has_nix() {
   command -v nix >/dev/null 2>&1 || [ -d "${FY_INSTALL_NIX_STORE:-/nix/store}" ]
 }
 
+# The line that gets tmux on THIS computer. A computer with Nix gets the Nix line, never the system manager's (apt beside Nix would
+# work behind its configuration's back); package_line itself keeps its order, pinned to packages/std/src/package-managers.ts.
+tmux_line() {
+  if has_nix; then
+    echo "nix profile install nixpkgs#tmux"
+  else
+    package_line tmux
+  fi
+}
+
 # Whether a program is there: on the search path, or where a Nix or per-user install puts it (nothing is asked for what is there).
 tool_here() {
   command -v "$1" >/dev/null 2>&1 || [ -x "${HOME}/.nix-profile/bin/$1" ] || [ -x "${HOME}/.local/bin/$1" ]
@@ -402,7 +412,7 @@ fonts_hint() {
 # One line, only when tmux is missing, on an UPDATE (a first install says it in first_install_hint). Never stops the install.
 tmux_hint() {
   tool_here tmux && return 0
-  echo "ℹ️  tmux is missing, and no ferret can start without it. To get it:  $(package_line tmux)"
+  echo "ℹ️  tmux is missing, and no ferret can start without it. To get it:  $(tmux_line)"
 }
 
 # A FIRST install ends with ONE line, naming only what is missing of tmux, git and Google Chrome (the setup in the app, which opens next,
@@ -417,10 +427,20 @@ first_install_hint() {
   *,*) installs="installs them" ;;
   *) installs="installs it" ;;
   esac
-  if tool_here tmux; then
+  if has_nix; then
+    # The app installs nothing on a computer with Nix: it shows the line for each tool (nix profile install ...).
+    if tool_here tmux; then
+      case "${still}" in
+      *,*) echo "ℹ️  Still missing: ${still}. The setup in the app, next, shows the line for each." ;;
+      *) echo "ℹ️  Still missing: ${still}. The setup in the app, next, shows the line for it." ;;
+      esac
+    else
+      echo "ℹ️  Still missing: ${still}. Ferrets need at least:  $(tmux_line)"
+    fi
+  elif tool_here tmux; then
     echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}."
   else
-    echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}. Without the app, ferrets need at least:  $(package_line tmux)"
+    echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}. Without the app, ferrets need at least:  $(tmux_line)"
   fi
 }
 
@@ -506,7 +526,7 @@ say_missing() {
   fi
   if [ "${missing_tmux}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
-    [ "$2" = 0 ] || echo "   Install tmux:  $(package_line tmux)"
+    [ "$2" = 0 ] || echo "   Install tmux:  $(tmux_line)"
   fi
 }
 
