@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const app = join(import.meta.dir, '..', '..');
 const page = readFileSync(join(app, 'index.html'), 'utf8');
-const css = ['landing.css', 'chapters.css', 'alive.css']
+const css = ['landing.css', 'chapters.css', 'alive.css', 'ui.css']
   .map(name => readFileSync(join(app, 'public', 'landing', name), 'utf8'))
   .join('\n');
 
@@ -26,7 +26,7 @@ describe('the landing page', () => {
   });
 
   it('only names files that exist', () => {
-    const named = [...`${page}${css}`.matchAll(/(?:\/landing\/|url\()([\w/.-]+\.(?:svg|webp|woff2|css))/g)];
+    const named = [...`${page}${css}`.matchAll(/(?:\/landing\/|url\()([\w/.-]+\.(?:svg|webp|png|woff2|css))/g)];
     expect(named.length).toBeGreaterThan(40);
     const missing = named
       .map(([, file = '']) => join(app, 'public', 'landing', file))
@@ -50,21 +50,36 @@ describe('the landing page', () => {
     for (const chapter of chapters) expect(chapter.indexOf('class="pain"')).toBeLessThan(chapter.indexOf('<h2'));
   });
 
-  it('shows the fan-out as an example, and every scene that is only an example says so', () => {
-    expect(page).toContain('class="sc fan"');
-    for (const scene of ['fan', 'pairing', 'flame', 'game', 'link', 'flow'])
-      expect(page, scene).toMatch(new RegExp(`class="sc ${scene}"[^>]*>\\s*<p class="eg">An example</p>`));
+  it('never says "an example": the pictures are the real app, and the drawn scenes say nothing of the kind', () => {
+    expect(page).not.toMatch(/an example/i);
+    expect(page).not.toContain('class="eg"');
   });
 
-  it('names the programs that work today, and the early ones as early', () => {
+  it('shows the real app in pictures, light and dark, each with a description and its size', () => {
+    const images = [...page.matchAll(/<img[^>]*src="\/landing\/ui\/[^"]+"[^>]*>/g)].map(match => match[0]);
+    expect(images.length).toBeGreaterThanOrEqual(8);
+    for (const image of images) {
+      expect(image).toMatch(/alt="[^"]{20,}"/);
+      expect(image).toMatch(/width="\d+" height="\d+"/);
+      expect(image).toContain('loading="lazy"');
+    }
+    for (const dark of page.matchAll(
+      /<source media="\(prefers-color-scheme: dark\)" srcset="\/landing\/ui\/([\w-]+)-(390|1280)-dark\.webp"/g,
+    ))
+      expect(page, dark[1]).toContain(`/landing/ui/${dark[1]}-${dark[2]}-light.webp`);
+    expect(page).toContain('class="u-flow"');
+  });
+
+  it('shows the marks of what it works with, the early ones as early, and says whose they are', () => {
     // whitespace between tags is the formatter's business, not the page's
     const tight = page.replace(/\s+>/g, '>').replace(/>\s+</g, '><');
-    expect(tight).toMatch(
-      /<p class="w1"><b>Works with<\/b><span class="chip">Claude Code<\/span><span class="chip">Codex<\/span><span class="chip">Ferretry’s own agent<\/span>/,
-    );
-    expect(tight).toMatch(/<p class="w2"><b>Early<\/b>/);
+    const row = (title: string): string => tight.split(`<b>${title}</b>`)[1]?.split('</ul>')[0] ?? '';
+    for (const name of ['Claude Code', 'Codex', 'Ferretry’s own agent'])
+      expect(row('Works with'), name).toContain(`<span class="nm">${name}</span>`);
     for (const early of ['OpenCode', 'GitHub Copilot', 'Kiro', 'Google Antigravity', 'DeepSeek dsh'])
-      expect(tight).toContain(`<span class="chip">${early}</span>`);
+      expect(row('Early'), early).toContain(`<span class="nm">${early}</span>`);
+    expect(tight).toContain('Names and logos belong to their owners.');
+    expect(tight).not.toMatch(/class="chip"/);
   });
 
   it('says only what 5.0 does today: no big promise, nothing it does not do', () => {

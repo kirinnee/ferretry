@@ -145,7 +145,7 @@
     });
   });
   // Every other scene of the chapters plays once when it comes into view (class "run"); nothing plays under reduced motion.
-  var scenes = document.querySelectorAll('.sc');
+  var scenes = document.querySelectorAll('.sc, .u-flow, .u-pack');
   if (scenes.length && window.IntersectionObserver && !reduced.matches) {
     var watcher = new IntersectionObserver(
       function (entries) {

@@ -45,6 +45,7 @@
     <link rel="stylesheet" href="/landing/landing.css" />
     <link rel="stylesheet" href="/landing/alive.css" />
     <link rel="stylesheet" href="/landing/chapters.css" />
+    <link rel="stylesheet" href="/landing/ui.css" />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -197,109 +198,259 @@
         </div>
       </section>
 
-      <section class="works" aria-labelledby="works-title">
+      <section class="logos" aria-labelledby="works-title">
         <h2 id="works-title" class="vh">What it works with</h2>
-        <p class="w1">
-          <b>Works with</b><span class="chip">Claude Code</span><span class="chip">Codex</span
-          ><span class="chip">Ferretry’s own agent</span>
+        <div class="grp big">
+          <b>Works with</b>
+          <ul>
+            <li class="wide">
+              <span class="tile"><img src="/landing/logos/claude-code.svg" alt="" height="40" /></span
+              ><span class="nm">Claude Code</span>
+            </li>
+            <li>
+              <span class="tile"><img src="/landing/logos/codex.svg" alt="" height="40" /></span
+              ><span class="nm">Codex</span>
+            </li>
+            <li>
+              <span class="tile"><img src="/icons/favicon.svg" alt="" height="40" /></span
+              ><span class="nm">Ferretry’s own agent</span>
+            </li>
+          </ul>
+        </div>
+        <div class="grp">
+          <b>Early</b>
+          <ul>
+            <li>
+              <span class="tile"><img src="/landing/logos/opencode.svg" alt="" height="40" /></span
+              ><span class="nm">OpenCode</span>
+            </li>
+            <li>
+              <span class="tile"><span class="tx">GitHub Copilot</span></span
+              ><span class="nm">GitHub Copilot</span>
+            </li>
+            <li>
+              <span class="tile"><img src="/landing/logos/kiro.svg" alt="" height="40" /></span
+              ><span class="nm">Kiro</span>
+            </li>
+            <li class="wide">
+              <span class="tile"><img src="/landing/logos/antigravity.svg" alt="" height="40" /></span
+              ><span class="nm">Google Antigravity</span>
+            </li>
+            <li class="wide">
+              <span class="tile"><img src="/landing/logos/deepseek.svg" alt="" height="40" /></span
+              ><span class="nm">DeepSeek dsh</span>
+            </li>
+          </ul>
+          <p class="note">Early means it starts and runs, but we have tested it less.</p>
+        </div>
+        <div class="grp">
+          <b>Your provider</b>
+          <ul>
+            <li>
+              <span class="tile"><img src="/landing/logos/zai-glm.svg" alt="" height="40" /></span
+              ><span class="nm">GLM</span>
+            </li>
+            <li>
+              <span class="tile"><span class="tx">Kimi</span></span
+              ><span class="nm">Kimi</span>
+            </li>
+            <li>
+              <span class="tile"><img src="/landing/logos/minimax.png" alt="" height="40" /></span
+              ><span class="nm">MiniMax</span>
+            </li>
+            <li class="wide">
+              <span class="tile"><img src="/landing/logos/openrouter.svg" alt="" height="40" /></span
+              ><span class="nm">OpenRouter</span>
+            </li>
+            <li>
+              <span class="tile"><img src="/landing/logos/vertex-ai.svg" alt="" height="40" /></span
+              ><span class="nm">Vertex AI</span>
+            </li>
+            <li>
+              <span class="tile"><span class="tx">Bedrock</span></span
+              ><span class="nm">Bedrock</span>
+            </li>
+            <li>
+              <span class="tile"><img src="/landing/logos/ollama.png" alt="" height="40" /></span
+              ><span class="nm">Ollama</span>
+            </li>
+            <li>
+              <span class="tile"><span class="tx">and more</span></span
+              ><span class="nm">and more</span>
+            </li>
+          </ul>
+        </div>
+        <p class="legal">
+          Names and logos belong to their owners. Ferretry works with these programs and is not made by them.
         </p>
-        <p class="w2">
-          <b>Early</b><span class="chip">OpenCode</span><span class="chip">GitHub Copilot</span
-          ><span class="chip">Kiro</span><span class="chip">Google Antigravity</span
-          ><span class="chip">DeepSeek dsh</span>
-        </p>
-        <p class="w3">
-          <b>Your provider</b><span class="chip">GLM</span><span class="chip">Kimi</span
-          ><span class="chip">MiniMax</span><span class="chip">DeepSeek</span><span class="chip">OpenRouter</span
-          ><span class="chip">Bedrock</span><span class="chip">Vertex</span><span class="chip">Ollama</span
-          ><span class="chip">and more</span>
-        </p>
-        <p class="w4">Early means it starts and runs, but we have tested it less.</p>
       </section>
 
-      <section class="ch c-pack" id="agents" aria-labelledby="agents-title">
-        <blockquote class="pain">“Five agents, five terminals, and I carry the messages.”</blockquote>
-        <h2 id="agents-title">Your agents in one place, talking to each other.</h2>
-        <p class="lead">
-          Each agent runs as a <b>ferret</b>: its own context, model, subscription and job. A group working on one order
-          is a <b>pack</b>.
-        </p>
-        <div
-          class="sc hub"
-          role="img"
-          aria-label="Four ferrets, each with its own model and account, send each other messages that a person can read: tests fail in the API, I will look, fixed, can you check, checked and looks good."
-        >
-          <svg class="wires" viewBox="0 0 1000 540" preserveAspectRatio="none" aria-hidden="true">
-            <path d="M170 150 C 300 180 330 200 360 215" />
-            <path d="M830 150 C 700 180 670 200 640 215" />
-            <path d="M170 400 C 280 380 300 320 340 262" />
-            <path d="M830 400 C 720 380 700 320 660 262" />
-          </svg>
-          <div class="who w1">
-            <img
-              class="fe"
-              src="/landing/f-think-silver.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="width: 100%"
-            /><span class="tag"><b>Kai · Plan</b><i>Claude Code · strong model</i></span>
-          </div>
-          <div class="who w2">
-            <img
-              class="fe"
-              src="/landing/f-sit-laptop-cinnamon.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="width: 100%"
-            /><span class="tag"><b>Mika · Chores</b><i>Codex · fast model</i></span>
-          </div>
-          <div class="who w3">
-            <img
-              class="fe"
-              src="/landing/f-sit-terminal-teal.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="width: 100%"
-            /><span class="tag"><b>Nova · Tests</b><i>Ferretry’s own agent</i></span>
-          </div>
-          <div class="who w4">
-            <img
-              class="fe"
-              src="/landing/f-sit-browser-plum.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="width: 100%"
-            /><span class="tag"><b>Rex · Review</b><i>Codex · another model</i></span>
-          </div>
-          <div class="cd feed">
-            <small>All messages · you read every one</small>
-            <p class="m m1">
-              <i class="d1"></i><span><b>Kai</b> to <b>Mika</b>: Tests fail in the API.</span>
-            </p>
-            <p class="m m2">
-              <i class="d2"></i><span><b>Mika</b>: I will look.</span>
-            </p>
-            <p class="m m3">
-              <i class="d2"></i><span><b>Mika</b> to <b>Nova</b>: Fixed. Can you check?</span>
-            </p>
-            <p class="m m4">
-              <i class="d3"></i><span><b>Nova</b>: Checked. Looks good.</span>
-            </p>
+      <section class="ch ui c-ui" id="agents" aria-labelledby="agents-title">
+        <div class="u-head">
+          <blockquote class="pain">“Every agent shows its work in its own way.”</blockquote>
+          <h2 id="agents-title">One beautiful app for every terminal coding agent.</h2>
+          <p class="lead">
+            Claude Code and Codex fill a terminal in different ways. In Ferretry the same work looks the same: your
+            message, the tool card, the change.
+          </p>
+        </div>
+        <div class="u-stage">
+          <div
+            class="u-flow"
+            role="group"
+            aria-label="The same task done by Claude Code and by Codex. Each shows its work in its own terminal, and both come out as the same chat in Ferretry."
+          >
+            <div class="u-lane">
+              <p class="u-cap">Claude Code, in its terminal</p>
+              <figure class="u-win u-term">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s1-term-claude-390-dark.webp"
+                    width="390"
+                    height="470"
+                  />
+                  <img
+                    src="/landing/ui/s1-term-claude-390-light.webp"
+                    alt="The terminal of Claude Code after it fixed a login form: it read a file, changed two lines, ran the tests and said it was done."
+                    width="390"
+                    height="470"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+              <span class="u-down" aria-hidden="true"></span>
+              <figure class="u-win u-chat">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s1-chat-claude-390-dark.webp"
+                    width="390"
+                    height="625"
+                  />
+                  <img
+                    src="/landing/ui/s1-chat-claude-390-light.webp"
+                    alt="The same work in Ferretry: a chat with the request, Kai’s answer, a tool card that opens to the change, the test run and the final message."
+                    width="390"
+                    height="625"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+              <p class="u-cap after">The same work in Ferretry</p>
+            </div>
+            <div class="u-lane">
+              <p class="u-cap">Codex, in its terminal</p>
+              <figure class="u-win u-term">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s1-term-codex-390-dark.webp"
+                    width="390"
+                    height="470"
+                  />
+                  <img
+                    src="/landing/ui/s1-term-codex-390-light.webp"
+                    alt="The terminal of Codex after it fixed the same login form: it explored a file, edited two lines, ran the tests and said it was done."
+                    width="390"
+                    height="470"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+              <span class="u-down" aria-hidden="true"></span>
+              <figure class="u-win u-chat">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/s1-chat-codex-390-dark.webp"
+                    width="390"
+                    height="665"
+                  />
+                  <img
+                    src="/landing/ui/s1-chat-codex-390-light.webp"
+                    alt="The same work from Codex in Ferretry: the same kind of chat, with a tool card that opens to the patch, the test run and the final message."
+                    width="390"
+                    height="665"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </figure>
+              <p class="u-cap after">The same work in Ferretry</p>
+            </div>
           </div>
         </div>
-        <ul class="pts">
-          <li><b>Each keeps its own context.</b> Its own model, its own subscription, its own job.</li>
-          <li><b>They message each other.</b> One asks another for a second opinion. You read every word.</li>
-          <li><b>All your computers in one app.</b> Laptop, server, the box under your desk. Your phone too.</li>
-          <li><b>Answers you can see.</b> Pictures, charts and tables instead of walls of text.</li>
+        <ul class="u-feats c3" aria-label="More in the same chat">
+          <li class="u-feat">
+            <figure class="u-win crop" style="--ar: 350/672">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/chat-chart-390-dark.webp"
+                  width="350"
+                  height="927"
+                />
+                <img
+                  src="/landing/ui/chat-chart-390-light.webp"
+                  alt="An answer in the chat that holds a bar chart of tokens used each day of a week, by three ferrets, with the key beneath."
+                  width="350"
+                  height="927"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>Pictures and charts in the answer</h3>
+            <p>Ask how the week went and the answer comes back as a chart, not a wall of text.</p>
+          </li>
+          <li class="u-feat">
+            <figure class="u-win">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/chat-diff-view-390-dark.webp"
+                  width="390"
+                  height="345"
+                />
+                <img
+                  src="/landing/ui/chat-diff-view-390-light.webp"
+                  alt="The diff view of a file called login-form.ts: two lines removed in red and two lines added in green, with line numbers."
+                  width="390"
+                  height="345"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>Every change, as a diff</h3>
+            <p>Open any file a ferret touched and see exactly what changed, line by line.</p>
+          </li>
+          <li class="u-feat">
+            <figure class="u-win">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/chat-diff-files-390-dark.webp"
+                  width="390"
+                  height="324"
+                />
+                <img
+                  src="/landing/ui/chat-diff-files-390-light.webp"
+                  alt="A file list: docs, api.ts, errors.ts, login-form.test.ts with 18 lines added, login-form.ts with 2 added and 2 removed, and README.md."
+                  width="390"
+                  height="324"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>Browse the files</h3>
+            <p>The folder is one tap away, with what each ferret changed marked beside the file.</p>
+          </li>
         </ul>
         <p class="go">
           <a class="btn" href="/get-started/">Connect your first agent</a>
@@ -307,120 +458,195 @@
         </p>
       </section>
 
-      <section class="ch c-fan" id="pack" aria-labelledby="pack-title">
-        <blockquote class="pain">“One agent does one thing at a time, and nobody checks it.”</blockquote>
-        <h2 id="pack-title">Split the work. Run it side by side. Let another model check it.</h2>
-        <div
-          class="sc fan"
-          role="img"
-          aria-label="An example. One order goes to a lead, who splits it into four jobs. Four agents on different programs and models work at once. The reviewer finds a mistake and sends one job back. It is repaired, and everything comes together as Done."
-        >
-          <p class="eg">An example</p>
-          <div class="top">
-            <div class="cd ord"><small>Your order</small><b>Fix the login bug, then get it ready to ship.</b></div>
-            <div class="ld">
-              <img
-                class="fe"
-                src="/landing/f-wave-headset-teal.svg"
-                alt=""
-                width="904"
-                height="1000"
-                loading="lazy"
-              /><span class="say">Four jobs. Let’s go!</span><span class="nm"><b>Kai</b> · lead · Claude Code</span>
+      <section class="ch ui c-ui" id="pack" aria-labelledby="pack-title">
+        <div class="u-head">
+          <blockquote class="pain">“One agent does one thing at a time, and nobody checks it.”</blockquote>
+          <h2 id="pack-title">Not subagents. Sub-ferrets.</h2>
+          <p class="lead">
+            A Claude can start a Codex, or another Claude. Each one is a <b>ferret</b>: a full agent with its own chat,
+            model and job. A group of ferrets on one order is a <b>pack</b>. They message each other, and you can read
+            every word.
+          </p>
+        </div>
+        <div class="u-stage">
+          <div
+            class="u-pack"
+            role="group"
+            aria-label="One lead ferret started two more. The tree shows all three at work, the lead’s chat shows the messages that go between them, and each sub-ferret has its own chat that you can open."
+          >
+            <figure class="u-win u-tree">
+              <picture>
+                <source
+                  media="(max-width: 700px) and (prefers-color-scheme: dark)"
+                  srcset="/landing/ui/pack-tree-canvas-390-dark.webp"
+                  width="358"
+                  height="396"
+                />
+                <source
+                  media="(max-width: 700px)"
+                  srcset="/landing/ui/pack-tree-canvas-390-light.webp"
+                  width="358"
+                  height="396"
+                />
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/pack-tree-canvas-1280-dark.webp"
+                  width="884"
+                  height="284"
+                />
+                <img
+                  src="/landing/ui/pack-tree-canvas-1280-light.webp"
+                  alt="A tree of three ferrets: Kai, the lead, started Nova and Mika. Each card shows what that ferret is doing, its model, what it has cost so far, and how full its memory is. The line on each card is the last thing that ferret reported."
+                  width="884"
+                  height="284"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <p class="u-cap">Kai (Claude Code) started Mika (Codex) and Nova (Claude Code).</p>
+            <div class="u-two">
+              <div class="u-lane">
+                <p class="u-cap">Kai sends the work out. They answer.</p>
+                <figure class="u-win u-chat">
+                  <picture>
+                    <source
+                      media="(prefers-color-scheme: dark)"
+                      srcset="/landing/ui/pack-talk-chat-390-dark.webp"
+                      width="390"
+                      height="759"
+                    />
+                    <img
+                      src="/landing/ui/pack-talk-chat-390-light.webp"
+                      alt="Kai’s chat: the request, then messages that Kai sent to Mika and Nova, and the replies that came back from each, with a link to open their chats."
+                      width="390"
+                      height="759"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </picture>
+                </figure>
+              </div>
+              <div class="u-lane">
+                <p class="u-cap">Open Mika. It has its own chat.</p>
+                <figure class="u-win u-chat">
+                  <picture>
+                    <source
+                      media="(prefers-color-scheme: dark)"
+                      srcset="/landing/ui/pack-sub-chat-390-dark.webp"
+                      width="390"
+                      height="770"
+                    />
+                    <img
+                      src="/landing/ui/pack-sub-chat-390-light.webp"
+                      alt="Mika’s own chat: the message from Kai, Mika’s tool calls, the reply Mika sent back to Kai and a box to write to Mika directly."
+                      width="390"
+                      height="770"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </picture>
+                </figure>
+              </div>
             </div>
           </div>
-          <ol class="lanes">
-            <li class="lane l1" style="--a: 1.2s">
-              <div class="fp">
-                <img class="fe" src="/landing/f-sit-browser-plum.svg" alt="" width="904" height="1000" loading="lazy" />
-              </div>
-              <div class="wh"><b>Find the bug</b><span>Mika · Codex · fast model</span></div>
-              <p class="st">
-                <span class="" style="--a: 0s; --b: 1.2s">waiting</span
-                ><span class="" style="--a: 1.2s; --b: 2.8s">working…</span
-                ><span class="last" style="--a: 2.8s">✓ found it</span>
-              </p>
-            </li>
-            <li class="lane l2" style="--a: 1.6s">
-              <div class="fp">
-                <img
-                  class="fe"
-                  src="/landing/f-sit-laptop-cinnamon.svg"
-                  alt=""
-                  width="904"
-                  height="1000"
-                  loading="lazy"
-                />
-              </div>
-              <div class="wh"><b>Write the fix</b><span>Juno · Claude Code · strong model</span></div>
-              <p class="st">
-                <span class="" style="--a: 0s; --b: 1.6s">waiting</span
-                ><span class="" style="--a: 1.6s; --b: 3.4s">working…</span
-                ><span class="" style="--a: 3.4s; --b: 7.6s">✓ fix written</span
-                ><span class="" style="--a: 7.6s; --b: 8.8s">↩ sent back</span
-                ><span class="last" style="--a: 8.8s">✓ repaired</span>
-              </p>
-            </li>
-            <li class="lane l3" style="--a: 2s">
-              <div class="fp">
-                <img
-                  class="fe"
-                  src="/landing/f-sit-terminal-teal.svg"
-                  alt=""
-                  width="904"
-                  height="1000"
-                  loading="lazy"
-                />
-              </div>
-              <div class="wh"><b>Run the tests</b><span>Nova · Ferretry’s own agent</span></div>
-              <p class="st">
-                <span class="" style="--a: 0s; --b: 2s">waiting</span
-                ><span class="" style="--a: 2s; --b: 4.2s">working…</span
-                ><span class="" style="--a: 4.2s; --b: 9.2s">ran: 1 test fails</span
-                ><span class="last" style="--a: 9.2s">✓ all tests pass</span>
-              </p>
-            </li>
-            <li class="lane l4" style="--a: 2.4s">
-              <div class="fp">
-                <img class="fe" src="/landing/f-think-silver.svg" alt="" width="904" height="1000" loading="lazy" />
-              </div>
-              <div class="wh"><b>Check the work</b><span>Rex · Codex · another model</span></div>
-              <p class="st">
-                <span class="" style="--a: 0s; --b: 5.2s">waiting</span
-                ><span class="" style="--a: 5.2s; --b: 7.2s">reading…</span
-                ><span class="" style="--a: 7.2s; --b: 9.4s">found a mistake</span
-                ><span class="last" style="--a: 9.4s">✓ looks good</span>
-              </p>
-            </li>
-          </ol>
-          <p class="back" aria-hidden="true">
-            <i>↩</i> “The test fails when the name is empty.” Sent back to Juno, who repaired it.
-          </p>
-          <div class="cd done">
-            <b><i aria-hidden="true">✓</i> Done</b>
-            <span>Login bug fixed and checked. Going live waits for your yes.</span>
-            <em><u>Yes, go live</u><u class="no">Not yet</u></em>
-          </div>
-          <button class="btn alt sm" type="button" data-replay hidden>Watch it again</button>
         </div>
-        <ul class="pts">
-          <li>
-            <b>The right model for each job.</b> A strong one plans, a fast one builds, another one reviews. You pick
-            them.
+        <ul class="u-feats c2" aria-label="More in the same pack">
+          <li class="u-feat">
+            <figure class="u-win crop" style="--ar: 390/496">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/pack-model-prompt-390-dark.webp"
+                  width="390"
+                  height="1388"
+                />
+                <img
+                  src="/landing/ui/pack-model-prompt-390-light.webp"
+                  alt="The routing prompt: a short text that says planning and review go to one model, everyday work to another, chores to a small one and a second opinion to a model from a different maker, with the named models listed beneath."
+                  width="390"
+                  height="1388"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>A model for each job</h3>
+            <p>Tell your ferrets which model does planning, which does chores, and which gives a second opinion.</p>
           </li>
-          <li>
-            <b>Your subscriptions work together.</b> One is full? The ferret moves to a login you allowed, or asks you
-            once.
+          <li class="u-feat">
+            <figure class="u-win crop" style="--ar: 390/580">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/login-switch-move-390-dark.webp"
+                  width="390"
+                  height="954"
+                />
+                <img
+                  src="/landing/ui/login-switch-move-390-light.webp"
+                  alt="The settings for moving a ferret to another login when it hits a usage limit: the switch is on, and the logins Kai’s Claude and Nova’s Claude are ticked in order."
+                  width="390"
+                  height="954"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>Another login when one is full</h3>
+            <p>
+              When a login runs out, the ferret moves to another one you chose, in the order you chose. Same chat, same
+              task.
+            </p>
           </li>
-          <li>
-            <b>Somebody watches.</b> The Warden is Ferretry’s watchdog: it finds stuck agents, answers safe questions
-            and restarts dead ones.
+          <li class="u-feat">
+            <figure class="u-win crop" style="--ar: 390/690">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/warden-overview-390-dark.webp"
+                  width="390"
+                  height="1757"
+                />
+                <img
+                  src="/landing/ui/warden-overview-390-light.webp"
+                  alt="The Warden page: counts of what it flagged, moved, cleared and asked about today, and a bar chart of its actions on each day of the week."
+                  width="390"
+                  height="1757"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>A Warden that watches</h3>
+            <p>It looks for stuck ferrets, answers safe questions and restarts the dead ones. You see what it did.</p>
           </li>
-          <li><b>Loops, when you want them.</b> Build, check, repair, until it is right. They start switched off.</li>
+          <li class="u-feat">
+            <figure class="u-win crop" style="--ar: 390/470">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/limits-budgets-390-dark.webp"
+                  width="390"
+                  height="704"
+                />
+                <img
+                  src="/landing/ui/limits-budgets-390-light.webp"
+                  alt="The budget of one login: two bars showing the dollars spent today and this week against the limits, and boxes to set the warning level and the hard limit for each."
+                  width="390"
+                  height="704"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>Limits you set</h3>
+            <p>A budget per day and per week for each login, with a level that warns you and a hard limit.</p>
+          </li>
         </ul>
-        <p class="small">Limits keep your computer usable (on Linux; on a Mac only CPU and disk priority).</p>
         <p class="go">
-          <a class="btn" href="/get-started/">Start a pack</a> <a class="btn alt" href="/app">Open the app</a>
+          <a class="btn" href="/get-started/">Connect your first agent</a>
+          <a class="btn alt" href="/app">Open the app</a>
         </p>
       </section>
 
@@ -441,7 +667,6 @@
             <p class="go"><a class="btn" href="/get-started/">Pair your phone</a></p>
           </div>
           <div class="sc share">
-            <p class="eg">An example</p>
             <figure class="dev laptop">
               <img
                 class="perch"
@@ -532,9 +757,8 @@
         <div
           class="sc pairing"
           role="img"
-          aria-label="An example. Your computer shows a pairing code that works once for two minutes. Your phone enters it. The computer asks for your passkey. The messages between them are sealed, and the relay in the middle cannot read them. A secret card shows a token the agent can use and never sees."
+          aria-label="Your computer shows a pairing code that works once for two minutes. Your phone enters it. The computer asks for your passkey. The messages between them are sealed, and the relay in the middle cannot read them. A secret card shows a token the agent can use and never sees."
         >
-          <p class="eg">An example</p>
           <ol class="steps">
             <li class="cd">
               <small>1 · Your computer</small><b class="code">482 913</b><span>Works once. Two minutes.</span>
@@ -581,15 +805,14 @@
               <li><b>How full are my plans?</b> One look before something big.</li>
             </ul>
             <p class="small">Cost is at API prices. Flame charts for Claude Code and Codex agents.</p>
-            <p class="go"><a class="btn" href="#observe-example">See an example</a></p>
+            <p class="go"><a class="btn" href="#observe-look">See how it looks</a></p>
           </div>
           <div
-            id="observe-example"
+            id="observe-look"
             class="sc flame"
             role="img"
-            aria-label="An example. A flame chart of three agents over one night: bars for working, waiting for tests and waiting for you. Next to it, tokens and cost for each agent, and how full two plans are."
+            aria-label="A flame chart of three agents over one night: bars for working, waiting for tests and waiting for you. Next to it, tokens and cost for each agent, and how full two plans are."
           >
-            <p class="eg">An example</p>
             <div class="cd chart">
               <small>Flame chart · last night</small>
               <div class="row">
@@ -626,7 +849,7 @@
               </p>
             </div>
             <div class="cd cost">
-              <small>Tokens and cost · example numbers</small>
+              <small>Tokens and cost · made-up numbers</small>
               <table>
                 <tr>
                   <th></th>
@@ -675,15 +898,14 @@
               <li><b>Built from plugins.</b> Switch off what you do not need.</li>
               <li><b>Every setting is a file</b> that you or an agent can edit.</li>
             </ul>
-            <p class="go"><a class="btn" href="#change-example">See an example</a></p>
+            <p class="go"><a class="btn" href="#change-look">See how it looks</a></p>
           </div>
           <div
-            id="change-example"
+            id="change-look"
             class="sc game"
             role="img"
-            aria-label="An example drawing: a chat on the left and, next to it, a small game panel a ferret wrote, with an Approve button."
+            aria-label="A drawing: a chat on the left and, next to it, a small game panel a ferret wrote, with an Approve button."
           >
-            <p class="eg">An example</p>
             <div class="cd chat">
               <small>Chat</small>
               <p>Give me a little game beside my chat.</p>
@@ -711,9 +933,8 @@
           <div
             class="sc link"
             role="img"
-            aria-label="An example. A sharing card for a setup called review kit: three files you can read before installing, a line saying it is signed by the publisher, and a note that the secret it needs is mapped to your own, never sent along."
+            aria-label="A sharing card for a setup called review kit: three files you can read before installing, a line saying it is signed by the publisher, and a note that the secret it needs is mapped to your own, never sent along."
           >
-            <p class="eg">An example</p>
             <div class="cd kit">
               <small>Shared setup</small>
               <b>review-kit</b>
@@ -747,9 +968,8 @@
         <div
           class="sc flow"
           role="img"
-          aria-label="An example. A plan splits into three tasks, two done and one running; a question that needs you lands on the agenda; a topic keeps the long job in one place."
+          aria-label="A plan splits into three tasks, two done and one running; a question that needs you lands on the agenda; a topic keeps the long job in one place."
         >
-          <p class="eg">An example</p>
           <div class="cd pl"><small>Plan</small><b>Fix the login bug</b><span>then get it ready to ship</span></div>
           <p class="arr a1" aria-hidden="true">→</p>
           <div class="tasks">
