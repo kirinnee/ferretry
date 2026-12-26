@@ -56,6 +56,9 @@ function sealedFake() {
     onPut: undefined as ((name: string) => void) | undefined,
     /** A put waits for this after its entry is in. */
     hold: undefined as Promise<void> | undefined,
+    /** The next get waits for this (once): a read of the old values that has not written yet. */
+    holdGet: undefined as Promise<void> | undefined,
+    getting: false,
   };
   const gate = (): void => {
     if (control.closed) throw new Error('the Vault is closed');
@@ -68,7 +71,16 @@ function sealedFake() {
       map.set(name, String(value));
       await control.hold;
     },
-    get: async (name: string) => (gate(), map.get(name)),
+    get: async (name: string) => {
+      gate();
+      const held = control.holdGet;
+      if (held !== undefined) {
+        control.holdGet = undefined;
+        control.getting = true;
+        await held;
+      }
+      return map.get(name);
+    },
     getBytes: async (name: string) => (gate(), undefined),
     delete: async (name: string) => (gate(), map.delete(name)),
   } as unknown as SealedDocumentHandle;
@@ -92,6 +104,8 @@ interface Faults {
   holding: boolean;
   /** The run folder cannot be listed. */
   list: boolean;
+  /** This many measurements of where the chat file ends fail with a code. */
+  measure: number;
 }
 
 function world() {
@@ -107,6 +121,7 @@ function world() {
     hold: undefined,
     holding: false,
     list: false,
+    measure: 0,
   };
   const vault = { closed: false };
   const redaction: Redaction = {
@@ -146,6 +161,10 @@ function world() {
       return await (base.list as (...args: unknown[]) => Promise<unknown>)(file);
     }) as StatePort['list'],
     appendAll: (async (file: never, entries: readonly unknown[], name?: string) => {
+      if (entries.length === 0 && faults.measure > 0) {
+        faults.measure -= 1;
+        throw Object.assign(new Error('io'), { code: 'EIO' });
+      }
       if (entries.length > 0) {
         die();
         if (faults.full > 0) {
@@ -773,6 +792,61 @@ describe('a journal that was replaced writes nothing, and a sweep takes nothing 
     );
     await journal.end();
     expect(await journal.addSecrets(['after the end'])).toBe(false);
+  });
+
+  test("U a sealing of the old journal held between its read and its write does not land over the new run's values", async () => {
+    const w = world();
+    const booted = w.boot();
+    const old = (await booted.journals.create(run0, [VALUE])) as Made;
+    let release: () => void = () => undefined;
+    w.sealed.control.holdGet = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const adding = old.addSecrets(['old-added-value']);
+    await until(() => w.sealed.control.getting);
+    const second = booted.journals.create(NEW, [RENEWED]);
+    release();
+    await adding;
+    expect(await second).not.toBe('unavailable');
+    expect(JSON.parse(w.sealed.map.get(FERRET) as string)).toEqual([RENEWED]);
+  });
+
+  test('U an end or a forget that began before a create is over before the create starts, so it cannot take the new run', async () => {
+    const w = world();
+    const booted = w.boot();
+    const old = (await booted.journals.create(run0, [VALUE])) as Made;
+    const [, made] = await Promise.all([old.end(), booted.journals.create(NEW, [RENEWED])]);
+    expect(made).not.toBe('unavailable');
+    const opened = await w.boot().journals.open(FERRET);
+    if (opened.kind !== 'open') throw new Error('not open');
+    expect(opened.journal.run.life).toBe(2);
+    const [, again] = await Promise.all([booted.journals.forget(FERRET), booted.journals.create(run0, [VALUE])]);
+    expect(again).not.toBe('unavailable');
+    const last = await w.boot().journals.open(FERRET);
+    if (last.kind !== 'open') throw new Error('not open');
+    expect(last.journal.run.life).toBe(1);
+  });
+
+  test('U the chat file cannot be measured at the start of a step: the step waits and is in once it can', async () => {
+    const w = world();
+    const journal = (await w.boot().journals.create(run0, [])) as Made;
+    w.faults.measure = 2;
+    await journal.commit([said('x')], placed(3));
+    expect(w.faults.measure).toBe(0);
+    expect(await w.texts()).toEqual(['x']);
+  });
+
+  test('U a step the crash left that cannot be settled at the join reads as closed: nothing is read', async () => {
+    const w = world();
+    const first = w.boot();
+    const journal = (await first.journals.create(run0, [])) as Made;
+    await journal.commit([said('a')], placed(10));
+    w.faults.killAt = w.faults.count + 2;
+    await journal.commit([said('b')], placed(20)).catch(() => undefined);
+    w.faults.killAt = undefined;
+    w.faults.runFile = 1;
+    expect((await w.boot().journals.open(FERRET)).kind).toBe('closed');
+    expect((await w.boot().journals.open(FERRET)).kind).toBe('open');
   });
 
   test('U a run file that cannot be removed leaves the old run as it was, and no new one', async () => {

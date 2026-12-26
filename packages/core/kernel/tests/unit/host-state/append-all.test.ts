@@ -100,6 +100,18 @@ for (const kind of ['host memory', 'host disk', 'test host'] as const) {
   });
 }
 
+test('U appendAll makes the folders above a file that does not exist yet', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'kernel-append-all-fresh-'));
+  try {
+    const port = createStatePort({ home, pluginId: 'demo', files: [Log], fs: createNodeHostFs() });
+    const placed = await port.appendAll(Log, [{ n: 1 }]);
+    expect(placed.offset).toBe(0);
+    expect(await readFile(join(home, 'state/demo/log.jsonl'), 'utf8')).toBe('{"format":1,"n":1}\n');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('U appendAll creates the file for no record at all', async () => {
   const { port, read, cleanup } = await worldOf('host disk');
   try {
