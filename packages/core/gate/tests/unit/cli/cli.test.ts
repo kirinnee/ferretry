@@ -92,6 +92,21 @@ describe('a plugin own audit kinds', () => {
     expect(text).toContain('A Claude connector sign-in was approved');
     expect(text).toContain('by a remote MCP connector');
   });
+
+  test('a press on "Update now" that went through reads "An update was started"; a refused one stays a security record', () => {
+    const records = [
+      { at: '2026-12-26T10:00:00.000Z', event: 'update.started', outcome: 'succeeded', actor: { kind: 'host' } },
+      { at: '2026-12-26T10:00:01.000Z', event: 'security.changed', outcome: 'refused', actor: { kind: 'host' } },
+    ];
+    const text = renderAudit({ records, kept: [], keptTotal: 0, unreadable: 0 } as never);
+    const lines = text.split('\n');
+    expect(text).not.toContain('update.started');
+    expect(lines.filter(line => line.includes('An update was started') && line.includes('succeeded'))).toHaveLength(1);
+    expect(
+      lines.filter(line => line.includes('A security setting was changed') && line.includes('refused')),
+    ).toHaveLength(1);
+    expect(lines.filter(line => line.includes('An update was started'))).toHaveLength(1);
+  });
 });
 
 describe('fy daemon security', () => {

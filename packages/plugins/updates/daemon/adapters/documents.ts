@@ -59,4 +59,10 @@ export class StateUpdatePresses implements UpdatePresses {
   async write(starts: readonly number[]): Promise<void> {
     await this.state.write(UPDATES_PRESSES, { starts: starts.map(at => instantFromEpochMs(at)) });
   }
+
+  /** The port never writes over a damaged file, so it is removed (its own file, holding nothing but these starts) and the count begun again. */
+  async replaceDamaged(starts: readonly number[]): Promise<void> {
+    await this.state.remove(UPDATES_PRESSES);
+    await this.write(starts);
+  }
 }
