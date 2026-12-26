@@ -212,11 +212,13 @@ export function OverlayFrame({
         watch.observe(chat);
         watched = chat;
       }
+      // The sheet is as wide as the whole page column (the chat's lines may be narrower), from the top of the chat's own area.
       const box = chat.getBoundingClientRect();
+      const column = (chat.closest('.fy-main') ?? chat).getBoundingClientRect();
       const next = {
         top: Math.max(0, Math.round(box.top - columns.top)),
-        left: Math.max(0, Math.round(box.left - columns.left)),
-        width: Math.round(box.width),
+        left: Math.max(0, Math.round(column.left - columns.left)),
+        width: Math.round(column.width),
       };
       setChatRect(previous =>
         previous !== null && previous.top === next.top && previous.left === next.left && previous.width === next.width
