@@ -69,6 +69,9 @@ export class AskDesk {
   readonly #noted = new Set<string>();
   /** The tools whose card had an answer on its way when the daemon came back (this life only). */
   readonly #unsure = new Set<string>();
+  /** A tool that finished while no question about it was open, with when (a counter): a question still being made may have lost the race. */
+  readonly #finished = new Map<string, { readonly at: number; readonly status: 'completed' | 'failed' }>();
+  #clock = 0;
 
   constructor(
     private readonly ports: AskDeskPorts,
@@ -145,6 +148,7 @@ export class AskDesk {
 
   async #handle(id: string | number, params: PermissionParams): Promise<void> {
     const epoch = this.#epoch;
+    const arrived = this.#clock;
     const { at, permissions } = this.ports.now();
     const toolTitle = params.toolCall.title ?? params.toolCall.kind ?? 'tool call';
     const chosen = permissions === 'allow-once' ? allowOnce(params) : undefined;
@@ -170,6 +174,17 @@ export class AskDesk {
       // A Stop came while the card was being made, or the request this ask belonged to already ended: nobody is asked.
       await this.#commit({ t: 'closed', at: now.at }, this.#line);
       this.ports.respond(id, CANCELLED);
+      return;
+    }
+    const early = this.#finished.get(held.toolKey);
+    if (early !== undefined && early.at > arrived) {
+      // The tool finished while the card was still being made: the agent went on before it could be asked, so nobody is asked now.
+      this.ports.respond(id, CANCELLED);
+      if (early.status === 'completed') {
+        this.ports.audit({ requestId: held.requestId });
+        this.ports.log.warn('an ACP agent went on without a yes from Ferretry');
+        await this.#commit({ t: 'error', at: now.at, message: WENT_ON_WITHOUT_YES }, this.#line);
+      } else await this.#commit({ t: 'closed', at: now.at }, this.#line);
       return;
     }
     if (!fitsRun(held)) {
@@ -248,6 +263,7 @@ export class AskDesk {
     this.#running.clear();
     this.#noted.clear();
     this.#unsure.clear();
+    this.#finished.clear();
     if (this.#line.length === 0) return;
     this.#line = this.#line.clear();
     this.#later(undefined, this.#line);
@@ -282,7 +298,13 @@ export class AskDesk {
       if (this.#running.size < MAX_TOOLS_SEEN) this.#running.add(toolKey);
       return;
     }
-    if (ask === undefined || (status !== 'completed' && status !== 'failed')) return;
+    if (status !== 'completed' && status !== 'failed') return;
+    if (ask === undefined) {
+      this.#clock += 1;
+      if (this.#finished.size >= MAX_TOOLS_SEEN) this.#finished.clear();
+      this.#finished.set(toolKey, { at: this.#clock, status });
+      return;
+    }
     this.#line = this.#line.settle(ask.request.requestId);
     // An answer that is only SAVED has not gone out yet (it goes after the save, and only if the card is still there): a tool that goes
     // on meanwhile was not given our yes. Only a card whose answer was on its way when the daemon came back may have had it.

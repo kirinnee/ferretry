@@ -589,6 +589,45 @@ describe('an act that comes in while a step is being saved', () => {
   });
 });
 
+describe('a tool that finishes while its question is still being made', () => {
+  test('completed first: the agent went on before it could be asked: alarm, cancelled, and no card is ever shown', async () => {
+    const r = rig();
+    const making = hold(r, 'hold');
+    r.desk.request(1, 'session/request_permission', params('t1'));
+    await tick();
+    r.desk.wentOn('key-t1', 'completed');
+    making.release();
+    await settle(r.desk);
+    expect(r.desk.head).toBeUndefined();
+    expect(r.audits).toEqual(['card-1']);
+    expect(r.log).toContain(`respond 1 ${cancelled}`);
+    expect(r.steps.at(-1)?.event).toMatchObject({ t: 'error', message: WENT_ON_WITHOUT_YES });
+  });
+
+  test('failed first: closed and cancelled, nothing said about a yes; a word that came BEFORE the request does not count', async () => {
+    const r = rig();
+    r.desk.wentOn('key-t1', 'completed');
+    const making = hold(r, 'hold');
+    r.desk.request(1, 'session/request_permission', params('t1'));
+    await tick();
+    r.desk.wentOn('key-t2', 'failed');
+    making.release();
+    await settle(r.desk);
+    // The old "completed" of t1 was before this request: the card is shown.
+    expect(r.desk.head?.requestId).toBe('card-1');
+    r.desk.cancelAll();
+    const again = hold(r, 'hold');
+    r.desk.request(2, 'session/request_permission', params('t2'));
+    await tick();
+    r.desk.wentOn('key-t2', 'failed');
+    again.release();
+    await settle(r.desk);
+    expect(r.desk.head).toBeUndefined();
+    expect(r.audits).toEqual([]);
+    expect(r.log).toContain(`respond 2 ${cancelled}`);
+  });
+});
+
 describe('what a restart leaves behind in the desk', () => {
   const answeringOne = (): SavedAsk => ({
     request: holdRequest(1, 'card-1', params('t1'), 'fake-acp', text => text, 'key-t1'),
