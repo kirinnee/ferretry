@@ -37,6 +37,8 @@ export interface DrivenSighting {
   readonly kind: DrivenKind;
   /** When the wait began, for a wait: it names the wait, so a later wait is a new one. */
   readonly since?: string;
+  /** For a watcher that is gone: the turn the ferret is on, so "Got it" is for that stretch of work and a later turn is told again. */
+  readonly turn?: number;
   /** The time the wait said it would end by. */
   readonly until?: string;
   /** What the ferret said it waits for. */
@@ -104,9 +106,9 @@ export function drivenSightings(
       const wait = byId.get(anomaly.sessionId)?.state.waiting;
       const kind = anomaly.kind as DrivenKind;
       if (kind === 'dead_monitor') {
-        // The turn the watcher is missing in names the stretch of work, so "Got it" is for that stretch and a later turn is told again.
-        const turn = byId.get(anomaly.sessionId)?.state.startedAt;
-        return { sessionId: anomaly.sessionId, kind, ...(turn === undefined ? {} : { since: turn }) };
+        // The turn number names the stretch of work the watcher is missing in; the core writes no turn start time, so none is told.
+        const turn = byId.get(anomaly.sessionId)?.state.turn;
+        return { sessionId: anomaly.sessionId, kind, ...(turn === undefined ? {} : { turn }) };
       }
       if (kind === 'agent_frozen') {
         const seen = lastSignOfLife(byId.get(anomaly.sessionId));
@@ -165,9 +167,10 @@ const shortened = (text: string): string => {
 };
 
 /** The source of the notice of one sighting: a kind, and for a wait the wait itself, so "Got it" is for that wait only. */
-export const drivenRef = (sighting: Pick<DrivenSighting, 'kind' | 'since'>): string => {
+export const drivenRef = (sighting: Pick<DrivenSighting, 'kind' | 'since' | 'turn'>): string => {
   const at = instantMs(sighting.since);
-  return `warden-driven-seen.${sighting.kind}${at === undefined ? '' : `.${at.toString(36)}`}`;
+  const turn = sighting.turn === undefined ? '' : `.t${sighting.turn}`;
+  return `warden-driven-seen.${sighting.kind}${at === undefined ? '' : `.${at.toString(36)}`}${turn}`;
 };
 
 /** The key of an open notice of this file (`f.<ferret>.warden-driven-seen.<kind>…`), to find them again. */
@@ -243,13 +246,10 @@ export function drivenWords(
   }
   return {
     subject: `Cannot see if ${given === undefined ? 'a ferret you drive' : clipName(given, 22)} moves`,
-    why:
-      since === undefined
-        ? 'It shows as working, but the last looks saw nothing of it.'
-        : `It has shown as working since ${since}, but the last looks saw nothing of it.`,
+    why: 'It shows as working, but the last looks saw nothing of it.',
     context: untouched,
     howToResolve:
-      since === undefined
+      sighting.turn === undefined
         ? 'Open it. If it moves, there is nothing to do. If it stands still, restart it from its page.'
         : 'Open it. If it moves, press Got it: that holds for this stretch of work, and a later one is told again. If it stands still, restart it from its page.',
   };

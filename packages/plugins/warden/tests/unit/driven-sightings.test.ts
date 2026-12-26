@@ -441,10 +441,10 @@ describe('telling the owner and taking it back', () => {
   });
 
   it('should tell a ferret whose watcher died AGAIN in a later stretch of work: "Got it" counts for that stretch only', async () => {
-    // Arrange: the same ferret, no live watcher, in two different turns; the owner pressed Got it on the first
-    const lost = (startedAt: string) => [view('d1', { status: 'running', startedAt }, {}, { hasLiveMonitor: false })];
-    const first = drivenSightings(lost(ago(300)), NOW, options)[0] as DrivenSighting;
-    const second = drivenSightings(lost(ago(20)), NOW, options)[0] as DrivenSighting;
+    // Arrange: the same ferret, no live watcher, in two different turns (state as the core writes it: a turn number, no turn start time); the owner pressed Got it on the first
+    const lost = (turn: number) => [view('d1', { status: 'running', turn }, {}, { hasLiveMonitor: false })];
+    const first = drivenSightings(lost(7), NOW, options)[0] as DrivenSighting;
+    const second = drivenSightings(lost(8), NOW, options)[0] as DrivenSighting;
     const h = ports({ [`d1|${drivenRef(first)}`]: 'dismissed' }, []);
 
     // Act
@@ -457,13 +457,19 @@ describe('telling the owner and taking it back', () => {
     should(h.told).eql([{ sessionId: 'd1', sourceRef: drivenRef(second) }]);
   });
 
-  it('should say since when a dead watcher has stood, and that Got it holds for that stretch only', () => {
+  it('should say that Got it holds for that stretch of work only, and tell no time it does not have', () => {
     // Act
-    const words = drivenWords({ sessionId: 'd1', kind: 'dead_monitor', since: ago(90) }, 'alvina');
+    const words = drivenWords({ sessionId: 'd1', kind: 'dead_monitor', turn: 7 }, 'alvina');
 
     // Assert
-    should(words.why).match(/since/u);
+    should(words.why).not.match(/since/u);
     should(words.howToResolve).match(/Got it/u);
+  });
+
+  it('should keep one key for the same turn seen again, and a turn-less ferret keeps the plain key', () => {
+    // Assert
+    should(drivenRef({ kind: 'dead_monitor', turn: 7 })).equal(drivenRef({ kind: 'dead_monitor', turn: 7 }));
+    should(drivenRef({ kind: 'dead_monitor' })).equal('warden-driven-seen.dead_monitor');
   });
 
   it('should count a notice the board refused as nothing told', async () => {
