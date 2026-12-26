@@ -133,36 +133,17 @@
   if (window.requestIdleCallback) window.requestIdleCallback(ready);
   else window.setTimeout(ready, 2500);
 
-  // The swarm story plays when it comes into view, once; "Watch again" plays it again.
-  var swarm = document.querySelector('.swarm .stage');
-  if (swarm) {
-    var play = function () {
-      swarm.classList.remove('run');
-      void swarm.offsetWidth;
-      if (!reduced.matches) swarm.classList.add('run');
-    };
-    var again = document.querySelector('.swarm [data-replay]');
-    if (again) {
-      again.hidden = false;
-      again.addEventListener('click', play);
-    }
-    if (window.IntersectionObserver && !reduced.matches) {
-      var seen = new IntersectionObserver(
-        function (entries) {
-          if (
-            entries.some(function (e) {
-              return e.isIntersecting;
-            })
-          ) {
-            seen.disconnect();
-            play();
-          }
-        },
-        { threshold: 0.45 },
-      );
-      seen.observe(swarm);
-    }
-  }
+  // A scene with a "Watch it again" button plays once when it comes into view, and again on the button.
+  document.querySelectorAll('.sc [data-replay]').forEach(function (button) {
+    var scene = button.closest('.sc');
+    if (!scene || reduced.matches) return;
+    button.hidden = false;
+    button.addEventListener('click', function () {
+      scene.classList.remove('run');
+      void scene.offsetWidth;
+      scene.classList.add('run');
+    });
+  });
   // Every other scene of the chapters plays once when it comes into view (class "run"); nothing plays under reduced motion.
   var scenes = document.querySelectorAll('.sc');
   if (scenes.length && window.IntersectionObserver && !reduced.matches) {
