@@ -292,6 +292,9 @@ const WORKER_REFUSAL = 'The browser could not do that.';
 const WORKER_SILENCE =
   'The browser did not answer in time. It may still have done it: look at the page before trying again.';
 
+/** The refusals of a launch on ANOTHER computer: a handler turns its failure into one of these before {@link guarded} sees it. */
+const remoteLaunchRefusals = new WeakSet<object>();
+
 /** Every failure a handler of this file can end in, as the transport's own refusal (never masked here: see {@link guarded}). */
 export function refusalOf(error: unknown): unknown {
   if (error instanceof BrowserControlError) return refusal(error);
@@ -308,7 +311,9 @@ export function refusalOf(error: unknown): unknown {
       upstream_failed: 502,
     } as const
   )[error.code];
-  return new ApiError(status, error.message, error.code);
+  const refused = new ApiError(status, error.message, error.code);
+  if (error.remote) remoteLaunchRefusals.add(refused);
+  return refused;
 }
 
 /** Translates a browser session's refusal into the transport's, unmasked: {@link guarded} masks it on its way out. */
@@ -330,7 +335,7 @@ export function guarded<Call, Answer>(
     try {
       return await handler(call);
     } catch (error) {
-      throw await maskedRefusal(redaction, asNoChrome(error, refusalOf(error), noChrome));
+      throw await maskedRefusal(redaction, asNoChrome(refusalOf(error), noChrome));
     }
   };
 }
@@ -339,9 +344,11 @@ export function guarded<Call, Answer>(
  * A launch refused for want of a browser, when the look made right now (`noChrome`: the launch's own look, no program named) finds no
  * Chrome here, carries its own code: the same words and status, so only a panel that knows the code does more.
  */
-function asNoChrome(failure: unknown, refused: unknown, noChrome: (() => boolean) | undefined): unknown {
-  const remote = failure instanceof BrowserSessionError && failure.remote;
-  return refused instanceof ApiError && refused.code === 'launch_failed' && !remote && noChrome?.() === true
+function asNoChrome(refused: unknown, noChrome: (() => boolean) | undefined): unknown {
+  return refused instanceof ApiError &&
+    refused.code === 'launch_failed' &&
+    !remoteLaunchRefusals.has(refused) &&
+    noChrome?.() === true
     ? new ApiError(refused.status, refused.message, BROWSER_NO_CHROME_CODE)
     : refused;
 }
