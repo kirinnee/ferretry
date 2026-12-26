@@ -10,7 +10,8 @@ jobs:
     timeout-minutes: 45
     env:
       FY_RELAY_DIRECTORY_ORIGIN: 'off'
-      X: 6e391bc0d5c3e0bfbe984870357b90aa1956f785
+      J: dbbf3251f733e55552e0f3d3723b800ec5ac4829
+      L: 776642d9de79c58629adca995097d3e5a67a7021
       R: git+https://github.com/kirinnee/ferretry?ref=rebuild/preview
     steps:
       - name: Nix
@@ -34,16 +35,18 @@ jobs:
           echo 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf
           systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
           systemctl --user show-environment | grep FY_RELAY
-      - name: Install the build with the button, under the real address
+      - name: The live version, with an older date, under the real address
         run: |
-          git init -q ~/mirror
-          git -C ~/mirror fetch -q https://github.com/kirinnee/ferretry "$X"
-          du -sh ~/mirror/.git
-          git -C ~/mirror checkout -q --detach "$X"
-          W=$(( $(git -C ~/mirror show -s --format=%ct "$X") + 600 ))
-          export GIT_AUTHOR_NAME=walk GIT_AUTHOR_EMAIL=walk@example.invalid GIT_COMMITTER_NAME=walk GIT_COMMITTER_EMAIL=walk@example.invalid GIT_AUTHOR_DATE="$W +0000" GIT_COMMITTER_DATE="$W +0000"
-          echo "Y=$(git -C ~/mirror commit-tree "$X^{tree}" -p "$X" -m 'walk: a newer build')" >>"$GITHUB_ENV"
-          git -C ~/mirror update-ref refs/heads/rebuild/preview "$X"
+          git clone -q --filter=blob:none --no-checkout https://github.com/kirinnee/ferretry ~/mirror
+          git -C ~/mirror fetch -q origin "$L" "$J"
+          git -C ~/mirror checkout -q --detach "$L"
+          git -C ~/mirror checkout -q --detach "$J"
+          export GIT_AUTHOR_NAME=walk GIT_AUTHOR_EMAIL=walk@example.invalid GIT_COMMITTER_NAME=walk GIT_COMMITTER_EMAIL=walk@example.invalid
+          O=$(GIT_AUTHOR_DATE=2026-12-26T12:00:00Z GIT_COMMITTER_DATE=2026-12-26T12:00:00Z git -C ~/mirror commit-tree "$L^{tree}" -m 'walk: live, older date')
+          Y=$(git -C ~/mirror commit-tree "$J^{tree}" -p "$O" -m 'walk: tonight')
+          echo "O=$O" >>"$GITHUB_ENV"
+          echo "Y=$Y" >>"$GITHUB_ENV"
+          git -C ~/mirror update-ref refs/heads/rebuild/preview "$O"
           git config --global url."file://$HOME/mirror".insteadOf https://github.com/kirinnee/ferretry
           date -u +%T
           nix profile add --refresh "$R#v5" 2>&1 | tail -3
@@ -52,22 +55,29 @@ jobs:
           fy daemon install 2>&1 | tail -3 || true
           fy plugin on board || true
           fy plugin on topics || true
-          fy daemon status | head -8
-      - name: Press
+          fy daemon status | head -4
+      - name: Press, then back
         run: |
           cat >/tmp/door.sh <<'X'
           T=$(find ~/.ferretry -maxdepth 3 -name 'admin-token*' | head -1)
           curl -sS --max-time 20 -X "$1" -H "Authorization: Bearer $(cat "$T")" -H 'content-type: application/json' ${2:+-d "$2"} http://127.0.0.1:7457/v1/update-door 2>/dev/null
           X
-          press() { B=$(date +%s); bash /tmp/door.sh POST '{}'; echo; down=0; for i in $(seq 1 200); do sleep 2; G=$(bash /tmp/door.sh GET) || { down=$((down+2)); continue; }; case "$G" in *'"running":false'*) break ;; esac; done; echo "after $(( $(date +%s) - B )) s, no answer for about $down s: $G"; R=$(find ~/.ferretry/state -name report.json | head -1); jq -r '.outcome+": "+.message' "$R"; nix profile list --json | jq -r '.elements.v5.url' | sed 's/.*rev=//'; systemctl --user show -p MainPID --value fyd; }
-          echo "door before:"; bash /tmp/door.sh GET; echo
-          fy update --check || true
-          echo "== nothing newer"; press
+          on() { r=$(nix profile list --json | jq -r '.elements.v5.url' | sed 's/.*rev=//'); case "$r" in "$O"*) echo "== on LIVE" ;; "$Y"*) echo "== on TONIGHT" ;; *) echo "== on $r" ;; esac; fy daemon status | head -1; }
+          press() { B=$(date +%s); bash /tmp/door.sh POST '{}'; echo; down=0; for i in $(seq 1 300); do sleep 2; G=$(bash /tmp/door.sh GET) || { down=$((down+2)); continue; }; case "$G" in *'"running":false'*) break ;; esac; done; echo "after $(( $(date +%s) - B )) s, no answer for about $down s: $G"; R=$(find ~/.ferretry/state -name report.json | head -1); jq -r '.outcome+": "+.message' "$R"; }
+          on
+          (cd ~/.ferretry/config && find . -type f ! -path './.schema/*' | sort | xargs sha256sum) >/tmp/settings.txt
           git -C ~/mirror update-ref refs/heads/rebuild/preview "$Y"
-          echo "== a newer build, $Y"; press
-          git -C ~/mirror update-ref refs/heads/rebuild/preview "$X"
-          echo "== an older one: must stay"; press
+          for i in 1 2 3; do case "$(bash /tmp/door.sh GET)" in *'"behind":true'*) break ;; esac; sleep 65; done
+          echo "door before: $(bash /tmp/door.sh GET)"
+          press
+          on
+          (cd ~/.ferretry/config && find . -type f ! -path './.schema/*' | sort | xargs sha256sum) | diff /tmp/settings.txt - && echo "settings the same"
           fy plugin list | grep -E '^(board|agenda|topics|loops) '
           fy config check | tail -1
           fyd --check 2>&1 | grep -a -E '^(voice|webrtc) ' || true
-          journalctl --user -u fyd --no-pager 2>/dev/null | grep -c -i ' error ' || true
+          echo "errors in the log: $(journalctl --user -u fyd --no-pager 2>/dev/null | grep -c -i ' error ' || true)"
+          echo "a press with nothing newer: $(bash /tmp/door.sh POST '{}')"
+          echo "== the way back"
+          printf '\n' | bash ~/mirror/scripts/release/nix-update.sh back v5 2>&1 | tail -1
+          on
+          test "$(nix profile list --json | jq -r '.elements.v5.url' | sed 's/.*rev=//' | cut -c1-40)" = "$O"
