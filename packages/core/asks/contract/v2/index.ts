@@ -2,6 +2,7 @@
  * `@ferretry/core-asks/contract/v2`: AsksApi v2, the one Asks API. The barrel `../index.ts` holds only the agenda snapshot
  * and its helpers (until G1b), and does not re-export this.
  */
+export * from './answer-right.ts';
 export * from './answers.ts';
 export * from './api.ts';
 export * from './authority.ts';
