@@ -426,17 +426,40 @@
   margin-top: auto;
 }
 /* ONE TO THREE ANSWERS RIGHT ON THE BOX: a phone shares its width between them, a big screen gives each the width of its words, at the left. */
+/* The same edges as the box under them (the chat's own gutters, `.fy-chat-input__column`). */
+.fy-ask-reply {
+  --ask-dock-gutter: var(--flow-1, 4px);
+}
+@media (min-width: 640px) {
+  .fy-ask-reply {
+    --ask-dock-gutter: 16px;
+  }
+}
+.fy-ask-reply > .fy-page-strip {
+  margin-inline: var(--ask-dock-gutter);
+}
+/* They touch the box: its own room above it is theirs. */
+.fy-dock-answers:not([data-measure]) ~ * .fy-chat-input {
+  padding-top: 0;
+}
+/* OVER ITS OWN CHAT the item's box stands exactly where the chat's stands: no room of the sheet's or the page's own around it, nothing jumps. */
+.fy-overlay--over-chat .fy-overlay__body:has(.fy-ask-page) {
+  padding: 0;
+}
+.fy-overlay--over-chat .fy-ask-reply {
+  padding: 0;
+}
 .fy-dock-answers {
   display: flex;
   gap: var(--gap-sm);
   min-width: 0;
   margin: 0;
-  padding: 0 0 6px;
+  padding: 0 var(--ask-dock-gutter) 6px;
   border: 0;
 }
 .fy-dock-answers[data-measure] {
   height: 0;
-  padding: 0;
+  padding-block: 0;
   overflow: hidden;
   visibility: hidden;
 }
@@ -462,7 +485,7 @@
   background: var(--accent);
 }
 .fy-dock-note:not(:empty) {
-  padding-block: var(--gap-xs);
+  padding: var(--gap-xs) var(--ask-dock-gutter);
 }
 /* What each answer means, in the item, when its button stands on the box. */
 .fy-ask-said {
@@ -472,6 +495,10 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.fy-ask-said .fy-ask-choice__mark {
+  padding: 0;
+  border: 0;
 }
 .fy-ask-said > li {
   display: flex;

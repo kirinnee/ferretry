@@ -614,6 +614,22 @@ export function LiveMarkdownEditor({
       if (latest.current.markers === 'hidden') paint(rendered.current ?? '', caret.current);
     };
 
+    // FOCUS THAT COMES BACK WITHOUT A PRESS (an overlay over the page was closed) keeps the caret where it was, as a textarea does: Chrome
+    // puts it at the start of an editable document, and the next words would land before the old ones. A press places its own caret.
+    let pressed = false;
+    const onMouseDown = (): void => {
+      pressed = true;
+    };
+    const onPressEnd = (): void => {
+      pressed = false;
+    };
+    const onFocus = (): void => {
+      if (!pressed && !composing.current) select(element, caret.current.start, caret.current.end);
+    };
+
+    element.addEventListener('focus', onFocus);
+    element.addEventListener('mousedown', onMouseDown);
+    doc.addEventListener('mouseup', onPressEnd, true);
     element.addEventListener('beforeinput', onBeforeInput);
     element.addEventListener('input', onInput);
     element.addEventListener('compositionstart', onCompositionStartNative);
@@ -621,6 +637,9 @@ export function LiveMarkdownEditor({
     element.addEventListener('blur', onBlur);
     doc.addEventListener('selectionchange', onSelectionChange);
     return () => {
+      element.removeEventListener('focus', onFocus);
+      element.removeEventListener('mousedown', onMouseDown);
+      doc.removeEventListener('mouseup', onPressEnd, true);
       element.removeEventListener('beforeinput', onBeforeInput);
       element.removeEventListener('input', onInput);
       element.removeEventListener('compositionstart', onCompositionStartNative);
