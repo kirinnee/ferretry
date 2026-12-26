@@ -28,6 +28,9 @@
   overscroll-behavior: contain;
   scroll-padding-block: 4rem 1rem;
   background: var(--surface);
+  /* The chat's soft edge: where words run under the answers or the message box they fade. At rest the padding below the last word fills it. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
 }
 /* The topic and the X stay in reach while the words scroll under them, on the sheet's own paper. */
 .fy-ask-head {
@@ -84,6 +87,12 @@
   overflow-wrap: break-word;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+/* A phone's line holds half as many words, so there it is three lines (natalie, 2026-12-26). */
+@media (max-width: 767.98px) {
+  .fy-ask-head__words {
+    -webkit-line-clamp: 3;
+  }
 }
 .fy-ask-head__title[data-whole] .fy-ask-head__words {
   -webkit-line-clamp: none;
@@ -425,13 +434,100 @@
   min-width: 0;
   margin-top: auto;
 }
+/* ONE TO THREE ANSWERS RIGHT ON THE BOX: a phone shares its width between them, a big screen gives each the width of its words, at the left. */
+/* The same edges as the box under them (the chat's own gutters, `.fy-chat-input__column`). */
+.fy-ask-reply {
+  --ask-dock-gutter: var(--flow-1, 4px);
+}
+@media (min-width: 640px) {
+  .fy-ask-reply {
+    --ask-dock-gutter: 16px;
+  }
+}
+.fy-ask-reply > .fy-page-strip {
+  margin-inline: var(--ask-dock-gutter);
+}
+/* They touch the box: its own room above it is theirs. */
+.fy-dock-answers:not([data-measure]) ~ * .fy-chat-input {
+  padding-top: 0;
+}
+/* OVER ITS OWN CHAT the item's box stands exactly where the chat's stands: no room of the sheet's or the page's own around it, nothing jumps. */
+.fy-overlay--over-chat .fy-overlay__body:has(.fy-ask-page) {
+  padding: 0;
+}
+.fy-overlay--over-chat .fy-ask-reply {
+  padding: 0;
+}
+/* A phone's keyboard makes the sheet take the whole screen: the box keeps its edges then too. */
+@media (max-width: 767.98px) {
+  .fy-overlay__body .fy-ask-reply.fy-ask-reply {
+    padding: 0;
+  }
+}
+.fy-dock-answers {
+  display: flex;
+  gap: var(--gap-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0 var(--ask-dock-gutter) 6px;
+  border: 0;
+}
+.fy-dock-answers[data-measure] {
+  height: 0;
+  padding-block: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.kt-btn.fy-dock-answer {
+  flex: 0 1 auto;
+  gap: var(--gap-sm);
+  min-width: 7.5rem;
+  max-width: 20rem;
+  height: 36px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.fy-dock-answer__label {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-strong);
+}
+.fy-dock-answer__pick {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.fy-dock-note:not(:empty) {
+  padding: var(--gap-xs) var(--ask-dock-gutter);
+}
+/* What each answer means, in the item, when its button stands on the box. */
+.fy-ask-said {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-ask-said .fy-ask-choice__mark {
+  padding: 0;
+  border: 0;
+}
+.fy-ask-said > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* The box says itself whom the reply goes to ("Reply to <ferret>…"). The ferret's model, effort and quota stay under it as in the chat (the owner, 2026-12-26). */
 .fy-ask-reply [data-about-ask='on'] {
   display: none;
 }
-/* The line that leads to the ferret's asks says nothing new under one of them; and a panel with nothing to say takes no room, so the
-   options come up sooner. */
-.fy-ask-reply .fy-panel:is(:empty, :has(> .fy-agenda-chip-row)) {
+/* A panel with nothing to say takes no room, so the options come up sooner. */
+.fy-ask-reply .fy-panel:empty {
   display: none;
 }
 @media (max-width: 639.98px) {
@@ -460,12 +556,16 @@
   .fy-ask-reply {
     padding: var(--gap-xs) var(--gap-sm);
   }
-  /* THE MESSAGE BOX IS ONE LINE until somebody types: attach, the mic, the words and send in one row, however narrow the row. */
-  .fy-ask-reply
-    .fy-composer[data-composer-layout='phone'][data-composer-empty]
-    .fy-composer-row
-    .fy-composer-dock[data-composer-dock] {
-    flex-direction: row;
+  /* 8 px between an answer and the box, so that nobody answers who means Send. */
+  .fy-dock-answers:not([data-measure]) {
+    padding-bottom: 8px;
+  }
+  .kt-btn.fy-dock-answer {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    height: 44px;
+    min-height: 44px;
   }
   .fy-ask-page__title {
     font-size: var(--text-md);

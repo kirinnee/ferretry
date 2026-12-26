@@ -86,7 +86,7 @@ const mount = async (
       draftStore={new DaemonDraftStore(new Memory())}
       ferretId="s1"
       {...(uploadAttachment === undefined ? {} : { uploadAttachment })}
-      {...(onFormSend === undefined ? {} : { allowEmptySend: true, onFormSend })}
+      {...(onFormSend === undefined ? {} : { onFormSend })}
     />
   );
   const tree = render(withStore ? store.provide(composer) : composer);

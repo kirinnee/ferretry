@@ -79,6 +79,23 @@
 }
 /* The notice with a way out (speech-install-offer.tsx): the sentence, a progress bar while installing, and the buttons, stacked so
    a phone's width never clips the long "Install speech (699 MB) on <machine>" label. */
+/* Over an agenda item (talk-notices.tsx): it stands on the place of the running strip, over the item's words. */
+.fy-voice-notice-over {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  background: var(--surface);
+  border-radius: var(--radius-control);
+}
+.fy-voice-notice-over::before {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: var(--flow-3, 12px);
+  background: linear-gradient(to top, var(--surface), transparent);
+  content: '';
+  pointer-events: none;
+}
 .fy-voice-mode-notice--offer {
   align-items: stretch;
   flex-direction: column;
