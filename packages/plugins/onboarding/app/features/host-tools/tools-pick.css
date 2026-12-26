@@ -1,0 +1,24 @@
+/**
+ * THE CALM TOOLS LIST: one list, no group titles. A row is name, what it is for and where it comes from, and the tick: on a WIDE page those
+ * are ONE line (the name's column is fixed so the words line up); on a phone they stay two (name over the words). The width is the list's
+ * own (a container), not the window's, so the first-run page and Settings both get it.
+ */
+.fy-tp {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+@container (min-width: 32rem) {
+  .fy-tp [data-tools-picks] .fy-cl__text {
+    align-items: baseline;
+    column-gap: 12px;
+    display: grid;
+    grid-template-columns: 11.5rem minmax(0, 1fr);
+  }
+  .fy-tp [data-tools-picks] .fy-cl__row {
+    min-height: 0;
+    padding-block: 8px;
+  }
+}

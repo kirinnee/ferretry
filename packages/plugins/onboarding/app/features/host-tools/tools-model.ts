@@ -8,7 +8,6 @@ import {
   type InstallJob,
   type JobTool,
   type ToolId,
-  type ToolNeed,
   type ToolRow,
   type ToolsView,
 } from '../../../contract/index.ts';
@@ -66,12 +65,6 @@ export function titleOf(view: ToolsView, phase: Phase = 'idle', failed = 0): str
   return missing === 1 ? 'One tool is missing' : 'A few tools are missing';
 }
 
-/** Whether the machine still lacks tmux: no ferret can start without it. */
-export const lacksTmux = (view: ToolsView): boolean =>
-  view.tools.some(row => row.id === 'tmux' && row.state === 'missing');
-
-export const NO_TMUX_WORDS = 'Without tmux no ferret can start yet.';
-
 /** The one line under the heading: only what is true for this machine. Nothing for a failed install (the rows say why). */
 export function lineOf(view: ToolsView, phase: Phase = 'idle', machine?: string): string | undefined {
   if (phase === 'running') return 'This can take a few minutes. You can leave this page; it goes on.';
@@ -88,18 +81,12 @@ export function lineOf(view: ToolsView, phase: Phase = 'idle', machine?: string)
   const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row));
   if (tickable && byHand)
     return 'Ferretry can get some of them for you. For the rest it shows one line to run in your own terminal.';
-  if (tickable) return 'Ferretry gets them for you.';
+  // Nothing is said under the heading while Ferretry can get them: the list says it all.
+  if (tickable) return undefined;
   if (view.manager === 'none')
     return 'Ferretry does not know which package manager this computer uses. Install these yourself, then press Check again.';
   return `Open a terminal on ${machine ?? 'this computer'} and paste this line, then press Check again.`;
 }
-
-/** The group heading each need is listed under. */
-export const GROUP_WORDS: Readonly<Record<ToolNeed, string>> = {
-  required: 'Needed to start ferrets',
-  recommended: 'Recommended',
-  extra: 'Extras',
-};
 
 export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
   waiting: 'Waiting',
@@ -108,12 +95,20 @@ export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
   failed: 'Not installed',
 };
 
-/** The word on a row of a tool that is not there and nothing was pressed for it yet. */
-export const MISSING_WORD = 'Not installed';
+/**
+ * The rows of the ONE list, in the page's order: every tool that is here (it says "Installed", no tick) and every missing one Ferretry can
+ * get (a tick). `extras` picks the extras (gh, jq), which stand in one closed line apart; a missing tool only a terminal line can get is
+ * not in it (it has its own line below).
+ */
+export const listedRows = (view: ToolsView, extras: boolean): readonly ToolRow[] =>
+  view.tools.filter(row => (row.need === 'extra') === extras && (row.state === 'present' || isTickable(row)));
 
-/** The tickable tools of one need, in the page's order. */
-export const rowsOfNeed = (view: ToolsView, need: ToolNeed): readonly ToolRow[] =>
-  view.tools.filter(row => row.need === need && isTickable(row));
+/** Where a tool comes from, in a word or two, said on its row: Chrome from Google's own source, the rest from the way chosen. */
+export function sourceOf(view: ToolsView, row: ToolRow, viaNix: boolean): string {
+  if (row.id === 'chrome') return 'Google';
+  if (viaNix) return 'Nix';
+  return { apt: 'apt', dnf: 'dnf', brew: 'Homebrew', nix: 'Nix', none: '' }[view.manager];
+}
 
 /** The tools that only have a line for the person's own terminal, with that line. */
 export function byHandRows(

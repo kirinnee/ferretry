@@ -24,12 +24,19 @@ import {
 } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { byHandAll, type InstallJob, type JobTool, type ToolId, type ToolsView } from '../../../contract/index.ts';
+import {
+  byHandAll,
+  type InstallJob,
+  type JobTool,
+  type ToolId,
+  type ToolRow as MachineRow,
+  type ToolsView,
+} from '../../../contract/index.ts';
+import './tools-pick.css';
 import {
   byHandPlan,
   COULD_NOT_READ,
   failedIds,
-  GROUP_WORDS,
   initialTicks,
   isRunning,
   JOB_WORDS,
@@ -42,17 +49,15 @@ import {
   SUDO_LINE,
   TIMED_OUT_WORDS,
   wrongPasswordWords,
-  MISSING_WORD,
-  lacksTmux,
+  listedRows,
+  sourceOf,
   lineOf,
   mainLabel,
-  NO_TMUX_WORDS,
   type Phase,
   phaseOf,
   pressIds,
   RESTARTED_WORDS,
   RUN_BY_HAND_THEN_AGAIN,
-  rowsOfNeed,
   showsInFirstRun,
   titleOf,
   type ToolsRead,
@@ -60,7 +65,17 @@ import {
   whatRuns,
 } from './tools-model.ts';
 
+/** The Nix choice drawn on top of the list (Custom): a tick box with its own line. Absent: no box, the list says apt, dnf or Homebrew. */
+export interface NixChoice {
+  readonly ticked: boolean;
+  readonly onChange: (on: boolean) => void;
+  readonly title: string;
+  readonly line: string;
+}
+
 export interface ToolsListProps {
+  /** Where the programs come from when the box is ticked: said on each row ("from Nix"). */
+  readonly nix?: NixChoice;
   /** The first-run step host. Absent in Settings. */
   readonly step?: StepHost | undefined;
   /** Reads the machine's tools and the install job (one call of the daemon's route). Rejects when the machine did not answer. */
@@ -110,9 +125,11 @@ function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
             <p className="m-0 text-cell text-fg">{row.title}</p>
             {row.value === undefined || row.value === '' ? null : <p className="m-0 text-meta text-fg">{row.value}</p>}
           </div>
-          <Badge tone={TONE[row.state]} className="shrink-0">
-            {row.state === 'missing' ? MISSING_WORD : JOB_WORDS[row.state]}
-          </Badge>
+          {row.state === 'missing' ? null : (
+            <Badge tone={TONE[row.state]} className="shrink-0">
+              {JOB_WORDS[row.state]}
+            </Badge>
+          )}
         </li>
       ))}
     </ul>
@@ -122,7 +139,7 @@ function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
 /** While the machine says a pause stands (or a read failed), the page asks again this often until it says the pause is over. */
 const PAUSE_RETRY_MS = 5000;
 
-export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck }: ToolsListProps): ReactNode {
+export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck, nix }: ToolsListProps): ReactNode {
   const [result, setResult] = useState<ToolsRead | undefined>();
   const [ticked, setTicked] = useState<readonly ToolId[]>([]);
   const [job, setJob] = useState<InstallJob | undefined>();
@@ -463,30 +480,22 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
               : (tool.why ?? use(tool.id)),
           state: tool.state,
         }));
-  // Settings lists what is installed too, with the same word, as a list.
-  const installedRows: readonly ToolRow[] =
-    step !== undefined || job !== undefined
-      ? []
-      : view.tools
-          .filter(row => row.state === 'present')
-          .map(row => ({ id: row.id, title: row.label, value: row.use, state: 'here' as const }));
-  const pickGroups = (['required', 'recommended', 'extra'] as const).flatMap(need => {
-    const rows = rowsOfNeed(view, need);
-    return rows.length === 0
-      ? []
-      : [
-          {
-            id: need,
-            label: GROUP_WORDS[need],
-            options: rows.map(row => ({
-              id: row.id,
-              title: row.label,
-              value: row.use,
-              status: 'not-installed' as const,
-            })),
-          },
-        ];
-  });
+  // ONE list, no group titles: a tool that is here says "Installed" and has no tick, a missing one has what it is for, where it comes from and
+  // a tick. No chip says "Not installed". The extras (gh, jq) stand apart in one closed line. First run and Settings draw the same list.
+  const optionOf = (row: MachineRow) =>
+    row.state === 'present'
+      ? { id: row.id, title: row.label, value: row.use, status: 'ready' as const, statusLabel: 'Installed', disabled: true }
+      : {
+          id: row.id,
+          title: row.label,
+          value: [row.use, sourceOf(view, row, nix?.ticked === true)].filter(word => word !== '').join(' · from '),
+        };
+  const mainRows = listedRows(view, false);
+  const extraRows = listedRows(view, true);
+  const pickIds = (rows: readonly MachineRow[]): ReadonlySet<string> => new Set(rows.map(row => row.id));
+  /** A choice list changed: its own ticks are replaced, the other list's stay. */
+  const tickFrom = (rows: readonly MachineRow[], ids: readonly string[]): void =>
+    setTicked(old => [...old.filter(id => !pickIds(rows).has(id)), ...(ids as readonly ToolId[])]);
   // ONE line for everything a person must run by hand before a press (no label; it is said once, in the heading's line). After a
   // press, each tool that did not work keeps its own line, named.
   const plan = byHandPlan(view);
@@ -606,24 +615,51 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           />
         </div>
       ) : null}
-      {lacksTmux(view) && phase !== 'running' ? (
-        <p className="m-0 text-cell text-warn" data-tools-no-tmux="">
-          {NO_TMUX_WORDS}
-        </p>
-      ) : null}
       {jobRows !== undefined ? <ToolRows rows={jobRows} /> : null}
       {handRows.length === 0 ? null : <ToolRows rows={handRows} />}
-      {jobRows === undefined && pickGroups.length > 0 ? (
-        <ChoiceList
-          label="Tools"
-          mode="many"
-          value={ticked}
-          onChange={ids => setTicked(ids as readonly ToolId[])}
-          groups={pickGroups}
-          disabled={pressing}
-        />
+      {jobRows === undefined && (nix !== undefined || mainRows.length > 0 || extraRows.length > 0) ? (
+        <div className="fy-tp" data-tools-pick="">
+          {nix === undefined ? null : (
+            <ChoiceList
+              label="How to install"
+              mode="many"
+              value={nix.ticked ? ['nix'] : []}
+              onChange={ids => nix.onChange(ids.includes('nix'))}
+              groups={[{ id: 'how', label: 'How', options: [{ id: 'nix', title: nix.title, value: nix.line }] }]}
+              disabled={pressing}
+            />
+          )}
+          {mainRows.length === 0 ? null : (
+            <div data-tools-picks="">
+              <ChoiceList
+                label="Tools"
+                mode="many"
+                value={ticked}
+                onChange={ids => tickFrom(mainRows, ids)}
+                groups={[{ id: 'tools', label: 'Tools', options: mainRows.map(optionOf) }]}
+                disabled={pressing}
+              />
+            </div>
+          )}
+          {extraRows.length === 0 ? null : (
+            <details className="min-w-0" data-tools-extras="">
+              <summary className="cursor-pointer text-cell text-muted">
+                Extras: {extraRows.map(row => row.label).join(', ')}
+              </summary>
+              <div className="mt-2" data-tools-picks="">
+                <ChoiceList
+                  label="Extras"
+                  mode="many"
+                  value={ticked}
+                  onChange={ids => tickFrom(extraRows, ids)}
+                  groups={[{ id: 'extras', label: 'Extras', options: extraRows.map(optionOf) }]}
+                  disabled={pressing}
+                />
+              </div>
+            </details>
+          )}
+        </div>
       ) : null}
-      {installedRows.length === 0 ? null : <ToolRows rows={installedRows} />}
       {said === undefined ? null : (
         <p className="m-0 text-cell text-err" role="alert" data-tools-said="">
           {said}
