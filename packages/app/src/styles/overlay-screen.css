@@ -19,6 +19,8 @@
 /* OVER ITS OWN CHAT (version 4's look): the sheet covers only the chat's messages and box, below the chat's head and tabs; those stay in sight, and a
    press on them (or anywhere beside the sheet) closes the item through the scrim. */
 .fy-overlay--over-chat .fy-overlay__scrim {
+  /* Also on a phone, where the scrim is otherwise away: the head and tabs are in sight, so a press on them must reach it. */
+  display: block;
   background: transparent;
 }
 .fy-overlay--over-chat .fy-overlay__panel {
