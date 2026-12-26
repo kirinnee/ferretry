@@ -75,7 +75,7 @@ describe('V2: a too-short turn that scores as the caller is held, and joined wit
     await r.talk(400);
     expect(r.sent).toHaveLength(2);
     expect(r.sent[1]).toContain('okay so');
-    expect(r.sendIds[1]).toBe(`spk123:${last?.turn}`);
+    expect(r.sendIds[1]).toBe(`spk123-${last?.turn}`);
   });
 
   test('the held words are not sent when the stream ends first, and not offered back to be sent', async () => {

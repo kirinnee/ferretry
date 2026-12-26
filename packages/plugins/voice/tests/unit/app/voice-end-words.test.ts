@@ -39,7 +39,7 @@ describe('ending a call says what happened to the last words', () => {
   });
 
   test('(b) a draft that has its send id: the message is on its way and the call ends in silence', () => {
-    const store = call([draft({ final: true, sendId: 'vm-1:1' })]);
+    const store = call([draft({ final: true, sendId: 'vm-1-1' })]);
     store.end('ferret-1');
     expect(store.get('ferret-1')).toMatchObject({ active: false, notice: null });
   });
@@ -61,7 +61,7 @@ describe('ending a call says what happened to the last words', () => {
 
   test('both kinds at once say "not sent" (the worse one); an earlier send id does not hide an open draft', () => {
     const store = call([
-      draft({ turn: 1, final: true, sendId: 'vm-1:1' }),
+      draft({ turn: 1, final: true, sendId: 'vm-1-1' }),
       draft({ turn: 2, final: true }),
       draft({ turn: 3 }),
     ]);
@@ -76,7 +76,7 @@ describe('ending a call says what happened to the last words', () => {
     const sending = call([draft({ final: true })]);
     sending.end('ferret-1', 'This ferret is stopped.');
     expect(sending.get('ferret-1').notice).toBe(`This ferret is stopped. ${MAY_NOT}`);
-    const quiet = call([draft({ final: true, sendId: 'vm-1:1' })]);
+    const quiet = call([draft({ final: true, sendId: 'vm-1-1' })]);
     quiet.end('ferret-1', 'Something else.');
     expect(quiet.get('ferret-1').notice).toBe('Something else.');
   });
