@@ -104,6 +104,9 @@ describe('compareForms — what counts as a changed form', () => {
       should(verdict.same).equal(false);
       should(verdict).match({ reason });
       should(verdict).not.have.property('unchecked');
+      // Only a NEW thing is marked as added; a changed or missing old thing never is. Same verdict (same: false) either way.
+      if (name.startsWith('a new ')) should(verdict).match({ added: true });
+      else should(verdict).not.have.property('added');
     });
   }
 });
@@ -118,5 +121,8 @@ describe('compareLooks — a look that was not made never passes', () => {
       unchecked: true,
     });
     should(compareLooks(BEFORE, ok)).deepEqual({ same: true });
+    should(compareLooks(undefined, ok)).not.have.property('added');
+    should(compareLooks({ unreadable: 'EACCES' }, ok)).not.have.property('added');
+    should(compareLooks(BEFORE, { ok: false, why: 'x' })).not.have.property('added');
   });
 });
