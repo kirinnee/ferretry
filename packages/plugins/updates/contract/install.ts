@@ -47,6 +47,8 @@ export interface InstallFacts {
   readonly platform: 'darwin' | 'linux' | (string & {});
   /** The `nix profile` element whose store paths contain the resolved path, when one does. */
   readonly nixProfileElement?: string | undefined;
+  /** Where that element came from (`nix profile list --json` `originalUrl`), when the list says. A fact only: the method does not carry it. */
+  readonly nixProfileOriginalUrl?: string | undefined;
   /** Whether the user's nix profile is a home-manager generation (`home-manager-path` element). */
   readonly homeManagerProfile?: boolean | undefined;
   /** Whether the launched path's symbolic-link chain passes through a `home-manager-path` store path. */
@@ -390,7 +392,11 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
 // Reading `nix profile list --json`
 // ---------------------------------------------------------------------------------------------------
 
-const NixProfileElementSchema = z.looseObject({ storePaths: z.array(z.string()).optional() });
+// A malformed `originalUrl` reads as none: it must never spoil the rest of the list.
+const NixProfileElementSchema = z.looseObject({
+  storePaths: z.array(z.string()).optional(),
+  originalUrl: z.string().optional().catch(undefined),
+});
 const NixProfileListSchema = z.looseObject({
   elements: z.union([z.record(z.string(), NixProfileElementSchema), z.array(NixProfileElementSchema)]),
 });
@@ -399,6 +405,8 @@ const NixProfileListSchema = z.looseObject({
 export interface NixProfileFacts {
   /** The element whose store paths lead to the executable, as `nix profile upgrade` names it. */
   readonly element?: string | undefined;
+  /** Where that element came from, when the list says (the newer shape; an older list or the array shape gives none, never a guess). */
+  readonly originalUrl?: string | undefined;
   /** Whether the profile is a home-manager generation. */
   readonly homeManager: boolean;
 }
@@ -428,8 +436,50 @@ export function parseNixProfileList(value: unknown, candidates: readonly string[
     candidates.some(path => path === storePath || path.startsWith(`${storePath}/`));
   const isHomeManager = ([name, entry]: [string, z.infer<typeof NixProfileElementSchema>]): boolean =>
     name === 'home-manager-path' || (entry.storePaths ?? []).some(isHomeManagerPath);
-  const element = entries.find(entry => !isHomeManager(entry) && (entry[1].storePaths ?? []).some(holds))?.[0];
-  return { element, homeManager: entries.some(isHomeManager) };
+  const found = entries.find(entry => !isHomeManager(entry) && (entry[1].storePaths ?? []).some(holds));
+  const originalUrl = found?.[1].originalUrl;
+  return {
+    element: found?.[0],
+    ...(originalUrl === undefined ? {} : { originalUrl }),
+    homeManager: entries.some(isHomeManager),
+  };
+}
+
+const PREVIEW_REPOSITORY = 'kirinnee/ferretry';
+const PREVIEW_REF = 'rebuild/preview';
+
+/**
+ * Whether a profile entry follows the preview build: this repository AND `ref=rebuild/preview`, in the two forms Nix writes.
+ *  - `git+https://github.com/kirinnee/ferretry?ref=rebuild/preview` (seen on a real computer; other query keys may stand beside the
+ *    ref in any order, and the slash may be written `%2F`),
+ *  - `github:kirinnee/ferretry/rebuild/preview` (by reading, not seen).
+ * Another repository, another ref, a pinned `rev`, a login or a port in the address, or a text that does not parse is false: it is
+ * parsed, never searched for a word.
+ */
+export function followsPreview(originalUrl: string | undefined): boolean {
+  if (originalUrl === undefined) return false;
+  const where = originalUrl.indexOf('?');
+  if (originalUrl.startsWith('github:')) {
+    if (originalUrl.includes('#')) return false;
+    const query = new URLSearchParams(where === -1 ? '' : originalUrl.slice(where + 1));
+    if (query.has('rev') || query.has('ref')) return false;
+    try {
+      const path = (where === -1 ? originalUrl : originalUrl.slice(0, where)).slice('github:'.length);
+      return path.split('/').map(decodeURIComponent).join('/') === `${PREVIEW_REPOSITORY}/${PREVIEW_REF}`;
+    } catch {
+      return false;
+    }
+  }
+  let url: URL;
+  try {
+    url = new URL(originalUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'git+https:' || url.hostname !== 'github.com' || url.port !== '' || url.hash !== '')
+    return false;
+  if (url.username !== '' || url.password !== '' || url.pathname !== `/${PREVIEW_REPOSITORY}`) return false;
+  return url.searchParams.getAll('ref').join('\n') === PREVIEW_REF && !url.searchParams.has('rev');
 }
 
 // ---------------------------------------------------------------------------------------------------
