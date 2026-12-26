@@ -36,6 +36,8 @@ export interface ToolsSystemDeps {
   readonly spawn: Pick<SpawnPort, 'run' | 'start'>;
   /** The owner's home folder, for the fonts kept there. */
   readonly home: () => string;
+  /** The name of the account the daemon runs as (default: the system's answer, which throws for an account with no entry). */
+  readonly user?: () => string;
 }
 
 export function toolsSystem(deps: ToolsSystemDeps): {
@@ -48,7 +50,7 @@ export function toolsSystem(deps: ToolsSystemDeps): {
     who: () => {
       let user = '';
       try {
-        user = userInfo().username;
+        user = (deps.user ?? (() => userInfo().username))();
       } catch {
         // an account the system cannot name: the field says so by saying nothing of the user
       }

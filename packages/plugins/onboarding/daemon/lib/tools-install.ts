@@ -16,7 +16,7 @@
  */
 import type { InstallJob, JobTool, ToolId, ToolsView } from '../../contract/index.ts';
 import { TOOL_IDS } from '../../contract/index.ts';
-import { addDuration, epochMs, type Instant, instantFromEpochMs, isBefore, minutes } from '@ferretry/std';
+import { addDuration, epochMs, type Instant, isBefore, minutes } from '@ferretry/std';
 import { byHandOf, commandOf, needsRoot, scriptFor } from './tool-recipes.ts';
 import type { Privilege } from './tools-read.ts';
 
@@ -40,7 +40,7 @@ export interface ToolsInstallDeps {
    */
   start(program: string, args: readonly string[], stdin?: Uint8Array): InstallChild;
   /** The daemon's clock: the pause after three wrong passwords is counted here, not in the page. */
-  now?(): Instant;
+  now(): Instant;
   /** Reads the machine again (the same reading `GET /v1/onboarding/tools` makes). */
   read(): Promise<ToolsView>;
   privilege(): Promise<Privilege>;
@@ -120,7 +120,7 @@ export class ToolsInstaller {
   constructor(private readonly deps: ToolsInstallDeps) {}
 
   private now(): Instant {
-    return this.deps.now?.() ?? instantFromEpochMs(Date.now());
+    return this.deps.now();
   }
 
   /** The running job, or the last one that finished; `undefined` before the first press. */

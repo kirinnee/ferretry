@@ -1,10 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ChildHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { instantFromEpochMs } from '@ferretry/std';
-import { type FreshDaemon, startFreshDaemon } from '../../../runtimes/tests/support/fresh-daemon.ts';
 import { toolsSystem } from '../../daemon/adapters/tools-system.ts';
 import type { HostProbe } from '../../daemon/lib/host-tools.ts';
 import { ToolsInstaller } from '../../daemon/lib/tools-install.ts';
@@ -18,8 +17,8 @@ setDefaultTimeout(120_000);
  * package manager). No real package is ever installed. A MARKER password is typed; then the test looks everywhere a password could be
  * left: the child's own `/proc` entries while it runs (arguments, environment), the whole home, the log and the answers.
  *
- *   1. the real installer and the real system adapter over a REAL child process (always run);
- *   2. a REAL `fyd` on an empty home, where the machine has apt (a machine with Nix has no field, so there it only says so).
+ * It is the real installer and the real system adapter over a REAL child process. (A whole daemon is not started here: on a computer with
+ * Nix it would show no field and never start sudo, and another package's test support may not be imported.)
  */
 const MARKER = 'MARKER-pw-7f3a91c2';
 
@@ -168,34 +167,5 @@ describe('a marker password through the real installer and a real child', () => 
         await readTools({ probe, privilege: system.privilege, who: system.who, fonts: system.fonts }),
       ]),
     ).not.toContain(MARKER);
-  });
-});
-
-describe('a real daemon says the field is there only where sudo asks on an apt machine', () => {
-  let daemon: FreshDaemon;
-  beforeAll(async () => {
-    daemon = await startFreshDaemon({ withoutClaude: true });
-    await writeExecutable(path.join(daemon.bin, 'apt-get'), '#!/bin/sh\nexit 0\n');
-    await writeExecutable(path.join(daemon.bin, 'sudo'), FAKE_SUDO(path.join(daemon.root, 'sudo.pid')));
-  });
-  afterAll(async () => {
-    await daemon?.stop();
-  });
-
-  it('answers the field (or, on a Nix computer, no field and the line); never the marker', async () => {
-    const view = await daemon.call('GET', '/v1/onboarding/tools');
-    expect(view.status).toBe(200);
-    if (view.json.manager === 'apt') expect(view.json.password).toBeDefined();
-    else expect(view.json.password).toBeUndefined();
-    const press = await daemon.call('POST', '/v1/onboarding/tools/install', { tools: ['tmux'], password: MARKER });
-    expect(press.status).toBeLessThan(500);
-    expect(JSON.stringify([view.json, press.json])).not.toContain(MARKER);
-    await Bun.sleep(5000);
-    for (const file of await everything(daemon.home)) {
-      const bytes = await readFile(file).catch(() => Buffer.alloc(0));
-      expect(Buffer.from(bytes).includes(MARKER), file).toBe(false);
-    }
-    expect(daemon.logs()).not.toContain(MARKER);
-    expect(JSON.stringify((await daemon.call('GET', '/v1/audit')).json)).not.toContain(MARKER);
   });
 });

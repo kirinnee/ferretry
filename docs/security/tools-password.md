@@ -29,8 +29,6 @@ press**.
 
 A marker-password test (`tests/sit/tools-password.sit.test.ts`) runs the real installer and the real system adapter over a REAL
 child process with a stand-in `sudo`, types a made-up password, and searches the child's `/proc` entries, the folders it ran in, the
-answers and the security-log entries for it. The same file also starts a real daemon with a stand-in `sudo` and `apt-get` and says
-the same of its home, log and answers; **on a computer with Nix that daemon shows no password field and never starts sudo** (Nix wins:
-it only says the line), so there that half proves only that nothing leaks and not the field. The real sudo's own words (sudo,
-sudo-rs, Debian, Fedora) were asked on real systems and are held by rows of `tools-install.test.ts`.
-Agent programs still never use sudo ([account model §8.6](../design/account-model.md)).
+answers and the security-log entries for it. It does **not** start a whole daemon: on a computer with Nix a daemon shows no field and
+never starts sudo, so such a test would prove only that nothing leaks, not the field. What the real `sudo` and `sudo-rs` say (Ubuntu
+24.04 and 26.04, Debian 13, Fedora 43) is held by rows of `tools-install.test.ts`.
