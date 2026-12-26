@@ -397,17 +397,12 @@ button.fy-receipt {
   top: 50%;
   transform: translateY(-50%);
 }
-.fy-message-user:has(> .fy-agenda-msg) .fy-message-more:focus-visible,
+/* On hover and while anything in the row has focus (a touch screen without a long-press menu, an iPhone, reaches the menu this way). */
+.fy-message-user:has(> .fy-agenda-msg):hover .fy-message-more,
+.fy-message-user:has(> .fy-agenda-msg):focus-within .fy-message-more,
 .fy-message-user:has(> .fy-agenda-msg) .fy-message-more[aria-expanded='true'] {
   opacity: 1;
   pointer-events: auto;
-}
-/* Where there is no hover (a phone) they never lie over the ticks: the long press opens the same menu. */
-@media (hover: hover) {
-  .fy-message-user:has(> .fy-agenda-msg):hover .fy-message-more {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 /* A finger still gets 44px: an invisible hit area laid over the small mark, so the line keeps its
    height. The same move `.kt-content` makes for a tool row's chevron (`@ferretry/app` ui/design-system.css). */
