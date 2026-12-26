@@ -48,14 +48,28 @@ function setup(options: {
   /** What the child says on stderr. */
   readonly stderr?: string;
   readonly now?: () => Instant;
+  /** A pipe that breaks in the middle (stdout / stderr), a start that throws, an audit that cannot be written, a machine that stops answering after the press. */
+  readonly brokenStdout?: boolean;
+  readonly brokenStderr?: boolean;
+  readonly startThrows?: boolean;
+  readonly auditThrows?: boolean;
+  readonly readFailsAfterPress?: boolean;
 }) {
   const box = machine({ 'apt-get': '/usr/bin/apt-get', ...options.programs });
   const runs: Run[] = [];
   const audits: unknown[] = [];
   const privilege = async () => options.privilege ?? 'free';
+  let reads = 0;
+  const broken = (): ReadableStream<Uint8Array> =>
+    new ReadableStream({
+      pull() {
+        throw new Error('the pipe broke');
+      },
+    });
   const installer = new ToolsInstaller({
     now: options.now ?? (() => instantFromEpochMs(1_800_000_000_000)),
     start: (program, args, stdin): InstallChild => {
+      if (options.startThrows === true) throw new Error('could not start');
       runs.push({
         program,
         args,
@@ -63,14 +77,22 @@ function setup(options: {
         buffer: stdin,
       });
       return {
-        stdout: textStream(options.script(box.programs)),
-        stderr: textStream([options.stderr ?? 'E: noise a package manager prints\n']),
+        stdout: options.brokenStdout === true ? broken() : textStream(options.script(box.programs)),
+        stderr:
+          options.brokenStderr === true
+            ? broken()
+            : textStream([options.stderr ?? 'E: noise a package manager prints\n']),
         exited: Promise.resolve(options.exit ?? 0),
       };
     },
-    read: async (): Promise<ToolsView> => await readTools({ probe: box.probe, privilege }),
+    read: async (): Promise<ToolsView> => {
+      reads += 1;
+      if (options.readFailsAfterPress === true && reads > 1) throw new Error('the machine did not answer');
+      return await readTools({ probe: box.probe, privilege });
+    },
     privilege,
     audit: async entry => {
+      if (options.auditThrows === true) throw new Error('the log cannot be written');
       audits.push(entry);
     },
   });
@@ -272,6 +294,55 @@ describe('the install job', () => {
       expect(job.refused).toBeUndefined();
       expect(job.tools[0]?.why).toContain('did not let the install start');
       expect(job.tools[0]?.byHand).toBe('sudo apt-get install -y tmux');
+    });
+  });
+
+  describe('a broken world never stops an install and never lies', () => {
+    test('a stderr pipe that breaks ends that reading only; the machine is read again and decides', async () => {
+      const { installer } = setup({
+        brokenStderr: true,
+        script: programs => {
+          programs.tmux = '/usr/bin/tmux';
+          return ['@@begin\n', '@@ok tmux\n'];
+        },
+      });
+      const job = await finished(installer, await installer.start(['tmux'], BY));
+      expect(states(job)).toEqual({ tmux: 'here' });
+    });
+
+    test('a stdout pipe that breaks: the install is judged by looking at the machine, and the tool that is not there did not install', async () => {
+      const { installer } = setup({ brokenStdout: true, script: () => [] });
+      const job = await finished(installer, await installer.start(['tmux'], BY));
+      expect(states(job)).toEqual({ tmux: 'failed' });
+    });
+
+    test('a child that cannot start: every tool is looked at again and says it did not get the install', async () => {
+      const { installer } = setup({ startThrows: true, script: () => [] });
+      const job = await finished(installer, await installer.start(['tmux'], BY));
+      expect(states(job)).toEqual({ tmux: 'failed' });
+      expect(job.tools[0]?.byHand).toBe('sudo apt-get install -y tmux');
+    });
+
+    test('a machine that stops answering after the press: it says it could not tell, with the line', async () => {
+      const { installer } = setup({
+        readFailsAfterPress: true,
+        script: () => ['@@begin\n', '@@start tmux\n', '@@ok tmux\n'],
+      });
+      const job = await finished(installer, await installer.start(['tmux'], BY));
+      expect(states(job)).toEqual({ tmux: 'failed' });
+      expect(job.tools[0]?.why).toBe('Ferretry could not tell whether it is here.');
+    });
+
+    test('a security log that cannot be written never stops the install', async () => {
+      const { installer } = setup({
+        auditThrows: true,
+        script: programs => {
+          programs.tmux = '/usr/bin/tmux';
+          return ['@@begin\n', '@@ok tmux\n', '@@end\n'];
+        },
+      });
+      const job = await finished(installer, await installer.start(['tmux'], BY));
+      expect(states(job)).toEqual({ tmux: 'here' });
     });
   });
 
