@@ -128,6 +128,8 @@ export function PhoneTitleBar() {
       >
         <Menu aria-hidden="true" size={20} />
       </button>
+      {/* A page inside Settings puts its way back here ("‹ Logins", pages.tsx): the bar's own name then stands aside. */}
+      <span className="fy-phone-title__back" data-slot="phone-title-back" />
       {/* The bar's name is the page's h1 only where the page draws none of its own. */}
       <Title as={pageHasH1 ? 'p' : 'h1'} className="fy-phone-title__text">
         {named.title}
