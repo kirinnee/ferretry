@@ -175,8 +175,8 @@ export function chromeSentence(
   scope: { readonly agent: boolean; readonly ferret: string } | undefined,
   question: ChromeAsked | undefined,
 ): string | undefined {
-  const launch =
-    (error instanceof BrowserSessionError ? !error.remote : error instanceof BrowserTransportError) &&
-    error.code === 'launch_failed';
+  // A launch on ANOTHER computer (a remote identity) says nothing about this computer's Chrome.
+  const here = (error instanceof BrowserSessionError && !error.remote) || error instanceof BrowserTransportError;
+  const launch = here && error.code === 'launch_failed';
   return launch && scope?.agent === true ? question?.asked(scope.ferret) : undefined;
 }
