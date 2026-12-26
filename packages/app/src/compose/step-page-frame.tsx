@@ -158,7 +158,7 @@ export function StepPageFrame({
                 <Ferret className="fy-spf__ferret" pose={next.busy === true ? 'think' : pose} />
               )}
             </header>
-            {line === undefined ? null : <p className="fy-spf__line">{line}</p>}
+            {line === undefined || line === '' ? null : <p className="fy-spf__line">{line}</p>}
             <aside className="fy-spf__demo" aria-hidden="true" data-step-demo="" ref={setSlot}>
               {demo}
             </aside>
