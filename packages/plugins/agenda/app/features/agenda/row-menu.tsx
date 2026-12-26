@@ -112,7 +112,8 @@ export function useRowMenu({
   const later = (row: AskRow, until: Date | null): Promise<void> =>
     act(row, async () => {
       const when = until?.toISOString() ?? null;
-      if (row.type !== 'agenda') return await laterAct(runtime, daemon, row, undefined, when);
+      // The row is gone at the press; the menu waits for the machine's word, so a refusal is said on the row that came back.
+      if (row.type !== 'agenda') return await (await laterAct(runtime, daemon, row, undefined, when)).outcome;
       const round = await readAgendaRound(runtime.client, row.id);
       if (round === undefined) throw new Error('The item could not be read.');
       if (when !== null && !roundIsOpen(round)) throw new Error('That round is not open any more.');
@@ -122,7 +123,7 @@ export function useRowMenu({
         await runtime.store.refresh(daemon, runtime.client);
         throw new Error('It was rewritten meanwhile. Look at it again first.');
       }
-      const outcome = await laterAct(runtime, daemon, row, { round, again: false }, when);
+      const outcome = await (await laterAct(runtime, daemon, row, { round, again: false }, when)).outcome;
       // A round's own reply is not the outbox's: the lists are read again here.
       await runtime.store.refresh(daemon, runtime.client);
       return outcome;

@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
+import { forgetKept, peekKept, putKept } from '../../../app/hooks/use-kept.ts';
 import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';
 import { AskStore } from '../../../app/lib/ask-store.ts';
@@ -89,9 +90,9 @@ describe('giving an answer', () => {
 describe('a refusal', () => {
   test('puts the ask back where it was with the daemon’s own words, and reads the lists again', async () => {
     const t = await setup();
-    t.world.daemon.answer = { status: 409, code: 'ask_changed', message: 'The ask changed.' };
+    t.world.daemon.answer = { status: 409, code: 'refused', message: 'The ask changed.' };
     const refused = await t.answers.give(D, row(1), { action: 'dismiss', id: 'A1' }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ status: 409, code: 'ask_changed', message: 'The ask changed.' });
+    expect(refused).toMatchObject({ status: 409, code: 'refused', message: 'The ask changed.' });
     expect(t.ids()).toEqual(['A1', 'A2']);
     expect(t.posts()).toHaveLength(1);
     // The ask is reread through the lists, not by the refusal itself.
@@ -114,6 +115,148 @@ describe('a refusal', () => {
     await expect(giving).rejects.toMatchObject({ status: 403 });
     expect(t.ids()).toEqual(['A1', 'A2']);
     expect(t.answered).toEqual(['daemon-a']);
+  });
+});
+
+describe('an answer whose screen goes on at once', () => {
+  const agenda = row(1, { type: 'agenda' });
+  const KEY = 'daemon-a/A1/words';
+  const drafts = { [KEY]: 'not yet, the roof first' };
+  const reply = { type: 'got-it' } as const;
+
+  test('is done when it is on this device, not when the machine has answered', async () => {
+    const t = await setup([agenda, row(2)]);
+    let open!: () => void;
+    const held = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    t.world.daemon.routes = { 'POST /v1/agendas/:id/answer': () => held.then(() => ({ answered: true })) };
+    putKept(t.store, KEY, drafts[KEY] ?? '');
+    const posting = t.answers.reply(D, agenda, { etag: 'A1.v1' }, reply, drafts);
+    // In the frame of the press, before anything was awaited.
+    expect(t.ids()).toEqual(['A2']);
+    const posted = await posting;
+    expect(posted.kept).toBe(true);
+    expect(t.answers.onItsWay(D, 'A1')).toBe(true);
+    expect(peekKept(t.store, KEY)).toBe('not yet, the roof first');
+    open();
+    expect(await posted.outcome).toBe('sent');
+    expect(t.posts()).toHaveLength(1);
+    expect(t.posts()[0]).toMatchObject({ params: { id: 'A1' }, body: { etag: 'A1.v1', reply } });
+    expect(t.posts()[0]?.headers?.['x-fy-request-id']).toMatch(/\S+/);
+    // The machine has it: only now the words leave this device.
+    expect(peekKept(t.store, KEY)).toBe('');
+    expect(t.answers.onItsWay(D, 'A1')).toBe(false);
+    expect(t.answered).toEqual(['daemon-a']);
+  });
+
+  test('keeps words that were written after it went', async () => {
+    const t = await setup([agenda]);
+    putKept(t.store, KEY, 'something newer');
+    await (await t.answers.reply(D, agenda, { etag: 'A1.v1' }, reply, drafts)).outcome;
+    expect(peekKept(t.store, KEY)).toBe('something newer');
+    forgetKept(t.store, KEY);
+  });
+
+  test.each([
+    ['ask_changed', 'This changed after you answered. Look at it again.'],
+    ['closed', 'This question is already closed.'],
+    ['forbidden', 'No.'],
+  ])('comes back with its words when the machine says %s, and says why', async (code, message) => {
+    const t = await setup([agenda, row(2)]);
+    t.world.daemon.answer = { status: 409, code, message: 'No.' };
+    const posted = await t.answers.reply(D, agenda, { etag: 'A1.v1' }, reply, drafts);
+    await expect(posted.outcome).rejects.toMatchObject({ code, message });
+    expect(t.ids()).toEqual(['A1', 'A2']);
+    expect(peekKept(t.store, KEY)).toBe('not yet, the roof first');
+    expect(t.answers.refusalOf(D, 'A1')?.message).toBe(message);
+    expect(t.answers.refusalOf(D, 'A2')).toBeUndefined();
+    // Answered again: the old line goes, and the new answer is another request.
+    t.world.daemon.answer = { status: 200 };
+    const again = await t.answers.reply(D, agenda, { etag: 'A1.v2' }, reply, drafts);
+    expect(t.answers.refusalOf(D, 'A1')).toBeUndefined();
+    expect(await again.outcome).toBe('sent');
+    const ids = t.posts().map(each => each.headers?.['x-fy-request-id']);
+    expect(new Set(ids).size).toBe(2);
+    expect(peekKept(t.store, KEY)).toBe('');
+  });
+
+  test('keeps a line that broke as an answer on its way, under the same request id', async () => {
+    const t = await setup([agenda]);
+    t.world.daemon.answer = { status: 503 };
+    const posted = await t.answers.reply(D, agenda, { etag: 'A1.v1' }, reply);
+    await flush();
+    expect(t.answers.onItsWay(D, 'A1')).toBe(true);
+    expect(t.ids()).toEqual([]);
+    t.world.daemon.answer = { status: 200 };
+    await t.answers.outbox.drainAll();
+    expect(await posted.outcome).toBe('sent');
+    expect(new Set(t.posts().map(each => each.headers?.['x-fy-request-id'])).size).toBe(1);
+  });
+
+  test('says maybe when the machine cannot say what became of it', async () => {
+    const t = await setup([agenda]);
+    t.world.daemon.answer = { status: 409, code: 'outcome_unknown' };
+    expect(await (await t.answers.reply(D, agenda, { etag: 'A1.v1' }, reply)).outcome).toBe('maybe');
+  });
+
+  test('never takes the words of a secret prompt, and hides nothing for them', async () => {
+    const secret = row(1, { type: 'input' });
+    const t = await setup([secret]);
+    await expect(t.answers.reply(D, secret, { etag: 'A1.v1' }, reply)).rejects.toThrow('input form');
+    expect(t.ids()).toEqual(['A1']);
+    expect(t.answers.outbox.snapshot()).toEqual([]);
+  });
+
+  test('over a closed browser: the item stays out of the lists, and goes out once', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const before = await setup([agenda, row(2)], backend);
+    before.world.daemon.answer = { status: 503 };
+    putKept(before.store, KEY, drafts[KEY] ?? '');
+    await before.answers.reply(D, agenda, { etag: 'A1.v1' }, reply, drafts);
+    await flush();
+    before.answers.outbox.stop();
+
+    const after = await setup([agenda, row(2)], backend);
+    after.world.daemon.answer = { status: 503 };
+    await after.answers.start();
+    expect(after.ids()).toEqual(['A2']);
+    after.world.daemon.answer = { status: 200 };
+    await after.answers.outbox.drainAll();
+    await flush();
+    expect(after.answers.onItsWay(D, 'A1')).toBe(false);
+    const ids = [...before.posts(), ...after.posts()].map(each => each.headers?.['x-fy-request-id']);
+    expect(new Set(ids).size).toBe(1);
+    expect(peekKept(after.store, KEY)).toBe('');
+  });
+
+  test('over a closed browser, and then refused: the words are back, and the item with them', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const before = await setup([agenda], backend);
+    before.world.daemon.answer = { status: 503 };
+    await before.answers.reply(D, agenda, { etag: 'A1.v1' }, reply, drafts);
+    await flush();
+    before.answers.outbox.stop();
+
+    const after = await setup([agenda], backend);
+    after.world.daemon.answer = { status: 409, code: 'ask_changed' };
+    await after.answers.start();
+    await flush();
+    expect(peekKept(after.store, KEY)).toBe('not yet, the roof first');
+    expect(after.answers.refusalOf(D, 'A1')?.message).toBe('This changed after you answered. Look at it again.');
+    await after.store.refresh(D, after.world.client());
+    expect(after.ids()).toEqual(['A1']);
+    after.answers.seen(D, 'A1');
+    expect(after.answers.refusalOf(D, 'A1')).toBeUndefined();
+    forgetKept(after.store, KEY);
+  });
+
+  test('an Undo hides nothing and is not on its way as an answer', async () => {
+    const t = await setup([row(1)]);
+    t.world.daemon.answer = { status: 503 };
+    await t.answers.post(D, row(1), { route: 'act', body: { action: 'unsnooze', id: 'A1' } });
+    expect(t.ids()).toEqual(['A1']);
+    expect(t.answers.onItsWay(D, 'A1')).toBe(false);
   });
 });
 
