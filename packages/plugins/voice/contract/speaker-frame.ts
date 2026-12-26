@@ -4,6 +4,8 @@ import {
   ClaimFrameSchema,
   type InterruptedFrame,
   InterruptedFrameSchema,
+  type LevelFrame,
+  LevelFrameSchema,
   type SpeakerFrame,
   SpeakerFrameSchema,
 } from './speaker.ts';
@@ -51,6 +53,20 @@ export function decodeClaimFrame(text: string): ClaimFrame | undefined {
   if (parsed === undefined) return undefined;
   const frame = ClaimFrameSchema.safeParse(parsed);
   if (!frame.success) throw new StreamProtocolError('a claim frame is not one the stream defines');
+  return frame.data;
+}
+
+/** The "count this strictness from now on" frame, padded to the same fixed size as the others. */
+export function encodeLevelFrame(frame: LevelFrame): string {
+  return pad(JSON.stringify(LevelFrameSchema.parse(frame)));
+}
+
+/** A level frame, or `undefined` when the text frame is another kind. A malformed one is a protocol error. */
+export function decodeLevelFrame(text: string): LevelFrame | undefined {
+  const parsed = ofKind(text, 'level', 'level');
+  if (parsed === undefined) return undefined;
+  const frame = LevelFrameSchema.safeParse(parsed);
+  if (!frame.success) throw new StreamProtocolError('a level frame is not one the stream defines');
   return frame.data;
 }
 

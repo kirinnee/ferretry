@@ -1,6 +1,6 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { type HeardWord, isStopWordOnly, type StreamStart, type TurnDecode } from '../../../contract/index.ts';
+import { type HeardWord, isStopWordOnly, type SpeakerLevel, type StreamStart, type TurnDecode } from '../../../contract/index.ts';
 import { STREAM_SAMPLE_RATE } from '../../../contract/stream.ts';
 import {
   type ClaimOutcome,
@@ -18,7 +18,8 @@ import {
 import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
 import { HeldShort, SHORT_HOLD } from '../speaker/held-short.ts';
 import type { PrintKeep } from '../speaker/keep.ts';
-import { SpeakerLock } from '../speaker/lock.ts';
+import { barsOf, lockAt } from '../speaker/levels.ts';
+import type { SpeakerLock } from '../speaker/lock.ts';
 import { thrownVoice } from '../speaker/thrown-voice.ts';
 import { callerEndMs, DISOWNED, disowned, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
 import { type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
@@ -147,8 +148,13 @@ export class SpeakerGate {
     else {
       this.mode = 'active';
       this.session = start.session;
-      this.lock = this.parts.prints?.take(start.session) ?? new SpeakerLock();
+      this.lock = lockAt(this.parts.prints?.take(start.session), start.speakerLevel);
     }
+  }
+
+  /** The person changed how strict the lock is during the call: the next window is judged at that level. */
+  setLevel(level: SpeakerLevel): void {
+    if (this.lock !== undefined) this.lock.t = barsOf(level);
   }
 
   /** Loads the model now (the stream is about to listen), so the first turn does not pay for it. */
@@ -317,7 +323,7 @@ export class SpeakerGate {
     // decode: both start at the end of speech, so the verdict waits for one embed, not two.
     const stretch =
       this.lock?.wantsStretch === true
-        ? callerStretch(this.windows, this.audio, (current.seconds + rest.length / STREAM_SAMPLE_RATE) * 1000)
+        ? callerStretch(this.windows, this.audio, (current.seconds + rest.length / STREAM_SAMPLE_RATE) * 1000, this.lock.t)
         : undefined;
     // A stretch that fails to embed is not the turn failing: the windows' verdict stands and stage 2 is skipped (logged below).
     let stretchFailed = false;
@@ -371,7 +377,7 @@ export class SpeakerGate {
     this.reading = undefined;
     this.timedStops = heard.words === undefined ? [] : [...stopSpansOf(heard.words)];
     if (this.mode !== 'active' || this.windows.length === 0) return heard.text;
-    this.reading = readTurn(this.windows, this.audioMs, heard.words);
+    this.reading = readTurn(this.windows, this.audioMs, heard.words, this.lock?.t);
     const kept = this.reading.kept;
     return !this.reading.hasMe || this.reading.allMe || kept === undefined
       ? heard.text
