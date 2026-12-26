@@ -5,6 +5,7 @@
  * update draws: a module install is pinned by somebody's flake, a temporary nix shell is gone at the next garbage
  * collection, and a binary Ferretry did not recognise is not Ferretry's to replace.
  */
+import { nixInstallLine } from '@ferretry/std';
 import type { HarnessInstallMethod } from '../../../contract/index.ts';
 import { nixModuleUpdate, type UpdateStep } from './install-method.ts';
 import type { HarnessUpdatePlan } from './types.ts';
@@ -95,7 +96,7 @@ export function codexUpdateRecipe(method: HarnessInstallMethod, target: string |
       return {
         kind: 'manual',
         explanation: `${CODEX_LABEL} here runs from a temporary nix shell store path, which never updates and which garbage collection can delete. Install it into your nix profile, and every later update is one click.`,
-        steps: [{ command: `nix profile install nixpkgs#${CODEX_PACKAGES.nixpkgs}` }],
+        steps: [{ command: nixInstallLine(CODEX_PACKAGES.nixpkgs) }],
       };
     case 'standalone':
       return {
