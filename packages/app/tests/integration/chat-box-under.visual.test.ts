@@ -168,6 +168,8 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       group.setAttribute('aria-label', 'Voice mode');
       group.innerHTML =
         '<div class="fy-voice-wave"><canvas></canvas></div>' +
+        // THE SPEAKER LOCK's mark (Only my voice on), 16 px between the wave and the keys: the group holds it too.
+        '<span class="fy-speaker-mark" data-speaker-mark="locked" tabindex="0"><svg width="16" height="16" aria-hidden="true"></svg></span>' +
         ['Mute mic', 'Mute reply voice', 'Stop voice mode']
           .map(
             l =>
