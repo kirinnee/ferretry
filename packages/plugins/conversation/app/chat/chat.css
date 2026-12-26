@@ -381,20 +381,25 @@ button.fy-receipt {
 }
 /* The dots leave the bubble at rest. They come back on hover, and for the keyboard the moment anything in the row has focus; a long
    press or a right-click opens the same menu (`message-menu.tsx`). Out of sight, not out of the page: they stay focusable. */
-.fy-message-user:has(> .fy-agenda-msg) .fy-message-more:not([aria-expanded='true']) {
-  margin-left: 0;
+.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
+  position: relative;
+}
+/* Laid OVER the end of the row (never in its flow), so showing them moves nothing: the title and the time stay where they are. */
+.fy-message-user:has(> .fy-agenda-msg) .fy-message-more {
+  background: var(--bubble-bg);
+  margin: 0;
   opacity: 0;
-  overflow: hidden;
   pointer-events: none;
-  width: 0;
+  position: absolute;
+  right: -6px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 .fy-message-user:has(> .fy-agenda-msg):hover .fy-message-more,
 .fy-message-user:has(> .fy-agenda-msg):focus-within .fy-message-more,
-.fy-message-user:has(> .fy-agenda-msg) .fy-message-more:focus-visible {
+.fy-message-user:has(> .fy-agenda-msg) .fy-message-more[aria-expanded='true'] {
   opacity: 1;
-  overflow: visible;
   pointer-events: auto;
-  width: 28px;
 }
 /* A finger still gets 44px: an invisible hit area laid over the small mark, so the line keeps its
    height. The same move `.kt-content` makes for a tool row's chevron (`@ferretry/app` ui/design-system.css). */
