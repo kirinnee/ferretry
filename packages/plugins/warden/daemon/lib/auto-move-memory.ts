@@ -7,6 +7,7 @@ import {
   type AutoMoveMemory,
   type AutoMoveSubject,
   endKey,
+  loginYesKey,
   sessionMemory,
   withEnd,
   withSession,
@@ -112,6 +113,29 @@ export function observeStay(memory: AutoMoveMemory, id: string, from: string, no
 export function episodeOf(subject: AutoMoveSubject, nowMs: number): string {
   if (subject.trigger === 'login_ended') return `e${String(subject.signIn ?? 0)}`;
   return subject.resetAt === undefined ? `h${String(Math.floor(nowMs / HOUR_MS))}` : `r${String(subject.resetAt)}`;
+}
+
+/**
+ * Whether the owner's Yes of THIS end of the login lets a ferret move although it still holds an OLDER No. A No is tied to its own end
+ * (the login and its sign-in number, read from the raise key of the row that holds it): a No of an earlier end counts for nothing in a later
+ * one, and a Yes counts only for the end it was given for. Goes by the end, never by the clock. It never passes: a No of THIS end (the
+ * ferret's own row, or the login's `loginNo`), a No that names no end or another login (it cannot be checked), a Yes for another target, or
+ * no Yes at all. `to` absent: the Yes names the target.
+ */
+export function yesOverOlderNo(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  no: { readonly raiseKey?: string },
+  to?: string,
+): boolean {
+  if (subject.trigger !== 'login_ended') return false;
+  const here = episodeOf(subject, 0);
+  const key = loginYesKey(subject.agent, here);
+  const yes = memory.loginYes?.[key];
+  if (yes === undefined || (to !== undefined && yes.to !== to)) return false;
+  if (yes !== undefined) return true;
+  const given = proposalOfKey(no.raiseKey);
+  return given !== undefined && given.from === subject.agent && given.episode.replace(/-s\d+$/, '') !== here;
 }
 
 /** A return to the same login within an hour/reset must not replay that earlier stay's Asks raise key. */

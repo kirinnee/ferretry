@@ -16,7 +16,7 @@ import {
   recordMove,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
-import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
+import { type MoveProposal, proposalKey } from '../../daemon/lib/move-proposal.ts';
 import { ownerFacingDialog, watchableDialogs } from '../../daemon/login-ended-dialog.ts';
 import { ownerHoldReason } from '../../daemon/lib/owner-hold.ts';
 import {
@@ -54,6 +54,31 @@ const ferret = (
     state: { status },
     hasLiveMonitor: true,
   }) as WardenSessionView;
+
+/** One approval of Asks as the rig can keep it: who it is about, its raise key and time, and the owner's No when there is one. */
+interface ApprovalRow {
+  readonly sessionId: string;
+  readonly from: string;
+  readonly askId: string;
+  readonly raiseKey: string;
+  readonly at: string;
+  readonly trigger: 'login_ended';
+  rejected?: true;
+  rejectedAt?: string;
+}
+
+/** What Asks says of one ferret's approvals on one login: the rows the rig keeps, the way `approvals` answers (the exact row when an id is named). */
+const viewOfRows = (rows: readonly ApprovalRow[], id: string, from: string, askId?: string) => {
+  const mine = rows.filter(row => row.sessionId === id && row.from === from);
+  const picked =
+    askId === undefined ? (mine.filter(row => row.rejected === true).at(-1) ?? mine.at(-1)) : mine.find(row => row.askId === askId);
+  const { sessionId: _own, ...approval } = picked ?? ({} as ApprovalRow);
+  return {
+    open: askId === undefined ? mine.filter(row => row.rejected !== true).length : picked !== undefined && picked.rejected !== true ? 1 : 0,
+    rejected: askId === undefined ? mine.some(row => row.rejected === true) : picked?.rejected === true,
+    ...(picked === undefined ? {} : { approval }),
+  };
+};
 
 /** A login row with the self-renewing fields. */
 const login = (id: string, overrides: Partial<FleetCredentialView> = {}) => credential(id, overrides);
@@ -119,6 +144,10 @@ function rig(
     /** Asks cannot be read (every read of the approvals throws), or the closing of a question fails. */
     approvalsThrow?: boolean;
     withdrawThrow?: boolean;
+    /** Asks as a list of rows (a new question adds one, the owner's No is set on it): the approvals are read from it, not made up. */
+    rows?: ApprovalRow[];
+    /** The time a new row is raised at. */
+    rowAt?: () => number;
   } = {},
 ): Rig {
   const state: Rig = {
@@ -136,6 +165,7 @@ function rig(
   const service = new WardenAutoMoveService({
     approvals: async (id, from, _since, askId) => {
       if (options.approvalsThrow === true) throw new Error('asks unreadable');
+      if (options.rows !== undefined) return viewOfRows(options.rows, id, from, askId);
       const proposed = state.proposed.find(entry => entry.sessionId === id && entry.proposal.from === from);
       const row =
         proposed === undefined
@@ -181,6 +211,14 @@ function rig(
     },
     propose: async proposal => {
       state.proposed.push({ sessionId: proposal.sessionId, agent: proposal.to, proposal });
+      options.rows?.push({
+        sessionId: proposal.sessionId,
+        from: proposal.from,
+        askId: `A${String((options.rows?.length ?? 0) + 1)}`,
+        raiseKey: proposalKey(proposal) ?? '',
+        at: new Date(options.rowAt?.() ?? NOW).toISOString(),
+        trigger: 'login_ended',
+      });
       return options.propose?.() ?? 'raised';
     },
     resume: async sessionId => {
@@ -1892,5 +1930,153 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     should(r.moves).deepEqual([]);
     // One line for the ferret, said at each look but one key: the lead's own dedupe tells it once.
     should(new Set(r.leads.map(lead => lead.causeKey)).size).equal(1);
+  });
+});
+
+describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's No (by the end, never by the clock)", () => {
+  const two = ['f0', 'f1', 'f2'];
+  const fleet = two.map(name => ferret(name, 'claude-4-wrapper'));
+  const unmarked = (): WardenConfig => config();
+  const endedAt = (signIn: number, at: number) =>
+    world({ dead: { ended: { ...ENDED, signIn, since: new Date(at).toISOString() } } });
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  /** The login's own story over a few looks: the same Asks rows, the same ledger and the same places of the ferrets at every look. */
+  function scene() {
+    const rows: ApprovalRow[] = [];
+    let at = NOW;
+    let last: Rig | undefined;
+    const moves: { sessionId: string; agent: string }[] = [];
+    const told: string[] = [];
+    const step = async (facts: ReturnType<typeof world>, nowMs: number): Promise<Rig> => {
+      at = nowMs;
+      const r = rig(facts, last === undefined ? onDead(two) : Object.fromEntries(last.agents), {
+        rows,
+        rowAt: () => at,
+        ...(last === undefined ? {} : { ledger: last.ledger, standing: last.proposed }),
+      });
+      const out = await r.service.run({ fleet, config: unmarked(), nowMs });
+      moves.push(...r.moves);
+      for (const action of out.actions) told.push(`${action.sessionId}|${action.outcome}|${action.detail ?? ''}`);
+      last = r;
+      return r;
+    };
+    /** The owner's Yes to the question `askId` is about. */
+    const answerYes = async (proposal: MoveProposal, askId: string, nowMs: number) => {
+      const r = last as Rig;
+      const before = r.moves.length;
+      const answered = await r.service.approve(proposal, unmarked(), nowMs, askId);
+      moves.push(...r.moves.slice(before));
+      return { answered, proposal };
+    };
+    /** The owner's Yes to the open question about `sessionId`. */
+    const yes = async (r: Rig, sessionId: string, nowMs: number) => {
+      const proposal = r.proposed.find(entry => entry.sessionId === sessionId)?.proposal as MoveProposal;
+      const row = rows.find(each => each.sessionId === sessionId && each.rejected !== true) as ApprovalRow;
+      return await answerYes(proposal, row.askId, nowMs);
+    };
+    const no = (sessionId: string, nowMs: number) => {
+      const row = rows.find(each => each.sessionId === sessionId && each.rejected !== true) as ApprovalRow;
+      row.rejected = true;
+      row.rejectedAt = iso(nowMs);
+    };
+    return { rows, step, yes, answerYes, no, moves, told, last: () => last as Rig };
+  }
+
+  /** The order faiga saw: the login ends, A is asked and the answer is No; it is signed in again and ends AGAIN; B is asked and the answer is Yes. */
+  async function faigasOrder() {
+    const s = scene();
+    const first = await s.step(world(), NOW);
+    s.no('f0', NOW + 30_000);
+    await s.step(world(), NOW + 60_000);
+    await s.step(world({ dead: { ended: undefined } }), NOW + 2 * 3_600_000);
+    const again = await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY);
+    return { s, first, again };
+  }
+
+  it('should move A onto the login B was moved to, after "No" for end 1 and "Yes" for end 2', async () => {
+    const { s, again } = await faigasOrder();
+    should(again.proposed.map(entry => entry.sessionId)).deepEqual(['f0', 'f1']);
+    const answered = await s.yes(again, 'f1', NOW + DAY + 30_000);
+    const target = answered.proposal.to;
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(answered.answered).equal('moved');
+    should(s.moves.map(move => move.sessionId).sort()).deepEqual(['f0', 'f1', 'f2']);
+    should(new Set(s.moves.map(move => move.agent))).deepEqual(new Set([target]));
+    // nobody was asked a second time
+    should(s.rows.filter(row => row.raiseKey.includes('.e4')).map(row => row.sessionId)).deepEqual(['f1']);
+  });
+
+  it('should ask and move nothing when end 2 was not answered at all (the old No is not an answer)', async () => {
+    const { s, again } = await faigasOrder();
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    should(s.moves).deepEqual([]);
+    should(again.proposed.map(entry => entry.sessionId)).deepEqual(['f0', 'f1']);
+    should(s.told.some(line => line.startsWith('f0|held|') && line.includes('No'))).be.true();
+  });
+
+  it('should keep a No of THIS end: it holds the ferret and everybody, also after a Yes of the same end, and says why under Recent actions', async () => {
+    const s = scene();
+    const first = await s.step(endedAt(4, NOW), NOW);
+    s.no('f0', NOW + 30_000);
+    await s.step(endedAt(4, NOW), NOW + 60_000);
+    // the Yes of the same end (a question the owner answered later for another ferret)
+    s.rows.push({
+      sessionId: 'f1',
+      from: 'claude-4-wrapper',
+      askId: 'A9',
+      raiseKey: proposalKey({ sessionId: 'f1', from: 'claude-4-wrapper', to: 'claude-2-wrapper', trigger: 'login_ended', episode: 'e4' }) ?? '',
+      at: iso(NOW + 90_000),
+      trigger: 'login_ended',
+    });
+    const said = (
+      await s.answerYes(
+        { sessionId: 'f1', from: 'claude-4-wrapper', to: 'claude-2-wrapper', trigger: 'login_ended', episode: 'e4' },
+        'A9',
+        NOW + 100_000,
+      )
+    ).answered;
+    for (let look = 2; look <= 4; look++) await s.step(endedAt(4, NOW), NOW + 60_000 * look + 100_000);
+    should(first.proposed.map(entry => entry.sessionId)).deepEqual(['f0']);
+    should(said).equal('moved');
+    should(s.moves.map(move => move.sessionId)).deepEqual(['f1']);
+    should(s.told.some(line => line.startsWith('f0|held|') && line.includes('No'))).be.true();
+  });
+
+  it("should keep a No given AFTER the Yes of the same end: the ferret's own No of this end holds", async () => {
+    const { s, again } = await faigasOrder();
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    // A's No of end 1 is now ALSO a No of end 2: its row names the end it was given for
+    const row = s.rows.find(each => each.sessionId === 'f0') as ApprovalRow;
+    (row as { raiseKey: string }).raiseKey = proposalKey({ sessionId: 'f0', from: 'claude-4-wrapper', to: 'claude-2-wrapper', trigger: 'login_ended', episode: 'e4' }) ?? '';
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    should(s.told.some(line => line.startsWith('f0|held|') && line.includes('No'))).be.true();
+  });
+
+  it('should hold a ferret whose No cannot be checked (Asks shows no row for it), with a line saying so', async () => {
+    const { s, again } = await faigasOrder();
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    s.rows.splice(0, 1);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    should(s.told.some(line => line.startsWith('f0|held|'))).be.true();
+  });
+
+  it('should hold a ferret with a question still open, whatever the Yes of the later end says', async () => {
+    const s = scene();
+    await s.step(world(), NOW);
+    // the question about f0 is never answered; the login is signed in and ends again; another ferret's question is answered Yes
+    await s.step(world({ dead: { ended: undefined } }), NOW + 2 * 3_600_000);
+    const again = await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY);
+    const open = s.rows.filter(row => row.sessionId === 'f0' && row.rejected !== true).length;
+    if (!again.proposed.some(entry => entry.sessionId === 'f1')) return;
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    should(open).equal(1);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
   });
 });
