@@ -36,7 +36,7 @@ Nothing is stored twice: every place reads what the daemon already holds.
 | Place    | Shows                                                                        | Reads                                                           |
 | -------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | Requests | Open agendas that stop work, most urgent first, then the one waiting longest | the page's one open read                                        |
-| Inbox    | Every other open agenda, under Needs an answer, Updates, Later and Done      | the same open read; Done reads the closed list when chosen      |
+| Inbox    | Every other open agenda, under Needs you, Updates, Later and Done            | the same open read; Done reads the closed list when chosen      |
 | Topics   | The topics you follow, the agendas open on each, a dot when the page changed | the topic list, then one read per topic (at most 50, 4 at once) |
 | Log      | Closed agendas, archived topics and the security log, newest first           | the closed list, the archived topics, `GET /v1/audit`           |
 
@@ -69,7 +69,7 @@ Nothing is stored twice: every place reads what the daemon already holds.
   Later or Bring back now, Copy reference, Copy link and Not needed, and only what works for that row (`lib/row-acts.ts`). Nothing is read until
   something is chosen. A list the device only holds (a locked machine) is read-only and its rows have no menu. Not needed asks once more with the title the item has at that moment, and closes only the version it read.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
-  "All done". While a ferret's own question is in its first minute (it becomes an item only after it) an empty **Needs an answer** says
+  "All done". While a ferret's own question is in its first minute (it becomes an item only after it) an empty **Needs you** says
   "A ferret just asked something. If it still needs you in a minute, it shows here." instead, and "Checking what needs you…" while that
   is not known; the first page uses the same reading (`useFerretJustAsked`). The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
   say `n+` (and `99+` past 99), never an exact-looking number.

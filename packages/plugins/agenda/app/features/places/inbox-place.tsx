@@ -1,5 +1,5 @@
 /**
- * INBOX: every other open agenda, in one list, under four filters (Needs an answer, Updates, Later, Done). Rows act in place
+ * INBOX: every other open agenda, in one list, under four filters (Needs you, Updates, Later, Done). Rows act in place
  * (an old ask's one-tap answer, or an agenda's got-it / recommended option), each shows its topic as a chip, and an empty list
  * is a clear "All done". The open rows are the page's own read (shared with Requests); Done is the closed list.
  */
@@ -55,7 +55,7 @@ export function InboxPlace({
   readonly onOpenTopic: (topic: AskRow) => void;
   /** An answer was refused because the round changed: the row's button no longer stands for anything. */
   readonly onStale: (id: string) => void;
-  /** Tells the page which rows "Sort quickly" (in the head's menu) would open the deck over: Needs an answer and Updates only; Later and Done are not waiting. */
+  /** Tells the page which rows "Sort quickly" (in the head's menu) would open the deck over: Needs you and Updates only; Later and Done are not waiting. */
   readonly onSortable: (rows: readonly AskRow[] | undefined) => void;
 }) {
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.

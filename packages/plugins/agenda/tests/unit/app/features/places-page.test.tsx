@@ -106,8 +106,8 @@ describe('the one list', () => {
     const { root } = await draw({ open: OPEN });
     const line = root.querySelector('.fy-inbox-head');
     expect([...(line?.querySelectorAll('[data-inbox-filter]') ?? [])].map(each => each.textContent)).toEqual([
-      'Needs an answer 2',
-      'Updates 1',
+      'Needs you 2',
+      'Updates 2',
       'Later 1',
       'Done',
     ]);
@@ -158,15 +158,15 @@ describe('the counts on the filters when the open read was cut', () => {
         indexedAt: 'x',
       }) as never;
     const { root } = await draw({}, () => undefined, world);
-    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs an answer \d+\+$/u);
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs you \d+\+$/u);
   });
 
   it('say “99+” past 99, and an exact number only for a read that reached its end', async () => {
     const { root } = await draw({ open: many(120) });
-    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs an answer 99\+$/u);
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs you 99\+$/u);
     await mounted?.unmount();
     const exact = await draw({ open: many(3) });
-    expect(exact.root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs an answer 3$/u);
+    expect(exact.root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs you 3$/u);
   });
 });
 
@@ -192,14 +192,14 @@ describe('Requests', () => {
 });
 
 describe('the Inbox', () => {
-  it('shows the open rows that are not Requests under Needs an answer, and each filter holds its own', async () => {
+  it('shows the open rows that are not Requests under Needs you, and each filter holds its own', async () => {
     const { root } = await draw({ open: OPEN });
     expect(titles(root, 'inbox')).toEqual(['Approve the spec', 'Pick a colour']);
     await click(root, '[data-inbox-filter="updates"]');
     expect(titles(root, 'inbox')).toEqual(['Build is running', 'Release went out']);
     await click(root, '[data-inbox-filter="later"]');
     expect(titles(root, 'inbox')).toEqual(['Look at it later']);
-    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs an answer 2');
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 2');
   });
 
   it('reads Done from the closed list, newest first, with no answer on a row', async () => {

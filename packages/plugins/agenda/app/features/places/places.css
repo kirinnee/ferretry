@@ -282,6 +282,10 @@
 }
 .fy-inbox-head__filters {
   flex: 1 1 0;
+  gap: 0;
+  /* What does not fit fades out at the end, so a cut word reads as "there is more"; the last filter can be slid clear of it. */
+  padding-inline-end: 1rem;
+  mask-image: linear-gradient(to right, #000 calc(100% - 1rem), transparent);
   flex-wrap: nowrap;
   overflow-x: auto;
   overscroll-behavior-x: contain;
