@@ -22,14 +22,14 @@ import type { DaemonConnection, UsageClient } from '../../shell.ts';
 import { analyticsErrorMessage } from '../analytics/analytics-response-view.tsx';
 
 /** Reads one machine's logins. */
-export type LoginsRequest = (connection: DaemonConnection) => Promise<LoginList>;
+type LoginsRequest = (connection: DaemonConnection) => Promise<LoginList>;
 
 /** The default read: this daemon's own `GET /v1/logins`. */
 export const fetchLogins = async (client: UsageClient): Promise<LoginList> =>
   LoginListSchema.parse(await client.call('GET /v1/logins'));
 
 /** A person's "Check now" on one login of one computer: `POST /v1/logins/:loginId/check`. Only a press calls it. */
-export type LoginCheck = (connection: DaemonConnection, loginId: string) => Promise<LoginView>;
+type LoginCheck = (connection: DaemonConnection, loginId: string) => Promise<LoginView>;
 
 /** The default check: this daemon's own route, the one Logins' Check now button uses. */
 export const checkLoginOn = async (client: UsageClient, loginId: string): Promise<LoginView> =>

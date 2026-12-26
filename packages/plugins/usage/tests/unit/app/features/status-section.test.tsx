@@ -1,7 +1,7 @@
 import type { Instant } from '@ferretry/std';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { render, runAsync } from '@ferretry/app/testing';
-import { type LoginList, LoginListSchema, type LoginView } from '@ferretry/plugin-logins/contract';
+import type { LoginList, LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
 import manifest from '../../../../manifest.ts';
