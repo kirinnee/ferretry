@@ -108,7 +108,9 @@ for (const variant of VARIANTS)
           { timeout: 8_000 },
         );
       } catch {
-        throw new Error(`the button never said "${word}"; the page said: ${await text(tab)}`);
+        throw new Error(
+          `the button never said "${word}"; the page said: ${await text(tab)}; errors: ${errors.join(' / ')}`,
+        );
       }
     };
     try {
