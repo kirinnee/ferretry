@@ -22,3 +22,8 @@
     padding-block: 8px;
   }
 }
+
+/* A tool that is here has no tick box: the word "Installed" says all there is. */
+.fy-tp [data-tools-picks] .fy-cl__row[data-status='ready'] .fy-cl__tick {
+  display: none;
+}
