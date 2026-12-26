@@ -29,6 +29,8 @@
  *   ?case=late&after=loader&ms=N   the same, but N ms after the cover's loader is in the document (not after the mount), so a
  *     test of the loader's hold never races the cover's own 300 ms timer against the answer
  */
+import { DeviceProvider } from '../../../../../../app/src/shell/device-context.tsx';
+import { InstallPromptCapture } from '../../../../../../app/src/shell/install-prompt.ts';
 import { LivingBackground, Loading } from '@ferretry/app/ui';
 import { ChoiceCards } from '@ferretry/app';
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
@@ -294,6 +296,15 @@ function Wizard(): ReactNode {
 
 const WIZARD_CASES = ['commit', 'commit-fail', 'commit-gated', 'commit-throw', 'commit-tall', 'late'];
 
+// THROWAWAY: `?install=chrome|ios|none` is the browser's install state this device holds.
+const installKind = params.get('install') ?? 'none';
+const installHeld = new InstallPromptCapture(installKind === 'ios' ? 'ios' : 'browser');
+if (installKind === 'chrome')
+  installHeld.capture({ prompt: async () => undefined, userChoice: Promise.resolve({ outcome: 'dismissed' as const }) });
+const InstallHarness = ({ children }: { children: ReactNode }): ReactNode => (
+  <DeviceProvider value={{ install: installHeld } as never}>{children}</DeviceProvider>
+);
+
 function Scene(): ReactNode {
   if (scene === 'discovery')
     return (
@@ -306,6 +317,7 @@ function Scene(): ReactNode {
   if (WIZARD_CASES.includes(scene)) return <Wizard />;
   if (scene === 'end' || scene === 'end-unsaved' || scene === 'end-away')
     return (
+      <InstallHarness>
       <EndPage
         daemon="fy_daemon_a"
         onBack={noop}
@@ -326,6 +338,7 @@ function Scene(): ReactNode {
           { plugin: 'warden', group: 'Warden', id: 'warden', title: 'Warden', state: 'later' },
         ]}
       />
+      </InstallHarness>
     );
   const render =
     scene === 'loading' || scene === 'silent'
