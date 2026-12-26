@@ -35,7 +35,7 @@ const documentSchemas = (owner: z.ZodType<string>) => {
 
 /** The schemas of this file, built once (the document is named by `scripts/validate/store-schemas.ts`). */
 const SCHEMAS = documentSchemas(RegistryMemberKeyIdSchema);
-/** @public The document this file holds (named by `scripts/validate/store-schemas.ts`). */
+/** The document this file holds (named by `scripts/validate/store-schemas.ts`). */
 export const MemberPasskeysDocumentSchema = SCHEMAS.document;
 
 /** The passkey document could not be read as passkeys. A state to report, never an empty list. */
