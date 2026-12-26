@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import { FROZEN_ROUTES } from '../../../src/client/frozen-routes.ts';
+import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { memoryStore } from '../../../src/storage/records.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 
 const updates = surface('updates', {
@@ -55,6 +58,26 @@ describe('a machine of another build', () => {
     expect(client.forPackage('access').call('GET /v1/passkeys')).rejects.toMatchObject({ code: 'plugin_paused' });
     await Promise.resolve();
     expect(transport.requests).toHaveLength(sent);
+  });
+
+  test('the passkey prompt reaches such a machine for its ceremony, and for nothing else', async () => {
+    const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+    daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+    const { transport } = await machine(BEHIND);
+    const runtime = new ShellRuntime({
+      appVersion: '5.0.0',
+      surfaces: compiled,
+      daemons,
+      connect: async () => transport,
+      openingGraceMs: 0,
+    });
+    runtime.connection('d1');
+    for (let i = 0; i < 10; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(runtime.client('d1', 'access')).toBeUndefined();
+    const client = runtime.passkeyClient('d1', 'access');
+    expect(await client?.call('POST /v1/step-up/options')).toEqual({ door: 1 });
+    expect(client?.call('GET /v1/passkeys')).rejects.toMatchObject({ code: 'plugin_paused' });
+    daemons.remove('d1');
   });
 
   test('a machine where Updates is off or missing is asked nothing', async () => {
