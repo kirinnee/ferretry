@@ -102,9 +102,10 @@ export interface KindTogether {
   readonly members: readonly Counted[];
   readonly leftOut: readonly LeftOut[];
   /**
-   * Why the kind has no number (absent where it has one): `not-known` when AT LEAST ONE login of it is only not measured yet (the view
-   * then says "Not known yet", with the button where a check can reach one; the others stand on their own lines), `other` when none is
-   * (signed out, switched off, not read: no line, the rows say why). A kind with no number never has neither a line nor a row.
+   * Why the kind has no number (absent where it has one): `not-known` when AT LEAST ONE login of it is one a check could bring a number
+   * for (not measured yet, its week refilled and not read since, not read lately: `CHECKABLE`), so the view says "Not known yet" with
+   * the button where a check can reach one, and the row keeps its own reason; `other` when none is (signed out, switched off, no weekly
+   * number: no line, the rows say why). A kind with no number never has neither a line nor a row.
    */
   readonly nothing?: 'not-known' | 'other';
   /**
@@ -462,7 +463,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       ...(counted.length > 0
         ? {}
         : {
-            nothing: leftOut.some(out => out.reason === 'not-measured') ? ('not-known' as const) : ('other' as const),
+            nothing: leftOut.some(out => CHECKABLE.has(out.reason)) ? ('not-known' as const) : ('other' as const),
           }),
       checkIds:
         counted.length > 0

@@ -225,6 +225,45 @@ describe('what is left, all logins together', () => {
     });
   });
 
+  test('a week that refilled and was not read since: "Not known yet.", the button and the row with its own reason', async () => {
+    const refilled = claude({
+      percent: undefined,
+      counted: 0,
+      of: 1,
+      nothing: 'not-known',
+      checkIds: ['a'],
+      leftOut: [
+        { id: 'a', name: 'ada', words: 'refilled Sunday 10:00 AM, not read since', reason: 'refilled-not-read' },
+      ],
+      next: undefined,
+      refreshes: [],
+    });
+    const pressed: string[] = [];
+    const view = await mount(<QuotaTogether check={{ onCheck: id => pressed.push(id) }} kinds={[refilled]} note="" />);
+    expect(view.container.textContent).toContain('Not known yet.');
+    await interact(() => view.container.querySelector<HTMLButtonElement>('[data-check-kind]')?.click());
+    expect(pressed).toEqual(['claude']);
+    expect([...view.container.querySelectorAll('.fy-together__out > li')].map(li => li.textContent)).toEqual([
+      'adarefilled Sunday 10:00 AM, not read since',
+    ]);
+    await view.unmount();
+    // Nothing a press could bring (switched off): no button, the row says why.
+    const off = claude({
+      percent: undefined,
+      counted: 0,
+      of: 1,
+      nothing: 'other',
+      checkIds: [],
+      leftOut: [{ id: 'a', name: 'ada', words: 'switched off', reason: 'switched-off' }],
+      next: undefined,
+      refreshes: [],
+    });
+    const none = await mount(<QuotaTogether check={{ onCheck: () => undefined }} kinds={[off]} note="" />);
+    expect(none.container.querySelector('[data-check-kind]')).toBeNull();
+    expect(none.container.textContent).toContain('switched off');
+    await none.unmount();
+  });
+
   test('one login says "1 login"; nothing left out says only how many', () => {
     expect([standsOn(1, 1), standsOn(6, 6), standsOn(4, 6)]).toEqual(['1 login', '6 logins', '4 of 6 logins counted']);
   });

@@ -688,6 +688,21 @@ describe('Check now under a kind with no number (home.left, NOON round)', () => 
     await run.view.unmount();
   });
 
+  it('a login whose week refilled and was not read since keeps its row AND its Check now button', async () => {
+    const refilled = own('ada', {
+      store: 'host',
+      usage: { fiveHour: {}, weekly: { usedPercent: 90, resetsAt: iso(NOW - 3 * 3_600_000) } },
+    });
+    const run = await setup([refilled], { ada: refilled });
+    expect(run.buttons().map(b => b.textContent)).toEqual(['Check now']);
+    expect(run.text()).toContain('refilled');
+    expect(run.text()).toContain('not read since');
+    await interact(() => run.buttons()[0]?.click());
+    await settle();
+    expect(run.checked).toEqual(['ada']);
+    await run.view.unmount();
+  });
+
   it('a login of the kind signed out: its own line with no link here, and the answer to a press does not send to Logins again', async () => {
     const run = await setup([own('ember', { store: 'host' }), out('atlas')], {
       ember: own('ember', { store: 'host' }),

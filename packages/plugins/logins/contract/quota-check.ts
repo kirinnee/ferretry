@@ -80,14 +80,19 @@ export async function checkTogetherKind(
   if (quotaTogether(checked, hands.now()).kinds.some(kind => kind.percent !== undefined)) return { kind: 'number' };
   if (failure !== undefined) return { kind: 'failed', words: failure };
   const known = checked.flatMap(login => {
+    // Another login was checked besides this signed-out one: its own line says so (after the list is read again), not the answer too.
+    if (isSignedOut(login) && checked.length > 1) return [];
     const why = knownReason(login);
     return why === undefined ? [] : [`${chipNames([login])[0] ?? ''}: ${why}`];
   });
   if (known.length > 0) return { kind: 'no-number', words: known.join(' ') };
-  return options.signedOut === true
+  // A login the press found signed out has its own line now: the sentence does not say it again, nor send a person to Logins for it.
+  return options.signedOut === true || checked.some(isSignedOut)
     ? { kind: 'no-number', words: NO_NUMBER_WORDS_SIGNED_OUT, linked: false }
     : { kind: 'no-number', words: NO_NUMBER_WORDS };
 }
+
+const isSignedOut = (login: LoginView): boolean => login.status.word === 'needs_sign_in';
 
 /**
  * The reason the program KNOWS for a login that answered with no number, in easy words, or nothing where it does not know (the caller

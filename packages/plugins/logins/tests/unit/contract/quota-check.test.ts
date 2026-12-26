@@ -91,6 +91,22 @@ describe('checking the logins of one kind', () => {
     });
   });
 
+  it('a login the press found signed out is not said again in the answer when another login of the kind was checked', async () => {
+    const signedOut = sampleLogin('main', {
+      store: 'host',
+      usage: { fiveHour: {}, weekly: {} },
+      status: {
+        word: 'needs_sign_in',
+        label: 'Needs sign-in',
+        reason: 'not_signed_in',
+        explanation: 'Signed out. Sign in again in Logins.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const said = await checkTogetherKind(['main', 'bea'], hands({ main: signedOut, bea: unmeasured('bea', 'host') }));
+    expect(said).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS_SIGNED_OUT, linked: false });
+  });
+
   it('says a login whose token ran out and renews itself in easy words, naming it', async () => {
     const renews = sampleLogin('ember', {
       label: 'ember',
