@@ -1,5 +1,6 @@
 /** STEP 4: GITHUB. Which connected account this project uses, picked by hand; the work is the section's, this is its frame and its one primary. */
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
 import { TriangleAlert } from 'lucide-react';
 import type { ProjectRegistration, ProjectRepo, ProjectsConnectAccount } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
@@ -42,23 +43,16 @@ export function GithubStep({
     onLinked,
     ...(keyFollow === undefined ? {} : { keyFollow }),
   });
-  const finished = setup.nothingToDo || setup.link.phase === 'done';
+  // Nothing found to link (no GitHub repos, or no account yet) leaves Next lit: it waits only on a chosen, unlinked account.
+  const nothingFound = accounts.accounts !== null && accounts.accounts.length === 0;
+  const finished = setup.nothingToDo || nothingFound || setup.link.phase === 'done';
   const busy = setup.link.phase === 'busy';
   return (
     <StepPageFrame
       title="Which GitHub account?"
       line={nextLine('github', 'folder')}
       progress={progress}
-      next={
-        finished
-          ? { label: 'Next', onClick: onNext }
-          : {
-              label: busy ? 'Linking account…' : 'Use this account',
-              disabled: !setup.canUse,
-              busy,
-              onClick: setup.use,
-            }
-      }
+      next={{ label: 'Next', disabled: !finished, onClick: onNext }}
       {...(finished ? {} : { quiet: { label: 'Skip for now', disabled: busy, onClick: onNext } })}
       {...(setup.link.phase === 'failed'
         ? {
@@ -69,10 +63,27 @@ export function GithubStep({
               </span>
             ),
           }
-        : {})}
+        : finished
+          ? {}
+          : { note: <span data-github-missing="">Link an account first.</span> })}
     >
       <div data-create-step="github">
         <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} />
+        {finished || accounts.accounts === null || accounts.accounts.length === 0 ? null : (
+          <div className="mt-md">
+            <Button
+              type="button"
+              variant="primary"
+              busy={busy}
+              busyLabel="Linking account…"
+              disabled={!setup.canUse}
+              onClick={setup.use}
+              data-github-use=""
+            >
+              Use this account
+            </Button>
+          </div>
+        )}
       </div>
     </StepPageFrame>
   );

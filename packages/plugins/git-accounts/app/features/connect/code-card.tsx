@@ -3,7 +3,7 @@
  * USER code (the daemon keeps GitHub's device code to itself), good for a few minutes and useless without the person's
  * own GitHub sign-in, so showing it in full is the point.
  */
-import { ActionButton, browserClipboardWriter, ExternalLink } from '@ferretry/app/ui';
+import { ActionButton, browserClipboardWriter, SignInLine } from '@ferretry/app/ui';
 import { useEffect, useState } from 'react';
 import type { GitDeviceFlow } from '../../../contract/index.ts';
 import { formatRemaining, remainingMs, safeVerificationUri } from '../../lib/connect-state.ts';
@@ -35,6 +35,7 @@ type CopyState = 'idle' | 'copied' | 'failed';
 export function CodeCard({ flow, slow, needsStepUp, onConfirmStepUp, onCancel, now = Date.now }: CodeCardProps) {
   const left = remainingMs(flow.expiresAt, useSecondClock(now));
   const [copy, setCopy] = useState<CopyState>('idle');
+  const [opened, setOpened] = useState(false);
   const link = safeVerificationUri(flow.verificationUri);
   const write = browserClipboardWriter();
 
@@ -80,19 +81,24 @@ export function CodeCard({ flow, slow, needsStepUp, onConfirmStepUp, onCancel, n
         >
           Copy code
         </ActionButton>
-        {link === undefined ? (
-          <span className="text-cell text-muted">
-            Open <span className="mono">github.com/login/device</span> in your browser.
-          </span>
-        ) : (
-          <ExternalLink href={link} className="kt-btn min-h-[44px] grow items-center justify-center sm:grow-0">
-            Open github.com/login/device
-          </ExternalLink>
-        )}
         <button type="button" className="kt-btn min-h-[44px] grow justify-center sm:grow-0" onClick={onCancel}>
           Cancel
         </button>
       </div>
+      {link === undefined ? (
+        <p className="m-0 text-cell text-muted">
+          Open <span className="mono">github.com/login/device</span> in your browser.
+        </p>
+      ) : (
+        <SignInLine
+          tool="GitHub"
+          words="Open github.com/login/device, then type the code above."
+          url={link}
+          opened={opened}
+          onOpened={() => setOpened(true)}
+          renew={async () => link}
+        />
+      )}
       <p role="status" className={`m-0 text-meta ${copy === 'failed' ? 'text-warn' : 'text-ok'}`}>
         {copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Copy was blocked — select the code instead' : ''}
       </p>
