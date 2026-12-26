@@ -138,7 +138,7 @@ describe('the machine speaks the ferret lines from its tail', () => {
     expect(r.spoken).toEqual(['All done.']);
   });
 
-  test('a tool call after a line marks it progress: a newer line takes it back before it is made, the first and the result are kept', async () => {
+  test('a newer message takes back every line of the older ones that is not heard yet, before it is made (owner 2026-12-24: only the newest message speaks)', async () => {
     let open: () => void = () => undefined;
     const gate = new Promise<void>(resolve => (open = resolve));
     const r = await rig({ gate });
@@ -148,8 +148,28 @@ describe('the machine speaks the ferret lines from its tail', () => {
     await r.run(200);
     open();
     await r.run(2_000);
-    // The narration waited behind the line being made, was known to be progress, and a newer line came: it was never made.
-    expect(r.spoken).toEqual(['First.', 'Result.']);
+    // The first line was being made and the narration waited behind it; the result is a newer message, so neither was ever heard.
+    expect(r.spoken).toEqual(['Result.']);
+  });
+
+  test('the person’s next message takes back what the machine still holds of the turn before it, and its own line is said; several blocks of one message stay together', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (open = resolve));
+    const r = await rig({ gate });
+    r.feed.push(user(), said('<voice>One.</voice> <voice>Two.</voice>'));
+    await r.run(200);
+    r.feed.push(user('u2'), said('<voice>Fresh.</voice>', 'a2'));
+    await r.run(200);
+    open();
+    await r.run(2_000);
+    expect(r.spoken).toEqual(['Fresh.']);
+  });
+
+  test('both blocks of ONE message are said, in order (nothing is taken back inside a message)', async () => {
+    const r = await rig();
+    r.feed.push(user(), said('<voice>One.</voice> <voice>Two.</voice>'));
+    await r.run(1_500);
+    expect(r.spoken).toEqual(['One.', 'Two.']);
   });
 
   test('a line already being heard is never taken back, even when it is known to be progress', async () => {
