@@ -331,6 +331,8 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
           "the item's box: buttons under the text",
         ).toBe(true);
         expect(item.field.w, "the item's box: the text has the whole width").toBeGreaterThan(item.row.w * 0.85);
+        // ONE row of buttons also at 344 (the old 340 px rule would stand the two sides in columns, one button over another).
+        expect(new Set(item.buttons.map(b => Math.round(b.y))).size, "the item's box: every button at one y").toBe(1);
         await run.shot(page, `item-${width}`);
         process.stdout.write(`ITEMBOX ${width}: row ${Math.round(item.row.h)} px\n`);
       }));
