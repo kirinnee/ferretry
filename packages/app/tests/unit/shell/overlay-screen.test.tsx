@@ -90,7 +90,7 @@ afterEach(async () => {
 
 const q = (id: string): HTMLElement | null => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const overlay = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-overlay-screen]');
-/** A device whose menu holds the list: a layout names what is in the menu. */
+/** A device whose menu holds the list. The built-in layout's panels are not installed here and would refuse the whole layout, so they are cleared. */
 const withMenu = () => {
   const storage = memoryStore();
   writeRecord(
@@ -98,7 +98,10 @@ const withMenu = () => {
     APP_STORAGE.layout,
     storedOverrides({
       nav: { side: 'left', style: 'list', items: ['list', 'settings'] },
+      side: { holds: 'panels' },
       phone: { nav: { side: 'bottom', items: ['list', 'settings'] } },
+      panels: { 'ferret.side': [] },
+      'composer.tools': [],
     } as LayoutOverrides),
   );
   return storage;
