@@ -2400,15 +2400,22 @@ export class WardenSweepService {
     nowMs: number,
   ): Promise<{ readonly state: WardenRuntimeState; readonly revived: ReadonlySet<string> }> {
     const service = this.ports.revive;
-    if (service === undefined || (await this.down())) return { state, revived: new Set() };
+    if (service === undefined) return { state, revived: new Set() };
+    // Offline the pass does not run: the service may only WRITE its one row for each ferret that waits (never start, ask or tell).
+    const offline = await this.down();
     let next = state;
+    const persist = async (revive: WardenRuntimeState['revive'], actions: readonly WardenAction[]): Promise<void> => {
+      let written: WardenRuntimeState = { ...next, revive };
+      for (const action of actions) written = this.recordAction(written, action);
+      next = written;
+      await this.ports.state.write(next);
+    };
     try {
-      const result = await service.run({ fleet, config, revive: state.revive, nowMs }, async (revive, actions) => {
-        let written: WardenRuntimeState = { ...next, revive };
-        for (const action of actions) written = this.recordAction(written, action);
-        next = written;
-        await this.ports.state.write(next);
-      });
+      if (offline) {
+        await service.holdOffline({ fleet, config, revive: state.revive, nowMs }, persist);
+        return { state: next, revived: new Set() };
+      }
+      const result = await service.run({ fleet, config, revive: state.revive, nowMs }, persist);
       return { state: next, revived: result.revived };
     } catch (error) {
       this.ports.journal.record('fleet.warden_revive_failed', { message: failureMessage(error) });
