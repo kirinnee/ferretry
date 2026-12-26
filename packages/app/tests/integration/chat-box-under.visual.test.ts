@@ -103,6 +103,30 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
 
         const empty = await read(page);
         check('empty', empty);
+        // The row under the box (model, thinking, speed, rings, the agenda number) is ONE line, and the number is in it.
+        const status = await page.evaluate(() => {
+          const row = document.querySelector('.fy-composer-actions');
+          const kids = [
+            ...(row?.querySelectorAll('button, .fy-context-ring, .fy-composer-quota, [data-agenda-line]') ?? []),
+          ]
+            .map(k => k.getBoundingClientRect())
+            .filter(r => r.width > 0);
+          const own = row?.getBoundingClientRect();
+          return {
+            height: own?.height ?? 0,
+            right: own?.right ?? 0,
+            tops: [...new Set(kids.map(r => Math.round(r.top)))],
+            maxRight: Math.max(...kids.map(r => r.right)),
+            number: document.querySelector('[data-agenda-line]')?.textContent ?? null,
+          };
+        });
+        expect(status.tops.length, 'the row under the box is one line').toBeLessThanOrEqual(2);
+        expect(status.height, 'the row under the box is one line high').toBeLessThanOrEqual(48);
+        expect(status.maxRight, 'nothing is cut at the right').toBeLessThanOrEqual(status.right + 0.5);
+        expect(status.number, 'the agenda number stands in the row').toMatch(/^\d{2}\+?$/);
+        process.stdout.write(
+          `STATUSROW ${cell.name}: height ${Math.round(status.height)} px, number ${status.number}\n`,
+        );
         await run.shot(page, `under-${cell.name}-1-empty`);
         await field.click();
         await page.keyboard.type('Hi, one line', { delay: 3 });
@@ -124,6 +148,151 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         process.stdout.write(
           `BOXUNDER ${cell.name}: empty ${Math.round(empty.row.h)} px, one line ${Math.round(one.row.h)} px, three lines ${Math.round(three.row.h)} px, ${three.buttons.length} buttons\n`,
         );
+      }));
+
+  /** The call's group, as voice-mode-button.tsx draws it (the Start button is hidden, as the real one is replaced by the group). */
+  const putCallOn = (page: Page): Promise<string[]> =>
+    page.evaluate(() => {
+      const start = document.querySelector<HTMLElement>('button[data-voice-mode-start]');
+      const dock = start?.closest('.fy-composer-dock');
+      if (start === null || start === undefined || dock === null || dock === undefined)
+        throw new Error('no call button');
+      start.style.display = 'none';
+      // Dictation has no mic while the call is on (voice's own panel returns nothing then).
+      for (const b of document.querySelectorAll<HTMLElement>('.fy-composer-dock button'))
+        if (/dictat|speak|microphone|voice input/i.test(`${b.getAttribute('aria-label')} ${b.title}`) && b !== start)
+          b.style.display = 'none';
+      const group = document.createElement('div');
+      group.className = 'fy-voice-talk-group';
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', 'Voice mode');
+      group.innerHTML =
+        '<div class="fy-voice-wave"><canvas></canvas></div>' +
+        ['Mute mic', 'Mute reply voice', 'Stop voice mode']
+          .map(
+            l =>
+              `<button class="fy-voice-talk" type="button" aria-label="${l}" style="min-width:44px;min-height:44px"></button>`,
+          )
+          .join('');
+      dock.insertBefore(group, start);
+      return [...document.querySelectorAll('.fy-composer-dock button')].map(
+        b => `${b.getAttribute('aria-label')}|${getComputedStyle(b).display}`,
+      );
+    });
+
+  for (const cell of CELLS)
+    it(`${cell.name} with a call on: the group and Send have fixed places, nothing moves when a word is typed`, () =>
+      scene.open({ width: cell.width, height: cell.height, scheme: 'dark' }, async (page, run) => {
+        await run.goto(
+          `/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark${cell.busy ? '&busy=zoe' : ''}`,
+        );
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        const labels = await putCallOn(page);
+        process.stdout.write(`CALLBUTTONS ${cell.name}: ${labels.join(', ')}\n`);
+        await settled(page);
+        const group = () =>
+          page.evaluate(() => {
+            const box = (el: Element | null) => {
+              const r = el?.getBoundingClientRect();
+              return r === undefined ? null : { x: r.x, y: r.y, w: r.width, h: r.height };
+            };
+            const row = document.querySelector('.fy-composer-row');
+            const field = row?.querySelector('.fy-composer-input-layer :is(textarea, .fy-live-editor)') ?? null;
+            const g = row?.querySelector('.fy-voice-talk-group') ?? null;
+            const send = row?.querySelector('[data-composer-send]') ?? null;
+            return {
+              row: box(row ?? null),
+              field: box(field),
+              group: box(g),
+              send: send !== null && getComputedStyle(send).display !== 'none' ? box(send) : null,
+              parts: [...(g?.querySelectorAll('button') ?? [])].map(b => box(b)),
+              start: [...(row?.querySelectorAll('.fy-composer-dock[data-composer-dock="start"] button') ?? [])]
+                .map(b => box(b))
+                .filter(b => b !== null && b.w > 0),
+            };
+          });
+        const overlap = (
+          a: { x: number; y: number; w: number; h: number },
+          b: { x: number; y: number; w: number; h: number },
+        ) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
+        const check = (state: string, g: Awaited<ReturnType<typeof group>>) => {
+          expect(g.group, `${state}: the call's group is drawn`).not.toBeNull();
+          const items = [...g.start, ...g.parts, ...(g.send === null ? [] : [g.send])].filter(b => b !== null) as {
+            x: number;
+            y: number;
+            w: number;
+            h: number;
+          }[];
+          expect(new Set(items.map(b => Math.round(b.y))).size, `${state}: every button in one row`).toBe(1);
+          for (let i = 0; i < items.length; i += 1)
+            for (let j = i + 1; j < items.length; j += 1)
+              expect(overlap(items[i]!, items[j]!), `${state}: no button over another`).toBe(false);
+          expect(g.field!.y + g.field!.h, `${state}: under the text`).toBeLessThanOrEqual(
+            (g.group as { y: number }).y + 2,
+          );
+          const right = Math.max(...items.map(b => b.x + b.w));
+          expect(right, `${state}: inside the box`).toBeLessThanOrEqual(g.row!.x + g.row!.w + 0.5);
+        };
+        const empty = await group();
+        check('call, empty', empty);
+        await run.shot(page, `call-${cell.name}-1-empty`);
+        await page.locator('.fy-composer-input-layer :is(textarea, .fy-live-editor)').click();
+        await page.keyboard.type('Hello', { delay: 3 });
+        const words = await group();
+        check('call, with words', words);
+        expect(words.send, 'Send is drawn once there are words').not.toBeNull();
+        // NOTHING MOVES when a word is typed: the group stays exactly where it was, and Send takes its own end cell.
+        expect(Math.abs((words.group?.x ?? 0) - (empty.group?.x ?? 0)), 'the group does not jump').toBeLessThanOrEqual(
+          1,
+        );
+        expect(Math.abs((words.group?.y ?? 0) - (empty.group?.y ?? 0)), 'the group does not drop').toBeLessThanOrEqual(
+          1,
+        );
+        expect(words.send!.x + words.send!.w, 'Send is at the end').toBeGreaterThanOrEqual(
+          words.row!.x + words.row!.w - 12,
+        );
+        expect(words.send!.x, 'Send is right of the group').toBeGreaterThanOrEqual(
+          words.group!.x + words.group!.w - 0.5,
+        );
+        await run.shot(page, `call-${cell.name}-2-words`);
+        process.stdout.write(
+          `CALLBOX ${cell.name}: empty ${Math.round(empty.row!.h)} px, with words ${Math.round(words.row!.h)} px; group x ${Math.round(empty.group!.x)} to ${Math.round(words.group!.x)}\n`,
+        );
+      }));
+
+  for (const width of [390, 344])
+    it(`${width}: one look each at a file attached and at dictation open: nothing over another, still one row of buttons`, () =>
+      scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        // A file attached (Send is then drawn: a file is a thing to send).
+        const input = page.locator('.fy-composer input[type="file"]').first();
+        if ((await input.count()) > 0) {
+          await input.setInputFiles({
+            name: 'notes.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('made-up notes'),
+          });
+          await settled(page);
+          const r = await read(page);
+          expect(new Set(r.buttons.map(b => Math.round(b.y))).size, 'file attached: one row of buttons').toBe(1);
+          await run.shot(page, `look-${width}-file`);
+        } else process.stdout.write(`LOOK ${width}: no file input found\n`);
+        // Dictation open: press the dictation button, whatever the scene lets it do, and look.
+        const mic = page
+          .locator('.fy-composer-dock button')
+          .filter({ hasNot: page.locator('[data-composer-send]') })
+          .and(page.locator('[aria-label*="ictat" i], [aria-label*="peak" i], [title*="ictat" i]'))
+          .first();
+        if ((await mic.count()) > 0) {
+          await mic.click({ timeout: 5_000 }).catch(() => undefined);
+          await settled(page);
+          const r = await read(page);
+          expect(new Set(r.buttons.map(b => Math.round(b.y))).size, 'dictation open: one row of buttons').toBe(1);
+          await run.shot(page, `look-${width}-dictation`);
+        } else process.stdout.write(`LOOK ${width}: no dictation button found\n`);
       }));
 
   it('the big screen keeps its one row: the buttons stand beside the text', () =>
