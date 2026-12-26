@@ -252,7 +252,8 @@ describe('which end state a machine is in', () => {
 
   test('a pairing this browser cannot open any session for is "no-key"', async () => {
     const runtime = await runtimeOf({ noTransport: true });
-    expect(stopOf(runtime, 'd1')).toEqual({ kind: 'no-key', machine: 'laptop' });
+    // `since` (when the silence began) rides along on a machine that does not answer; the kind and the name are the point here.
+    expect(stopOf(runtime, 'd1')).toMatchObject({ kind: 'no-key', machine: 'laptop' });
   });
 
   test('a machine this browser holds no pairing for is "not-paired", with no name to give', async () => {
