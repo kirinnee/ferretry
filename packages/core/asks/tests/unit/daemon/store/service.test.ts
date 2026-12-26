@@ -75,6 +75,24 @@ test('the start-up kick indexes an ask a crash left marked: no write and no sear
   expect(found.partial).toBe(false);
 });
 
+describe('a quiet answer', () => {
+  test('is recorded like any other and typed into no ferret; the same answer without the word is told to it', async () => {
+    const rig = await fresh();
+    const owner = rig.service().view('agenda');
+    const notice = (n: number): RaiseInput =>
+      ask(n, { kind: 'notice', raisedBy: 'agent', from: 'f1', about: { kind: 'ferret', ref: 'f1' } });
+    const told = await rig.service().view('f1').raise(notice(1), { requestId: 'n1' });
+    const spoken = await rig.service().view('f1').raise(notice(2), { requestId: 'n2' });
+    await owner.answer(told, { effect: 'done', version: 1 }, { requestId: 'q1', ...OWNER, quiet: true });
+    await owner.answer(spoken, { effect: 'done', version: 1 }, { requestId: 'q2', ...OWNER });
+    expect([(await owner.show(told))?.state, (await owner.show(spoken))?.state]).toEqual(['answered', 'answered']);
+    const queued = await rig.db().read<{ payload: string }>('SELECT payload FROM outbox LIMIT 10');
+    const payloads = queued.ok ? queued.value.map(row => row.payload) : [];
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]).toContain(`^${spoken}`);
+  });
+});
+
 describe('wake', () => {
   test('a snooze that ran out is cleared, the version moves and a change is published; a second wake finds nothing', async () => {
     const rig = await fresh();

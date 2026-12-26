@@ -1132,23 +1132,23 @@ describe('a notice that asks for the phone (`fy notify --buzz`)', () => {
         await rig
           .service()
           .view('asks')
-          .find({ in: `ferret:${FERRET}`, type: ['notice'], limit: 100 })
+          .find({ in: `ferret:${OTHER}`, type: ['notice'], limit: 100 })
       ).rows;
-    await send(FERRET, agentIn(FERRET), { ...NOTICE, subject: 'Only so you know', ack: false });
-    await send(FERRET, agentIn(FERRET), { ...NOTICE, subject: 'Please see this' });
+    await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Only so you know', ack: false });
+    await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Please see this' });
     const all = await rows();
     expect(all.find(row => row.title === 'Only so you know')?.told).toBe(true);
     expect(all.find(row => row.title === 'Please see this')).not.toHaveProperty('told');
   });
 
   test('a --no-ack notice sent again under the same request id stays one row', async () => {
-    const again = { ...(agentIn(FERRET) as object), 'x-fy-request-id': 'told-twice' } as never;
-    await send(FERRET, again, { ...NOTICE, subject: 'Sent two times', ack: false });
-    await send(FERRET, again, { ...NOTICE, subject: 'Sent two times', ack: false });
+    const again = { ...(agentIn(OTHER) as object), 'x-fy-request-id': 'told-twice' } as never;
+    await send(OTHER, again, { ...NOTICE, subject: 'Sent two times', ack: false });
+    await send(OTHER, again, { ...NOTICE, subject: 'Sent two times', ack: false });
     const { rows } = await rig
       .service()
       .view('asks')
-      .find({ in: `ferret:${FERRET}`, limit: 100 });
+      .find({ in: `ferret:${OTHER}`, limit: 100 });
     expect(rows.filter(row => row.title === 'Sent two times')).toHaveLength(1);
   });
 
@@ -1158,11 +1158,11 @@ describe('a notice that asks for the phone (`fy notify --buzz`)', () => {
         await rig
           .service()
           .view('asks')
-          .find({ in: `ferret:${FERRET}`, limit: 100 })
+          .find({ in: `ferret:${OTHER}`, limit: 100 })
       ).rows.map(row => row.title);
     const { notice: _notice, ...plain } = NOTICE;
-    const task = await send(FERRET, agentIn(FERRET), { ...plain, subject: 'No notice at all', ack: false });
-    const both = await send(FERRET, agentIn(FERRET), { ...NOTICE, subject: 'Ring and go', ping: true, ack: false });
+    const task = await send(OTHER, agentIn(OTHER), { ...plain, subject: 'No notice at all', ack: false });
+    const both = await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Ring and go', ping: true, ack: false });
     expect([task.status, both.status]).toEqual([400, 400]);
     expect(JSON.stringify(jsonBody(task))).toContain('only a notice');
     expect(JSON.stringify(jsonBody(both))).toContain('waits for a Got it');

@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { StateFileDef } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { state } from '@ferretry/kernel/host';
-import { DAEMON_AGENDA_ID, MODES, NUDGES, REST_NUDGES, SEEN } from '../../../contract/index.ts';
+import { DAEMON_AGENDA_ID, MODES, NOTICES, NUDGES, REST_NUDGES, SEEN } from '../../../contract/index.ts';
 import { StateForgetter } from '../../../daemon/adapters/state-forget.ts';
 
 const AT = InstantSchema.parse('2026-12-01T00:00:00.000Z');
@@ -23,7 +23,7 @@ const world = () => {
     home: '/tmp/agenda-forget',
     pluginId: 'agenda',
     fs: state.createMemoryHostFs(),
-    files: [...FILES],
+    files: [...FILES, NOTICES],
   });
   const seeds = async (ferret: string, asks: readonly string[]): Promise<void> => {
     await port.update(SEEN, c => ({
@@ -57,6 +57,15 @@ const world = () => {
 };
 
 describe('an archived ask', () => {
+  test('loses its notice mark whichever board it is on; since when a notice counts stays', async () => {
+    const { port, held, forget } = world();
+    const mark = { version: 1, at: AT };
+    await port.update(NOTICES, () => ({ format: 1 as const, since: AT, seen: { A1: mark, A2: mark } }));
+    await forget.ask(DAEMON_AGENDA_ID, 'A1');
+    await forget.ask('f1', 'A9');
+    expect(await held(NOTICES)).toEqual({ format: 1, since: AT, seen: { A2: mark } });
+  });
+
   test('loses its seen mark and rest-nudge counters, and nothing else; its ferret row goes with its last ask', async () => {
     const { seeds, held, forget } = world();
     await seeds('f1', ['A1', 'A2']);

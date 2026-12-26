@@ -30,6 +30,13 @@ const TOLD_KEYS: Readonly<Record<string, readonly string[]>> = {
 const fits = (key: string, pattern: string): boolean =>
   pattern.endsWith('*') ? key.startsWith(pattern.slice(0, -1)) : key === pattern;
 
+/**
+ * Whether being SEEN ends it. A notice with one key for life (a ferret's own, a word about a rule) has nobody who comes back to it, so it ends:
+ * open for ever it would count to the twenty its ferret may hold. A notice its raiser keeps current stays open until the raiser ends it.
+ */
+export const endsWhenSeen = (raiseKey: string | undefined): boolean =>
+  raiseKey !== undefined && (raiseKey.startsWith(NO_ACK) || raiseKey.startsWith('rule-notice:'));
+
 /** A list row's field for an open notice that only tells; nothing for any other row. */
 export function toldFlag(facts: RequestRowFacts & Pick<AskRow, 'state'>): Pick<AskRow, 'told'> {
   const { type, state, raisedBy, raiser, raiseKey } = facts;

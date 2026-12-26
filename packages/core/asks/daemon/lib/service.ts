@@ -55,7 +55,9 @@ import {
   RaiseInputSchema,
   RaiseMetaSchema,
   type RaiseParsed,
+  type AnswerMeta,
   type RequestMeta,
+  AnswerMetaSchema,
   RequestMetaSchema,
   type SnoozeInput,
   SnoozeInputSchema,
@@ -475,13 +477,17 @@ export class AsksService {
     throw new AskRefusedError('the ask kept changing while it was raised; try again', 'busy');
   }
 
-  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: RequestMeta): Promise<void> {
+  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: AnswerMeta): Promise<void> {
     const answer = AnswerInputSchema.parse(input);
-    const { requestId } = RequestMetaSchema.parse(meta);
+    const { requestId, quiet } = AnswerMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     await this.#act(by, requestId, 'answer', ref, answer, {
       authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering'),
-      decide: async row => await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false }),
+      decide: async row => {
+        const decided = await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false });
+        // A quiet answer is recorded like any other and typed into no ferret.
+        return quiet === true ? { ...decided, outbox: [] } : decided;
+      },
     });
   }
 
