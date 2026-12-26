@@ -223,12 +223,15 @@ describe('who answered, under Done', () => {
     expect(parts(1).at(-1)).toMatch(/^answered by mira$/iu);
     expect(parts(1).at(-2)).toMatch(/^(now|\d+[smhd])$/u);
     expect(parts(1)).not.toContain('Answered');
+    // Under Done nothing stands before the row: no badge, and what became of the row is the LAST word of its quiet line.
+    expect(root.querySelectorAll('[data-row-state]')).toHaveLength(0);
     expect(line(2)?.querySelector('[data-answered-by]')).toBeNull();
-    expect(parts(2)[0]).toBe('Answered');
+    expect(parts(2).at(-1)).toBe('answered');
     expect(line(3)?.querySelector('[data-answered-by]')?.textContent).toBe('answered for you');
     expect(line(3)?.textContent, 'never an id').not.toContain('0zzzzz');
     expect(line(4)?.querySelector('[data-answered-by]')?.textContent).toBe('answered by Warden');
     expect(line(5)?.querySelector('[data-answered-by]')).toBeNull();
+    expect(parts(5).at(-1)).toBe('not needed');
   });
 });
 

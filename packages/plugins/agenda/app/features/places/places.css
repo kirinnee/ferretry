@@ -321,13 +321,16 @@
   font-size: var(--text-sm);
   color: var(--muted);
 }
-/* "Agenda": the heading of the agenda items, shown above the search and the filters only when Requests stand above it. */
+/* "Agenda": the heading of the agenda items under Requests. It stays in the page for a screen reader, out of sight: the tinted Requests group already keeps
+   the two apart, and a second title cost a row of height at a big screen (the owner, 2026-12-26: "how much space the additional Agenda takes up"). */
 .fy-places__heading {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-strong);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 /* The "…" menu at the page's head: the rare things (clearing what background ferrets asked). */
 .fy-more-menu {

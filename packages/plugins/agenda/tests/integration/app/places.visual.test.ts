@@ -9,9 +9,9 @@ const scene = visualScene({ entry: 'fixtures/places-scene.tsx', from: import.met
  * list; who answered under Done). They live INSIDE the phone case below, as steps, so the browser tests stay as many as the cap allows; with `FY_INBOX_SHOTS_DIR` set the
  * scene is also photographed (390 and 1280, light and dark).
  */
-const checks: Array<() => Promise<unknown>> = [];
-const check = (_name: string, run: () => Promise<unknown>): void => {
-  checks.push(run);
+const checks: Array<{ readonly name: string; readonly run: () => Promise<unknown> }> = [];
+const check = (name: string, run: () => Promise<unknown>): void => {
+  checks.push({ name, run });
 };
 
 for (const mode of ['light', 'dark'] as const)
@@ -52,10 +52,19 @@ for (const width of [390, 1280]) {
           }),
         ).toEqual({ line: true, slides: true, list: true });
         expect(await page.textContent('.fy-places__heading')).toBe('Agenda');
+        // ...but it is OUT OF SIGHT (a screen reader reads it): the tinted group keeps Requests and agenda apart, and a second title cost a row of height.
+        expect(
+          await page.evaluate(() => {
+            const rect = document.querySelector('.fy-places__heading')?.getBoundingClientRect();
+            return rect === undefined ? null : Math.max(rect.width, rect.height);
+          }),
+          'the line "Agenda" over the items is not drawn',
+        ).toBeLessThanOrEqual(1);
         // no "Needs you" on a row (the filter says it); the topic is quiet words in the row's one line, beside the answer
         expect(await page.$$eval('[data-row-state]', nodes => nodes.map(node => node.textContent))).toEqual([]);
         expect(await page.textContent('[data-ask="A1"] .fy-inbox-row__meta')).toContain('Phone file speed');
-        // ONE row is about 70 px (five stand on the first screen), and a press in its MIDDLE opens it
+        // ONE row is about 70 px on a phone and at most 64 px with a mouse (1280 and wider: the answer and the dots stand at its right end in the same
+        // line; only the paddings are smaller, never the letters), and a press in its MIDDLE opens it
         const box = await page.evaluate(() => {
           const rect = document.querySelector('[data-ask="A1"]')?.getBoundingClientRect();
           const h = (selector: string): string => {
@@ -67,7 +76,8 @@ for (const width of [390, 1280]) {
             ? null
             : { height: rect.height, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, parts };
         });
-        expect(box?.height ?? 999, `a row is at most 84 px high: ${box?.parts}`).toBeLessThanOrEqual(84);
+        const most = width >= 1280 ? 64 : 84;
+        expect(box?.height ?? 999, `a row is at most ${most} px high: ${box?.parts}`).toBeLessThanOrEqual(most);
         const target = await page.evaluate(
           ({ x, y }) =>
             document.elementFromPoint(x, y)?.closest('button')?.classList.contains('fy-ask-row__open') === true,
@@ -142,6 +152,8 @@ check(
           };
           return {
             by: by?.textContent ?? null,
+            over: node.querySelector<HTMLElement>('[data-row-over]')?.textContent?.toLowerCase() ?? null,
+            badge: node.closest('li')?.querySelector('[data-row-state]') != null,
             whole: !cut(by) && !cut(age),
             oneLine: node.getBoundingClientRect().height < 40,
             inside: node.scrollWidth <= node.clientWidth + 1,
@@ -155,6 +167,14 @@ check(
         'answered for you',
         null,
       ]);
+      expect(
+        lines.map(line => line.over),
+        'what became of each row is the last word of its quiet line',
+      ).toEqual(['answered by mira', 'answered', 'answered by warden', 'answered for you', 'not needed']);
+      expect(
+        lines.filter(line => line.badge),
+        'no sign stands before a row under Done',
+      ).toEqual([]);
       expect(lines.filter(line => !line.whole || !line.oneLine || !line.inside)).toEqual([]);
       await run.shot(page, 'done-who-answered-paint-390-light');
       expect(run.errors).toEqual([]);
@@ -202,22 +222,28 @@ describe('the agenda inbox (phone)', () => {
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
         'nothing scrolls sideways',
       ).toBe(true);
-      // And the number on a place's tab is whole: nothing of it is cut away.
+      // And the count on a filter is whole: nothing of it is cut away (the line slides sideways, it never cuts a word).
       const cut = await page.evaluate(() =>
-        [...document.querySelectorAll('[data-places-nav] [data-place]')].flatMap(tab => {
+        [...document.querySelectorAll('.fy-inbox-head__filters [data-inbox-filter]')].flatMap(tab => {
           const box = tab.getBoundingClientRect();
-          const nav = (tab.parentElement as HTMLElement).getBoundingClientRect();
-          return [...tab.querySelectorAll('span')].flatMap(part => {
-            const inner = part.getBoundingClientRect();
-            const inside =
-              inner.top >= Math.max(box.top, nav.top) && inner.bottom <= Math.min(box.bottom, nav.bottom) + 0.5;
-            return inside ? [] : [`${tab.getAttribute('data-place')}: ${part.textContent}`];
-          });
+          const line = (tab.parentElement as HTMLElement).getBoundingClientRect();
+          const inside = box.top >= line.top - 0.5 && box.bottom <= line.bottom + 0.5;
+          const whole = tab.scrollWidth <= tab.clientWidth + 1;
+          return inside && whole ? [] : [`${tab.getAttribute('data-inbox-filter')}: ${tab.textContent}`];
         }),
       );
       expect(cut).toEqual([]);
       expect(run.errors).toEqual([]);
     });
-    await Promise.all(checks.map(run => run()));
+    // Every step runs to its end, and a failure names its step (the look and the width are in the name), never just the first one that fell.
+    const settledSteps = await Promise.allSettled(checks.map(step => step.run()));
+    expect(
+      settledSteps.flatMap((each, at) =>
+        each.status === 'fulfilled'
+          ? []
+          : [`${checks[at]?.name}: ${each.reason instanceof Error ? each.reason.message : String(each.reason)}`],
+      ),
+      'every step of the one Inbox passed',
+    ).toEqual([]);
   });
 });

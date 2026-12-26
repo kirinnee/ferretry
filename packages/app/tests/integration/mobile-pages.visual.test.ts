@@ -41,9 +41,9 @@ const sceneHost = visualScene({ entry: scene });
 const offScene = visualScene({ entry: scene, shots: 'INBOXOFF' });
 const WITH_AGENDA = '[data-asks-page]';
 const WITHOUT_AGENDA = '[data-waiting-on-you]';
-const offChecks: Array<() => Promise<unknown>> = [];
-const check = (_name: string, run: () => Promise<unknown>): void => {
-  offChecks.push(run);
+const offChecks: Array<{ readonly name: string; readonly run: () => Promise<unknown> }> = [];
+const check = (name: string, run: () => Promise<unknown>): void => {
+  offChecks.push({ name, run });
 };
 
 for (const [width, look, mode, query] of [
@@ -58,6 +58,18 @@ for (const [width, look, mode, query] of [
       await page.waitForSelector(WITHOUT_AGENDA, { timeout: 60_000 });
       expect(await page.locator(WITH_AGENDA).count()).toBe(0);
       expect((await page.locator(`${WITHOUT_AGENDA} h1`).first().innerText()).trim()).toBe('Inbox');
+      // The same ground and ONE line on top as with an Agenda: no title bar of the sheet over it, ONE X, "Requests 3" in the line, no chips (nothing to
+      // choose between), no second heading over the group.
+      expect(await page.locator('.fy-overlay__head').count(), 'no bar of the sheet over the line').toBe(0);
+      expect(await page.locator('[data-overlay-close]').count(), 'ONE X').toBe(1);
+      expect((await page.locator('[data-requests-line]').innerText()).replace(/\s+/gu, ' ').trim()).toMatch(
+        /^Requests \d+$/u,
+      );
+      expect(await page.locator(`${WITHOUT_AGENDA} h2`).count(), 'no second heading over the group').toBe(0);
+      const lineBox = await page.locator('[data-requests-line]').boundingBox();
+      const panelBox = await page.locator('.fy-overlay__panel').boundingBox();
+      expect(Math.round((lineBox?.y ?? 99) - (panelBox?.y ?? 0)), 'the line is at the very top').toBe(0);
+      expect(lineBox?.height ?? 999, 'the line is one line').toBeLessThanOrEqual(50);
       expect(await page.locator(WITHOUT_AGENDA).innerText(), 'nothing on it speaks of an agenda').not.toContain(
         'Agenda',
       );
@@ -122,6 +134,64 @@ check('follows the switch on -> off -> on with no reload: the page changes, the 
     expect(run.errors).toEqual([]);
   }),
 );
+
+/**
+ * THE INBOX OPENED OVER A PAGE AT A BIG SCREEN (the owner, 2026-12-26: "can you see how much space the additional Agenda takes up?"): ONE head line at the very
+ * top of the panel and ONE X (the sheet draws no bar of its own above the line), the first row no lower than 72 px under the panel's top, and a row with
+ * a one-line title no higher than 64 px with a mouse, whatever the look. Run as a step of the places case below, like the checks above.
+ */
+for (const [width, mode] of [
+  [1280, 'light'],
+  [1440, 'dark'],
+] as const)
+  check(
+    `opened over a page there is ONE head line and ONE X, the first row within 72 px and a row within 64 px, at ${width} paint ${mode}`,
+    () =>
+      offScene.open({ width, scheme: mode }, async (page, run) => {
+        await run.goto(`/d/ws/ferrets?theme=watercolour-${mode}&style=paint`);
+        await page.waitForSelector('[data-sbar-session]', { timeout: 60_000 });
+        await page.evaluate(() => {
+          window.history.pushState({}, '', '/d/ws/agenda');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+        await page.waitForSelector('.fy-overlay__panel .fy-inbox-row', { timeout: 60_000 });
+        await settled(page);
+        const seen = await page.evaluate(() => {
+          const panel = document.querySelector('.fy-overlay__panel')?.getBoundingClientRect();
+          const top = (selector: string): number | null => {
+            const box = document.querySelector(selector)?.getBoundingClientRect();
+            return box === undefined || panel === undefined ? null : Math.round(box.top - panel.top);
+          };
+          const drawn = (element: Element): boolean => {
+            const box = element.getBoundingClientRect();
+            return box.width > 2 && box.height > 2;
+          };
+          return {
+            closes: document.querySelectorAll('.fy-overlay__panel [data-overlay-close]').length,
+            ownBar: document.querySelector('.fy-overlay__head') !== null,
+            headings: [...document.querySelectorAll('.fy-overlay__panel h1, .fy-overlay__panel h2')]
+              .filter(drawn)
+              .map(each => each.textContent),
+            headTop: top('.fy-inbox-head'),
+            headHeight: Math.round(document.querySelector('.fy-inbox-head')?.getBoundingClientRect().height ?? 999),
+            firstRow: top('.fy-inbox-row'),
+            rows: [...document.querySelectorAll('.fy-inbox-row')]
+              .filter(each => (each.querySelector('.fy-ask-row__title')?.getBoundingClientRect().height ?? 99) < 24)
+              .map(each => Math.round(each.getBoundingClientRect().height)),
+          };
+        });
+        expect(seen.closes, 'ONE X').toBe(1);
+        expect(seen.ownBar, 'no bar of the sheet above the line').toBe(false);
+        expect(seen.headings, 'no title drawn over or in the line').toEqual([]);
+        expect(seen.headTop, 'the line is at the very top').toBe(0);
+        expect(seen.headHeight, 'the line is one line').toBeLessThanOrEqual(50);
+        expect(seen.firstRow ?? 999, 'the first row is within 72 px of the top').toBeLessThanOrEqual(72);
+        expect(seen.rows.length, 'rows with a one-line title were measured').toBeGreaterThan(0);
+        expect(Math.max(...seen.rows), 'a row with a one-line title is at most 64 px high').toBeLessThanOrEqual(64);
+        await run.shot(page, `wide-over-page-${width}-${mode}`);
+        expect(run.errors).toEqual([]);
+      }),
+  );
 
 beforeAll(async () => {
   browser = await sharedChromium();
@@ -290,7 +360,16 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
       } finally {
         await close();
       }
-      await Promise.all(offChecks.map(run => run()));
+      // Every step runs to its end, and a failure names its step (the look and the width are in the name), never just the first one that fell.
+      const settledSteps = await Promise.allSettled(offChecks.map(step => step.run()));
+      expect(
+        settledSteps.flatMap((each, at) =>
+          each.status === 'fulfilled'
+            ? []
+            : [`${offChecks[at]?.name}: ${each.reason instanceof Error ? each.reason.message : String(each.reason)}`],
+        ),
+        'every step of the Inbox without an Agenda passed',
+      ).toEqual([]);
     });
 });
 
