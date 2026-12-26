@@ -1666,9 +1666,10 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     Tomorrow 9 AM and the device's own date and time; Undo brings the item back (an unsnooze). The item leaves as soon as the Later is on this
     device; a refused one comes again at the end of the deck, with the reason. Undo and Change wait for the machine. On a wide screen ← and → do the same,
     read on the deck's own surface: not a repeat, not in a field, not under a menu or dialog. Up and down only scroll. The item
-    moves with the finger and the ground it uncovers says what letting go does. A swipe works on EVERY item (an approval, a form too):
+    moves with the finger, and a small pill in the middle of the side it leaves free says what letting go does: an icon and one word, Skip or Later.
+    The pill grows with the finger and fills once letting go counts. A swipe works on EVERY item (an approval, a form too):
     it sends no answer. Where the machine takes no Later (a notice, an agenda round that is not a choice or a got-it) the right
-    swipe springs back and says "Only Skip here". A drag never starts on a button or a field and never takes the page's own
+    swipe shows no pill, springs back and says "Only Skip here". A drag never starts on a button or a field and never takes the page's own
     scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
     stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
   - **An answer is only pressed**, on the page, and goes out at once through the page's own path. The item
@@ -1676,7 +1677,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     again at the end with the reason and the owner's words. The page's own Skip is the same Skip as left; "Not needed" closes (its own "close it?" step).
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
-  - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows what letting go does above it.
+  - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows the pill over the middle of it.
     Focus lands on the next item. Escape on All sorted goes back to the list. X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Office
