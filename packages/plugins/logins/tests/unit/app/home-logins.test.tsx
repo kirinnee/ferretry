@@ -571,6 +571,74 @@ describe('Check now under a kind with no number (home.left, NOON round)', () => 
     await run.view.unmount();
   });
 
+  const refusedCheck = {
+    available: false,
+    reason: 'This login comes from environment variables, so there is nothing to check.',
+  };
+  const glmKey = (id: string) =>
+    own(id, {
+      store: 'environment',
+      checkNow: refusedCheck,
+      environment: {
+        preset: { id: 'glm', label: 'GLM', docs: 'https://example.invalid/docs' },
+        variables: [],
+        quotaSource: 'zai-coding-plan',
+        missingSecrets: [],
+        test: { available: false, reason: 'no' },
+      },
+    });
+
+  it('draws no button and calls no check for a kind of keys only, and promises nothing in its line', async () => {
+    const run = await setup([glmKey('glm-a'), glmKey('glm-b')], {});
+    expect(run.buttons()).toHaveLength(0);
+    expect(run.checked).toEqual([]);
+    expect(run.text()).toContain('Not known yet.');
+    expect(run.text()).not.toContain('Check now');
+    await run.view.unmount();
+  });
+
+  it('asks only the login a check can reach when a key and a signed-in login stand in one kind', async () => {
+    const key = own('api', { store: 'environment', provider: 'anthropic', checkNow: refusedCheck });
+    const run = await setup([key, own('ada')], { ada: own('ada', { usage: week(60) }) }, () => [
+      key,
+      own('ada', { usage: week(60) }),
+    ]);
+    await interact(() => run.buttons()[0]?.click());
+    await settle();
+    expect(run.checked).toEqual(['ada']);
+    expect(run.view.container.querySelector('.fy-together__num')?.textContent).toBe('40%');
+    expect(run.view.container.querySelector('[data-check-said]')).toBeNull();
+    await run.view.unmount();
+  });
+
+  it('goes on to the second login when the first refuses for itself, and says no error when a number came', async () => {
+    const aboutIt = Object.assign(new Error('nothing to check'), { status: 409, code: 'fleet_credential_unavailable' });
+    const run = await setup([own('ada'), own('bea')], { ada: aboutIt, bea: own('bea', { usage: week(60) }) }, () => [
+      own('ada'),
+      own('bea', { usage: week(60) }),
+    ]);
+    await interact(() => run.buttons()[0]?.click());
+    await settle();
+    expect(run.checked).toEqual(['ada', 'bea']);
+    expect(run.view.container.querySelector('.fy-together__num')?.textContent).toBe('40%');
+    expect(run.text()).not.toContain('nothing to check');
+    await run.view.unmount();
+  });
+
+  it('stops at once when this device must unlock: one call, one sentence', async () => {
+    const unlock = Object.assign(new Error('Unlock this computer with your passkey first.'), {
+      status: 401,
+      code: 'step_up_required',
+    });
+    const run = await setup([own('ada'), own('bea')], { ada: unlock, bea: own('bea', { usage: week(60) }) });
+    await interact(() => run.buttons()[0]?.click());
+    await settle();
+    expect(run.checked).toEqual(['ada']);
+    expect(run.view.container.querySelectorAll('[data-check-said]')).toHaveLength(1);
+    expect(run.text()).toContain('Unlock this computer with your passkey first.');
+    await run.view.unmount();
+  });
+
   it('does nothing on a second press while the first is out, and says "Checking…"', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>(resolve => {

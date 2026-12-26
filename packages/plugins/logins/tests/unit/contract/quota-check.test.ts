@@ -5,7 +5,12 @@
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { LoginView } from '../../../contract/index.ts';
-import { checkTogetherKind, NO_NUMBER_HOST, NO_NUMBER_OTHER } from '../../../contract/quota-check.ts';
+import {
+  aboutThisLoginOnly,
+  checkTogetherKind,
+  NO_NUMBER_HOST,
+  NO_NUMBER_OTHER,
+} from '../../../contract/quota-check.ts';
 import { sampleLogin } from '../../../contract/testing/index.ts';
 
 const NOW = Date.parse('2026-11-01T18:00:00.000Z');
@@ -64,31 +69,52 @@ describe('checking the logins of one kind', () => {
     });
   });
 
-  it('asks every login: a refused one never keeps a healthy one from being asked, and a number from any is a number', async () => {
+  const aboutThisLogin = (message: string) =>
+    Object.assign(new Error(message), { status: 409, code: 'fleet_credential_unavailable' });
+  const mustUnlock = (message: string) => Object.assign(new Error(message), { status: 401, code: 'step_up_required' });
+
+  it('goes on to the next login when the refusal is about THIS login, and a number from any is a number with no error words', async () => {
+    const asked: string[] = [];
+    const said = await checkTogetherKind(
+      ['key', 'ada'],
+      hands({ key: aboutThisLogin('nothing to check'), ada: measured('ada', 60) }, asked),
+    );
+    expect(said).toEqual({ kind: 'number' });
+    expect(asked).toEqual(['key', 'ada']);
+  });
+
+  it('stops at once when this device must unlock first: exactly one call, one sentence, nothing after it asked', async () => {
     const asked: string[] = [];
     const said = await checkTogetherKind(
       ['ada', 'bea'],
-      hands({ ada: new Error('Unlock this computer first.'), bea: measured('bea', 60) }, asked),
+      hands({ ada: mustUnlock('Unlock this computer first.'), bea: measured('bea', 20) }, asked),
     );
-    expect(said).toEqual({ kind: 'number' });
-    expect(asked).toEqual(['ada', 'bea']);
+    expect(said).toEqual({ kind: 'failed', words: 'Unlock this computer first.' });
+    expect(asked).toEqual(['ada']);
   });
 
-  it('says the FIRST failure in the caller’s own sentence when no check brought a number', async () => {
+  it('stops at once when the computer does not answer', async () => {
+    const asked: string[] = [];
+    const said = await checkTogetherKind(['ada', 'bea'], hands({ ada: new Error('The computer is away.') }, asked));
+    expect(said).toEqual({ kind: 'failed', words: 'The computer is away.' });
+    expect(asked).toEqual(['ada']);
+  });
+
+  it('says the FIRST failure when every refusal was about one login and no check brought a number', async () => {
     const asked: string[] = [];
     const said = await checkTogetherKind(
       ['ada', 'bea', 'cy'],
-      hands(
-        {
-          ada: new Error('Unlock this computer first.'),
-          bea: new Error('The computer is away.'),
-          cy: unmeasured('cy'),
-        },
-        asked,
-      ),
+      hands({ ada: aboutThisLogin('first words'), bea: aboutThisLogin('second words'), cy: unmeasured('cy') }, asked),
     );
-    expect(said).toEqual({ kind: 'failed', words: 'Unlock this computer first.' });
+    expect(said).toEqual({ kind: 'failed', words: 'first words' });
     expect(asked).toEqual(['ada', 'bea', 'cy']);
+  });
+
+  it('knows a refusal about one login from the ones that stand for every login', () => {
+    expect(aboutThisLoginOnly(aboutThisLogin('x'))).toBe(true);
+    expect(aboutThisLoginOnly(mustUnlock('x'))).toBe(false);
+    expect(aboutThisLoginOnly(new Error('x'))).toBe(false);
+    expect(aboutThisLoginOnly(undefined)).toBe(false);
   });
 
   it('checks nothing for an empty list and says there is no number', async () => {

@@ -9,7 +9,8 @@
  * What it answers is what a person is told next, never the old calm line again as if nothing had happened:
  *   - `number`: at least one check brought a week; the caller reads the list once more and the number stands there.
  *   - `no-number`: every check answered but none brought a number; the words say why, as Settings › Logins says it.
- *   - `failed`: no check brought a number and one was refused or did not answer (this device may not, or must unlock first, or the computer is away); the words are
+ *   - `failed`: no check brought a number and one was refused or did not answer (a refusal about one login lets the press go on to the
+ *     next; "must unlock", "may not" and "no answer" stop it at once) (this device may not, or must unlock first, or the computer is away); the words are
  *     the ones the caller's own refusal sentence gives, so the button says what the Logins button says.
  */
 import { quotaTogether } from './quota-together.ts';
@@ -34,9 +35,22 @@ export interface QuotaCheckHands {
   readonly now: () => number;
 }
 
+/** The refusals that are about THIS login only (it is gone, or a check is not possible for it): the next login is still asked. */
+const ABOUT_THIS_LOGIN = new Set(['fleet_credential_unavailable', 'fleet_credential_unknown']);
+
 /**
- * Check EVERY login of `loginIds`, one after another: one that fails never keeps a healthy one from being asked. A number from any is a
- * number; else the first failure's sentence; else no number. An empty list checks nothing and says there is no number.
+ * Whether a failure concerns only the login that was asked. Any other (this device may not, must unlock first, the computer does not
+ * answer) is the same for every login, so the press stops at it: a person is not asked for a passkey again for each one.
+ */
+export const aboutThisLoginOnly = (error: unknown): boolean => {
+  const code = typeof error === 'object' && error !== null ? (error as { readonly code?: unknown }).code : undefined;
+  return typeof code === 'string' && ABOUT_THIS_LOGIN.has(code);
+};
+
+/**
+ * Check the logins of `loginIds` one after another. A failure about one login does not keep the next, healthy one from being asked;
+ * a failure that would be the same for every login (must unlock, may not, no answer) stops the press at once. A number from any is
+ * a number; else the first failure's sentence; else no number. An empty list checks nothing and says there is no number.
  */
 export async function checkTogetherKind(loginIds: readonly string[], hands: QuotaCheckHands): Promise<QuotaCheckSaid> {
   const checked: LoginView[] = [];
@@ -46,6 +60,7 @@ export async function checkTogetherKind(loginIds: readonly string[], hands: Quot
       checked.push(await hands.check(loginId));
     } catch (error) {
       failure ??= hands.said(error);
+      if (!aboutThisLoginOnly(error)) break;
     }
   }
   if (quotaTogether(checked, hands.now()).kinds.some(kind => kind.percent !== undefined)) return { kind: 'number' };
