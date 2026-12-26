@@ -147,6 +147,17 @@ describe('readTools', () => {
     expect(byHandAll(bare.view, ['tmux', 'git'])).toBe('');
   });
 
+  test('a program the probe cannot look up is "unknown", never a guess, and the view is still a valid shape', async () => {
+    const probe = { ...probeOf({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' } }) };
+    const failing = {
+      ...probe,
+      which: async (name: string) => (name === 'jq' ? Promise.reject(new Error('no')) : probe.which(name)),
+    };
+    const view = await readTools({ probe: failing, privilege: async () => 'free' });
+    expect(row(view, 'jq')?.state).toBe('unknown');
+    expect(ToolsViewSchema.safeParse(view).success).toBe(true);
+  });
+
   test('gh and jq are looked up by name', async () => {
     const { view } = await read({
       platform: 'linux',

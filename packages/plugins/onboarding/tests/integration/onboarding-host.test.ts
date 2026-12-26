@@ -299,6 +299,56 @@ describe('onboarding daemon half', () => {
       );
     });
 
+    test('sudo that cannot even be asked: the tools show their line for a terminal (privilege unknown), nothing is started', async () => {
+      const host = await testHost({
+        plugins: [shells, logins, harnesses, onboarding],
+        clock: fixedClock('2026-11-06T09:00:00.000Z'),
+        selfCounters: { platform: 'linux', io: async () => '', stat: async () => '' },
+        executables: ['/usr/bin/apt-get'],
+        searchPath: '/usr/bin',
+        spawn: async () => {
+          throw new Error('sudo is not there');
+        },
+      });
+      const view = ToolsViewSchema.parse((await host.request('GET', '/v1/onboarding/tools')).json());
+      expect(view.tools.find(row => row.id === 'tmux')?.get).toEqual({ byHand: 'sudo apt-get install -y tmux' });
+    });
+
+    test('a press where sudo needs no password starts ONE sealed child with the fixed script, its stdin closed (the kernel start port)', async () => {
+      const started: Array<{ program: string; args: readonly string[]; options: unknown }> = [];
+      const host = await testHost({
+        plugins: [shells, logins, harnesses, onboarding],
+        clock: fixedClock('2026-11-06T09:00:00.000Z'),
+        selfCounters: { platform: 'linux', io: async () => '', stat: async () => '' },
+        executables: ['/usr/bin/apt-get'],
+        searchPath: '/usr/bin',
+        spawn: async (program: string) =>
+          program === 'id'
+            ? { exitCode: 0, signal: null, stdout: '1000\n', stderr: '' }
+            : { exitCode: 0, signal: null, stdout: '', stderr: '' },
+        start: (program, args, options) => {
+          started.push({ program, args, options });
+          const empty = () => new ReadableStream<Uint8Array>({ start: c => c.close() });
+          return {
+            pid: 1,
+            stdout: empty(),
+            stderr: empty(),
+            write: () => undefined,
+            kill: () => undefined,
+            exited: Promise.resolve(0),
+            pipes: [],
+            closePipes: () => undefined,
+          };
+        },
+      });
+      const response = await host.request('POST', '/v1/onboarding/tools/install', { body: { tools: ['tmux'] } });
+      expect(response.status).toBe(200);
+      expect(started).toHaveLength(1);
+      expect(started[0]?.program).toBe('sudo');
+      expect(started[0]?.args.slice(0, 5)).toEqual(['-n', '-k', '--', '/bin/sh', '-c']);
+      expect(started[0]?.options).toMatchObject({ sealed: true, stdin: '' });
+    });
+
     test('POST /v1/onboarding/tools/install names ids only: an unknown id or extra field is refused as 400 and nothing runs', async () => {
       const { host, ran } = await aptBox(0);
       for (const body of [{ tools: ['rm -rf /'] }, { tools: [] }, { tools: ['tmux'], command: 'x' }, {}])
