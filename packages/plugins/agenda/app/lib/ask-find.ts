@@ -67,6 +67,9 @@ export const ME_QUERY: AskQuery = {
   limit: AGENDA_FIRST_PAGE,
 };
 
+/** The Requests that wait on the owner right now, for the number on the Inbox: a list of their own, never mixed into the items. */
+export const ME_REQUESTS_QUERY: AskQuery = { ...ME_QUERY, requests: 'only' };
+
 /** One ferret's open items, for its panel. */
 export const ferretQuery = (ferret: string): AskQuery => ({
   state: ['open'],

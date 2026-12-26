@@ -24,7 +24,7 @@ describe('where a row stands, in words', () => {
 
 describe('what a row’s menu may offer', () => {
   it('is nothing for a closed item, a topic, a notice, a new answer, or a card its plugin answers', () => {
-    const none = { later: false, back: false, notNeeded: false };
+    const none = { later: false, back: false, notNeeded: false, putAway: false };
     for (const over of [
       { state: 'answered' },
       { type: 'topic' },
@@ -37,12 +37,27 @@ describe('what a row’s menu may offer', () => {
   });
 
   it('is Later on the owner’s turn, Bring back for one put off, and Not needed for either', () => {
-    expect(rowActs(row(1))).toEqual({ later: true, back: false, notNeeded: true });
-    expect(rowActs(row(1, { waiting: 'snoozed' }))).toEqual({ later: true, back: true, notNeeded: true });
+    expect(rowActs(row(1))).toEqual({ later: true, back: false, notNeeded: true, putAway: false });
+    expect(rowActs(row(1, { waiting: 'snoozed' }))).toEqual({
+      later: true,
+      back: true,
+      notNeeded: true,
+      putAway: false,
+    });
     expect(rowActs(row(1, { waiting: 'ferret', raiser: 'board' }))).toEqual({
       later: false,
       back: false,
       notNeeded: true,
+      putAway: false,
     });
+  });
+
+  it('is Later, Bring back and, where the machine says so, Put away for a Request of any kind; never Not needed', () => {
+    const asked = { type: 'notice', raiser: 'accounts', request: 'own' } as const;
+    const acts = { later: true, back: false, notNeeded: false, putAway: false };
+    expect(rowActs(row(1, asked))).toEqual(acts);
+    expect(rowActs(row(1, { ...asked, putAway: true }))).toEqual({ ...acts, putAway: true });
+    expect(rowActs(row(1, { ...asked, waiting: 'snoozed' }))).toEqual({ ...acts, back: true });
+    expect(rowActs(row(1, { ...asked, state: 'answered' }))).toEqual({ ...acts, later: false });
   });
 });

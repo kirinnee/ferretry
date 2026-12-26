@@ -1,12 +1,13 @@
 /**
- * THE THREE PLACES (docs/agenda.md "The places"): Inbox, Topics and Log, as pure decisions over the ask rows a
- * Find page holds. Nothing here reads, sends or draws: `features/places` draws them, `ask-answer.ts` still decides what an
- * answer is, and the daemon still stores every row once. The Log is a VIEW (`places-log.ts`), never a second store.
+ * THE ONE INBOX, as pure decisions over the ask rows a Find page holds: the Requests (the first group), then the agenda items under four filters.
+ * Nothing here reads, sends or draws: `features/places` draws them, `ask-answer.ts` still decides what an answer is, and the daemon still stores
+ * every row once.
  *
- * A Request is not an agenda item (owner, 25 Dec 2026): it stands on the core Requests page, and every read here asks for `requests: 'none'`.
+ * A Request is not an agenda item (owner, 25 Dec 2026): it has a list of its own, and every read of the items asks for `requests: 'none'`.
  * What counts as a Request is the MACHINE's word, never this file's: a row carries `request` when it is one (`requestMark`, Asks).
  */
 
+import { withoutTwins } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
@@ -14,7 +15,7 @@ import { actsOnAnswer } from './answer-acts.ts';
 import { questionsFirst } from './group-asks.ts';
 import { isHeldChange } from './held-change.ts';
 
-export const PLACES = ['inbox', 'topics', 'log'] as const;
+const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
 export type Place = (typeof PLACES)[number];
 
 export const PLACE_LABELS: Readonly<Record<Place, string>> = {
@@ -42,7 +43,7 @@ export const placeHref = (agendaHref: string, place: Place): string =>
 
 /** The Inbox's read: every open ask that is no Request, urgent first. */
 export const OPEN_QUERY: AskQuery = AGENDA_QUERY;
-/** The topics you follow. Never the topic an older build made beside a Request: that belongs to the Requests page. */
+/** The topics you follow. Never the topic an older build made beside a Request. */
 export const TOPICS_QUERY: AskQuery = {
   state: ['open'],
   type: ['topic'],
@@ -50,21 +51,34 @@ export const TOPICS_QUERY: AskQuery = {
   sort: '-at',
   limit: AGENDA_FIRST_PAGE,
 };
-/** Closed agendas, newest first: the Inbox's Done filter and the Log's first source. */
-export const CLOSED_QUERY: AskQuery = {
-  state: ['answered', 'dismissed'],
-  requests: 'none',
-  sort: '-at',
+/**
+ * Closed items, newest first: the Inbox's Done filter. A Request that is over stands here too (it asks for nothing any more, and Done says what became
+ * of it); the small agenda an older build made beside it does not (`doneOf`).
+ */
+export const CLOSED_QUERY: AskQuery = { state: ['answered', 'dismissed'], sort: '-at', limit: AGENDA_FIRST_PAGE };
+
+// ─── requests ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The open Requests, waiting and parked: a list of their own, the first group of the Inbox. What a Request is, is the machine's word (`request`). */
+export const REQUESTS_QUERY: AskQuery = {
+  state: ['open'],
+  requests: 'only',
+  sort: '-urgency',
   limit: AGENDA_FIRST_PAGE,
 };
-/** Archived topics, newest first: the Log's second source. Without those of Requests, as {@link TOPICS_QUERY}. */
-export const ARCHIVED_QUERY: AskQuery = {
-  state: ['archived'],
-  type: ['topic'],
-  requests: 'none',
-  sort: '-at',
-  limit: AGENDA_FIRST_PAGE,
-};
+
+/** The Requests that wait on the owner, each once, most urgent first and, among equals, the one waiting longest (closest to its expiry) first. */
+export const requestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
+  withoutTwins(rows.filter(row => row.state === 'open' && row.waiting === 'owner'))
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => b.row.urgency - a.row.urgency || Date.parse(a.row.at) - Date.parse(b.row.at) || a.index - b.index)
+    .map(({ row }) => row);
+
+/** The Requests the owner put off, the one coming back first: they wait on nobody now, but stand where he can take them back. */
+export const parkedRequestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
+  [...withoutTwins(rows.filter(row => row.state === 'open' && row.waiting === 'snoozed'))].sort(
+    (a, b) => Date.parse(a.snoozedUntil ?? '') - Date.parse(b.snoozedUntil ?? '') || a.id.localeCompare(b.id),
+  );
 
 // ─── inbox ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -89,10 +103,10 @@ const isInboxRow = (row: AskRow): boolean => row.state === 'open' && row.type !=
 export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 'done'>): readonly AskRow[] =>
   questionsFirst(rows.filter(row => isInboxRow(row) && openFilterOf(row) === filter));
 
-/** Closed agendas, newest first; a topic is never a Done row. */
+/** What is over, newest first; a topic is never a Done row, nor the small agenda an older build made beside a Request. */
 export const doneOf = (rows: readonly AskRow[]): readonly AskRow[] =>
   rows
-    .filter(row => row.state !== 'open' && row.type !== 'topic')
+    .filter(row => row.state !== 'open' && row.type !== 'topic' && row.request !== 'twin')
     .slice()
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 

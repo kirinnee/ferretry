@@ -2034,6 +2034,8 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     sessions: Object.entries(AGENDA).map(([sessionId, items]) => ({ sessionId, items })),
   }),
   'GET /v1/machine/agenda': () => ({ items: [] }),
+  // The owner's open questions across the machine: none beyond the agenda rows above (the Inbox without an Agenda reads it too).
+  'GET /v1/questions': () => ({ questions: [], more: false }),
   'GET /v1/carriers': () => ({ carriers: [] }),
   'GET /v1/usage': () => quotaCard,
   'GET /v1/usage/insights': insightsAnswer,

@@ -188,15 +188,7 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
             }),
           };
         });
-        expect(seen.cells.map(cell => cell.text)).toEqual([
-          'Ferrets',
-          'Agenda',
-          'Requests',
-          'Board',
-          'Projects',
-          'Insights',
-          'Settings',
-        ]);
+        expect(seen.cells.map(cell => cell.text)).toEqual(['Ferrets', 'Inbox', 'Projects', 'Insights', 'Settings']);
         for (const cell of seen.cells) {
           expect(cell.height, `${cell.text} is a finger tall`).toBeGreaterThanOrEqual(44);
           expect(cell.width, `${cell.text} is a finger wide`).toBeGreaterThanOrEqual(40);

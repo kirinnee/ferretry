@@ -7,7 +7,7 @@ import { interact, type Mounted, mount, must, WithAppHooks } from '@ferretry/app
 import type { ReactNode } from 'react';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { TaskQuestionsPanel } from '../../../app/features/asks/task-questions-panel.tsx';
-import { RequestsScreen } from '../../../app/features/requests/requests-screen.tsx';
+import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import type { AgendaAction, AgendaRaise, OpenQuestions } from '../../../contract/v2/index.ts';
 import { CHOICE, world } from './support.ts';
 
@@ -94,7 +94,7 @@ describe('what a task asks, with Agenda off', () => {
   it('stands on "Waiting on you" with its reason, its plan folded and its options, and the pick lands with the words', async () => {
     const w = await board();
     const id = await w.ask('Approve the plan: delivery day', 'F12', PLAN);
-    const root = await draw(<RequestsScreen client={w.client} daemon="alpha" />);
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(shown(root)).toEqual(['Approve the plan: delivery day']);
     expect(root.textContent).toContain('Why: Approve the plan: delivery day.');
     expect(must(root.querySelector('details'), 'the fold').textContent).toContain('The whole plan, word for word.');
@@ -110,7 +110,7 @@ describe('what a task asks, with Agenda off', () => {
   it('is asked and answered on no topic too, with Topics off', async () => {
     const w = await board(false);
     const id = await w.ask('Approve the plan: delivery day', 'F12', PLAN);
-    const root = await draw(<RequestsScreen client={w.client} daemon="alpha" />);
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(shown(root)).toEqual(['Approve the plan: delivery day']);
     await press(root, 'Approve');
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'approve' });
@@ -121,7 +121,7 @@ describe('what a task asks, with Agenda off', () => {
     const w = await board();
     await w.raise('f1', CHOICE);
     const id = await w.ask('Done: the delivery day', 'F12', { type: 'got-it' });
-    const root = await draw(<RequestsScreen client={w.client} daemon="alpha" />);
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(root.querySelectorAll('[data-ask]')).toHaveLength(1);
     expect(root.textContent).toContain('For you to read');
     await press(root, 'Got it');
@@ -334,7 +334,7 @@ describe('what a task asks, with Agenda off', () => {
       route === 'GET /v1/questions'
         ? ({ ...(await call<object>(route, init)), more: true } as never)
         : await call(route, init);
-    expect((await draw(<RequestsScreen client={w.client} daemon="alpha" />)).textContent).toContain(
+    expect((await draw(<WaitingScreen client={w.client} daemon="alpha" />)).textContent).toContain(
       'Older ones wait too.',
     );
   });
@@ -357,7 +357,7 @@ describe('what a task asks, with Agenda off', () => {
       if (route === 'GET /v1/questions') throw new Error('the machine is busy');
       return await call(route, init);
     };
-    const failed = await draw(<RequestsScreen client={w.client} daemon="alpha" />);
+    const failed = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(failed.textContent).toContain('Could not read the questions for you: the machine is busy');
     expect(failed.textContent).not.toContain('Nothing is waiting on you.');
   });
@@ -403,7 +403,7 @@ describe('what a task asks, with Agenda off', () => {
         throw Object.assign(new Error('confirm it is you'), { status: 403, code: 'grant_step_up_required' });
       return await call(route, init);
     };
-    const root = await draw(<RequestsScreen client={w.client} daemon="alpha" />);
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(root.querySelectorAll('button')).toHaveLength(1);
     await interact(() => must(root.querySelector('button'), 'the button').click());
     // The list of asks is read first, the questions after it.
@@ -423,7 +423,7 @@ describe('what a task asks, with Agenda off', () => {
         throw Object.assign(new Error('confirm'), { status: 403, code: 'grant_step_up_required' });
       return await call(route, init);
     };
-    const root = await draw(<RequestsScreen client={w.client} daemon="alpha" />);
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     for (let turn = 0; turn < 20 && !root.textContent?.includes('asks for your passkey'); turn += 1) await settle();
     expect([shown(root), root.querySelectorAll('[data-ask]').length]).toEqual([[], 1]);
     await press(root, 'Confirm it’s you to see this');
@@ -470,7 +470,7 @@ describe('what a task asks, with Agenda on', () => {
     await w.ask('Approve the plan', 'F12', PLAN);
     const root = await draw(
       <>
-        <RequestsScreen client={w.client} daemon="alpha" />
+        <WaitingScreen client={w.client} daemon="alpha" />
         <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
         <TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />
       </>,

@@ -1,6 +1,5 @@
 /**
- * THE NUMBER ON THE REQUESTS ENTRY (`shell.navBadges.asks`): this machine's share of what waits on the owner, from {@link waitingCount}, the
- * count the page itself uses. The shell builds one per paired daemon over its background client and draws the SUM.
+ * THE NUMBER ON THE INBOX WITHOUT AN AGENDA (`shell.navBadges.inbox`): this machine's share of what waits on the owner, from {@link waitingCount}. The shell builds one per paired daemon over its background client and draws the SUM.
  *
  * With the Agenda ON it is the open Requests alone; with it OFF the Requests and the questions and asks that wait (nothing else tells him that
  * something waits). Whether the Agenda is on is the machine's own word for the plugin, the client's `standing('agenda')` (the source the page's
