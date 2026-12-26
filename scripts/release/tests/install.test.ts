@@ -4,18 +4,7 @@
  * adds, so "tmux is not installed" is a fact of the case and not of the machine running it.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { StandaloneTransaction } from '../../../packages/cli/src/adapters/update/standalone-transaction.ts';
 import {
@@ -26,17 +15,7 @@ import {
   decideHome,
   scanHomeEntries,
 } from '../../../packages/core/kernel/contract/home.ts';
-import {
-  BASH,
-  cleanup,
-  DASH,
-  type Case,
-  type Outcome,
-  run,
-  SCRIPT,
-  sandbox,
-  writeExecutable,
-} from './install-harness.ts';
+import { BASH, cleanup, DASH, type Outcome, run, SCRIPT, sandbox, writeExecutable } from './install-harness.ts';
 
 afterEach(cleanup);
 

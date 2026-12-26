@@ -5,28 +5,9 @@
  */
 import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scriptFor } from '../../../packages/plugins/onboarding/daemon/lib/tool-recipes.ts';
-import { StandaloneTransaction } from '../../../packages/cli/src/adapters/update/standalone-transaction.ts';
-import {
-  type HomeEntry,
-  type HomeProbe,
-  OLDER_HOME_REMEDY,
-  OLDER_HOME_REMEDY_BY_INSTALLER,
-  decideHome,
-  scanHomeEntries,
-} from '../../../packages/core/kernel/contract/home.ts';
 
 export const SCRIPT = join(import.meta.dir, '..', 'install.sh');
 export const BASH = Bun.which('bash') ?? '/bin/bash';
