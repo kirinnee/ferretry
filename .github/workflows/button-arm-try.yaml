@@ -1,0 +1,72 @@
+name: The update button on ARM, one try
+on:
+  push:
+    branches: [nixreal/arm-button]
+permissions: {}
+jobs:
+  try:
+    name: The button by Nix on linux arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      X: bca8851e1ceb116cce8e8bd6d5bd5538f9e6a2f3
+      R: git+https://github.com/kirinnee/ferretry?ref=rebuild/preview
+    steps:
+      - name: Nix
+        run: |
+          uname -m
+          sudo mkdir -p /etc/nix
+          echo 'experimental-features = nix-command flakes' | sudo tee /etc/nix/nix.conf
+          curl -fsSL --max-time 120 https://nixos.org/nix/install -o /tmp/nix-install.sh
+          sh /tmp/nix-install.sh --daemon --yes >/tmp/nix.log 2>&1 || { tail -30 /tmp/nix.log; exit 1; }
+          grep -q flakes /etc/nix/nix.conf || echo 'experimental-features = nix-command flakes' | sudo tee -a /etc/nix/nix.conf
+          sudo systemctl restart nix-daemon
+          echo "/nix/var/nix/profiles/default/bin" >>"$GITHUB_PATH"
+          echo "$HOME/.nix-profile/bin" >>"$GITHUB_PATH"
+      - name: A user service manager, the relay off
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.config/environment.d
+          echo 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          systemctl --user show-environment | grep FY_RELAY
+      - name: Install the build with the button, under the real address
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/kirinnee/ferretry ~/mirror
+          git -C ~/mirror fetch -q origin "$X"
+          git -C ~/mirror checkout -q --detach "$X"
+          W=$(( $(git -C ~/mirror show -s --format=%ct "$X") + 600 ))
+          export GIT_AUTHOR_NAME=walk GIT_AUTHOR_EMAIL=walk@example.invalid GIT_COMMITTER_NAME=walk GIT_COMMITTER_EMAIL=walk@example.invalid GIT_AUTHOR_DATE="$W +0000" GIT_COMMITTER_DATE="$W +0000"
+          echo "Y=$(git -C ~/mirror commit-tree "$X^{tree}" -p "$X" -m 'walk: a newer build')" >>"$GITHUB_ENV"
+          git -C ~/mirror update-ref refs/heads/rebuild/preview "$X"
+          git config --global url."file://$HOME/mirror".insteadOf https://github.com/kirinnee/ferretry
+          date -u +%T
+          nix profile add --refresh "$R#v5" 2>&1 | tail -3
+          date -u +%T
+          fy setup --yes 2>&1 | tail -3 || true
+          fy daemon install 2>&1 | tail -3 || true
+          fy plugin on board || true
+          fy plugin on topics || true
+          fy daemon status | head -8
+      - name: Press
+        run: |
+          cat >/tmp/door.sh <<'X'
+          T=$(find ~/.ferretry -maxdepth 3 -name 'admin-token*' | head -1)
+          curl -sS --max-time 20 -X "$1" -H "Authorization: Bearer $(cat "$T")" -H 'content-type: application/json' ${2:+-d "$2"} http://127.0.0.1:7457/v1/update-door 2>/dev/null
+          X
+          press() { B=$(date +%s); bash /tmp/door.sh POST '{}'; echo; down=0; for i in $(seq 1 200); do sleep 2; G=$(bash /tmp/door.sh GET) || { down=$((down+2)); continue; }; case "$G" in *'"running":false'*) break ;; esac; done; echo "after $(( $(date +%s) - B )) s, no answer for about $down s: $G"; R=$(find ~/.ferretry/state -name report.json | head -1); jq -r '.outcome+": "+.message' "$R"; nix profile list --json | jq -r '.elements.v5.url' | sed 's/.*rev=//'; systemctl --user show -p MainPID --value fyd; }
+          echo "door before:"; bash /tmp/door.sh GET; echo
+          fy update --check || true
+          echo "== nothing newer"; press
+          git -C ~/mirror update-ref refs/heads/rebuild/preview "$Y"
+          echo "== a newer build, $Y"; press
+          git -C ~/mirror update-ref refs/heads/rebuild/preview "$X"
+          echo "== an older one: must stay"; press
+          fy plugin list | grep -E '^(board|agenda|topics|loops) '
+          fy config check | tail -1
+          fyd --check 2>&1 | grep -a -E '^(voice|webrtc) ' || true
+          journalctl --user -u fyd --no-pager 2>/dev/null | grep -c -i ' error ' || true
