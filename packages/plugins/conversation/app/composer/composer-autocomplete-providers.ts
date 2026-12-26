@@ -46,6 +46,9 @@ import {
   DEFAULT_COMPOSER_SUGGESTIONS,
 } from './composer-autocomplete.ts';
 import { type ComposerReferenceCatalogReader, readReferenceCatalog } from './composer-reference-catalogs.ts';
+import { formatAttachmentSize } from './attachments.ts';
+import { forgetFileLists, sharedFileList } from '../files/stored-file-lookup.ts';
+import { fileToken } from '../files/stored-files.ts';
 import { assertClientDaemon } from './seam-attachments.ts';
 import {
   isWorkSearchWords,
@@ -535,12 +538,62 @@ const childOf = (directory: string, entry: ReferenceCatalogEntry): boolean => {
   return parent === directory;
 };
 
-const filesProvider = (scope: DaemonFerretScope, source: RegistrySource): ComposerAutocompleteProvider => ({
+/** The most files of this chat the `@` menu offers at once; the typed part of a name narrows the rest. */
+const MAX_CHAT_FILES = 50;
+
+/**
+ * THE FILES SENT IN THIS CHAT, beside the folder's files: `@` and a part of the name finds them, and a press puts the same
+ * `%attachment:` token into the words as the + menu does. Only at the top of the menu (no folder open), only files that are on
+ * this computer, newest first. A list that cannot be read adds nothing: the folder's files still answer.
+ */
+const chatFileCandidates = async (
+  scope: DaemonFerretScope,
+  client: ComposerReferenceCatalogReader | undefined,
+  signal: AbortSignal,
+): Promise<ComposerAutocompleteCandidate[]> => {
+  if (client === undefined) return [];
+  try {
+    // One read of the chat's list, shared with the cards under the messages; it is read again after a send.
+    const files = await sharedFileList(client, scope.ferretId);
+    if (signal.aborted) return [];
+    return files
+      .filter(file => file.present)
+      .slice(0, MAX_CHAT_FILES)
+      .flatMap(file => {
+        const token = fileToken(file);
+        if (token === null) return [];
+        return [
+          {
+            id: scopedId('chat-file', scope, file.id),
+            kind: 'surface',
+            label: file.filename,
+            detail: `${formatAttachmentSize(file.size)} · sent in this chat`,
+            keywords: file.filename,
+            group: 'Files in this chat',
+            rankPriority: 1,
+            replacement: token,
+            append: 'space',
+          } satisfies ComposerAutocompleteCandidate,
+        ];
+      });
+  } catch {
+    return [];
+  }
+};
+
+const filesProvider = (
+  scope: DaemonFerretScope,
+  source: RegistrySource,
+  client?: ComposerReferenceCatalogReader,
+): ComposerAutocompleteProvider => ({
   id: scopedId('files', scope),
   trigger: '@',
   label: 'Files',
   // Files can change while the reader composes. The host calls reset after a successful send.
-  reset: () => source.reset(),
+  reset: () => {
+    source.reset();
+    if (client !== undefined) forgetFileLists(client);
+  },
   async candidates({ query, signal }): Promise<ComposerProviderResult> {
     if (signal.aborted) throw abortReason(signal);
     if (query.length > MAX_FILE_REFERENCE_QUERY_LENGTH)
@@ -552,7 +605,11 @@ const filesProvider = (scope: DaemonFerretScope, source: RegistrySource): Compos
       };
     const { directory, leaf, selector } = splitFileReferenceQuery(query);
     const entries = (await source.read('@', signal, directory)).filter(entry => childOf(directory, entry));
-    const candidates = entries.flatMap(entry => fileCandidate(scope, entry, selector) ?? []);
+    const folderFiles = entries.flatMap(entry => fileCandidate(scope, entry, selector) ?? []);
+    const candidates =
+      directory === '' && !selector.suffix
+        ? [...(await chatFileCandidates(scope, client, signal)), ...folderFiles]
+        : folderFiles;
     const lineHelp = selector.suffix
       ? selector.complete
         ? undefined
@@ -913,7 +970,7 @@ export function createReferencesProvider(
 ): ComposerAutocompleteProvider {
   const { daemon, scope, suggestions = DEFAULT_COMPOSER_SUGGESTIONS } = options;
   assertProviderScope(daemon, scope);
-  const files = filesProvider(scope, source);
+  const files = filesProvider(scope, source, options.client);
   const families = familyAnswers(scope, source, () => options.getIncludeAgentTasks?.() === true);
   const track = snapshotTracker(daemonFerretKey(scope));
   const overTyped = (tier: number, query: string): ComposerProviderResult => ({
@@ -1123,5 +1180,5 @@ export function createFilesProvider(
   source: RegistrySource = catalogSource(options),
 ): ComposerAutocompleteProvider {
   assertProviderScope(options.daemon, options.scope);
-  return filesProvider(options.scope, source);
+  return filesProvider(options.scope, source, options.client);
 }

@@ -2,15 +2,20 @@
  * THE PANEL THAT SHOWS A STORED FILE BESIDE THE CHAT (a press on a file chip, or on a row of "Files in this chat").
  *
  * It lives at the shell's frame (`shell.background`), draws nothing until a file is opened, and then stands on the page's side
- * (full width on a phone): a picture, a clip, a song, a PDF or a text file is loaded first, with its progress, and then shown;
- * every other kind is offered for Download and is never drawn or run (a page the person sent stays bytes). A file above 100 MB
- * asks before it is loaded. Nothing streams, and nothing is kept: closing the panel lets go of what was loaded.
+ * (full width on a phone): a picture, a clip, a song or a text file is loaded first, with its progress, and then shown. A PDF
+ * is not drawn in a frame (the app's own policy has no `blob:` frame source, and a phone shows one page of a frame): it is
+ * offered to open in a new tab, and to download. Every other kind is offered for Download and is never drawn or run (a page the
+ * person sent stays bytes); a small one that is plainly text is shown as text, which cannot run. A file above 100 MB asks before
+ * it is loaded. Nothing streams, and nothing is kept: closing the panel lets go of what was loaded.
+ *
+ * A break of the connection asks for the same piece again, a few times; then the panel says why and offers Try again, which
+ * goes on from what is already loaded. The loaded pieces are Blobs, so the browser may keep them on its disk.
  */
 
-import type { BackgroundViewProps } from '@ferretry/app';
-import { cn } from '@ferretry/app/ui';
-import { Download, X } from 'lucide-react';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { type BackgroundViewProps, useOptionalRouter } from '@ferretry/app';
+import { cn, ExternalLink as ExternalAnchor, useBackDismiss } from '@ferretry/app/ui';
+import { Download, ExternalLink, X } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { StoredFile } from '../../contract/index.ts';
 import { attachmentErrorMessage, formatAttachmentSize } from '../composer/attachments.ts';
@@ -21,12 +26,23 @@ import { displayType, fileKindOf } from './stored-files.ts';
 type Phase =
   | { readonly kind: 'ask' }
   | { readonly kind: 'loading'; readonly loaded: number }
-  | { readonly kind: 'ready'; readonly url: string; readonly blob: Blob }
+  | { readonly kind: 'ready'; readonly url: string; readonly text: string | undefined }
   | { readonly kind: 'gone' }
   | { readonly kind: 'failed'; readonly sentence: string };
 
 /** The texts shown whole are cut here; a bigger text file is offered for download instead. */
-const TEXT_SHOWN_BYTES = 1024 * 1024;
+export const TEXT_SHOWN_BYTES = 1024 * 1024;
+
+/** The bytes as text when they are valid UTF-8 with no zero byte; otherwise `undefined` (a file of bytes is not text). */
+export async function plainText(blob: Blob): Promise<string | undefined> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (bytes.includes(0)) return undefined;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
 
 export function FileViewerHost({ daemon, client }: BackgroundViewProps) {
   const target = useSyncExternalStore(subscribeFileViewer, fileViewerTarget, fileViewerTarget);
@@ -49,24 +65,53 @@ function FilePanel({
   const [phase, setPhase] = useState<Phase>(
     file.size > ASK_ABOVE_BYTES ? { kind: 'ask' } : { kind: 'loading', loaded: 0 },
   );
-  const [text, setText] = useState<string | undefined>(undefined);
+  const [attempt, setAttempt] = useState(0);
+  const loaded = useRef<Blob[]>([]);
+  const panel = useRef<HTMLElement | null>(null);
   const kind = fileKindOf(file.mime);
   const asked = phase.kind !== 'ask';
+  const shown = kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'text';
 
+  useBackDismiss(true, closeFileViewer);
+
+  // The focus goes to the panel when it opens and back to what was pressed (the chip) when it closes.
+  useEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    panel.current?.focus();
+    return () => {
+      if (before?.isConnected) before.focus();
+    };
+  }, []);
+
+  // Going to another page (another ferret) closes it.
+  const router = useOptionalRouter();
+  const entry = router?.entryKey;
+  const opened = useRef(entry);
+  useEffect(() => {
+    if (entry !== opened.current) closeFileViewer();
+  }, [entry]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the Try again trigger
   useEffect(() => {
     if (!asked) return;
     const stop = new AbortController();
     let url: string | undefined;
+    setPhase({ kind: 'loading', loaded: loaded.current.reduce((sum, part) => sum + part.size, 0) });
     void (async () => {
       try {
         const parts = await readStoredFile(client, ferret, file.id, file.size, {
+          parts: loaded.current,
           signal: stop.signal,
-          progress: (loaded: number) => setPhase({ kind: 'loading', loaded }),
+          progress: (have: number) => setPhase({ kind: 'loading', loaded: have }),
         });
         const blob = new Blob([...parts], { type: displayType(file.mime) });
-        if (kind === 'text' && file.size <= TEXT_SHOWN_BYTES) setText(await blob.text());
+        // A small file that is text, or an unknown kind that plainly is, is shown as text; that cannot run.
+        const text =
+          file.size <= TEXT_SHOWN_BYTES && (kind === 'text' || kind === 'other') ? await plainText(blob) : undefined;
+        // The panel may have been closed while the text was read: no address is made for a panel that is gone.
+        if (stop.signal.aborted) return;
         url = URL.createObjectURL(blob);
-        if (!stop.signal.aborted) setPhase({ kind: 'ready', url, blob });
+        setPhase({ kind: 'ready', url, text });
       } catch (error) {
         if (stop.signal.aborted) return;
         const status = (error as { status?: unknown }).status;
@@ -77,17 +122,25 @@ function FilePanel({
       stop.abort();
       if (url !== undefined) URL.revokeObjectURL(url);
     };
-  }, [asked, client, ferret, file.id, file.mime, file.size, kind]);
+  }, [asked, attempt, client, ferret, file.id, file.mime, file.size, kind]);
 
   return (
     <aside
       aria-label={`File: ${file.filename}`}
       className={cn(
-        'fixed inset-y-0 right-0 z-[60] flex w-full max-w-[520px] flex-col border-border-strong border-l bg-surface text-fg shadow-popover',
+        'fixed inset-y-0 right-0 z-[60] flex w-full max-w-[520px] flex-col border-border-strong border-l bg-surface pb-[env(safe-area-inset-bottom)] text-fg shadow-popover focus:outline-none',
       )}
       data-file-viewer=""
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          closeFileViewer();
+        }
+      }}
+      ref={panel}
+      tabIndex={-1}
     >
-      <header className="flex min-h-[48px] items-center gap-2 border-border-soft border-b px-3">
+      <header className="flex min-h-[48px] items-center gap-2 border-border-soft border-b px-3 pt-[env(safe-area-inset-top)]">
         <span className="min-w-0 flex-1 truncate font-medium text-sm" title={file.filename}>
           {file.filename}
         </span>
@@ -115,7 +168,10 @@ function FilePanel({
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-3">
         {phase.kind === 'ask' ? (
           <div className="flex flex-col items-center gap-2 text-center text-sm">
-            <p className="m-0">This file is {formatAttachmentSize(file.size)}. It is loaded first, then shown.</p>
+            <p className="m-0">
+              This file is {formatAttachmentSize(file.size)}. It is loaded first,{' '}
+              {shown ? 'then shown.' : 'then you can save it.'}
+            </p>
             <button
               className="min-h-[44px] rounded-control border border-border-strong bg-surface-2 px-4 font-medium"
               onClick={() => setPhase({ kind: 'loading', loaded: 0 })}
@@ -134,9 +190,20 @@ function FilePanel({
         ) : phase.kind === 'gone' ? (
           <p className="m-0 text-center text-sm">This file is not on this computer any more.</p>
         ) : phase.kind === 'failed' ? (
-          <p className="m-0 text-center text-err text-sm" role="alert">
-            {phase.sentence}
-          </p>
+          <div className="flex flex-col items-center gap-2 text-center">
+            <p className="m-0 text-err text-sm" role="alert">
+              {phase.sentence}
+            </p>
+            <button
+              className="min-h-[44px] rounded-control border border-border-strong bg-surface-2 px-4 font-medium text-sm"
+              onClick={() => setAttempt(count => count + 1)}
+              type="button"
+            >
+              Try again
+            </button>
+          </div>
+        ) : phase.text !== undefined ? (
+          <pre className="m-0 h-full w-full overflow-auto whitespace-pre-wrap break-words text-meta">{phase.text}</pre>
         ) : kind === 'image' ? (
           <img alt={file.filename} className="max-h-full max-w-full object-contain" src={phase.url} />
         ) : kind === 'video' ? (
@@ -147,18 +214,24 @@ function FilePanel({
           <audio controls src={phase.url}>
             <track kind="captions" />
           </audio>
-        ) : kind === 'pdf' ? (
-          <iframe className="h-full w-full border-0" src={phase.url} title={file.filename} />
-        ) : kind === 'text' && text !== undefined ? (
-          <pre className="m-0 h-full w-full overflow-auto whitespace-pre-wrap break-words text-meta">{text}</pre>
         ) : (
-          <a
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-control border border-border-strong bg-surface-2 px-4 font-medium text-sm"
-            download={file.filename}
-            href={phase.url}
-          >
-            <Download aria-hidden="true" size={16} /> Download
-          </a>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {kind === 'pdf' ? (
+              <ExternalAnchor
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-control border border-border-strong bg-surface-2 px-4 font-medium text-sm"
+                href={phase.url}
+              >
+                <ExternalLink aria-hidden="true" size={16} /> Open in a new tab
+              </ExternalAnchor>
+            ) : null}
+            <a
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-control border border-border-strong bg-surface-2 px-4 font-medium text-sm"
+              download={file.filename}
+              href={phase.url}
+            >
+              <Download aria-hidden="true" size={16} /> Download
+            </a>
+          </div>
         )}
       </div>
     </aside>

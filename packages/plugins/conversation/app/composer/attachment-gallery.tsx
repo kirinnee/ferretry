@@ -50,6 +50,8 @@ import {
   textExtractionFailureCopy,
 } from './attachments.ts';
 import { useOptionalConversationClient } from '../client.ts';
+import { LargeFileCard } from '../files/large-file-card.tsx';
+import { useStoredFileOf } from '../files/stored-file-lookup.ts';
 import { type ConversationCaller, type DaemonConnection, daemonFerretScope } from './seam.ts';
 import {
   loadTranscriptImageBlob,
@@ -540,6 +542,24 @@ const galleryKeys = (images: readonly TranscriptImage[]): string[] => {
   });
 };
 
+/** A stored file that is large (above 32 MiB) is drawn as its own card and loads nothing; any other is drawn as it always was. */
+const LargeOrSmall = ({
+  daemon,
+  attachment,
+  children,
+}: {
+  daemon: DaemonConnection;
+  attachment: StoredTranscriptAttachment;
+  children: ReactNode;
+}) => {
+  const found = useStoredFileOf(attachment.ferretId, attachment.attachmentId);
+  if (found.state === 'pending')
+    return <span aria-hidden="true" className="block h-12 w-32 rounded-control bg-surface-2" />;
+  if (found.state === 'ready' && found.file?.large === true)
+    return <LargeFileCard attachment={attachment} daemon={daemon} file={found.file} />;
+  return <>{children}</>;
+};
+
 export const TranscriptAttachmentGallery = ({
   daemon,
   images,
@@ -563,19 +583,29 @@ export const TranscriptAttachmentGallery = ({
       <div className={cn('min-w-0 space-y-1.5', className)}>
         <div className="flex min-w-0 flex-wrap items-start gap-2">
           {/* Each its own: when the link turns slow, one that is drawn stays and one far down the message waits for a tap. */}
-          {visible.map((image, index) => (
-            <TapToLoad
-              key={keys[index]}
-              what={isImageAttachment(image) ? 'image' : 'attachment'}
-              {...(image.kind === 'attachment' ? { bytes: image.size } : {})}
-            >
-              {image.kind === 'attachment' && !isImageAttachment(image) ? (
-                <AttachmentDocumentCard daemon={daemon} attachment={image} />
-              ) : (
-                <AttachmentThumbnail daemon={daemon} image={image} onOpen={() => setOpenKey(keys[index] ?? null)} />
-              )}
-            </TapToLoad>
-          ))}
+          {visible.map((image, index) => {
+            const drawn = (
+              <TapToLoad
+                key={keys[index]}
+                what={isImageAttachment(image) ? 'image' : 'attachment'}
+                {...(image.kind === 'attachment' ? { bytes: image.size } : {})}
+              >
+                {image.kind === 'attachment' && !isImageAttachment(image) ? (
+                  <AttachmentDocumentCard daemon={daemon} attachment={image} />
+                ) : (
+                  <AttachmentThumbnail daemon={daemon} image={image} onOpen={() => setOpenKey(keys[index] ?? null)} />
+                )}
+              </TapToLoad>
+            );
+            // A stored file may be a large one: only the list of the chat's files knows, and the old route has no such file.
+            return image.kind === 'attachment' ? (
+              <LargeOrSmall attachment={image} daemon={daemon} key={keys[index]}>
+                {drawn}
+              </LargeOrSmall>
+            ) : (
+              drawn
+            );
+          })}
         </div>
         {hidden > 0 && (
           <button

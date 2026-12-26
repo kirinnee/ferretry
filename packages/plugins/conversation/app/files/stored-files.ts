@@ -17,9 +17,12 @@ export const listStoredFiles = async (
   client: ConversationCaller,
   ferretId: string,
   signal?: AbortSignal,
+  /** True while a screen only SHOWS a file (no passkey question for a read nobody asked for); false for a press. */
+  quiet = false,
 ): Promise<readonly StoredFile[]> => {
   const answer = await client.call('GET /v1/ferrets/:ferretId/attachments', {
     params: { ferretId },
+    ...(quiet ? { quiet: true } : {}),
     ...(signal === undefined ? {} : { signal }),
   });
   const parsed = StoredFilesSchema.safeParse(answer);
@@ -59,14 +62,17 @@ export const displayType = (mime: string): string => {
   return mime.split(';', 1)[0]?.trim().toLowerCase() ?? 'application/octet-stream';
 };
 
-// One small bus: an upload that finished tells every watcher of the list to read it again.
-const changes = new EventTarget();
+// One small bus: an upload that finished tells every watcher of the list to read it again. A plain set, not an EventTarget: an
+// Event made by a page's own DOM is not one a module-level EventTarget accepts.
+const listeners = new Set<() => void>();
 
 /** A file was added to a chat on this device: lists and proofs read again. */
-export const announceFilesChanged = (): void => void changes.dispatchEvent(new Event('changed'));
+export const announceFilesChanged = (): void => {
+  for (const listener of [...listeners]) listener();
+};
 
 /** Calls `listener` whenever a file was added on this device. Returns how to stop. */
 export const onFilesChanged = (listener: () => void): (() => void) => {
-  changes.addEventListener('changed', listener);
-  return () => changes.removeEventListener('changed', listener);
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
 };

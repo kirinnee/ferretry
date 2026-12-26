@@ -187,6 +187,8 @@ export interface ReadingHalf {
   forkTurn(ferret: string, point: string, selectionBinding: string): Promise<number>;
   /** A fork's attachments: every one `from` holds, copied into `to` with Conversation's own store; the number copied. */
   copyAttachments(from: string, to: string): Promise<number>;
+  /** The large files (above 32 MiB) `from` holds: a fork copies none of them, and says so. */
+  largeFiles(from: string): Promise<{ readonly count: number; readonly bytes: number }>;
   /** A ferret stopped or is gone: its attachment plaintext is zeroed and forgotten, and its transcript handle is closed. */
   release(ferret: string): void;
   /** The daemon is stopping: nothing more is scheduled. */
@@ -518,6 +520,7 @@ export function buildReading(deps: {
     download: async (ferret, id) => await attachments.scoped.download(ferret, id),
     forkTurn: async (ferret, point, binding) => await reader.reads.forkTurn(ferret, point, binding),
     copyAttachments: async (from, to) => await attachments.scoped.copy(from, to),
+    largeFiles: async from => await attachments.larges(from),
     release: ferret => {
       // Attachments first (their plaintext is the case worth failing closed for), then the ferret's transcript handle.
       try {

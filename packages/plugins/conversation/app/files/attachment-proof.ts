@@ -27,8 +27,8 @@ export const attachmentProof = (
   const fileOf = (ferret: string | undefined, key: string): StoredFile | undefined =>
     ferret === undefined ? undefined : held.get(ferret)?.find(file => fileKey(file) === key);
   const listed = createListedProof<readonly StoredFile[]>({
-    read: async ferret => {
-      const list = await listStoredFiles(client, ferret);
+    read: async (ferret, quiet) => {
+      const list = await listStoredFiles(client, ferret, undefined, quiet);
       held.set(ferret, list);
       return list;
     },
@@ -69,7 +69,7 @@ export const attachmentProof = (
       if (ferret === undefined) return;
       void listed.reread(scope).then(() => {
         const file = fileOf(ferret, key);
-        if (file !== undefined && file.present) show({ daemon, ferret, file });
+        if (file?.present) show({ daemon, ferret, file });
       });
     },
   };

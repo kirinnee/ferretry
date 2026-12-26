@@ -206,3 +206,42 @@ export function useProjectReferences(
   const view = useReferenceProof(daemon, 'project', ferret);
   return useMemo(() => projectReferenceProps(view, onNavigate), [view, onNavigate]);
 }
+
+/** The two props that prove and open a `%attachment:` token; a reader spreads them into its `ReferenceSurface`. */
+export type AttachmentReferenceProps = Pick<ReferenceSurface, 'surfaceReferenceResolver' | 'onSurfaceOpen'>;
+
+const NO_ATTACHMENT_PROPS: AttachmentReferenceProps = {};
+
+/**
+ * `%attachment:` props for one machine and ferret, for a page (the Agenda's own) that is not the chat: a file the ferret holds
+ * links by its own name and opens beside the page; one it does not hold is struck through; nothing provided, or no ferret, the
+ * token stays prose.
+ */
+export function useAttachmentReferences(
+  daemon: string | undefined,
+  ferret: string | undefined,
+): AttachmentReferenceProps {
+  const view = useReferenceProof(daemon, 'attachment', ferret);
+  return useMemo(() => {
+    if (view === undefined || ferret === undefined) return NO_ATTACHMENT_PROPS;
+    return {
+      surfaceReferenceResolver: lookup => {
+        if (lookup.surface !== 'attachment') return undefined;
+        const answer = view.prove(lookup.key);
+        if (answer === undefined) return undefined;
+        if (answer.state === 'closed') return { state: 'closed' };
+        return {
+          state: 'open',
+          daemonId: daemon ?? '',
+          sessionId: ferret,
+          surface: 'attachment',
+          key: answer.key,
+          ...(answer.title === undefined ? {} : { label: answer.title }),
+        };
+      },
+      onSurfaceOpen: (target, opener) => {
+        if (target.surface === 'attachment') view.open(target.key, opener);
+      },
+    };
+  }, [view, daemon, ferret]);
+}

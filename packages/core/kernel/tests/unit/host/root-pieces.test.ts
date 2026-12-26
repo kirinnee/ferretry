@@ -297,7 +297,7 @@ describe('on a host that reaches no open folder by a path (macOS), the part is o
     expect((await pieces(root).write(part, 5, whole.subarray(5)))?.size).toBe(12);
     expect(await pieces(root).held(part)).toMatchObject({ size: 12 });
     expect(await pieces(root).finish(part, target, { size: 12, sha256: sha(whole) })).toEqual({ outcome: 'published' });
-    expect(new Uint8Array(await readFile(`${w.folder}/done/clip.bin`))).toEqual(whole);
+    expect(await readFile(`${w.folder}/done/clip.bin`, 'utf8')).toBe('0123456789ab');
     expect(await readdir(`${w.folder}/up`)).toEqual([]);
   });
 

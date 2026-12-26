@@ -572,14 +572,19 @@ describe('the upload door', () => {
     const started = await begin(uploads, bytes, 'busy.bin');
     await send(uploads, started.uploadId, bytes);
     let release: () => void = () => undefined;
+    let armed = false;
     const inner = w.store.upload;
     w.store.upload = async (...args: Parameters<typeof inner>) => {
       await new Promise<void>(done => {
         release = done;
+        armed = true;
       });
       return await inner(...args);
     };
     await uploads.finish('F1', started.uploadId);
+    // The check is in hand once the store has been asked: only then is there something Cancel cannot take back.
+    for (let wait = 0; !armed && wait < 200; wait += 1) await new Promise(done => setTimeout(done, 10));
+    expect(armed).toBe(true);
     expect(await code(async () => await uploads.cancel('F1', started.uploadId))).toBe('upload_stored');
     release();
     await uploads.settled(started.uploadId);

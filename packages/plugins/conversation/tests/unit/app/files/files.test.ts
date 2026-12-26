@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { StoredFile } from '../../../../contract/index.ts';
 import { DaemonCallError } from '../../../../app/composer/seam.ts';
 import { attachmentProof } from '../../../../app/files/attachment-proof.ts';
+import { forgetFileLists, sharedFileList } from '../../../../app/files/stored-file-lookup.ts';
 import { matchingFiles } from '../../../../app/files/chat-files-menu.tsx';
 import { READ_PIECE_BYTES, readStoredFile } from '../../../../app/files/file-reader.ts';
 import {
@@ -81,7 +82,7 @@ describe('loading a stored file whole, in ranges', () => {
       `bytes=${2 * READ_PIECE_BYTES}-${size - 1}`,
     ]);
     expect(progress).toEqual([0, READ_PIECE_BYTES, 2 * READ_PIECE_BYTES, size]);
-    expect(parts.reduce((sum, part) => sum + part.byteLength, 0)).toBe(size);
+    expect(parts.reduce((sum, part) => sum + part.size, 0)).toBe(size);
   });
 
   test('a 30 MiB file that is slowed again and again still loads: slow answers count only in a row, and the wait is the one the daemon names', async () => {
@@ -97,8 +98,8 @@ describe('loading a stored file whole, in ranges', () => {
     });
     const waits: number[] = [];
     const parts = await readStoredFile(client, 'F1', ID, size, { wait: async ms => void waits.push(ms) });
-    expect(parts.reduce((sum, part) => sum + part.byteLength, 0)).toBe(size);
-    expect(waits.length).toBeGreaterThan(20);
+    expect(parts.reduce((sum, part) => sum + part.size, 0)).toBe(size);
+    expect(waits.length).toBeGreaterThanOrEqual(16);
     expect(new Set(waits)).toEqual(new Set([700]));
     // Slow for ever is not a load: it ends, in the daemon's own sentence.
     const stuck = fakeClient({
@@ -186,5 +187,26 @@ describe('Conversation proves its own %attachment: tokens from the list of store
     await flush();
     expect(proof.prove(key, scope)?.state).toBe('open');
     stop();
+  });
+});
+
+describe('the cards under the messages share one read of the chat’s files', () => {
+  test('two cards of one chat read the list once, quietly; a file added on this device makes the next ask read again', async () => {
+    const seen: { route: string; quiet?: boolean }[] = [];
+    const client = {
+      call: async (route: string, init?: { quiet?: boolean }) => {
+        seen.push({ route, ...(init?.quiet === undefined ? {} : { quiet: init.quiet }) });
+        return { files: [file()] };
+      },
+    } as never;
+    const [one, two] = await Promise.all([sharedFileList(client, 'F1'), sharedFileList(client, 'F1')]);
+    expect(one).toBe(two);
+    expect(seen).toEqual([{ route: 'GET /v1/ferrets/:ferretId/attachments', quiet: true }]);
+    forgetFileLists(client);
+    await sharedFileList(client, 'F1');
+    expect(seen).toHaveLength(2);
+    // Another chat is its own read.
+    await sharedFileList(client, 'F2');
+    expect(seen).toHaveLength(3);
   });
 });

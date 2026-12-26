@@ -84,6 +84,7 @@ import {
   ReferenceSurfaceProvider,
   useFerretWorkspace,
   useOverlayOwnChat,
+  useAttachmentReferences,
   useProjectReferences,
   useReferenceSurface,
   useRouter,
@@ -167,12 +168,15 @@ function AskReferences({
   const outer = useReferenceSurface();
   // `+project`: proved by the owner of the project list on THIS machine, unless the surface the ask sits in already proves it.
   const projects = useProjectReferences(facts.daemonId, ferret, navigate);
+  // `%attachment:`: a file of the ferret the item is from, proved by Conversation's own list, unless the surface already proves it.
+  const files = useAttachmentReferences(facts.daemonId, ferret);
   const surface = useMemo(
     () => ({
       ...(outer.projectReferenceResolver === undefined ? projects : {}),
+      ...(outer.surfaceReferenceResolver === undefined ? files : {}),
       ...agendaReferenceSurface(outer, facts),
     }),
-    [outer, facts, projects],
+    [outer, facts, projects, files],
   );
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }

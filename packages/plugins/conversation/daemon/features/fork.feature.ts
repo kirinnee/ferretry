@@ -15,6 +15,7 @@ export default {
         selectTurn: async (ferret, point, binding) =>
           await built(f.late.reading, 'reader').forkTurn(ferret, point, binding),
         copyAttachments: async (from, to) => await built(f.late.reading, 'reader').copyAttachments(from, to),
+        largeFiles: async from => await built(f.late.reading, 'reader').largeFiles(from),
       }),
     },
   }),

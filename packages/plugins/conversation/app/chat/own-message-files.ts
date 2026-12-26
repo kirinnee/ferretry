@@ -40,7 +40,7 @@ export interface UploadedFile {
 const SEP = '[\\\\/]';
 const LIST_ALONE = /^\s*Attached files — open them from these paths:\n/u;
 const STORED_TAIL = new RegExp(
-  `${SEP}sessions${SEP}([^\\\\/]+)${SEP}attachments${SEP}([^\\\\/]+)${SEP}([^\\\\/]+)$`,
+  `${SEP}sessions${SEP}([^\\\\/]+)${SEP}attachments${SEP}(?:large${SEP})?([^\\\\/]+)${SEP}([^\\\\/]+)$`,
   'u',
 );
 

@@ -64,15 +64,33 @@ up and down, and says with every answer when the next piece may come.
 
 ## Looking at a file
 
-A press on a file chip opens it **beside the chat**: a picture, a clip, a song, a PDF or a text file. Everything else, and
-every kind that is active content (an HTML page, a vector picture), is offered for **Download** and is never drawn or run.
+A sent file shows under its message as a card. For a **large** file (above 32 MiB) the card shows its name, its kind and its size,
+and **Open**; it loads nothing by itself (the old one-request route does not have a large file). The card learns "large" and the
+size from the list of the chat's files (one read per chat, shared, quiet), never from a new field of the message, so an older app
+still reads the message. A file up to 32 MiB is drawn as it always was.
+
+A press on a file chip, on a card's **Open**, or on a row of "Files in this chat" opens it **beside the chat**:
+
+- a picture, a clip, a song or a text file is shown;
+- a **PDF is not drawn**: it is offered to **open in a new tab** and to **download**. The app's own policy has no `blob:` frame
+  source (and a phone shows one page of a frame), and the policy is not touched for a file;
+- every other kind, and every kind that is active content (an HTML page, a vector picture), is offered for **Download** and is
+  never run. An unknown kind up to 1 MiB whose bytes are valid UTF-8 without a zero byte is shown as **text** (in a `<pre>`, where it
+  cannot run); there is no list of endings.
+
 The daemon serves the bytes as `application/octet-stream`, `attachment`, `nosniff`, with a sandbox policy: a file a person
 sent is never a page of the daemon's origin.
 
-**The hole with video and music.** Nothing streams. A clip or a song is **loaded first**, with its progress, and then
-played from what was loaded, so playing starts after the load and the page holds the file in memory while it is open. Above
-100 MB the app asks before it loads. Over a relay the load goes at the pace above. The service worker is not touched: a
-range request from a media element is not answered.
+**The hole with video and music.** Nothing streams. A clip or a song is **loaded first**, with its progress, and then played from
+what was loaded. Each loaded piece is a Blob, so the browser may keep it on its disk instead of the page's memory. A file above
+100 MB asks before it loads ("then shown", or "then you can save it" for a kind that is only downloaded). Over a relay the load goes
+at the pace above. The service worker is not touched: a range request from a media element is not answered.
+
+**A break** asks for the same piece again after a wait (five times in a row on one piece), then the panel says why and offers
+**Try again**, which goes on from what is already loaded. Closing the panel stops the load and makes no address for it.
+
+**The panel on a phone:** the header clears the status bar and the bottom clears the home bar; Back and Escape close it, the focus
+goes to the panel and returns to what was pressed; going to another page closes it.
 
 ## Declared gaps
 
@@ -83,6 +101,9 @@ range request from a media element is not answered.
 - The relay day count is per daemon process and per computer; two daemons on one computer count apart.
 - A file another device sent is listed after the next read, not at once. The list has icons, no thumbnails. `@` does not yet
   complete a file by part of its name; the + menu's list does.
+- A **fork** copies no large file: its notice says "2 large files (6.4 GB) stay with the first chat." The Agenda's own page
+  proves `%attachment:` for the ferret an item is from. In the gallery's picture viewer, swiping through a message's pictures can
+  still reach a large picture, which only its card opens.
 - Moving a ferret to another computer **leaves the large files where they are**: the move says "2 large files (6.4 GB)
   stay on this computer. The moved ferret cannot open them." Nothing is deleted. Taking them along in pieces is later work.
 - A file above 32 MiB is read back whole by nothing: a ferret's own tools read it from its path.

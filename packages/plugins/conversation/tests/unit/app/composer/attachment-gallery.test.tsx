@@ -523,3 +523,98 @@ describe('the image thumbnail', () => {
     }
   });
 });
+
+describe('a large file under a message', () => {
+  const ID = `att_${'ab'.repeat(32)}`;
+  const listed = (large: boolean, present = true) => ({
+    files: [
+      {
+        id: ID,
+        filename: 'clip.mov',
+        mime: 'video/quicktime',
+        size: 5_000_000_000,
+        createdAt: '2026-12-26T00:00:00.000Z',
+        large,
+        present,
+      },
+    ],
+  });
+  const settle = async (): Promise<void> => {
+    for (let turn = 0; turn < 20; turn += 1) await interact(async () => await Promise.resolve());
+  };
+
+  it('shows its name, kind and size and Open, and asks the old one-request route for nothing', async () => {
+    const restore = withVisibleObserver();
+    const old: string[] = [];
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/attachments': () => listed(true),
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId': () => {
+        old.push('old route');
+        throw new Error('404');
+      },
+    });
+    try {
+      const view = await mount(
+        <ConversationClientProvider client={client as unknown as PluginClient}>
+          <TranscriptAttachmentGallery
+            daemon={daemon}
+            images={[attachment({ attachmentId: ID, filename: 'clip.mov', mime: 'video/quicktime', size: 1 })]}
+          />
+        </ConversationClientProvider>,
+      );
+      await settle();
+      expect(view.container.textContent).toContain('clip.mov');
+      expect(view.container.textContent).toContain('5.0 GB');
+      expect(view.container.querySelector('button[aria-label="Open clip.mov"]')).not.toBeNull();
+      expect(view.container.textContent).not.toContain('could not be opened');
+      expect(old).toEqual([]);
+      await view.unmount();
+    } finally {
+      restore();
+    }
+  });
+
+  it('a large file that is not on this computer says so; a file that is not large is drawn as it always was', async () => {
+    const restore = withVisibleObserver();
+    try {
+      const gone = fakeClient({ 'GET /v1/ferrets/:ferretId/attachments': () => listed(true, false) });
+      const first = await mount(
+        <ConversationClientProvider client={gone as unknown as PluginClient}>
+          <TranscriptAttachmentGallery
+            daemon={daemon}
+            images={[attachment({ attachmentId: ID, filename: 'clip.mov', mime: 'video/quicktime' })]}
+          />
+        </ConversationClientProvider>,
+      );
+      await settle();
+      expect(first.container.textContent).toContain('This file is not on this computer');
+      await first.unmount();
+      const small = fakeClient({
+        'GET /v1/ferrets/:ferretId/attachments': () => listed(false),
+        'GET /v1/ferrets/:ferretId/attachments/:attachmentId': () => ({
+          id: ID,
+          filename: 'clip.mov',
+          mime: 'video/quicktime',
+          size: 3,
+          base64: 'AAAA',
+          sha256: 'b'.repeat(64),
+          createdAt: '2026-12-26T00:00:00.000Z',
+        }),
+      });
+      const second = await mount(
+        <ConversationClientProvider client={small as unknown as PluginClient}>
+          <TranscriptAttachmentGallery
+            daemon={daemon}
+            images={[attachment({ attachmentId: ID, filename: 'clip.mov', mime: 'video/quicktime' })]}
+          />
+        </ConversationClientProvider>,
+      );
+      await settle();
+      expect(small.calls.some(call => call.route === 'GET /v1/ferrets/:ferretId/attachments/:attachmentId')).toBe(true);
+      expect(second.container.querySelector('[data-large-file]')).toBeNull();
+      await second.unmount();
+    } finally {
+      restore();
+    }
+  });
+});

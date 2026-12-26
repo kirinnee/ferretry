@@ -386,3 +386,15 @@ describe('another ferret’s short message with a file', () => {
     await runAsync(async () => view.unmount());
   });
 });
+
+describe('a message without a send record that names a large file', () => {
+  it('takes the list off for a path under attachments/large too', () => {
+    const text = withFiles(
+      'watch this',
+      '- /home/owner/.ferretry/state/sessions/s1/attachments/large/att_9/My-clip.mov (video/quicktime) — You cannot look at this kind directly. Use a program on this computer to read it.',
+    );
+    expect(readOwnMessageFiles(text, { ferretId: 's1', attachmentIds: undefined })?.attachments).toEqual([
+      { filename: 'My-clip.mov', mime: 'video/quicktime', attachmentId: 'att_9' },
+    ]);
+  });
+});

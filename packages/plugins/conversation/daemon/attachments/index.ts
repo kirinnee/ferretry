@@ -50,6 +50,12 @@ export function buildAttachments(needs: AttachmentsNeeds) {
     /** Zeroes and forgets every plaintext a ferret holds: called when it stops or is gone. */
     release: (ferret: string): void => store.releaseFerret(ferret),
     stop: large.stop,
+    /** How many large files (above 32 MiB) a ferret holds, and their bytes: a fork copies none of them. */
+    larges: async (ferret: string): Promise<{ readonly count: number; readonly bytes: number }> => {
+      await scoped.exists(ferret);
+      const files = (await large.uploads.list(ferret)).filter(file => file.large);
+      return { count: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) };
+    },
     /** One file's facts by id, large ones included (`large: true`): the send hands those over by path, never by a copy. */
     lookup: async (ferret: string, id: string) => {
       await scoped.exists(ferret);

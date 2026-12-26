@@ -8,6 +8,7 @@
  * A file above {@link ASK_ABOVE_BYTES} is not loaded until the person says so (the panel asks first).
  */
 
+import { isTransientUploadFailure } from '../composer/attachments.ts';
 import { type ConversationCaller, DaemonCallError } from '../composer/seam.ts';
 
 /** The range one piece asks for; the daemon never answers more. */
@@ -18,8 +19,16 @@ export const ASK_ABOVE_BYTES = 100_000_000;
 const SLOW_DOWN_MS = 1_500;
 /** Slow answers IN A ROW before the load gives up (one that goes through starts the count again). */
 const GIVE_UP_AFTER_SLOW_DOWNS = 60;
+/** Breaks of the connection in a row on ONE piece before the load stops (and offers Try again, which goes on from what is loaded). */
+const BREAKS_PER_PIECE = 5;
+const BREAK_WAITS_MS: readonly number[] = [1_000, 3_000, 8_000, 15_000, 30_000];
 
 export interface ReadHooks {
+  /**
+   * What is already loaded, in order, one Blob per piece (the browser may keep a Blob on its disk, so 2 GB do not stand in the page's
+   * memory). The load goes on from the end of it and adds to it, so a Try again after a break loses nothing.
+   */
+  readonly parts?: Blob[];
   readonly signal?: AbortSignal;
   readonly progress?: (loaded: number, total: number) => void;
   readonly wait?: (milliseconds: number) => Promise<void>;
@@ -40,19 +49,20 @@ const namedWait = (error: unknown): number => {
     : SLOW_DOWN_MS;
 };
 
-/** Every byte of one stored file, in order, as the parts of a Blob. */
+/** Every byte of one stored file, in order, as Blobs (one per piece). Adds to `hooks.parts` when it is given. */
 export async function readStoredFile(
   client: ConversationCaller,
   ferretId: string,
   attachmentId: string,
   size: number,
   hooks: ReadHooks = {},
-): Promise<readonly Uint8Array<ArrayBuffer>[]> {
+): Promise<readonly Blob[]> {
   const wait = hooks.wait ?? sleep;
-  const parts: Uint8Array<ArrayBuffer>[] = [];
-  let have = 0;
+  const parts: Blob[] = hooks.parts ?? [];
+  let have = parts.reduce((sum, part) => sum + part.size, 0);
   let slowedInARow = 0;
-  hooks.progress?.(0, size);
+  let breaks = 0;
+  hooks.progress?.(have, size);
   while (have < size) {
     hooks.signal?.throwIfAborted();
     const last = Math.min(have + READ_PIECE_BYTES, size) - 1;
@@ -72,14 +82,24 @@ export async function readStoredFile(
           await wait(namedWait(error));
           continue;
         }
+        throw error;
+      }
+      // A break of the connection: the same piece again after a wait, a few times; the load then stops with its sentence.
+      if (isTransientUploadFailure(error) && codeOf(error) !== 'upload_paused') {
+        breaks += 1;
+        if (breaks < BREAKS_PER_PIECE) {
+          await wait(BREAK_WAITS_MS[breaks - 1] ?? 30_000);
+          continue;
+        }
       }
       throw error;
     }
     hooks.signal?.throwIfAborted();
     slowedInARow = 0;
+    breaks = 0;
     if (!(piece instanceof Uint8Array) || piece.byteLength === 0 || have + piece.byteLength > size)
       throw new DaemonCallError(502, '', 'the daemon answered the read with the wrong bytes');
-    parts.push(new Uint8Array(piece));
+    parts.push(new Blob([new Uint8Array(piece)]));
     have += piece.byteLength;
     hooks.progress?.(have, size);
   }

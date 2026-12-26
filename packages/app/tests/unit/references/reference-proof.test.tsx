@@ -4,6 +4,7 @@ import {
   type ReferenceProof,
   type ReferenceProofView,
   referenceProofHookName,
+  useAttachmentReferences,
   useProjectReferences,
   useReferenceProof,
 } from '../../../src/index.ts';
@@ -230,6 +231,55 @@ describe('useProjectReferences', () => {
     view = await mount(
       <WithAppHooks provided={{}}>
         <Props daemon="d1" />
+      </WithAppHooks>,
+    );
+    expect(props).toEqual({});
+  });
+});
+
+describe('useAttachmentReferences (a page that is not the chat: the Agenda)', () => {
+  const ATTACHMENT_HOOK = referenceProofHookName('attachment');
+  let props: ReturnType<typeof useAttachmentReferences> = {};
+  const opened: string[] = [];
+  function Props({ ferret }: { readonly ferret: string | undefined }) {
+    props = useAttachmentReferences('d1', ferret);
+    return null;
+  }
+  const key = `att_${'ab'.repeat(32)}/clip.mov`;
+  const proof = (): ReferenceProof => ({
+    scope: 'ferret',
+    subscribe: () => () => undefined,
+    watch: () => () => undefined,
+    prove: wanted => (wanted === key ? { key, state: 'open', title: 'My clip.mov' } : { key: wanted, state: 'closed' }),
+    open: wanted => void opened.push(wanted),
+  });
+
+  test('a held file proves open under its own name, a missing one is closed, and a press opens it', async () => {
+    view = await mount(
+      <WithAppHooks provided={{ [ATTACHMENT_HOOK]: proof() }}>
+        <Props ferret="f1" />
+      </WithAppHooks>,
+    );
+    expect(props.surfaceReferenceResolver?.({ surface: 'attachment', key })).toEqual({
+      state: 'open',
+      daemonId: 'd1',
+      sessionId: 'f1',
+      surface: 'attachment',
+      key,
+      label: 'My clip.mov',
+    });
+    expect(props.surfaceReferenceResolver?.({ surface: 'attachment', key: 'att_x/none.bin' })).toEqual({
+      state: 'closed',
+    });
+    expect(props.surfaceReferenceResolver?.({ surface: 'terminal', key: 'dev' })).toBeUndefined();
+    props.onSurfaceOpen?.({ state: 'open', daemonId: 'd1', sessionId: 'f1', surface: 'attachment', key } as never);
+    expect(opened).toEqual([key]);
+  });
+
+  test('no ferret, or no provider: no props, the token stays prose', async () => {
+    view = await mount(
+      <WithAppHooks provided={{ [ATTACHMENT_HOOK]: proof() }}>
+        <Props ferret={undefined} />
       </WithAppHooks>,
     );
     expect(props).toEqual({});

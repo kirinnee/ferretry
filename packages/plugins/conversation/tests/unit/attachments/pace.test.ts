@@ -66,7 +66,7 @@ describe('the pace of files over the relay', () => {
     const pace = new RelayPace(() => clock.now);
     const slept: number[] = [];
     const hold = countAndHold(
-      { countRequest: async bytes => await pace.take(bytes) } as never,
+      { countRequest: async (bytes: number) => await pace.take(bytes) } as never,
       async ms => void slept.push(ms),
     );
     await hold('free', 3 * 1024 * 1024);
@@ -95,7 +95,8 @@ describe('the pace of files over the relay', () => {
       clock.now = NOON + tick;
       while ((await pace.gate(UPLOAD_PIECE_BYTES)).kind === 'go') moved += UPLOAD_PIECE_BYTES;
     }
-    expect(moved / 60).toBeLessThanOrEqual(4_000_000 + (2 * UPLOAD_PIECE_BYTES) / 60 + 1);
+    // The bucket's two pieces at the start, and one read that took it below zero: nothing more than that above the pace.
+    expect(moved / 60).toBeLessThanOrEqual(4_000_000 + (3 * UPLOAD_PIECE_BYTES) / 60 + 1);
     expect(moved / 60).toBeGreaterThan(3_500_000);
   });
 

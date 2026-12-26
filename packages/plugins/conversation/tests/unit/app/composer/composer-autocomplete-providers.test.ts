@@ -627,3 +627,56 @@ describe('composer ferret surfaces', () => {
     );
   });
 });
+
+describe('@ finds the files sent in this chat beside the folder’s files', () => {
+  const ID = `att_${'ab'.repeat(32)}`;
+  const stored = (over: Record<string, unknown> = {}) => ({
+    id: ID,
+    filename: 'Holiday film.mov',
+    mime: 'video/quicktime',
+    size: 5_000_000_000,
+    createdAt: '2026-12-26T00:00:00.000Z',
+    large: true,
+    present: true,
+    ...over,
+  });
+  const clientWith = (files: readonly Record<string, unknown>[]) =>
+    fakeClient((call: RecordedCall) =>
+      call.route === 'GET /v1/ferrets/:ferretId/attachments'
+        ? { files }
+        : { ferret: call.params.ferretId, prefix: '@', provided: true, entries: [{ token: 'notes.md', label: '' }] },
+    );
+
+  it('offers a file of the chat at the top of the menu, with the token the + menu writes, and the folder’s files after it', async () => {
+    const client = clientWith([
+      stored(),
+      stored({ id: `att_${'cd'.repeat(32)}`, filename: 'gone.mov', present: false }),
+    ]);
+    const provider = createFilesProvider({ daemon: daemonA, scope: scopeA, client });
+    const result = await provider.candidates(context('@', 'holi'));
+    const chat = result.candidates.filter(candidate => candidate.group === 'Files in this chat');
+    expect(chat).toHaveLength(1);
+    expect(chat[0]).toMatchObject({
+      label: 'Holiday film.mov',
+      replacement: `%attachment:${ID}/Holiday-film.mov`,
+      kind: 'surface',
+      append: 'space',
+    });
+    expect(result.candidates.some(candidate => candidate.replacement === '@notes.md')).toBe(true);
+  });
+
+  it('adds nothing inside a folder, and nothing when the list cannot be read', async () => {
+    const client = clientWith([stored()]);
+    const provider = createFilesProvider({ daemon: daemonA, scope: scopeA, client });
+    const inside = await provider.candidates(context('@', 'src/ho'));
+    expect(inside.candidates.some(candidate => candidate.group === 'Files in this chat')).toBe(false);
+    const broken = fakeClient((call: RecordedCall) => {
+      if (call.route === 'GET /v1/ferrets/:ferretId/attachments') throw new Error('offline');
+      return { ferret: call.params.ferretId, prefix: '@', provided: true, entries: [{ token: 'notes.md', label: '' }] };
+    });
+    const answer = await createFilesProvider({ daemon: daemonA, scope: scopeA, client: broken }).candidates(
+      context('@', ''),
+    );
+    expect(answer.candidates.map(candidate => candidate.replacement)).toEqual(['@notes.md']);
+  });
+});
