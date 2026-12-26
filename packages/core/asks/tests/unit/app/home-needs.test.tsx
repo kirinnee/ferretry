@@ -579,6 +579,21 @@ describe('what is not final is not an all-clear (round 4)', () => {
     expect([...view.root.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Try again']);
   });
 
+  it('says nothing about requests this device may never see; one it must unlock for, or nobody can say, stays "could not check"', async () => {
+    const refusing = (code: string): RequestKind => ({
+      list: () => Promise.reject(Object.assign(new Error('refused'), { status: 403, code })),
+    });
+    // A device that only reads and chats: every kind is refused for good.
+    const limited = await draw([refusing('grant_device_not_granted'), refusing('grant_not_granted')]);
+    expect(limited.titles()).toEqual([]);
+    expect(limited.total()).toBe('0|read|');
+    for (const code of ['step_up_required', 'grant_undetermined', 'forbidden']) {
+      await mounted?.unmount();
+      const locked = await draw([refusing('grant_device_not_granted'), refusing(code)]);
+      expect(locked.titles(), code).toEqual(['Could not check your requests']);
+    }
+  });
+
   it('reads a kind that failed again when the computer comes back (and one read before the gap)', async () => {
     let broken = true;
     let reads = 0;
