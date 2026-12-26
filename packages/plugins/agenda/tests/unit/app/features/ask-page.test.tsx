@@ -476,6 +476,20 @@ it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret s
   expect(mounted.container.querySelector('.fy-ask-page__meta')).toBeNull();
 });
 
+it('never folds what a permission allows, while Approve is in sight', async () => {
+  const world = askWorld();
+  world.daemon.asks.A1 = full(1, {
+    type: 'permission',
+    raiser: 'agent',
+    why: `${'He may open the shed. '.repeat(30)}He may sell the bench.`,
+    howToResolve: 'Approve or reject the list.',
+  } as never);
+  mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />);
+  expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
+  expect(mounted.container.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
+  expect(mounted.container.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
+});
+
 it('keeps the ordinary Approve and Reject beside Accounts’ informational link-again card', async () => {
   const world = askWorld();
   world.daemon.asks.A1 = full(1, {

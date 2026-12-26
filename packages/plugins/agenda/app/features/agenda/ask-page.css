@@ -6,13 +6,16 @@
   flex-direction: column;
   gap: var(--gap-md);
   width: 100%;
-  /* The page has all the width there is (the owner, 2026-12-25): tables, pictures and another plugin's card use it. Running text and the answers end at ONE
-     right edge, where a line is still read easily: the inner width of the Compact conversation (720 less its two insets), about 90 letters. */
-  --ask-measure: 43rem;
+  /* The page has all the width there is (the owner, 2026-12-25), and words, answers and tables end at ONE right edge: the page's own, at most 1200 px.
+     Compact and 1200px (Settings, Appearance, Conversation width) make the page itself narrower. */
+  --ask-measure: 75rem;
 }
 .fy-ask-page :is(.fy-work-prose, .md) :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6):not(table *),
 .fy-ask-page__line {
   max-width: var(--ask-measure);
+}
+.fy-ask-page .md-table-scroll {
+  max-width: min(100%, var(--ask-measure));
 }
 .fy-ask-sheet {
   display: flex;
@@ -227,9 +230,7 @@
   /* The question and its answers stand on the page itself, on the edges of the words: no ground, no box, no line (the owner's side, 2026-12-26). The room
      over and under them, about 16 px with the column's own gap, says that they belong together. */
   margin-block: max(0px, calc(1rem - var(--gap-md)));
-}
-/* It ends where the words end. Another plugin's card in it (a table of changes) keeps all the room there is. */
-.fy-ask-need:not([data-owned]) {
+  /* It ends where the words end, another plugin's card in it too. */
   max-width: var(--ask-measure);
 }
 /* What is asked is the only sign of what this is for: a step larger and stronger than the answers under it. */

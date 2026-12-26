@@ -267,7 +267,8 @@ for (const [width, wide, column] of [
           first: (answers?.bottom ?? 9_999) < window.innerHeight,
           more: document.querySelector('[data-brief="cut"]') !== null,
           repeated: document.querySelector('[data-ask-part="where"]') !== null,
-          narrowWords: (words?.width ?? 9_999) < 760,
+          // the words fill the page's own width, at most 1200 px
+          fullWords: Math.abs((words?.width ?? 0) - Math.min(1200, about?.width ?? 0)) <= 1,
           // the question stands whole over the answers, and words and answers end at one right edge
           // nothing behind them: they stand on the page itself, on the left edge of the words
           noGround:
@@ -293,7 +294,7 @@ for (const [width, wide, column] of [
         first: true,
         more: true,
         repeated: false,
-        narrowWords: true,
+        fullWords: true,
         asked: 'Where shall it stand this year?',
         noGround: true,
         oneLeftEdge: true,

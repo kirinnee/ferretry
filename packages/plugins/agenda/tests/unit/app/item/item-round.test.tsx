@@ -223,6 +223,18 @@ describe('an item on the ask page', () => {
     expect(root.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
   });
 
+  it('never folds what a press allows: a yes with a word to type, a Request with a yes', async () => {
+    const list = `He may do this. ${'He may open the shed. '.repeat(20)}He may sell the bench.`;
+    const page = () => saying(choicePage({ need: 'May he?' }), { premise: list });
+    expect((await open(page())).root.querySelector('[data-brief]')).not.toBeNull();
+    for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
+      await mounted?.unmount();
+      const { root } = await open({ ...page(), request });
+      expect(root.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
+      expect(root.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
+    }
+  });
+
   it('an answer’s small print is not its label again, and the reason of the pick is not that answer’s small print again', async () => {
     const { root } = await open(saying(choicePage(), {}));
     const details = [...root.querySelectorAll('.fy-ask-choice__detail')].map(each => each.textContent);
