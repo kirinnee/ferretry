@@ -298,7 +298,7 @@ export default implementDaemon(manifest, {
             subFerrets: context.subFerrets,
             focus: context.focus,
             reach: context.reach,
-            finishAgenda: (ref, result, meta) => topics.finishAgenda(ref, result, meta),
+            finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
           },
           { now },
         ),
