@@ -28,12 +28,13 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { accessClaims, accessKeyStore } from './connect.ts';
 import { DeviceRefusedNotice } from './features/pairing/device-refused-notice.tsx';
 import type { FirstPasskeyClientFactory } from './features/pairing/first-passkey-offer.tsx';
-import { PairingScreen, type PairingScreenProps } from './features/pairing/pairing-screen.tsx';
+import { PairingScreen, type PairingScreenProps, type PairingStepper } from './features/pairing/pairing-screen.tsx';
 import { pairedPasskeyClient } from './pair-passkey.ts';
 import { exchangePairing } from './lib/pair-exchange.ts';
 import { type QrScanHost, browserQrScanHost, type QrDetectorLike } from './lib/pair-scan.ts';
 import { loadSoftwareDecoder } from './features/pairing/qr-image.ts';
 import { type PairingArrival, pairingArrival } from './lib/pairing.ts';
+import type { DeviceKind } from './lib/device-kind.ts';
 import { type DecodePixels, frameQrDetector } from './lib/qr-frame-decoder.ts';
 import type { DeviceKeyStore } from './lib/device-keys.ts';
 import { connectionRecord } from './daemon-scope.tsx';
@@ -71,6 +72,8 @@ export interface PairPageEnvironment {
    * page's own check of this browser (`storageWarningAfterPairing`) unless a suite hands another.
    */
   readonly storageWarning?: () => Promise<boolean>;
+  /** What this device is, for the one thing it changes (a phone's primary is the camera); the browser's own unless a suite plants one. */
+  readonly device?: () => DeviceKind;
 }
 
 /** The camera, or `null` where this browser has no QR decoder of its own to offer (the paste path stays). */
@@ -111,6 +114,19 @@ const arrivalOf = (location: string, fragment: string): PairingArrival => {
 /** The per-machine slot of a daemon-less screen: never drawn (its route is under no `/d/<machine>/`), so it draws nothing. */
 export const daemonlessPlaceholder = (): null => null;
 
+/**
+ * Where the quiet install button goes: the FIRST step by its own address. The address wins over the step kept on this device, so a person whose kept
+ * step is Pair (which led them here) does not land on Pair again, in a circle.
+ */
+const START_FROM_THE_TOP = '/start?step=computer';
+
+/** What the `/start` stepper hands this page when it draws the PAIR STEP: the Connect page's bar and Back, and a call once a pairing worked. */
+export interface PairStepperLink {
+  readonly stepper: PairingStepper;
+  /** Called once the exchange succeeded, before the page leaves: the stepper clears its kept step and records the steps walked. */
+  readonly onPaired: () => void;
+}
+
 /** The `/pair` view over the shell's ports. */
 export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironment = {}) {
   const store = environment.store ?? accessKeyStore(ports);
@@ -118,7 +134,7 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
   const passkeyClient = environment.passkeyClient ?? pairedPasskeyClient();
   const storageWarningOf = environment.storageWarning ?? (() => storageWarningAfterPairing(globalThis.navigator));
   const openDocument = environment.openDocument ?? ((href: string) => window.location.assign(href));
-  return function PairPage({ navigate, location }: DaemonlessScreenProps) {
+  return function PairPage({ navigate, location, step }: DaemonlessScreenProps & { readonly step?: PairStepperLink }) {
     // The code is taken once per arrival, never re-read from an address the shell already emptied, so a plain render
     // cannot resurrect a code the reader declined. Each new arrival restarts the screen (the new key) for that link.
     const fragment = useFragment(PAIR_SCREEN_ID);
@@ -184,11 +200,13 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
           connections={connections}
           selectedDaemonId={snapshot.selected === null ? null : daemonId(snapshot.selected)}
           {...(environment.defaultName === undefined ? {} : { defaultName: environment.defaultName })}
+          {...(environment.device === undefined ? {} : { device: environment.device() })}
           passkeyClient={passkeyClient}
           {...(environment.passkeyOffer === undefined ? {} : { passkeyOffer: environment.passkeyOffer })}
           // The page draws no shell chrome, so it carries its own way back: the machine this tab works on. A cold first
           // visit has none, and draws no Back.
           {...(backTo === undefined ? {} : { onClose: () => navigate(backTo) })}
+          {...(step === undefined ? { onInstall: () => navigate(START_FROM_THE_TOP) } : { stepper: step.stepper })}
           onContinue={() => {
             if (landing.current === undefined) return;
             // A DIFFERENT link that waited behind the finished exchange (a second computer) opens first: Continue would load a
@@ -214,6 +232,7 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
               // make): never away from a button the person could still press. The machine's own home is where it lands, and
               // Onboarding's steps opener takes a machine with setup left into the setup flow from there.
               landing.current = daemonHomeHref(paired.daemon);
+              step?.onPaired();
               // Ask the browser to keep what was just stored; the screen says so if it may not. Never awaited here.
               const storageWarning = storageWarningOf();
               return {

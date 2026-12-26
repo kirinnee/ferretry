@@ -50,6 +50,7 @@ describe('the half’s surfaces', () => {
     expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask']);
     expect(Object.keys(half?.settings ?? {})).toEqual(['agenda']);
     expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
+      'agenda-message',
       'ferret-agenda',
       'ferret-agenda-line',
       'ferret-agenda-mode',
@@ -153,6 +154,7 @@ describe('the lazily loaded views', () => {
     const provides = app.shell;
     await load(half?.panels['ferret-agenda-line'], { subject: 'ferret-1' });
     await load(half?.panels['ferret-agenda-mode'], { subject: 'ferret-1' });
+    await load(half?.panels['agenda-message']);
     await load(half?.settings.agenda, {});
     await load(provides.deviceSettings?.['notification-mute']);
     await load(provides.device?.['deep-link'], { rows: [] });

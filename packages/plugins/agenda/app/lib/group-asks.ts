@@ -31,7 +31,7 @@ export interface AskGroup {
 }
 
 /** An agenda item the owner answered, open again only because its ferret wrote something on it. */
-const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting'>): boolean =>
+export const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting'>): boolean =>
   row.type === 'agenda' && row.waiting === 'ferret';
 
 /** The group one open row belongs to. */

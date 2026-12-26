@@ -14,7 +14,11 @@ import { memoryStore } from '../../../src/storage/records.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { interact, mount } from '../../support/dom.ts';
+import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { provideToShell } from '../../../src/connect/provides.ts';
+import { implementApp } from '@ferretry/kernel/manifest';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
+import { entryOf, manifestOf } from './frame-fixtures.tsx';
 
 /**
  * THE APP IS NEVER STUCK BEHIND A COMPUTER THAT DOES NOT ANSWER (card F14225; the owner, Dec 25: "the app should not be blocked when
@@ -84,6 +88,8 @@ async function render(options: {
   /** The computers, in the order they were paired (the last one is the one the app opens on). */
   readonly computers: readonly { readonly id: string; readonly name: string; readonly behaviour: Behaviour }[];
   readonly path: string;
+  /** Plugin surfaces on top of the core, drawn by every computer (one with an overlay screen, for the overlay case). */
+  readonly extra?: readonly SurfaceEntry[];
 }) {
   const storage = memoryStore();
   const daemons = new DaemonList({ storage, now: () => NOW });
@@ -104,7 +110,7 @@ async function render(options: {
   const runtime = new ShellRuntime({
     appVersion: '5.0.0',
     appBuild: 9,
-    surfaces: [...CORE],
+    surfaces: [...CORE, ...(options.extra ?? [])],
     daemons,
     connect: async paired => transports.get(paired.daemon),
     openingGraceMs: 0,
@@ -290,5 +296,65 @@ describe('the ledger of silence', () => {
     book.note('d', false);
     now = 12000;
     expect(book.of('d')).toEqual({ since: 9000, long: false });
+  });
+});
+
+describe('an overlay of a computer that does not answer', () => {
+  // An agenda item of ANOTHER computer lies over this computer's page (what Settings' machine picker and a link in a chat do).
+  const manifest = manifestOf('notes', {
+    ui: {
+      screens: [
+        { id: 'page', path: 'page' },
+        { id: 'item', path: 'agenda/:ferret/:ask', layer: 'overlay' },
+      ],
+    },
+  });
+  const half = provideToShell(
+    implementApp(manifest, {
+      build: () => ({
+        screens: {
+          page: () => (
+            <a data-testid="open-other" href="/d/d2/agenda/f9/A7">
+              other
+            </a>
+          ),
+          item: () => <p data-testid="item">item</p>,
+        },
+      }),
+    }),
+    {},
+  );
+  const extra = [entryOf(manifest, half)];
+  const alive: Behaviour = {
+    answer: request =>
+      request.path === '/v1/plugins' ? json(inventoryOf([...CORE, ...extra])) : json({ protocol: 1, version: '5.0.0' }),
+  };
+
+  test('the overlay speaks of THAT computer, with its three ways on, and its X stays pressable', async () => {
+    const { view } = await render({
+      computers: [
+        { id: 'd2', name: 'Birch', behaviour: STOPPED },
+        { id: 'd1', name: 'Maple', behaviour: alive },
+      ],
+      path: '/d/d1/page',
+      extra,
+    });
+    expect(view.container.querySelector('[data-testid="open-other"]')).not.toBeNull();
+    await interact(async () => view.container.querySelector<HTMLElement>('[data-testid="open-other"]')?.click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d2/agenda/f9/A7');
+    const over = document.querySelector('[data-overlay-screen]');
+    expect(over).not.toBeNull();
+    // The item itself is not drawn for a computer that cannot be read; the stop page of THAT computer stands in the overlay.
+    expect(over?.querySelector('[data-testid="item"]')).toBeNull();
+    expect(over?.querySelector('[data-machine-stop]')).not.toBeNull();
+    expect(over?.textContent).toContain('Birch');
+    expect(over?.querySelector('[data-dead-remove]')?.textContent).toBe('Remove this computer');
+    // The X closes it back to the page of the living computer.
+    await interact(async () => document.querySelector<HTMLElement>('[data-overlay-close]')?.click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/page');
+    expect(document.querySelector('[data-overlay-screen]')).toBeNull();
+    await view.unmount();
   });
 });
