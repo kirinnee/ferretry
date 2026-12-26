@@ -23,6 +23,8 @@ config="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
 dir="${config}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
 mkdir -p "${dir}"
 transcript="${dir}/${sid}.jsonl"
+# A throwaway test: this made-up ferret's own made-up credential, for the one test process that reads it.
+(umask 077 && printf '%s' "${FY_SESSION_TOKEN:-}" >"${config}/made-up-credential")
 # The daemon sends to a busy pane with Ctrl+X Ctrl+S. On a plain terminal Ctrl+S stops all output, and the daemon then waits
 # for a screen that never comes: here it ends the line, as Enter does.
 stty -ixon eol '^S'
