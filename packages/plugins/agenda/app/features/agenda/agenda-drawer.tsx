@@ -12,15 +12,15 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import type { ChipCount } from '../../lib/chip-count.ts';
 import { inPlaceAnswer } from '../../lib/places.ts';
-import type { AskGroup } from '../../lib/group-asks.ts';
+import { type AskGroup, questionsFirst } from '../../lib/group-asks.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { Button, useBackDismiss, useDialogFocus } from '../../shell.ts';
 import { AskRowView } from './ask-row.tsx';
 import { useRowMenu } from './row-menu.tsx';
 
-/** Urgent first, then the one that waits longest: what a person reads first is what has waited for them most. */
+/** The questions, then the Got its; inside each urgent first, then the one that waits longest: what a person reads first is what has waited for them most. */
 const oldestFirst = (rows: readonly AskRow[]): readonly AskRow[] =>
-  [...rows].sort((a, b) => b.urgency - a.urgency || Date.parse(a.at) - Date.parse(b.at));
+  questionsFirst([...rows].sort((a, b) => b.urgency - a.urgency || Date.parse(a.at) - Date.parse(b.at)));
 
 /** Whether a scroller has more below what it shows, so a soft edge can say so. */
 const useMoreBelow = () => {

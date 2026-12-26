@@ -6,7 +6,7 @@ import { instantFromEpochMs } from '@ferretry/std';
 import { DEFAULT_NOTIFICATION_FILTER_PREFERENCES, filterDocumentOf } from '../../../app/lib/notification-filter.ts';
 import { askBuzzPath, type BuzzRecord } from '../../../contract/index.ts';
 import type { AccessBuzzApi } from '../../../contract/others.ts';
-import { stopBuzzKey, stopBuzzWords, waitingOnOwner } from '../../../daemon/lib/buzz-policy.ts';
+import { stopBuzzKey, stopBuzzWords, waitingOnOwner, worthABuzz } from '../../../daemon/lib/buzz-policy.ts';
 import { type BuzzLedger, BuzzService } from '../../../daemon/lib/buzz-service.ts';
 import { raiseAsk } from './support.ts';
 
@@ -52,6 +52,16 @@ function world(options: { reaches?: number; access?: boolean; ledger?: MemoryLed
   });
   return { service, sent, warned, buzzed, ledger };
 }
+
+test('a stop makes no buzz for what only came back for a Got it; it does for a first Got it and for a question', () => {
+  const asks = [row('A1', { gotIt: 'again' }), row('A2', { gotIt: 'first' }), row('A3')];
+  expect(waitingOnOwner(asks)).toHaveLength(3);
+  expect(
+    worthABuzz(asks)
+      .map(ask => String(ask.id))
+      .sort(),
+  ).toEqual(['A2', 'A3']);
+});
 
 describe('BuzzService', () => {
   test('buzzes a moment once, and records who it reached', async () => {
