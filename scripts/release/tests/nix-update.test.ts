@@ -129,7 +129,11 @@ const machine = (made: Machine = {}) => {
   );
   stub(
     'nix',
-    `held="$(cat '${profiles}/profile')"
+    `case "\${NIX_CONFIG:-}" in
+      *'extra-experimental-features = nix-command flakes') ;;
+      *) echo "error: experimental Nix feature 'nix-command' is disabled" >&2; exit 1 ;;
+    esac
+    held="$(cat '${profiles}/profile')"
     case "$*" in
       'profile list --json') echo '{}' ;;
       'flake metadata'*) ${made.made === 'none' ? 'exit 1' : `echo '{"lastModified": ${String(made.made ?? 1)}}'`} ;;
@@ -296,6 +300,15 @@ describe('update', () => {
     expect(it.data(copy)).toBe('old data');
     expect(it.program()).toBe('new');
     expect(ran.out.trimEnd().split('\n').at(-1)).toContain('Ferretry is updated. The copy from before is at ');
+  });
+
+  test('the settings a person gave Nix stay, and the switched-off commands come on top', () => {
+    const it = machine({
+      before: { 'nix profile upgrade': '[ "${NIX_CONFIG%%$\'\\n\'*}" = "access-tokens = none" ] || exit 1' },
+      env: { NIX_CONFIG: 'access-tokens = none' },
+    });
+    expect(it.run(['update']).code).toBe(0);
+    expect(it.program()).toBe('new');
   });
 
   test('says what it will do in four sentences before it does anything', () => {
