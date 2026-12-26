@@ -41,6 +41,8 @@ export interface TogetherKindView {
   readonly of: number;
   readonly weighed?: boolean;
   readonly leftOut: readonly TogetherLeftOutView[];
+  /** Why no login of the kind counts: only not known yet (one calm line), or something else too. Absent where the kind has a number. */
+  readonly nothing?: 'not-known' | 'other';
   /** The first refresh that gives points back. */
   readonly next?: TogetherRefreshView;
   /** Every coming refresh in order of time. */
@@ -49,7 +51,7 @@ export interface TogetherKindView {
 
 export interface QuotaTogetherProps {
   readonly kinds: readonly TogetherKindView[];
-  /** The one short line at the end: "Every login counts the same. Plan sizes are not known." */
+  /** The one short line at the end: "Every login counts the same. Plan sizes are not known." Empty: no line. */
   readonly note: string;
   /** Only each kind's next refresh, then one button for the whole block ("Show all 8 refreshes"); absent shows every refresh (Insights). */
   readonly onlyNext?: boolean;
@@ -60,6 +62,9 @@ export interface QuotaTogetherProps {
 /** "4 of 6 logins counted" where something is left out, else how many. */
 export const standsOn = (counted: number, of: number): string =>
   counted < of ? `${String(counted)} of ${String(of)} logins counted` : of === 1 ? '1 login' : `${String(of)} logins`;
+
+/** The one line under a kind none of whose logins is measured yet. */
+const NOT_KNOWN_LINE = 'Not known yet. Check now in Logins reads it.';
 
 /** The refreshes to draw, the next one first. */
 const rowsOf = (kind: TogetherKindView, onlyNext: boolean): readonly TogetherRefreshView[] => {
@@ -103,7 +108,13 @@ function Kind({ kind, onlyNext }: { readonly kind: TogetherKindView; readonly on
   const percent = kind.percent === undefined ? undefined : wholeLeft(kind.percent);
   return (
     <section
-      aria-label={percent === undefined ? `${kind.label}: no login counts` : `${kind.label} ${String(percent)}% left`}
+      aria-label={
+        percent === undefined
+          ? kind.nothing === 'not-known'
+            ? `${kind.label}: not known yet`
+            : `${kind.label}: no login counts`
+          : `${kind.label} ${String(percent)}% left`
+      }
       className="fy-together__kind"
     >
       <div className="fy-together__top">
@@ -111,7 +122,7 @@ function Kind({ kind, onlyNext }: { readonly kind: TogetherKindView; readonly on
           <span className="fy-together__label" title={kind.label}>
             {kind.label}
           </span>
-          <span className="fy-together__stands">{standsOn(kind.counted, kind.of)}</span>
+          {kind.counted === 0 ? null : <span className="fy-together__stands">{standsOn(kind.counted, kind.of)}</span>}
         </div>
         {percent === undefined || kind.percent === undefined ? null : (
           <div className="fy-together__big" data-tone={usageTone(kind.percent)}>
@@ -120,9 +131,13 @@ function Kind({ kind, onlyNext }: { readonly kind: TogetherKindView; readonly on
           </div>
         )}
       </div>
-      {percent === undefined ? <p className="fy-together__none">No login of this kind counts right now.</p> : null}
+      {percent === undefined ? (
+        <p className="fy-together__none">
+          {kind.nothing === 'not-known' ? NOT_KNOWN_LINE : 'No login of this kind counts right now.'}
+        </p>
+      ) : null}
       <Refreshes label={kind.label} rows={rowsOf(kind, onlyNext)} />
-      {kind.leftOut.length === 0 ? null : (
+      {kind.leftOut.length === 0 || (kind.nothing === 'not-known' && kind.of < 2) ? null : (
         <ul aria-label={`${kind.label}: not counted`} className="fy-together__out">
           {kind.leftOut.map(out => (
             <li key={out.id}>
@@ -167,7 +182,7 @@ export function QuotaTogether({ kinds, note, onlyNext = false, computer }: Quota
           {`Show all ${String(total)} refreshes`}
         </button>
       ) : null}
-      <p className="fy-together__note">{note}</p>
+      {note === '' ? null : <p className="fy-together__note">{note}</p>}
     </div>
   );
 }

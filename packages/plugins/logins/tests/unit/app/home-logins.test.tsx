@@ -408,6 +408,24 @@ describe('What is left (home.left)', () => {
     await view.unmount();
   });
 
+  it("one Claude and one Codex of the computer's own with no usage at all: one calm line each, then 64 used: 36%", async () => {
+    const own = (id: string, extra: Record<string, unknown> = {}) =>
+      used(id, undefined, undefined, { store: 'host', ...extra });
+    const codex = { harness: 'codex', harnesses: ['codex'] };
+    const none = await left(loginList(own('main'), own('desk', codex)));
+    await settle();
+    expect(none.text().split('Not known yet').length - 1).toBe(2);
+    for (const loud of ['%', '0 of', 'No usage data', 'No login of this kind', 'Every login counts']) {
+      expect(none.text()).not.toContain(loud);
+    }
+    await none.view.unmount();
+    const week = { fiveHour: {}, weekly: { usedPercent: 64, resetsAt: iso(NOW + 86_400_000) } };
+    const measured = await left(loginList(own('main', { usage: week })));
+    await settle();
+    expect(measured.text()).toContain('36%');
+    await measured.view.unmount();
+  });
+
   it('names the unmeasured only when there is nothing else to say', async () => {
     const { view, text } = await left(loginList(used('glm', 15), used('openrouter', undefined)));
     await settle();

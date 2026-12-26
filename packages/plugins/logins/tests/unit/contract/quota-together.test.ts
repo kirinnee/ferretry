@@ -171,7 +171,7 @@ describe('what does not count is named, never 0', () => {
   it('a login whose week was not measured, even with a five-hour number', () => {
     const kind = kindOf([ok, claude('bea', 'bea', { five: 10, fiveReset: NOW + HOUR })], 'claude');
     expect(kind.percent).toBe(50);
-    expect(kind.leftOut[0]).toMatchObject({ id: 'bea', reason: 'not-measured', words: 'week not measured' });
+    expect(kind.leftOut[0]).toMatchObject({ id: 'bea', reason: 'not-measured', words: 'not known yet' });
   });
 
   it('a week whose reset has passed since the last reading', () => {
@@ -503,6 +503,46 @@ describe('the kinds', () => {
     const kind = kindOf([envLogin('glm-one', 'Z.AI GLM', 'zai-coding-plan', [])], 'glm');
     expect(kind.percent).toBeUndefined();
     expect(kind.leftOut[0]?.reason).toBe('not-measured');
+  });
+});
+
+describe('no number yet (right after an update every login of the computer itself stands here)', () => {
+  const hostOf = (id: string, harness: 'claude' | 'codex', extra: Partial<LoginView> = {}): LoginView =>
+    sampleLogin(id, {
+      store: 'host',
+      label: id,
+      usage: usage({}),
+      ...(harness === 'codex' ? { harness: 'codex', harnesses: ['codex'] } : {}),
+      ...extra,
+    } as Partial<LoginView>);
+
+  it('one Claude and one Codex of the computer own, nothing measured: calm words, no note', () => {
+    const result = quotaTogether([hostOf('main', 'claude'), hostOf('desk', 'codex')], NOW, ZONE);
+    expect(result.kinds.map(kind => [kind.id, kind.percent, kind.nothing])).toEqual([
+      ['claude', undefined, 'not-known'],
+      ['chatgpt', undefined, 'not-known'],
+    ]);
+    expect(result.kinds.flatMap(kind => kind.leftOut.map(out => out.words))).toEqual([
+      'not known yet',
+      'not known yet',
+    ]);
+    expect(result.note).toBe('');
+  });
+
+  it('something else in the kind (a login signed out) says it is not only unknown', () => {
+    const kind = kindOf([hostOf('main', 'claude'), claude('bea', 'bea', {}, { status: SIGNED_OUT })], 'claude');
+    expect(kind.nothing).toBe('other');
+  });
+
+  it('a kind with a number says no reason, and the note stands again', () => {
+    const result = quotaTogether(
+      [hostOf('main', 'claude', { usage: usage({ used: 64, reset: NOW + DAY }) })],
+      NOW,
+      ZONE,
+    );
+    expect(result.kinds[0]).toMatchObject({ percent: 36 });
+    expect(result.kinds[0]?.nothing).toBeUndefined();
+    expect(result.note).toBe(QUOTA_TOGETHER_NOTE);
   });
 });
 

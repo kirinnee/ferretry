@@ -99,9 +99,15 @@ describe('Insights: what is left, all logins together', () => {
     expect(text).toContain('5 h, refills in 1 h 40 min · week 41% left');
   });
 
-  it('says so when no login has a week measured', async () => {
-    const text = await mount([alpha], async () => list(sampleLogin('ada', { store: 'ferretry' })));
-    expect(text).toContain('week not measured');
+  it('says so calmly when no login has a week measured: one Claude and one Codex of the computer own', async () => {
+    const codex = sampleLogin('desk', { store: 'host', harness: 'codex', harnesses: ['codex'] });
+    const text = await mount([alpha], async () => list(sampleLogin('main', { store: 'host' }), codex));
+    expect(text.split('Not known yet').length - 1).toBe(2);
+    for (const loud of ['%', '0 of', 'No usage data', 'No login of this kind', 'Every login counts']) {
+      expect(text).not.toContain(loud);
+    }
+    const measured = await mount([alpha], async () => list(claude('main', 64)));
+    expect(measured).toContain('36%');
   });
 
   it('says it is reading before the first answer', async () => {

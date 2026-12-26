@@ -67,6 +67,8 @@ export type LeftCard =
       readonly rows: readonly LeftRow[];
       /** Logins nobody measured, by name. */
       readonly unmeasured: readonly string[];
+      /** The ids of those logins, in the same order (a view that names some of them elsewhere says only the rest). */
+      readonly unmeasuredIds: readonly string[];
     };
 
 const isSignedOut = (login: LoginView): boolean => login.status.word === 'needs_sign_in';
@@ -86,6 +88,7 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
   const names = chipNames(logins);
   const ranked: Ranked[] = [];
   const unmeasured: string[] = [];
+  const unmeasuredIds: string[] = [];
   let signedIn = 0;
   logins.forEach((login, index) => {
     if (isSignedOut(login)) return;
@@ -106,6 +109,7 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
     const measured = fiveUsed !== undefined || weekUsed !== undefined || money !== undefined || atLimit;
     if (!measured && !paused && !off) {
       unmeasured.push(name);
+      unmeasuredIds.push(login.id);
       return;
     }
     const fiveHour: LeftWindow | undefined =
@@ -142,7 +146,7 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
     .map((entry, at) => ({ entry, at }))
     .sort((a, b) => a.entry.group - b.entry.group || a.entry.tight - b.entry.tight || a.at - b.at)
     .map(({ entry }) => entry.row);
-  return { kind: 'rows', rows: order, unmeasured };
+  return { kind: 'rows', rows: order, unmeasured, unmeasuredIds };
 }
 
 /** "No usage data: OpenRouter, ElevenLabs". */

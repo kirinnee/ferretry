@@ -122,6 +122,15 @@ export function HomeLeftPanel({
   const pausedCounted = new Set(
     together.kinds.flatMap(kind => kind.members.filter(m => m.paused === true).map(m => m.id)),
   );
+  // The view above names every login of a kind it draws; the last line is only for those it does not.
+  const named = new Set(
+    together.kinds.flatMap(kind => [
+      ...kind.members.map(m => m.id as string),
+      ...kind.leftOut.map(out => out.id as string),
+      ...kind.sameSignIn.map(same => same.id as string),
+    ]),
+  );
+  const unnamed = card.unmeasured.filter((_, at) => !named.has(card.unmeasuredIds[at] ?? ''));
   const sameAs = new Map(together.kinds.flatMap(kind => kind.sameSignIn.map(same => [same.id, same.as] as const)));
   const detailOf = (id: string): { readonly fiveHour?: string; readonly sameAs?: string } => {
     const five = fiveHours.get(id);
@@ -152,9 +161,7 @@ export function HomeLeftPanel({
         </div>
       ) : null}
       {/* A login nobody measures gives the person nothing to decide, so it is named only when there is nothing else to say. */}
-      {card.rows.length > 0 || card.unmeasured.length === 0 ? null : (
-        <p className="fy-hm__note">{unmeasuredWords(card.unmeasured)}</p>
-      )}
+      {card.rows.length > 0 || unnamed.length === 0 ? null : <p className="fy-hm__note">{unmeasuredWords(unnamed)}</p>}
     </HomeCard>
   );
 }

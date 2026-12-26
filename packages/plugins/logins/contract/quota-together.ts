@@ -24,6 +24,8 @@ import type { LoginView, ProviderQuotaWindow } from './wire.ts';
 
 /** A login its own money limit holds still counts, and its row says so. */
 export const PAUSED_COUNTED = 'Paused by your limit, counted';
+/** What a login says that nobody has measured: a calm word, since right after an update every login of the computer's own stands here. */
+const NOT_KNOWN_YET = 'not known yet';
 /** The line said once under the numbers when no kind is weighed. */
 export const QUOTA_TOGETHER_NOTE = 'Every login counts the same. Plan sizes are not known.';
 
@@ -91,6 +93,11 @@ export interface KindTogether {
   readonly weighed: boolean;
   readonly members: readonly Counted[];
   readonly leftOut: readonly LeftOut[];
+  /**
+   * Why the kind has no number (absent where it has one): `not-known` when EVERY login of it is only not measured yet (the view then
+   * says one calm line and no list of names for one login), `other` when something else (signed out, switched off, not read) is in it too.
+   */
+  readonly nothing?: 'not-known' | 'other';
   /** A login that is the same sign-in as one that counts (every store: host login of one tool): counted once, said here. */
   readonly sameSignIn: readonly { readonly id: string; readonly as: string }[];
   /** The first refresh that gives points back. */
@@ -101,7 +108,7 @@ export interface KindTogether {
 
 export interface QuotaTogether {
   readonly kinds: readonly KindTogether[];
-  /** The one short line under the numbers. */
+  /** The one short line under the numbers; empty where no kind has a number (there is nothing to say how it counts). */
   readonly note: string;
 }
 
@@ -267,7 +274,7 @@ function verdictOf(entry: Entry, now: number, zone: string | undefined): Verdict
   if (login.status.word === 'needs_sign_in')
     return { counts: false, reason: 'signed-out', words: login.store === 'environment' ? 'needs a key' : 'signed out' };
   if (login.disabled !== undefined) return { counts: false, reason: 'switched-off', words: 'switched off' };
-  if (facts.left === undefined) return { counts: false, reason: 'not-measured', words: 'week not measured' };
+  if (facts.left === undefined) return { counts: false, reason: 'not-measured', words: NOT_KNOWN_YET };
   if (facts.resetsAt !== undefined && facts.resetsAt <= now)
     return {
       counts: false,
@@ -375,7 +382,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       for (const other of group) if (other !== entry) sameSignIn.push({ id: other.login.id, as: entry.name });
       const verdict = verdictOf(entry, now, zone);
       if (!verdict.counts || entry.facts.left === undefined) {
-        const why = verdict.counts ? ({ reason: 'not-measured', words: 'week not measured' } as const) : verdict;
+        const why = verdict.counts ? ({ reason: 'not-measured', words: NOT_KNOWN_YET } as const) : verdict;
         leftOut.push({
           id: entry.login.id,
           name: shorts.get(entry.login.id) ?? entry.name,
@@ -424,6 +431,11 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       weighed,
       members,
       leftOut,
+      ...(counted.length > 0
+        ? {}
+        : {
+            nothing: leftOut.every(out => out.reason === 'not-measured') ? ('not-known' as const) : ('other' as const),
+          }),
       sameSignIn,
       ...(next === undefined ? {} : { next }),
       refreshes,
@@ -438,6 +450,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
 }
 
 function noteOf(kinds: readonly KindTogether[]): string {
+  if (!kinds.some(kind => kind.percent !== undefined)) return '';
   const weighed = kinds.filter(kind => kind.weighed);
   if (weighed.length === 0) return QUOTA_TOGETHER_NOTE;
   if (weighed.length === kinds.length) return 'Weighed by plan size.';

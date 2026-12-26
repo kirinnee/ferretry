@@ -106,6 +106,49 @@ describe('what is left, all logins together', () => {
     await view.unmount();
   });
 
+  test('nothing measured yet: the name and one calm line, no count, no list for one login, no note', async () => {
+    const unknown = claude({
+      percent: undefined,
+      counted: 0,
+      of: 1,
+      nothing: 'not-known',
+      leftOut: [{ id: 'a', name: 'main', words: 'not known yet' }],
+      next: undefined,
+      refreshes: [],
+    });
+    const view = await mount(<QuotaTogether kinds={[unknown]} note="" />);
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('Not known yet. Check now in Logins reads it.');
+    expect(view.container.querySelector('.fy-together__stands')).toBeNull();
+    expect(view.container.querySelector('.fy-together__out')).toBeNull();
+    expect(view.container.querySelector('.fy-together__note')).toBeNull();
+    for (const loud of ['0 of', 'No login of this kind', '%']) expect(text).not.toContain(loud);
+    await view.unmount();
+  });
+
+  test("two logins not known yet are listed under the one line; another reason keeps today's line", async () => {
+    const two = claude({
+      percent: undefined,
+      counted: 0,
+      of: 2,
+      nothing: 'not-known',
+      leftOut: [
+        { id: 'a', name: 'main', words: 'not known yet' },
+        { id: 'b', name: 'desk', words: 'not known yet' },
+      ],
+      next: undefined,
+      refreshes: [],
+    });
+    const view = await mount(<QuotaTogether kinds={[two]} note="" />);
+    expect(view.container.querySelectorAll('.fy-together__out > li')).toHaveLength(2);
+    await view.unmount();
+    const other = claude({ percent: undefined, counted: 0, of: 2, nothing: 'other', next: undefined, refreshes: [] });
+    const again = await mount(<QuotaTogether kinds={[other]} note="" />);
+    expect(again.container.textContent).toContain('No login of this kind counts right now.');
+    expect(again.container.textContent).not.toContain('0 of');
+    await again.unmount();
+  });
+
   test('one login says "1 login"; nothing left out says only how many', () => {
     expect([standsOn(1, 1), standsOn(6, 6), standsOn(4, 6)]).toEqual(['1 login', '6 logins', '4 of 6 logins counted']);
   });
