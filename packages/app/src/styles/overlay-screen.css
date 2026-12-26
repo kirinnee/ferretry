@@ -1,5 +1,5 @@
 /* AN OVERLAY SCREEN (shell/overlay-layers.tsx): drawn over the page the person was on, which stays mounted under it.
-   WIDE: a panel on the right of the main area, the rest dimmed and still readable. PHONE: a sheet over the whole visible height. */
+   WIDE: a panel over the whole main area (the owner, 2026-12-25: "make the agenda full width"); the navigation beside it stays in reach. PHONE: a sheet over the whole visible height. */
 .fy-columns {
   position: relative;
 }
@@ -28,7 +28,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(44rem, 100%);
+  width: 100%;
   min-height: 0;
   background: var(--surface);
   border-left: var(--border-width) solid var(--border);
@@ -64,6 +64,11 @@
   min-height: 0;
   overflow-y: auto;
   padding: 16px;
+}
+/* A screen that fills the panel and brings its own head lies flat on it, from edge to edge: no box in the box. */
+.fy-overlay__body:has(> .fy-page-fill, > * > .fy-page-fill) {
+  padding-top: 0;
+  padding-inline: 0;
 }
 @media (max-width: 767.98px) {
   /* The sheet fills the columns, as the panel does wide, and the phone's title bar and bottom bar are not drawn while it is open (the frame),
