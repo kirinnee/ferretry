@@ -107,8 +107,8 @@ const drives = (login: LoginView, keys: readonly string[]): boolean => keys.some
 const readyWords = (login: LoginView, label: string): string => {
   if (login.store === 'environment') return 'Comes from environment variables';
   if (login.sharedWithTerminal) return `Using the ${label} sign-in from your terminal`;
-  const who = login.email ?? login.label;
-  return who === undefined ? 'Signed in' : `Signed in as ${who}`;
+  // Only the account the person knows (its address); the login's own id or label is Ferretry's, never shown here.
+  return login.email === undefined ? 'Signed in' : `Signed in as ${login.email}`;
 };
 
 /** One tool's row: the first login that works wins, then one still being checked, then one that can be signed in. */
@@ -230,6 +230,10 @@ export const commandWords = (command: string): string =>
 export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-sign-in' || row.state.kind === 'fixed';
 
 /** The sentence Next refuses with while any ticked tool has no login that works. */
+/** What Next waits for, said short enough for one line under the list ("Sign in to Claude Code and Codex."): the footer's Skip for now is right below it. */
+export const missingLine = (rows: readonly SignInRow[]): string =>
+  holdWords(rows).replace(/, or press Skip for now\.$/u, '.');
+
 export function holdWords(rows: readonly SignInRow[]): string {
   const named = (held: readonly SignInRow[]): string => {
     const names = held.map(row => row.label);

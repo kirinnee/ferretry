@@ -40,7 +40,7 @@ const element = (overrides: Partial<Parameters<typeof CodexLoginPanel>[0]> = {})
     onUseLink={() => undefined}
     onStartLink={() => undefined}
     onStartDeviceCode={() => undefined}
-    onSubmitAddress={() => undefined}
+    onSubmitAddress={async () => undefined}
     linked={false}
     copy={async () => {}}
     {...overrides}
@@ -96,7 +96,10 @@ describe('CodexLoginPanel', () => {
     const view = mount({ flow: codexFlow('awaiting-approval') });
 
     expect(view.root.findByProps({ 'data-codex-login': 'awaiting-approval' })).toBeDefined();
-    expect(texts(view)).toContain(CODEX_URL);
+    // The link is two buttons in its line (Open, Copy link), never text on the page.
+    expect(buttonNamed(view, 'Open ChatGPT')).toBeDefined();
+    expect(buttonNamed(view, 'Copy link')).toBeDefined();
+    expect(texts(view)).not.toContain(CODEX_URL);
     expect(view.root.findByProps({ 'data-codex-login-user-code': '' }).children.join('')).toBe(CODEX_CODE);
   });
 
@@ -143,7 +146,7 @@ describe('CodexLoginPanel', () => {
   });
 
   it('shows starting copy while a start is in flight', () => {
-    expect(texts(mount({ flow: codexFlow('starting') }))).toContain('Starting sign-in…');
+    expect(texts(mount({ flow: codexFlow('starting') }))).toContain('Getting the link…');
   });
 
   it('copies both values through the injected writer', async () => {
@@ -155,7 +158,8 @@ describe('CodexLoginPanel', () => {
       },
     });
 
-    await run(() => view.root.findByProps({ 'aria-label': 'Copy the Codex sign-in link' }).props.onClick());
+    await run(() => view.root.findByProps({ 'data-sign-in-copy-link': '' }).props.onClick());
+    await new Promise(resolve => setTimeout(resolve, 5));
     await run(() => view.root.findByProps({ 'aria-label': 'Copy the Codex device code' }).props.onClick());
 
     expect(copied).toEqual([CODEX_URL, CODEX_CODE]);
@@ -224,7 +228,8 @@ describe('CodexLoginPanel with a link', () => {
     const view = mount({ flow: callbackFlow, linked: true });
 
     expect(view.root.findByProps({ 'data-codex-login': 'awaiting-callback' })).toBeDefined();
-    expect(texts(view)).toContain(CODEX_LINK_URL);
+    expect(texts(view)).not.toContain(CODEX_LINK_URL);
+    expect(buttonNamed(view, 'Copy link')).toBeDefined();
     expect(texts(view)).toContain('won’t load');
     expect(texts(view)).toContain('http://localhost');
     expect(view.root.findAllByType('input')).toHaveLength(1);
@@ -250,9 +255,7 @@ describe('CodexLoginPanel with a link', () => {
   });
 
   it('starts as a link sign-in in words, when the link was chosen', () => {
-    expect(texts(mount({ flow: codexFlow('starting'), linked: true }))).toContain(
-      'Open the link, sign in, then paste back the address',
-    );
+    expect(texts(mount({ linked: true }))).toContain('Open the link, sign in, then paste back the address');
   });
 
   const failedWith = (lastCode: 'expired' | 'rejected'): CodexLoginFlow => ({

@@ -31,8 +31,8 @@ export function KeyField({
   /** The key is being asked about: it stays where it is and cannot be changed. */
   readonly busy: boolean;
   readonly describedBy: string;
-  /** Take what is in the field now (a paste landed, or Enter). */
-  readonly onKey: () => void;
+  /** Take what is in the field now: a paste landed, or Enter (the person's own press). */
+  readonly onKey: (how: 'paste' | 'enter') => void;
   /** Whether anything is typed. */
   readonly onFilled: (filled: boolean) => void;
   readonly handle: Ref<KeyFieldHandle>;
@@ -75,11 +75,11 @@ export function KeyField({
     placeholder,
     readOnly: busy,
     // The paste lands in the field first, then it is read from there: no copy of it is taken from the clipboard event.
-    onPaste: () => setTimeout(onKey, 0),
+    onPaste: () => setTimeout(() => onKey('paste'), 0),
     onKeyDown: (event: { key: string; preventDefault: () => void }) => {
       if (event.key !== 'Enter') return;
       event.preventDefault();
-      onKey();
+      onKey('enter');
     },
   } as const;
   return (

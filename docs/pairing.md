@@ -261,7 +261,7 @@ and the mint response carries that answer rather than making each renderer infer
 
 A device with no machine yet, and no Ferretry on the computer it will pair with, opens **`/start`** (Access, daemon-less, no menu around
 it, like `/pair`): one question at a time in the app's own step frame. Computer (Mac, Ubuntu or Debian, Fedora, another Linux; "I use Nix"
-small under them) → Install (ONE line, Copy, "I've run it") → Start (only for Homebrew and Nix, which install and stop: `fy setup`) → Pair, which is
+small under them) → Install (ONE line, Copy, Next) → Start (only for Homebrew and Nix, which install and stop: `fy setup`) → Pair, which is
 `/pair`'s own scanner, paste field and confirm page given the stepper's bar. The script's own end starts the daemon and shows the code, so
 with the script there is no Start step. The lines come from `packages/std/src/install-lines.ts` (`installPlan`) and from nowhere else;
 `INSTALLATION.md` is pinned to them. On a phone, where a copied line cannot reach the computer, the install step shows the short address
