@@ -37,6 +37,10 @@ export const DAEMON_UPDATE_CODES = {
   notAvailable: 'update_not_available',
   notSelfUpdatable: 'update_not_self_updatable',
   staleTarget: 'update_stale_target',
+  /** The press on the preview: started too often within an hour. */
+  tooOften: 'update_too_often',
+  /** The press on the preview: the start failed. Why is in the log of the computer and never in the answer. */
+  notStarted: 'update_not_started',
 } as const;
 
 /** What the app's "behind" notice and `fy doctor` read through the port: this daemon against the newest release. */

@@ -154,6 +154,8 @@ export async function openApp(
      * the shell never learns the machine is locked. No ceremony is ever run (the fixture has no authenticator).
      */
     readonly passkey?: true;
+    /** The address this page is open at, which the daemon checks at a passkey; omitted, one that it refuses. */
+    readonly origin?: string;
     /**
      * The page carries Device Sync as `main.tsx` builds it (`browserDeviceStores()`: no held store here, so the in-memory cache, exactly
      * production's fallback). Without it no machine has sync and a chat says its conversation sync is unavailable.
@@ -325,7 +327,7 @@ export async function openApp(
       ? registeredPasskey(app.surfaces as readonly SurfaceEntry[], {
           clientOf: (daemon, plugin) => runtime.passkeyClient(daemon, plugin),
           daemons,
-          origin: 'https://pwa.example.test',
+          origin: options.origin ?? 'https://pwa.example.test',
           credentials: {
             create: () => Promise.reject(new Error('the fixture has no authenticator')),
             get: () => Promise.reject(new Error('the fixture has no authenticator')),
