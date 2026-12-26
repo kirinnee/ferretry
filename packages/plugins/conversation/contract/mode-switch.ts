@@ -68,9 +68,15 @@ export function modeSwitchNote(
   changed: boolean,
   running: boolean,
   told = true,
+  /** False for a part whose launch does not yet tell a restarted ferret: the answer then promises nothing about a restart. */
+  readsAtStart = true,
 ): string {
   const state = enabled ? 'on' : 'off';
   if (!changed) return `${name} was already ${state}.`;
+  if (!readsAtStart)
+    return running && told
+      ? `${name} is ${state}, from your next message on.`
+      : `${name} is ${state}. It is stored, but this ferret is not told at a restart: its own refusal says so when it matters.`;
   if (!running) return `${name} is ${state}. This ferret is not running: it reads that when it starts.`;
   return told
     ? `${name} is ${state}, from your next message on.`
@@ -82,6 +88,8 @@ export class ModeSwitchService {
     private readonly ports: ModeSwitchPorts,
     private readonly lines: ModeSwitchLines,
     private readonly name: string,
+    /** Whether a ferret that starts again reads the switch at its start (Agenda does; Work and Topics do not yet). */
+    private readonly readsAtStart = true,
   ) {}
 
   async get(ferret: string): Promise<ModeSwitchReading> {
@@ -109,7 +117,7 @@ export class ModeSwitchService {
       ));
     return {
       restartRequired: facts.running && !told,
-      note: modeSwitchNote(this.name, enabled, changed, facts.running, told),
+      note: modeSwitchNote(this.name, enabled, changed, facts.running, told, this.readsAtStart),
     };
   }
 

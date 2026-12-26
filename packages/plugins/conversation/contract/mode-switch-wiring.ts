@@ -75,6 +75,7 @@ export function modeSwitchServiceFor(
     },
     part.lines,
     part.name,
+    false,
   );
 }
 
