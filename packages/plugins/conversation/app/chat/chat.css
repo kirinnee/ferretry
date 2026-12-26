@@ -1715,11 +1715,11 @@ button.fy-receipt {
   /* THE ROW IS 32 PX ON A PHONE (the dock's fourth place), its keys 44 px to a finger: the visible key is 32, an invisible band above and
      below it (`::after`, 6 px each way) makes the target 44. The runtime chips and the number are wider than they are tall, so the band is the
      height they lack. */
-  .fy-composer-actions button:not(.fy-ring) {
+  .fy-composer-actions button:where(:not(.fy-ring, .fy-context-ring)) {
     min-height: 32px;
     position: relative;
   }
-  .fy-composer-actions button:not(.fy-ring)::after {
+  .fy-composer-actions button:where(:not(.fy-ring, .fy-context-ring))::after {
     content: '';
     inset: -6px -2px;
     position: absolute;
