@@ -1,18 +1,27 @@
 /**
- * THE TOOLS LIST: one component for the first-run page, the Settings tab and (later) the question a ferret's browser raises, so a
- * person sees the same list, the same words and the same press everywhere.
+ * THE TOOLS LIST: one component for the first-run page, Settings › Computer tools and (later) the question a ferret's browser
+ * raises, so a person sees the same list, the same words and the same press everywhere.
  *
  *   - It lists the tools the machine lacks, the needed one first, with what each is for. What Ferretry can get is ticked (extras
- *     stand unticked); what it cannot get here shows the line to run in the person's own terminal and is never ticked.
+ *     stand unticked); what it cannot get here shows ONE line to run in the person's own terminal and is never ticked.
  *   - Under a closed "What runs" it shows the EXACT lines that run and where each tool comes from, before anything is pressed.
  *   - ONE press installs every ticked tool. While it runs the page reads the machine every second and each row says its own state
- *     (waiting, installing, here, did not work). "Here" is said only from the daemon's second look at the machine.
- *   - First run (`step` given): the shell's own button is the press ("Install 3 tools"), "Not now" always works, and the page skips
- *     itself when no needed or recommended tool is missing. Settings (no `step`): the list draws its own button, and a machine with
- *     everything says "All tools are here" with Check again.
+ *     (waiting, installing, installed, did not work), as a list (no tick boxes). "Installed" is said only from the daemon's second
+ *     look at the machine.
+ *   - First run (`step` given): the shell's own button is the press ("Install 3 tools"), "Check again" when only a line for the
+ *     terminal is left, "Continue" when everything is installed, "Try again" for the tools that did not work. The frame's own
+ *     "Skip for now" is the one way to leave; the page adds no second word for it. The page skips itself when nothing needed or
+ *     recommended is missing. Settings (no `step`): the list draws its own primary Install and quiet Check again.
  */
 import { ChoiceList, CodeBlock } from '@ferretry/app';
-import { browserClipboardWriter, Button, type ClipboardWriter, CopyButton } from '@ferretry/app/ui';
+import {
+  Badge,
+  type BadgeTone,
+  browserClipboardWriter,
+  Button,
+  type ClipboardWriter,
+  CopyButton,
+} from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InstallJob, JobTool, ToolId, ToolsView } from '../../../contract/index.ts';
@@ -28,12 +37,15 @@ import {
   lineOf,
   mainLabel,
   NO_TMUX_WORDS,
-  outcomeOf,
+  type Phase,
+  phaseOf,
   pressIds,
+  RUN_BY_HAND_THEN_AGAIN,
   rowsOfNeed,
   showsInFirstRun,
   titleOf,
   type ToolsRead,
+  waitsForHand,
   whatRuns,
 } from './tools-model.ts';
 
@@ -49,27 +61,66 @@ export interface ToolsListProps {
   readonly write?: ClipboardWriter;
 }
 
-const JOB_STATUS = {
-  waiting: 'not-installed',
-  installing: 'needs-sign-in',
-  here: 'ready',
-  failed: 'unavailable',
-} as const satisfies Record<JobTool['state'], 'ready' | 'needs-sign-in' | 'not-installed' | 'unavailable'>;
+type RowState = JobTool['state'];
+
+const TONE: Readonly<Record<RowState, BadgeTone>> = {
+  waiting: 'pend',
+  installing: 'accent',
+  here: 'ok',
+  failed: 'err',
+};
+
+interface ToolRow {
+  readonly id: string;
+  readonly title: string;
+  readonly value: string;
+  readonly state: RowState;
+}
+
+/** A finished or running row is a LIST, not a disabled choice: the name as dark as its description, a state label, no tick box. */
+function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
+  return (
+    <ul
+      className="m-0 flex min-w-0 list-none flex-col divide-y divide-border rounded-lg border border-border p-0"
+      data-tools-rows=""
+    >
+      {rows.map(row => (
+        <li
+          key={row.id}
+          className="flex min-w-0 items-start justify-between gap-3 px-3 py-2.5"
+          data-tool={row.id}
+          data-state={row.state}
+        >
+          <div className="min-w-0">
+            <p className="m-0 text-cell text-fg">{row.title}</p>
+            <p className="m-0 text-meta text-fg">{row.value}</p>
+          </div>
+          <Badge tone={TONE[row.state]} className="shrink-0">
+            {JOB_WORDS[row.state]}
+          </Badge>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsListProps): ReactNode {
   const [result, setResult] = useState<ToolsRead | undefined>();
   const [ticked, setTicked] = useState<readonly ToolId[]>([]);
   const [job, setJob] = useState<InstallJob | undefined>();
   const [pressing, setPressing] = useState(false);
+  const [checking, setChecking] = useState(false);
+  /** "Check again" was pressed and the machine read afresh. */
+  const [looked, setLooked] = useState(false);
   const [said, setSaid] = useState<string | undefined>();
   const [reader, setReader] = useState(() => read);
-  /** Set at the first press: after it the page never skips itself, whatever the machine then has. */
+  /** Set at the first press or look: after it the page never skips itself, whatever the machine then has. */
   const pressed = useRef(false);
   const writer = write ?? browserClipboardWriter();
 
   const view = result?.kind === 'view' ? result.view : undefined;
 
-  // The first look (and every "Check again"): a fresh read; a job that is still running is picked up where it is.
+  // The first look (and the unreadable page's "Check again"): a fresh read; a job that is still running is picked up where it is.
   useEffect(() => {
     let live = true;
     reader().then(
@@ -103,7 +154,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
     else if (decision === 'show') step?.ready();
   }, [decision, step]);
 
-  // While a job runs the machine is read every second; when it ends one last read shows what is really here.
+  // While a job runs the machine is read every second; when it ends one last read shows what is really installed.
   const running = isRunning(job);
   useEffect(() => {
     if (!running) return;
@@ -148,6 +199,27 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
     [install, pressing],
   );
 
+  /** Reads the machine again without taking the page away: what the person ran by hand shows, and a complete machine says so. */
+  const check = useCallback(() => {
+    if (checking) return;
+    pressed.current = true;
+    setChecking(true);
+    setSaid(undefined);
+    read().then(
+      next => {
+        setResult({ kind: 'view', view: next });
+        setTicked(initialTicks(next));
+        setJob(undefined);
+        setLooked(true);
+        setChecking(false);
+      },
+      () => {
+        setSaid(COULD_NOT_READ);
+        setChecking(false);
+      },
+    );
+  }, [checking, read]);
+
   const again = useCallback(() => {
     setJob(undefined);
     setResult(undefined);
@@ -157,27 +229,30 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
   // Stable between renders (the frame's button effect depends on it): it changes only when the machine's read or the ticks change.
   const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked)), [view, ticked]);
   const finished = job?.state === 'finished' ? job : undefined;
-  const outcome = finished === undefined ? undefined : outcomeOf(finished);
+  const phase: Phase = view === undefined ? 'idle' : phaseOf(view, job, pressing, looked);
+  const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
 
   // The words in the frame's heading (first run only).
   useEffect(() => {
-    if (step === undefined || view === undefined) return;
-    step.say({ title: titleOf(view), line: lineOf(view), pose: 'think' });
-    return () => step.say(null);
-  }, [step, view]);
+    if (step?.say === undefined || view === undefined) return;
+    const line = lineOf(view, phase);
+    step.say({ title: titleOf(view, phase), ...(line === undefined ? {} : { line }), pose: 'think' });
+    return () => step.say?.(null);
+  }, [step, view, phase]);
 
-  // The frame's main button IS the press (first run only).
+  // The frame's main button IS the press (first run only). The frame's own "Skip for now" is the way out: no second word here.
   useEffect(() => {
-    if (step === undefined || result === undefined) return;
-    const notNow = { label: 'Not now', onClick: () => step.next() } as const;
-    if (running || pressing) step.act({ label: 'Installing…', onClick: () => undefined, busy: true, disabled: true });
-    else if (outcome === 'all-here') step.act({ label: 'Continue', onClick: () => step.next() });
-    else if (outcome === 'some-failed' && finished !== undefined)
-      step.act({ label: 'Try again', onClick: () => press(failedIds(finished)), quiet: notNow });
-    else if (pick.length > 0) step.act({ label: mainLabel(pick.length), onClick: () => press(pick), quiet: notNow });
+    if (step?.act === undefined || result === undefined) return;
+    if (phase === 'running') step.act({ label: 'Installing…', onClick: () => undefined, busy: true, disabled: true });
+    else if (phase === 'done') step.act({ label: 'Continue', onClick: () => step.next() });
+    else if (phase === 'failed' && finished !== undefined)
+      step.act({ label: 'Try again', onClick: () => press(failedIds(finished)) });
+    else if (pick.length > 0) step.act({ label: mainLabel(pick.length), onClick: () => press(pick) });
+    else if (handOnly)
+      step.act({ label: 'Check again', onClick: check, busy: checking, disabled: checking, busyLabel: 'Checking…' });
     else step.act(null);
-    return () => step.act(null);
-  }, [step, result, running, pressing, outcome, finished, pick, press]);
+    return () => step.act?.(null);
+  }, [step, result, phase, finished, pick, press, handOnly, check, checking]);
 
   if (result === undefined || decision === 'hide') return null;
   if (view === undefined)
@@ -196,22 +271,22 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
   const missingAny = view.tools.some(row => row.state === 'missing');
   const label = (id: ToolId): string => view.tools.find(row => row.id === id)?.label ?? id;
   const use = (id: ToolId): string => view.tools.find(row => row.id === id)?.use ?? '';
-  const jobGroups =
+  const jobRows: readonly ToolRow[] | undefined =
     job === undefined
       ? undefined
-      : [
-          {
-            id: 'job',
-            label: 'Your tools',
-            options: job.tools.map(tool => ({
-              id: tool.id,
-              title: label(tool.id),
-              value: tool.why ?? use(tool.id),
-              status: JOB_STATUS[tool.state],
-              statusLabel: JOB_WORDS[tool.state],
-            })),
-          },
-        ];
+      : job.tools.map(tool => ({
+          id: tool.id,
+          title: label(tool.id),
+          value: tool.why ?? use(tool.id),
+          state: tool.state,
+        }));
+  // Settings lists what is installed too, with the same word, as a list.
+  const installedRows: readonly ToolRow[] =
+    step !== undefined || job !== undefined
+      ? []
+      : view.tools
+          .filter(row => row.state === 'present')
+          .map(row => ({ id: row.id, title: row.label, value: row.use, state: 'here' as const }));
   const pickGroups = (['required', 'recommended', 'extra'] as const).flatMap(need => {
     const rows = rowsOfNeed(view, need);
     return rows.length === 0
@@ -229,59 +304,59 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
           },
         ];
   });
-  // Before a press: ONE line for all the tools Ferretry cannot get here (a person must not copy four lines). After one: each failed
-  // tool keeps its own line.
+  // ONE line for everything a person must run by hand before a press (no label; it is said once, in the heading's line). After a
+  // press, each tool that did not work keeps its own line, named.
   const plan = byHandPlan(view);
   const byHand =
     job === undefined
-      ? [...(plan.all === '' ? [] : [{ id: 'all', label: 'All of them', line: plan.all }]), ...plan.extras]
+      ? [...(plan.all === '' ? [] : [{ id: 'all', label: '', line: plan.all }]), ...plan.extras]
       : job.tools.flatMap(tool =>
           tool.byHand === undefined ? [] : [{ id: tool.id, label: label(tool.id), line: tool.byHand }],
         );
+  const settingsLine = step === undefined && missingAny && job === undefined ? lineOf(view, phase) : undefined;
   const settingsPress =
     step !== undefined ? undefined : (
       <div className="flex flex-wrap items-center gap-2">
-        {running || pressing ? null : outcome === 'some-failed' && finished !== undefined ? (
-          <Button size="sm" onClick={() => press(failedIds(finished))} data-tools-press="">
+        {phase === 'running' ? null : phase === 'failed' && finished !== undefined ? (
+          <Button onClick={() => press(failedIds(finished))} data-tools-press="">
             Try again
           </Button>
         ) : pick.length > 0 && job === undefined ? (
-          <Button size="sm" onClick={() => press(pick)} data-tools-press="">
+          <Button onClick={() => press(pick)} data-tools-press="">
             {mainLabel(pick.length)}
           </Button>
         ) : null}
-        <Button size="sm" onClick={again} disabled={running || pressing} data-tools-again="">
+        <Button variant="quiet" onClick={check} disabled={phase === 'running' || checking} data-tools-again="">
           Check again
         </Button>
       </div>
     );
 
   return (
-    <div
-      className="flex min-w-0 flex-col gap-3"
-      data-testid="tools-list"
-      data-outcome={outcome ?? (running ? 'running' : 'idle')}
-    >
+    <div className="flex min-w-0 flex-col gap-3" data-testid="tools-list" data-outcome={phase}>
       {!missingAny && job === undefined ? (
         <p className="m-0 text-cell text-muted" data-tools-all-here="">
           All tools are here.
         </p>
       ) : null}
+      {settingsLine === undefined ? null : <p className="m-0 text-cell text-muted">{settingsLine}</p>}
       {lacksTmux(view) && job === undefined ? (
         <p className="m-0 text-cell text-warn" data-tools-no-tmux="">
           {NO_TMUX_WORDS}
         </p>
       ) : null}
-      {jobGroups !== undefined || pickGroups.length > 0 ? (
+      {jobRows !== undefined ? <ToolRows rows={jobRows} /> : null}
+      {jobRows === undefined && pickGroups.length > 0 ? (
         <ChoiceList
           label="Tools"
           mode="many"
-          value={job === undefined ? ticked : job.tools.filter(tool => tool.state === 'here').map(tool => tool.id)}
+          value={ticked}
           onChange={ids => setTicked(ids as readonly ToolId[])}
-          groups={jobGroups ?? pickGroups}
-          disabled={job !== undefined || pressing}
+          groups={pickGroups}
+          disabled={pressing}
         />
       ) : null}
+      {installedRows.length === 0 ? null : <ToolRows rows={installedRows} />}
       {said === undefined ? null : (
         <p className="m-0 text-cell text-err" role="alert" data-tools-said="">
           {said}
@@ -289,14 +364,18 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       )}
       {byHand.length === 0 ? null : (
         <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand="">
-          <p className="m-0 text-cell text-muted">To do it yourself, in your own terminal or browser:</p>
+          {job === undefined ? null : <p className="m-0 text-cell text-muted">{RUN_BY_HAND_THEN_AGAIN}</p>}
           {byHand.map(entry => (
             <div key={entry.id} className="flex min-w-0 items-start gap-2" data-tool={entry.id}>
               <div className="min-w-0 flex-1">
-                <p className="m-0 text-meta text-muted">{entry.label}</p>
+                {entry.label === '' ? null : <p className="m-0 text-meta text-muted">{entry.label}</p>}
                 <CodeBlock code={entry.line} lang="bash" />
               </div>
-              <CopyButton text={entry.line} label={`Copy the line for ${entry.label}`} write={writer} />
+              <CopyButton
+                text={entry.line}
+                label={entry.label === '' ? 'Copy this line' : `Copy the line for ${entry.label}`}
+                write={writer}
+              />
             </div>
           ))}
         </div>

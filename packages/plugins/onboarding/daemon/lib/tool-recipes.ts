@@ -39,6 +39,8 @@ interface ToolInfo {
   readonly use: string;
   readonly need: ToolNeed;
   readonly linuxOnly?: true;
+  /** The tunnel's program: offered on a Mac only (on Linux it is a link to a website, not a tool Ferretry gets). */
+  readonly darwinOnly?: true;
 }
 
 /** What the page says about each tool: the name, what it is for and how much it matters. */
@@ -46,15 +48,24 @@ export const TOOL_INFO: Readonly<Record<ToolId, ToolInfo>> = {
   tmux: { label: 'tmux', use: 'runs every Claude Code and Codex ferret', need: 'required' },
   git: { label: 'git', use: 'branches, worktrees and pull requests', need: 'recommended' },
   chrome: { label: 'Google Chrome', use: 'browser pages', need: 'recommended' },
-  x11: { label: 'Xvfb and x11vnc', use: 'a real sign-in window', need: 'recommended', linuxOnly: true },
+  x11: {
+    label: 'Sign-in window',
+    use: 'for websites that need a real window (Xvfb, x11vnc)',
+    need: 'recommended',
+    linuxOnly: true,
+  },
   gh: { label: 'gh', use: 'GitHub from the command line', need: 'extra' },
   jq: { label: 'jq', use: 'reading JSON in scripts', need: 'extra' },
-  cloudflared: { label: 'cloudflared', use: 'the tunnel carrier', need: 'extra' },
+  cloudflared: { label: 'cloudflared', use: 'the tunnel carrier', need: 'extra', darwinOnly: true },
 };
 
 /** The tools that apply on a system, in the page's order. */
 export const toolsFor = (platform: HostPlatform): readonly ToolId[] =>
-  TOOL_IDS.filter(id => TOOL_INFO[id].linuxOnly !== true || platform === 'linux');
+  TOOL_IDS.filter(
+    id =>
+      (TOOL_INFO[id].linuxOnly !== true || platform === 'linux') &&
+      (TOOL_INFO[id].darwinOnly !== true || platform === 'darwin'),
+  );
 
 // ─── apt (Debian, Ubuntu) ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -237,14 +248,12 @@ export function byHandOf(manager: ToolManager, id: ToolId): string {
     if (id === 'chrome')
       return 'sudo install -d -m 0755 /etc/apt/keyrings && sudo /usr/lib/apt/apt-helper download-file https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list && { sudo apt-get update ; sudo apt-get install -y google-chrome-stable ; }';
     if (id === 'x11') return 'sudo apt-get install -y xvfb x11vnc';
-    if (id === 'cloudflared') return 'https://pkg.cloudflare.com/';
     return `sudo apt-get install -y ${id}`;
   }
   if (manager === 'dnf') {
     if (id === 'chrome')
       return "printf '%s\\n' '[google-chrome]' 'name=google-chrome' 'baseurl=https://dl.google.com/linux/chrome/rpm/stable/$basearch' enabled=1 gpgcheck=1 gpgkey=https://dl.google.com/linux/linux_signing_key.pub | sudo tee /etc/yum.repos.d/google-chrome.repo && sudo dnf install -y google-chrome-stable";
     if (id === 'x11') return 'sudo dnf install -y xorg-x11-server-Xvfb x11vnc';
-    if (id === 'cloudflared') return 'https://pkg.cloudflare.com/';
     return `sudo dnf install -y ${id}`;
   }
   if (manager === 'brew') {

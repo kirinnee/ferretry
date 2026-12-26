@@ -2,7 +2,7 @@
 import type { HostToolRow, HostToolsView } from '../../../contract/index.ts';
 
 /** Where the closing line sends a person to get a tool: the tools list in Settings, which installs them. */
-const WHERE_TO_FIX = 'Get them in Settings, Tools.';
+const WHERE_TO_FIX = 'Get them in Settings, Computer tools.';
 /** Where to look again for a tool that could not be checked (there is nothing to get until it is known to be missing). */
 const LOOK_AGAIN = 'To look again, run fy onboard --check on this machine.';
 

@@ -4199,7 +4199,7 @@ describe('optional tools on the closing page', () => {
     view = await mount(setup({ hostTools: [tool('git', 'present'), tool('cloudflared', 'missing')] }).tree);
     await toEnd();
     expect(line()).toBe(
-      'Optional tools not on this machine: cloudflared (the tunnel). Each adds one feature. Get them in Settings, Tools.',
+      'Optional tools not on this machine: cloudflared (the tunnel). Each adds one feature. Get them in Settings, Computer tools.',
     );
   });
 

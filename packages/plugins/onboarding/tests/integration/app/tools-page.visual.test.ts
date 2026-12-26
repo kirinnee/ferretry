@@ -121,7 +121,11 @@ for (const variant of VARIANTS)
         await tab.locator('details[data-tools-what-runs]').getAttribute('open'),
         'idle: "What runs" is closed',
       ).toBeNull();
-      expect(await tab.getByText('Not now').count(), 'idle: Not now is there').toBeGreaterThan(0);
+      expect(
+        await tab.getByText('Skip for now').count(),
+        'idle: the frame’s own Skip for now is the way out',
+      ).toBeGreaterThan(0);
+      expect(await tab.getByText('Not now').count(), 'idle: no second word for it').toBe(0);
       const ticked = await tab
         .locator('input[type="checkbox"]')
         .evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).checked));
@@ -143,7 +147,9 @@ for (const variant of VARIANTS)
       // running: each row says its own state
       await open('running');
       const running = await text(tab);
-      expect(running, 'running: a row is here').toContain('Here');
+      expect(running, 'running: the title says so').toContain('Installing your tools');
+      expect(running, 'running: a row is installed').toContain('Installed');
+      expect(await tab.locator('input[type="checkbox"]').count(), 'running: a list, no tick boxes').toBe(0);
       expect(running, 'running: a row is installing').toContain('Installing…');
       expect(running, 'running: a row waits').toContain('Waiting');
       await shot('running');
@@ -153,6 +159,11 @@ for (const variant of VARIANTS)
       await mainButton.click();
       await buttonSays('Continue');
       await tab.waitForTimeout(300);
+      const done = await text(tab);
+      expect(done, 'done: says done').toContain('Your tools are ready');
+      expect(done, 'done: the line says so').toContain('Everything Ferretry needs is on this computer.');
+      expect(done, 'done: installed rows, no "Here"').toContain('Installed');
+      expect(await tab.locator('input[type="checkbox"]').count(), 'done: a list, no tick boxes').toBe(0);
       await shot('done');
 
       // failed: the reason, the line for the own terminal and Try again

@@ -38,7 +38,7 @@ describe('readTools', () => {
     const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'free' });
     expect(ToolsViewSchema.safeParse(view).success).toBe(true);
     expect(view.manager).toBe('apt');
-    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'gh', 'jq', 'cloudflared']);
+    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'gh', 'jq']);
     expect(view.tools.map(entry => entry.need)).toEqual([
       'required',
       'recommended',

@@ -44,7 +44,7 @@ const PROGRESS = {
   ],
   current: 'onboarding',
   step: 2,
-  of: 5,
+  of: 3,
   pages: true as const,
 };
 const noop = (): void => undefined;
@@ -68,7 +68,7 @@ const LABEL: Record<ToolId, [string, string, ToolRow['need']]> = {
   tmux: ['tmux', 'runs every Claude Code and Codex ferret', 'required'],
   git: ['git', 'branches, worktrees and pull requests', 'recommended'],
   chrome: ['Google Chrome', 'browser pages', 'recommended'],
-  x11: ['Xvfb and x11vnc', 'a real sign-in window', 'recommended'],
+  x11: ['Sign-in window', 'for websites that need a real window (Xvfb, x11vnc)', 'recommended'],
   gh: ['gh', 'GitHub from the command line', 'extra'],
   jq: ['jq', 'reading JSON in scripts', 'extra'],
   cloudflared: ['cloudflared', 'the tunnel carrier', 'extra'],
@@ -145,7 +145,7 @@ const FAILED: InstallJob = {
     {
       id: 'chrome',
       state: 'failed',
-      why: 'It did not install. The line below is the way to try it in your own terminal.',
+      why: 'It did not install.',
       ...(HAND.chrome === undefined ? {} : { byHand: HAND.chrome }),
     },
     { id: 'x11', state: 'here' },
@@ -161,7 +161,7 @@ const missingFor = (): readonly ToolId[] =>
 const read = async (): Promise<ToolsView> => {
   if (scene === 'settings-here') return viewOf([], true);
   return viewOf(
-    (scene === 'settings' ? [...FOUR, 'gh', 'cloudflared'] : missingFor()).filter(id => !hereAfterPress().includes(id)),
+    (scene === 'settings' ? [...FOUR, 'gh'] : missingFor()).filter(id => !hereAfterPress().includes(id)),
     scene !== 'by-hand' && scene !== 'no-tmux',
     current,
   );

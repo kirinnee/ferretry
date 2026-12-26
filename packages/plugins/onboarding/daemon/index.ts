@@ -10,6 +10,7 @@ import { kernelProbe } from './adapters/kernel-probe.ts';
 import { HOST_DOCTOR_IDS, hostDoctor } from './lib/host-doctor.ts';
 import { readHostTools } from './lib/host-tools.ts';
 import { toolsSystem } from './adapters/tools-system.ts';
+import { privilegeCache } from './lib/privilege-cache.ts';
 import { ToolsInstaller } from './lib/tools-install.ts';
 import { readTools } from './lib/tools-read.ts';
 import { ONBOARDING_AUDIT } from '../contract/index.ts';
@@ -31,11 +32,17 @@ export default implementDaemon(manifest, {
     });
     const probe = kernelProbe({ paths: kernel.paths, spawn: kernel.spawn, counters: kernel.selfCounters });
     const system = toolsSystem({ spawn: kernel.spawn });
-    const readNow = async () => await readTools({ probe, privilege: system.privilege });
-    const installer = new ToolsInstaller({
+    // Every question to sudo leaves a line in the security log (and may mail root): kept ten minutes, asked anew at a press, never during a job.
+    const privilege = privilegeCache({
+      ask: system.privilege,
+      now: () => kernel.clock.now(),
+      busy: () => installer.current()?.state === 'running',
+    });
+    const readNow = async () => await readTools({ probe, privilege: privilege.get });
+    const installer: ToolsInstaller = new ToolsInstaller({
       start: system.start,
       read: readNow,
-      privilege: system.privilege,
+      privilege: privilege.fresh,
       audit: async entry => {
         await uses.gate.current()?.audit({
           event: auditKind(ONBOARDING_AUDIT.tools),

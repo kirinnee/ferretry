@@ -32,8 +32,25 @@ export const pressIds = (view: ToolsView, ticked: readonly ToolId[]): readonly T
 
 export const mainLabel = (count: number): string => `Install ${count} ${count === 1 ? 'tool' : 'tools'}`;
 
-/** The heading: how many tools the page offers to get. */
-export function titleOf(view: ToolsView): string {
+/** Where the page stands: nothing pressed yet, an install under way, every tool installed, or some that did not work. */
+export type Phase = 'idle' | 'running' | 'done' | 'failed';
+
+/**
+ * @param job the daemon's job, once one was pressed
+ * @param working a press was sent and its answer has not come yet
+ * @param looked the person pressed "Check again" and the machine was read afresh
+ */
+export function phaseOf(view: ToolsView, job: InstallJob | undefined, working: boolean, looked: boolean): Phase {
+  if (working || job?.state === 'running') return 'running';
+  if (job !== undefined) return outcomeOf(job) === 'all-here' ? 'done' : 'failed';
+  return looked && !showsInFirstRun(view) ? 'done' : 'idle';
+}
+
+/** The heading: how many tools the page offers to get, or how the install stands. */
+export function titleOf(view: ToolsView, phase: Phase = 'idle'): string {
+  if (phase === 'running') return 'Installing your tools';
+  if (phase === 'done') return 'Your tools are ready';
+  if (phase === 'failed') return 'Some tools did not install';
   const missing = view.tools.filter(row => row.state === 'missing' && row.need !== 'extra').length;
   return missing === 1 ? 'One tool is missing' : 'A few tools are missing';
 }
@@ -44,14 +61,17 @@ export const lacksTmux = (view: ToolsView): boolean =>
 
 export const NO_TMUX_WORDS = 'Without tmux no ferret can start yet.';
 
-/** The one line under the heading: only what is true for this machine. */
-export function lineOf(view: ToolsView): string {
+/** The one line under the heading: only what is true for this machine. Nothing for a failed install (the rows say why). */
+export function lineOf(view: ToolsView, phase: Phase = 'idle'): string | undefined {
+  if (phase === 'running') return 'This can take a few minutes. You can leave this page; it goes on.';
+  if (phase === 'done') return 'Everything Ferretry needs is on this computer.';
+  if (phase === 'failed') return undefined;
   const tickable = view.tools.some(row => isTickable(row) && row.need !== 'extra');
   const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row));
   if (tickable && byHand)
     return 'Ferretry can get some of them for you. For the rest it shows one line to run in your own terminal.';
   if (tickable) return 'Ferretry gets them for you.';
-  return 'Ferretry cannot get these for you here. Copy the line below and run it in your own terminal.';
+  return 'Copy this line and run it in your own terminal.';
 }
 
 export const NEED_WORDS: Readonly<Record<ToolNeed, string>> = {
@@ -70,7 +90,7 @@ export const GROUP_WORDS: Readonly<Record<ToolNeed, string>> = {
 export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
   waiting: 'Waiting',
   installing: 'Installing…',
-  here: 'Here',
+  here: 'Installed',
   failed: 'Did not work',
 };
 
@@ -129,5 +149,12 @@ export function outcomeOf(job: InstallJob): 'all-here' | 'some-failed' {
 /** The tools of a finished job that did not work (the press "Try again" sends them). */
 export const failedIds = (job: InstallJob): readonly ToolId[] =>
   job.tools.filter(tool => tool.state === 'failed').map(tool => tool.id);
+
+/** Said above the line a person runs by hand after a tool did not install. */
+export const RUN_BY_HAND_THEN_AGAIN = 'Or run this in your own terminal, then press Try again.';
+
+/** Whether a needed or recommended tool is still missing that only a terminal line can get (the page then offers "Check again"). */
+export const waitsForHand = (view: ToolsView): boolean =>
+  view.tools.some(row => row.state === 'missing' && row.need !== 'extra' && !isTickable(row));
 
 export const COULD_NOT_READ = 'Couldn’t check which tools this machine has. That says nothing about any of them.';

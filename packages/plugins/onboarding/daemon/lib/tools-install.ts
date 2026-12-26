@@ -49,9 +49,9 @@ export interface ToolsInstallDeps {
 /** A press the daemon refuses before anything starts, in one plain sentence. */
 export class ToolsRefused extends Error {}
 
-const NEEDS_PASSWORD = 'This one needs your computer’s password. Run the line below in your own terminal.';
-const NO_RECIPE = 'Ferretry does not install this one on this computer. Run the line below in your own terminal.';
-const NOT_FOUND_AFTER = 'It did not install. The line below is the way to try it in your own terminal.';
+const NEEDS_PASSWORD = 'This one needs your computer’s password.';
+const NO_RECIPE = 'Ferretry does not install this one on this computer.';
+const NOT_FOUND_AFTER = 'It did not install.';
 const STOPPED_BEFORE = 'The install stopped before it got to this one.';
 const SUDO_REFUSED = 'The system did not let the install start. Nothing was changed.';
 const COULD_NOT_TELL = 'Ferretry could not tell whether it is here.';

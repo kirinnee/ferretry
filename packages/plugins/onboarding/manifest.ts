@@ -198,7 +198,7 @@ export default definePlugin({
     settings: [
       settingsTab('setup', { icon: 'rocket', group: 'agents', label: 'Setup', order: 60 }),
       // The tools list (tmux, git, Chrome, ...) with its one install button: the same component as the first-run page.
-      settingsTab('tools', { icon: 'download', group: 'agents', label: 'Tools', order: 61 }),
+      settingsTab('tools', { icon: 'download', group: 'machine', label: 'Computer tools', order: 62 }),
     ],
     // Home: the first-run stepper (Pair > Passkey > Name > Claude Code > Codex > Project) while any step is open.
     panels: [
