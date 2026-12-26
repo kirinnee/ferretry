@@ -5,7 +5,8 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { deviceViewHarness, ensureDom, fakeReachRow, interact, type Mounted, mount } from '@ferretry/app/testing';
-import { RouterProvider } from '@ferretry/app/testing/router';
+import { OpenOverProvider, RouterProvider } from '@ferretry/app/testing/router';
+import type { ComponentProps } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { agendaNeedsYouPanel } from '../../../app/views/agenda-needs-you-panel.tsx';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
@@ -29,6 +30,7 @@ const asClient = (table: ReturnType<typeof tableOf>) => table.runtime.client as 
 const draw = async (
   machines: readonly { table: ReturnType<typeof tableOf>; machine?: string; locked?: boolean }[],
   holder: object = {},
+  over?: ComponentProps<typeof OpenOverProvider>['value'],
 ): Promise<HTMLElement> => {
   const harness = deviceViewHarness({ plugin: 'agenda', fragments: [] });
   harness.setRows(
@@ -45,7 +47,9 @@ const draw = async (
   mounted = await mount(
     <harness.Harness>
       <RouterProvider screens={AGENDA_SCREENS}>
-        <Panel />
+        <OpenOverProvider value={over}>
+          <Panel />
+        </OpenOverProvider>
       </RouterProvider>
     </harness.Harness>,
   );
@@ -103,6 +107,17 @@ describe('the Needs-you panel', () => {
     goTo(`/d/${B}/agenda/ferret-1/A2`);
     const other = await draw([{ table }]);
     expect(other.querySelector('[aria-current="page"]')).toBeNull();
+  });
+
+  it('marks the ferret whose item is open OVER another page', async () => {
+    const table = tableOf(askWorld({ '': page(WAITING) }), A);
+    goTo(`/d/${A}`);
+    const screen = AGENDA_SCREENS.find(each => each.id === 'agenda-ask');
+    const root = await draw([{ table }], {}, {
+      route: { kind: 'screen', daemon: A, screen, params: { ferret: 'ferret-1', ask: 'A2' } },
+      entryKey: 'over',
+    } as never);
+    expect(root.querySelector('[aria-current="page"]')?.getAttribute('data-sbar-needs-you')).toBe('ferret-1');
   });
 
   it('names each machine on its rows when there is more than one, and reads each through its own runtime', async () => {

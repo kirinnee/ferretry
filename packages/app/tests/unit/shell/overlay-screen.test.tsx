@@ -231,6 +231,20 @@ describe('an overlay screen', () => {
     expect(q('over-for')?.textContent).toBe('none');
   });
 
+  test('the menu marks the place that is open over the page, and the page again after it closes', async () => {
+    const marked = () =>
+      [...document.querySelectorAll('[data-slot="nav"] [aria-current="page"]')].map(link => link.textContent);
+    await boot('/d/d1');
+    const home = marked();
+    expect(home).not.toContain('Agenda');
+    await view?.unmount();
+    await boot('/d/d1/agenda/f1/A3');
+    expect(marked()).toEqual(['Agenda']);
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(marked()).toEqual(home);
+  });
+
   test("a link opened cold stands over the machine's home page, and Escape goes there", async () => {
     await boot('/d/d1/agenda/f1/A3');
     expect(q('item')?.textContent).toBe('item A3');

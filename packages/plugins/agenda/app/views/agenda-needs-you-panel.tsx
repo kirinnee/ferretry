@@ -5,7 +5,7 @@
  * The shell says which form it is drawn in (`useNavForm`): the full group in a column, an icon per ferret in a rail.
  */
 
-import { useEveryDaemon, useNavForm, useOptionalRouter } from '@ferretry/app';
+import { useEveryDaemon, useNavForm, useOptionalRouter, useOverlayRoute } from '@ferretry/app';
 import { useCallback, useMemo } from 'react';
 import { NeedsYouGroup, type NeedsYouRow, NeedsYouRail } from '../features/agenda/needs-you-nav.tsx';
 import { useNeedsYou } from '../hooks/use-needs-you.ts';
@@ -48,7 +48,9 @@ function NeedsYou({ fleet }: { readonly fleet: AgendaFleet }) {
         .sort((a, b) => b.latestAt.localeCompare(a.latestAt)),
     [needs, open],
   );
-  const route = router?.route;
+  // An item opens OVER the page, and the router answers with the page under it here.
+  const over = useOverlayRoute();
+  const route = over ?? router?.route;
   const isActive = useCallback(
     (row: NeedsYouRow): boolean =>
       route?.kind === 'screen' &&
