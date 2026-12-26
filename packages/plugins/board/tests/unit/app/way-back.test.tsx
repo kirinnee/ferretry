@@ -15,7 +15,9 @@ const CHAT = '/d/garden/ferrets/ferret-1/chat';
 const TALK = '/d/garden/talk';
 
 const width = window.innerWidth;
-const setWidth = (to: number): void => void Object.assign(window, { innerWidth: to });
+/** happy-dom's own viewport switch: assigning `window.innerWidth` would break `setViewport` for every later file in the process. */
+const setWidth = (to: number): void =>
+  (window as unknown as { happyDOM: { setViewport(v: { width: number }): void } }).happyDOM.setViewport({ width: to });
 let view: Mounted | null = null;
 beforeEach(() => window.sessionStorage.clear());
 afterEach(async () => {
