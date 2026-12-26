@@ -2,7 +2,15 @@
  * WHAT THE TOOLS PAGE DECIDES from one read of the machine and the install job (pure: no React, no clock). The same decisions draw
  * the first-run page and the Settings tab, so the two never say different things.
  */
-import type { InstallJob, JobTool, ToolId, ToolNeed, ToolRow, ToolsView } from '../../../contract/index.ts';
+import {
+  byHandAll,
+  type InstallJob,
+  type JobTool,
+  type ToolId,
+  type ToolNeed,
+  type ToolRow,
+  type ToolsView,
+} from '../../../contract/index.ts';
 
 export type ToolsRead = { readonly kind: 'view'; readonly view: ToolsView } | { readonly kind: 'unreadable' };
 
@@ -79,6 +87,20 @@ export function byHandRows(
       ? [{ id: row.id, label: row.label, line: row.get.byHand }]
       : [],
   );
+}
+
+/**
+ * What a person runs in their own terminal for the tools Ferretry cannot get here: ONE line for every needed and recommended one (a
+ * person must not copy four lines), and each extra's own line apart (an extra is never run unasked).
+ */
+export function byHandPlan(view: ToolsView): {
+  readonly all: string;
+  readonly extras: readonly { readonly id: ToolId; readonly label: string; readonly line: string }[];
+} {
+  const rows = byHandRows(view);
+  const wanted = view.tools.filter(row => row.need !== 'extra').map(row => row.id);
+  const ids = rows.filter(row => wanted.includes(row.id)).map(row => row.id);
+  return { all: byHandAll(view, ids), extras: rows.filter(row => !wanted.includes(row.id)) };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type HostPlatform, ToolsViewSchema } from '../../../contract/index.ts';
+import { byHandAll, type HostPlatform, ToolsViewSchema } from '../../../contract/index.ts';
 import type { HostProbe } from '../../../daemon/lib/host-tools.ts';
 import { type Privilege, readTools } from '../../../daemon/lib/tools-read.ts';
 
@@ -63,6 +63,39 @@ describe('readTools', () => {
     const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'asks' });
     expect(row(view, 'tmux')?.get).toEqual({ byHand: 'sudo apt-get install -y tmux' });
     expect(view.tools.every(entry => entry.get !== undefined && 'byHand' in entry.get)).toBe(true);
+  });
+
+  test('NIX WINS: Ubuntu with apt-get and nix is a Nix computer: only the lines, no sudo asked, no command', async () => {
+    const { view, asked } = await read({
+      platform: 'linux',
+      commands: { 'apt-get': '/usr/bin/apt-get', nix: '/nix/var/nix/profiles/default/bin/nix' },
+      privilege: 'free',
+    });
+    expect(view.manager).toBe('nix');
+    expect(asked).toEqual([]);
+    expect(view.tools.every(entry => entry.get !== undefined && 'byHand' in entry.get)).toBe(true);
+    expect(view.tools.find(entry => entry.id === 'tmux')?.get).toEqual({ byHand: 'nix profile install nixpkgs#tmux' });
+    expect(view.prelude).toEqual([]);
+  });
+
+  test('the /nix/store folder alone makes it a Nix computer (the daemon’s search path may not name nix)', async () => {
+    const probe = {
+      ...probeOf({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' } }),
+      isDirectory: async (path: string) => path === '/nix/store',
+    };
+    const view = await readTools({ probe, privilege: async () => 'free' });
+    expect(view.manager).toBe('nix');
+  });
+
+  test('every missing tool carries its one hand line, and apt carries the update line to run first', async () => {
+    const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'asks' });
+    expect(view.handFirst).toBe('sudo apt-get update');
+    expect(view.tools.find(entry => entry.id === 'git')?.hand).toBe('sudo apt-get install -y git');
+    expect(byHandAll(view, ['tmux', 'git'])).toBe(
+      'sudo apt-get update ; sudo apt-get install -y tmux ; sudo apt-get install -y git',
+    );
+    const dnf = await read({ platform: 'linux', commands: { dnf: '/x' }, privilege: 'asks' });
+    expect(dnf.view.handFirst).toBeUndefined();
   });
 
   test('already root: no password, so the command stands', async () => {

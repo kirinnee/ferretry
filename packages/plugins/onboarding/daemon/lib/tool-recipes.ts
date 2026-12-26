@@ -19,17 +19,16 @@ import { TOOL_IDS } from '../../contract/index.ts';
 export const MANAGER_PROGRAMS = ['apt-get', 'dnf', 'brew', 'nix'] as const;
 
 /**
- * Which manager gets tools on this machine. apt-get, then dnf; Homebrew counts only on a Mac; Nix (no apt, dnf, zypper or pacman
- * there) installs nothing behind the configuration's back, so it only names a line. zypper and pacman are not supported: `none`.
+ * Which manager gets tools on this machine. Nix first (it installs nothing behind the configuration's back, so it only names a
+ * line), then apt-get, then dnf; Homebrew counts only on a Mac. zypper, pacman and apk are not supported: `none`.
  */
 export function managerFor(platform: HostPlatform, there: ReadonlySet<string>): ToolManager {
-  if (platform === 'darwin') return there.has('brew') ? 'brew' : there.has('nix') ? 'nix' : 'none';
-  if (platform === 'linux') {
-    if (there.has('apt-get')) return 'apt';
-    if (there.has('dnf')) return 'dnf';
-    return there.has('nix') ? 'nix' : 'none';
-  }
-  return 'none';
+  // NIX WINS, on Linux and on a Mac, before apt, dnf and Homebrew: on a computer with Nix nothing goes in behind the configuration's back.
+  if (platform !== 'linux' && platform !== 'darwin') return 'none';
+  if (there.has('nix')) return 'nix';
+  if (platform === 'darwin') return there.has('brew') ? 'brew' : 'none';
+  if (there.has('apt-get')) return 'apt';
+  return there.has('dnf') ? 'dnf' : 'none';
 }
 
 /** Whether a manager's install needs root (so sudo, or being root already). Homebrew runs as the person. */
@@ -79,7 +78,9 @@ const APT_CHROME = [
   '      echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" >/etc/apt/sources.list.d/google-chrome.list',
   '    added=1',
   '  }',
-  '  if $apt update && $apt install -y google-chrome-stable; then',
+  // One broken foreign source makes "apt-get update" fail; Google's own source is fine, so Chrome is tried anyway.
+  '  $apt update',
+  '  if $apt install -y google-chrome-stable; then',
   // Chrome's package replaces our .list by its own .sources and its own key: our key file is then unused.
   '    [ -e /etc/apt/sources.list.d/google-chrome.list ] || rm -f /etc/apt/keyrings/google-chrome.asc',
   '    return 0',
@@ -213,6 +214,10 @@ export function scriptFor(manager: ToolManager, ids: readonly ToolId[]): string 
   const lines = [...PRELUDE[manager], ...wanted.flatMap(id => recipeOf(manager, id)?.lines ?? []), ...END];
   return `${lines.join('\n')}\n`;
 }
+
+/** The line a person runs first when they run the tools by hand (`apt` needs its lists fresh); none for the others. */
+export const handFirstOf = (manager: ToolManager): string | undefined =>
+  manager === 'apt' ? 'sudo apt-get update' : undefined;
 
 /** The lines after the last tool's own lines, for the "What runs" disclosure. */
 export const endOf = (manager: ToolManager): readonly string[] =>

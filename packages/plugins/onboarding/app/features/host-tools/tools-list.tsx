@@ -17,7 +17,7 @@ import type { StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InstallJob, JobTool, ToolId, ToolsView } from '../../../contract/index.ts';
 import {
-  byHandRows,
+  byHandPlan,
   COULD_NOT_READ,
   failedIds,
   GROUP_WORDS,
@@ -229,9 +229,12 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
           },
         ];
   });
+  // Before a press: ONE line for all the tools Ferretry cannot get here (a person must not copy four lines). After one: each failed
+  // tool keeps its own line.
+  const plan = byHandPlan(view);
   const byHand =
     job === undefined
-      ? byHandRows(view)
+      ? [...(plan.all === '' ? [] : [{ id: 'all', label: 'All of them', line: plan.all }]), ...plan.extras]
       : job.tools.flatMap(tool =>
           tool.byHand === undefined ? [] : [{ id: tool.id, label: label(tool.id), line: tool.byHand }],
         );

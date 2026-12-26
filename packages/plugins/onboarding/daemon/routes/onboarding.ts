@@ -2,8 +2,15 @@
  * The routes of `OnboardingEndpoints`: the kernel parses the body and decodes the path, a handler calls the service. A route
  * returns step titles, ids and states, never a credential.
  */
-import type { AuthenticatedCredential } from '@ferretry/core-gate/contract';
-import { ApiError, KERNEL_REFUSALS, textResponse } from '@ferretry/kernel/contract';
+import {
+  type AuthenticatedCredential,
+  CAPABILITIES,
+  isFerretCall,
+  STEP_UP_ACTS,
+  STEP_UP_REQUIRED_CODE,
+  type StepUpRequiredBody,
+} from '@ferretry/core-gate/contract';
+import { ApiError, jsonResponse, KERNEL_REFUSALS, type RouteHandler, textResponse } from '@ferretry/kernel/contract';
 import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   type HostToolsView,
@@ -49,13 +56,38 @@ export const actorOf = (call: { readonly credential?: AuthenticatedCredential })
   }
 };
 
+/** The route that installs: its key in the served table. */
+const INSTALL_ROUTE = 'POST /v1/onboarding/tools/install' as const;
+
+/**
+ * THE DOOR OF AN INSTALL, the same as installing from a catalog (registry-installs.ts `claimPasskey`): a ferret never; a governed
+ * device holds a FRESH passkey for this one act (claimed once, atomically: the same proof a second time is refused); the host's own
+ * admin token over loopback needs none. It runs FIRST, before the body is parsed and before anything on the machine is looked at, so a
+ * refused press costs nothing and starts nothing. The act is the registry's `registryInstall`: the sheet names it for the person.
+ */
+export const freshPasskeyFirst =
+  (handle: RouteHandler): RouteHandler =>
+  async call => {
+    if (isFerretCall(call)) throw new ApiError(403, 'a ferret cannot install tools; the owner does', 'forbidden');
+    if (call.governance?.governed !== true || call.claimFreshStepUp?.(STEP_UP_ACTS.registryInstall) === true)
+      return await handle(call);
+    return jsonResponse(
+      {
+        error: 'installing tools on this computer needs a passkey confirmation for it, from this device',
+        code: STEP_UP_REQUIRED_CODE,
+        demand: { capability: CAPABILITIES.fleet, axis: 'configure', act: STEP_UP_ACTS.registryInstall },
+      } satisfies StepUpRequiredBody,
+      403,
+    );
+  };
+
 export function onboardingRoutes(
   api: OnboardingApi,
   hostTools: () => Promise<HostToolsView>,
   mcpScan: () => Promise<McpScanView>,
   tools: ToolsRoutes,
 ) {
-  return serveEndpoints(
+  const served = serveEndpoints(
     OnboardingEndpoints,
     {
       view: async () => await api.view(),
@@ -86,4 +118,5 @@ export function onboardingRoutes(
     },
     restate,
   );
+  return { ...served, [INSTALL_ROUTE]: freshPasskeyFirst(served[INSTALL_ROUTE]) };
 }

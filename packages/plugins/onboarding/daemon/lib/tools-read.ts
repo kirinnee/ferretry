@@ -12,6 +12,7 @@ import {
   byHandOf,
   commandOf,
   endOf,
+  handFirstOf,
   MANAGER_PROGRAMS,
   managerFor,
   needsRoot,
@@ -41,11 +42,16 @@ const HOST_ROW: Readonly<Partial<Record<ToolId, string>>> = {
   cloudflared: 'cloudflared',
 };
 
+/** The folder every Nix machine has: Nix counts as there even when the daemon's search path does not name its programs. */
+const NIX_STORE = '/nix/store';
+
 async function managersThere(probe: HostProbe): Promise<ReadonlySet<string>> {
   const found = await Promise.all(
     MANAGER_PROGRAMS.map(async program => ({ program, path: await probe.which(program).catch(() => undefined) })),
   );
-  return new Set(found.filter(entry => entry.path !== undefined).map(entry => entry.program));
+  const there = new Set(found.filter(entry => entry.path !== undefined).map(entry => entry.program));
+  if (await probe.isDirectory(NIX_STORE).catch(() => false)) there.add('nix');
+  return there;
 }
 
 /** How a missing tool is got: Ferretry's own command when it can run it without asking for a password, else the line for a terminal. */
@@ -78,7 +84,15 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
   const tools: ToolRow[] = states.map(({ id, state }) => {
     const info = TOOL_INFO[id];
     const row = { id, label: info.label, use: info.use, need: info.need, state } as const;
-    return state === 'missing' ? { ...row, get: getFor(manager, id, privilege) } : row;
+    return state === 'missing' ? { ...row, get: getFor(manager, id, privilege), hand: byHandOf(manager, id) } : row;
   });
-  return { platform: probe.platform, manager, tools, prelude: [...preludeOf(manager)], end: [...endOf(manager)] };
+  const handFirst = handFirstOf(manager);
+  return {
+    platform: probe.platform,
+    manager,
+    tools,
+    ...(handFirst === undefined ? {} : { handFirst }),
+    prelude: [...preludeOf(manager)],
+    end: [...endOf(manager)],
+  };
 }

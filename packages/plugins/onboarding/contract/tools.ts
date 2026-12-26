@@ -45,6 +45,8 @@ export const ToolRowSchema = z.strictObject({
   state: ToolStateSchema,
   /** Absent when the tool is present. */
   get: ToolGetSchema.optional(),
+  /** The ONE line for the person's own terminal that gets this tool (present on every missing tool); the page joins the ticked ones. */
+  hand: z.string().min(1).optional(),
 });
 export type ToolRow = z.infer<typeof ToolRowSchema>;
 
@@ -72,6 +74,8 @@ export const ToolsViewSchema = z.strictObject({
   platform: z.enum(['linux', 'darwin', 'other']),
   manager: ToolManagerSchema,
   tools: z.array(ToolRowSchema),
+  /** A line that goes before the tools' own lines when a person runs them by hand (`sudo apt-get update`); absent when none is needed. */
+  handFirst: z.string().min(1).optional(),
   /**
    * The fixed lines Ferretry runs BEFORE the first ticked tool's own lines and AFTER the last one (the same lines the script holds, so
    * "What runs" shows the whole text). Empty when Ferretry runs nothing on this system (Nix, no manager).
@@ -87,6 +91,15 @@ export const ToolsInstallRequestSchema = z.strictObject({
   tools: z.array(ToolIdSchema).min(1).max(TOOL_IDS.length),
 });
 export type ToolsInstallRequest = z.infer<typeof ToolsInstallRequestSchema>;
+
+/**
+ * ONE line for everything: the first line, then the hand line of each of these tools, joined by " ; " (sudo throws away what is pasted
+ * after its question, so several lines would be lost). A tool with no hand line is left out. Empty when nothing is named.
+ */
+export const byHandAll = (view: ToolsView, ids: readonly ToolId[]): string => {
+  const lines = view.tools.flatMap(row => (ids.includes(row.id) && row.hand !== undefined ? [row.hand] : []));
+  return lines.length === 0 ? '' : [...(view.handFirst === undefined ? [] : [view.handFirst]), ...lines].join(' ; ');
+};
 
 /** The tools the page ticks by itself: every required and recommended one that is missing, never an extra. */
 export const preTicked = (view: ToolsView): readonly ToolId[] =>

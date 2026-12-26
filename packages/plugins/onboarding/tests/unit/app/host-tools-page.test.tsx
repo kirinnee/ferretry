@@ -15,6 +15,7 @@ import { stepHarness } from '../../../contract/testing/index.ts';
 import { optionalGapsLine } from '../../../app/features/host-tools/host-tools-model.ts';
 import { ToolsList } from '../../../app/features/host-tools/tools-list.tsx';
 import {
+  byHandPlan,
   byHandRows,
   initialTicks,
   mainLabel,
@@ -66,6 +67,35 @@ const tmux = tool({ id: 'tmux', need: 'required' });
 const git = tool({ id: 'git' });
 const gh = tool({ id: 'gh', need: 'extra' });
 const cloudByHand = tool({ id: 'cloudflared', need: 'extra', get: { byHand: 'Follow Cloudflare’s own steps' } });
+
+describe('one line for all', () => {
+  const needed = (id: ToolId, hand: string) => tool({ id, get: { byHand: hand }, hand });
+  const sudoFirst = { handFirst: 'sudo apt-get update' };
+
+  it('joins the update line and the hand line of each needed or recommended tool by " ; " on ONE line, and lists an extra apart', () => {
+    const base = viewOf([
+      needed('tmux', 'sudo apt-get install -y tmux'),
+      needed('git', 'sudo apt-get install -y git'),
+      tool({
+        id: 'gh',
+        need: 'extra',
+        get: { byHand: 'sudo apt-get install -y gh' },
+        hand: 'sudo apt-get install -y gh',
+      }),
+    ]);
+    const plan = byHandPlan({ ...base, ...sudoFirst });
+    expect(plan.all).toBe('sudo apt-get update ; sudo apt-get install -y tmux ; sudo apt-get install -y git');
+    expect(plan.all).not.toContain('\n');
+    expect(plan.extras.map(row => [row.id, row.line])).toEqual([['gh', 'sudo apt-get install -y gh']]);
+  });
+
+  it('no update line when the system needs none, and nothing when no tool has a hand line', () => {
+    expect(byHandPlan(viewOf([needed('tmux', 'nix profile install nixpkgs#tmux')])).all).toBe(
+      'nix profile install nixpkgs#tmux',
+    );
+    expect(byHandPlan(viewOf([tmux])).all).toBe('');
+  });
+});
 
 describe('the tools page decisions', () => {
   it('the first-run page shows only when a needed or recommended tool is missing; an extra alone never opens it', () => {
@@ -242,7 +272,14 @@ describe('ToolsList in the first run', () => {
       <ToolsList
         step={harness.host}
         read={async () =>
-          viewOf([tool({ id: 'tmux', need: 'required', get: { byHand: 'sudo apt-get install -y tmux' } })])
+          viewOf([
+            tool({
+              id: 'tmux',
+              need: 'required',
+              get: { byHand: 'sudo apt-get install -y tmux' },
+              hand: 'sudo apt-get install -y tmux',
+            }),
+          ])
         }
         install={async () => job('running', [])}
       />,

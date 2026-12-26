@@ -16,9 +16,13 @@ describe('managerFor', () => {
   test('apt first, then dnf; Homebrew only on a Mac; Nix only names a line; anything else is none', () => {
     expect(managerFor('linux', new Set(['apt-get', 'dnf']))).toBe('apt');
     expect(managerFor('linux', new Set(['dnf']))).toBe('dnf');
+    // NIX WINS: where Nix is there, apt, dnf and Homebrew are not used (Ubuntu with Nix, a Mac with Nix and brew)
+    expect(managerFor('linux', new Set(['apt-get', 'nix']))).toBe('nix');
+    expect(managerFor('linux', new Set(['dnf', 'nix']))).toBe('nix');
     expect(managerFor('linux', new Set(['brew', 'nix']))).toBe('nix');
     expect(managerFor('linux', new Set())).toBe('none');
-    expect(managerFor('darwin', new Set(['brew', 'nix']))).toBe('brew');
+    expect(managerFor('darwin', new Set(['brew', 'nix']))).toBe('nix');
+    expect(managerFor('darwin', new Set(['brew']))).toBe('brew');
     expect(managerFor('darwin', new Set(['nix']))).toBe('nix');
     expect(managerFor('other', new Set(['apt-get']))).toBe('none');
   });
