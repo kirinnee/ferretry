@@ -116,10 +116,17 @@ export interface RequestRowsProps {
 export function RequestRows({ asks, questions, ferretLink }: RequestRowsProps) {
   const a = asks.read;
   const q = questions.read;
-  if (a.status === 'confirm' || q.status === 'confirm')
-    return (
-      <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => (a.status === 'confirm' ? asks : questions).refresh(true)} />
-    );
+  // The asks ask for the passkey first; the questions then read again quietly, and ask themselves only when refused still.
+  const [retried, setRetried] = useState<typeof q | null>(null);
+  useEffect(() => {
+    if (a.status === 'confirm' || a.status === 'loading') return setRetried(null);
+    if (q.status !== 'confirm' || retried !== null) return;
+    setRetried(q);
+    questions.refresh(false);
+  }, [a.status, q, retried, questions]);
+  if (a.status === 'confirm') return <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => asks.refresh(true)} />;
+  if (q.status === 'confirm' && retried !== null && retried !== q)
+    return <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => questions.refresh(true)} />;
   if (a.status === 'loading') return <Loading kind="page" compact label="Reading what waits on you" />;
   const failures = [
     a.status === 'failed' ? `Could not read your asks: ${a.message}` : '',

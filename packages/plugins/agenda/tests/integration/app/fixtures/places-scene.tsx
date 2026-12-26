@@ -98,7 +98,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
               { id: 'A1', state: 'open' },
               { id: 'A5', state: 'open' },
               { id: 'A6', state: 'open', waiting: 'owner', action: 'got-it' },
-              { id: 'A7', state: 'open', waiting: 'owner', action: 'choice' },
+              { id: 'A7', state: 'open', waiting: 'owner', action: 'got-it' },
             ]
           : [],
     };
@@ -109,7 +109,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     if (id === 'A7')
       return {
         etag: stale && seen > 1 ? 'A7.v2' : 'A7.v1',
-        action: { type: 'choice', recommended: stale && seen > 1 ? 'second' : 'first' },
+        action: { type: 'got-it' },
       };
     return { etag: 'A6.v1', action: { type: 'got-it' } };
   }

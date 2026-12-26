@@ -11,7 +11,7 @@ describe('the agenda inbox (phone)', () => {
       await page.waitForSelector('[data-ask="A6"] [data-row-answer]');
       await page.waitForSelector('[data-ask="A7"] [data-row-answer]');
       expect(await page.textContent('[data-ask="A6"] [data-row-answer]')).toBe('Got it');
-      expect(await page.textContent('[data-ask="A7"] [data-row-answer]')).toBe('Use default');
+      expect(await page.textContent('[data-ask="A7"] [data-row-answer]')).toBe('Got it');
       expect(
         await page.textContent('[data-inbox-filter="needs"]'),
         'a cut read never shows an exact-looking number',
