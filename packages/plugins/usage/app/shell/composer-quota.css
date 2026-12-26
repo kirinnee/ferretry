@@ -49,8 +49,8 @@
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 100%;
-  min-width: var(--target-floor, 44px);
+  /* Wide enough to be a finger area but never over a neighbour: 3px a side, the rings stand 8px apart and the chips' own areas reach 4px. */
+  width: calc(100% + 6px);
 }
 .fy-ring__track {
   stroke: var(--border-strong);
