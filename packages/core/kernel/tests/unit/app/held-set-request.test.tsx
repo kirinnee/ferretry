@@ -15,7 +15,7 @@ import {
 } from '../../../app/config-files/held-set-request.tsx';
 import { recordingClient, Refusal } from '../../support/app-client.ts';
 
-const file = (path: string, changes: readonly string[], etag = `${path}-e1`): ConfigPending => ({
+const file = (path: string, changes: string[], etag = `${path}-e1`): ConfigPending => ({
   path,
   etag,
   changes,

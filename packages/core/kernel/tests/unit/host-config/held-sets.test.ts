@@ -70,7 +70,7 @@ function fakeAsks() {
   return { asks, api: api as unknown as HeldRequestAsks };
 }
 
-type Row = { readonly path: string; readonly etag: string; readonly ferret: string };
+type Row = { readonly path: string; readonly etag: string; readonly ferret: string; readonly item?: string };
 
 /** A raiser over a hand-driven clock, with the kept makers an array the test can hand to the next raiser. */
 function harness(
@@ -249,13 +249,13 @@ describe('what one ferret made is asked about once', () => {
 });
 
 describe('who made it survives a restart', () => {
-  test('the makers are kept as path, etag and ferret id only, and a restart finds one item, not ten', async () => {
+  test('the makers are kept as path, etag, ferret id and the item that asked, nothing else, and a restart finds one item, not ten', async () => {
     const first = harness();
     first.raiser.start();
     for (const name of ['a', 'b', 'c']) await first.write(ferret('f-wren'), `logins/${name}.yaml`, `e-${name}`);
     await first.advance(SET_QUIET_MS + 1);
     expect(first.kept).toHaveLength(3);
-    expect(Object.keys(first.kept[0] ?? {}).sort()).toEqual(['etag', 'ferret', 'path']);
+    expect(Object.keys(first.kept[0] ?? {}).sort()).toEqual(['etag', 'ferret', 'item', 'path']);
     // The daemon restarts: the same files wait, the same Asks, the makers come back from the file.
     const second = harness({ kept: [...first.kept], shared: first.fake, held: [...first.held] });
     second.raiser.start();
