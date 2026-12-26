@@ -47,9 +47,9 @@ export interface RequestRows {
 }
 
 /** How many ended Requests the page lists after the open ones (the newest). */
-export const ENDED_REQUESTS_LISTED = 20;
+const ENDED_REQUESTS_LISTED = 20;
 /** The most open Requests one read gives (a page of the list; more than this is never really waiting at once). */
-export const OPEN_REQUESTS_LISTED = 200;
+const OPEN_REQUESTS_LISTED = 200;
 
 const EndSchema = z.strictObject({ reason: EndReasonSchema });
 

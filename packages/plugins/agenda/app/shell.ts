@@ -24,7 +24,6 @@ export {
   daemonFerretScope,
   daemonOfClient,
   NeedLine,
-  openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
   PanelSlot,

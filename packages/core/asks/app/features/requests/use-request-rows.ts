@@ -18,7 +18,7 @@ import {
 
 type RowsClient = Pick<PluginClient, 'call' | 'subscribe'>;
 
-export type RequestRowsRead =
+type RequestRowsRead =
   | { readonly status: 'loading' }
   /** The daemon wants the passkey step-up for the read, and the owner has not (yet) confirmed. */
   | { readonly status: 'confirm' }

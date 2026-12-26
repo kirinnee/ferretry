@@ -43,7 +43,7 @@ export interface BadgeEnvironment {
   readonly clearTimer: (timer: unknown) => void;
 }
 
-export const browserBadgeEnvironment: BadgeEnvironment = {
+const browserBadgeEnvironment: BadgeEnvironment = {
   now: () => Date.now(),
   setTimer: (run, ms) => setTimeout(run, ms),
   clearTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>),
