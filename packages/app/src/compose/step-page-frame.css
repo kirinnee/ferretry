@@ -173,7 +173,8 @@
   z-index: 10;
 }
 .fy-spf__footer[data-stuck='true'] {
-  /* The surface the frame stands on: the page by default, a dialog sets `--spf-fill` to its own. */
+  /* The surface the frame stands on: the page by default, a dialog sets `--spf-fill` to its own. OPAQUE: no word of the page behind it
+     shows through (it is stuck only while something really is behind it). */
   background: var(--spf-fill, var(--bg));
   border-top-color: var(--border);
 }
