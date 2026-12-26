@@ -20,7 +20,7 @@ import { ScreenView } from './views.tsx';
 /** The screen routes that are drawn over a page. */
 export type OverlayRoute = Extract<Route, { readonly kind: 'screen' }> & { readonly daemon: string };
 
-export const overlayOf = (route: Route): OverlayRoute | undefined =>
+const overlayOf = (route: Route): OverlayRoute | undefined =>
   route.kind === 'screen' && route.daemon !== undefined && route.screen.layer === 'overlay'
     ? (route as OverlayRoute)
     : undefined;
@@ -34,7 +34,7 @@ export interface HeldPage {
 }
 
 /** The page under an overlay: the held one if it is on the same machine, else that machine's home page. */
-export const underOf = (over: OverlayRoute, held: HeldPage | undefined): HeldPage =>
+const underOf = (over: OverlayRoute, held: HeldPage | undefined): HeldPage =>
   held !== undefined && 'daemon' in held.route && held.route.daemon === over.daemon
     ? held
     : {

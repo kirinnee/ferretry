@@ -11,12 +11,13 @@ import { useEffect, useState } from 'react';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { readSessionAgenda } from '../lib/agenda-api.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
+import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
 import { chatLineMode } from '../lib/chat-line-mode.ts';
 import { groupAsks } from '../lib/group-asks.ts';
 import { needsYouFerrets } from '../lib/needs-you-rows.ts';
-import { RouteLink, useHarnessPromptCards, useRouter } from '../shell.ts';
+import { RouteLink, useHarnessPromptCards } from '../shell.ts';
 
 /**
  * Whether this ferret works in agenda mode; a read that fails says no, so the chat never draws a line it cannot back.
@@ -39,8 +40,8 @@ const useAgendaMode = (runtime: AgendaRuntime, ferret: string): boolean | undefi
 
 function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; readonly ferret: string }) {
   const daemon = runtime.connection.daemonId;
-  const { navigate } = useRouter();
   const links = useAgendaLinks();
+  const { open: openAgenda } = useAgendaOverlay();
   const { list } = useAskList(runtime, ferretQuery(ferret), { names: false });
   const modeRead = useAgendaMode(runtime, ferret);
   // Tells the app shell whether this chat draws the line, so its side toggle counts the asks only when it does not.
@@ -60,12 +61,13 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const waiting = needsYouFerrets(rows)[0];
   const open = groupAsks(rows).length;
   if (open === 0) return null;
+  const first = waiting?.first ?? rows[0]?.id ?? '';
   return (
     <RouteLink
       className="fy-agenda-line"
       data-agenda-line=""
-      onNavigate={to => navigate(to)}
-      to={links.askInChat(daemon, ferret, waiting?.first ?? rows[0]?.id ?? '')}
+      onNavigate={() => openAgenda({ daemon, ferret, ask: first })}
+      to={links.askInChat(daemon, ferret, first)}
     >
       Agenda ·{' '}
       {waiting === undefined ? `${open} open` : `${waiting.count} ${waiting.count === 1 ? 'needs' : 'need'} you`}
