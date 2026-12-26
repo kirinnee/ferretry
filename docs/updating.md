@@ -148,7 +148,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 The app's page of such a computer shows one line, for Linux. It finds out itself whether Ferretry came by Nix or by the install line, and then does what the press does:
 
 ```bash
-bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/e3ebe48fea3397cc1464566ab658c7ea6a73efe9/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/2e309d1f49ef40a8515c58dd1eba20de5d3faaea/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
 ```
 
 `GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
@@ -264,7 +264,7 @@ Linux only. On a Mac the script refuses.
 **Installed with the install line.** An update keeps the version from before beside its copy of the data. To go back to both:
 
 ```bash
-UPDATE_LINE back
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/2e309d1f49ef40a8515c58dd1eba20de5d3faaea/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
 ```
 
 It finds out itself how Ferretry was installed, so it is right for a Nix install too. What is said above holds here: it says what will happen, waits for Enter,
