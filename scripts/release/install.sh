@@ -651,6 +651,7 @@ preflight() {
       extras_from
       names_of "${extras_wanted}"
       echo "ℹ️  Also missing, and recommended (the install goes on without): ${names_out}."
+      [ -z "${missing_names}" ] || echo "ℹ️  FY_INSTALL_EXTRAS=0 asks only for what is needed (${missing_names})."
       wanted="${wanted:+${wanted}, }${names_out}"
     fi
     if ! confirm "Install ${wanted} now?"; then

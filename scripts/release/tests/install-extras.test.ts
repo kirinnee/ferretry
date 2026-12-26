@@ -38,6 +38,11 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     const result = await run({ stubs: { ...root, tmux: null }, answers: 'y\n', env: EXTRAS });
     expect(result.out.match(/Install .* now\?/g)).toHaveLength(1);
     expect(result.out).toContain('Install tmux, git, Google Chrome, a sign-in window (Xvfb and x11vnc) now?');
+    // when something NEEDED is missing too, the line says how to be asked for only that
+    expect(result.out).toContain('FY_INSTALL_EXTRAS=0 asks only for what is needed (tmux).');
+    // and when only recommended ones are missing there is nothing "needed" to name
+    const onlyExtras = await run({ stubs: { ...root }, answers: 'n\n', env: EXTRAS });
+    expect(onlyExtras.out).not.toContain('asks only for what is needed');
   });
 
   test('tmux missing too: the commands for the recommended ones stand on the screen BEFORE the first sudo asks for anything (tmux’s own included)', async () => {
