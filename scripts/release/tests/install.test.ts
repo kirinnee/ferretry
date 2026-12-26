@@ -384,7 +384,7 @@ describe('install.sh channel and version', () => {
 
   test('a stable install prints no commit and no unsigned notice', async () => {
     const result = await run();
-    expect(result.out).not.toContain('installed the 5.0 test build');
+    expect(result.out).not.toContain('test build');
     expect(result.out).not.toContain('unsigned');
   });
 

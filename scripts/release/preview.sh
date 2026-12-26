@@ -296,7 +296,13 @@ freshness() {
     fail "could not compare the accepted ${accepted} with ${sha}; publishing nothing"
   case "${status}" in
   ahead | identical) echo proceed ;;
-  behind | diverged) echo skip ;;
+  behind) echo skip ;;
+  diverged)
+    # A release that does not hold the accepted build (main was merged as a squash): skipped quietly, no computer would ever get it.
+    [[ ${branch} != "${RELEASE_BRANCH}" ]] ||
+      fail "the release ${sha} does not descend from the published build ${accepted}, so no computer that follows the preview would get it; publishing nothing"
+    echo skip
+    ;;
   *) fail "GitHub answered '${status}' comparing the accepted ${accepted} with ${sha}; publishing nothing" ;;
   esac
 }

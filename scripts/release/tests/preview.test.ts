@@ -365,6 +365,15 @@ describe('preview.sh publish', () => {
       expect([done.code, done.err]).toEqual([1, expect.stringContaining('is not on main')]);
     });
 
+    test('one that does not hold the published build is red, for no computer would ever get it; one that is only older is skipped', () => {
+      const { dir, next, state, out, take } = release();
+      expect(take().code).toBe(0);
+      const done = publish(dir, out, next, state, { PUB_STATUS: 'diverged' });
+      expect([done.code, done.err]).toEqual([1, expect.stringContaining('does not descend from the published build')]);
+      expect(publish(dir, out, next, state, { PUB_STATUS: 'behind' }).code).toBe(0);
+      expect(writes(state)).toEqual([]);
+    });
+
     test('a file that is not the one of its checksum, a candidate, or a checkout of other code: nothing is made', () => {
       const wrong = release({ wrong: ARCHIVES[1] ?? '' });
       expect(wrong.take().err).toContain(`${ARCHIVES[1]} of v5.0.1 is missing or is not the one of its checksum`);
