@@ -175,7 +175,7 @@ export function SignInLine({
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <p className="m-0 min-w-0 flex-1 basis-56 text-ui leading-base text-fg">{words}</p>
         {/* On a phone the two share one row and show their words only: with an icon each, the pair is wider than the card. */}
-        <div className="flex w-full gap-2 sm:w-auto max-sm:[&_.kt-btn__lead]:hidden" data-sign-in-line-buttons="">
+        <div className="flex w-full gap-2 sm:w-auto" data-sign-in-line-buttons="">
           {refusal !== undefined ? (
             <Button type="button" variant="secondary" onClick={onRetry} data-sign-in-try-again="">
               Try again
@@ -187,7 +187,7 @@ export function SignInLine({
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="kt-btn min-w-0 flex-1 no-underline sm:flex-none"
+                  className="kt-btn min-w-0 flex-1 sm:flex-none"
                   data-variant={opened ? undefined : 'primary'}
                   onClick={pressOpen}
                   data-sign-in-open=""
