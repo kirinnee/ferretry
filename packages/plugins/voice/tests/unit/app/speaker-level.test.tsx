@@ -189,8 +189,9 @@ describe('a change before the stream has opened', () => {
 });
 
 describe('the small lock', () => {
-  const rows = () => [...(mounted?.container.querySelectorAll('[role="menuitemcheckbox"]') ?? [])] as HTMLElement[];
-  const menu = () => q('[role="menu"]') as HTMLElement | null;
+  // The menu is drawn in the page's body, outside the composer, so it is looked up in the document, not in the mounted tree.
+  const rows = () => [...document.querySelectorAll('[role="menuitemcheckbox"]')] as HTMLElement[];
+  const menu = () => document.querySelector('[role="menu"]') as HTMLElement | null;
 
   test('wears the word of the level, opens the app menu of the three with a mark at the chosen one, and sets the same choice', async () => {
     const r = rig({ lockToMyVoice: true });
@@ -210,7 +211,10 @@ describe('the small lock', () => {
       LOCK_LEVELS.map(choice => expect.stringContaining(choice.label)),
     );
     expect(rows().map(row => row.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
-    expect(mounted?.container.textContent).toContain(LEVEL_COUNTS_NOW);
+    expect(menu()?.parentElement?.textContent).toContain(LEVEL_COUNTS_NOW);
+    // Outside the lock and outside the composer: a finger rule on the composer's buttons never reaches its rows or its backdrop.
+    expect(menu()?.closest('.fy-speaker-mark')).toBeNull();
+    expect(menu()?.closest('.fy-composer-row')).toBeNull();
 
     await interact(() => rows()[2]?.click());
     expect(r.settingsStore.get().lockLevel).toBe('strict');
@@ -253,7 +257,7 @@ describe('the small lock', () => {
     expect(document.activeElement).toBe(button);
     await interact(() => button.click());
     // A press beside the menu lands on the menu's own backdrop.
-    const backdrop = must(q('button[aria-label="Close menu"]'), 'the backdrop');
+    const backdrop = must(document.querySelector('button[aria-label="Close menu"]'), 'the backdrop');
     await interact(() => backdrop.dispatchEvent(new Event('pointerdown', { bubbles: true })));
     expect(menu()).toBeNull();
     expect(r.settingsStore.get().lockLevel).toBe('normal');

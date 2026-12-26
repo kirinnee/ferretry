@@ -10,6 +10,7 @@
  */
 import { Fingerprint, Lock, ShieldQuestion } from 'lucide-react';
 import { useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor, useInputModality } from '../../shell-voice.ts';
 import { LEVEL_COUNTS_NOW, LOCK_LEVELS, lockLevelLabel } from './lock-level.ts';
@@ -70,6 +71,19 @@ export function LockMark({ ferretId }: { readonly ferretId: string }) {
     const rect = triggerRef.current?.getBoundingClientRect();
     setAnchor({ x: rect?.left ?? 0, y: rect?.top ?? 0, end: rect?.right ?? 0 });
   };
+  // The menu is drawn OUTSIDE the composer, in the page's body: inside the composer's row a finger pointer makes every button there (its
+  // rows and its backdrop too) a 44 px square, and the words lie over each other.
+  const menu = (
+    <ContextMenu
+      anchor={anchor ?? { x: 0, y: 0 }}
+      ariaLabel="How strict"
+      items={items}
+      onClose={() => setAnchor(null)}
+      open={anchor !== null}
+      touch={modality.touchAffected}
+      triggerRef={triggerRef}
+    />
+  );
   return (
     <span className="fy-speaker-mark" data-speaker-mark={mark.kind}>
       <button
@@ -93,15 +107,7 @@ export function LockMark({ ferretId }: { readonly ferretId: string }) {
       <span aria-hidden="true" className="fy-speaker-mark__tip">
         {mark.sentence}
       </span>
-      <ContextMenu
-        anchor={anchor ?? { x: 0, y: 0 }}
-        ariaLabel="How strict"
-        items={items}
-        onClose={() => setAnchor(null)}
-        open={anchor !== null}
-        touch={modality.touchAffected}
-        triggerRef={triggerRef}
-      />
+      {typeof document === 'undefined' ? menu : createPortal(menu, document.body)}
     </span>
   );
 }
