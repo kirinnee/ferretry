@@ -11,7 +11,7 @@ import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { NOT_SURE } from '../../../../app/lib/answer-words.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { calledOn, placesWorld, type PlacesLists } from '../../../support/app/places-world.ts';
-import { row } from '../../../support/app/ask-world.ts';
+import { page, row } from '../../../support/app/ask-world.ts';
 
 ensureDom();
 
@@ -102,6 +102,22 @@ describe('the one list', () => {
     expect(titles(root, 'inbox')).not.toContain('Enter the code');
   });
 
+  it('has every option in ONE line: the filters with their counts, the search icon and "…"', async () => {
+    const { root } = await draw({ open: OPEN });
+    const line = root.querySelector('.fy-inbox-head');
+    expect([...(line?.querySelectorAll('[data-inbox-filter]') ?? [])].map(each => each.textContent)).toEqual([
+      'Needs you 2',
+      'Updates 2',
+      'Later 1',
+      'Done',
+    ]);
+    expect(line?.querySelector('[data-search-toggle]')).not.toBeNull();
+    expect(line?.querySelector('[data-agenda-more]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-inbox-filter]')).toHaveLength(4);
+    await click(root, '[data-inbox-filter="later"]');
+    expect(titles(root, 'inbox')).toEqual(['Look at it later']);
+  });
+
   it('is fed by one read of the items and one of the Requests, never mixed (the topics read is the only other list)', async () => {
     const { world } = await draw({ open: OPEN });
     expect(
@@ -143,15 +159,32 @@ describe('the counts on the filters when the open read was cut', () => {
         indexedAt: 'x',
       }) as never;
     const { root } = await draw({}, () => undefined, world);
-    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs an answer \d+\+$/u);
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs you \d+\+$/u);
+  });
+
+  it('and Requests ends in “Show more” then, which reads one more page', async () => {
+    const world = placesWorld();
+    const cursors: (string | undefined)[] = [];
+    world.daemon.pagesFor = query => {
+      const n = Number(query.cursor?.slice(1) ?? 0);
+      if (query.type !== 'topic') cursors.push(query.cursor);
+      return page([row(300 + n, { urgency: 3 })], n < 4 ? `c${n + 1}` : null) as never;
+    };
+    const { root } = await draw({}, () => undefined, world);
+    expect(cursors.at(-1)).toBe('c3');
+    expect(titles(root, 'requests')).toHaveLength(4);
+    await click(root, '[data-asks-more]');
+    expect(cursors.at(-1)).toBe('c4');
+    expect(titles(root, 'requests')).toHaveLength(5);
+    expect(root.querySelector('[data-asks-more]')).toBeNull();
   });
 
   it('say “99+” past 99, and an exact number only for a read that reached its end', async () => {
     const { root } = await draw({ open: many(120) });
-    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs an answer 99\+$/u);
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs you 99\+$/u);
     await mounted?.unmount();
     const exact = await draw({ open: many(3) });
-    expect(exact.root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs an answer 3$/u);
+    expect(exact.root.querySelector('[data-inbox-filter="needs"]')?.textContent).toMatch(/Needs you 3$/u);
   });
 });
 
@@ -223,7 +256,10 @@ describe('Requests', () => {
     // Never mixed into the items, and each once: the small agenda an older build made beside one is not a second row.
     expect(titles(root, 'inbox')).toEqual(['Approve the spec', 'Pick a colour']);
     expect(root.querySelector('[data-request-clock]')?.textContent).toMatch(/ · (now|\d+[smhd])$/u);
-    expect(root.querySelector('[data-ask="A8"] [data-request-clock]')?.textContent).toMatch(/^This computer · /u);
+    expect(
+      root.querySelector('[data-ask="A8"] [data-request-clock]')?.textContent,
+      'the machine asks: only the time',
+    ).toMatch(/^(now|\d+[smhd])$/u);
     expect([...root.querySelectorAll('[data-request-open]')].map(b => b.textContent)).toEqual([
       'Enter',
       'Open',
@@ -326,14 +362,14 @@ describe('Requests', () => {
 });
 
 describe('the Inbox', () => {
-  it('shows the open rows that are not Requests under Needs an answer, and each filter holds its own', async () => {
+  it('shows the open rows that are not Requests under Needs you, and each filter holds its own', async () => {
     const { root } = await draw({ open: OPEN });
     expect(titles(root, 'inbox')).toEqual(['Approve the spec', 'Pick a colour']);
     await click(root, '[data-inbox-filter="updates"]');
     expect(titles(root, 'inbox')).toEqual(['Build is running', 'Release went out']);
     await click(root, '[data-inbox-filter="later"]');
     expect(titles(root, 'inbox')).toEqual(['Look at it later']);
-    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs an answer 2');
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 2');
   });
 
   it('reads Done from the closed list, newest first, with no answer on a row', async () => {
@@ -341,10 +377,13 @@ describe('the Inbox', () => {
       row(11, { state: 'answered', title: 'Older', at: '2026-12-09T09:00:00.000Z' }),
       row(12, { state: 'dismissed', title: 'Newer', at: '2026-12-09T10:00:00.000Z' }),
     ];
-    const { root } = await draw({ open: OPEN, closed });
+    const { root, opened } = await draw({ open: OPEN, closed });
     await click(root, '[data-inbox-filter="done"]');
     expect(titles(root, 'inbox')).toEqual(['Newer', 'Older']);
     expect(root.querySelector('[data-row-answer]')).toBeNull();
+    // A Done row opens the item's own page, where "Answered by <name>" is said (the row itself says only its state).
+    await click(root, '[data-ask="A12"] .fy-ask-row__open');
+    expect(opened.asks).toEqual(['ferret-1/A12']);
   });
 
   it('says “All done” on a clear screen, a different sentence for each empty filter', async () => {
@@ -599,6 +638,34 @@ describe('the Inbox', () => {
     await click(root, '[data-ask="A1"] [data-topic-chip]');
     expect(opened.asks).toEqual(['lead/A40']);
   });
+
+  it('leaves the topic out of the quiet line when it is the item’s own title, and still reaches it from the row’s menu', async () => {
+    const topic = row(40, { type: 'topic', title: 'Approve the spec', from: 'lead' });
+    const { root, opened } = await draw({ open: OPEN, topics: [topic] }, world => {
+      world.daemon.routes = {
+        'GET /v1/topics/:id': init => ({ id: init.params?.id, agendas: [{ id: 'A1', state: 'open' }] }),
+      };
+    });
+    // A1 is titled "Approve the spec" too: the row would say it twice.
+    expect(root.querySelector('[data-ask="A1"] [data-topic-chip]')).toBeNull();
+    await click(root, '[data-ask="A1"] [data-row-more]');
+    await click(document, '[data-menu-key="topic"]');
+    expect(opened.asks).toEqual(['lead/A40']);
+  });
+
+  it('says "Open topic: <name>" in the menu of a row that has a topic, and nowhere else', async () => {
+    const topic = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
+    const { root } = await draw({ open: OPEN, topics: [topic] }, world => {
+      world.daemon.routes = {
+        'GET /v1/topics/:id': init => ({ id: init.params?.id, agendas: [{ id: 'A1', state: 'open' }] }),
+      };
+    });
+    await click(root, '[data-ask="A1"] [data-row-more]');
+    expect(document.querySelector('[data-menu-key="topic"]')?.textContent).toContain('Open topic: Phone file speed');
+    await click(document, '[data-menu-key="open"]');
+    await click(root, '[data-ask="A6"] [data-row-more]');
+    expect(document.querySelector('[data-menu-key="topic"]')).toBeNull();
+  });
 });
 
 describe('the search box', () => {
@@ -647,6 +714,42 @@ describe('the search box', () => {
     await click(root, '[data-hit="ask:A9"] button');
     expect(opened.asks).toEqual(['ferret-1/A9']);
     expect(opened.cards).toEqual([]);
+  });
+
+  it('finds a topic that has no open item (the list of topics is gone), and opens it', async () => {
+    const { root, opened, world } = await draw({ open: OPEN }, world => {
+      world.daemon.routes = {
+        'GET /v1/search': () => answer([hit('A40', { title: 'Phone file speed', ferret: 'lead' })]),
+      };
+    });
+    await search(root, 'phone');
+    expect(calledOn(world, 'GET /v1/search')[0]?.query).toMatchObject({ q: 'phone' });
+    expect(
+      [...root.querySelectorAll('[data-search-results] .fy-ask-row__title')].map(each => each.textContent),
+    ).toEqual(['Phone file speed']);
+    await click(root, '[data-hit="ask:A40"] button');
+    expect(opened.asks).toEqual(['lead/A40']);
+  });
+
+  it('finds an archived topic once the closed filter is on, and opens it', async () => {
+    const { root, opened, world } = await draw({ open: OPEN }, world => {
+      world.daemon.routes = {
+        'GET /v1/search': init =>
+          init.query?.state === 'closed'
+            ? answer([hit('A41', { title: 'Garden path', ferret: 'lead', state: 'closed', standing: 'closed' })])
+            : answer([]),
+      };
+    });
+    await search(root, 'garden');
+    await click(root, '[data-search-filter="state:closed"]');
+    await interact(() => clock.advance(DEBOUNCE_PASSES_MS));
+    await spin();
+    expect(calledOn(world, 'GET /v1/search').at(-1)?.query).toMatchObject({ q: 'garden', state: 'closed' });
+    expect(
+      [...root.querySelectorAll('[data-search-results] .fy-ask-row__title')].map(each => each.textContent),
+    ).toEqual(['Garden path']);
+    await click(root, '[data-hit="ask:A41"] button');
+    expect(opened.asks).toEqual(['lead/A41']);
   });
 
   it('narrows by state and topic (agendas only), and brings the list back when the box is emptied', async () => {

@@ -12,6 +12,7 @@
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { countLabel } from '../../lib/places.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
 import { backAt } from '../../lib/later-times.ts';
@@ -19,8 +20,8 @@ import { menuGesture } from '../agenda/ask-row.tsx';
 import { useRowMenu } from '../agenda/row-menu.tsx';
 import type { RequestsFeed } from './requests-feed.ts';
 
-/** Who a Request is from when no ferret raised it: a held setting, a login that ended. */
-const THIS_COMPUTER = 'This computer';
+/** The quiet line: who is waiting, and for how long ("Nova · 7m"), by NAME never by id. The machine's own Request says only the time. */
+const quiet = (who: string | undefined, when: string): string => (who === undefined ? when : `${who} · ${when}`);
 
 /** The word on a row's button: it only OPENS the card, so never "Allow" (that word promises the act); "Enter" for a password. */
 const buttonWord = (row: AskRow): string => (row.type === 'input' ? 'Enter' : 'Open');
@@ -50,7 +51,7 @@ export function RequestsPlace({
           <span className="fy-ask-row__title">{row.title}</span>
           <span className="fy-ask-row__meta">
             <span className="fy-ask-row__age" data-request-clock="">
-              {`${ferretLabel(names, row.from) ?? THIS_COMPUTER} · ${line}`}
+              {quiet(ferretLabel(names, row.from), line)}
             </span>
           </span>
         </button>
@@ -82,11 +83,20 @@ export function RequestsPlace({
         <section aria-label="Requests" className="fy-requests-group" data-place-group="requests">
           <h2 className="fy-requests-group__title">
             Requests{' '}
-            <span className="fy-requests-group__count">
-              {typeof list.next === 'string' ? `${rows.length}+` : rows.length}
-            </span>
+            <span className="fy-requests-group__count">{countLabel(rows.length, typeof list.next === 'string')}</span>
           </h2>
           <ul className="fy-asks__rows">{rows.map(row => rowOf(row, askAge(row.at), buttonWord(row)))}</ul>
+          {typeof list.next === 'string' && !list.held ? (
+            <button
+              className="fy-asks__more"
+              data-asks-more=""
+              disabled={list.reading}
+              onClick={feed.more}
+              type="button"
+            >
+              Show more
+            </button>
+          ) : null}
         </section>
       )}
       {parked.length === 0 ? null : (

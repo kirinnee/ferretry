@@ -64,6 +64,7 @@ export function useRowMenu({
   held,
   onOpen,
   answerOf,
+  topicOf,
   rowsTell = false,
 }: {
   readonly runtime: AgendaRuntime;
@@ -72,6 +73,8 @@ export function useRowMenu({
   readonly onOpen: (row: AskRow) => void;
   /** The one-tap answer of a row, for a list whose rows do not carry it on their face. */
   readonly answerOf?: ((row: AskRow) => AskAnswer | undefined) | undefined;
+  /** The topic a row is on, for the menu's way to it ("Open topic: <name>"): the one place a topic is reached by a finger from the Inbox. */
+  readonly topicOf?: ((row: AskRow) => { readonly title: string; readonly open: () => void } | undefined) | undefined;
   /** The rows of this list say by themselves why the last answer to them was not taken. */
   readonly rowsTell?: boolean;
 }): { readonly doorOf: (row: AskRow) => RowMenuDoor | undefined; readonly menu: ReactNode } {
@@ -160,9 +163,11 @@ export function useRowMenu({
   const itemsFor = (row: AskRow): readonly ContextMenuItem[] => {
     const acts = rowActs(row);
     const answer = answerOf?.(row);
+    const topic = topicOf?.(row);
     const link = (): string => new URL(links.ask(daemon, boardOf(row), row.id), window.location.origin).href;
     return [
       { key: 'open', label: 'Open', onSelect: () => onOpen(row) },
+      ...(topic === undefined ? [] : [{ key: 'topic', label: `Open topic: ${topic.title}`, onSelect: topic.open }]),
       ...(answer === undefined
         ? []
         : [

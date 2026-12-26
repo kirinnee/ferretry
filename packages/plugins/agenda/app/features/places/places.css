@@ -67,8 +67,26 @@
   flex-direction: column;
   min-width: 0;
 }
+/* The WHOLE row is the title's button: its overlay covers the row, and what has its own press (the topic word, the answer, the "…", the opened
+   menu, a refusal) stands above it. A thumb anywhere else on the row opens the item. */
+.fy-ask-row.fy-inbox-row {
+  position: relative;
+}
+.fy-inbox-row .fy-ask-row__open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.fy-inbox-row .fy-topic-text,
+.fy-inbox-row__slot,
+.fy-inbox-row > .fy-ask-row__more,
+.fy-inbox-row > .fy-asks__status,
+.fy-inbox-row > :not(.fy-inbox-row__main) {
+  position: relative;
+  z-index: 1;
+}
 .fy-inbox-row .fy-ask-row__open {
-  padding: var(--gap-xs) var(--gap-md) 0;
+  padding: var(--gap-sm) var(--gap-md) 0;
   gap: 0;
   min-height: 0;
 }
@@ -83,7 +101,7 @@
   overflow: hidden;
 }
 .fy-inbox-row__meta {
-  padding: 0 var(--gap-md) var(--gap-xs);
+  padding: 0 var(--gap-md) var(--gap-sm);
   gap: var(--gap-xs);
 }
 .fy-inbox-row__meta > * + *::before {
@@ -115,10 +133,6 @@
   max-width: 100%;
 }
 .fy-topic-text {
-  /* A word in the quiet line, not a tall touch button: the whole row is the big target. */
-  min-height: 0;
-  height: auto;
-  line-height: inherit;
   background: none;
   border: 0;
   padding: 0;
@@ -131,6 +145,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The topic is a word in the quiet line, not a tall button: the whole row is the big target, and a thumb beside the word opens the ITEM.
+   `:root` outranks the coarse-pointer floor (`:root button`, design-system.css) on this one word only. */
+:root .fy-inbox-row .fy-topic-text {
+  min-height: 0;
+  min-width: 0;
+  height: auto;
+  line-height: inherit;
+  padding-block: var(--gap-xs);
+  margin-block: calc(var(--gap-xs) * -1);
+}
+/* With a finger the topic's name is only words and the ROW takes the press (it lands in the middle of the row at 390 and a thumb means the
+   item); with a mouse or the keyboard it still opens the topic. On a phone the topic is reached from the item's page or the Topic tab. */
+@media (pointer: coarse) {
+  .fy-inbox-row .fy-topic-text {
+    pointer-events: none;
+  }
 }
 /* The answer button's slot: only there when the row has a plain "Got it"; the "…" menu stands beside it. */
 .fy-inbox-row__slot {
@@ -174,8 +205,10 @@
 /* Phone: the icon (with its count beside it) over the label, so four tabs fit 360 px and keep their icons. A two-line tab is a
    tile, not a pill: in the roundest looks a pill's 22 px ends cut through the label's corners, so its corner is the small radius,
    and its inline padding is never less than half of that (round-safe rules 1 and 2). Each tab is at least as wide as its own
-   label (the spare width is shared out), so a long label such as "Requests" is never squeezed into a narrow equal quarter. */
-.fy-places__tab {
+   label (the spare width is shared out), so a long label such as "Requests" is never squeezed into a narrow equal quarter.
+   The app loads the shared `.kt-tab` AFTER this file, so what it sets too (its height above all) is said here with both classes: a
+   tab held at 44px cut the number on it off at the top. */
+.kt-tab.fy-places__tab {
   --radius-tab: var(--radius-sm);
   flex: 1 0 auto;
   flex-direction: column;
@@ -190,7 +223,7 @@
   gap: var(--gap-xs);
 }
 @media (min-width: 40rem) {
-  .fy-places__tab {
+  .kt-tab.fy-places__tab {
     --radius-tab: inherit;
     flex: 1 1 0;
     flex-direction: row;
@@ -237,18 +270,33 @@
 .fy-requests-group__count {
   font-weight: var(--weight-medium);
 }
-.fy-requests-group .fy-request-row {
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row {
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--gap-xs);
   padding-inline-start: var(--gap-md);
   overflow: hidden;
 }
-.fy-requests-group .fy-request-row > * {
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row > * {
   grid-column: auto;
 }
-.fy-requests-group .fy-request-row .fy-ask-row__open {
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row .fy-ask-row__open {
   padding-inline-start: var(--gap-xs);
+}
+/* A Request row too: the sign and the space beside the words open it as well; only the button, the "…" and what they open keep their own press. */
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row {
+  position: relative;
+}
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row .fy-ask-row__open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.kt-btn.fy-request-row__act,
+.fy-request-row > .fy-ask-row__more,
+.fy-request-row > .fy-ask-row__below {
+  position: relative;
+  z-index: 1;
 }
 .fy-request-row__sign {
   display: inline-flex;
@@ -259,8 +307,7 @@
   margin-inline-end: var(--gap-sm);
 }
 /* What stands under a Request's row (the time to pick, what the machine said) takes the whole width. */
-.fy-requests-group .fy-request-row > .fy-ask-row__below,
-.fy-requests-later .fy-request-row > .fy-ask-row__below {
+:is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-ask-row__below {
   grid-column: 1 / -1;
 }
 /* The Requests put off: a quiet closed fold, not in the count. */
@@ -279,18 +326,6 @@
   font-weight: var(--weight-strong);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-/* The filters and "Sort" on one row (at 390 this lifts the first item). */
-.fy-asks__head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--gap-xs);
-}
-.kt-btn.fy-asks__head-search {
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  padding: 0;
-  justify-content: center;
 }
 /* The "…" menu at the page's head: the rare things (clearing what background ferrets asked). */
 .fy-more-menu {
@@ -320,4 +355,94 @@
   border-radius: var(--radius-panel);
   display: flex;
   flex-direction: column;
+}
+
+/* THE ONE LINE of the Inbox, 48px: it stays in sight while the rows scroll under it. The filters slide sideways, without a scroll bar. */
+.fy-inbox-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  margin-inline: calc(-1 * var(--gap-md));
+  padding: 2px var(--gap-xs) 2px var(--gap-sm);
+  border-bottom: var(--divider-width) solid var(--divider-color);
+  background: var(--surface);
+}
+.fy-inbox-head__filters {
+  flex: 1 1 0;
+  gap: 0;
+  --fade-start: 0px;
+  --fade-end: 0px;
+  /* theme-literal-ok: an alpha mask, only the opacity of #000 matters. An edge fades only while more filters wait beyond it. */
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.fy-inbox-head__filters::-webkit-scrollbar {
+  display: none;
+}
+.fy-inbox-head__filters:is([data-more='start'], [data-more='both']) {
+  --fade-start: 24px;
+}
+.fy-inbox-head__filters:is([data-more='end'], [data-more='both']) {
+  --fade-end: 24px;
+}
+.fy-inbox-head__filters .kt-tab {
+  flex: none;
+  min-height: 2.25rem;
+  padding-inline: 0.375rem;
+  scroll-margin-inline: 28px;
+}
+/* The chosen filter is seen at one glance. */
+.fy-inbox-head__filters .kt-tab[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+@media (pointer: coarse) {
+  .fy-inbox-head__filters .kt-tab {
+    min-height: 2.75rem;
+  }
+}
+.fy-inbox-head__tool,
+.kt-btn.fy-inbox-head__tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.75rem;
+  padding: 0;
+}
+.fy-inbox-head__tool:not(.kt-btn) {
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.fy-inbox-head__tool[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* The line is the top of the sheet or of the page: nothing stands above it, and the rows keep one margin, not two. */
+.fy-asks:has(> .fy-inbox-head) {
+  gap: var(--gap-sm);
+  padding-block-start: 0;
+}
+.fy-overlay__body:has(.fy-inbox-head) {
+  padding: 0;
+}
+@media (max-width: 767.98px) {
+  .fy-main:has(.fy-inbox-head) {
+    padding: 0;
+  }
 }

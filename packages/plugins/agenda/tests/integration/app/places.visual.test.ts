@@ -15,7 +15,7 @@ describe('the agenda inbox (phone)', () => {
       expect(
         await page.textContent('[data-inbox-filter="needs"]'),
         'a cut read never shows an exact-looking number',
-      ).toMatch(/Needs an answer \d+\+$/u);
+      ).toMatch(/Needs you \d+\+$/u);
       // The writer rewrote A7's round after it was drawn: the machine refuses the tap, and the row is back with the reason.
       await page.click('[data-ask="A7"] [data-row-answer]');
       await page.waitForSelector('[data-ask="A7"] [data-row-refused]');
@@ -27,6 +27,20 @@ describe('the agenda inbox (phone)', () => {
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
         'nothing scrolls sideways',
       ).toBe(true);
+      // And the number on a place's tab is whole: nothing of it is cut away.
+      const cut = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-places-nav] [data-place]')].flatMap(tab => {
+          const box = tab.getBoundingClientRect();
+          const nav = (tab.parentElement as HTMLElement).getBoundingClientRect();
+          return [...tab.querySelectorAll('span')].flatMap(part => {
+            const inner = part.getBoundingClientRect();
+            const inside =
+              inner.top >= Math.max(box.top, nav.top) && inner.bottom <= Math.min(box.bottom, nav.bottom) + 0.5;
+            return inside ? [] : [`${tab.getAttribute('data-place')}: ${part.textContent}`];
+          });
+        }),
+      );
+      expect(cut).toEqual([]);
       expect(run.errors).toEqual([]);
     }));
 });

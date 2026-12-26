@@ -77,8 +77,12 @@ function Parked({ row, view }: { readonly row: AskRow; readonly view: RequestRow
     <li className={FOLDED} data-request={row.id} data-request-state="later">
       <span className="min-w-0 break-words text-cell font-medium text-fg">{row.title}</span>
       <p className={QUIET}>
-        {whoAsks(row, view.names)}
-        {row.snoozedUntil === undefined ? '' : ` · Back ${untilLabel(row.snoozedUntil, new Date())}`}
+        {[
+          whoAsks(row, view.names),
+          row.snoozedUntil === undefined ? undefined : `Back ${untilLabel(row.snoozedUntil, new Date())}`,
+        ]
+          .filter(part => part !== undefined)
+          .join(' · ')}
       </p>
       <div>
         <Button
@@ -124,7 +128,7 @@ export function RequestFolds({ view }: { readonly view: RequestRowsView }) {
                     row.state === 'answered' ? 'Answered' : 'Ended',
                     sinceLabel(row.at, new Date()),
                   ]
-                    .filter(part => part !== '')
+                    .filter(part => part !== undefined && part !== '')
                     .join(' · ')}
                 </p>
                 {row.summary === undefined ? null : <p className={QUIET}>{row.summary}</p>}

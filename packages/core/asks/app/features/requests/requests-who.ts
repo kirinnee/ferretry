@@ -1,11 +1,8 @@
 /**
- * WHO ASKS, in the words of a row: the ferret that raised a Request (its callsign, cased the way the app shows one) or "This computer" for
- * everything the machine itself raised. The row has the facts already (`raisedBy`, `from`); only the ferret's name comes from the ferrets list.
+ * WHO ASKS, in the words of a row: the ferret that raised a Request (its callsign, cased the way the app shows one); nobody for what the machine
+ * itself raised, whose row says only the time. The row has the facts already (`raisedBy`, `from`); only the ferret's name comes from the ferrets list.
  */
 import type { AskRow } from '../../../contract/v2/index.ts';
-
-/** What a Request the machine raised itself says it comes from. */
-export const THIS_COMPUTER = 'This computer';
 
 const SYSTEM_CALLSIGN = /^(warden|learning|pack)-([0-9a-f]{6})$/iu;
 
@@ -24,6 +21,9 @@ export const callsignWords = (raw: string): string => {
     .join('-');
 };
 
-/** Who a row comes from: the ferret's name when a ferret raised it, else this computer. */
-export const whoAsks = (row: Pick<AskRow, 'raisedBy' | 'from'>, names: ReadonlyMap<string, string>): string =>
-  row.raisedBy === 'agent' && row.from !== undefined ? callsignWords(names.get(row.from) ?? row.from) : THIS_COMPUTER;
+/** Who a row comes from: the ferret's name when a ferret raised it, else nobody. */
+export const whoAsks = (
+  row: Pick<AskRow, 'raisedBy' | 'from'>,
+  names: ReadonlyMap<string, string>,
+): string | undefined =>
+  row.raisedBy === 'agent' && row.from !== undefined ? callsignWords(names.get(row.from) ?? row.from) : undefined;

@@ -72,7 +72,7 @@ describe('the machine’s own Requests, with the Agenda off', () => {
     expect(root.textContent).not.toContain('Got it');
     expect(rowOf(root, KINDS.allow.id).textContent).toContain('Ms-98 · ');
     for (const row of ALL.filter(each => each.id !== KINDS.allow.id))
-      expect(rowOf(root, row.id).textContent, row.title).toContain('This computer · ');
+      expect(rowOf(root, row.id).textContent, row.title).not.toContain('Ms-98');
   });
 
   it('Later puts one in the closed fold until tomorrow 9 AM and says it once; Bring back puts it on top again', async () => {

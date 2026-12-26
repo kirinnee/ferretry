@@ -17,17 +17,20 @@ export interface RequestsFeed {
   readonly parked: readonly AskRow[];
   /** Whether nothing waits is KNOWN: a list that is not read yet, or only held, or could not be read, does not say so. */
   readonly clear: boolean;
+  /** Reads the next page of the list, when more Requests wait behind what was read. */
+  readonly more: () => void;
 }
 
-export const requestsFeedOf = (list: AskList): RequestsFeed => {
+export const requestsFeedOf = ({ list, more }: { readonly list: AskList; readonly more: () => void }): RequestsFeed => {
   const rows = requestsOf(list.rows);
   return {
     list,
     rows,
     parked: parkedRequestsOf(list.rows),
     clear: rows.length === 0 && list.complete && !list.held && !list.failed,
+    more,
   };
 };
 
 export const useRequestsFeed = (runtime: AgendaRuntime): RequestsFeed =>
-  requestsFeedOf(useAskList(runtime, REQUESTS_QUERY, { names: false }).list);
+  requestsFeedOf(useAskList(runtime, REQUESTS_QUERY, { names: false }));

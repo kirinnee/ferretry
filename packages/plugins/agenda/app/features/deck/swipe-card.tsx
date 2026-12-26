@@ -1,12 +1,14 @@
 /**
  * THE CARD'S FINGER: wraps one card, reads a TOUCH drag with the rules of `swipe-gesture.ts`, MOVES the card with the finger and shows
- * what letting go does on the ground the card uncovers. A swipe never answers: left is Skip, right is Later (or "Only Skip here"
- * where Later cannot be). `capture` takes what the card showed when the finger locked and `onCommit` hands it back at release (a
+ * what letting go does in a small pill, an icon and ONE word, in the middle of the side the card leaves free. It grows with the finger and
+ * fills once letting go counts. A swipe never answers: left is Skip, right is Later; where a side does nothing there is no pill. `capture` takes what the card showed when the finger locked and `onCommit` hands it back at release (a
  * card rewritten meanwhile must not be put off for what it shows now). A drag never starts on a control; the page's own scrolling is
  * never taken; a drag holds to the sideways axis and is cancelled if the finger leaves it.
  */
 
 import { type CSSProperties, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Clock, SkipForward } from 'lucide-react';
+import type { DeckSide } from './deck-words.ts';
 import { type Direction, isTouch, lockOf, progressOf, ownsKeys, startsOnInteractive } from './swipe-gesture.ts';
 
 /** Whether the owner is typing: a field has the keyboard, so no swipe starts. */
@@ -17,8 +19,8 @@ const EDGE_PX = 22;
 
 export interface SwipeCardProps<Held> {
   readonly children: ReactNode;
-  /** The words each direction says on the ground while the finger is down. */
-  readonly says: (direction: Direction, startedAt: Date) => string;
+  /** What letting go does in each direction: the pill's icon and word. */
+  readonly says: (direction: Direction) => DeckSide;
   /** Whether letting go to the right does something: when it does not the card springs back. */
   readonly canRight: boolean;
   /** What the card shows right now: called when the finger locks, and handed back to `onCommit` at release. */
@@ -53,8 +55,6 @@ export function SwipeCard<Held>({
   reduced,
 }: SwipeCardProps<Held>) {
   const drag = useRef<Drag<Held> | null>(null);
-  /** When this drag began: the time a Later stamp shows is worked out from it, not from when the deck was drawn. */
-  const startedAt = useRef(new Date());
   /** An IME is composing words: no swipe starts. */
   const composing = useRef(false);
   useEffect(() => {
@@ -92,14 +92,9 @@ export function SwipeCard<Held>({
   const style =
     moved === undefined
       ? undefined
-      : ({ '--deck-dx': `${moved.dx}px`, '--deck-tilt': `${moved.dx / 40}deg` } as CSSProperties);
+      : ({ '--deck-dx': `${moved.dx}px`, '--deck-pull': moved.progress } as CSSProperties);
   const direction: Direction | undefined = pull === null || pull.dx === 0 ? undefined : pull.dx > 0 ? 'right' : 'left';
-  const stamp =
-    direction === undefined
-      ? undefined
-      : direction === 'right' && !canRight
-        ? 'Only Skip here'
-        : says(direction, startedAt.current);
+  const does = direction === undefined ? 'nothing' : says(direction);
 
   return (
     <div
@@ -122,7 +117,6 @@ export function SwipeCard<Held>({
         // What the card shows NOW is what this swipe is for, whatever it shows when the finger lets go; a card not read yet is no swipe.
         const held = capture();
         if (held === null) return;
-        startedAt.current = new Date();
         drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, locked: false, held, dx: 0, dy: 0 };
       }}
       onPointerMove={event => {
@@ -155,14 +149,15 @@ export function SwipeCard<Held>({
       ref={box}
       style={style}
     >
-      {stamp === undefined ? null : (
+      {does === 'nothing' ? null : (
         <p
-          className="fy-deck__ground"
+          className="fy-deck__pill"
           data-committed={pull !== null && pull.progress >= 1 ? '' : undefined}
           data-direction={direction}
           role="status"
         >
-          {stamp}
+          {does === 'skip' ? <SkipForward aria-hidden="true" size={18} /> : <Clock aria-hidden="true" size={18} />}
+          {does === 'skip' ? 'Skip' : 'Later'}
         </p>
       )}
       <div className="fy-deck__card" data-deck-card="">

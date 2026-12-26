@@ -9,6 +9,17 @@ import { settled, visualScene } from '@ferretry/app/testing/browser';
 const scene = visualScene({ entry: 'fixtures/places-scene.tsx', from: import.meta.dir, shots: 'INBOX' });
 
 describe('the one inbox', () => {
+  for (const mode of ['light', 'dark'] as const)
+    it(`a full list (two requests, the heading, eight items) at 390 paint ${mode}`, () =>
+      scene.open({ width: 390, scheme: mode }, async (page, run) => {
+        await run.goto(`/?theme=watercolour-${mode}&style=paint&full=1&place=inbox`);
+        await page.waitForSelector('[data-place-group="requests"]');
+        expect(await page.$$eval('.fy-inbox-row', nodes => nodes.length)).toBe(8);
+        await settled(page);
+        await run.shot(page, `inbox-full-paint-390-${mode}`);
+        expect(run.errors).toEqual([]);
+      }));
+
   for (const width of [390, 1280]) {
     for (const [look, mode, query] of [
       ['studio', 'light', 'theme=studio-light'],
@@ -22,10 +33,41 @@ describe('the one inbox', () => {
           await page.waitForSelector('[data-place-group="requests"]');
           expect(await page.$('[data-places-nav]')).toBeNull();
           expect(await page.textContent('.fy-asks__title')).toBe('Inbox');
+          // every option is on ONE line, and the list starts right under it
+          expect(
+            await page.evaluate(() => {
+              const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+              const filters = document.querySelector('.fy-inbox-head__filters');
+              return {
+                line: (box('.fy-inbox-head')?.height ?? 99) <= 50,
+                slides: filters === null || filters.clientHeight >= filters.scrollHeight,
+                list: (box('[data-place-group="requests"]')?.top ?? 999) < 120,
+              };
+            }),
+          ).toEqual({ line: true, slides: true, list: true });
           expect(await page.textContent('.fy-places__heading')).toBe('Agenda');
           // no "Needs you" on a row (the filter says it); the topic is quiet words in the row's one line, beside the answer
           expect(await page.$$eval('[data-row-state]', nodes => nodes.map(node => node.textContent))).toEqual([]);
           expect(await page.textContent('[data-ask="A1"] .fy-inbox-row__meta')).toContain('Phone file speed');
+          // ONE row is about 70 px (five stand on the first screen), and a press in its MIDDLE opens it
+          const box = await page.evaluate(() => {
+            const rect = document.querySelector('[data-ask="A1"]')?.getBoundingClientRect();
+            const h = (selector: string): string => {
+              const found = document.querySelector(`[data-ask="A1"] ${selector}`)?.getBoundingClientRect();
+              return found === undefined ? '-' : `${Math.round(found.height)}`;
+            };
+            const parts = `row ${Math.round(rect?.height ?? 0)} main ${h('.fy-inbox-row__main')} open ${h('.fy-ask-row__open')} title ${h('.fy-ask-row__title')} meta ${h('.fy-inbox-row__meta')} topic ${h('.fy-topic-text')} more ${h('.fy-ask-row__more')}`;
+            return rect === undefined
+              ? null
+              : { height: rect.height, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, parts };
+          });
+          expect(box?.height ?? 999, `a row is at most 84 px high: ${box?.parts}`).toBeLessThanOrEqual(84);
+          const target = await page.evaluate(
+            ({ x, y }) =>
+              document.elementFromPoint(x, y)?.closest('button')?.classList.contains('fy-ask-row__open') === true,
+            { x: box?.x ?? 0, y: box?.y ?? 0 },
+          );
+          expect(target, 'the middle of a row is its open button').toBe(true);
           // only a plain "Got it" is a button on a row; an item with more than one answer opens on a press
           expect(await page.$('[data-ask="A1"] [data-row-answer]')).toBeNull();
           expect(await page.textContent('[data-ask="A6"] [data-row-answer]')).toBe('Got it');

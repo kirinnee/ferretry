@@ -11,6 +11,7 @@ composer.tools: [attachments, dictation, voice-mode-button, runtime-picker, comp
 panels:
   ferret.side:
     [
+      topic,
       ferret-agenda,
       queue,
       cards-of-ferret,

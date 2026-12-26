@@ -1,6 +1,6 @@
 /**
- * The browser entry for the one Inbox: the REAL `PlacesPage` under the REAL `ask-list.css` and `places.css` and the
- * design system, over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
+ * The browser entry for the one Inbox: the REAL `PlacesPage` under the app's own stylesheets IN THE APP'S ORDER (the scene builder loads
+ * every plugin's, then the design system; none is imported here again, that hid a rule the design system wins), over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
  *
  *   ?norequests=1                     no open Request (the agenda items alone)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
@@ -9,8 +9,6 @@
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
 import { createRoot } from 'react-dom/client';
-import '../../../../app/features/agenda/ask-list.css';
-import '../../../../app/features/places/places.css';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import type { AgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
@@ -30,6 +28,8 @@ if (style !== null) {
 }
 const empty = params.get('empty') === '1';
 const noRequests = params.get('norequests') === '1';
+/** `?full=1`: a full list for the pictures: two Requests, eight agenda items. */
+const full = params.get('full') === '1';
 const cut = params.get('cut') === '1';
 const stale = params.get('stale') === '1';
 /** `?answered=1`: under Done, items that he, a lead, the Warden and a ferret with no name answered, in a topic with a long name. */
@@ -72,7 +72,14 @@ const OPEN_ALL = [
   }),
 ];
 // `?norequests=1`: nothing here stops work, so the Inbox is the agenda items alone.
-const OPEN = noRequests ? OPEN_ALL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_ALL;
+const MORE = [
+  row(8, { type: 'agenda', title: 'Rename the Inbox filter to Needs you?' }),
+  row(9, { type: 'review', title: 'Read the three-line summary of last night’s run' }),
+  row(10, { type: 'agenda', title: 'Use the shorter list at 390 as the default?' }),
+  row(11, { type: 'agenda', title: 'Keep the swipe pill on the first row?' }),
+];
+const OPEN_FULL = full ? [...OPEN_ALL, ...MORE] : OPEN_ALL;
+const OPEN = noRequests ? OPEN_FULL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_FULL;
 const TOPICS = [
   row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: ago(12) }),
   row(41, {

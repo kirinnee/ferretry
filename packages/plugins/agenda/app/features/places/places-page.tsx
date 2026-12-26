@@ -3,7 +3,6 @@
  * read. Topics and Log are no places here: a topic belongs to its ferret, and what is over stands in Done.
  */
 
-import { Search } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList } from '../../hooks/use-ask-list.ts';
@@ -11,10 +10,11 @@ import { useTopicFacts, useTopicSeen } from '../../hooks/use-places.ts';
 import { useTopicsOff } from '../../hooks/use-topics-off.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
-import { inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
+import { inboxCounts, inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
 import { openRequest, useRequestCardAsks } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
+import { InboxHead } from './inbox-head.tsx';
 import { InboxPlace } from './inbox-place.tsx';
 import { PlaceSearch, type SearchOpen } from './place-search.tsx';
 import { useRequestsFeed } from './requests-feed.ts';
@@ -109,28 +109,23 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
       data-asks-page=""
       data-current-place="inbox"
     >
-      {/* While sorting, the deck takes the whole place: no heading, no tabs; its X brings them back. */}
+      {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
-        <header className="fy-asks__head">
-          <h1 className="fy-asks__title">Inbox</h1>
-          <div className="fy-asks__head-actions">
-            <button
-              aria-label="Search the inbox"
-              aria-pressed={searchOpen}
-              className="kt-btn fy-asks__head-search"
-              data-search-toggle=""
-              onClick={() => setSearchOpen(open => !open)}
-              type="button"
-            >
-              <Search aria-hidden="true" size={20} />
-            </button>
+        <InboxHead
+          counts={inboxCounts(open.list.rows)}
+          cut={cut}
+          filter={filter}
+          menu={
             <ClearAgentsControl
               port={runtime.clearPort}
               sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? []) }}
               targets={[target]}
             />
-          </div>
-        </header>
+          }
+          onFilter={setFilter}
+          onSearch={() => setSearchOpen(open => !open)}
+          searching={searchOpen}
+        />
       )}
       {banner}
       {deck !== null ? null : <WaitingAnswers runtime={runtime} />}
@@ -160,8 +155,6 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
             <InboxPlace
               filter={filter}
               onSortable={setSortable}
-              onFilter={setFilter}
-              cut={cut}
               onOpen={openAsk}
               onOpenTopic={openTopic}
               onStale={drop}

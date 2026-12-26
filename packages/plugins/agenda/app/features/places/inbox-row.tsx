@@ -44,6 +44,9 @@ export function InboxRow({
   menu,
 }: InboxRowProps) {
   const acts = answer !== undefined && !held;
+  // The topic's name is left out when it is the item's own title: the row would say it twice.
+  const topicWord =
+    topic !== undefined && topic.title.trim().toLowerCase() !== row.title.trim().toLowerCase() ? topic : undefined;
   // Who answered says that it was answered: the word "Answered" is not said beside it.
   const state = answeredBy === undefined && (row.state !== 'open' || row.snoozedUntil !== undefined);
   return (
@@ -66,14 +69,14 @@ export function InboxRow({
               {answeredBy}
             </span>
           )}
-          {topic === undefined ? null : (
+          {topicWord === undefined ? null : (
             <button
               className="fy-topic-text"
-              data-topic-chip={topic.id}
-              onClick={() => onOpenTopic(topic)}
+              data-topic-chip={topicWord.id}
+              onClick={() => onOpenTopic(topicWord)}
               type="button"
             >
-              {topic.title}
+              {topicWord.title}
             </button>
           )}
         </span>
