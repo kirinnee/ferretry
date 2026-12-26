@@ -322,6 +322,11 @@ describe.skipIf(!on)('the dead-computer walk', () => {
               if (mode === 'open') {
                 await page.goto(`${siteOrigin}/app/`);
                 await page.waitForURL(/\/d\//u, { timeout: 30_000 }).catch(() => undefined);
+                // The first visit offers the setup rail: a person taps Skip for now once, and the machine's own page stands.
+                await page
+                  .getByRole('button', { name: 'Skip for now' })
+                  .click({ timeout: 5000 })
+                  .catch(() => undefined);
                 await sleep(3000);
                 dead = await breakIt(key, dead, registry);
                 t0 = performance.now();
