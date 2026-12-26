@@ -69,6 +69,9 @@ export class AskDesk {
   readonly #noted = new Set<string>();
   /** The tools whose card had an answer on its way when the daemon came back (this life only). */
   readonly #unsure = new Set<string>();
+  /** A tool that finished while no question about it was open, with when (a counter): a question still being made may have lost the race. */
+  readonly #finished = new Map<string, { readonly at: number; readonly status: 'completed' | 'failed' }>();
+  #clock = 0;
 
   constructor(
     private readonly ports: AskDeskPorts,
@@ -95,6 +98,9 @@ export class AskDesk {
     const head = this.#line.head;
     const unsure = head?.answering === true;
     if (unsure && head !== undefined) this.#unsure.add(head.request.toolKey);
+    // After a join nobody knows which tools ran before: a repeated `in_progress` of an open card's tool is no news, so it is not noted.
+    for (const open of this.#line.all())
+      if (this.#running.size < MAX_TOOLS_SEEN) this.#running.add(open.request.toolKey);
     this.#line = this.#line.reopen(NOT_SURE_ARRIVED);
     return unsure;
   }
@@ -115,7 +121,11 @@ export class AskDesk {
     void this.#commit(event, line).catch(() => undefined);
   }
 
-  /** One request of the agent to its client. The sync part decides nothing on the disk; everything after it is chained in order. Resolves when it is handled and on the disk: a reader that moves its place behind the request line waits for it. */
+  /**
+   * One request of the agent to its client. The sync part decides nothing on the disk; everything after it is chained in order. The
+   * promise resolves when the request is handled and its step is saved (it never rejects): a reader that moves its place behind a
+   * question line waits for it.
+   */
   request(id: string | number, method: string, params: unknown): Promise<void> {
     if (method !== 'session/request_permission') {
       this.ports.respondError(id, -32601, 'method not found');
@@ -138,6 +148,7 @@ export class AskDesk {
 
   async #handle(id: string | number, params: PermissionParams): Promise<void> {
     const epoch = this.#epoch;
+    const arrived = this.#clock;
     const { at, permissions } = this.ports.now();
     const toolTitle = params.toolCall.title ?? params.toolCall.kind ?? 'tool call';
     const chosen = permissions === 'allow-once' ? allowOnce(params) : undefined;
@@ -163,6 +174,17 @@ export class AskDesk {
       // A Stop came while the card was being made, or the request this ask belonged to already ended: nobody is asked.
       await this.#commit({ t: 'closed', at: now.at }, this.#line);
       this.ports.respond(id, CANCELLED);
+      return;
+    }
+    const early = this.#finished.get(held.toolKey);
+    if (early !== undefined && early.at > arrived) {
+      // The tool finished while the card was still being made: the agent went on before it could be asked, so nobody is asked now.
+      this.ports.respond(id, CANCELLED);
+      if (early.status === 'completed') {
+        this.ports.audit({ requestId: held.requestId });
+        this.ports.log.warn('an ACP agent went on without a yes from Ferretry');
+        await this.#commit({ t: 'error', at: now.at, message: WENT_ON_WITHOUT_YES }, this.#line);
+      } else await this.#commit({ t: 'closed', at: now.at }, this.#line);
       return;
     }
     if (!fitsRun(held)) {
@@ -208,12 +230,13 @@ export class AskDesk {
       await this.#commit(undefined, marked);
     } catch (error) {
       // Nothing is saved, so nothing is sent: the card stays and can be answered again, whatever joined the line meanwhile.
-      this.#line = this.#line.reopen();
+      if (this.#line.head?.request.requestId === requestId) this.#line = this.#line.reopen();
       throw error;
     }
     const still = this.#line.head;
     if (still === undefined || still.request.requestId !== requestId || !still.answering) return 'gone';
     this.ports.respond(head.rpcId, outcomeOf(choice));
+    this.#unsure.delete(head.toolKey);
     const after = this.#line.settle(requestId);
     this.#line = after;
     await this.#commit(
@@ -226,6 +249,7 @@ export class AskDesk {
   /** Stop and interrupt: every open question is answered cancelled, in order, and the line is empty. The answers go out now. */
   cancelAll(): void {
     this.#epoch += 1;
+    this.#unsure.clear();
     const open = this.#line.all();
     if (open.length === 0) return;
     for (const ask of open) this.ports.respond(ask.request.rpcId, CANCELLED);
@@ -238,6 +262,8 @@ export class AskDesk {
     this.#epoch += 1;
     this.#running.clear();
     this.#noted.clear();
+    this.#unsure.clear();
+    this.#finished.clear();
     if (this.#line.length === 0) return;
     this.#line = this.#line.clear();
     this.#later(undefined, this.#line);
@@ -272,11 +298,17 @@ export class AskDesk {
       if (this.#running.size < MAX_TOOLS_SEEN) this.#running.add(toolKey);
       return;
     }
-    if (ask === undefined || (status !== 'completed' && status !== 'failed')) return;
+    if (status !== 'completed' && status !== 'failed') return;
+    if (ask === undefined) {
+      this.#clock += 1;
+      if (this.#finished.size >= MAX_TOOLS_SEEN) this.#finished.clear();
+      this.#finished.set(toolKey, { at: this.#clock, status });
+      return;
+    }
     this.#line = this.#line.settle(ask.request.requestId);
     // An answer that is only SAVED has not gone out yet (it goes after the save, and only if the card is still there): a tool that goes
     // on meanwhile was not given our yes. Only a card whose answer was on its way when the daemon came back may have had it.
-    const ours = this.#unsure.has(toolKey);
+    const ours = this.#unsure.delete(toolKey);
     if (!ours) this.ports.respond(ask.request.rpcId, CANCELLED);
     const forged = !ours && (status === 'completed' || this.#noted.has(toolKey));
     this.#noted.delete(toolKey);
