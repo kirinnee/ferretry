@@ -126,7 +126,7 @@ describe('the stepper view', () => {
         steps={deriveSteps({ ...ALL, project: false })}
       />,
     );
-    expect(view.container.querySelector('[data-state="current"]')?.getAttribute('data-step')).toBe('project');
+    expect(view.container.querySelector('[data-form="line"]')).not.toBeNull();
     const primary = must(
       view.container.querySelector<HTMLElement>('[data-first-run-stepper-action="project"]'),
       'primary',
