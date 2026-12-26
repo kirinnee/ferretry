@@ -189,7 +189,10 @@ describe('LoginSignIn', () => {
     expect(only(calls, LOGIN)[0]?.body).toEqual({ loginId: 'claude-work' });
 
     expect(state(view.container)).toBe('awaiting-code');
-    expect(view.container.textContent).toContain('https://claude.com/cai/oauth/authorize?code=true');
+    // The link is two buttons in its line, never text on the page.
+    expect(view.container.querySelector('[data-sign-in-open]')).not.toBeNull();
+    expect(view.container.querySelector('[data-sign-in-copy-link]')).not.toBeNull();
+    expect(view.container.textContent).not.toContain('oauth/authorize');
     expect(
       view.container.querySelector('[data-claude-login-identity]')?.getAttribute('data-claude-login-identity'),
     ).toBe('claude-work');
@@ -219,19 +222,19 @@ describe('LoginSignIn', () => {
     const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
     await type(field, 'wrong');
     await click(button(view.container, 'Check'), 'Check');
-    expect(text(view.container, '[role="alert"]')).toBe('Claude didn’t take that code. Copy all of it.');
+    expect(text(view.container, '[data-sign-in-code-said]')).toBe('Claude didn’t take that code. Copy all of it.');
     expect(state(view.container)).toBe('awaiting-code');
     expect(field.value).toBe('');
 
     answer = { outcome: 'conflict', reason: 'Another sign-in already finished this login.' };
     await type(field, 'again');
     await click(button(view.container, 'Check'), 'Check');
-    expect(text(view.container, '[role="alert"]')).toBe('Another sign-in already finished this login.');
+    expect(text(view.container, '[data-sign-in-code-said]')).toBe('Another sign-in already finished this login.');
 
     answer = refusal('This machine could not reach Claude.', 502, 'fleet_login_failed');
     await type(field, 'third');
     await click(button(view.container, 'Check'), 'Check');
-    expect(text(view.container, '[role="alert"]')).toBe('This machine could not reach Claude.');
+    expect(text(view.container, '[data-sign-in-code-said]')).toBe('This machine could not reach Claude.');
     expect(signedIn).toEqual([]);
     await view.unmount();
   });
@@ -392,7 +395,8 @@ describe('LoginSignIn', () => {
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
     expect(only(calls, LOGIN)[0]?.body).toEqual({ loginId: 'codex' });
     expect(text(view.container, '[data-codex-login-user-code]')).toBe('0IER-FFQW6');
-    expect(view.container.textContent).toContain('https://auth.openai.com/codex/device');
+    expect(view.container.querySelector('[data-sign-in-open]')).not.toBeNull();
+    expect(view.container.textContent).not.toContain('auth.openai.com');
     expect(view.container.textContent).toContain('Waiting for the provider.');
     expect(view.container.querySelector('input[type="password"]')).toBeNull();
 
@@ -420,7 +424,7 @@ describe('LoginSignIn', () => {
     await wait(40);
     expect(only(calls, FLOW_GET)).toHaveLength(1);
     expect(state(view.container)).toBe('awaiting-approval');
-    expect(text(view.container, '[role="alert"]')).toBe('This machine lost the sign-in.');
+    expect(text(view.container, '[data-sign-in-code-said]')).toBe('This machine lost the sign-in.');
     expect(signedIn).toEqual([]);
     await view.unmount();
   });
@@ -625,7 +629,7 @@ describe('LoginSignIn with a Codex link', () => {
       { loginId: 'claude-work' },
       { loginId: 'claude-work', restart: true },
     ]);
-    expect(view.container.textContent).toContain('https://claude.ai/oauth/authorize?code=fresh');
+    expect(view.container.textContent).not.toContain('oauth/authorize');
     expect(view.container.querySelector('[data-sign-in-resumed]')).toBeNull();
     await view.unmount();
   });
@@ -643,7 +647,7 @@ describe('LoginSignIn with a Codex link', () => {
     });
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
     await click(button(view.container, 'Start over'), 'Start over');
-    expect(text(view.container, '[role="alert"]')).toBe('This machine is stopping.');
+    expect(text(view.container, '[data-sign-in-code-said]')).toBe('This machine is stopping.');
     expect(state(view.container)).toBe('awaiting-code');
     await view.unmount();
   });
@@ -829,7 +833,7 @@ describe('LoginSignIn in the setup (the button rule)', () => {
                 verificationUrl: 'https://claude.com/cai/oauth/authorize?code=true&state=new',
               };
         },
-        [FLOW_GET]: () => claudeFlow('failed'),
+        [FLOW_GET]: () => (now === 0 ? claudeFlow('awaiting-code') : claudeFlow('failed')),
         [FLOW_DELETE]: claudeFlow('failed'),
       },
       { login: NEEDS, setup: true, pollMs: 5, clock: () => now, openWindow: win.opener },
@@ -866,9 +870,9 @@ describe('LoginSignIn in the setup (the button rule)', () => {
       },
       { login: NEEDS, setup: true, copy: async text => void copied.push(text) },
     );
-    await click(button(view.container, 'Copy link'), 'Copy link');
+    await click(view.container.querySelector('[data-sign-in-copy-link]'), 'Copy link');
     await click(button(view.container, 'Start over'), 'Start over');
-    await click(button(view.container, 'Copy link'), 'Copy link');
+    await click(view.container.querySelector('[data-sign-in-copy-link]'), 'Copy link');
     expect(copied).toEqual([
       'https://claude.com/cai/oauth/authorize?code=true&code_challenge_method=S256&state=fixture',
       'https://claude.com/cai/oauth/authorize?code=true&state=new',

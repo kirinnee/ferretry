@@ -57,10 +57,6 @@ const checkButton = (container: HTMLElement): HTMLButtonElement =>
 const submit = async (container: HTMLElement): Promise<void> => {
   await interact(() => checkButton(container).click());
 };
-/** A button inside a disabled fieldset is disabled too, which happy-dom's `.disabled` does not say. */
-const disabled = (button: HTMLButtonElement): boolean =>
-  button.disabled || button.closest('fieldset[disabled]') !== null;
-
 describe('ClaudeLoginPanel', () => {
   it('offers a sign-in and says what one sign-in covers', async () => {
     const view = await mount();
@@ -80,10 +76,15 @@ describe('ClaudeLoginPanel', () => {
     await view.unmount();
   });
 
-  it('publishes the link with its PKCE query intact, and asks for a CODE rather than a URL', async () => {
-    const view = await mount({ flow: claudeFlow('awaiting-code') });
+  it("keeps the link's PKCE query whole for Copy and Open (never on the page), and asks for a CODE rather than a URL", async () => {
+    const copied: string[] = [];
+    const view = await mount({ flow: claudeFlow('awaiting-code'), copy: async value => void copied.push(value) });
 
-    expect(text(view.container)).toContain('code_challenge_method=S256');
+    expect(text(view.container)).not.toContain('code_challenge_method');
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-sign-in-copy-link]'), 'Copy').click(),
+    );
+    expect(copied[0]).toContain('code_challenge_method=S256');
     expect(text(view.container)).toContain('Paste the code Claude showed you');
     // The old panel asked for "the complete redirected URL" against a daemon localhost callback that does
     // not exist in this flow. Asking for it again would ask for something a person never sees.
@@ -172,7 +173,7 @@ describe('ClaudeLoginPanel', () => {
     const view = await mount({ flow: claudeFlow('starting') });
 
     expect(view.container.querySelector('[data-claude-login="starting"]')).not.toBeNull();
-    expect(text(view.container)).toContain('Starting sign-in…');
+    expect(text(view.container)).toContain('Getting the link…');
     expect(text(view.container)).not.toContain('claude.com');
     await view.unmount();
   });
@@ -213,10 +214,9 @@ describe('ClaudeLoginPanel when Claude does not take a code', () => {
   it('says the last code was refused, instead of showing the same form as if nothing happened', async () => {
     const view = await mount({ flow: awaitingRejected });
 
-    const alert = must(view.container.querySelector('[data-claude-login-rejected]'), 'the rejected alert');
-    expect(alert.getAttribute('role')).toBe('alert');
-    expect(text(view.container)).toContain('Claude didn’t accept that code.');
-    expect(text(view.container)).toContain('paste it again above');
+    const said = must(view.container.querySelector('[data-sign-in-code-said]'), 'the sentence at the field');
+    expect(said.textContent).toContain('Claude didn’t accept that code.');
+    expect(said.textContent).toContain('paste it again');
     // The obvious next action is the field that is still there.
     expect(view.container.querySelectorAll('input[type="password"]')).toHaveLength(1);
     await view.unmount();
@@ -225,7 +225,7 @@ describe('ClaudeLoginPanel when Claude does not take a code', () => {
   it('says nothing about a refusal while no code has been refused', async () => {
     const view = await mount({ flow: claudeFlow('awaiting-code') });
 
-    expect(view.container.querySelectorAll('[data-claude-login-rejected]')).toHaveLength(0);
+    expect(view.container.querySelector('[data-sign-in-code-said]')?.textContent).toBe('');
     expect(text(view.container)).not.toContain('didn’t accept');
     await view.unmount();
   });
