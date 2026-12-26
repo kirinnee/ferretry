@@ -58,8 +58,8 @@ describe('fy board history', () => {
   test('sends only the flags that were given', async () => {
     const empty = { v: 1 as const, entries: [], next: null };
     expect((await run(empty, flags())).asked).toEqual([{}]);
-    expect((await run(empty, flags({ project: PROJECT_ID, topic: '^A12', before: 'CUR', limit: '5' }))).asked).toEqual([
-      { project: PROJECT_ID, topic: '^A12', before: 'CUR', limit: '5' },
+    expect((await run(empty, flags({ project: PROJECT_ID, topic: 'T12', before: 'CUR', limit: '5' }))).asked).toEqual([
+      { project: PROJECT_ID, topic: 'A12', before: 'CUR', limit: '5' },
     ]);
   });
 

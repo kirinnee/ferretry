@@ -1,4 +1,4 @@
-import { ASK_REFERENCE_SIGIL, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
+import { ASK_REFERENCE_SIGIL, requireTopicId } from '@ferretry/core-asks/contract/v2';
 import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   type KeepResult,
@@ -211,8 +211,8 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       if (offset !== undefined && offset > MAX_WORK_SEARCH_OFFSET)
         throw new Usage(`--offset is at most ${String(MAX_WORK_SEARCH_OFFSET)}: narrow the search instead`);
       const cursor = option(invocation, 'cursor');
-      // `T12`, `lead/T12` and the older `A12`: the last part names the topic.
-      const topic = option(invocation, 'topic')?.replace(/[^/]+$/u, word => stripAskReferenceSigil(word));
+      // `T12` or `lead/T12`: the last part names the topic.
+      const topic = option(invocation, 'topic')?.replace(/[^/]+$/u, word => requireTopicId(word));
       const answer = await client.call<WorkSearchResponse>('GET /v1/search', {
         query: {
           q: query,

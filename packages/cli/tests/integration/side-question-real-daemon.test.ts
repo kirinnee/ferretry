@@ -58,6 +58,8 @@ const file = async (name: string, text: string): Promise<string> => {
   return path;
 };
 const idOf = (out: string): string => /\b(A[1-9][0-9]*)\b/u.exec(out)?.[1] ?? '';
+/** A topic as a command and a file name it: `T12` of `#T12`. */
+const topicOf = (out: string): string => /#(T[1-9][0-9]*)\b/u.exec(out)?.[1] ?? '';
 
 describe('a question beside the work, with the real CLI and a real daemon', () => {
   it('names the commands the section promises, and no command that is gone', async () => {
@@ -94,7 +96,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
 
     const made = await fy('sq-lead', ['topic', 'new', '--file', await file('t.yaml', TOPIC)]);
     expect(made.code).toBe(0);
-    const topic = idOf(made.out);
+    const topic = topicOf(made.out);
     expect(topic).not.toBe('');
 
     // Over three sentences: the long part on a PAGE of the topic, written whole (show --yaml, add the page, put).
