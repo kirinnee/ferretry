@@ -14,7 +14,8 @@ import { askAge } from '../../lib/ask-time.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 
 /** The quiet line: who is waiting, and for how long ("Nova · 7m"), by NAME never by id. */
-const quiet = (who: string, at: string): string => `${who} · ${askAge(at)}`;
+const quiet = (who: string | undefined, at: string): string =>
+  who === undefined ? askAge(at) : `${who} · ${askAge(at)}`;
 
 /** The word on a row's button: it only OPENS the card, so never "Allow" (that word promises the act); "Enter" for a password. */
 const buttonWord = (row: AskRow): string => (row.type === 'input' ? 'Enter' : 'Open');

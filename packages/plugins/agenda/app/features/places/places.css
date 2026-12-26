@@ -112,10 +112,6 @@
   content: none;
 }
 .fy-topic-text {
-  /* A word in the quiet line, not a tall touch button: the whole row is the big target. */
-  min-height: 0;
-  height: auto;
-  line-height: inherit;
   background: none;
   border: 0;
   padding: 0;
@@ -128,6 +124,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The topic is a word in the quiet line, not a tall button: the whole row is the big target, and a thumb beside the word opens the ITEM.
+   `:root` outranks the coarse-pointer floor (`:root button`, design-system.css) on this one word only. */
+:root .fy-inbox-row .fy-topic-text {
+  min-height: 0;
+  min-width: 0;
+  height: auto;
+  line-height: inherit;
+  padding-block: var(--gap-xs);
+  margin-block: calc(var(--gap-xs) * -1);
 }
 /* The answer button's slot: only there when the row has a plain "Got it"; the "…" menu stands beside it. */
 .fy-inbox-row__slot {
