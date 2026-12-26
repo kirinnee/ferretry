@@ -358,6 +358,89 @@ describe('the installer is busy with something that is not an install', () => {
   });
 });
 
+describe('an answer that was asked before the card’s own request ended', () => {
+  const lateRunning = {
+    running: true,
+    items: [{ harness: 'antigravity', how: 'Downloads Antigravity', stage: 'installing' }],
+  };
+  /** A progress route whose reads can be held open while `hold` is set, and answered later in the order the test chooses. */
+  const holdable = () => {
+    const state = { hold: false, release: [] as ((answer: unknown) => void)[] };
+    const route = () =>
+      state.hold ? new Promise<unknown>(resolve => state.release.push(resolve)) : Promise.resolve(IDLE);
+    return { state, route };
+  };
+
+  it('a read sent while the tool installed, answering after the failure, does not bring the install back or wipe the reason', async () => {
+    const progress = holdable();
+    let answerInstall: ((answer: unknown) => void) | undefined;
+    const failed = {
+      outcomes: [
+        {
+          harness: 'antigravity',
+          outcome: 'failed',
+          cause: 'timed-out',
+          reason: 'The download stopped half way.',
+          manualCommand: 'get-agy',
+          output: [],
+        },
+      ],
+    };
+    const { view } = await card({
+      [SCAN]: missing(RUNNABLE),
+      [PROGRESS]: progress.route,
+      [INSTALL]: () => new Promise<unknown>(resolve => (answerInstall = resolve)),
+    });
+    progress.state.hold = true;
+    await press(view, '[data-install-run]');
+    // A progress read goes out while the install runs, and is held open on the slow line.
+    await settle(100);
+    expect(progress.state.release.length).toBeGreaterThan(0);
+    answerInstall?.(failed);
+    await settle(50);
+    // The older read answers now, saying the tool runs: the card was told otherwise by the request itself.
+    progress.state.hold = false;
+    for (const release of progress.state.release.splice(0)) release(lateRunning);
+    await settle(200);
+    expect(text(view)).toContain('The download stopped half way.');
+    expect(view.container.querySelector('[data-install-item]')).toBeNull();
+    await settle(3000);
+    expect(text(view)).toContain('The download stopped half way.');
+    expect(view.container.querySelector('[data-install-item]')).toBeNull();
+  });
+
+  it('the same with a busy answer: the late "running" read changes nothing, and the card still tries once per five seconds', async () => {
+    const progress = holdable();
+    let answerInstall: ((answer: unknown) => void) | undefined;
+    let tries = 0;
+    const { view } = await card({
+      [SCAN]: missing(RUNNABLE),
+      [PROGRESS]: progress.route,
+      [INSTALL]: () => {
+        tries += 1;
+        if (tries === 1) return new Promise<unknown>(resolve => (answerInstall = resolve));
+        throw Object.assign(new Error('Setup is busy.'), { status: 409, code: 'fleet_setup_busy' });
+      },
+    });
+    progress.state.hold = true;
+    await press(view, '[data-install-run]');
+    await settle(100);
+    expect(progress.state.release.length).toBeGreaterThan(0);
+    answerInstall?.(
+      Promise.reject(Object.assign(new Error('Setup is busy.'), { status: 409, code: 'fleet_setup_busy' })),
+    );
+    await settle(50);
+    progress.state.hold = false;
+    for (const release of progress.state.release.splice(0)) release(lateRunning);
+    await settle(200);
+    expect(view.container.querySelector('[data-install-item]')).toBeNull();
+    expect(text(view)).toContain('Something else is using the installer');
+    await settle(RETRY_MS * 2);
+    expect(tries).toBeGreaterThanOrEqual(2);
+    expect(tries).toBeLessThanOrEqual(3);
+  });
+});
+
 describe('one primary button to a page', () => {
   it('a card among others is drawn quiet; one that stands alone is primary', async () => {
     const alone = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE });

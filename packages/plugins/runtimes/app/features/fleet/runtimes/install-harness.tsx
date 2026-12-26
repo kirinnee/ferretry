@@ -81,6 +81,8 @@ export function InstallHarness({
   const [plan, setPlan] = useState<Plan>({ kind: 'reading' });
   const [watch, setWatch] = useState<Watch>(() => initial(Date.now()));
   const watchNow = useRef(watch);
+  /** The feed's count of reads sent when this card last started or ended a request of its own: an answer numbered at or below it is older than that. */
+  const barrier = useRef(0);
   /** Pressed while the installer was busy: it starts by itself when the daemon is free, at most every {@link RETRY_MS}. */
   const [queued, setQueued] = useState(false);
   const lastTry = useRef(0);
@@ -137,6 +139,8 @@ export function InstallHarness({
     const joined = installFeedOf(client).join({
       fastMs: progressMs,
       onRead: read => {
+        // Sent before this card's request started or answered: it says nothing about what that request did.
+        if (read.seq <= barrier.current) return;
         fire({ type: 'time', now: Date.now() });
         fire({ type: 'sent' });
         const id = watchNow.current.sent;
@@ -187,6 +191,7 @@ export function InstallHarness({
     if (plan.kind !== 'runnable' || inFlight.current) return;
     inFlight.current = true;
     lastTry.current = Date.now();
+    barrier.current = feed?.sent() ?? 0;
     ownRun.current = true;
     setRefusal(undefined);
     setQueued(false);
@@ -214,6 +219,7 @@ export function InstallHarness({
         void readPlan(true);
       }
     }
+    barrier.current = feed?.sent() ?? 0;
     fire({ type: 'answered', answer, now: Date.now() });
     inFlight.current = false;
     await feed?.poke();

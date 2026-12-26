@@ -61,15 +61,22 @@ export function readScanShared(client: RuntimesClient, fresh = false, now: numbe
   return read;
 }
 
+/**
+ * One answer of the feed. `seq` is the number the read was given when it was SENT (not when it answered): a card that has seen a start
+ * or an end of its own request ignores every answer numbered at or below the feed's count at that moment, as the model does for its own
+ * reads (install-watch.ts), so a read sent before the failure cannot bring the failed tool back as "running".
+ */
 export type ProgressRead =
-  | { readonly kind: 'read'; readonly progress: Progress; readonly at: number }
-  | { readonly kind: 'lost'; readonly at: number };
+  | { readonly kind: 'read'; readonly progress: Progress; readonly at: number; readonly seq: number }
+  | { readonly kind: 'lost'; readonly at: number; readonly seq: number };
 
 export interface FeedMember {
   /** Whether this card needs the progress now (its tool is missing and can be installed). A card that wants nothing costs nothing. */
   readonly want: (wants: boolean) => void;
   /** Whether this card has a press in hand (an install of its own is out or waiting): the feed asks quickly while any does. */
   readonly busy: (busy: boolean) => void;
+  /** The number of the newest read SENT so far (0 before any): every answer numbered at or below it was asked before this moment. */
+  readonly sent: () => number;
   /** Ask now; resolves once the answer has been delivered (also when it is the read already in flight). */
   readonly poke: () => Promise<void>;
   readonly leave: () => void;
@@ -94,6 +101,8 @@ function makeFeed(client: RuntimesClient, drop: () => void) {
   let last: ProgressRead | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Promise<void> | undefined;
+  /** Counted when a read is SENT. */
+  let sentCount = 0;
 
   const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden';
   const wanting = (): Member[] => [...members].filter(member => member.wants);
@@ -111,13 +120,15 @@ function makeFeed(client: RuntimesClient, drop: () => void) {
   const run = (): Promise<void> => {
     if (inFlight !== undefined) return inFlight;
     clearTimer();
+    sentCount += 1;
+    const seq = sentCount;
     const started = (async (): Promise<void> => {
       let read: ProgressRead;
       try {
         const progress = ToolInstallProgressSchema.parse(await client.call(PROGRESS_ROUTE, { quiet: true }));
-        read = { kind: 'read', progress, at: Date.now() };
+        read = { kind: 'read', progress, at: Date.now(), seq };
       } catch {
-        read = { kind: 'lost', at: Date.now() };
+        read = { kind: 'lost', at: Date.now(), seq };
       }
       inFlight = undefined;
       deliver(read);
@@ -174,6 +185,7 @@ function makeFeed(client: RuntimesClient, drop: () => void) {
           plan();
         },
         // A read already out may have been sent before the press answered: the answer wanted is one sent after it.
+        sent: () => sentCount,
         poke: async () => {
           if (inFlight !== undefined) await inFlight;
           await run();
