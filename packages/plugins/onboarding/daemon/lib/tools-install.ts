@@ -61,7 +61,7 @@ export interface ToolsInstallDeps {
     /** The downloaded installer is taken away when the root run is over. */
     cleanup(): Promise<void>;
     /** Switches `$FY_HOME/nix/now` to this pin's profile (a new link beside it, then a plain rename); false when it could not. */
-    switchLink(): Promise<boolean>;
+    switchLink(): Promise<'moved' | 'lost' | 'failed'>;
     /** Links the fonts of the profile into the person's own fonts folder, through `now`. */
     fontsLink(): Promise<void>;
     /** Our own note: began (before the installer) or done (after the programs are in). Words for the page only. */
@@ -116,6 +116,8 @@ const LEFT_OUT: Readonly<Record<NixLeftOutWord, string>> = {
 };
 const isLeftOutWord = (word: string | undefined): word is NixLeftOutWord =>
   NIX_LEFT_OUT_WORDS.some(known => known === word);
+const LINK_LOST =
+  'The new set lacks a program the old one had, so the link was not moved and nothing on the search path changed.';
 const NOT_ANSWERED = 'It did not answer when asked, so it was not put on the search path.';
 
 const lines = async (stream: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> => {
@@ -440,14 +442,15 @@ export class ToolsInstaller {
     const answered = ids.filter(id => outcome.answers.has(id));
     // The link is switched when tmux answers (no ferret starts without it): one program that does not come keeps only ITSELF off the path.
     const mustAnswer = ids.includes('tmux') ? outcome.answers.has('tmux') : answered.length > 0;
-    const switched = outcome.built && mustAnswer && (await gear.switchLink().catch(() => false));
+    const moved = outcome.built && mustAnswer ? await gear.switchLink().catch((): 'failed' => 'failed') : 'failed';
+    const switched = moved === 'moved';
     if (switched && answered.includes('fonts')) await gear.fontsLink().catch(() => undefined);
     // The ones that did not answer (or all, when the link could not be switched) are not on the search path.
     for (const tool of job.tools) {
       if (switched && outcome.answers.has(tool.id)) continue;
       if (ids.includes(tool.id) && (tool.state === 'waiting' || tool.state === 'installing')) {
         tool.state = 'failed';
-        tool.why = NOT_ANSWERED;
+        tool.why = moved === 'lost' ? LINK_LOST : NOT_ANSWERED;
         tool.byHand = byHandOf(manager, tool.id);
       }
     }

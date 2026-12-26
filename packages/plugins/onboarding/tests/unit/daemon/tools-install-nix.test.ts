@@ -77,7 +77,7 @@ function world(options: World) {
         calls.push('switch');
         linked.now = true;
         for (const name of ['tmux', 'git']) programs.add(name);
-        return true;
+        return 'moved' as const;
       },
       fontsLink: async () => {
         calls.push('fonts');
@@ -315,7 +315,7 @@ describe('a daemon whose home is not the default folder', () => {
           return undefined;
         },
         cleanup: async () => {},
-        switchLink: async () => false,
+        switchLink: async () => 'failed' as const,
         fontsLink: async () => {},
         note: async () => {},
         fyHome: async () => undefined,
