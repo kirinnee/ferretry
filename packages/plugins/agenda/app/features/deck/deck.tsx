@@ -15,7 +15,6 @@
 
 import {
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -27,15 +26,16 @@ import { X } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
-import { Button } from '../../shell.ts';
+import { Button, useOwnOverlayHead } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
+import { type DeckHead, DeckHeadContext } from './deck-head.ts';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
 import { deckActions, stamp as stampOf } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { plainTitle } from '../../lib/ask-view.ts';
 import { NOT_SURE, refusedLine, sentLine } from '../../lib/answer-words.ts';
-import { CHANGED, type DeckSide, ONLY_SKIP, swipeHint } from './deck-words.ts';
+import { CHANGED, type DeckSide, ONLY_SKIP } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
 import { type Direction, directionOfKey, ownsKeys } from './swipe-gesture.ts';
@@ -113,6 +113,8 @@ const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
 export function Deck({ runtime, rows, start, place, onClose, after = realAfter }: DeckProps) {
+  // The item's head is the only one: the sheet the list stands in draws none over it.
+  useOwnOverlayHead();
   const sort = useSortPreferences();
   const actions = deckActions(sort);
   /** How Skip and Later are shown on this device: swiped (and the Later button), in the card's "…", or as two buttons. */
@@ -244,8 +246,6 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const canLater = shown !== null && shown.later !== null;
   /** What a side does on THIS card: a Later this card cannot take is not named; arrow keys only work with a wide window and the swipe mode. */
   const sideOf = (act: DeckSide): DeckSide => (act === 'later' && !canLater ? 'nothing' : act);
-  /** The one quiet line, on the first card of an opened deck, that says a finger can swipe. */
-  const hint = swipeHint(sideOf(actions.left), sideOf(actions.right));
   const arrowOf = (act: 'skip' | 'later'): string =>
     !swipes || !wide
       ? ''
@@ -384,6 +384,18 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   };
 
   const busy = lock !== null;
+  /** What this deck adds to the item's own head: where in the row it is, and Skip where it is a button. */
+  const head: DeckHead = {
+    at: position,
+    of: opened.length,
+    still: busy || fresh,
+    laterTitle: `Later${arrowOf('later')}`,
+    tools: skipButton ? (
+      <Button data-deck-skip-button="" onClick={skip} title={`Skip${arrowOf('skip')}`} type="button" variant="quiet">
+        Skip
+      </Button>
+    ) : null,
+  };
   return (
     <section
       aria-label={`Sort quickly: ${place}`}
@@ -394,50 +406,20 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       ref={surface}
       tabIndex={-1}
     >
-      <header className="fy-deck__bar">
-        <p className="fy-deck__count" data-deck-count="" role="status">
-          {current === undefined ? null : `${position} of ${opened.length}`}
-        </p>
-        <Button
-          aria-label={`Back to ${place}`}
-          data-deck-close=""
-          onClick={() => onClose()}
-          size="sm"
-          type="button"
-          variant="quiet"
-        >
-          <X aria-hidden="true" size={20} />
-        </Button>
-        {current === undefined || !skipButton ? null : (
+      {current === undefined ? (
+        <header className="fy-deck__bar">
           <Button
-            data-deck-skip-button=""
-            disabled={busy}
-            onClick={skip}
-            title={`Skip${arrowOf('skip')}`}
+            aria-label={`Back to ${place}`}
+            data-deck-close=""
+            onClick={() => onClose()}
+            size="sm"
             type="button"
-            variant="outline"
+            variant="quiet"
           >
-            Skip
+            <X aria-hidden="true" size={20} />
           </Button>
-        )}
-        {current === undefined || shown === null || shown.later === null || sort.show === 'menu' ? null : (
-          <Button
-            data-deck-later-button=""
-            disabled={busy}
-            onClick={() => doLater({ id: shown.id, version: shown.version })}
-            title={`Later${arrowOf('later')}`}
-            type="button"
-            variant="outline"
-          >
-            Later
-          </Button>
-        )}
-      </header>
-      {current === undefined || shown === null || position !== 1 || !swipes || !coarse || hint === null ? null : (
-        <p className="fy-deck__hint" data-deck-hint="">
-          {hint}
-        </p>
-      )}
+        </header>
+      ) : null}
       {bar === null ? null : bar.kind === 'sent' ? (
         <p className="fy-deck__bar-note" data-deck-sent="" role="status">
           {bar.text}
@@ -534,49 +516,21 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
               : stampOf(actions[direction], actions.laterAt(at))
           }
         >
-          <Still focus={focusNext} still={busy || fresh}>
-            <AskPage
-              ask={current}
-              closeLabel={`Back to ${place}`}
-              deck={seam}
-              onBack={() => onClose()}
-              onSkip={skip}
-              runtime={runtime}
-            />
-          </Still>
+          <DeckHeadContext.Provider value={head}>
+            <div className="fy-deck__still" data-deck-focus="" ref={focusNext} tabIndex={-1}>
+              <AskPage
+                ask={current}
+                closeLabel={`Back to ${place}`}
+                deck={seam}
+                onBack={() => onClose()}
+                onSkip={skip}
+                runtime={runtime}
+              />
+            </div>
+          </DeckHeadContext.Provider>
         </SwipeCard>
       )}
     </section>
-  );
-}
-
-/**
- * THE STAGE IS STILL while something is on its way or the card is new (half a second): the whole page, the message box and a plugin's
- * own controls are inert, so the thumb that pressed the last card cannot act on this one. The deck's own X is outside it.
- */
-function Still({
-  children,
-  still,
-  focus,
-}: {
-  readonly children: ReactNode;
-  readonly still: boolean;
-  readonly focus: { current: HTMLDivElement | null };
-}) {
-  return (
-    <div
-      className="fy-deck__still"
-      data-deck-fresh=""
-      ref={node => {
-        if (node === null) return;
-        if (still) node.setAttribute('inert', '');
-        else node.removeAttribute('inert');
-      }}
-    >
-      <div className="fy-deck__still" data-deck-focus="" ref={focus} tabIndex={-1}>
-        {children}
-      </div>
-    </div>
   );
 }
 

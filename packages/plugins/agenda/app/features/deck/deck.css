@@ -20,8 +20,10 @@
   height: auto;
   min-height: 0;
 }
-.fy-deck {
-  gap: var(--gap-sm);
+/* What stands above the item ("… back at", a notice) keeps off the screen's edges; the item itself has its own. */
+.fy-deck > :not(.fy-deck__stage) {
+  margin-inline: max(var(--pad-panel), 1rem);
+  margin-block-start: var(--gap-xs);
 }
 .fy-deck > :not(.fy-deck__stage, .fy-deck__done),
 .fy-places.fy-page-fill:has(> .fy-deck) > :not(.fy-deck) {
@@ -30,16 +32,8 @@
 .fy-deck__bar {
   display: flex;
   align-items: center;
-  /* Room between the X, Skip and Later: three real buttons, thumb apart. */
-  gap: var(--gap-md);
+  justify-content: flex-end;
   min-height: 2.75rem;
-}
-.fy-deck__count {
-  margin: 0;
-  margin-inline-end: auto;
-  color: var(--fg);
-  font-size: 1rem;
-  font-weight: 600;
 }
 .fy-deck__bar .kt-btn {
   min-height: 2.75rem;
@@ -62,10 +56,6 @@
   position: relative;
   z-index: 1;
   transform: translate(var(--deck-dx, 0px), 0) rotate(var(--deck-tilt, 0deg));
-}
-.fy-deck__card .kt-btn.fy-ask-head__close {
-  min-width: 2.75rem;
-  min-height: 2.75rem;
 }
 /* The ground: tinted, no outline, never a button. It shows where the card has moved away; the middle of it stays under the card. */
 .fy-deck__ground {
@@ -101,11 +91,6 @@
 }
 .fy-deck__ground[data-committed] {
   background: color-mix(in srgb, var(--accent) 26%, transparent);
-}
-.fy-deck__hint {
-  margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
 }
 .fy-deck__done {
   display: flex;
@@ -180,18 +165,6 @@
 .fy-deck [data-deck-focus]:focus,
 .fy-deck [data-deck-focus]:focus-visible {
   outline: none;
-}
-
-/* The card is round on all four corners, also on a phone, where the page's own sheet runs flat to the top. */
-.fy-deck .kt-panel.fy-ask-sheet {
-  border-radius: var(--radius-panel);
-  border-start-start-radius: var(--radius-panel);
-  border-start-end-radius: var(--radius-panel);
-}
-
-/* The deck has its own X (always on); the page's is switched off while a card is inert. */
-.fy-deck .fy-ask-head__close {
-  display: none;
 }
 
 /* The line after a Later names the card that went, on ONE line: the title gives way with "…", never the time. */
