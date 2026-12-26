@@ -31,6 +31,7 @@ import {
   nearLimitSubjects,
   nearNoRoomWords,
   nearTargets,
+  pickMostRoomNear,
 } from './auto-move-near.ts';
 import type { AgentJob, FleetRuntimeView, PackFleetFacts } from './foreign.ts';
 import {
@@ -1181,23 +1182,33 @@ export class WardenAutoMoveService {
         subject.near === undefined
           ? usableNow(untried, facts, subject.agent)
           : markedPairs(untried, facts, subject.agent);
-      // A marked login with room that is held back only because it took another ferret in this sweep will take this one at the next
-      // look: nothing is asked now (an unmarked login must not turn that wait into a question).
-      if (
-        subject.near !== undefined &&
-        usable.length === 0 &&
-        markedPairs(
+      // No marked pair can take it now. Nothing is asked (an unmarked login must not turn it into a question) when a marked login
+      // with room (1) is held back only because it took another ferret in this sweep: the next look moves this one; or (2) has a
+      // number that is only too old because the ask for numbers is paused for the MINUTE: the next look asks for it. The pause of the
+      // HOUR leaves the question as it is.
+      if (subject.near !== undefined && usable.length === 0) {
+        const markedWaiting = markedPairs(
           nearTargets(askable(ranked.ready, facts), facts, subject, config, new Set()).filter(
             runtime => !hasFailed(failed, runtime),
           ),
           facts,
           subject.agent,
-        ).length > 0
-      )
-        return { memory, moved: false };
+        );
+        const markedOld =
+          asked.paused === 'minute'
+            ? markedPairs(
+                ranked.ready.filter(runtime => nearNumberOld(runtime, facts) === true),
+                facts,
+                subject.agent,
+              )
+            : [];
+        if (markedWaiting.length > 0 || markedOld.length > 0) return { memory, moved: false };
+      }
       const first =
         usable.length > 0
-          ? pickSpread(usable, facts, wave?.placed ?? this.lookPlaced)
+          ? subject.near === undefined
+            ? pickSpread(usable, facts, wave?.placed ?? this.lookPlaced)
+            : pickMostRoomNear(usable, facts)
           : untried.length > 0
             ? pickSpread(untried, facts, wave?.placed ?? this.lookPlaced)
             : untriedFirst(ready, failed)[0];
