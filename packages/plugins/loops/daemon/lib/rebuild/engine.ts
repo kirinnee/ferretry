@@ -62,7 +62,7 @@ import type {
 import type { SeatRow, SeatStore } from './seat-store.ts';
 import { checkpointStop, limitStop } from './stop-words.ts';
 import { type Seat, type SeatPlace, type SeatState, Seats } from './seats.ts';
-import { refRoot } from './tries.ts';
+import { tryRef } from './tries.ts';
 import { LOGIN_BACK_WORDS } from './words.ts';
 
 export interface EngineDeps {
@@ -483,11 +483,10 @@ export class RebuildEngine {
   ): Promise<Went> {
     const { stop } = ended;
     const unfinished = async (why: string): Promise<Went> =>
-      await this.unfinished(
-        step,
-        `the builder did not finish: ${why}. Nothing of it was committed and no review was spent on it; what it wrote is kept under \`${refRoot(tryRunOf(step.run))}\``,
-        stop.byOwner,
-      );
+      await this.unfinished(step, `the builder did not finish: ${why}`, {
+        wrote: true,
+        byOwner: stop.byOwner === true,
+      });
     if (stop.by === 'unread') {
       if (this.deps.nowMs() - stop.atMs < UNREAD_MS)
         return await this.waitsFor(step, 'builder', 'the reason it ended has to be read first');
@@ -1167,8 +1166,14 @@ export class RebuildEngine {
    * Somebody never came back: the round ends without a judgement. It counts against no round limit, and two of them stop the loop. The lead
    * hears that the loop goes on by itself, so nobody starts a second builder. When the OWNER stopped the builder the lead is woken for it,
    * with the way to end the whole loop: a person who presses Stop thinks that it has stopped. (The Warden asks the lead about its own stops.)
+   * What the lead has to know stands first and the place of the work last: what is typed to a lead is cut at 300 letters (`forLead`).
+   * `wrote`: a builder left work behind. The next round saves it as the try of this one; when none follows, the end of the run names its place.
    */
-  private async unfinished(step: Step, why: string, byOwner = false): Promise<Went> {
+  private async unfinished(
+    step: Step,
+    why: string,
+    { wrote = false, byOwner = false }: { readonly wrote?: boolean; readonly byOwner?: boolean } = {},
+  ): Promise<Went> {
     const { run, round } = step;
     const goesOn = await this.goesOn(step);
     const text = [
@@ -1176,6 +1181,9 @@ export class RebuildEngine {
       ...(goesOn ? [`Round ${String(round.n + 1)} begins by itself with a new builder.`] : []),
       ...(goesOn && byOwner
         ? [`If the owner meant the whole loop, end it: \`${SHOWN_COMMANDS.roundStop(run.task)}\`.`]
+        : []),
+      ...(wrote
+        ? [`What the builder wrote is kept${goesOn ? ` as \`${tryRef(tryRunOf(run), round.n, 1)}\`` : ''}, unreviewed.`]
         : []),
     ].join(' ');
     return await this.write(step, 'unfinished', { state: 'closed', missed: true, endedAt: this.deps.nowMs() }, [

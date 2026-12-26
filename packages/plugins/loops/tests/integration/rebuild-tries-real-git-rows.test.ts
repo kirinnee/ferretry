@@ -140,6 +140,25 @@ describe('git that answers with no words', () => {
   });
 });
 
+describe('git that cannot list the new files of a folder', () => {
+  test('stops the save with that sentence, and the folder keeps every file', async () => {
+    let broken = false;
+    const f = fixture(async (program, args) =>
+      broken && program === 'git' && args.includes('--others')
+        ? { exitCode: 128, signal: null, stdout: '', stderr: 'fatal: cannot read the folder\n' }
+        : undefined,
+    );
+    const folder = await opened(f);
+    writeFileSync(join(folder.path, 'x.txt'), 'x\n');
+    broken = true;
+
+    const reset = await folder.reset(2);
+
+    expect(reset).toEqual(err('the new files could not be listed (git: fatal: cannot read the folder)'));
+    expect(await Bun.file(join(folder.path, 'x.txt')).text()).toBe('x\n');
+  });
+});
+
 describe('a shell that cannot do its small jobs', () => {
   test('does not stop a snapshot because a file of its own stays (it is met again by the next look)', async () => {
     const f = fixture(async (program, args) =>

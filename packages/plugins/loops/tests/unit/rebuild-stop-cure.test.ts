@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { SeatStop } from '../../daemon/lib/rebuild/ports.ts';
+import { forLead, LEAD_MESSAGE_MAX } from '../../daemon/lib/rounds/lead-words.ts';
 import { err, ok } from '@ferretry/std';
 import { act, playOut, rebuildRig, type RebuildRig } from '../support/rebuild-rig.ts';
 
@@ -245,9 +246,7 @@ describe('a builder anything else stopped', () => {
     await r.tick();
 
     expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
-    expect((await r.told()).some(line => line.includes(why) && line.includes('Nothing of it was committed'))).toBe(
-      true,
-    );
+    expect((await r.told()).some(line => line.includes(why) && line.includes('unreviewed'))).toBe(true);
     expect(builder.told).toHaveLength(1);
     expect(r.fakes.seated.filter(each => each.round === 1)).toHaveLength(1);
   });
@@ -264,12 +263,33 @@ describe('a builder anything else stopped', () => {
     const [stopped, ...more] = await said(true);
     expect(more).toEqual([]);
     expect(stopped).toMatchObject({ wake: true });
-    expect(stopped?.type === 'text' ? stopped.text : '').toMatch(
-      /^Round 1 was not finished: .*is kept under `refs\/ferretry\/loops\/F12\/g1`\. Round 2 begins by itself with a new builder\. If the owner meant the whole loop, end it: `fy round stop F12`\.$/u,
+    expect(stopped?.type === 'text' ? stopped.text : '').toBe(
+      'Round 1 was not finished: the builder did not finish: somebody stopped it. Round 2 begins by itself with a new builder. If the owner meant the whole loop, end it: `fy round stop F12`. What the builder wrote is kept as `refs/ferretry/loops/F12/g1/try-1`, unreviewed.',
     );
     const [other] = await said(false);
     expect(other).toMatchObject({ wake: false });
-    expect(other?.type === 'text' ? other.text : '').toMatch(/ Round 2 begins by itself with a new builder\.$/u);
+    expect(other?.type === 'text' ? other.text : '').toMatch(
+      / Round 2 begins by itself with a new builder\. What the builder wrote is kept as [^.]+\.$/u,
+    );
+  });
+
+  it('should reach the lead whole, and with a long reason still with the whole command that ends the loop', async () => {
+    const typed = async (why: string) => {
+      const r = await rebuildRig();
+      await r.tick();
+      stopBuilder(r, { by: 'other', why, byOwner: true });
+      await r.tick();
+      const [told] = (await r.outbox()).filter(entry => entry.kind === 'missed').map(entry => entry.message);
+      const stored = (told?.type === 'text' ? told.text : '').replaceAll('F12', 'F14179');
+      return { stored: `F14179: ${stored}`, typed: forLead('F14179', stored) };
+    };
+    const usual = await typed('the owner stopped it');
+    const long = await typed('the owner stopped it while it was working on the last part of the whole piece');
+
+    expect(usual.typed).toBe(usual.stored);
+    expect(long.typed.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
+    expect(long.typed).toContain('Round 2 begins by itself with a new builder.');
+    expect(long.typed).toContain('end it: `fy round stop F14179`.');
   });
 
   it('should promise no next round when the owner stops the second builder: two unfinished rounds end the loop', async () => {
@@ -286,7 +306,9 @@ describe('a builder anything else stopped', () => {
     await r.tick();
 
     expect((await r.run())?.state).toBe('tripped');
-    expect((await r.told()).filter(text => text.includes('begins by itself'))).toHaveLength(1);
+    const told = await r.told();
+    expect(told.filter(text => text.includes('begins by itself'))).toHaveLength(1);
+    expect(told.filter(text => text.endsWith('What the builder wrote is kept, unreviewed.'))).toHaveLength(1);
   });
 
   it('should be looked at again for ten minutes while its end cannot be read, then count as stopped by something else', async () => {

@@ -128,6 +128,16 @@ export class OutboxDelivery {
       : 'the owner already answered it';
   }
 
+  /**
+   * Whether a round that was not finished is told too late: its line says that the loop goes on and how to end it. Once that run is over, or a
+   * newer one works, the lead must not read it (it would end the wrong run); the note on the task stands. Read fresh, as in {@link newerRun}.
+   */
+  private async goesOnNoMore(entry: PendingEntry): Promise<boolean> {
+    if (entry.kind !== 'missed') return false;
+    const run = await this.deps.runs.get(entry.task);
+    return run !== undefined && (run.generation > entry.generation || run.state !== 'active');
+  }
+
   private async deliver(entry: PendingEntry): Promise<void> {
     const { ledger, board, wake } = this.deps;
     const why = await this.stale(entry);
@@ -178,6 +188,8 @@ export class OutboxDelivery {
       await ledger.progress(current, { noted: true });
     }
     if ((message.type !== 'text' || message.wake) && !entry.sent) {
+      if (await this.goesOnNoMore(entry))
+        return await ledger.progress(current, { voided: 'the run it was about is over' });
       const sent = await wake.send(
         entry.recipient,
         this.sendId(entry),
