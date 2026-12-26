@@ -1,0 +1,324 @@
+/**
+ * AN ITEM THE OWNER ANSWERED STAYS ASLEEP (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"): what a
+ * ferret writes on it afterwards wakes it only when it ASKS something new, and the owner's answer stands exactly once, on what it was given to.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
+
+const NOW = () => new Date().toISOString();
+const LEAD = 'f-asleep';
+const lead = agentIn(LEAD);
+let rig: AsksRig;
+let topics: TopicsService;
+let call: ReturnType<typeof routeDispatcher>;
+let topic = '';
+let asked = 0;
+const idle = ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never;
+
+const send = async (method: string, path: string, who: object, body?: unknown) =>
+  await call({ method, path, headers: who as never, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const ok = async (sent: ReturnType<typeof send>) => {
+  const done = await sent;
+  expect([done.status, done.status === 200 ? '' : JSON.stringify(done.body)]).toEqual([200, '']);
+  return jsonBody(done) as { id: string };
+};
+
+interface Read {
+  readonly state: string;
+  readonly waiting: string;
+  readonly etag: string;
+  readonly agenda: { readonly title: string; readonly rounds: readonly { reply?: { answer: { choice?: string } } }[] };
+}
+const read = async (id: string) => jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as unknown as Read;
+const turn = async (id: string) => {
+  const { state, waiting } = await read(id);
+  return { state, waiting };
+};
+const ASLEEP = { state: 'open', waiting: 'ferret' };
+const NEEDS_THE_OWNER = { state: 'open', waiting: 'owner' };
+
+const got = (title: string, where: string) => ({
+  topic,
+  title,
+  type: 'got-it',
+  about: 'You asked for it.',
+  where,
+  need: 'Press Got it.',
+  tabs: 'not-needed',
+  after: 'Nothing more.',
+});
+const pick = (title: string, over: Record<string, unknown> = {}) => ({
+  ...got(title, 'Nothing is done.'),
+  type: 'choice',
+  need: 'Pick one.',
+  options: [{ label: 'Yes' }, { label: 'No' }],
+  recommended: 'Yes',
+  why: 'It is the plan.',
+  ...over,
+});
+const STEPS = [
+  { id: 'wash', text: 'Wash the door' },
+  { id: 'dry', text: 'Let it dry' },
+];
+const put = async (id: string, item: object) =>
+  await send('PUT', `/v1/agendas/${id}`, lead, { etag: (await read(id)).etag, item });
+const raise = async (item: object) => (await ok(send('POST', '/v1/agendas', lead, { item }))).id;
+const answer = async (id: string, reply: object) =>
+  await ok(send('POST', `/v1/agendas/${id}/answer`, human, { etag: (await read(id)).etag, reply }));
+/** An item with its question, answered Yes. */
+const answered = async (): Promise<{ id: string; title: string }> => {
+  asked += 1;
+  const title = `Paint door number ${asked}?`;
+  const id = await raise(pick(title));
+  await answer(id, { type: 'choice', choice: 'yes' });
+  expect(await turn(id)).toEqual({ state: 'answered', waiting: 'ferret' });
+  return { id, title };
+};
+/** The answers that stand on each round, in order. */
+const replies = async (id: string) => (await read(id)).agenda.rounds.map(round => round.reply?.answer.choice);
+
+beforeAll(async () => {
+  rig = await asksRig({ now: NOW });
+  topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: NOW },
+    publish: { changed: () => undefined },
+    activity: idle,
+  });
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
+  topic = (await ok(send('POST', '/v1/topics', lead, { topic: { title: 'The doors', premise: 'P', tabs: [] } }))).id;
+});
+afterAll(async () => await rig.dispose());
+
+describe('what does not wake it', () => {
+  test('what came out (`done --result`), and the answer stays on the question', async () => {
+    const { id } = await answered();
+    await topics.finishAgenda(id as never, 'The door is green.', { requestId: `sleep-${id}`, by: LEAD });
+    expect(await turn(id)).toEqual(ASLEEP);
+    expect(await replies(id)).toEqual(['yes', undefined]);
+  });
+
+  test('a Got it, an update of it and a second Got it: the answer is filed exactly once, on what it was given to', async () => {
+    const { id, title } = await answered();
+    for (const where of ['I bought the paint.', 'I painted one side.', 'Both sides are painted.']) {
+      await ok(put(id, got(title, where)));
+      expect(await turn(id)).toEqual(ASLEEP);
+    }
+    // Other words on the item are not what the yes was given to: that is on its own round, and nothing says this one was answered.
+    await ok(put(id, got('The door is done', 'It dries until Monday.')));
+    expect(await turn(id)).toEqual(ASLEEP);
+    expect(await replies(id)).toEqual(['yes', undefined]);
+  });
+
+  test('a list whose steps are all done, told as a Got it', async () => {
+    const id = await raise({ ...got('Two jobs on the door', 'Dirty.'), type: 'todo', steps: STEPS });
+    for (const step of STEPS)
+      await ok(send('PUT', `/v1/agendas/${id}/ticks`, human, { round: 1, step: step.id, text: step.text, done: true }));
+    await answer(id, { type: 'form', values: {} });
+    await ok(put(id, got('Two jobs on the door', 'Thank you, the paint holds.')));
+    expect(await turn(id)).toEqual(ASLEEP);
+  });
+
+  test('a Got it written the older way (a whole document with its rounds)', async () => {
+    const round = (action: object) => ({ action, after: 'I carry on.' });
+    const question = round({
+      type: 'choice',
+      options: [
+        { id: 'yes', label: 'Yes' },
+        { id: 'no', label: 'No' },
+      ],
+      recommended: 'yes',
+      why: 'It is cheap.',
+    });
+    const agenda = (rounds: object[], whereWeAre: string) => ({
+      title: 'Paint the old gate?',
+      topic,
+      premise: 'The gate is bare.',
+      context: '',
+      whereWeAre,
+      rounds,
+      links: { tasks: [], artifacts: [] },
+    });
+    const id = (await ok(send('POST', '/v1/agendas', lead, { agenda: agenda([question], 'Waiting.') }))).id;
+    await answer(id, { type: 'choice', choice: 'yes' });
+    const write = async (last: object, where: string) =>
+      await ok(
+        send('PUT', `/v1/agendas/${id}`, lead, {
+          etag: (await read(id)).etag,
+          agenda: agenda([question, last], where),
+        }),
+      );
+    await write(round({ type: 'got-it' }), 'It is painted.');
+    expect(await turn(id)).toEqual(ASLEEP);
+    await write(round({ type: 'later' }), 'The second coat waits for spring.');
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('an item of the older kind that is finished after its answer; one never answered still needs a look', async () => {
+    const ask = async (title: string) =>
+      await rig.service().raise(
+        LEAD,
+        {
+          kind: 'choice',
+          title,
+          why: 'Because',
+          about: { kind: 'ferret', ref: LEAD },
+          raisedBy: 'agent',
+          from: LEAD,
+          options: [{ label: 'Red' }, { label: 'Green' }],
+        } as never,
+        { requestId: `old-${title.length}` } as never,
+      );
+    const finish = async (ref: string) =>
+      await rig.service().finish(ref as never, 'It is painted.', { requestId: `end-${ref}`, by: LEAD });
+    const given = await ask('Which red?');
+    await rig
+      .service()
+      .answer('host', given as never, { effect: 'choose', choice: 'Red' }, { requestId: 'old-answer', by: 'host' });
+    await finish(given);
+    expect(await rig.service().show(given)).toMatchObject({ type: 'notice', ...ASLEEP });
+    const left = await ask('Which green?');
+    await finish(left);
+    expect(await rig.service().show(left)).toMatchObject({ type: 'notice', ...NEEDS_THE_OWNER });
+  });
+});
+
+describe('what wakes it, on the same item', () => {
+  test('a new question at once, and a new question after a Got it; each answer stands on its own round', async () => {
+    const { id, title } = await answered();
+    await ok(put(id, pick('A lighter green?')));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    await answer(id, { type: 'choice', choice: 'no' });
+    await ok(put(id, got(title, 'I bought the dark one.')));
+    expect(await turn(id)).toEqual(ASLEEP);
+    await ok(put(id, pick('A second coat?')));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect(await replies(id)).toEqual(['yes', 'no', undefined]);
+  });
+
+  test('a list that still has an open step comes back, as before', async () => {
+    const id = await raise({ ...got('Two jobs on the gate', 'Dirty.'), type: 'todo', steps: STEPS });
+    await answer(id, { type: 'form', values: {} });
+    await ok(put(id, { ...got('Two jobs on the gate', 'I brought the soap.'), type: 'todo', steps: STEPS }));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('the question already answered is refused, also after a Got it; its words say what to do instead', async () => {
+    const { id, title } = await answered();
+    const again = async () => {
+      const refused = await put(id, pick(title, { where: 'I still wonder.' }));
+      expect(refused.status).toBe(400);
+      const said = String((jsonBody(refused) as { error?: string }).error);
+      expect(said).toContain('the owner already answered this, and the item sleeps');
+      expect(said).toContain(`fy agenda done ${id} --result`);
+    };
+    await again();
+    await ok(put(id, got(title, 'I bought the paint.')));
+    await again();
+    expect(await turn(id)).toEqual(ASLEEP);
+  });
+
+  test('when the words of then are no longer kept, the question passes: a real one is never swallowed', async () => {
+    const { id, title } = await answered();
+    await ok(put(id, got(title, 'I bought the paint.')));
+    await rig.db().mutate({
+      request: { caller: 'test', requestId: 'drop-versions', digest: 'x', result: '{}' },
+      statements: [{ sql: 'DELETE FROM ask_versions WHERE ask_id = ?', params: [Number(id.slice(1))] }],
+    });
+    await ok(put(id, pick(title)));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+});
+
+test('results that sleep never keep their ferret from asking: they do not count toward its most open asks', async () => {
+  const other = agentIn('f-asleep-many');
+  const own = (await ok(send('POST', '/v1/topics', other, { topic: { title: 'Many jobs', premise: 'P', tabs: [] } })))
+    .id;
+  const ask = async (n: number) =>
+    (await ok(send('POST', '/v1/agendas', other, { item: pick(`Job number ${n}?`, { topic: own }) }))).id;
+  for (let n = 0; n < 20; n += 1) {
+    const id = await ask(n);
+    await answer(id, { type: 'choice', choice: 'yes' });
+    await topics.finishAgenda(id as never, 'It is done.', { requestId: `many-${n}`, by: 'f-asleep-many' });
+  }
+  const real = await ask(20);
+  expect(await turn(real)).toEqual(NEEDS_THE_OWNER);
+});
+
+test('an item the owner never answered keeps its place when it becomes a Got it: they have not seen it yet', async () => {
+  const id = await raise(pick('Paint the shed?'));
+  await ok(put(id, got('Paint the shed?', 'I did it, it was one hour.')));
+  expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+});
+
+describe('the owner’s own words instead of a press', () => {
+  const words = (text: string) => ({ type: 'words', text });
+
+  test('answer the item: it sleeps, the words stand on the question, and its ferret is told them once', async () => {
+    const id = await raise(pick('Paint the bench?'));
+    await answer(id, words('Yes, but only the outside.'));
+    expect(await turn(id)).toEqual({ state: 'answered', waiting: 'ferret' });
+    expect((await read(id)).agenda.rounds.at(-1)?.reply).toMatchObject({
+      by: 'human',
+      answer: { effect: 'clarify', text: 'Yes, but only the outside.' },
+    });
+    const told = await rig
+      .db()
+      .read<{ payload: string }>("SELECT payload FROM outbox WHERE payload LIKE '%Paint the bench%'", []);
+    expect(told).toMatchObject({ ok: true });
+    const texts = (told as { value: { payload: string }[] }).value.map(row => JSON.parse(row.payload).text);
+    expect(texts).toEqual([`The owner answered ^${id} (Paint the bench?): clarify\nYes, but only the outside.`]);
+    await ok(put(id, got('Paint the bench?', 'The outside is green.')));
+    expect(await turn(id)).toEqual(ASLEEP);
+  });
+
+  test('leave the steps of a list as they were ticked: words finish no step', async () => {
+    const id = await raise({ ...got('One job on the bench', 'Dirty.'), type: 'todo', steps: STEPS.slice(0, 1) });
+    await answer(id, words('I do it tomorrow.'));
+    await ok(put(id, { ...got('One job on the bench', 'I wait.'), type: 'todo', steps: STEPS.slice(0, 1) }));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('are refused where only a press counts: a part of the machine asks', async () => {
+    const made = await topics.createAgenda(
+      'board',
+      {
+        agenda: {
+          title: 'Approve the invented plan?',
+          topic,
+          premise: 'The plan is ready.',
+          context: '',
+          whereWeAre: 'It waits for a yes.',
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: 'yes', label: 'Approve' },
+                  { id: 'no', label: 'Not now' },
+                ],
+                recommended: 'yes',
+                why: 'It is small.',
+              },
+              after: 'The work starts.',
+            },
+          ],
+          links: { tasks: [], artifacts: [] },
+        },
+      } as never,
+      { requestId: 'words-board' },
+    );
+    const { id } = made;
+    const refused = await send('POST', `/v1/agendas/${id}/answer`, human, {
+      etag: (await read(id)).etag,
+      reply: words('Yes'),
+    });
+    expect(refused.status).toBe(400);
+    expect(String((jsonBody(refused) as { error?: string }).error)).toContain('press one of its buttons');
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+});
