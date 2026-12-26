@@ -180,11 +180,13 @@ export function InstallHarness({
   useEffect(() => {
     // An install this card did not start has ended: the tool may be here now, and then the caller goes on.
     if (wasRunning.current && !mineRunning && ownRun.current) ownRun.current = false;
-    else if (wasRunning.current && !mineRunning) setSettling(true);
-    void readPlan(true).then(next => {
-      setSettling(false);
-      if (next.kind === 'here') onDone.current(true);
-    });
+    else if (wasRunning.current && !mineRunning) {
+      setSettling(true);
+      void readPlan(true).then(next => {
+        setSettling(false);
+        if (next.kind === 'here') onDone.current(true);
+      });
+    }
     wasRunning.current = mineRunning;
   }, [mineRunning, readPlan]);
 
