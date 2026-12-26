@@ -258,6 +258,9 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     page.answer({ cost: 'fail' });
     await page.wait(OVERVIEW_REFRESH_MS + 500);
     expect(q(page, '[data-analytics-running]')?.textContent).toContain('not known');
+    // A second failed read in a row: "ever answered" is remembered for the page, not taken from the last answer.
+    await page.wait(OVERVIEW_REFRESH_MS + 500);
+    expect(q(page, '[data-analytics-running]')?.textContent).toContain('not known');
     await page.view.unmount();
   });
 
