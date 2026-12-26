@@ -159,3 +159,68 @@ describe('the opening fits every screen', () => {
       expect(seen.firstButtonBottom).toBeLessThanOrEqual(height);
     });
 });
+
+/** Runs inside the page: every place where a line of text lies on a ferret, is cut by the screen's edge, or is too small. */
+const sweep = (): readonly string[] => {
+  const found: string[] = [];
+  const ferrets = Array.from(document.querySelectorAll('img[src*="/landing/f-"]'))
+    .map(el => ({ el, r: el.getBoundingClientRect() }))
+    .filter(({ r }) => r.width > 0 && r.height > 0)
+    .map(({ el, r }) => {
+      // the picture's box has an empty margin: only the middle 80 percent is ferret
+      const x = r.width * 0.1;
+      const y = r.height * 0.08;
+      return { name: el.getAttribute('src') ?? '', l: r.left + x, t: r.top + y, r: r.right - x, b: r.bottom - y };
+    });
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent?.trim() ?? '';
+    const parent = node.parentElement;
+    if (text === '' || parent === null || parent.closest('script, style, noscript, .vh, svg, [hidden]') !== null) continue;
+    if (getComputedStyle(parent).visibility === 'hidden' || getComputedStyle(parent).display === 'none') continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const line of Array.from(range.getClientRects())) {
+      if (line.width < 2 || line.height < 2) continue;
+      const label = `"${text.slice(0, 28)}"`;
+      if (line.right > window.innerWidth + 1 || line.left < -1) found.push(`${label} is cut by the screen's edge`);
+      for (const f of ferrets)
+        if (line.left < f.r && f.l < line.right && line.top < f.b && f.t < line.bottom)
+          found.push(`${label} lies on ${f.name.slice(9)}`);
+    }
+    const size = Number.parseFloat(getComputedStyle(parent).fontSize);
+    if (size < 12) found.push(`"${text.slice(0, 28)}" is ${size}px`);
+  }
+  for (const li of Array.from(document.querySelectorAll('.pts li')))
+    if (Number.parseFloat(getComputedStyle(li).fontSize) < 17) found.push('a bullet is under 17px');
+  for (const b of Array.from(document.querySelectorAll('.btn')))
+    if (b.getBoundingClientRect().height > 0 && b.getBoundingClientRect().height < 44) found.push('a button is under 44px high');
+  return found;
+};
+
+describe('every section of the page', () => {
+  for (const scheme of ['light', 'dark'] as const) {
+    for (const width of WIDTHS) {
+      test(`${width} wide, ${scheme}: no sideways scrolling, no line of text on a ferret or cut by the edge, nothing too small`, async () => {
+        const browser = await sharedChromium();
+        const context = await browser.newContext({
+          viewport: { width, height: 800 },
+          colorScheme: scheme,
+          reducedMotion: 'reduce',
+        });
+        try {
+          const page = await context.newPage();
+          await page.goto(`${server.url.origin}/`);
+          await page.waitForLoadState('load');
+          await page.waitForTimeout(400);
+          const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+          expect(wide, 'sideways scrolling').toBeLessThanOrEqual(0);
+          const found = await page.evaluate(sweep);
+          expect([...new Set(found)]).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  }
+});
