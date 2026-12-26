@@ -209,6 +209,52 @@ describe('the notice above the composer', () => {
     expect(q('[data-fast-voice-notice]')).not.toBeNull();
   });
 
+  test('after Not now it does not flash at the next call: nothing is drawn until BOTH reads have ended, a failed one included', async () => {
+    const first = clientOf(engineOf(), replyOf());
+    mounted = await mount(<FastVoiceNotice client={first.client} />);
+    await settle();
+    await interact(() => (must(q('[data-fast-voice-not-now]'), 'button') as HTMLButtonElement).click());
+    await mounted.unmount();
+    // The next call: the engine answers at once, the reply voice a moment later. Drawn on the first answer alone, the size
+    // (hearing only) is not the one put away, and the notice would flash.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const late = {
+      call: async (route: string) => {
+        if (route === 'GET /v1/voice/reply-voice') {
+          await gate;
+          return replyOf();
+        }
+        return await first.client.call(route);
+      },
+      socket: first.client.socket,
+    };
+    mounted = await mount(<FastVoiceNotice client={late as never} />);
+    await settle();
+    expect(q('[data-fast-voice-notice]')).toBeNull();
+    await interact(async () => {
+      release();
+      await gate;
+    });
+    await settle();
+    expect(q('[data-fast-voice-notice]')).toBeNull();
+    await mounted.unmount();
+    // A read that fails has ended too: the notice is then drawn from the one that answered.
+    const refused = {
+      call: async (route: string) => {
+        if (route === 'GET /v1/voice/reply-voice') throw new Error('refused');
+        return await first.client.call(route);
+      },
+      socket: first.client.socket,
+    };
+    mounted = await mount(<FastVoiceNotice client={refused as never} />);
+    await settle();
+    expect(q('[data-fast-voice-notice]')).not.toBeNull();
+    expect(text()).toContain('(699 MB)');
+  });
+
   test('nothing is slow: no notice', async () => {
     const fast = { ...SLOW, kind: 'native' as const, upgradeBytes: undefined };
     const { client } = clientOf(engineOf({ runtime: fast }), replyOf({ runtime: fast }));
