@@ -122,10 +122,9 @@
   font-size: max(14px, var(--text-md));
   font-weight: var(--weight-medium);
 }
+/* The names of the logins stand whole, on a second line where they must: "Room back: +64%" takes room, and a name cut to "em…" says nothing. */
 .fy-together__who {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .fy-together__pts {
   font-weight: var(--weight-strong);
@@ -214,9 +213,9 @@
 }
 .fy-together__said {
   margin: 0;
-  /* Not the grey of the lines around it: it is news, so it reads in the text colour, a size up and a weight heavier. */
+  /* Not the grey of the lines around it: it is news, so it reads in the text colour and a weight heavier. */
   color: var(--fg);
-  font-size: max(14px, var(--text-md));
+  font-size: max(13px, var(--text-sm));
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
