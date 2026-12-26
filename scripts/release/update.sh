@@ -109,7 +109,7 @@ by_installer() {
   done
   # The same lock as nix-update.sh. The daemon that is started below never keeps it (9<&-).
   exec 9<"${home}/home.json"
-  flock -n 9 || fail "this line runs already in another terminal"
+  flock -n 9 || fail "an update runs already"
 
   copy="${home}-before-$(date +%Y%m%d-%H%M%S)"
   bin="$(dirname "$(readlink -f "${fy}")")"

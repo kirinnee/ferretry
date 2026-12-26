@@ -128,10 +128,12 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 
 - **Who follows the preview:** a program built as one (`FY_RELEASE_TAG=v5-preview`, `PREVIEW_BUILD`), or a Nix profile entry whose own address names the
   branch `rebuild/preview`. A release build never does, neither in the app nor in `fy update`.
-- **What it trusts:** GitHub over TLS and the checksums there, no signature. A release demands a signature ([The standalone binary](#the-standalone-binary)).
+- **What it trusts:** GitHub over TLS and the checksums there, no signature. A Nix entry trusts the
+  commit the branch names, over TLS, and builds it itself; there is no checksum and no signature either. A release demands a signature
+  ([The standalone binary](#the-standalone-binary)).
 - **The look** is at start, then once an hour, and when a person opens the page. `FY_UPDATE_CHECK=off` switches it off. It never installs by itself.
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
-  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums first, then stop, a copy of the Ferretry folder, the new programs, start. Never
+  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
 - **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
