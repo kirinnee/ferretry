@@ -52,7 +52,7 @@ const VERSION_PAGE_MAX = 50;
 const READ_CHUNK = LIST_ROWS_PER_READ;
 
 /** A list row as the reader reads it: the stored columns and the head of `why` its summary is made from. */
-export type FoundDb = AskListDb & { readonly why_head: string };
+export type FoundDb = AskListDb & { readonly why_head: string; readonly got_it_rounds: number | null };
 
 export interface FindReaderDeps {
   /** What a read needs of the database: the version, the indexed reads and the change log. */

@@ -10,7 +10,7 @@ import {
   REQUEST_ROW_SQL,
 } from '../../contract/v2/index.ts';
 import { type Plan, searchedId } from '../lib/store/queries.ts';
-import { ROW_COLUMNS } from '../lib/store/rows.ts';
+import { GOT_IT_ROUNDS, ROW_COLUMNS } from '../lib/store/rows.ts';
 
 /**
  * How much of an ask's `why` a read takes (characters), so the reader can mask it and THEN cut the summary from it. The
@@ -51,8 +51,8 @@ export const LIST_ROWS_PER_READ = rowsWithinCap(LIST_ROW_WORST_BYTES);
 export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
 export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
-/** The list columns plus the head of `why` that a masked summary is built from. */
-export const FIND_COLUMNS = `${ROW_COLUMNS}, ${headOf('why')} AS why_head`;
+/** The list columns, whether it is a Got it, and the head of `why` that a masked summary is built from. */
+export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${headOf('why')} AS why_head`;
 
 /** Where a walk stands inside one state's range: the last row served. */
 export interface Keyset {
@@ -115,7 +115,8 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
   if (scope === 'machine-own') where.push("about_kind = 'machine' AND from_ferret IS NULL");
   else if (scope === 'me') {
     if (!forDelta) {
-      where.push("waiting = 'owner' AND (snoozed_until IS NULL OR snoozed_until <= ?)");
+      // A topic asks for nothing, so it never waits on the owner, whatever its row says.
+      where.push("kind <> 'topic' AND waiting = 'owner' AND (snoozed_until IS NULL OR snoozed_until <= ?)");
       params.push(now);
     }
   } else if (scope !== undefined && scope !== 'machine') {

@@ -41,7 +41,8 @@ export class AgendaRollup {
     const read = await readRows(this.asks, { state: ['open'], in: 'machine', requests: 'none', sort: '-at' });
     const cut = read.truncated ? ({ truncated: true } as const) : {};
     for (const row of read.rows) {
-      if (row.from === undefined) continue;
+      // A topic asks for nothing, so it is no item (docs/topics.md § Topic).
+      if (row.from === undefined || row.type === 'topic') continue;
       byFerret.set(row.from, [...(byFerret.get(row.from) ?? []), row]);
     }
     const ids = [...byFerret.keys()].sort().filter(id => after === undefined || id > after);

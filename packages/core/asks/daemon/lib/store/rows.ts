@@ -55,6 +55,10 @@ export type AskListDb = Pick<
   | 'summary'
 >;
 
+/** How many rounds an agenda item whose round is a Got it has; null for every other ask. One lookup by primary key a row. */
+export const GOT_IT_ROUNDS =
+  "(SELECT json_array_length(o.body_json, '$.rounds') FROM ask_objects o WHERE o.ask_id = asks.id AND o.action = 'got-it') AS got_it_rounds";
+
 export const idText = (id: number): AskId => `A${id}` as AskId;
 export const idNumber = (id: string): number => Number(id.slice(1));
 
@@ -87,7 +91,7 @@ export const waitingOf = (
 ): 'owner' | 'ferret' | 'snoozed' =>
   row.state === 'open' && row.snoozed_until !== null && row.snoozed_until > now ? 'snoozed' : row.waiting;
 
-export function toRow(row: AskListDb, now: string): AskRow {
+export function toRow(row: AskListDb & { readonly got_it_rounds?: number | null }, now: string): AskRow {
   const waiting = waitingOf(row, now);
   const summary = plainLine(row.summary);
   const id = idText(row.id);
@@ -108,6 +112,9 @@ export function toRow(row: AskListDb, now: string): AskRow {
     ...(summary === '' ? {} : { summary }),
     ...harnessPromptFlag(row.raised_by, row.raise_key),
     ...requestFlag({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }),
+    ...(row.kind !== 'agenda' || row.got_it_rounds == null
+      ? {}
+      : { gotIt: row.got_it_rounds > 1 ? ('again' as const) : ('first' as const) }),
   });
 }
 

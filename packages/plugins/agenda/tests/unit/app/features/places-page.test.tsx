@@ -93,8 +93,12 @@ describe('the tab strip', () => {
     expect(root.querySelector('[data-places-nav] [data-place="requests"]')).toBeNull();
     expect(root.querySelector('[data-places-nav] [data-place="inbox"] [data-place-count]')?.textContent).toBe('2');
     expect(root.querySelector('[data-places-nav] [data-place="topics"] [data-place-count]')).toBeNull();
-    // One read feeds the page and its count (the topics read is the only other list), and it asks for no Request.
-    expect(calledOn(world, 'GET /v1/agenda/asks').map(call => call.query?.type)).toContain(undefined);
+    // One read feeds the page and its count (the topics read is the only other list), and none of them asks for a Request.
+    expect(
+      calledOn(world, 'GET /v1/agenda/asks').filter(
+        call => call.query?.type !== 'topic' && call.query?.state === 'open',
+      ),
+    ).toHaveLength(1);
     expect(calledOn(world, 'GET /v1/agenda/asks').map(call => call.query?.requests)).toEqual(
       calledOn(world, 'GET /v1/agenda/asks').map(() => 'none'),
     );

@@ -76,6 +76,12 @@ describe('the Inbox filters', () => {
     row(9),
   ];
 
+  it('put the Got its after the questions under Needs an answer, and count them', () => {
+    const mixed = [row(1, { gotIt: 'first' }), row(2), row(3, { gotIt: 'again' })];
+    expect(ids(inboxRows(mixed, 'needs'))).toEqual(['A2', 'A1', 'A3']);
+    expect(inboxCounts(mixed).needs).toBe(3);
+  });
+
   it('sort every open row that is not a Request or a topic into one filter', () => {
     // An urgent item is still an item.
     expect(ids(inboxRows(rows, 'needs'))).toEqual(['A1', 'A7', 'A9']);

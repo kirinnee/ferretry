@@ -101,6 +101,8 @@ export const AskRowSchema = z.strictObject({
     .string()
     .regex(/^[0-9a-f]{16}$/u)
     .optional(),
+  /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
+  gotIt: z.enum(['first', 'again']).optional(),
 });
 export type AskRow = z.infer<typeof AskRowSchema>;
 
