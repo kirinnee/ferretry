@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { AskPage } from '../features/agenda/ask-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { useNextItem } from '../hooks/use-next-item.ts';
+import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
 import { chatOpenedFrom, searchForNext, useAgendaLinks } from '../lib/agenda-links.ts';
@@ -45,7 +46,7 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
       },
       [stepBack, previousPath, closeOverlay, links, chat],
     );
-    const next = useNextItem(runtime, ask.success ? ask.data : '', placeFromSearch(search));
+    const next = useNextItem(runtime, ask.success ? ask.data : '');
     // Asked for at the press, before the answered item leaves the list; the address is replaced, so Back is the way out and not the last item.
     const onAnswering = useCallback(() => {
       const row = next();
@@ -54,6 +55,7 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
         else navigate(`${links.ask(daemon, boardOf(row), row.id)}${searchForNext(search, ferret)}`, { replace: true });
       };
     }, [next, back, navigate, links, search, ferret]);
+    const ofRequest = useRequestWay(daemon);
     // Told on the ask's machine (the owner opened it): its buzz comes down on every device.
     // biome-ignore lint/correctness/useExhaustiveDependencies: told once per ask opened
     useEffect(() => {
@@ -83,6 +85,7 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
                 : 'Back to the agenda'
           }
           key={ask.data}
+          ofRequest={ofRequest}
           onAnswering={onAnswering}
           onBack={back}
           runtime={runtime}
