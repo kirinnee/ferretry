@@ -65,3 +65,12 @@ jobs:
           timeout 40 google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --dump-dom file:///tmp/t.html 2>/dev/null || echo "chrome did not print the page"
           curl -s https://dl.google.com/linux/chrome/deb/dists/stable/Release | grep -i arch || true
           fy daemon logs 2>/dev/null | tail -300 | grep -i -E 'error|tools' | tail -8 | cut -c1-300 || true
+      - name: The sign-in window with Google Chrome
+        run: |
+          A=~/.ferretry/state/browsers/data/agent
+          echo "== as it is"
+          (timeout 45 fy browser login start --minutes 2 >/tmp/l.txt 2>&1 || true) &
+          sleep 9; ls -lA $A | grep -i singleton | cut -c1-120 || true; pgrep -c -f accounts.google.com || true; wait; head -2 /tmp/l.txt | cut -c1-140; fy browser login stop 2>&1 | head -1 || true
+          echo "== with the link made to point at a file"
+          (timeout 45 fy browser login start --minutes 2 >/tmp/l.txt 2>&1 || true) &
+          sleep 9; touch "$A/$(readlink $A/SingletonLock)"; wait; grep -v -i password /tmp/l.txt | head -6 | cut -c1-140; pgrep -c x11vnc || true; fy browser login stop 2>&1 | head -1 || true
