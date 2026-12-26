@@ -192,6 +192,7 @@ let
       pname,
       executables,
       postInstall ? "",
+      extraCompileFlags ? "",
       testInstance ? false,
     }:
     let
@@ -222,7 +223,7 @@ let
           esac
         done
       '';
-      compileFlags = " \"\${hosted_app_defines[@]}\"";
+      compileFlags = " \"\${hosted_app_defines[@]}\"" + extraCompileFlags;
     in
     pkgs.stdenvNoCC.mkDerivation {
       inherit src postInstall;
@@ -288,6 +289,11 @@ let
       fyd = mkBinary {
         inherit testInstance;
         pname = "fyd";
+        # The voice engines' downloaded library links libstdc++ by name, and a Nix-built program finds no system copy: without
+        # this every engine falls to the slow WebAssembly one. The path of the store's own copy is compiled in and opened by the
+        # voice worker alone (packages/plugins/voice/daemon/worker/native-addon.ts), never through LD_LIBRARY_PATH, which every
+        # program the daemon starts would inherit. macOS has the library in the system.
+        extraCompileFlags = lib.optionalString pkgs.stdenv.hostPlatform.isLinux " --define '__FY_CXX_RUNTIME__=\"${pkgs.stdenv.cc.cc.lib}/lib/libstdc++.so.6\"'";
         # The hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). It is a DEPENDENCY,
         # never a download: this package names the store's own binary through FY_CLOUDFLARED, which the
         # daemon reads before searching PATH. `--set-default` keeps an operator's own FY_CLOUDFLARED
