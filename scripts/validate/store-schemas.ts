@@ -437,7 +437,7 @@ export function renderRecord(rows: readonly Row[]): string {
   const head = [
     '# One row per stored file this repo declares. Owned by scripts/validate/store-schemas.ts: do not edit by hand,',
     `# run \`bun scripts/validate/store-schemas.ts --write\` after a schema change. Read ${POINTER} first.`,
-    '# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none.',
+    '# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none | wider (a column: proven wider).',
     `# kind ${UNCOVERED}: the file cannot be hashed (hash -); "covered" is the reason. A change to its shape is NOT caught.`,
     HEADER.join('\t'),
   ];

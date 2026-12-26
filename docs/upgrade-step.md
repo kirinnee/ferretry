@@ -192,6 +192,13 @@ and each is a row of its own in the record (`<store id>#<table>.<column>`, kind 
 - **Gaps** (no schema on either side, each with its reason in `COLUMNS`): `ask_objects.answering`, `rounds.checkpoint`,
   `round_outbox.built`, `round_judged.needs`. The kernel's standard tables (`requests`, `outbox`, `changes`) are the kernel's own format.
   The Tail host's two files (`tails.sqlite`, `launches.sqlite`) are not worker-db stores; their JSON text columns are not covered.
+- **The other databases.** Only a worker-db store keeps data a person made, so only those are rows. Every other SQLite file in the
+  repo is a `sqlite-cache`, dropped and built again by the kernel on a format change from other files, so a changed form costs nothing
+  and none has a row: the ferrets session index (`index.sqlite`, from the session folders), the conversation index (two files, from the
+  transcripts), the registry search index (`find-index.sqlite`, from the lists), the usage analytics (`analytics.sqlite`, the next
+  ingestion pass writes it again from the session documents) and the terminals call meter (`calls`: built from the ferrets' tool records;
+  only its last 30 days are lost, nothing the owner wrote). The lineage store is worker-db and a row of its own; its columns hold no JSON,
+  which the guard checks. If one of these ever stops being a cache, its def stops saying `sqlite-cache` and the check goes red for it.
 - **Declared gap, as for a file:** a `.refine()`, `.superRefine()`, `.transform()` or `z.custom()` is invisible to a JSON Schema.
 
 Way forward only: old data read by new code. Nothing checks that an old release can read a newer file; the product does not

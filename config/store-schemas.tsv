@@ -1,6 +1,6 @@
 # One row per stored file this repo declares. Owned by scripts/validate/store-schemas.ts: do not edit by hand,
 # run `bun scripts/validate/store-schemas.ts --write` after a schema change. Read docs/upgrade-step.md first.
-# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none.
+# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none | wider (a column: proven wider).
 # kind uncovered: the file cannot be hashed (hash -); "covered" is the reason. A change to its shape is NOT caught.
 id	kind	format	statements	hash	covered
 access:ask-buzzes.jsonl	jsonl	1	0	1d2078939170e3bd6544d901cf6c0064d26be06705663d0a0d5e67bb3e1c3fbf	initial
