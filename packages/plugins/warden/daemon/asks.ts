@@ -475,7 +475,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   /**
    * The open agenda items that rest on their ferret, as the way up reads them: a question or request a ferret raised (never a
    * notice or a topic) that the owner answered and the ferret has not closed, and that is not snoozed: the selection Agenda's rest
-   * nudge makes. THROWS when Asks cannot be read.
+   * nudge makes. An `agenda` that waits on its ferret was answered and already holds what came of it: it sleeps, nothing is stuck.
+   * THROWS when Asks cannot be read.
    */
   async restingItems(): Promise<readonly RestingItem[]> {
     const rows = await findAll(this.asks, { in: 'machine', state: ['open'] });
@@ -484,6 +485,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       row.raisedBy === 'agent' &&
       row.type !== 'notice' &&
       row.type !== 'topic' &&
+      row.type !== 'agenda' &&
       row.from !== undefined
         ? [{ id: row.id as string, ref: row.ref, title: row.title, ferret: row.from }]
         : [],
