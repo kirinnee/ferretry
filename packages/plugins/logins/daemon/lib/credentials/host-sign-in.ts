@@ -14,7 +14,7 @@ import { z } from 'zod';
 import type { PassiveUsageRecord } from './usage.ts';
 
 /** Two resets within this are the same window (the status line rounds them; the same limit as `growingPassiveUsage`). */
-export const SAME_HOST_WINDOW_MS = 60_000;
+const SAME_HOST_WINDOW_MS = 60_000;
 
 /** The most windows kept as "before" (the windows of earlier sign-ins that have not ended). */
 export const HOST_BEFORE_MAX = 4;

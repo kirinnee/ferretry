@@ -79,6 +79,7 @@ function world(options: {
   readonly hostFacts?: () => Promise<HostCredentialFacts>;
   readonly hostUsage?: CredentialStatusPorts['hostUsage'];
   readonly folder?: { seen?: SeenSignIn; record?: PassiveUsageRecord };
+  readonly ports?: Partial<CredentialStatusPorts>;
 }) {
   const clock = { now: NOW };
   const kept = options.folder === undefined ? undefined : folder(options.folder, () => clock.now);
@@ -98,6 +99,7 @@ function world(options: {
       ...(options.hostFacts === undefined ? {} : { hostFacts: options.hostFacts }),
       ...(options.hostUsage === undefined ? {} : { hostUsage: options.hostUsage }),
       ...(kept === undefined ? {} : kept.ports),
+      ...(options.ports ?? {}),
       now: () => clock.now,
       usageIntervalMs: 60_000,
     }))();
@@ -211,6 +213,39 @@ describe('the status line number of a sign-in kept in the terminal', () => {
 
     should(kept?.kept.record?.fiveHour?.usedPercent).equal(40);
     should(kept?.calls).containEql('rebase');
+  });
+
+  it('should show no number, and not throw, when the folder cannot be looked at', async () => {
+    const { service } = world({
+      hostFacts: async () => terminal(A),
+      folder: { seen: seenFor(A, passive(64)), record: passive(64) },
+      ports: {
+        hostPassiveUsage: async () => {
+          throw new Error('the folder is gone');
+        },
+      },
+    });
+
+    should((await service.view(subject('claude'))).usage).eql(unknown);
+  });
+
+  it('should still answer a Check now when the status line number cannot be lowered', async () => {
+    const { service } = world({
+      hostFacts: async () => terminal(A),
+      hostUsage: async () => ({
+        source: 'anthropic-usage',
+        at: NOW,
+        fiveHour: { usedPercent: 40, resetAt: NOW + HOUR },
+      }),
+      folder: { seen: seenFor(A, passive(96, { at: NOW - 600_000 })), record: passive(96, { at: NOW - 600_000 }) },
+      ports: {
+        rebasePassiveUsage: async () => {
+          throw new Error('the file cannot be written');
+        },
+      },
+    });
+
+    should((await service.readHostUsage(subject('claude'), 'person')).usage.fiveHour.usedPercent).equal(40);
   });
 
   it('(6) should read no token and make no call: the digest and the folder\u2019s numbers only', async () => {
