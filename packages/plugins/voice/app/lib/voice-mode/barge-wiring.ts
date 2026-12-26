@@ -39,6 +39,7 @@ import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeakerBarge } from './barge-speaker.ts';
 import { createSpeechWins } from './speech-wins.ts';
 import { createWorkGate } from './work-gate.ts';
+import { turnInFlight } from './turn-loss.ts';
 import { createWordClock, type SoundingWords } from './word-clock.ts';
 import type { LineWordsEvent } from '../stream/voice-stream.ts';
 
@@ -115,7 +116,7 @@ export interface BargeWiring {
    * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
    * words count as talking over the reply, `barge-confirm.ts`), and the speaker lock's verdict on it (`barge-speaker.ts`).
    */
-  snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began' | 'speaker'>): void;
+  snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began' | 'speaker'> & Partial<Pick<StreamSnapshot, 'last'>>): void;
   /**
    * The text of a piece of the reply that is being played: its words are what an echo is compared with. `timed` (the same piece
    * with where each word starts in its sound) feeds the word clock: what makes a stop word the reply's own, and only then.
@@ -198,12 +199,16 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const fired = baseFired && (passed || counted) && !speaker.holdsPause;
       act(confirm.unit({ now, unit, armed, sounding, fired, loud }));
     },
-    snapshot({ state, turn, began, speaker: lock }) {
+    snapshot({ state, turn, began, speaker: lock, last }) {
       openTurn = state === 'hearing' ? turn : turn + 1;
       if (began !== undefined) {
         confirm.began(turn, began);
         replies.began(turn, began);
       }
+      // The machine's turn: while one is open over the reply a pause holds; a SENT turn stops the old answer for good (also a one-word
+      // turn); one the machine dropped gives the pause back.
+      const ended = confirm.turn({ open: turnInFlight({ turn, last }) ? turn : undefined, last });
+      if (ended !== undefined) act(ended.action, ended.turn);
       // Speaker lock: a turn judged another voice gives a paused reply back at once; one judged the person's lets its waiting words count.
       work.snapshot(lock);
       const effect = speaker.snapshot({ state, turn, speaker: lock });
