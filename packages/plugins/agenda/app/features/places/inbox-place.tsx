@@ -4,14 +4,13 @@
  * is a clear "All done". The open rows are the page's own read; Done is the closed list.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
 import { useJustAsked } from '../../hooks/use-just-asked.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useRowAnswers } from '../../hooks/use-row-answers.ts';
 import { ferretOf } from '../../lib/ask-answer.ts';
-import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { CLOSED_QUERY, doneOf, type InboxFilter, inboxRows } from '../../lib/places.ts';
@@ -98,14 +97,6 @@ export function InboxPlace({
       return found === undefined ? undefined : { title: found.title, open: () => onOpenTopic(found) };
     },
   });
-  // An answer refused because its round was rewritten: the button drawn for the old one goes, and the row's round is read again.
-  const stale = useRef(onStale);
-  stale.current = onStale;
-  useEffect(() => {
-    for (const each of kept)
-      if (each.itemId !== undefined && each.message === CHANGED_SINCE) stale.current(each.itemId);
-  }, [kept]);
-
   return (
     <section aria-label="Inbox" className="fy-places__section" data-place-body="inbox">
       <RefusedAnswers

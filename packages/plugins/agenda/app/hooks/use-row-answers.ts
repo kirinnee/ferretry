@@ -4,10 +4,11 @@
  * hands back the machine's words when it was not taken.
  */
 
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AskRow } from '../../contract/index.ts';
 import { agendaInPlace, ROUND_CHANGED, type ShownRound, shownReply } from '../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
+import { CHANGED_SINCE } from '../lib/ask-answers.ts';
 import { inPlaceAnswer } from '../lib/places.ts';
 import { useFresh } from './use-fresh.ts';
 import { useTopicFacts } from './use-places.ts';
@@ -34,6 +35,15 @@ export function useRowAnswers({
   const sending = useRef(new Set<string>());
   // An answered row is gone at once and the next one slides under the thumb.
   const [fresh, moved] = useFresh(() => false);
+
+  // An answer refused because its round was rewritten: the button drawn for the old one goes, and the row's round is read again. Every list that
+  // draws the button has this, so a second press is never sent under the old round.
+  const stale = useRef(onStale);
+  stale.current = onStale;
+  useEffect(() => {
+    for (const each of kept)
+      if (each.itemId !== undefined && each.message === CHANGED_SINCE) stale.current(each.itemId);
+  }, [kept]);
 
   /** What a row offers on its face: ONLY a plain "Got it". An item with more than one answer (a choice, an approval) has no button: a press opens it. */
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {

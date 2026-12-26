@@ -136,6 +136,25 @@ describe('a ferret’s agenda panel', () => {
     await answersOnItsRow(await draw(<Panel {...props('ferret-1')} />), table.world);
   });
 
+  it('drops the Got it button of a row whose round was rewritten, once the machine refused it, as the Inbox does', async () => {
+    const world = gotItWorld();
+    const table = tableOf(world, DAEMON);
+    const Panel = createAgendaPanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    await spin();
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
+    // The writer rewrote the round after the row was drawn: now a choice; the machine refuses the old round.
+    world.daemon.agendas.A1 = { etag: 'A1.v2', action: { type: 'choice', recommended: 'red' } };
+    world.daemon.answer = { status: 409, code: 'ask_changed', message: 'changed' };
+    await click(root, '[data-ask="A1"] [data-row-answer]');
+    await spin();
+    expect(root.querySelector('[data-ask="A1"] [data-row-refused]')?.textContent).toContain(
+      'this changed in the meantime',
+    );
+    // One row: refused, then the button goes; a press can only open it now.
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')).toBeNull();
+  });
+
   it('says that more waits behind a long list, and reads on until the end', async () => {
     const at = (n: number, next?: string) => page([row(n, { from: 'ferret-1' })], next);
     const table = tableOf(
