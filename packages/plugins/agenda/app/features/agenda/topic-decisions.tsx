@@ -13,7 +13,7 @@
  * gone, under the list.
  */
 
-import type { AgendaSummaryRead, MoreOpen } from '@ferretry/core-asks/contract/v2';
+import { type AgendaSummaryRead, isTold, type MoreOpen } from '@ferretry/core-asks/contract/v2';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -317,6 +317,30 @@ function Decision({
   );
 }
 
+/** What came of the owner's answers on this topic: quiet lines that open the item, never one that asks (an item asleep, `isTold`). */
+function NewAnswers({
+  agendas,
+  hrefOf,
+}: {
+  readonly agendas: readonly AgendaSummaryRead[];
+  readonly hrefOf: (id: string) => string;
+}) {
+  const told = agendas.filter(isTold);
+  if (told.length === 0) return null;
+  return (
+    <ul aria-label="New answers" className="fy-topic__list" data-new-answers="">
+      {told.map(agenda => (
+        <li className="fy-topic__log-row kt-panel" data-agenda={agenda.id} key={agenda.id}>
+          <span className="fy-topic__decision-title">
+            <RouteLink to={hrefOf(agenda.id)}>{agenda.title}</RouteLink>
+          </span>
+          <span className="fy-topic__muted">New answer</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function TopicDecisions({
   runtime,
   topic,
@@ -344,6 +368,8 @@ export function TopicDecisions({
   const router = useOptionalRouter();
   const daemon = runtime.connection.daemonId;
   const waiting = rankedWaiting(agendas, ranking);
+  const hrefOf = (id: string): string => (lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, id));
+  const answers = <NewAnswers agendas={agendas} hrefOf={hrefOf} />;
   const [outcomes, setOutcomes] = useState<readonly Outcome[]>([]);
   const onOutcome = useCallback(
     (agenda: string, task: string, sentence: string | null) =>
@@ -369,6 +395,7 @@ export function TopicDecisions({
           </p>
         )}
         <Outcomes outcomes={gone} />
+        {answers}
         {note}
       </>
     );
@@ -378,7 +405,7 @@ export function TopicDecisions({
       <ol className="fy-topic__list" data-decisions="">
         {waiting.map(summary => {
           const itemTo = {
-            to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
+            to: hrefOf(summary.id),
             go: (to: string) => router?.navigate(to),
           };
           return (
@@ -399,6 +426,7 @@ export function TopicDecisions({
         })}
       </ol>
       <Outcomes outcomes={gone} />
+      {answers}
     </>
   );
 }
