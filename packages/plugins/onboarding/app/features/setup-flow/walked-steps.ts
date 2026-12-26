@@ -6,7 +6,13 @@
  * a reload or a sign-in inside the setup keeps "Step 5 of 9") and draws its bar with those steps counted as done in front of its own. A running setup holds them from when it
  * opened; they expire after ten minutes only for a setup that OPENS later, and a setup opened any other way finds nothing and looks as it always did.
  */
-import { readWalkedSteps, rememberWalkedSteps, type WalkedStorage } from '@ferretry/std';
+import {
+  clearWalkedSteps,
+  readWalkedSteps,
+  rememberWalkedSteps,
+  WALKED_STEPS_KEY,
+  type WalkedStorage,
+} from '@ferretry/std';
 import { useEffect, useState } from 'react';
 import type { ProgressRead } from './flow-model.ts';
 
@@ -33,10 +39,23 @@ export function useHeldWalkedSteps(
 ): readonly string[] {
   const [held] = useState<readonly string[]>(() => walkedStepsNow(storage));
   useEffect(() => {
-    if (pageKey !== undefined) rememberWalkedSteps(storage, held);
+    // Written again only while the key is still there: once the setup has ended (`endWalkedSteps`) nothing writes it back.
+    if (pageKey !== undefined && storageHolds(storage)) rememberWalkedSteps(storage, held);
   }, [held, pageKey, storage]);
   return held;
 }
+
+const storageHolds = (storage: WalkedStorage | undefined): boolean => {
+  try {
+    return storage?.getItem(WALKED_STEPS_KEY) != null;
+  } catch {
+    return false;
+  }
+};
+
+/** The setup ends (its last page is left, or it is skipped): the steps walked in the stepper are not the next setup's. */
+export const endWalkedSteps = (storage: WalkedStorage | undefined = sessionWalkedStorage()): void =>
+  clearWalkedSteps(storage);
 
 /** The flow's own bar with `walked` steps counted as done in front of it. */
 export function withWalkedSteps<T extends Pick<ProgressRead, 'segments' | 'step' | 'of'>>(

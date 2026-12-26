@@ -21,6 +21,7 @@ import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
 import { endFinishing, finishingOf, keepFinishing, PROJECTS_PLUGIN } from './finishing.ts';
 import { leaveNotSaved } from './not-saved.ts';
+import { endWalkedSteps } from './walked-steps.ts';
 import { type FlowDeps, useSetupFlow } from './use-setup-flow.ts';
 import { Opening, OPENING_WAIT_MS } from './opening.tsx';
 import { FlowPage, ONBOARDING_WAIT_MS } from './page-frame.tsx';
@@ -152,6 +153,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     const open = (): void => {
       if (router === null || opening === undefined || opened.current) return;
       opened.current = true;
+      endWalkedSteps();
       if (flow.target !== undefined) {
         // Before the plan is read (a page drawn anew) nothing is known here: what the page before it still had open is said.
         leaveNotSaved(flow.target, planned ? stillOpen : (finishingOf(flow.target)?.open ?? stillOpen));
@@ -161,6 +163,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     };
     /** The closing page is left by its button: what is not saved then stays unsaved, so the page after it says which. */
     const leaving = (): void => {
+      endWalkedSteps();
       if (flow.target === undefined) return;
       // With nothing open this takes an older line away. What this page named as not saved comes first: the line shows only a few.
       leaveNotSaved(
@@ -259,7 +262,10 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             machine={page.appliesTo.find(row => row.daemon === target)?.name}
             onAdvanced={() => setAdvanced(true)}
             // The machine's home, where the rail still lists the setup as a step to do.
-            onSkip={() => router?.navigate(daemonHomeHref(target))}
+            onSkip={() => {
+              endWalkedSteps();
+              router?.navigate(daemonHomeHref(target));
+            }}
             onDone={(href, ferret) => {
               flow.remember(PROJECTS_PLUGIN, { openHref: href, firstFerretId: ferret });
               flow.finish();

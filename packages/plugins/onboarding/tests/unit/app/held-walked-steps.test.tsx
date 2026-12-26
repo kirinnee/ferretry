@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { rememberWalkedSteps, WALKED_STEPS_KEY, type WalkedStorage } from '@ferretry/std';
 import { EMPTY_LEDGER, flattenFlow, type PairedDaemon } from '../../../app/lib/index.ts';
 import { pagesOf, progressOf } from '../../../app/features/setup-flow/flow-model.ts';
-import { useHeldWalkedSteps, withWalkedSteps } from '../../../app/features/setup-flow/walked-steps.ts';
+import { endWalkedSteps, useHeldWalkedSteps, withWalkedSteps } from '../../../app/features/setup-flow/walked-steps.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 import { mount, type Mounted } from '../support/dom.ts';
 
@@ -72,6 +72,31 @@ describe('a running setup holds the steps it opened with', () => {
       at: start + 25 * MINUTE,
       labels: ['Computer', 'Install', 'Pair'],
     });
+  });
+
+  test('a setup that ENDS clears them: nothing writes them back, a reload in the middle keeps them, the next setup begins at its own step 1', async () => {
+    const start = realNow();
+    const storage = memory();
+    rememberWalkedSteps(storage, ['Computer', 'Install', 'Pair'], start - MINUTE);
+    Date.now = () => start;
+    const walked = `${(own?.step ?? 0) + 3}/${(own?.of ?? 0) + 3}`;
+    view = await mount(<Bar pageKey="first" storage={storage} />);
+    // a reload in the MIDDLE (a new mount, the key still there): still counted
+    await view.unmount();
+    view = await mount(<Bar pageKey="second" storage={storage} />);
+    expect(bar()).toBe(walked);
+    expect(storage.held.has(WALKED_STEPS_KEY)).toBe(true);
+    // the last page still shows them until it is left; leaving ends the setup
+    endWalkedSteps(storage);
+    expect(bar()).toBe(walked);
+    expect(storage.held.has(WALKED_STEPS_KEY)).toBe(false);
+    // a page shown after the clearing writes nothing back
+    await view.render(<Bar pageKey="third" storage={storage} />);
+    expect(storage.held.has(WALKED_STEPS_KEY)).toBe(false);
+    await view.unmount();
+    // a setup opened right after begins at its own first step
+    view = await mount(<Bar pageKey="first" storage={storage} />);
+    expect(bar()).toBe(`${own?.step}/${own?.of}`);
   });
 
   test('a setup that OPENS after eleven idle minutes is plain, and writes nothing back', async () => {

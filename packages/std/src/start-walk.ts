@@ -6,7 +6,7 @@
  * storage under one versioned key. It holds LABELS ONLY ("Computer", "Install", "Pair"): never a code, a link, an address or a machine's name.
  *
  * Written once when a pairing from the stepper worked; READ, never taken, by the setup flow, so a reload or a leave-and-return inside the setup
- * (a sign-in) does not lose them half way. A running setup HOLDS what it read when it opened and writes it again (dated now) each time a page of it is shown, so the ten
+ * (a sign-in) does not lose them half way. The setup CLEARS them when it ends (its last page is left, or it is skipped), so a setup opened next in the same tab begins at its own first step. A running setup HOLDS what it read when it opened and writes it again (dated now) each time a page of it is shown, so the ten
  * minutes matter only when a setup OPENS: a person who is in the setup for half an hour, or sits on one page for eleven minutes, keeps "5 of 9",
  * and a setup opened long after (the paired computer was set up already, so no setup opened by itself) looks as it always did. Unreadable or full storage is nothing, never an error.
  */
@@ -37,6 +37,15 @@ export const rememberWalkedSteps = (
     storage.setItem(WALKED_STEPS_KEY, JSON.stringify({ v: 1, at: now, labels: labels.slice(0, MAX_STEPS) }));
   } catch {
     // full or unreadable storage: the setup bar simply starts at its own first step
+  }
+};
+
+/** Takes the labels away: the setup they were walked for has ended. Unreadable or full storage is nothing, never an error. */
+export const clearWalkedSteps = (storage: WalkedStorage | undefined): void => {
+  try {
+    storage?.removeItem(WALKED_STEPS_KEY);
+  } catch {
+    // nothing to clear in storage that cannot be written
   }
 };
 

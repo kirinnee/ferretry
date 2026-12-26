@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  clearWalkedSteps,
   readWalkedSteps,
   rememberWalkedSteps,
   WALKED_STEPS_KEY,
@@ -35,6 +36,27 @@ describe('the steps walked in the /start stepper', () => {
     expect(readWalkedSteps(storage, NOW + WALKED_STEPS_TTL_MS + 1)).toEqual([]);
     expect(readWalkedSteps(storage, NOW + 60 * 60_000)).toEqual([]);
     expect(readWalkedSteps(storage, NOW - 1)).toEqual([]);
+  });
+
+  it('are taken away when the setup ends, and full or unreadable storage is no error', () => {
+    const storage = memory();
+    rememberWalkedSteps(storage, ['Computer', 'Install', 'Pair'], NOW);
+    clearWalkedSteps(storage);
+    expect(storage.held.has(WALKED_STEPS_KEY)).toBe(false);
+    expect(readWalkedSteps(storage, NOW)).toEqual([]);
+    expect(() => clearWalkedSteps(undefined)).not.toThrow();
+    const broken: WalkedStorage = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {
+        throw new Error('full');
+      },
+      removeItem: () => {
+        throw new Error('blocked');
+      },
+    };
+    expect(() => clearWalkedSteps(broken)).not.toThrow();
   });
 
   it('hold labels and the time only: nothing else is written, and an empty walk writes nothing', () => {
