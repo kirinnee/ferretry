@@ -7,14 +7,16 @@
  *   (`expired`: the daemon said so, or its own `expiresAt` passed on the injected clock) is never opened or copied; the press
  *   asks `renew` for a new one first, says "Getting a new link…", and then opens it when the browser still allows it from that
  *   press, else lights the button again with "The link is new. Press Open <Tool>."
- * - A browser opens a page only straight from a press, so the window is taken synchronously at the press (blank) and sent to the
- *   link when it is there. A window the browser refuses is told apart from one it gave.
+ * - While a live link is on the page, [Open <Tool>] IS a link (an `a` with the `href`, `target="_blank"`, `rel="noopener noreferrer"`, drawn
+ *   as the Button): no browser, an installed iPhone app included, refuses that. Its press only marks "opened". Only a link that ran out AT the
+ *   press takes the other way: the press is stopped, a window is taken synchronously at it (blank) and sent to the new link when it is
+ *   there. A window the browser refuses is told apart from one it gave, and says so in one line.
  * - Where the browser refuses to copy (or has no clipboard, as on http) the whole link is shown so it can be selected. A copied
  *   link counts as opened: `onOpened` is told for both.
  * - The link goes to the clipboard and to the window only: never into a log, an error text, a data attribute or a picture.
  */
 import { Check, ExternalLink, Link2 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { type ClipboardWriter, browserClipboardWriter } from './copy-button.tsx';
 import { Button } from './primitives.tsx';
 
@@ -117,13 +119,17 @@ export function SignInLine({
     }
   };
 
-  const pressOpen = (): void => {
+  const pressOpen = (event?: MouseEvent<HTMLAnchorElement>): void => {
     setCopied(false);
     setFresh(false);
     if (url !== undefined && !ranNow()) {
-      if (open(url) !== null) onOpened();
+      // A live link: the page's own `a` opens it, the press only marks it opened.
+      if (event !== undefined) onOpened();
+      else if (open(url) !== null) onOpened();
       return;
     }
+    // The link ran out at this press: nothing opens the old one.
+    event?.preventDefault();
     // The window is taken at this press, before anything is awaited: a browser gives one only to a press.
     const window = open();
     void linkNow().then(({ link }) => {
@@ -157,7 +163,7 @@ export function SignInLine({
   };
 
   const news = fresh
-    ? `The link is new. Press Open ${tool}.`
+    ? 'Your browser did not open it. Use Copy link.'
     : opened && ran
       ? 'This link ran out. A code from it no longer fits: press Open again to get a new link.'
       : '';
@@ -176,18 +182,35 @@ export function SignInLine({
             </Button>
           ) : (
             <>
-              <Button
-                type="button"
-                variant={opened ? 'secondary' : 'primary'}
-                className="min-w-0 flex-1 sm:flex-none"
-                icon={<ExternalLink size={16} />}
-                busy={busy}
-                busyLabel={busyLabel}
-                onClick={pressOpen}
-                data-sign-in-open=""
-              >
-                {opened ? 'Open again' : `Open ${tool}`}
-              </Button>
+              {url !== undefined && !busy && !ran ? (
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="kt-btn min-w-0 flex-1 no-underline sm:flex-none"
+                  data-variant={opened ? undefined : 'primary'}
+                  onClick={pressOpen}
+                  data-sign-in-open=""
+                >
+                  <span className="kt-btn__lead" aria-hidden="true">
+                    <ExternalLink size={16} />
+                  </span>
+                  {opened ? 'Open again' : `Open ${tool}`}
+                </a>
+              ) : (
+                <Button
+                  type="button"
+                  variant={opened ? 'secondary' : 'primary'}
+                  className="min-w-0 flex-1 sm:flex-none"
+                  icon={<ExternalLink size={16} />}
+                  busy={busy}
+                  busyLabel={busyLabel}
+                  onClick={() => pressOpen()}
+                  data-sign-in-open=""
+                >
+                  {opened ? 'Open again' : `Open ${tool}`}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="secondary"
