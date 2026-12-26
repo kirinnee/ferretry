@@ -174,11 +174,8 @@ describe('a lost machine stream is reopened, never handed to the phone', () => {
     expect(store.get('ferret-1').retry).toBeUndefined();
     await wait(800);
     expect(r.starts).toHaveLength(1);
-    // Read once for the call's voice and once for the fast-voice notice; the phone's engine is never asked for.
-    expect(r.asked.filter(route => route !== 'GET /v1/voice/engine')).toEqual([
-      'GET /v1/voice/reply-voice',
-      'GET /v1/voice/reply-voice',
-    ]);
+    // The reads of the call's opening are done (`begin` clears them): the refused close asks for nothing more, no phone engine.
+    expect(r.asked).toEqual([]);
   });
 
   const line = (): string | undefined =>
