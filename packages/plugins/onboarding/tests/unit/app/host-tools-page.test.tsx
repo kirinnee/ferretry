@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, installManualClock, interact, type ManualClock, type Mounted, mount } from '@ferretry/app/testing';
 import type { StepCall } from '../../../contract/index.ts';
 import {
   type HostToolRow,
@@ -142,11 +142,23 @@ const lastAct = (calls: readonly StepCall[]) => {
   const last = acts.at(-1);
   return last?.kind === 'act' ? last.spec : undefined;
 };
-const wait = async (ms = 40): Promise<void> => {
-  await interact(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
+/** The page's timers are a manual clock here: `wait(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
+let pageClock: ManualClock | null = null;
+beforeEach(() => {
+  pageClock = installManualClock();
+});
+afterEach(() => {
+  pageClock?.restore();
+  pageClock = null;
+});
+const wait = (ms = 40): Promise<void> =>
+  interact(async () => {
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 10) {
+      pageClock?.advance(Math.min(10, left));
+      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
   });
-};
 const text = (): string => view?.container.textContent ?? '';
 
 const job = (state: InstallJob['state'], tools: InstallJob['tools']): InstallJob => ({ id: 'tools-1', state, tools });
@@ -324,6 +336,7 @@ describe('ToolsList in Settings', () => {
         install={async () => job('running', [])}
       />,
     );
+    await wait(0);
     expect(text()).toContain('All tools are here.');
     expect(view.container.querySelector('[data-tools-again]')).not.toBeNull();
     expect(view.container.querySelector('[data-tools-press]')).toBeNull();

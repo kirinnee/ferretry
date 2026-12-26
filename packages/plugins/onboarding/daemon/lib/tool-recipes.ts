@@ -235,7 +235,7 @@ export function byHandOf(manager: ToolManager, id: ToolId): string {
   const label = TOOL_INFO[id].label;
   if (manager === 'apt') {
     if (id === 'chrome')
-      return 'sudo install -d -m 0755 /etc/apt/keyrings && sudo /usr/lib/apt/apt-helper download-file https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list && sudo apt-get update && sudo apt-get install -y google-chrome-stable';
+      return 'sudo install -d -m 0755 /etc/apt/keyrings && sudo /usr/lib/apt/apt-helper download-file https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list && { sudo apt-get update ; sudo apt-get install -y google-chrome-stable ; }';
     if (id === 'x11') return 'sudo apt-get install -y xvfb x11vnc';
     if (id === 'cloudflared') return 'Follow Cloudflare’s own steps for your system at https://pkg.cloudflare.com/';
     return `sudo apt-get install -y ${id}`;
@@ -253,7 +253,7 @@ export function byHandOf(manager: ToolManager, id: ToolId): string {
   }
   if (manager === 'nix') {
     if (id === 'chrome') return 'nix profile install nixpkgs#chromium';
-    if (id === 'x11') return 'nix profile install nixpkgs#xorg.xvfb nixpkgs#x11vnc';
+    if (id === 'x11') return 'nix profile install nixpkgs#xvfb nixpkgs#x11vnc';
     return `nix profile install nixpkgs#${id}`;
   }
   return `Install ${label} with your system’s package manager. Ferretry does not know which one this system uses.`;
