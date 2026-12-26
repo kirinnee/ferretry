@@ -77,7 +77,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     for (const gone of ['patch', 'topic agenda new', 'topic agenda put', 'whereWeAre'])
       expect(section).not.toContain(gone);
     // The next step on an item they answered is the same `put` (Items), and a value they type into a form goes to its target.
-    expect(rule).toContain('What you need anew (`choice`, `form`) goes on that same item, never beside it.');
+    expect(rule).toContain('Ask anew on that same item (`put`), not beside it.');
   });
 
   it('ends as an item he can acknowledge, answered by put with the answer in where, the long part on a page of the topic', async () => {
