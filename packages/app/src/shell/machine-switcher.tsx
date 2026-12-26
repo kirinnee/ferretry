@@ -7,6 +7,7 @@ import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '../ui/contex
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { hostFileIsNamed, readHostFile } from './name-machine.tsx';
+import { showsNameStep } from './nav-targets.ts';
 
 /**
  * THE MACHINE SWITCHER, like v4's: an item that says which machine is on screen and opens a menu (the shared
@@ -29,6 +30,7 @@ const THIS_ONE = 'this one';
  */
 function useGoesByHostName(daemon: string | undefined): boolean {
   const { runtime } = useShell();
+  const { route } = useRouter();
   useRuntimeVersion(runtime);
   const client = daemon === undefined ? undefined : runtime.client(daemon, 'kernel');
   const shown = daemon === undefined ? undefined : runtime.daemons.get(daemon)?.machine;
@@ -53,7 +55,10 @@ function useGoesByHostName(daemon: string | undefined): boolean {
   }, [client, daemon, shown]);
   // Offered only while the step is not already on screen.
   return (
-    daemon !== undefined && answer?.daemon === daemon && answer.shown === shown && !runtime.daemons.namePending(daemon)
+    daemon !== undefined &&
+    answer?.daemon === daemon &&
+    answer.shown === shown &&
+    !showsNameStep(runtime.daemons, daemon, route)
   );
 }
 
