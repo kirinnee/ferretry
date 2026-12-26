@@ -10,7 +10,7 @@ import type { ComponentProps } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { agendaNeedsYouPanel } from '../../../app/views/agenda-needs-you-panel.tsx';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
-import { askWorld, page, row } from '../../support/app/ask-world.ts';
+import { askWorld, machineRow, page, row, sortedPages } from '../../support/app/ask-world.ts';
 import { AGENDA_SCREENS, goTo, here, listRequests, spin, tableOf } from '../../support/app/agenda-mount.tsx';
 
 ensureDom();
@@ -82,9 +82,23 @@ describe('the Needs-you panel', () => {
     // A ferret the list has not named is the callsign its id spells; one machine's heading says the machine.
     expect(links[0]?.querySelector('.fy-sbar__name')?.textContent).toBe('Ferret-2');
     expect(root.querySelector('.fy-sbar__machine')).toBeNull();
-    // The list asked is the machine's own, "in: me", and read once.
+    // The lists asked are the machine's own, "in: me", the items and the Requests, and each is read once.
     expect(table.world.daemon.asked.find(each => each.route === 'GET /v1/agenda/asks')?.query?.in).toBe('me');
-    expect(listRequests(table)).toBe(1);
+    expect(listRequests(table)).toBe(2);
+  });
+
+  it('lists a ferret that stands at a command to allow, though the machine keeps that in the list of Requests', async () => {
+    const world = askWorld();
+    world.daemon.pagesFor = sortedPages(() => [
+      machineRow(1, 'conversation', 'conversation.prompt:p:permission:ferret-1:x', {
+        type: 'permission',
+        title: 'Run the watering script',
+        from: 'ferret-1',
+      }),
+    ]);
+    const root = await draw([{ table: tableOf(world, A) }]);
+    expect(ferrets(root)).toEqual(['ferret-1']);
+    expect(root.querySelector('.fy-sbar__ask')?.textContent).toBe('! Run the watering script');
   });
 
   it('a tap goes to the oldest ask of that ferret, on that machine', async () => {
@@ -143,8 +157,8 @@ describe('the Needs-you panel', () => {
     // One fleet per holder: both machines' runtimes are the ones the rest of the half reads.
     expect(fleetIn(holder).clientOf(A as never)).toBe(one.runtime.client);
     expect(fleetIn(holder).clientOf(B as never)).toBe(two.runtime.client);
-    expect(listRequests(one)).toBe(1);
-    expect(listRequests(two)).toBe(1);
+    expect(listRequests(one)).toBe(2);
+    expect(listRequests(two)).toBe(2);
   });
 
   it('reads no locked machine', async () => {

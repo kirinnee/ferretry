@@ -1,7 +1,7 @@
 /**
  * `ferrets.needs-you`, PROVIDED (docs/standards: app hooks, §5.2). Ferrets' list gathers the ferrets that wait on the
  * owner into "Needs you"; which ferrets wait is this half's fact (its asks on the owner's turn), so this half answers it, over
- * its own client on one daemon. The value is the machine's `in: 'me'` list (`ME_QUERY`, one Find page) grouped by ferret
+ * its own client on one daemon. The value is the machine's `in: 'me'` lists (the items and the Requests, one Find page each) grouped by ferret
  * (`needsYouFerrets`: a ferret's resting asks and notices wait on nobody), kept live while a list watches it and re-read when
  * Asks says an ask changed.
  *
@@ -12,15 +12,15 @@ import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretNeedsYou, FerretsNeedsYou } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { browserListRefreshEnvironment, daemonOfClient, ListRefresh, type ListRefreshEnvironment } from '@ferretry/app';
-import { ME_QUERY } from './ask-find.ts';
 import { AskStore } from './ask-store.ts';
 import { chatLineMode, type ChatLineMode } from './chat-line-mode.ts';
 import { daemonConnection } from './machine.ts';
 import { needsYouFerrets } from './needs-you-rows.ts';
+import { readWaiting, waitingIn, walkWaiting } from './waiting-lists.ts';
 
 /**
  * One ferret that waits on the owner, with the two facts the app shell's side toggle needs to count it WITHOUT repeating the
- * agenda line: how many asks are on the owner's turn (the number the line's pill says) and whether this ferret's chat draws
+ * agenda line: how many ITEMS are on the owner's turn (the number the line's pill says; a Request is not in it) and whether this ferret's chat draws
  * the line (agenda mode on). It adds to Ferrets' entry; it changes none of it.
  */
 interface AgendaNeedsYouEntry extends FerretNeedsYou {
@@ -47,8 +47,8 @@ export function createNeedsYou(
   const connection = daemonConnection({ daemonId: daemonOfClient(client) ?? 'this-daemon' });
   const refresh = new ListRefresh(
     async () => {
-      await store.read(connection.daemonId, client, ME_QUERY);
-      await store.walk(connection.daemonId, client, ME_QUERY, 3);
+      await readWaiting(store, connection.daemonId, client);
+      await walkWaiting(store, connection.daemonId, client, 3);
     },
     environment,
     NEEDS_YOU_REFRESH_MIN_MS,
@@ -60,18 +60,18 @@ export function createNeedsYou(
   let stopLines: (() => void) | undefined;
 
   const rebuild = (): void => {
-    const list = store.list(connection.daemonId, ME_QUERY);
+    // A held page is what this device remembers: it is never counted as waiting (`waitingIn` leaves its rows out).
+    const waiting = waitingIn(store, connection.daemonId);
+    const items = new Map(needsYouFerrets(waiting.items).map(ferret => [ferret.ferret, ferret.count]));
     const next = new Map<string, AgendaNeedsYouEntry>();
-    // A held page is what this device remembers: it is never counted as waiting.
-    if (!list.held)
-      for (const ferret of needsYouFerrets(list.rows))
-        next.set(ferret.ferret, {
-          count: ferret.count,
-          latestAt: ferret.latestAt,
-          ask: ferret.ask,
-          waitingOnOwner: ferret.count,
-          lineShown: lines.shown(connection.daemonId, ferret.ferret),
-        });
+    for (const ferret of needsYouFerrets(waiting.rows))
+      next.set(ferret.ferret, {
+        count: ferret.count,
+        latestAt: ferret.latestAt,
+        ask: ferret.ask,
+        waitingOnOwner: items.get(ferret.ferret) ?? 0,
+        lineShown: lines.shown(connection.daemonId, ferret.ferret),
+      });
     // The store is shared: it moves for every list of the machine, and this answer only when ITS entries changed.
     const same =
       next.size === held.size &&
@@ -80,6 +80,7 @@ export function createNeedsYou(
         return (
           before !== undefined &&
           before.count === entry.count &&
+          before.waitingOnOwner === entry.waitingOnOwner &&
           before.latestAt === entry.latestAt &&
           before.ask === entry.ask &&
           before.lineShown === entry.lineShown
