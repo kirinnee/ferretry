@@ -26,9 +26,9 @@ describe('the composer quota: three rings', () => {
     expect(composerQuotaSpoken({ spendUsd: 3 })).toBe('Account usage: $3.00 this month.');
   });
 
-  test('draws 5 h, week and context, with amber from 70 % and red from 90 %', () => {
+  test('draws 5 h and week (context is the composer\u2019s), with amber from 70 % and red from 90 %', () => {
     const tree = render(<ComposerQuota now={NOW} quota={{ fiveHourPercent: 34, weeklyPercent: 92 }} />);
-    expect(rings(tree).map(node => node.props['data-ring'])).toEqual(['5h', 'week', 'context']);
+    expect(rings(tree).map(node => node.props['data-ring'])).toEqual(['5h', 'week']);
     expect(ringOf(tree, '5h')?.props['data-tone']).toBe('ok');
     expect(ringOf(tree, 'week')?.props['data-tone']).toBe('err');
     expect(

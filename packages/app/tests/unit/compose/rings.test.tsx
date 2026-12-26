@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { render } from '@ferretry/app/testing';
+import { interact, mount, render } from '@ferretry/app/testing';
 import {
   ContextRingFallback,
   ComposerRingsProvider,
@@ -42,8 +42,8 @@ describe('rings', () => {
     expect(claimed.root.findAllByProps({ 'data-context-ring': '' })).toHaveLength(0);
   });
 
-  test('a press opens one sheet with a line for every ring', () => {
-    const tree = render(
+  test('a press opens one sheet with a line for every ring, Escape closes it', async () => {
+    const mounted = await mount(
       <RingsGroup
         note="work login · read 2 min ago"
         rings={[
@@ -52,11 +52,15 @@ describe('rings', () => {
         ]}
       />,
     );
-    expect(tree.root.findAllByProps({ role: 'dialog' })).toHaveLength(0);
-    tree.root.findAllByType('button')[0]?.props.onClick({ currentTarget: null });
-    expect(tree.root.findAllByProps({ role: 'dialog' })).toHaveLength(1);
-    expect(tree.root.findAllByProps({ className: 'fy-rings-sheet__line' })).toHaveLength(2);
-    expect(JSON.stringify(tree.toJSON())).toContain('read 2 min ago');
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    await interact(() => (mounted.container.querySelector('button') as HTMLButtonElement).click());
+    expect(mounted.container.querySelectorAll('.fy-rings-sheet__line')).toHaveLength(2);
+    expect(mounted.container.textContent).toContain('read 2 min ago');
+    await interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    await mounted.unmount();
   });
 });
 

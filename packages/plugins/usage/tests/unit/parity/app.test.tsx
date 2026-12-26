@@ -305,7 +305,7 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    expect(named.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5 h 42%');
+    expect(named.container.textContent).toContain('5h 42%');
     expect(named.container.textContent).not.toContain('95%');
     await named.unmount();
     // A ferret whose RUNTIME carries another login's name still shows its own login's quota, never that login's.
@@ -320,7 +320,7 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    expect(collide.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5 h 42%');
+    expect(collide.container.textContent).toContain('5h 42%');
     expect(collide.container.textContent).not.toContain('91%');
     await collide.unmount();
     // A login the feed does not name draws nothing: not the account nearest its limit, not a dash, not 0%.
@@ -365,10 +365,12 @@ describe('usage parity · Model pricing and the session surface', () => {
     await settle();
     // The first read is still loading: the two windows stand there EMPTY at once (never 0), so the row does not move.
     expect(view.container.querySelector('[data-ring="5h"]')?.hasAttribute('data-unknown')).toBe(true);
+    expect(view.container.textContent).not.toContain('no usage data');
     answer({ at: '2026-08-01T09:00:00.000Z', stale: false, accounts: [] });
     await settle();
     // It answered and does not name this account: now it is true to say so.
     expect(view.container.querySelector('[data-ring="week"]')?.getAttribute('aria-label')).toBe('week unknown');
+    expect(view.container.textContent).toContain('no usage data');
     await view.unmount();
     // A usage reading the ferret's own monitor stamped is already an answer, even while the feed loads.
     const stamped = await mount(
