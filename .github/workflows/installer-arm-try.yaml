@@ -1,0 +1,68 @@
+name: Installer on ARM, one try
+on:
+  push:
+    branches: [nixreal/arm-installer]
+permissions: {}
+jobs:
+  try:
+    name: Installer line and its update on linux arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      WAIT_MINUTES: '0'
+      SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
+    steps:
+      - name: A user service manager, the relay off
+        run: |
+          uname -m
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.config/environment.d
+          echo 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          systemctl --user show-environment | grep FY_RELAY
+      - name: The public line, first time
+        run: |
+          curl -fsSL --max-time 20 "$SITE/preview.txt" | tee /tmp/before.txt
+          date -u +%T
+          curl -fsSL --connect-timeout 30 --max-time 600 "$SITE/install.sh" | CHANNEL=preview bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -40
+          date -u +%T
+      - name: What is there
+        run: |
+          command -v fy
+          file -L "$(command -v fy)"
+          fy daemon status
+          fy plugin on board
+          fy plugin on agenda
+          fy plugin on topics
+          fy plugin list | grep -E '^(board|agenda|topics|loops) '
+          T=$(find ~/.ferretry -maxdepth 3 -name 'admin-token*' | head -1)
+          api() { curl -sS --max-time 90 -X "$1" -H "Authorization: Bearer $(cat "$T")" -H 'content-type: application/json' ${3:+-d "$3"} "http://127.0.0.1:7457$2"; }
+          api POST /v1/voice/engine/install '{}' | jq -c '{state}'
+          api POST /v1/voice/reply-voice/install '{}' | jq -c '{state}'
+          for i in $(seq 1 60); do sleep 5; A=$(api GET '/v1/voice/engine?detail=1' | jq -r .state); B=$(api GET '/v1/voice/reply-voice?detail=1' | jq -r .state); [ "$A$B" = readyready ] && break; done
+          for p in engine reply-voice; do api GET "/v1/voice/$p?detail=1" | jq -c '{state,runtime,selfTest}' | cut -c1-500; done
+          (cd ~/.ferretry/config && find . -type f ! -path './.schema/*' | sort | xargs sha256sum) >/tmp/settings.txt
+      - name: Wait until tonight's build is public
+        run: |
+          for i in $(seq 1 $((WAIT_MINUTES * 2))); do
+            curl -fsSL --max-time 20 "$SITE/preview.txt" >/tmp/now.txt || true
+            grep -q '^commit=' /tmp/now.txt && ! cmp -s /tmp/before.txt /tmp/now.txt && break
+            sleep 30
+          done
+          cat /tmp/now.txt 2>/dev/null || true
+          date -u +%T
+      - name: The same public line again
+        run: |
+          date -u +%T
+          curl -fsSL --connect-timeout 30 --max-time 600 "$SITE/install.sh" | CHANNEL=preview bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -40
+          date -u +%T
+          fy daemon status
+          fy plugin list | grep -E '^(board|agenda|topics|loops) '
+          (cd ~/.ferretry/config && find . -type f ! -path './.schema/*' | sort | xargs sha256sum) | diff /tmp/settings.txt - && echo "settings the same"
+          fy config check | tail -1
+          fyd --check 2>&1 | grep -a -E '^(voice|webrtc) ' || true
