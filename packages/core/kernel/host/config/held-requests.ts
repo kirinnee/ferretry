@@ -938,7 +938,13 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       stopped = false;
       const stop = options.onStateChange((_plugin, move) => {
         // Any move of a file that is held, or that holds a Request, can change what is wanted.
-        if (move.change.state === 'held' || [...tracked.values()].some(entry => entry.path === move.path)) schedule();
+        // A file of a maker's item that is confirmed or discarded is no longer in the held list, and the item is ended by the next pass.
+        if (
+          move.change.state === 'held' ||
+          setTracked.size > 0 ||
+          [...tracked.values()].some(entry => entry.path === move.path)
+        )
+          schedule();
       });
       schedule();
       return () => {
