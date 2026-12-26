@@ -85,6 +85,9 @@
   min-width: 0;
 }
 .fy-topic__open.kt-btn {
+  /* Over the heading it stands beside: a heading's box runs under a float and would take the press. */
+  position: relative;
+  z-index: 1;
   float: right;
   height: 2.75rem;
   margin-block: calc((1.5rem - 2.75rem) / 2);

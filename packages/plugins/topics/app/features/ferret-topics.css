@@ -24,8 +24,11 @@
 }
 /* Beside a chat the first words of the topic stand close under the tab. */
 .fy-ferret-topics > .fy-topic {
-  gap: var(--gap-sm);
-  padding-top: var(--gap-sm);
+  gap: var(--gap-xs);
+  padding-top: var(--gap-xs);
+}
+.fy-ferret-topics .fy-topic__head {
+  gap: 0;
 }
 .fy-ferret-topics :is(.fy-topic__meta, .fy-topic__label, .fy-topic__muted, .kt-badge, .kt-btn, .fy-topics__meta) {
   font-size: max(14px, var(--text-sm));
