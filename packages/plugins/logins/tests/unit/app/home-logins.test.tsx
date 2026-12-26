@@ -453,7 +453,7 @@ describe('What is left (home.left)', () => {
     await settle();
     expect(text()).toContain('same sign-in as Claude · terminal, counted once');
     expect(view.container.querySelectorAll('.fy-together__kind')).toHaveLength(1);
-    expect(text()).toContain('5 h, refills in 1 h 40 min');
+    expect(text()).toContain('5 h, refills in 1 h 40 min · week 80% left');
     // The number is said once, on the row's line, not again under it.
     expect(text()).not.toContain('5 h: 8% left');
     // The five hours are said once: the row's own aside is gone.
@@ -477,6 +477,7 @@ describe('What is left (home.left)', () => {
     const { view, text } = await left(loginList(used('held', 10, 20, { budget })));
     await settle();
     expect(text()).toContain('Paused by your limit, counted');
+    expect(text()).toContain('week 80% left');
     await view.unmount();
   });
 });

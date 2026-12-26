@@ -56,10 +56,12 @@ export interface Counted {
   readonly resets?: string;
   /** Its own money limit holds it; it counts anyway. */
   readonly paused?: true;
-  /** "5 h, refills in 1 h 40 min" (the number is said once, on the row): only where the five hours are tighter than the week. */
+  /** "5 h, refills in 1 h 40 min · week 41% left" (the row's own number is the tighter five hours, so the week it counts is said here): only where the five hours are tighter than the week. */
   readonly fiveHour?: string;
   /** Whole percent of the five hours left, said with `fiveHour`. */
   readonly fiveLeft?: number;
+  /** "week 87% left": a login its limit holds counted by its week, which its row (it says why it is held) does not show. Absent where `fiveHour` already says it. */
+  readonly weekWords?: string;
 }
 
 /** One coming refresh: the logins that refill within one minute and the points the number gains. */
@@ -388,16 +390,18 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       const five =
         tighter && facts.fiveLeft !== undefined
           ? facts.fiveResetsAt !== undefined && facts.fiveResetsAt > now
-            ? `5 h, ${refillsIn(facts.fiveResetsAt, now)}`
-            : '5 h'
+            ? `5 h, ${refillsIn(facts.fiveResetsAt, now)} · week ${String(weekLeft)}% left`
+            : `5 h · week ${String(weekLeft)}% left`
           : undefined;
+      const paused = login.budget !== undefined && login.budget.level !== 'ok';
       counted.push({ entry, left: weekLeft });
       members.push({
         id: login.id,
         name: entry.name,
         left: weekLeft,
         ...(facts.resetsAt === undefined ? {} : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
-        ...(login.budget !== undefined && login.budget.level !== 'ok' ? { paused: true as const } : {}),
+        ...(paused ? { paused: true as const } : {}),
+        ...(paused && five === undefined ? { weekWords: `week ${String(weekLeft)}% left` } : {}),
         ...(five === undefined || facts.fiveLeft === undefined ? {} : { fiveHour: five, fiveLeft: facts.fiveLeft }),
       });
     }

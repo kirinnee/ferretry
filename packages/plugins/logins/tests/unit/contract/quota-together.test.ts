@@ -137,7 +137,12 @@ describe('the number of a kind', () => {
     );
     const kind = kindOf([paused], 'claude');
     expect(kind.percent).toBe(80);
-    expect(kind.members[0]).toMatchObject({ id: 'ada', paused: true });
+    expect(kind.members[0]).toMatchObject({ id: 'ada', paused: true, weekWords: 'week 80% left' });
+  });
+
+  it('says no week under a login whose row already shows it', () => {
+    const kind = kindOf([claude('ada', 'ada', { used: 20, reset: NOW + DAY })], 'claude');
+    expect(kind.members[0]?.weekWords).toBeUndefined();
   });
 });
 
@@ -240,7 +245,7 @@ describe('an old reading is not believed', () => {
     const fresh = claude('bea', 'bea', { used: 10, reset: NOW + DAY, five: 95, at: NOW - 4 * HOUR });
     const unknown = claude('cy', 'cy', { used: 10, reset: NOW + DAY, five: 95 });
     const kind = kindOf([old, fresh, unknown], 'claude');
-    expect(kind.members.map(m => m.fiveHour)).toEqual([undefined, '5 h', '5 h is tighter']);
+    expect(kind.members.map(m => m.fiveHour)).toEqual([undefined, '5 h · week 90% left', '5 h · week 90% left']);
   });
 
   it('reads the age of a provider reading from the provider, not from the login row', () => {
@@ -506,7 +511,7 @@ describe('the five hours', () => {
     const tight = claude('ada', 'ada', { used: 10, reset: NOW + DAY, five: 92, fiveReset: NOW + 100 * MIN });
     const loose = claude('bea', 'bea', { used: 50, reset: NOW + DAY, five: 20, fiveReset: NOW + 100 * MIN });
     const kind = kindOf([tight, loose], 'claude');
-    expect(kind.members[0]?.fiveHour).toBe('5 h, refills in 1 h 40 min');
+    expect(kind.members[0]?.fiveHour).toBe('5 h, refills in 1 h 40 min · week 90% left');
     expect(kind.members[0]?.fiveLeft).toBe(8);
     expect(kind.members[1]?.fiveHour).toBeUndefined();
     expect(kind.percent).toBe(70);
@@ -522,7 +527,7 @@ describe('the five hours', () => {
 
   it('says no reset when the five hours have none', () => {
     const kind = kindOf([claude('ada', 'ada', { used: 10, reset: NOW + DAY, five: 95 })], 'claude');
-    expect(kind.members[0]?.fiveHour).toBe('5 h');
+    expect(kind.members[0]?.fiveHour).toBe('5 h · week 90% left');
   });
 });
 

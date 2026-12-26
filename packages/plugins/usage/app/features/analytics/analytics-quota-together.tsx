@@ -92,7 +92,9 @@ export function QuotaTogetherSection({ machines, request, now, timeZone }: Quota
                         tightest
                         week={{ left: member.left, ...(member.resets === undefined ? {} : { resets: member.resets }) }}
                         {...(member.fiveLeft === undefined ? {} : { fiveHour: { left: member.fiveLeft } })}
-                        {...(member.fiveHour === undefined ? {} : { detail: member.fiveHour })}
+                        {...(member.fiveHour === undefined && member.weekWords === undefined
+                          ? {}
+                          : { detail: member.fiveHour ?? member.weekWords })}
                         {...(member.paused === true ? { state: <span>{PAUSED_COUNTED}</span> } : {})}
                       />
                     </li>

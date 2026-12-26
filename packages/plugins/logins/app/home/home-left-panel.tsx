@@ -113,8 +113,11 @@ export function HomeLeftPanel({
     );
   const shown = all ? card.rows : card.rows.slice(0, LEFT_VISIBLE);
   const together = quotaTogether(read.list.logins, now(), viewerZoneName());
+  // What a row that counts does not show of its week is said under its name: its five hours (with the week), or its week where it is held.
   const fiveHours = new Map(
-    together.kinds.flatMap(kind => kind.members.map(member => [member.id, member.fiveHour] as const)),
+    together.kinds.flatMap(kind =>
+      kind.members.map(member => [member.id, member.fiveHour ?? member.weekWords] as const),
+    ),
   );
   const pausedCounted = new Set(
     together.kinds.flatMap(kind => kind.members.filter(m => m.paused === true).map(m => m.id)),

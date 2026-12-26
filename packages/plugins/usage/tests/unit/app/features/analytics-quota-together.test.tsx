@@ -82,6 +82,23 @@ describe('Insights: what is left, all logins together', () => {
     expect(text).toContain('Loft box: Could not read your logins just now.');
   });
 
+  it('says the week under a row that does not show it: a login held by its limit, and one whose five hours are tighter', async () => {
+    const held = claude('ada', 13);
+    held.budget = { timeZone: 'UTC', timeZoneSet: true, level: 'over_hard', unpriced: 0, measured: true } as never;
+    const tight = sampleLogin('bea', {
+      store: 'ferretry',
+      label: 'bea',
+      usage: {
+        fiveHour: { usedPercent: 92, resetsAt: new Date(NOW + 100 * 60_000).toISOString() as Instant },
+        weekly: { usedPercent: 59, resetsAt: new Date(NOW + DAY).toISOString() as Instant },
+      },
+    });
+    const text = await mount([alpha], async () => list(held, tight));
+    expect(text).toContain('Paused by your limit, counted');
+    expect(text).toContain('week 87% left');
+    expect(text).toContain('5 h, refills in 1 h 40 min · week 41% left');
+  });
+
   it('says so when no login has a week measured', async () => {
     const text = await mount([alpha], async () => list(sampleLogin('ada', { store: 'ferretry' })));
     expect(text).toContain('week not measured');
