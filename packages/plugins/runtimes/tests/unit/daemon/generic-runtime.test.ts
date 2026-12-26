@@ -83,6 +83,8 @@ async function fixture(
     installerLies?: true;
     /** The package manager's run never answers until `release()` (an installer that hangs). */
     hangSpawn?: true;
+    /** The pinned installer tells these (received, total) byte counts as it downloads, then waits for `release()`. */
+    installerBytes?: readonly (readonly [number, number])[];
     /** Claude Code and Codex are not on this machine (so installing them runs a manager). */
     noMainTools?: true;
     optIn?: boolean;
@@ -132,8 +134,12 @@ async function fixture(
           installer: {
             ...(options.optIn === true ? { optIn: true as const } : {}),
             command: 'download Fourth 1.0.0 from its official release',
-            run: async () => {
+            run: async onBytes => {
               installerRuns += 1;
+              if (options.installerBytes !== undefined) {
+                for (const [received, total] of options.installerBytes) onBytes?.(received, total);
+                await hanging;
+              }
               if (options.installerFails !== undefined)
                 return { installed: false, sentence: options.installerFails } as { installed: boolean };
               if (options.installerLies === true) return { installed: true };
@@ -1058,6 +1064,26 @@ test('a harness with no package manager is installed by its own pinned installer
   expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
   expect(f.installerRuns()).toBe(1);
   expect(f.spawns).toEqual([]);
+});
+
+test('a pinned download tells how far it is: the progress route carries the bytes while it installs (at most twice a second), and none once it is checked', async () => {
+  const f = await fixture({ noInstall: true, installer: true, installerBytes: [[10, 100], [20, 100]] });
+  f.installed(false);
+  const progress = async () =>
+    (await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json<{
+      items: { harness: string; stage: string; bytes?: { received: number; total: number } }[];
+    }>();
+  const running = f.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['fourth'] } });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  // Two counts arrived at once: the second is inside the same half second and is not kept.
+  expect((await progress()).items).toEqual([
+    expect.objectContaining({ harness: 'fourth', stage: 'installing', bytes: { received: 10, total: 100 } }),
+  ]);
+  f.release();
+  expect((await running).status).toBe(200);
+  const after = (await progress()).items[0];
+  expect(after?.stage).toBe('done');
+  expect(after?.bytes).toBeUndefined();
 });
 
 test('an installer that says it installed, with nothing found afterwards, says so in one sentence and fails', async () => {
