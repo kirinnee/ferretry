@@ -74,7 +74,6 @@ export function InboxPlace({
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.
   const closed = useAskList(runtime, CLOSED_QUERY, { names: false, enabled: filter === 'done' });
   const showing = filter === 'done' ? closed : open;
-  const daemon = runtime.connection.daemonId;
   // What the machine did not take is kept on this device until the owner has seen it: such an item stands first, with the reason.
   const { offered, answer, refusedOf, kept, fresh } = useRowAnswers({ runtime, shown: topics.shown, onStale });
   const rows = filter === 'done' ? doneOf(closed.list.rows) : refusedFirst(inboxRows(open.list.rows, filter), kept);
