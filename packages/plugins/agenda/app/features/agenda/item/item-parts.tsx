@@ -27,6 +27,8 @@ export interface ItemAskProps {
   readonly read: AgendaRound;
   /** The ask in words, as far as it is not said already (`saidOnce`); absent: the page's own. `null`: said already. */
   readonly need?: string | null | undefined;
+  /** Said over everything he acts in: what he is asked about that cannot be shown here. */
+  readonly notice?: ReactNode;
   /** "You answered", or who else did (see `answeredLead`): said before the answer of a closed long form. */
   readonly answeredLead?: string | undefined;
   /** "Then: …", what the answer brings, over a to-do's or a long form's own buttons (`afterLine`); every other type has it over its answers. */
@@ -64,8 +66,6 @@ export interface ItemPartsProps {
   readonly onlyTabs?: boolean | undefined;
   /** One page of the topic, drawn whole (`TopicTabBody`). */
   readonly renderTopicTab: (topicTab: string) => ReactNode;
-  /** Said once under the tab strip of an item that has a page of a topic, whichever tab is open (topics are switched off: that page is hidden). */
-  readonly topicNotice?: ReactNode;
   /** The title of a topic page, for the tab; absent: the page's id. */
   readonly topicTabTitle?: ((topicTab: string) => string | undefined) | undefined;
   /** Every page of the topic the item is on, by id: the ones the item names no tab for stand after its own tabs, by themselves. */
@@ -125,6 +125,7 @@ function WorkTab({
 export function ItemAsk({
   read,
   need: said,
+  notice,
   answeredLead,
   after,
   daemon,
@@ -163,6 +164,7 @@ export function ItemAsk({
   const need = said === undefined && partShown(page, 'need') ? page.need : said;
   return (
     <div className="fy-item" data-item-type={page.type}>
+      {notice}
       {need === undefined || need === null ? null : (
         <AskSection
           docKey={`agenda:${read.id}:need`}
@@ -216,7 +218,6 @@ export function ItemParts({
   children,
   onlyTabs = false,
   renderTopicTab,
-  topicNotice,
   topicTabTitle,
   topicPages = [],
   topicComing = false,
@@ -250,7 +251,6 @@ export function ItemParts({
       {onlyTabs && tab !== undefined && tabs.length === 1 ? (
         <h2 className="fy-ask-part__label">{titleOf(tab, topicTabTitle)}</h2>
       ) : null}
-      {own.some(each => each.kind === 'topic') ? topicNotice : null}
       <div
         className="fy-item__panel"
         id={pagePanelId(base)}

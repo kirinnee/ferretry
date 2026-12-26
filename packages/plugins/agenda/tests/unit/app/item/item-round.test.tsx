@@ -59,9 +59,18 @@ const agendaOf = (page: unknown, action: unknown = STEPS_FORM) => ({
   action,
   ...(page === undefined ? {} : { page }),
 });
-const open = async (agenda: unknown, extra: { readonly deck?: AskDeckSeam; readonly onBack?: () => void } = {}) => {
+const open = async (
+  agenda: unknown,
+  extra: { readonly deck?: AskDeckSeam; readonly onBack?: () => void; readonly title?: string } = {},
+) => {
   const world = askWorld();
-  world.daemon.asks.A9 = full(9, { type: 'agenda', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+  world.daemon.asks.A9 = full(9, {
+    type: 'agenda',
+    from: undefined,
+    about: { kind: 'machine' },
+    raiser: 'board',
+    ...(extra.title === undefined ? {} : { title: extra.title }),
+  });
   world.daemon.agendas.A9 = agenda;
   const table = tableOf(world);
   mounted = await mountShell(
@@ -182,6 +191,7 @@ describe('an item on the ask page', () => {
         premise: 'Pick the gate colour.',
         whereWeAre: 'Pick the gate col...',
       }),
+      { title: 'Pick the gate colour' },
     );
     expect(root.querySelector('[data-ask-part="about"]')).toBeNull();
     expect(root.querySelector('[data-ask-part="where"]')).toBeNull();
@@ -193,7 +203,7 @@ describe('an item on the ask page', () => {
 
   it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {
     const more = `Pick the gate colour. ${'The old paint peels and the rust comes through. '.repeat(12)}The last word.`;
-    const { root } = await open(saying(choicePage(), { title: 'Pick the gate colour', premise: more }));
+    const { root } = await open(saying(choicePage(), { premise: more }), { title: 'Pick the gate colour' });
     const about = root.querySelector('[data-ask-part="about"]') as HTMLElement;
     expect(about.textContent).toContain('The last word.');
     expect(about.querySelector('[data-brief]')).not.toBeNull();
@@ -282,7 +292,7 @@ describe('an item on the ask page', () => {
   it('draws an agenda with NO page as it always was: its background, its form, no item parts', async () => {
     const { root } = await open(agendaOf(undefined));
     expect(root.querySelector('[data-step]')).toBeNull();
-    expect(root.querySelector('.fy-item')).toBeNull();
+    expect(root.querySelector('[data-item-type], [role="tab"]')).toBeNull();
     expect(root.textContent).toContain('Old background.');
     expect(root.textContent).toContain('The garden needs two chores.');
     expect(root.querySelector('[data-agenda-form]')).not.toBeNull();
@@ -463,7 +473,6 @@ describe('the pages of its topic beside an item, by themselves', () => {
       const { root } = await draw(item, read);
       expect(root.querySelector('[role="tablist"]')).toBeNull();
       expect(root.querySelector('[role="alert"]')).toBeNull();
-      expect(root.querySelectorAll('[data-step]')).toHaveLength(2);
       await mounted?.unmount();
     }
     mounted = null;

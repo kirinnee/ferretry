@@ -12,7 +12,7 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-off.ts';
 import type { AgendaRound } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
-import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
+import { itemPageOf, partShown, tickItem, topicOf } from '../../../lib/item-page.ts';
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import { ItemAsk, type ItemAskProps, ItemParts } from './item-parts.tsx';
@@ -35,11 +35,16 @@ export interface ItemRoundProps {
 export function ItemRoundAsk({
   runtime,
   ...props
-}: Omit<ItemAskProps, 'daemon' | 'owner' | 'onTick'> & { readonly runtime: AgendaRuntime }) {
+}: Omit<ItemAskProps, 'daemon' | 'owner' | 'onTick' | 'notice'> & { readonly runtime: AgendaRuntime }) {
+  const topicsOff = useTopicsOff(runtime.connection.daemonId);
+  const page = itemPageOf(props.read);
+  // He is asked about a page he cannot see: said over the answers, whichever tab is open.
+  const unseen = topicsOff && partShown(page, 'tabs') && page?.tabs.some(each => each.kind === 'topic') === true;
   return (
     <ItemAsk
       {...props}
       daemon={runtime.connection.daemonId}
+      notice={unseen ? <TopicsOff /> : undefined}
       onTick={tick => tickItem(runtime.client, props.read.id, tick)}
       owner={runtime.store}
     />
@@ -135,13 +140,11 @@ function Parts({
   children,
   onlyTabs,
   renderTopicTab,
-  topicNotice,
   topicPages,
   topicComing,
   topicTabTitle,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
-  readonly topicNotice?: ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
   readonly topicPages?: readonly string[] | undefined;
   readonly topicComing?: boolean | undefined;
@@ -153,7 +156,6 @@ function Parts({
       onlyTabs={onlyTabs}
       read={read}
       renderTopicTab={renderTopicTab}
-      topicNotice={topicNotice}
       topicComing={topicComing}
       topicPages={topicPages}
       topicTabTitle={topicTabTitle}
@@ -179,7 +181,7 @@ export function ItemRound(props: ItemRoundProps) {
   // An old item with no page of its own has only its topic's pages to show here.
   if (page === undefined && (topicsOff || topic === undefined)) return props.children;
   // Off is said, not read: the machine would answer "no such topic", and that is not true.
-  if (topicsOff) return <Parts {...props} renderTopicTab={() => null} topicNotice={<TopicsOff />} />;
+  if (topicsOff) return <Parts {...props} renderTopicTab={() => <p className="fy-item__line">Topics are off.</p>} />;
   if (topic !== undefined && topic !== props.read.id) return <WithTopic {...props} topic={topic} />;
   return <Parts {...props} renderTopicTab={() => null} />;
 }

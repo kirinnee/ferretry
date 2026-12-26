@@ -172,7 +172,7 @@ describe('the composer under an open ask', () => {
     expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
   });
 
-  it('puts the words in one order: about, background, where we are, the links, what I need, the options, the ferret’s other tabs', async () => {
+  it('puts the words in one order: about, what I need, the options, then where we are, background, the links, the ferret’s other tabs', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },
       { name: 'Numbers', body: 'forty two' },
@@ -181,12 +181,12 @@ describe('the composer under an open ask', () => {
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
       'about',
-      'background',
-      'where',
-      'links',
       'need',
       'option',
       'option',
+      'where',
+      'background',
+      'links',
       'tab',
     ]);
     expect(root.querySelector('[data-recommended]')?.textContent).toContain('Home server');
