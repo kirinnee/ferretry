@@ -5,7 +5,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
-import { type QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { carriedNote, type QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { CONVERSATION_STATE, ConversationPort } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
 import { StateSendLedger } from '../../../../daemon/delivery/adapters/index.ts';
@@ -588,4 +588,10 @@ describe('a part of Ferretry that names itself is not the owner, for Board’s r
     const text = '[ferretry] a notice\n\nstop asking me before small fixes';
     expect(await reader({ queue: [named('Asks', text)] }).said(ID)).toEqual(['stop asking me before small fixes']);
   });
+});
+
+test('a line Ferretry sent along under the words is never the owner’s', () => {
+  expect(ownerPartOf(`Always use metric units.${carriedNote('Agenda is OFF for you.')}`)).toBe(
+    'Always use metric units.',
+  );
 });

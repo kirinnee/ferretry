@@ -279,9 +279,17 @@ the wire contract is `packages/protocol/src/lib/agenda.ts`. This page says what 
 A ferret keeps an agenda only while its **Agenda mode** switch is on. It is a recorded per-session setting
 like Hypermedia and Pack mode (`config.agenda`, `sessionAgendaEnabled`; absent means OFF, but a new ferret records ON
 from the machine default below), switched from the
-ferret's **Actions › Agenda mode** toggle or `fy notify agenda on|off`, and it takes effect at the ferret's
-next launch. With it off the ferret is told only the notify rule and the session summary carries no
-`agendaMode`, so the chat draws no agenda chip. With it on, the chip above the composer says how many of the ferret's
+ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mode on|off --ferret <id>`. **It holds at once, with no restart:**
+
+- A running ferret hears it with its **next message**, whoever sends it: one line of Ferretry's stands under those words in the same delivery and
+  starts no turn ([message-delivery.md](message-delivery.md#a-note-that-goes-with-the-next-message)). A ferret that starts with it off reads the
+  same line at the end of its instructions; the agenda's own text is chosen for the whole machine and still stands above it.
+- From the press on, also in the middle of a turn, the ferret's **own new item is refused** (409 `agenda_off`) and it is told to say all of it in
+  the chat. Its open items stay: they may be rewritten and finished. A notice, a value to type, an approval and a Request are never refused, and
+  neither is anything the owner, the Warden or the machine raises.
+- Off, nothing reminds the ferret of an agenda at the end of a turn. Its open items keep their place in the chat and in the Inbox.
+
+With it on, the chip above the composer says how many of the ferret's
 items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
 of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
 (`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission prompt or a dialog

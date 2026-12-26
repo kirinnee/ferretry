@@ -58,6 +58,8 @@ import {
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { sendRefusal } from './lib/send-refusals.ts';
 import {
+  carriesNotes,
+  keepForNext,
   liveLeadTarget,
   passiveBlock,
   passiveSend,
@@ -707,7 +709,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     } finally {
       // Every transport finished (or refused), tracked or not: the tracker looks once soon, and again only for a send
       // that is still open (a ferret with nothing in flight costs one ledger read).
-      if (request.liveLead !== true) tracker.track(ferret);
+      if (request.liveLead !== true && request.withNext !== true) tracker.track(ferret);
     }
   };
   /**
@@ -952,6 +954,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
       // OUTSIDE the ferret's mutation queue: the revive IS a resume, which takes that queue itself (it is not re-entrant).
       return await reviveLocked(ferret, request);
     }
+    if (request.withNext === true)
+      return await keepForNext(ledger, ferret, request.sendId, payloadOf(request.message), kernel.clock.now());
     // THE FERRET'S OWN MUTATION QUEUE (the one a start, stop and resume run on), taken after this lane: a typed message, an
     // owner's answer to an ask included, is never typed between two keys of a stop or onto a pane a resume is replacing.
     // The order is always lane, then queue (the revive above takes only the queue, inside its resume), so it cannot deadlock.
@@ -982,7 +986,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
       return await passiveSend(ledger, bound, ferret, request.sendId, payloadOf(request.message), kernel.clock.now());
     const words = resume?.words ?? (await typedText(ferret, request));
     // Pending passive notices follow the sender's own words as one daemon-authored block; the row keeps its words apart.
-    const carry = resume?.carry ?? passiveBlock(await ledger.list(ferret));
+    const carry =
+      resume?.carry ??
+      (carriesNotes(words.text) ? passiveBlock(await ledger.list(ferret)) : { block: '', notices: [] });
     const text = words.text + carry.block;
     const { fromName } = words;
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
@@ -1387,7 +1393,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * typed by the deliverer on its turn. A daemon notice to an interactive chat keeps the direct path (R3).
    */
   const submit = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
-    if (request.liveLead === true) return await typeMessage(ferret, request);
+    if (request.liveLead === true || request.withNext === true) return await typeMessage(ferret, request);
     const stopped = TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status);
     // Every message but the owner's own new send never starts a stopped ferret: refused before anything is kept.
     if (stopped && !mayReviveFor(request, true)) throw await neverRevives(ferret, request);

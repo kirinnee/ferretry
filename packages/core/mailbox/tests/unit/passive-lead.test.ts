@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   carriedFields,
+  carriesNotes,
+  keepForNext,
   liveLeadTarget,
   passiveBlock,
   passiveReceipt,
@@ -43,6 +45,39 @@ describe('passive lead inbox', () => {
     for (const fate of ['withdrawn', 'cancelled', 'unaccounted', 'timed_out'] as const)
       expect(passiveBlock([receipt, { ...normal, fate }]).notices).toEqual(['incident']);
     expect(passiveBlock([receipt, { ...normal, fate: 'accepted' }]).notices).toEqual([]);
+  });
+  test('a note for the next message is kept and nothing else; of several only the newest goes, under the Warden’s notices, and all count as carried', async () => {
+    const kept: SendRecord[] = [];
+    const ledger = {
+      accept: async (_ferret: unknown, record: SendRecord) => {
+        kept.push(record);
+        return { created: true, record };
+      },
+    } as never;
+    for (const [n, words] of ['off', 'on', 'off  again,\nin two lines'].entries())
+      expect(await keepForNext(ledger, 'f1' as never, `mode-${String(n)}`, words, '2026-12-26T20:00:00.000Z')).toEqual({
+        ferret: 'f1' as never,
+        disposition: 'delivered',
+        sendId: `mode-${String(n)}`,
+        fate: 'delivered',
+      });
+    expect(kept[0]).toMatchObject({ passive: true, by: { kind: 'ferretry', feature: 'Agenda' } });
+    const note = '\n\nFrom Ferretry, not from the owner: off again, in two lines';
+    expect(passiveBlock(kept)).toEqual({ block: note, notices: ['mode-0', 'mode-1', 'mode-2'] });
+    const both = passiveBlock([...kept, receipt]);
+    expect(both.block.startsWith('\n\nPassive Warden notices')).toBe(true);
+    expect(both.block.endsWith(`notice${note}`)).toBe(true);
+    const carrier: SendRecord = {
+      ...receipt,
+      passive: undefined,
+      sendId: 'next',
+      passiveNotices: ['mode-0', 'mode-1', 'mode-2'],
+    };
+    expect(passiveBlock([...kept, carrier]).block).toBe('');
+  });
+  test('a slash or a shell command carries nothing', () => {
+    expect(['/model', '  /compact now', '!ls'].map(carriesNotes)).toEqual([false, false, false]);
+    expect(['hello', 'see /tmp/a', 'go!'].map(carriesNotes)).toEqual([true, true, true]);
   });
   test('a legacy nonpassive row is never an inbox receipt', () => {
     expect(passiveBlock([{ ...receipt, passive: undefined }])).toEqual({ block: '', notices: [] });

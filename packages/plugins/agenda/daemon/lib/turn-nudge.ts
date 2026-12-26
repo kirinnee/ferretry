@@ -196,7 +196,7 @@ export interface NudgeSubject {
   readonly parent: boolean;
   /** An interactive ferret may also ask with its question tool; an auto one has none. */
   readonly mode: 'interactive' | 'auto';
-  /** Agenda mode is on for the session: only then is an answer that stands in the chat alone, or a silent turn, reminded of. */
+  /** Agenda mode is on for the session: only then is it reminded of anything. */
   readonly agenda: boolean;
 }
 
@@ -443,7 +443,8 @@ export function attentionNudge(
   byOwner = false,
   topics = true,
 ): { readonly asks: readonly string[]; readonly message: string } | undefined {
-  if (subject.parent) return undefined;
+  // Agenda off for this ferret: it answers in its chat, and nothing reminds it of an agenda.
+  if (subject.parent || !subject.agenda) return undefined;
   if (turn.opener.trimStart().startsWith(AGENDA_NUDGE_MARK)) return undefined;
   if (startedByNudge(turn.opener, lastNudge)) return undefined;
   const left = turn.discussed.filter(id => !turn.handled.includes(id));
@@ -452,21 +453,11 @@ export function attentionNudge(
   const raise = toRaise ? agendaNudgeMessage(asks, turn.raised, subject, binary) : undefined;
   if (left.length === 0 && raise === undefined && turn.reply === '')
     // No word at all: only a turn the owner opened, that wrote nothing on the agenda, sent no notice and moved no task to built or done (then the Board's own item comes).
-    return byOwner &&
-      subject.agenda &&
-      turn.worked &&
-      turn.wrote === 0 &&
-      turn.raised === 0 &&
-      !turn.noticed &&
-      !turn.staged
+    return byOwner && turn.worked && turn.wrote === 0 && turn.raised === 0 && !turn.noticed && !turn.staged
       ? { asks: [], message: silentNudgeMessage(binary) }
       : undefined;
   if (left.length === 0 && raise === undefined)
-    return byOwner &&
-      subject.agenda &&
-      turn.wrote === 0 &&
-      !endedOnALimit(turn.reply) &&
-      !terse(turn.opener, turn.reply)
+    return byOwner && turn.wrote === 0 && !endedOnALimit(turn.reply) && !terse(turn.opener, turn.reply)
       ? { asks: [], message: answerNudgeMessage(binary, topics) }
       : undefined;
   if (left.length === 0) return { asks, message: raise as string };

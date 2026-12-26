@@ -24,7 +24,7 @@ describe('which sections a ferret launched with', () => {
     const text = renderInstructionsReport(instructionsReport({ FY_SESSION_ID: 'wren', FY_AGENDA: '1' }), 'fy');
 
     expect(text).toContain(
-      '✓ Agenda mode: on (the chat draws its agenda line; the reminder at the end of a turn says to raise an item',
+      '✓ Agenda mode: on (answers and questions go on the agenda; the reminder at the end of a turn says to raise an item',
     );
   });
 

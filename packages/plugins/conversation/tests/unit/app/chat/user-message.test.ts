@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  carriedNote,
   combinedDelivery,
   peerEnvelopePreamble,
   queuedMessageInstruction,
@@ -122,6 +123,13 @@ describe('readUserMessage', () => {
         note: 'No reply needed. To reply: fy send tomi "<reply>"',
       },
       body: 'Hello from home-manager-fd.',
+    });
+  });
+
+  test('what Ferretry sent along under the words is not part of them', () => {
+    expect(readUserMessage(`ship it${carriedNote('Agenda is OFF for you.')}`)).toEqual({
+      kind: 'human',
+      text: 'ship it',
     });
   });
 

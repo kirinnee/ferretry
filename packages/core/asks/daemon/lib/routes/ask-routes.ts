@@ -58,6 +58,7 @@ import { lintAgendaWriting } from '../agenda/writing-lint.ts';
 import type { AsksService } from '../service.ts';
 import { AskUnavailableError } from '../store/ports.ts';
 import type { AskDb } from '../store/rows.ts';
+import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
 import { GONE_ACTIONS, gone } from './gone.ts';
@@ -73,6 +74,8 @@ export interface AskRouteContext {
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
   /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
+  /** Whether agenda mode is on for a ferret: off, its own new item is refused (never a notice, an input or an approval). */
+  readonly agendaOn?: AgendaOn;
   readonly finishAgenda?: (
     ref: never,
     result: string,
@@ -83,6 +86,8 @@ export interface AskRouteContext {
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
 const QUESTION_KINDS: ReadonlySet<string> = new Set(['choice', 'yesno', 'form', 'reply', 'review']);
+/** What a ferret may raise with its agenda off: a notice, and what blocks it (a value to type, an approval). */
+const BESIDE_THE_AGENDA: ReadonlySet<AskKind> = new Set<AskKind>(['notice', 'input', 'permission']);
 /** The kinds of a ferret's own that a near check compares. */
 const NEAR_COMPARED: ReadonlySet<AskKind> = new Set<AskKind>(['choice', 'yesno', 'form', 'reply']);
 
@@ -819,6 +824,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const unplaced = unplacedRefusal(request);
     if (unplaced !== null) throw new NoEffectError(400, unplaced, 'not_shown');
     const kind = kindOf(request);
+    if (caller !== undefined && !BESIDE_THE_AGENDA.has(kind)) await refuseWhileOff(ctx.agendaOn, caller);
     if (request.ack === false && request.notice !== true)
       throw new NoEffectError(
         400,

@@ -88,13 +88,11 @@ export function instructionsReport(environment: Readonly<Record<string, string |
 }
 
 /**
- * Agenda mode has no text of its own at launch (its old words taught verbs 5.0 does not have). What the switch does: the chat draws
- * the ferret's agenda line, and the reminder at the end of a turn also asks for an answer that stands only in the chat. It is not a
- * permission and it withholds no instruction: the text of the Agenda plugin (agenda.md) or, with that plugin off, those of Asks (chat.md,
- * notify.md) reach a lead whatever it says.
+ * Agenda mode has no text of its own at launch while it is on: that is the Agenda plugin's (agenda.md). Off, a lead reads at the end of its
+ * instructions that it answers in its chat. The switch holds from the ferret's next message on, so this line says how it stood at the launch.
  */
 const AGENDA_ON_NOTE =
-  ' (the chat draws its agenda line; the reminder at the end of a turn says to raise an item. Not a text of its own)';
+  ' (answers and questions go on the agenda; the reminder at the end of a turn says to raise an item. Not a text of its own)';
 
 /** The report as a ferret or a person reads it. */
 export function renderInstructionsReport(report: InstructionsReport, binary: string): string {
@@ -113,6 +111,6 @@ export function renderInstructionsReport(report: InstructionsReport, binary: str
   return [
     heading,
     ...lines,
-    'These are fixed for this run: a switch changed now is in the system prompt from the next launch.',
+    'These are fixed for this run: a switch changed now is in the system prompt from the next launch (Agenda: you are told with your next message).',
   ].join('\n');
 }
