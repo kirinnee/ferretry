@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'bun:test';
+import { aboutOf, repeats, saidOnce } from '../../../app/lib/ask-view.ts';
+
+const TITLE = 'Move the garden photos to the new disk';
+
+describe('repeats (what is said already)', () => {
+  const rows: readonly (readonly [string, string, boolean])[] = [
+    ['the same words', TITLE, true],
+    [
+      'the same words in another case, with more spaces and an end mark',
+      '  move the GARDEN photos   to the new disk. ',
+      true,
+    ],
+    ['a title cut in the middle of a word with "..."', 'Move the garden photos to the n...', true],
+    ['a title cut with "…"', 'Move the garden pho…', true],
+    ['a beginning that ends with a whole word', 'Move the garden photos', true],
+    ['nothing', '  ', true],
+    ['a beginning that stops inside a word, with no mark of a cut', 'Move the garden pho', false],
+    ['the same beginning, and MORE', `${TITLE}, because the old one is full.`, false],
+    ['similar words', 'Move garden photos to the new disk', false],
+    ['the end of it', 'the new disk', false],
+  ];
+  for (const [name, words, said] of rows)
+    it(`${name}: ${said ? 'left out' : 'drawn'}`, () => expect(repeats(words, [undefined, TITLE])).toBe(said));
+
+  it('a number is never taken for the beginning of a longer one', () => {
+    expect(repeats('Raise it to 1', ['Raise it to 1.5'])).toBe(false);
+    expect(repeats('Raise it to 1', ['Raise it to 10'])).toBe(false);
+  });
+});
+
+describe('saidOnce (the parts of an open ask)', () => {
+  it('leaves out each part whose words stand above it, and says that the title holds them', () => {
+    expect(
+      saidOnce(TITLE, {
+        about: `${TITLE}.`,
+        need: 'Pick a day.',
+        where: 'pick a day',
+        background: 'The disk is full.',
+      }),
+    ).toEqual({
+      about: undefined,
+      need: 'Pick a day.',
+      where: undefined,
+      background: 'The disk is full.',
+      inTitle: true,
+      needStands: true,
+    });
+  });
+
+  it('keeps a long part that begins like the title, whole', () => {
+    const long = `${TITLE}. ${'The old disk is nearly full and slow. '.repeat(20)}`;
+    const once = saidOnce(TITLE, { about: long, need: 'Pick a day.' });
+    expect(once.about).toBe(long);
+    expect(once.inTitle).toBe(false);
+  });
+
+  it('says whether what is needed stands in words of its own; where it does not, the about words may hold the question', () => {
+    const about = `The party is in May. ${'Forty neighbours come. '.repeat(20)}Where do we go when it rains?`;
+    expect(saidOnce(TITLE, { about, need: 'Pick a hall.' }).needStands).toBe(true);
+    expect(saidOnce('Pick a hall', { about, need: 'pick a hall.' }).needStands).toBe(true);
+    expect(saidOnce(TITLE, { about }).needStands).toBe(false);
+    expect(saidOnce(TITLE, { about, need: ' ' }).needStands).toBe(false);
+    // The need is only the beginning of the about words: those are drawn, and then whole.
+    expect(saidOnce(TITLE, { about, need: 'The party is in May.' })).toMatchObject({
+      about,
+      need: undefined,
+      needStands: false,
+    });
+  });
+
+  it('never leaves out two parts for each other: the ask stays where the about part has the same words', () => {
+    const once = saidOnce(TITLE, { about: 'Pick a day.', need: 'Pick a day.' });
+    expect([once.about, once.need]).toEqual([undefined, 'Pick a day.']);
+  });
+});
+
+it('an ask whose about part opens what is asked of him still says it once', () => {
+  expect(aboutOf({ title: 'Photos', why: 'Where to?', howToResolve: 'Where to?\n\nPick one.' })).toBeUndefined();
+});

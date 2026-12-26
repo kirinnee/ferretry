@@ -219,3 +219,79 @@ describe('the input_wait tool: a phone approval is waited on through the service
     should(asked).eql([]);
   });
 });
+
+describe('the secret_request tool', () => {
+  const ROWS = [
+    { id: 'a', kind: 'secret', name: 'DEMO_ALPHA', why: 'the demo alpha service' },
+    { id: 'q', kind: 'text', label: 'Anything else?' },
+  ];
+  const raising = (answer: Partial<InputAgentView> | Error) => {
+    const raised: unknown[] = [];
+    const service = {
+      raise: async (ferret: string, raise: unknown) => {
+        raised.push({ ferret, raise });
+        if (answer instanceof Error) throw answer;
+        return { id: 'A9', ...answer } as unknown as InputAgentView;
+      },
+    } as unknown as InputRequestService;
+    return { service, raised };
+  };
+  const owner = {
+    actor: 'admin-cli',
+    credential: { kind: 'authenticated', tokenClass: 'admin' },
+  } as unknown as CallContext;
+
+  it('should raise one request with the rows and tell the ferret where to wait, counting the questions', async () => {
+    const { service, raised } = raising({ state: 'pending' });
+    const answer = await inputTools(service).secret_request(callOf(), { prompt: 'I need these', rows: ROWS });
+
+    should(answer.isError).not.be.true();
+    should(answer.text).containEql('^A9 asks the owner for 1 secret and 1 question');
+    should(raised.length).equal(1);
+  });
+
+  it('should say the plural when there are several secrets and no question', async () => {
+    const { service } = raising({ state: 'pending' });
+    const more = [...ROWS.slice(0, 1), { id: 'b', kind: 'secret', name: 'DEMO_BRAVO', why: 'the bravo service' }];
+    const answer = await inputTools(service).secret_request(callOf(), { prompt: 'I need these', rows: more });
+
+    should(answer.text).containEql('asks the owner for 2 secrets on ONE request');
+  });
+
+  it('should refuse a call that is not a ferret’s own, a body that does not parse and a raise the contract refuses, asking nothing', async () => {
+    const { service, raised } = raising({ state: 'pending' });
+    const tools = inputTools(service);
+
+    should((await tools.secret_request(owner, { prompt: 'x', rows: ROWS })).isError).be.true();
+    const bad = await tools.secret_request(callOf(), { prompt: '', rows: ROWS });
+    should(bad.isError).be.true();
+    should(bad.text).containEql('secret_request:');
+    const refused = await tools.secret_request(callOf(), {
+      prompt: 'x',
+      rows: [{ id: 'q', kind: 'text', label: 'Only a question' }],
+    });
+    should(refused.isError).be.true();
+    should(raised).eql([]);
+  });
+
+  it('should hand the service’s refusal to the ferret and let any other failure through', async () => {
+    const refusing = raising(new InputRequestError('bad_request', 'the store could not be looked at'));
+    const answer = await inputTools(refusing.service).secret_request(callOf(), { prompt: 'x', rows: ROWS });
+    should(answer).eql({ text: 'the store could not be looked at', isError: true });
+
+    const failing = raising(new Error('boom'));
+    let thrown: unknown;
+    await inputTools(failing.service)
+      .secret_request(callOf(), { prompt: 'x', rows: ROWS })
+      .catch((cause: unknown) => {
+        thrown = cause;
+      });
+    should((thrown as Error).message).equal('boom');
+  });
+
+  it('should say a request with some rows saved still waits', async () => {
+    const answer = await waitFor({ state: 'pending', results: [{ id: 'a', status: 'saved' }] });
+
+    should(answer.text).containEql('some rows are saved, the rest are not');
+  });
+});

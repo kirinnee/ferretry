@@ -5,6 +5,7 @@ import { HOME_HREF, pairAgainHref } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { PAIR_SCREEN } from './first-run.ts';
+import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 import { DeadWays, silentLine } from './dead-computer.tsx';
 import { Link } from './link.tsx';
 import {
@@ -16,7 +17,7 @@ import {
   waysOfDoor,
 } from './machine-stop.ts';
 import { type AppSite, browserAppSite, type NewerApp, type NewerAppWatch, watchForNewerApp } from './newer-app.ts';
-import { UpdateNow, type UpdateDoorCalls, useUpdateDoor } from './update-now.tsx';
+import { sendsToTerminal, UpdateNow, type UpdateDoorCalls, useUpdateDoor } from './update-now.tsx';
 import './machine-stop-page.css';
 
 /**
@@ -30,6 +31,26 @@ const RESTS: ReadonlySet<StopFacts['kind']> = new Set(['not-paired', 'needs-relo
 
 /** A fresh document: pressed, or after this machine was updated from here. */
 const reload = (): void => window.location.reload();
+
+/** One line and its one copy button, which copies ALL of it, exactly. The line wraps inside the card, so the page never scrolls sideways. */
+function CommandRow({
+  command,
+  label,
+  write,
+}: {
+  readonly command: string;
+  readonly label: string;
+  readonly write: ClipboardWriter;
+}) {
+  return (
+    <div className="fy-stop__commandrow" data-stop-command-row="">
+      <code className="fy-stop__command" data-stop-command="">
+        {command}
+      </code>
+      <CopyButton label={label} text={command} touch write={write} />
+    </div>
+  );
+}
 
 export function MachineStopPage({
   daemon,
@@ -107,44 +128,10 @@ export function MachineStopPage({
         <p className="fy-stop__why">{stop.why}</p>
         {stop.next === undefined ? null : <p className="fy-stop__why">{stop.next}</p>}
         {hold.view.door?.can === 'press' ? <UpdateNow hold={hold} /> : null}
-        {stop.command === undefined ? null : (
-          // ONE copy button copies ALL of the line, exactly (the text is the same string the code shows). The line wraps inside the card
-          // (`.fy-stop__command`), so the page never scrolls sideways.
-          <div className="fy-stop__commandrow" data-stop-command-row="">
-            <code className="fy-stop__command" data-stop-command="">
-              {stop.command}
-            </code>
-            <CopyButton label="Copy command" text={stop.command} touch write={write} />
-          </div>
-        )}
-        {stop.check === undefined ? null : (
-          <p className="fy-stop__why" data-stop-check="">
-            {stop.check}
-          </p>
-        )}
-        {stop.ways === undefined
-          ? null
-          : stop.ways.map(way => (
-              // Each way has its OWN line and its OWN copy button, which copies exactly that line.
-              <div className="fy-stop__way" data-stop-way={way.id} key={way.id}>
-                <h2 className="fy-stop__wayhead">{way.heading}</h2>
-                <p className="fy-stop__why">{way.note}</p>
-                {way.command === undefined ? null : (
-                  <div className="fy-stop__commandrow" data-stop-command-row="">
-                    <code className="fy-stop__command" data-stop-command="">
-                      {way.command}
-                    </code>
-                    <CopyButton
-                      label={way.id === 'nix' ? 'Copy Nix line' : 'Copy install line'}
-                      text={way.command}
-                      touch
-                      write={write}
-                    />
-                  </div>
-                )}
-                {way.after === undefined ? null : <p className="fy-stop__why">{way.after}</p>}
-              </div>
-            ))}
+        {hold.view.door?.can === 'press' && sendsToTerminal(hold.view) ? (
+          <CommandRow command={UPDATE_DAEMON_COMMAND} label="Copy command" write={write} />
+        ) : null}
+        {stop.command === undefined ? null : <CommandRow command={stop.command} label="Copy command" write={write} />}
         <button
           type="button"
           className="kt-btn fy-stop__main"
@@ -171,7 +158,24 @@ export function MachineStopPage({
         <p className="fy-stop__ways" data-whole-daemon-connection="">
           <Link to={STOP_SETTINGS_HREF}>Connection settings</Link>
         </p>
-        <p className="fy-stop__reference">{stop.reference}</p>
+        {stop.trouble === undefined ? (
+          <p className="fy-stop__reference">{stop.reference}</p>
+        ) : (
+          <details className="fy-stop__trouble" data-stop-trouble="">
+            <summary>It did not work</summary>
+            {stop.trouble.note === undefined ? null : <p className="fy-stop__why">{stop.trouble.note}</p>}
+            {stop.trouble.ways.map(way => (
+              <div className="fy-stop__way" data-stop-way={way.id} key={way.id}>
+                <h2 className="fy-stop__wayhead">{way.heading}</h2>
+                <p className="fy-stop__why">{way.note}</p>
+                {way.command === undefined ? null : (
+                  <CommandRow command={way.command} label={`Copy: ${way.heading}`} write={write} />
+                )}
+              </div>
+            ))}
+            <p className="fy-stop__reference">{stop.reference}</p>
+          </details>
+        )}
       </div>
     </section>
   );
