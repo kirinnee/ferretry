@@ -104,7 +104,8 @@ const row = (id: ToolId, state: ToolRow['state'], runs: boolean): ToolRow => {
         : { byHand: hand },
   };
 };
-const ALL: readonly ToolId[] = ['tmux', 'git', 'chrome', 'x11', 'gh', 'jq', 'cloudflared'];
+// a Linux machine: no cloudflared row there
+const ALL: readonly ToolId[] = ['tmux', 'git', 'chrome', 'x11', 'gh', 'jq'];
 
 const viewOf = (missing: readonly ToolId[], runs: boolean, job?: InstallJob): ToolsView => ({
   platform: 'linux',
@@ -180,8 +181,8 @@ const list = (step?: StepHost): ReactNode => (
 function Scene(): ReactNode {
   if (scene === 'settings' || scene === 'settings-here')
     return (
-      <main className="mx-auto flex max-w-[640px] flex-col gap-3 p-4" data-scene-main="">
-        <h1 className="m-0 text-lg">Tools</h1>
+      <main className="flex min-w-0 flex-col gap-3 p-4" data-scene-main="">
+        <h1 className="m-0 text-lg">Computer tools</h1>
         {list()}
       </main>
     );

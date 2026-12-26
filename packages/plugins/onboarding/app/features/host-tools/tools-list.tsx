@@ -334,11 +334,11 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
     step !== undefined ? undefined : (
       <div className="flex flex-wrap items-center gap-2">
         {phase === 'running' ? null : phase === 'failed' && finished !== undefined ? (
-          <Button onClick={() => press(failedIds(finished))} data-tools-press="">
+          <Button variant="primary" onClick={() => press(failedIds(finished))} data-tools-press="">
             Try again
           </Button>
         ) : pick.length > 0 && job === undefined ? (
-          <Button onClick={() => press(pick)} data-tools-press="">
+          <Button variant="primary" onClick={() => press(pick)} data-tools-press="">
             {mainLabel(pick.length)}
           </Button>
         ) : null}
