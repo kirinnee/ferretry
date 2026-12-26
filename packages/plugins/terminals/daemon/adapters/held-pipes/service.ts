@@ -157,7 +157,13 @@ export class HeldPipes implements HeldPipesApi {
     }
     // Slow is not the same as not started: the agent may still come up beside whatever the caller does next. "Not started" is answered
     // only when the agent is PROVED gone (or never was, with its pane proved absent); otherwise it stays, and nothing else starts.
-    await this.#endPane(launch.ferret, generation, await this.#pane(launch.ferret, generation));
+    // The pane's own id may not be written yet (a start that is this slow): then the session, whose name only this generation has, ends.
+    const paneId = await this.#pane(launch.ferret, generation);
+    if (paneId === undefined) {
+      await this.deps.tmux.execute(['kill-session', '-t', `=${session}`]).catch(() => undefined);
+    } else {
+      await this.#endPane(launch.ferret, generation, paneId);
+    }
     const known = async () => ({
       pid: await files.number(name, HELD_FILES.pid),
       start: await files.number(name, HELD_FILES.start),
