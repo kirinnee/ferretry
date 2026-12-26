@@ -1,7 +1,14 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { INPUT_MAX_FIELDS, InputFieldIdSchema, InputTargetSchema } from './targets.ts';
+import {
+  INPUT_MAX_FIELDS,
+  INPUT_MAX_SECRET_ROWS,
+  InputFieldIdSchema,
+  InputTargetSchema,
+  OrdinaryTargetSchema,
+  secretRowsProblem,
+} from './targets.ts';
 
 /**
  * Input requests (today's `protocol/src/lib/input-request.ts`): a card asking the owner to type a value into a target.
@@ -96,6 +103,23 @@ export const InputHoldSchema = z.strictObject({
 
 const FieldLabelSchema = z.string().trim().min(1).max(60);
 
+/**
+ * WHAT ONE SECRET ROW CAME TO. `saved`: a new secret was written. `replaced`: the owner ticked "replace" and an existing
+ * one was overwritten. `not_given`: the owner left the box empty. `refused`: it was not written, and `sentence` says why in a
+ * fixed sentence that carries no value and none of the ferret's words. A `saved` or `replaced` row is never written again.
+ */
+export const SECRET_ROW_STATUSES = ['saved', 'replaced', 'not_given', 'refused'] as const;
+export const SecretRowResultSchema = z
+  .strictObject({
+    id: InputFieldIdSchema,
+    status: z.enum(SECRET_ROW_STATUSES),
+    sentence: z.string().trim().min(1).max(240).optional(),
+  })
+  .refine(result => (result.status === 'refused') === (result.sentence !== undefined), {
+    message: 'only a refused row says why',
+  });
+export type SecretRowResult = z.infer<typeof SecretRowResultSchema>;
+
 /** One value a card asks for, as the ferret raises it (today's `InputFieldRaiseSchema`). */
 export const InputFieldRaiseSchema = z.strictObject({
   id: InputFieldIdSchema,
@@ -112,14 +136,26 @@ export type InputFieldRaise = z.infer<typeof InputFieldRaiseSchema>;
 
 export const InputSubmitModeSchema = z.enum(['agent', 'offer-owner', 'owner-default']);
 
-/**
- * Exactly what a ferret may say when it raises a request: nothing in it was observed (today's `InputRaiseSchema`,
- * field for field). `secretHint`, `factor` and `source` are Accounts' ids, carried opaque here (a core contract never
- * imports a plugin's); Accounts parses them and they are only ever HINTS.
- */
-export const InputRaiseSchema = z
-  .strictObject({
-    target: InputTargetSchema,
+/** The parts of a raise whose shape does not depend on the target (a loose view, so both raise schemas share one rule). */
+interface RaiseParts {
+  readonly sensitivity?: unknown;
+  readonly fields?: readonly { readonly id: string }[];
+}
+
+/** What is wrong with an ORDINARY raise (one value, or several fields): the rule the release before many secrets had. */
+function ordinaryProblems(raise: RaiseParts): { readonly message: string; readonly path?: string[] }[] {
+  const problems: { message: string; path?: string[] }[] = [];
+  if ((raise.sensitivity === undefined) === (raise.fields === undefined))
+    problems.push({ message: 'name the sensitivity of one value, or the fields of several' });
+  const ids = (raise.fields ?? []).map(field => field.id);
+  if (new Set(ids).size !== ids.length) problems.push({ path: ['fields'], message: 'each field needs its own id' });
+  return problems;
+}
+
+/** The shape of a raise for one target schema (the same keys, in the same order, for the ordinary and the full one). */
+const raiseShape = <T extends z.ZodType>(target: T) =>
+  z.strictObject({
+    target,
     prompt: z.string().trim().min(1).max(INPUT_PROMPT_MAX_LENGTH),
     sensitivity: InputSensitivitySchema.optional(),
     fields: z.array(InputFieldRaiseSchema).min(1).max(INPUT_MAX_FIELDS).optional(),
@@ -134,22 +170,44 @@ export const InputRaiseSchema = z
     secretHint: z.string().min(1).max(128).optional(),
     factor: z.string().min(1).max(128).optional(),
     source: z.strictObject({ kind: z.literal('sealed'), name: z.string().min(1).max(64) }).optional(),
-  })
-  .superRefine((raise, context) => {
-    if ((raise.sensitivity === undefined) === (raise.fields === undefined))
-      context.addIssue({ code: 'custom', message: 'name the sensitivity of one value, or the fields of several' });
-    const ids = (raise.fields ?? []).map(field => field.id);
-    if (new Set(ids).size !== ids.length)
-      context.addIssue({ code: 'custom', path: ['fields'], message: 'each field needs its own id' });
   });
+
+/**
+ * Exactly what a ferret may say when it raises an ORDINARY request: nothing in it was observed (today's `InputRaiseSchema`,
+ * field for field). `secretHint`, `factor` and `source` are Accounts' ids, carried opaque here (a core contract never
+ * imports a plugin's); Accounts parses them and they are only ever HINTS. The stored ordinary record holds exactly this.
+ */
+export const OrdinaryRaiseSchema = raiseShape(OrdinaryTargetSchema).superRefine((raise, context) => {
+  for (const problem of ordinaryProblems(raise)) context.addIssue({ code: 'custom', ...problem });
+});
+
+/** What a ferret may say when it raises ANY request: the ordinary one, or a card of many secrets. */
+export const InputRaiseSchema = raiseShape(InputTargetSchema).superRefine((raise, context) => {
+  if (raise.target.kind === 'secrets') {
+    // The rows ARE the fields of a many-secrets card: nothing else names a value, a sensitivity or a paste.
+    if (raise.sensitivity !== undefined || raise.fields !== undefined || raise.source !== undefined)
+      context.addIssue({
+        code: 'custom',
+        message: 'a many-secrets request names its rows in the target, nothing else',
+      });
+    const problem = secretRowsProblem(raise.target.rows);
+    if (problem !== undefined) context.addIssue({ code: 'custom', path: ['target', 'rows'], message: problem });
+    return;
+  }
+  for (const problem of ordinaryProblems(raise)) context.addIssue({ code: 'custom', ...problem });
+});
 export type InputRaise = z.infer<typeof InputRaiseSchema>;
 
-/** `state/vault/input-requests/<id>.json`: the request without any value (values are RAM only). */
+/**
+ * `state/vault/input-requests/<id>.json`: an ORDINARY request without any value (values are RAM only). FORMAT 1, exactly as
+ * the release before many secrets wrote it (its line in config/store-schemas.tsv is the proof): a step back to that release
+ * reads every file here. A card of many secrets is never written in this folder.
+ */
 export const InputRequestRecordSchema = z.strictObject({
   format: z.literal(1),
   id: InputRequestIdSchema,
   ferret: z.string().min(1).max(128),
-  raise: InputRaiseSchema,
+  raise: OrdinaryRaiseSchema,
   state: InputRequestStateSchema,
   reason: InputReasonSchema.optional(),
   raisedAt: InstantSchema,
@@ -165,7 +223,33 @@ export const InputRequestRecordSchema = z.strictObject({
     })
     .optional(),
 });
-export type InputRequestRecord = z.infer<typeof InputRequestRecordSchema>;
+
+/**
+ * `state/vault/input-set-requests/<id>.json`: the record of a card of many secrets: the ordinary record's keys, a raise that
+ * may name rows, and what each row came to so far (statuses only, never a value; it survives a restart).
+ */
+export const InputSetRecordSchema = z.strictObject({
+  format: z.literal(1),
+  id: InputRequestIdSchema,
+  ferret: z.string().min(1).max(128),
+  raise: InputRaiseSchema,
+  state: InputRequestStateSchema,
+  reason: InputReasonSchema.optional(),
+  results: z.array(SecretRowResultSchema).max(INPUT_MAX_SECRET_ROWS).optional(),
+  raisedAt: InstantSchema,
+  expiresAt: InstantSchema,
+  card: z
+    .strictObject({
+      id: z.string().regex(/^A[1-9][0-9]*$/u),
+      generation: z.number().int().min(0).max(15),
+      title: z.string(),
+      ask: z.string(),
+      blocking: z.boolean(),
+    })
+    .optional(),
+});
+/** A stored request of either kind (the ordinary record is one of these). */
+export type InputRequestRecord = z.infer<typeof InputSetRecordSchema>;
 
 export const InputRequestFiles = defineState({
   name: 'input-requests',
@@ -173,6 +257,22 @@ export const InputRequestFiles = defineState({
   store: 'json',
   format: 1,
   schema: InputRequestRecordSchema,
+  mode: 0o600,
+});
+
+/**
+ * `state/vault/input-set-requests/<id>.json`: the records of the cards of many secrets, KEPT APART from `input-requests/`.
+ * A build that does not know this target kind lists and reads only `input-requests/`, so a home that holds an open card of rows
+ * never makes it fail closed on a record it cannot read: such a card is simply not its own (the one-folder promise of the
+ * stored shape, owner-ordered MUST 4 of the security read).
+ */
+export const InputSetFiles = defineState({
+  name: 'input-set-requests',
+  path: 'input-set-requests/*.json',
+  store: 'json',
+  format: 1,
+  maxBytes: 256 * 1024,
+  schema: InputSetRecordSchema,
   mode: 0o600,
 });
 

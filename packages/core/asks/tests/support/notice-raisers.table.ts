@@ -104,6 +104,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   'packages/core/vault/daemon/adapters/inputs/asks.ts': {
     tests: ['packages/core/vault/tests/integration/daemon/inputs/asks-sweep-race.test.ts'],
   },
+  'packages/core/vault/daemon/lib/inputs/secret-set.ts': {
+    tests: ['packages/core/vault/tests/unit/daemon/inputs/notice-words.test.ts'],
+  },
   'packages/core/vault/daemon/lib/inputs/service.ts': {
     tests: ['packages/core/vault/tests/unit/daemon/inputs/notice-words.test.ts'],
   },
@@ -219,6 +222,11 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/accounts/daemon/lib/secure-copy/tools.ts`]: {
     to: `${P}plugins/accounts/daemon/lib/secure-copy/account-saves.ts`,
     reason: 'hands a copy-save ask to CopyAccountSaves, which words it',
+  },
+  [`${P}core/vault/daemon/lib/runtime/tools/input-wait.ts`]: {
+    to: `${P}core/vault/daemon/lib/inputs/secret-set.ts`,
+    reason:
+      'secret_request hands the raise to the input service; the words of a request of many secrets are made in secret-set.ts',
   },
   [`${P}plugins/accounts/daemon/rules.ts`]: {
     to: `${P}plugins/accounts/daemon/lib/sign-in-approval/asks.ts`,

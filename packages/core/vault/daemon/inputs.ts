@@ -10,6 +10,7 @@ import {
   InputSecureCopies,
   type InputTargetAdapter,
   InputRequestFiles,
+  InputSetFiles,
   InputTargets,
   PHONE_APPROVAL_KEY,
   type PhoneApprovalProvider,
@@ -104,7 +105,7 @@ export interface Inputs {
   /** The owner's input routes, by the keys `manifest.ts` declares: Vault's build spreads them into its `routes`. */
   readonly routes: ReturnType<typeof inputRequestRoutes>;
   /** The agent tools, by the names `manifest.ts` declares (`input_wait`): spread into Vault's `tools`. */
-  readonly tools: { readonly input_wait: ToolHandler };
+  readonly tools: { readonly input_wait: ToolHandler; readonly secret_request: ToolHandler };
   /** The kernel-bound `InputHolds` Vault provides as `inputHolds`. */
   readonly holds: BoundInputHolds;
   /** Reads the owner's dismissals of an input card, from a durable cursor: at boot and on every wake-up from Asks. Never throws. */
@@ -303,10 +304,14 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
 
 async function ferretsWithRequests(state: InputsContext['kernel']['state']): Promise<readonly string[]> {
   const ferrets: string[] = [];
-  for (const name of await state.list(InputRequestFiles)) {
-    const read = await state.read(InputRequestFiles, name);
-    if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
-    ferrets.push(read.value.ferret);
+  // The ordinary records and the records of requests of many secrets (kept apart): one walk over both folders. Both records
+  // carry the same `ferret`, which is all this reads; each def parses its own folder's files.
+  for (const files of [InputRequestFiles, InputSetFiles] as const) {
+    for (const name of await state.list(files)) {
+      const read = await state.read(files as typeof InputSetFiles, name);
+      if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
+      ferrets.push(read.value.ferret);
+    }
   }
   return ferrets;
 }

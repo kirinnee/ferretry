@@ -30,6 +30,7 @@ const declared = everyDeclared.filter(tool => !PUMP_ONLY.includes(tool.name));
  */
 const NO_MANIFEST_INPUT = [
   'input_wait',
+  'secret_request',
   'account_hint',
   'sign_in',
   'account_propose',

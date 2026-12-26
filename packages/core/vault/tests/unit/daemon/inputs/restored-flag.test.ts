@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { JobSpec } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { InputAnswersCursorFile, InputRequestFiles } from '../../../../contract/index.ts';
+import { InputAnswersCursorFile, InputRequestFiles, InputSetFiles } from '../../../../contract/index.ts';
 import { buildInputs, type InputsContext } from '../../../../daemon/inputs.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 
@@ -15,7 +15,7 @@ const clock = { now: () => 1_000_000, nowMs: () => 1_000_000, sleep: async () =>
 
 function world(options: { failRestore?: boolean } = {}) {
   const folder = new MemoryStateFolder();
-  const real = folder.port([InputRequestFiles, InputAnswersCursorFile]);
+  const real = folder.port([InputRequestFiles, InputSetFiles, InputAnswersCursorFile]);
   const store = new StubAsksV2Store();
   const view = store.view('vault');
   const reads = { answers: 0 };

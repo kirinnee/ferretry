@@ -66,6 +66,12 @@ fy secret rm STRIPE_KEY --project <project-id>
   The caller never supplies its own project. A ferret outside any project (`unfiled`), one Ferrets does not hold (an
   archived record has left memory), an unreadable answer or no Ferrets at all reaches **the machine's secrets only** —
   never another project's.
+- **A ferret may ASK for typed secrets, many at once.** `secret_request` raises ONE input request of up to 12 rows (secret rows the owner types,
+  ordinary rows the ferret reads): the value goes from the owner's box straight to the Vault, one write per row, and **no route, result,
+  journal event, audit line, message or log carries it**. The owner can leave a row empty, must tick "Replace it" per row that would
+  overwrite, and sees where each applies; a typed secret has no host limit until the owner sets one. The ferret learns names and statuses
+  only; it can then **use** a saved name as `${secret:NAME}` but never read it, and the request says so in those words. The contract is
+  [input requests](input-requests.md#typed-secrets-and-ordinary-rows-on-one-request).
 - **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
   `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
   (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
