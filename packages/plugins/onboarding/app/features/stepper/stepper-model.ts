@@ -14,11 +14,19 @@ export const STEP_IDS = ['pair', 'passkey', 'name', 'setup', 'project'] as const
 type StepperStepId = (typeof STEP_IDS)[number];
 
 const STEP_TITLES: Readonly<Record<StepperStepId, string>> = {
-  pair: 'Pair',
+  pair: 'Paired',
   passkey: 'Passkey',
   name: 'Name',
   setup: 'Setup',
   project: 'Project',
+};
+
+/** The one short sentence under the step to do now (a card only; "Paired" and the unknown need none). */
+export const STEP_SENTENCES: Readonly<Partial<Record<StepperStepId, string>>> = {
+  passkey: 'So only you can open this computer from here.',
+  name: 'What this computer is called on your devices.',
+  setup: 'Choose your coding agents and sign in.',
+  project: 'Where your first ferret works.',
 };
 
 /** What each fact says; `pair` is not here: a machine this page is drawn for is paired by definition. */
@@ -75,6 +83,31 @@ export const hasOpenStep = (steps: readonly StepperStep[]): boolean => steps.som
  */
 export const hasKnownOpenStep = (steps: readonly StepperStep[]): boolean =>
   steps.some(step => (step.state === 'current' || step.state === 'next') && step.locked !== true);
+
+/**
+ * Whether the steps hold the page ALONE (the card): only while Setup itself is open, or not known yet. A passkey, a name or a project
+ * left, with Setup done, is a line over Home, and Home stays whole.
+ */
+export const holdsPage = (steps: readonly StepperStep[]): boolean =>
+  hasOpenStep(steps) && steps.find(step => step.id === 'setup')?.state !== 'done';
+
+/** What the line over Home says for the step to do now: how to say it, and (on a screen with room) why. */
+const LINE_STEP: Readonly<Partial<Record<StepperStepId, { readonly say: string; readonly why: string }>>> = {
+  passkey: { say: 'add a passkey', why: 'so only you can open this computer from here' },
+  name: { say: 'name this computer', why: 'so you can tell it apart on your devices' },
+  setup: { say: 'finish setup', why: 'choose your coding agents and sign in' },
+  project: { say: 'add a project', why: 'where your first ferret works' },
+};
+
+/** "Last step: add a passkey" (and the reason after a comma where there is room), or "2 steps left: add a passkey". */
+export const lineWords = (steps: readonly StepperStep[], withReason: boolean): string => {
+  const left = steps.filter(step => step.state === 'current' || step.state === 'next').length;
+  const current = steps.find(step => step.state === 'current');
+  const words = current === undefined ? undefined : LINE_STEP[current.id];
+  const head = left === 1 ? 'Last step' : `${String(left)} steps left`;
+  if (words === undefined) return head;
+  return `${head}: ${words.say}${withReason ? `, ${words.why}` : ''}`;
+};
 
 /** Every step is known and done: the moment the stepper may be dismissed (or goes away by itself). */
 export const allDone = (steps: readonly StepperStep[]): boolean => steps.every(step => step.state === 'done');

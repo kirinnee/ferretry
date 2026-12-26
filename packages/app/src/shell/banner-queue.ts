@@ -234,6 +234,16 @@ export function useBanner(
   return { turn: wants && queue.current(daemon, id) === id, dismissed, dismiss, restore };
 }
 
+/**
+ * The banner whose turn it is on this machine (none while setup holds the page), without asking for a turn: a LINE on the computer's first
+ * page that says what a banner says (the passkey) reads it to give way to the banner, never to say it twice.
+ */
+export function useCurrentBanner(daemon: string | undefined): BannerId | undefined {
+  const queue = useContext(BannerQueueContext);
+  useSyncExternalStore(queue.subscribe, queue.version, queue.version);
+  return queue.current(daemon);
+}
+
 /** The panel (`<plugin>.<panel>`) holding this machine's page for setup, if any; the machine's home draws only that one. */
 export function useSetupHolder(daemon: string | undefined): string | undefined {
   const queue = useContext(BannerQueueContext);

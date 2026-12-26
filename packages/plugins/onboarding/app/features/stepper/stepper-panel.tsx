@@ -9,6 +9,7 @@ import {
   useEveryDaemon,
   useOptionalRouter,
   useScreenHref,
+  useCurrentBanner,
   useSetupHold,
 } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -63,9 +64,14 @@ export function createStepperPanel(client: PluginClient) {
           return undefined;
       }
     }, [daemon, current, row, router, screenHref]);
-    // While setup is open this rail HOLDS the machine's page: it is all the page draws, and no banner shows (`@ferretry/app`).
-    useSetupHold(daemon, STEPPER_PANEL, reading.open);
+    // While Setup itself is open the steps HOLD the machine's page: they are all the page draws, and no banner shows (`@ferretry/app`).
+    // Setup done, the steps left stand as one line over Home, which is whole.
+    useSetupHold(daemon, STEPPER_PANEL, reading.holds);
+    // The line gives way to the bar that asks for the same passkey (a locked machine, a part of a page that wants a confirmation): never both.
+    const showing = useCurrentBanner(daemon);
+    const barAsks = showing === 'unlock' || showing === 'confirm' || showing === 'passkey';
     if (daemon === undefined || !reading.visible || reading.steps === undefined) return null;
+    if (!reading.holds && barAsks && current?.id === 'passkey') return null;
     return <StepperView action={action} onDismiss={reading.dismiss} onSkip={reading.skip} steps={reading.steps} />;
   };
 }
