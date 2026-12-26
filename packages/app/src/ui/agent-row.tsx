@@ -64,13 +64,15 @@ export interface AgentRowProps {
   readonly model?: string | undefined;
   /** What the row needs from the person, in one short line ("Signed out"); drawn in the warning tone after line two. */
   readonly problem?: string | undefined;
+  /** One quiet word that stands after the account ("Default"). */
+  readonly quiet?: string | undefined;
   /** The button of the row ("Open"). */
   readonly action?: ReactNode;
   /** Indented under its agent (the list of agents), or flush (a page that holds only these). */
   readonly nested?: boolean;
 }
 
-export function AgentRow({ cliName, agent, account, model, problem, action, nested = true }: AgentRowProps) {
+export function AgentRow({ cliName, agent, account, model, problem, action, nested = true, quiet }: AgentRowProps) {
   const second = [agent, account].filter((part): part is string => part !== undefined && part !== '').join(' · ');
   return (
     <div className={cn('fy-agent-row', nested && 'fy-agent-row--nested')} data-agent-row={cliName}>
@@ -81,6 +83,7 @@ export function AgentRow({ cliName, agent, account, model, problem, action, nest
         </div>
         <div className="fy-agent-row__second">
           <span>{second}</span>
+          {quiet === undefined ? null : <span className="fy-agent-row__quiet">{quiet}</span>}
           {problem === undefined ? null : <span className="fy-agent-row__problem">{problem}</span>}
         </div>
       </div>

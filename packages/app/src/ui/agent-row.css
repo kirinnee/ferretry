@@ -92,6 +92,9 @@
   font-size: max(12px, var(--text-sm));
   overflow-wrap: anywhere;
 }
+.fy-agent-row__quiet::before {
+  content: ' · ';
+}
 .fy-agent-row__problem {
   margin-left: 8px;
   color: var(--warn);

@@ -297,7 +297,7 @@ export function AddRuntimeForm({
         <ActionRow
           secondary={
             <Button type="button" variant="secondary" data-add-runtime-finish="" onClick={() => onMade(made)}>
-              Back to Coding agents
+              Back to Runtimes
             </Button>
           }
           primary={
@@ -477,7 +477,7 @@ export function AddRuntimeForm({
                 />
                 {taken ? (
                   <p className="m-0 text-ui text-err" id={`${id}-taken`} role="alert" data-add-runtime-name-taken="">
-                    {typed} is already the name of another coding agent.
+                    {typed} is already the name of another runtime.
                   </p>
                 ) : null}
               </Field>
@@ -553,7 +553,7 @@ export function AddRuntimeForm({
             busy={changes.busy}
             busyLabel="Adding…"
             refusal={changes.refusal}
-            submitLabel={`Add ${agentLabel ?? ''}`.trim()}
+            submitLabel="Add runtime"
             disabled={!ready || !online}
             onSubmit={() => void create()}
             answerRow
@@ -589,9 +589,9 @@ export function AddRuntime({ onFinish, ...form }: AddRuntimeProps) {
           onClick={onFinish}
         >
           <ChevronLeft size={16} aria-hidden="true" />
-          Coding agents
+          Runtimes
         </Button>
-        <h3 className="m-0 mt-2 text-title font-semibold text-fg">Add a coding agent</h3>
+        <h3 className="m-0 mt-2 text-title font-semibold text-fg">Add runtime</h3>
       </div>
       <AddRuntimeForm {...form} onMade={onFinish} onCancel={onFinish} />
     </div>

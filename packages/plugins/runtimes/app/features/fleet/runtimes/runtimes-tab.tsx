@@ -183,7 +183,7 @@ function RuntimePage({
           onClick={onBack}
         >
           <ChevronLeft size={16} aria-hidden="true" />
-          Coding agents
+          Runtimes
         </Button>
         {renaming ? (
           <div className="mt-2">
@@ -530,13 +530,13 @@ export function RuntimesTab({
   if (machine !== null && !machine.setUp && !adding && addFor === undefined)
     return (
       <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-not-set-up="">
-        <h3 className="m-0 text-row font-semibold text-fg">No coding agents on {machineName} yet</h3>
+        <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
         <p className="m-0 text-cell leading-base text-muted">
           Finish setting it up above to bring in your Claude Code and Codex setup. Every account that is ready gets a
           coding agent by itself.
         </p>
         <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-          Add a coding agent
+          Add runtime
         </Button>
       </div>
     );
@@ -547,7 +547,7 @@ export function RuntimesTab({
         {state.sentence}
       </p>
     ) : (
-      <Loading kind="page" label={`Reading the coding agents on ${machineName}…`} />
+      <Loading kind="page" label={`Reading the runtimes on ${machineName}…`} />
     );
 
   if (adding || addFor !== undefined)
@@ -653,7 +653,7 @@ export function RuntimesTab({
       ) : null}
       {detail === null ? null : (
         <p role="status" className="m-0 text-cell text-warn" data-runtime-missing="">
-          That coding agent is not on {machineName} any more.
+          That runtime is not on {machineName} any more.
         </p>
       )}
       <p className="m-0 text-ui text-muted" data-agents-about="">

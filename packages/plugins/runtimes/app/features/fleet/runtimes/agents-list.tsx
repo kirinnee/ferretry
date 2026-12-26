@@ -32,7 +32,7 @@ export interface AgentsListProps {
 /** "Add" is one more; an agent with no account yet asks for one: the way it takes (its own sign-in, or a key), in one or two words. */
 const addWordOf = (group: AgentGroup, way: ToolWay | undefined): string =>
   group.accounts > 0 || way === undefined || way.action === 'machine'
-    ? 'Add'
+    ? 'Add runtime'
     : way.action === 'add-key'
       ? 'Add key'
       : 'Sign in';
@@ -66,6 +66,7 @@ function Group({ group, list }: { group: AgentGroup; list: AgentsListProps }): R
           agent={group.label}
           account={list.accountOf(row)}
           model={runtimeModelWords(row.runtime)}
+          quiet={row.isDefault && row.runtime.disabled === undefined ? 'Default' : undefined}
           problem={row.runtime.disabled !== undefined ? 'Switched off' : row.missing?.sentence}
           action={
             <a
@@ -86,7 +87,7 @@ function Group({ group, list }: { group: AgentGroup; list: AgentsListProps }): R
 export function AgentsList(props: AgentsListProps) {
   const groups = agentGroups(props.machine, props.rows, props.accountsOf);
   return (
-    <ul className="kt-panel fy-agents-list" aria-label="Coding agents">
+    <ul className="kt-panel fy-agents-list" aria-label="Runtimes">
       {groups.map(group => (
         <Group key={group.harness} group={group} list={props} />
       ))}

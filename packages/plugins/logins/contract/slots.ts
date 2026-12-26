@@ -87,16 +87,19 @@ export interface WorksWithSlotProps {
   readonly loginId?: string;
   /** What the page calls the account. */
   readonly name?: string;
+  /** The agents to OFFER newly (the daemon's `offeredFor`, narrower than `harnesses`); absent: `harnesses` is what is offered. */
+  readonly offeredFor?: readonly string[];
 }
 
 export function isWorksWithSlotProps(props: unknown): props is WorksWithSlotProps {
   if (typeof props !== 'object' || props === null) return false;
-  const { harnesses, loginId, name } = props as Record<string, unknown>;
+  const { harnesses, loginId, name, offeredFor } = props as Record<string, unknown>;
   return (
     Array.isArray(harnesses) &&
     harnesses.every(each => typeof each === 'string') &&
     (loginId === undefined || typeof loginId === 'string') &&
-    (name === undefined || typeof name === 'string')
+    (name === undefined || typeof name === 'string') &&
+    (offeredFor === undefined || (Array.isArray(offeredFor) && offeredFor.every(each => typeof each === 'string')))
   );
 }
 
