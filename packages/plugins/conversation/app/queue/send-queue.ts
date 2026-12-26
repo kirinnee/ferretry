@@ -131,6 +131,7 @@ export const readFerretQueue = async (client: QueueClient, ferretId: string): Pr
 
 /** The queue message states that mean the agent has the message. */
 const isQueueArrived = (state: QueuedMessage['state']): boolean => state === 'delivered' || state === 'read';
+const isQueueWaiting = (state: QueuedMessage['state']): boolean => state === 'queued' || state === 'typing';
 
 const viewOf = (message: QueuedForPage): QueueView => ({
   state: message.state,
@@ -221,9 +222,7 @@ const joinedRow = (
   const row = revived(held, message, takenBack);
   const view: QueueView = {
     ...viewOf(message),
-    ...(isOwnSpoken(message) && (message.state === 'queued' || message.state === 'typing')
-      ? { saidAt: message.enqueuedAt }
-      : {}),
+    ...(isOwnSpoken(message) && (isQueueWaiting(message.state) || isQueueArrived(message.state)) ? { saidAt: message.enqueuedAt } : {}),
   };
   const fate = joinedFate(row, message.state);
   if (fate === 'delivered') {
