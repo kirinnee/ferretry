@@ -575,6 +575,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         names => events.publish(RuntimesChanged, { runtimes: [...names], profiles: [], modelSets: [] }),
         ctx.kernel.log,
       );
+      // What the views can have read already is the baseline: a login added before the first publish is told too.
+      void told.after();
       const fromFiles = fleetFromFiles({
         republish: async () => {
           watchOwners();
