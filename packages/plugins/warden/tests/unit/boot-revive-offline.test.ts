@@ -4,9 +4,15 @@ import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { StateBootRecovery } from '../../daemon/adapters/boot-recovery.ts';
 import { WARDEN_BOOT_RECOVERY } from '../../contract/boot-recovery.ts';
 import { WardenReviveService, type WardenRevivePorts } from '../../daemon/lib/revive-service.ts';
+import {
+  WardenLeadTeller,
+  type LeadRequest,
+  type LeadToldMemory,
+  type WardenLeadTellerPorts,
+} from '../../daemon/lib/lead-teller.ts';
+import { session } from './sweep-harness.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../daemon/lib/protocol.ts';
 import { EMPTY_REVIVE_STATE, type ReviveState } from '../../daemon/lib/revive.ts';
-import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { fakeKernel } from '../support/kernel.ts';
 
@@ -151,7 +157,7 @@ test('BOOT: a ferret that waits after a restart because the internet is down is 
   });
   expect(words).toHaveLength(1);
   expect(JSON.stringify(words[0]?.cause)).toContain('internet_down');
-  expect(words[0]?.ownerFallback).toBe(false);
+  expect(words[0]?.leadOnly).toBe(true);
   expect(rows.filter(row => row.includes('waits because'))).toHaveLength(1);
   expect(rows.join('\n')).toContain('Ended when the computer restarted at');
   expect(rows.join('\n')).not.toContain('Crashed');
@@ -162,6 +168,7 @@ test('BOOT: a ferret that waits after a restart because the computer is busy is 
   const { words, rows } = await heldLooks({ startsHeld: () => true, startsHeldWhy: () => 'machine load holds starts' });
   expect(words).toHaveLength(1);
   expect(JSON.stringify(words[0]?.cause)).toContain('machine_busy');
+  expect(words[0]?.leadOnly).toBe(true);
   expect(rows.join('\n')).toContain('waits because the computer is busy');
 });
 
@@ -183,7 +190,7 @@ test('BOOT: when the Auto-resume switch cannot be read the owed ferret is told o
   const said = [...w.sends.entries()].filter(([key]) => key.endsWith('@switch-unreadable'));
   expect(said).toHaveLength(1);
   expect(JSON.stringify(said[0]?.[1].cause)).toContain('Auto-resume switch could not be read');
-  expect(said[0]?.[1].ownerFallback).toBe(false);
+  expect(said[0]?.[1].leadOnly).toBe(true);
   expect(w.starts).toEqual([]);
   expect((await w.rows()).map(row => row.phase)).toEqual(['owed']);
   readable = true;
@@ -197,4 +204,112 @@ test('BOOT: a switch that is read as off tells nobody that it could not be read'
   await w.run();
   expect([...w.sends.keys()].filter(key => key.endsWith('@switch-unreadable'))).toEqual([]);
   expect(await w.rows()).toEqual([]);
+});
+
+/** The REAL lead teller behind the lead port: what reached a lead, and what reached the owner's list. */
+function realTeller(w: Awaited<ReturnType<typeof world>>, fleet: () => readonly WardenSessionView[]) {
+  const nudges: string[] = [];
+  const notes: string[] = [];
+  let stored: unknown;
+  const ports: WardenLeadTellerPorts = {
+    mask: async text => text,
+    fleet: async () => fleet(),
+    nudge: async lead => {
+      nudges.push(lead);
+    },
+    noteOwner: async notice => {
+      notes.push(notice.sessionId);
+      return 'created';
+    },
+    memory: {
+      read: async () => stored,
+      write: async (memory: LeadToldMemory) => {
+        stored = memory;
+      },
+    },
+    journal: { record: () => {} },
+    nowMs: () => NOW,
+  };
+  const teller = new WardenLeadTeller(ports);
+  (w.ports as { lead: WardenRevivePorts['lead'] }).lead = async request => {
+    const outcome = await teller.tell(request);
+    if (outcome === 'pending') await teller.reconcile();
+    return outcome;
+  };
+  return { nudges, notes };
+}
+
+/** What the teller sees: each ferret as a failed child, with or without a live lead. */
+const tellerFleet = (ids: readonly string[], lead?: string): readonly WardenSessionView[] => [
+  ...ids.map(id => {
+    const base = session({ id, status: 'failed', mode: 'auto' });
+    return { ...base, config: { ...base.config, agent: 'a', ...(lead === undefined ? {} : { parent: lead }) } };
+  }),
+  ...(lead === undefined ? [] : [session({ id: lead, status: 'running', mode: 'auto' })]),
+];
+
+const HOLDS: Record<string, Holds> = {
+  'the internet is down': {
+    startsHeld: () => true,
+    startsOffline: () => true,
+    startsHeldWhy: () => 'the internet is down',
+  },
+  'the computer is busy': { startsHeld: () => true, startsHeldWhy: () => 'machine load holds starts' },
+};
+
+for (const [name, holds] of Object.entries(HOLDS))
+  test(`BOOT, real lead teller: two ferrets with no lead after a restart, held because ${name}, give the owner nothing`, async () => {
+    const w = await world(['a', 'b']);
+    Object.assign(w.ports, holds);
+    const told = realTeller(w, () => tellerFleet(['a', 'b']));
+    const service = w.mount();
+    const rows: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const result = await w.run(service, [...w.current.values()], NOW + i * 60_000);
+      rows.push(...result.actions.map(action => action.detail ?? ''));
+    }
+    expect(told.notes).toEqual([]);
+    expect(told.nudges).toEqual([]);
+    expect(rows.filter(row => row.includes('waits because'))).toHaveLength(2);
+    expect(w.starts).toEqual([]);
+  });
+
+test('BOOT, real lead teller: a ferret with a live lead is told once while the computer is busy', async () => {
+  const w = await world();
+  Object.assign(w.ports, HOLDS['the computer is busy']);
+  const told = realTeller(w, () => tellerFleet(['a'], 'boss'));
+  const service = w.mount();
+  for (let i = 0; i < 5; i++) await w.run(service, [...w.current.values()], NOW + i * 60_000);
+  expect(told.nudges).toEqual(['boss']);
+  expect(told.notes).toEqual([]);
+});
+
+test('BOOT, real lead teller: two ferrets with no lead and an unreadable switch give the owner nothing, and the rows say it', async () => {
+  const w = await world(['a', 'b']);
+  (w.ports as { autoResume: WardenRevivePorts['autoResume'] }).autoResume = async () => {
+    throw new Error('the switch could not be read');
+  };
+  const told = realTeller(w, () => tellerFleet(['a', 'b']));
+  const service = w.mount();
+  const rows: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const result = await w.run(service, [...w.current.values()], NOW + i * 60_000);
+    rows.push(...result.actions.map(action => action.detail ?? ''));
+  }
+  expect(told.notes).toEqual([]);
+  expect(told.nudges).toEqual([]);
+  expect(rows.filter(row => row.includes('switch could not be read'))).toHaveLength(2);
+  expect(w.starts).toEqual([]);
+});
+
+test('BOOT, real lead teller: a ferret with a live lead hears an unreadable switch once', async () => {
+  const w = await world();
+  (w.ports as { autoResume: WardenRevivePorts['autoResume'] }).autoResume = async () => {
+    throw new Error('the switch could not be read');
+  };
+  const told = realTeller(w, () => tellerFleet(['a'], 'boss'));
+  const service = w.mount();
+  for (let i = 0; i < 3; i++) await w.run(service, [...w.current.values()], NOW + i * 60_000);
+  expect(told.nudges).toEqual(['boss']);
+  expect(told.notes).toEqual([]);
 });

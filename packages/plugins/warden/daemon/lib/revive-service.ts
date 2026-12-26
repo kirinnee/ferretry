@@ -305,8 +305,19 @@ export class WardenReviveService {
           if (row.phase !== 'owed' || revive.refused[said] !== undefined) continue;
           revive = { ...revive, refused: { ...revive.refused, [said]: at } };
           // Written down first: a daemon that stops between the two says it at most once, never twice.
-          await persist(revive, []);
-          none = { ...none, revive };
+          // The one row in Recent actions: a ferret with no live lead is told to nobody else.
+          const note: WardenAction = {
+            at,
+            sessionId: row.ferret,
+            action: 'revive',
+            by: 'warden',
+            actor: 'auto',
+            outcome: 'held',
+            detail:
+              'Waits after the computer restarted: the Auto-resume switch could not be read; goes on by itself when it can.',
+          };
+          await persist(revive, [note]);
+          none = { ...none, revive, actions: [...none.actions, note] };
           await this.bootRecovery.switchUnreadable(row);
         }
         input = { ...input, revive };
@@ -659,6 +670,14 @@ export class WardenReviveService {
         outcome.why.code === 'internet_down' ||
         (listed && (outcome.why.code === 'too_old' || outcome.why.code === 'held_too_long')))
         ? { ownerFallback: false }
+        : {}),
+      // After a restart nearly every lead is down too: the held word of a reboot death is for a live lead alone, never an owner
+      // item for each ferret of a thing that goes on by itself. The Recent actions row is what says it to a person. With the internet
+      // down the teller answers "unsent" at once and keeps nothing, so a lead does NOT hear the internet word: only that row says it.
+      ...(subject.cause.kind === 'reboot' &&
+      outcome.status === 'left' &&
+      (outcome.why.code === 'machine_busy' || outcome.why.code === 'internet_down')
+        ? { leadOnly: true as const }
         : {}),
     });
   }

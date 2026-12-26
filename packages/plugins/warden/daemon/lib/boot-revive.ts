@@ -107,7 +107,8 @@ export class BootRevive {
         dying: 'was running when the machine restarted',
         outcome: { status: 'left', why: { code: 'refused', reason: SWITCH_UNREADABLE } },
       },
-      ownerFallback: false,
+      // For the lead alone: a ferret with no live lead (after a restart nearly all) must not become an owner item for a thing that goes on by itself.
+      leadOnly: true,
     });
   }
 
