@@ -275,11 +275,11 @@ describe('ToolsList in the first run', () => {
     // a finished job from an earlier press is not shown again; press, then read the finished one
     await interact(() => lastAct(harness.calls)?.onClick());
     await wait(60);
-    expect(text()).toContain('Did not work');
+    expect(text()).toContain('Not installed');
     expect(text()).toContain('Or run this in your own terminal, then press Try again.');
     expect(text()).toContain('sudo apt-get install -y git');
     const said = harness.calls.findLast(call => call.kind === 'say');
-    expect(said?.kind === 'say' ? said.words?.title : '').toBe('Some tools did not install');
+    expect(said?.kind === 'say' ? said.words?.title : '').toBe('One tool did not install');
     const act = lastAct(harness.calls);
     expect(act?.label).toBe('Try again');
     await interact(() => act?.onClick());
@@ -305,7 +305,12 @@ describe('ToolsList in the first run', () => {
     expect(lastAct(harness.calls)?.label).toBe('Check again');
     expect(lastAct(harness.calls)?.quiet).toBeUndefined();
     const said = harness.calls.findLast(call => call.kind === 'say');
-    expect(said?.kind === 'say' ? said.words?.line : '').toBe('Copy this line and run it in your own terminal.');
+    expect(said?.kind === 'say' ? said.words?.line : '').toMatch(
+      /^Open a terminal on .+ and paste this line, then press Check again\.$/,
+    );
+    // the missing tool is named above the line, with what it is for, as a list without tick boxes
+    expect(text()).toContain('what tmux is for');
+    expect(view.container.querySelector('input[type="checkbox"]')).toBeNull();
     expect(text()).not.toContain('All of them');
     await interact(() => lastAct(harness.calls)?.onClick());
     await wait(20);

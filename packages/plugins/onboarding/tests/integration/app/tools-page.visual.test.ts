@@ -173,7 +173,8 @@ for (const variant of VARIANTS)
       await buttonSays('Try again');
       await tab.waitForTimeout(300);
       const failed = await text(tab);
-      expect(failed.toLowerCase(), 'failed: says which one did not work').toContain('did not work');
+      expect(failed.toLowerCase(), 'failed: says which one did not install').toContain('one tool did not install');
+      expect(failed.toLowerCase(), 'failed: the row says Not installed').toContain('not installed');
       expect(failed, 'failed: its line for the own terminal').toContain('google-chrome-stable');
       await shot('failed');
 
