@@ -197,6 +197,8 @@ describe('the upload door', () => {
     expect((await uploads.piece('F1', started.uploadId, piece(2 * MIB), 'free')).next).toBe(MIB);
     await uploads.piece('F1', started.uploadId, piece(MIB), 'free');
     await uploads.piece('F1', started.uploadId, piece(2 * MIB), 'free');
+    // An earlier piece sent again after the later ones changes nothing, not even the running hash.
+    expect((await uploads.piece('F1', started.uploadId, piece(0), 'free')).next).toBe(3 * MIB);
     expect((await uploads.how('F1', started.uploadId)).next).toBe(3 * MIB);
     const view = await finishAll(uploads, started.uploadId);
     expect(view.id).toBe(`att_${sha(bytes)}`);
@@ -437,5 +439,18 @@ describe('the upload door', () => {
     expect((await finishAll(uploads, two.uploadId)).id).toBe(view.id);
     expect(await readdir(`${w.folder}/uploads`)).toEqual([]);
     expect((await uploads.list('F1')).length).toBe(1);
+  });
+
+  test('a restart in the middle of the check goes on by the first question of an app, without the daemon being told', async () => {
+    const w = await world(MIB);
+    const bytes = pattern(3 * MIB);
+    const first = w.uploads();
+    const started = await begin(first, bytes);
+    await send(first, started.uploadId, bytes);
+    await first.finish('F1', started.uploadId);
+    const second = w.uploads();
+    expect((await second.how('F1', started.uploadId)).state).toBe('checking');
+    await second.settled(started.uploadId);
+    expect((await second.how('F1', started.uploadId)).state).toBe('done');
   });
 });
