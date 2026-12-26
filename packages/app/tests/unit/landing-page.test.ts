@@ -11,7 +11,7 @@ const css = ['landing.css', 'chapters.css', 'alive.css', 'ui.css']
 describe('the landing page', () => {
   it('links to the real places and keeps the hooks the build and the floating button rely on', () => {
     expect(page).toContain('<a class="brand" href="/?stay"');
-    expect(page.match(/href="\/get-started\/"/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(page.match(/href="\/start"/g)?.length).toBeGreaterThanOrEqual(3);
     expect(page.match(/href="\/app"/g)?.length).toBeGreaterThanOrEqual(2);
     for (const hook of ['href="#main"', 'persistent-start', 'data-hides-start', 'v%FY_RELEASE_VERSION%', '<noscript']) {
       expect(page).toContain(hook);
@@ -76,12 +76,30 @@ describe('the landing page', () => {
     // whitespace between tags is the formatter's business, not the page's
     const tight = page.replace(/\s+>/g, '>').replace(/>\s+</g, '><');
     const row = (title: string): string => tight.split(`<b>${title}</b>`)[1]?.split('</ul>')[0] ?? '';
+    const named = (html: string, name: string): boolean =>
+      html.includes(`alt="${name}"`) || new RegExp(`<span class="nm[^"]*">${name}</span>`).test(html);
     for (const name of ['Claude Code', 'Codex', 'Ferretry’s own agent'])
-      expect(row('Works with'), name).toContain(`<span class="nm">${name}</span>`);
+      expect(named(row('Works with'), name), name).toBe(true);
     for (const early of ['OpenCode', 'GitHub Copilot', 'Kiro', 'Google Antigravity', 'DeepSeek dsh'])
-      expect(row('Early'), early).toMatch(new RegExp(`<span class="nm( tx)?">${early}</span>`));
+      expect(named(row('Early'), early), early).toBe(true);
+    // a name is never printed twice for the same tile: a mark that holds its name has no label under it
+    expect(tight).not.toMatch(
+      /alt="(Claude Code|Codex|Google Antigravity|MiniMax|OpenRouter)"[^>]*><\/span><span class="nm">/,
+    );
     expect(tight).toContain('Names and logos belong to their owners.');
     expect(tight).not.toMatch(/class="chip"/);
+  });
+
+  it('keeps the marks that ask first behind one switch, with the plain name as the default twin', () => {
+    const tight = page.replace(/\s+>/g, '>').replace(/>\s+</g, '><');
+    expect(tight).toMatch(/<section class="logos" data-marks="(on|off)"/);
+    for (const name of ['Codex', 'Kiro']) expect(tight).toContain(`<span class="nm tx pl">${name}</span>`);
+    expect(tight.match(/<li class="[^"]*\bask\b/g)).toHaveLength(2);
+  });
+
+  it('lets a phone show one program at a time in the first segment, with a press and no timer', () => {
+    expect(page).toContain('class="u-switch"');
+    expect(page).toContain('data-show="codex"');
   });
 
   it('says only what 5.0 does today: no big promise, nothing it does not do', () => {
