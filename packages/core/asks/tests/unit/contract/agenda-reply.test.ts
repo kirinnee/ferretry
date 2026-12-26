@@ -133,9 +133,12 @@ describe("readOwnerReply: the ask's own delivery", () => {
     expect(readOwnerReply(text)).toBeUndefined();
   });
 
-  test('a burst with one form it does not know is no card at all', () => {
+  test("words that follow a blank line after the owner's own stay with them, whole", () => {
     const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'host');
-    expect(readOwnerReply(`${first}\n\nand then some other words`)).toBeUndefined();
+    expect(readOwnerReply(`${first}\n\nand then some other words`)?.parts[0]).toMatchObject({
+      choice: 'Blue',
+      words: 'and then some other words',
+    });
   });
 });
 

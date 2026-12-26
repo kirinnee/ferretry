@@ -143,10 +143,6 @@ describe('what stays the chat’s own words', () => {
       'a lead’s act, never the owner’s',
       deliveryText('^A2', 'Pick a size', { effect: 'choose', choice: 'Large' }, 'lead-1'),
     ],
-    [
-      'a burst with a form it does not know',
-      `${deliveryText('^A2', 'Pick a size', { effect: 'choose', choice: 'Large' }, 'host')}\n\nsome other words`,
-    ],
     ['a spoken turn', '(voice) ^A6 blue please'],
   ])('%s', async (_name, text) => {
     const { root } = await draw(text);
