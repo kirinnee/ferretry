@@ -316,7 +316,9 @@ export class DirectRuntimeControlService {
     // A settled id whose change never reached the ferret (a restart the gate refused) must not read as done.
     if (
       (request.action === 'model' && request.model !== undefined && this.#running(view) !== request.model) ||
-      (request.effort !== undefined && recordedEffort(view) !== request.effort)
+      ((request.action === 'model' || request.action === 'effort') &&
+        request.effort !== undefined &&
+        recordedEffort(view) !== request.effort)
     )
       throw new SessionRuntimeError(
         'refused',

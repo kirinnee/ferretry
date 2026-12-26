@@ -284,6 +284,7 @@ describe('a change and straight back', () => {
   it('is judged against what the agent reports, not what was recorded', async () => {
     const w = world();
     w.agentModel = 'beta';
+    w.answer = { kind: 'set', confirmed: { model: 'alpha' } };
     await w.control.control(undefined, 's1', model('alpha'), 'r1');
     expect(w.told).toEqual([{ model: 'alpha' }]);
   });

@@ -10,5 +10,5 @@ export function restartWords(error: SessionMoveError, model: string | undefined)
   const down = error.data?.downgrade;
   return down === undefined
     ? `Ferretry cannot tell whether ${named} can hold this whole chat, so the model was not changed. Choose a model whose size it knows, or start a new ferret on ${named}.`
-    : `${named} holds ${down.targetWindow.toLocaleString('en-US')} tokens and this chat already uses ${down.currentWindow.toLocaleString('en-US')}, so part of it would be cut off and the model was not changed. Choose a model with a larger window, or start a new ferret on ${named}.`;
+    : `${named} holds ${down.targetWindow.toLocaleString('en-US')} tokens, the model this chat runs on holds ${down.currentWindow.toLocaleString('en-US')}. Part of a long chat could be cut off, so nothing was changed. Choose a model with a larger window, or start a new ferret on ${named}.`;
 }

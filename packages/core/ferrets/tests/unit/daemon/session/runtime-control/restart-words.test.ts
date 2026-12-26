@@ -14,7 +14,7 @@ describe('the words of a refused restart', () => {
     );
     const words = restartWords(error, 'gamma');
     expect(words).toBe(
-      'gamma holds 32,000 tokens and this chat already uses 120,000, so part of it would be cut off and the model was not changed. Choose a model with a larger window, or start a new ferret on gamma.',
+      'gamma holds 32,000 tokens, the model this chat runs on holds 120,000. Part of a long chat could be cut off, so nothing was changed. Choose a model with a larger window, or start a new ferret on gamma.',
     );
     expect(words).not.toContain('--');
   });

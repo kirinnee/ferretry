@@ -46,6 +46,8 @@ const NOT_SERVED = [
   'stagesRelaunch',
   'subscriptionRefusal',
   'loginOwnedEnv',
+  // Claude Code is changed through its pane, never through the direct control of an agent with none.
+  'directSwitch',
 ] as const satisfies readonly (keyof Harness)[];
 
 const core = { deps: {} as never, delivered: new Set<string>() } satisfies ClaudeCore;

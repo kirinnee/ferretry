@@ -71,30 +71,36 @@ describe('setOptions when it must not be sent', () => {
     expect((await w.runner.setOptions(FERRET, { model: 'm2' })).kind).toBe('set');
   });
 
-  test('a delivery that waited while the change began is refused, and a held message is not lost', async () => {
-    const { w, handle } = await started({
-      setAnswer: 'echo',
-      setDelayMs: 300,
-      prompts: [[{ end: 'end_turn' }], [{ end: 'end_turn' }]],
-    });
+  test('a change asked while a delivery waits in its beforeWrite is busy, nothing is sent, and the message arrives once', async () => {
+    const { w, handle } = await started({ setAnswer: 'echo', prompts: [[{ end: 'end_turn' }]] });
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
-    // The delivery has passed its idle look and waits in its `beforeWrite`; the change then begins.
-    const waiting = w.runner.deliver(handle, { text: 'first', beforeWrite: async () => await gate }).then(
-      () => 'went',
-      (error: unknown) => String(error),
-    );
+    let wrote = 0;
+    // The delivery has passed its idle look and waits in its `beforeWrite` (where a first turn writes its ledger entry).
+    const delivered = w.runner.deliver(handle, {
+      text: 'first',
+      beforeWrite: async () => {
+        await gate;
+        wrote += 1;
+      },
+    });
+    expect(await w.runner.setOptions(FERRET, { model: 'm2' })).toEqual({ kind: 'busy' });
+    expect(await setCalls(w)).toBe(0);
+    release();
+    expect(await delivered).toBe('turn-started');
+    expect(wrote).toBe(1);
+    await until(async () => (await w.records()).some(record => record.kind === 'user'));
+    expect((await w.records()).filter(record => record.kind === 'user')).toHaveLength(1);
+  });
+
+  test('a message held while the options go through is sent after, never dropped', async () => {
+    const { w } = await started({ setAnswer: 'echo', setDelayMs: 300, prompts: [[{ end: 'end_turn' }]] });
     const change = w.runner.setOptions(FERRET, { model: 'm2' });
     expect(await w.runner.send(FERRET, 'held')).toBe('handed');
-    release();
-    expect(await waiting).toContain('busy');
     expect((await change).kind).toBe('set');
     await until(async () => (await w.records()).some(record => record.kind === 'user' && record.text === 'held'));
-    expect(
-      (await w.records()).filter(record => record.kind === 'user').map(record => (record as { text: string }).text),
-    ).toEqual(['held']);
   });
 
   test('a ferret with no live agent: unavailable', async () => {
@@ -118,7 +124,7 @@ describe('what the agent says about its models', () => {
     expect(models?.available[0]).toEqual({ id: 'm0', name: 'First line' });
     // 200 entries are read; one of them repeats an id and is kept once.
     expect(models?.available.length).toBe(199);
-    expect(new Set(models?.available.map(model => model.id)).size).toBe(models?.available.length);
+    expect(new Set(models?.available.map(model => model.id)).size).toBe(models?.available.length ?? -1);
   });
 
   test('follows a confirmed change, and is absent for an agent that listed none', async () => {

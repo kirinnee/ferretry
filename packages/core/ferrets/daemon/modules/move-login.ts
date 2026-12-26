@@ -101,6 +101,7 @@ export async function moveToLogin(
     requestedModel: request.model,
     ...(request.effort === undefined ? {} : { requestedEffort: request.effort }),
     allowContextDowngrade: request.allowContextDowngrade,
+    ...(request.retune === true ? { retuned: true } : {}),
     source: sourceCatalog,
     target: targetCatalog,
   });

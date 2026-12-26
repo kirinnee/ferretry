@@ -160,6 +160,8 @@ interface Live {
   models: AcpModels | undefined;
   /** True while a live change of options is on its way: a prompt is held as busy until it ends. */
   configuring: boolean;
+  /** A delivery has passed its idle look and is waiting in its `beforeWrite` (it may already have written a ledger entry): a change of options waits. */
+  delivering: boolean;
   /** Resolves once the agent is gone AND every record it asked for is in its file (see `#finish`). */
   readonly ended: Promise<void>;
   readonly end: () => void;
@@ -435,6 +437,7 @@ export class AcpRunner implements Runner, AcpApi {
       prompting: undefined,
       models: undefined,
       configuring: false,
+      delivering: false,
       ended: new Promise<void>(resolve => {
         end = resolve;
       }),
@@ -787,10 +790,15 @@ export class AcpRunner implements Runner, AcpApi {
     if (live.view.phase === 'busy' || live.configuring) throw notReady('busy');
     if (live.held !== undefined) throw notReady('dialog');
     if (delivery.text.trimStart().startsWith('/')) throw new Error('an ACP agent takes no slash commands');
-    await delivery.beforeWrite?.();
-    // A change of options may have begun while the delivery waited: it is refused, not typed into a session being configured.
-    if (live.configuring) throw notReady('busy');
-    this.#startPrompt(live, delivery.text);
+    // Marked under way BEFORE `beforeWrite` (which may write the first turn's ledger entry): a change of options is then refused as busy,
+    // and nothing is refused after the ledger.
+    live.delivering = true;
+    try {
+      await delivery.beforeWrite?.();
+      this.#startPrompt(live, delivery.text);
+    } finally {
+      live.delivering = false;
+    }
     return 'turn-started';
   }
 
@@ -884,6 +892,7 @@ export class AcpRunner implements Runner, AcpApi {
       live.prompting !== undefined ||
       live.queue.length > 0 ||
       live.configuring ||
+      live.delivering ||
       live.replaying
     )
       return { kind: 'busy' };
