@@ -1,10 +1,9 @@
 /**
- * THE FOUR PLACES (docs/agenda.md "The four places"): the tab strip and its counts, Requests opening the shared modal, the Inbox's
- * filters and in-place answers, Topics with counts and a dot, the Log's merge, and the search box.
+ * THE THREE PLACES (docs/agenda.md "The places"): the tab strip and its counts, no Request among them (a Request is not an agenda
+ * item), the Inbox's filters and in-place answers, Topics with counts and a dot, the Log's merge, and the search box.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { requestOpens } from '@ferretry/app';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
@@ -75,7 +74,7 @@ const titles = (root: ParentNode, body: string): string[] =>
 
 const OPEN: readonly AskRow[] = [
   row(1, { title: 'Approve the spec', type: 'permission' }),
-  row(2, { title: 'Enter the code', type: 'input', urgency: 3 }),
+  row(2, { title: 'Enter the code', type: 'input', urgency: 3, request: 'own' }),
   row(3, { title: 'Build is running', waiting: 'ferret', urgency: 0 }),
   row(4, { title: 'Release went out', type: 'notice', urgency: 0 }),
   row(5, { title: 'Look at it later', waiting: 'snoozed', snoozedUntil: '2026-12-20T10:00:00.000Z' }),
@@ -83,24 +82,22 @@ const OPEN: readonly AskRow[] = [
 ];
 
 describe('the tab strip', () => {
-  it('shows the four places, the one named pressed, and the counts of the one open read', async () => {
+  it('shows the three places, the one named pressed, and the count of the one open read', async () => {
     const { root, world, opened } = await draw({ open: OPEN }, 'inbox');
     expect([...root.querySelectorAll('[data-places-nav] button')].map(b => b.getAttribute('data-place'))).toEqual([
-      'requests',
       'inbox',
       'topics',
       'log',
     ]);
     expect(root.querySelector('[data-places-nav] [data-place="inbox"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(root.querySelector('[data-places-nav] [data-place="requests"]')?.getAttribute('aria-pressed')).toBe('false');
-    expect(root.querySelector('[data-places-nav] [data-place="requests"] [data-place-count]')?.textContent).toBe('1');
+    expect(root.querySelector('[data-places-nav] [data-place="requests"]')).toBeNull();
     expect(root.querySelector('[data-places-nav] [data-place="inbox"] [data-place-count]')?.textContent).toBe('2');
     expect(root.querySelector('[data-places-nav] [data-place="topics"] [data-place-count]')).toBeNull();
-    // Requests and Inbox wear different icons, so the two groups are told apart by eye.
-    const icon = (place: string) => root.querySelector(`[data-place="${place}"] svg`)?.getAttribute('class');
-    expect(icon('requests')).not.toBe(icon('inbox'));
-    // One read feeds the page and both counts (the topics read is the only other list).
+    // One read feeds the page and its count (the topics read is the only other list), and it asks for no Request.
     expect(calledOn(world, 'GET /v1/agenda/asks').map(call => call.query?.type)).toContain(undefined);
+    expect(calledOn(world, 'GET /v1/agenda/asks').map(call => call.query?.requests)).toEqual(
+      calledOn(world, 'GET /v1/agenda/asks').map(() => 'none'),
+    );
     await click(root, '[data-places-nav] [data-place="log"]');
     expect(opened.places).toEqual(['log']);
   });
@@ -135,27 +132,33 @@ describe('the counts on the tabs when the open read was cut', () => {
   });
 });
 
-describe('Requests', () => {
-  it('lists the open Requests with their clock, and a secure entry opens the one shared modal', async () => {
-    const { root, opened } = await draw(
-      { open: [...OPEN, row(7, { title: 'Server is down', urgency: 3 })] },
-      'requests',
-    );
-    expect(titles(root, 'requests')).toEqual(['Enter the code', 'Server is down']);
-    expect(root.querySelector('[data-request-clock]')?.textContent).toMatch(/^Waiting |^Just raised/u);
-    await click(root, '[data-ask="A2"] button');
-    expect(requestOpens.take(DAEMON)).toBe('A2');
-    expect(opened.asks).toEqual([]);
-    // A Request the modal does not take opens its own page.
-    await click(root, '[data-ask="A7"] button');
-    expect(opened.asks).toEqual(['ferret-1/A7']);
+describe('A Request is not an agenda item', () => {
+  it('is no place of this page, and an old link to it is the Inbox (the screen sends it on to the Requests page)', async () => {
+    const { root } = await draw({ open: OPEN }, 'requests' as Place);
+    expect(root.querySelector('[data-place-body="requests"]')).toBeNull();
   });
 
-  it('says plainly when nothing is stopped, only after a live read reached the end', async () => {
-    const { root } = await draw({ open: [row(1)] }, 'requests');
-    expect(root.querySelector('[data-asks-empty]')?.textContent).toBe(
-      'No Requests. Nothing is stopped, waiting on you.',
+  it('is not drawn by the Inbox even when a page that was held still carries one', async () => {
+    const { root } = await draw(
+      { open: [...OPEN, row(7, { title: 'Server is down', urgency: 3, request: 'own' })] },
+      'inbox',
     );
+    expect(titles(root, 'inbox')).toEqual(['Approve the spec', 'Pick a colour']);
+    expect(root.querySelector('[data-ask="A2"]')).toBeNull();
+    expect(root.querySelector('[data-ask="A7"]')).toBeNull();
+  });
+});
+
+describe('Sort quickly over the Inbox', () => {
+  it('opens the card deck over the Inbox rows, and leaving it brings the page back', async () => {
+    const { root } = await draw({ open: OPEN }, 'inbox');
+    await click(root, '[data-sort-quickly]');
+    const deck = root.querySelector('[aria-label="Sort quickly: Inbox"]');
+    expect(deck?.getAttribute('data-place')).toBe('Inbox');
+    expect(root.querySelector('[data-places-nav]'), 'the tabs give way to the deck').toBeNull();
+    await click(root, '[aria-label="Back to Inbox"]');
+    expect(root.querySelector('[aria-label="Sort quickly: Inbox"]')).toBeNull();
+    expect(root.querySelector('[data-places-nav]')).not.toBeNull();
   });
 });
 
@@ -189,10 +192,9 @@ describe('the Inbox', () => {
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. No updates.');
     expect(root.querySelector('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('sit');
     await mounted?.unmount();
-    // An open Request waits on the owner beside this empty Inbox: no ferret cheers.
-    const waiting = await draw({ open: [row(2, { type: 'input' })] }, 'inbox');
-    expect(waiting.root.querySelector('[data-asks-empty]')).not.toBeNull();
-    expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
+    // A Request beside this empty Inbox is the Requests page's: the Inbox is clear, and says so.
+    const waiting = await draw({ open: [row(2, { type: 'input', request: 'own' })] }, 'inbox');
+    expect(waiting.root.querySelector('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('cheer');
   });
 
   describe('never says “All done” over a ferret that just asked something', () => {

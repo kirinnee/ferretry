@@ -35,18 +35,21 @@ Nothing is stored twice: every place reads what the daemon already holds.
 
 | Place    | Shows                                                                        | Reads                                                           |
 | -------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Requests | Open agendas that stop work, most urgent first, then the one waiting longest | the page's one open read                                        |
+| Requests | What the machine marks as a Request, most urgent first, then longest waiting | the page's one open read                                        |
 | Inbox    | Every other open agenda, under Needs an answer, Updates, Later and Done      | the same open read; Done reads the closed list when chosen      |
 | Topics   | The topics you follow, the agendas open on each, a dot when the page changed | the topic list, then one read per topic (at most 50, 4 at once) |
 | Log      | Closed agendas, archived topics and the security log, newest first           | the closed list, the archived topics, `GET /v1/audit`           |
 
 - **Requests.** A row opens the ONE Requests modal the shell owns (`openRequest`); the app draws no second modal and the row has
   no button of its own. A Request the modal does not take (anything but a secure entry) opens its own page. A row is a Request
-  when it is open, on your turn, and either a secure entry or interrupt-now (urgency 3). The fields that will say so outright
-  (expiry, default, place) are not stored yet: `lib/places.ts` is the one file that changes when they are.
+  when it is open, on your turn, and carries `request`: the machine marks a row it raised itself as an approval, a code or password, a
+  sign-in (a login that ended is always one), a command to allow or a held setting. The one table is
+  `packages/core/asks/contract/v2/request-rows.ts` (kind, or raiser and raise key); a ferret's words, a `request` block it wrote or its
+  urgency never make one. `own` is the Request, `twin` the small agenda or topic an older build made beside it, shown only when the Request itself is
+  gone. A list asks for `requests=only` or `requests=none`. Nothing is stored for it.
   **Declared gap:** the modal lists only the kinds registered with it (today the vault input), and no agenda Request kind exists
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
-  an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
+  an agenda Request until the modal lists them.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
   Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. The approval of a
   repository's commands says **Review** and opens the page that shows them: it is never approved unseen. **One rule decides it**
@@ -168,9 +171,12 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
   one). So a ferret's question is never lifted into the Requests, and the owner's yes to it never marks the part's raise `covered`. A ferret's raise waits at most 24 hours (`expiresAt` is kept there), so a stale
   row of its own holds nothing for long.
 - **Expiry.** The sweep is the job that already wakes snoozes (`asks-wake`, every 30 s); there is no second timer. In the ask's own queue and ONE
-  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`), moves the
-  agenda to the Inbox (`place: inbox`, `expired` on the read) and marks it applied, so a crash leaves all of it or none and a second sweep does
-  nothing. The agenda stays open: **the owner can still answer it in the Inbox.**
+  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`) and marks it applied
+  (`expired` on the read), so a crash leaves all of it or none and a second sweep does nothing.
+  - **A Request the program raised is closed** (close reason `expired`): it stays a Request, marked ended, and waits for nobody. A late press is refused
+    with "This request has ended: its time ran out. Nothing was done." One that an older build ended and left open in the Inbox is closed the same way at
+    the first sweep, with no word to anybody. What waits until it is settled (a held setting, an ended login) has no expiry and never ends by the clock.
+  - **A ferret's own row with request fields is an item**: it moves to the Inbox (`place: inbox`) and stays open, and the owner can still answer it there.
 - **Nothing says yes for the owner.** A choice round names its yes options (`yes`), a default can never be one, and the rule is re-checked on EVERY write of the
   round (a promotion, the raiser's whole write, the round after a reply): a round that drops an option the Request names is refused. The sweep skips a Request
   whose round is answering (the owner's answer is still being applied), so a default never follows a yes and a stuck row never holds the head of the sweep; a round
@@ -179,7 +185,7 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
 - **Only the owner answers one.** A lead cannot answer or snooze a Request (one in the Requests, or one whose default already ran), even one it promoted:
   `403 A lead cannot answer a Request`. A lead cannot promote an expired one either (`409`: its default was already applied: raise it again), and cannot
   close or dismiss a promoted or expired one (`403 A lead cannot close a Request`): that is the owner's, and the raiser keeps `end`.
-- **A late Allow asks again.** The owner may still answer an expired Request in the Inbox, but it offers no yes: a late yes is recorded for the raiser as
+- **A late Allow asks again.** The owner may still answer a ferret's expired row in the Inbox, but it offers no yes: a late yes is recorded for the raiser as
   `effect: ask-again` (never a second act after the default), and the raiser raises a fresh Request. A late refusal is a plain answer.
 - **Ends with its cause.** `endRequest(ref, reason)` (`POST /v1/requests/:id/end`) closes it with `ended: reset | signed-in-elsewhere | resolved | cleared` and answers
   `{ended: true}`. An ANSWERED Request is not closed but **stops covering and joining**: a new cause with the same key raises its own Request and is never

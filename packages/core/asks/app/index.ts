@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import manifest from '../manifest.ts';
 import { asksCommands } from './command-bar.ts';
 import { askFromUrl } from './features/requests/requests-model.ts';
+import { requestsBadgeOf } from './features/requests/requests-badge.ts';
 import { tappedAsks } from './features/requests/requests-seat.ts';
 import { lazyComponent } from './lazy.ts';
 
@@ -27,9 +28,10 @@ const requestsHost = lazyComponent<BackgroundViewProps>(
 );
 
 /**
- * Asks' app half (§2.2): where the owner answers an ask when the Agenda plugin is off — a "Waiting on you" screen across the
- * machine's ferrets, each ferret's own open asks above its composer, and what a task asks on the task's page. They read and answer
- * through the core routes, and none draws when Agenda is on (Agenda is then how the owner sees asks).
+ * Asks' app half (§2.2): the Requests page, which is what a ferret or this machine stands still for, with its own entry and number, the Agenda on
+ * or off. With the Agenda off it also draws where the owner answers an ask: the questions and asks across the machine's ferrets below the
+ * Requests, each ferret's own open asks above its composer, and what a task asks on the task's page. They read and answer through the core
+ * routes, and with the Agenda on only the Requests are drawn (Agenda is then how the owner sees asks).
  *
  * It also owns the one Requests modal (`shell.background`, once per paired machine): the queue, the seat, the tap that names an
  * ask (`notificationOpened`, `openRequest`) and the dialog. Plugins give it cards through the shell's request seam.
@@ -56,6 +58,8 @@ export default provideToShell(
   }),
   {
     commands: asksCommands,
+    // The Requests entry's own number: the Requests that wait on the owner, each once, with the Agenda on or off.
+    navBadges: { asks: ({ client }) => requestsBadgeOf(client) },
     // The Requests modal (react) loads when first drawn, like the views above; the shell draws a view as nodes.
     background: {
       requests: props => requestsHost(props) as ReactNode,

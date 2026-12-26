@@ -40,7 +40,6 @@ export {
   Markdown,
   NeedLine,
   type OpenedBy,
-  openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
   PanelSlot,

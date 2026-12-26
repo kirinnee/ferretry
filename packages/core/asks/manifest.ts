@@ -117,6 +117,8 @@ export default definePlugin({
       }),
       // Requests (Work wiring E24): the stack (the owner's), a lead's one-time promotion of a ferret's raise, and the end of a Request whose cause ended.
       route('GET /v1/requests', read),
+      // The Requests page's list: the owner's Requests, open and lately ended, each once (the core's own, so it works with the Agenda off).
+      route('GET /v1/requests/rows', read),
       // What waits on the owner on an agenda object, whole: the core's own views draw it while Agenda is off (the owner's; a ferret reads only the title and the task of what was asked about its own tasks).
       route('GET /v1/questions', read),
       route('POST /v1/agendas/:id/promote', {
@@ -126,6 +128,15 @@ export default definePlugin({
       route('POST /v1/requests/:id/end', {
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
+      // The Requests page's two acts on a notice-Request: Later (until a future instant, or null) and PUT AWAY (an ended login, a signed-out GitHub account).
+      route('POST /v1/requests/:id/later', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/requests/rows' },
+      }),
+      route('POST /v1/requests/:id/put-away', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/requests/rows' },
       }),
       ...generated.routes,
     ],

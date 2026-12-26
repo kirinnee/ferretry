@@ -82,7 +82,7 @@ export class SignInApprovalAsks {
   readonly #line = new RequestLine({ holdsRaises: true });
 
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>,
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>,
     /** The ferret's name for a title. Total: none known is `A ferret`. */
     private readonly nameOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
   ) {}
@@ -94,34 +94,16 @@ export class SignInApprovalAsks {
     return `${ferretInTitle(name)} ${raise.ferretDoes ?? 'needs you'}`;
   }
 
-  /**
-   * Raises the ask. A ONE-OFF request (a sign-in: its approval, its plan) also gets its own small topic and agenda, made once per
-   * key, so the owner's Topics hold it like any other work and it is pruned when it ends; the ask itself is unchanged and a failure to
-   * make the topic never fails it. `after` is what the agenda says happens next; `context` its own words, where the ask's do not fit it.
-   */
-  async raise(
-    ferret: string,
-    raise: Raise,
-    oneOff?: { readonly after: string; readonly context?: string },
-  ): Promise<Raised> {
-    if (oneOff === undefined) return await this.#raise(ferret, raise);
+  /** Raises the ask. */
+  async raise(ferret: string, raise: Raise): Promise<Raised> {
+    return await this.#raise(ferret, raise);
+  }
+
+  /** Raises a REQUEST (a sign-in to approve, a device code): in its key's own queue, so its end and a restart's sweep never overtake it. */
+  async raiseRequest(ferret: string, raise: Raise): Promise<Raised> {
     return await this.#line.raise(
       raise.key,
-      async () => {
-        const title = await this.#titleOf(ferret, raise);
-        const raised = await this.#raise(ferret, raise, title);
-        if (raised.ok)
-          await this.asks
-            .oneOff?.({
-              key: raise.key,
-              title,
-              premise: raise.why,
-              context: oneOff.context ?? raise.context,
-              after: oneOff.after,
-            })
-            .catch(() => undefined);
-        return raised;
-      },
+      async () => await this.#raise(ferret, raise),
       raised => raised.ok,
     );
   }
@@ -164,11 +146,11 @@ export class SignInApprovalAsks {
     );
   }
 
-  async #raise(ferret: string, raise: Raise, named?: string): Promise<Raised> {
+  async #raise(ferret: string, raise: Raise): Promise<Raised> {
     const key = RaiseKeySchema.safeParse(raise.key);
     if (!key.success) return { ok: false, message: 'this approval has no id an ask can name' };
     try {
-      const title = named ?? (await this.#titleOf(ferret, raise));
+      const title = await this.#titleOf(ferret, raise);
       const id = await this.asks.raise(
         {
           kind: raise.kind,
@@ -353,7 +335,7 @@ const JUST_IN_TIME_KEY_PREFIX = 'accounts.sign-in-grant:';
 export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
   private readonly base: SignInApprovalAsks;
 
-  constructor(asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {
+  constructor(asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>) {
     this.base = new SignInApprovalAsks(asks);
   }
 
@@ -361,19 +343,15 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
     const id = PhoneApprovalIdSchema.safeParse(card.approvalId);
     if (!id.success) return { ok: false, message: 'this approval has no id an ask can name' };
     const key = signInApprovalKey({ kind: 'phone-approval', id: id.data });
-    return await this.base.raise(
-      ferret,
-      {
-        key,
-        kind: 'notice',
-        ferretDoes: card.ferretDoes,
-        ferretName: card.agentName,
-        why: card.why,
-        context: card.context,
-        howToResolve: card.howToResolve,
-      },
-      { after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.' },
-    );
+    return await this.base.raiseRequest(ferret, {
+      key,
+      kind: 'notice',
+      ferretDoes: card.ferretDoes,
+      ferretName: card.agentName,
+      why: card.why,
+      context: card.context,
+      howToResolve: card.howToResolve,
+    });
   }
 
   async close(_ferret: string, id: string, reason: PhoneApprovalClose): Promise<void> {
@@ -443,34 +421,26 @@ const DEVICE_CODE_KEY_PREFIX = 'accounts.device-code:';
 /**
  * A device-code request's ask (W3-2): a notice carrying the request's key, worded by the daemon from what it observed. It names
  * the ferret, the terminal, the proved program and the service; never the code, the address or the account (agenda text is
- * every ferret's to read). Like a phone approval it is a one-off request, so it also stands under "Needs an answer": a notice alone is
- * only an update there, and a code runs out within minutes. THE ASK APPROVES NOTHING: the owner approves on their phone, at the service.
+ * every ferret's to read). It is a Request like a phone approval and is said
+ * once, by this notice. THE ASK APPROVES NOTHING: the owner approves on their phone, at the service.
  */
 export class DeviceCodeAsksAdapter {
   private readonly base: SignInApprovalAsks;
 
-  constructor(asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {
+  constructor(asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>) {
     this.base = new SignInApprovalAsks(asks);
   }
 
   async raise(ferret: string, card: DeviceCodeAskCard): Promise<Raised> {
-    return await this.base.raise(
-      ferret,
-      {
-        key: signInApprovalKey({ kind: 'device-code', id: DeviceCodeIdSchema.parse(card.id) }),
-        kind: 'notice',
-        ferretDoes: card.ferretDoes,
-        ferretName: card.agentName,
-        why: card.why,
-        context: card.context,
-        howToResolve: card.howToResolve,
-      },
-      {
-        context: card.agendaContext,
-        after:
-          'Nothing happens until you approve at the service; Ferretry closes this when the code is used or runs out.',
-      },
-    );
+    return await this.base.raiseRequest(ferret, {
+      key: signInApprovalKey({ kind: 'device-code', id: DeviceCodeIdSchema.parse(card.id) }),
+      kind: 'notice',
+      ferretDoes: card.ferretDoes,
+      ferretName: card.agentName,
+      why: card.why,
+      context: card.context,
+      howToResolve: card.howToResolve,
+    });
   }
 
   async close(id: string, reason: CloseReason, note: string): Promise<void> {

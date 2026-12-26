@@ -13584,6 +13584,30 @@
       "minimum": "authenticated",
       "caller": "any",
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/requests/rows",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/requests/:id/later",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/requests/:id/put-away",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
     }
   ]
 }

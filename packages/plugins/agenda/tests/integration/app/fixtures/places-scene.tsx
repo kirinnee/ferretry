@@ -2,7 +2,7 @@
  * The browser entry for the four places: the REAL `PlacesPage` under the REAL `ask-list.css` and `places.css` and the
  * design system, over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
  *
- *   ?place=requests|inbox|topics|log   which place (default inbox)
+ *   ?place=inbox|topics|log   which place (default inbox)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
  *   ?cut=1                             the open read has more behind it (the tab counts say "n+")
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
@@ -53,8 +53,8 @@ const OPEN = [
     title: 'Approve the spec: fast file listing on phone',
     summary: 'Adds a paged read; no new store.',
   }),
-  row(2, { type: 'input', urgency: 3, title: 'Enter the 6-digit code GitHub just sent' }),
-  row(3, { urgency: 3, title: 'The release login is full and no other login has the same model' }),
+  row(2, { type: 'input', urgency: 3, request: 'own', title: 'Enter the 6-digit code GitHub just sent' }),
+  row(3, { urgency: 3, request: 'own', title: 'The release login is full and no other login has the same model' }),
   row(4, { type: 'notice', urgency: 0, title: 'CI was red once; fixed by itself' }),
   row(5, { type: 'review', title: 'Look at the new Inbox and tell me if it works' }),
   row(6, { type: 'agenda', title: 'Ship the phone file listing this week?', summary: 'It is built and proven.' }),

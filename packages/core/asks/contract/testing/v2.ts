@@ -39,6 +39,7 @@ import {
   findRows,
   fitRow,
   harnessPromptFlag,
+  requestFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
@@ -519,6 +520,7 @@ export class StubAsksV2 implements AsksApiV2 {
             at,
             ...(summary === undefined ? {} : { summary }),
             ...harnessPromptFlag(full.raisedBy, full.raiseKey),
+            ...requestFlag({ type, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
           });
         }),
       query,

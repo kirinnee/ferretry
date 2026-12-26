@@ -1,4 +1,4 @@
-/** What Asks puts in the app: the "Waiting on you" screen, a ferret's own asks above its composer, and a task's on its page. */
+/** What Asks puts in the app: the Requests screen (its own entry and number, the Agenda on or off), a ferret's own asks above its composer, and a task's on its page. */
 import { manifestFragment, panel, screen } from '@ferretry/kernel/manifest';
 
 export default manifestFragment({
@@ -6,8 +6,8 @@ export default manifestFragment({
     screens: [
       screen('asks', {
         path: 'asks',
-        title: 'Waiting on you',
-        nav: { label: 'Waiting on you', icon: 'inbox', order: 11 },
+        title: 'Requests',
+        nav: { label: 'Requests', icon: 'inbox', order: 11 },
       }),
     ],
     panels: [
