@@ -74,6 +74,8 @@ export interface ReferenceProof {
   readonly prove: (key: string, scope: ReferenceProofScope) => ReferenceProofAnswer | undefined;
   /** The thing's own address (a route path inside this machine), built from the canonical key only. */
   readonly href?: (key: string, scope: ReferenceProofScope) => string | undefined;
+  /** Shows the thing beside the very text that names it, the page staying where it is; `false` (or absent): it is opened by its address. */
+  readonly here?: (key: string, scope: ReferenceProofScope, opener?: HTMLElement | null) => boolean;
   /** Opens a kind with no route. */
   readonly open?: (key: string, scope: ReferenceProofScope, opener?: HTMLElement | null) => void;
 }
@@ -90,6 +92,7 @@ export const isReferenceProof = (value: unknown): value is ReferenceProof =>
   (value.href === undefined || typeof value.href === 'function') &&
   (value.open === undefined || typeof value.open === 'function') &&
   (value.want === undefined || typeof value.want === 'function') &&
+  (value.here === undefined || typeof value.here === 'function') &&
   (typeof value.href === 'function' || typeof value.open === 'function');
 
 /** One proof as a reader uses it: what it knows now, for this ferret. Replaced (a new object) whenever an answer may have changed. */

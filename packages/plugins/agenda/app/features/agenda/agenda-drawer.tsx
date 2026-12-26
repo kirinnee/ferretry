@@ -122,7 +122,8 @@ export function AgendaDrawer({
               {/* One group needs no heading: the head above has said it. */}
               {groups.length === 1 ? null : (
                 <h3 className="fy-asks__group-title">
-                  {group.title} <span className="fy-asks__count">{group.rows.length}</span>
+                  {group.title}{' '}
+                  <span className="fy-asks__count">{count.parts.find(part => part.id === group.id)?.number}</span>
                 </h3>
               )}
               <ul className="fy-asks__rows">

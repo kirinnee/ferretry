@@ -84,7 +84,7 @@ describe('wardenNeedsYouFerrets', () => {
       ],
       blessings: [{ ferret: 'blessed', kinds: ['dead_monitor'], expiresAt: '2026-07-31T13:00:00.000Z', by: 'jev' }],
       actions: [
-        wardenAction({ ferret: 'held', action: 'stop', outcome: 'held' }),
+        wardenAction({ ferret: 'held', action: 'stop', outcome: 'held', anomalyKind: 'dead_monitor' }),
         wardenAction({ ferret: 'done', outcome: 'done' }),
       ],
     });

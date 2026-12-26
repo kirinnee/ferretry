@@ -112,3 +112,37 @@ test('every other reason stays word for word, a longer text that only contains a
       `Kiro could not be installed: ${reason}`,
     );
 });
+
+test('the reasons exactly as the daemon sends them (its own "<tool> could not be installed: " in front) get the new words too', () => {
+  const tail = 'Check its internet connection, or whether a firewall or proxy blocks that address, then try again.';
+  expect(
+    installFailureSentence(
+      'Google Antigravity',
+      failed('failed', 'Google Antigravity could not be installed: getaddrinfo EAI_AGAIN storage.googleapis.com'),
+      true,
+    ),
+  ).toBe(
+    `Google Antigravity could not be installed: this computer could not reach storage.googleapis.com. ${tail} (EAI_AGAIN)`,
+  );
+  expect(
+    installFailureSentence(
+      'Google Antigravity',
+      failed(
+        'failed',
+        'Google Antigravity could not be installed: ECONNREFUSED: Unable to connect. Is the computer able to access the url?',
+      ),
+      true,
+    ),
+  ).toBe(
+    `Google Antigravity could not be installed: this computer could not reach the download server. ${tail} (ECONNREFUSED)`,
+  );
+});
+
+test('wrapped or not, every other reason stays word for word', () => {
+  for (const reason of [
+    'Kiro could not be installed: The download stopped half way.',
+    'Kiro could not be installed: getaddrinfo EAI_AGAIN storage.googleapis.com and more',
+    'Kiro could not be installed: npm error code ENOTFOUND\nnpm error network request failed',
+  ])
+    expect(installFailureSentence('Kiro', failed('failed', reason), true)).toBe(reason);
+});

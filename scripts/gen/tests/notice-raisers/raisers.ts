@@ -20,8 +20,8 @@ export const RAISE_SHAPES: readonly { readonly name: string; readonly pattern: R
   { name: '.buzz() (the push function a part holds)', pattern: /\.buzz\(\s*\)/u },
 ];
 
-/** The repository's root, from this file's own place (`packages/core/asks/tests/support`). */
-export const REPOSITORY = join(import.meta.dir, '../../../../..');
+/** The repository's root, from this file's own place (`scripts/gen/tests/notice-raisers`). */
+export const REPOSITORY = join(import.meta.dir, '../../../..');
 
 /** The daemon part of every core package and plugin, and the kernel's host (which raises the held-change Request). */
 const PRODUCTION_DAEMON = [

@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { coverageProblem, itemProblems, tableProblems } from '../support/notice-raiser-check.ts';
-import { RAISE_SHAPES, findRaisers } from '../support/notice-raisers.ts';
+import { coverageProblem, itemProblems, tableProblems } from './notice-raisers/check.ts';
+import { RAISE_SHAPES, REPOSITORY, findRaisers } from './notice-raisers/raisers.ts';
+import { CUT_PENDING, NOT_RAISERS } from './notice-raisers/table.ts';
 
 describe('every file that raises something for the owner has a test that runs its words through the checker', () => {
   test('the table is true: nothing is missing, nothing is stale, every test file really checks and names its raiser', () => {
@@ -126,4 +127,29 @@ describe('every file that raises something for the owner has a test that runs it
       rmSync(root, { recursive: true, force: true });
     });
   });
+});
+
+/** The lines of a file that cut a text the owner reads with slice, substring or clipText (comments are not code). */
+function cuts(path: string): readonly string[] {
+  const owner =
+    /\b(?:title|why|context|howToResolve|premise|subject|summary|body|note|prompt)\b[^;\n]*\.(?:slice|substring)\(\s*0\s*,/u;
+  const found: string[] = [];
+  for (const [index, line] of readFileSync(join(REPOSITORY, path), 'utf8').split('\n').entries()) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('*') || trimmed.startsWith('//') || trimmed.startsWith('/*')) continue;
+    if (owner.test(line) || /\bclipText\(/u.test(line)) found.push(`${path}:${index + 1}: ${trimmed.slice(0, 100)}`);
+  }
+  return found;
+}
+
+test('no text for the owner is cut with slice, substring or clipText in a file that raises something for them: clipAtWord and clipLines keep words and lines whole', () => {
+  const violations = findRaisers()
+    .filter(path => !(path in NOT_RAISERS) && !(path in CUT_PENDING))
+    .flatMap(path => cuts(path));
+  expect(violations).toEqual([]);
+});
+
+test('a file that is listed as still cutting owner text does cut it: the list only shrinks', () => {
+  const stale = Object.keys(CUT_PENDING).filter(path => !findRaisers().includes(path) || cuts(path).length === 0);
+  expect(stale).toEqual([]);
 });

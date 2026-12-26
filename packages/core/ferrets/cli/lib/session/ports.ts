@@ -78,6 +78,13 @@ export interface SignalAnswer {
  * controllers stay independent of the shell's client and testable with a hand-written double.
  */
 /** What a start answers: the ferret, and a sentence when it went on without something it asked for (fast mode). */
+export interface AutoPreviewAnswer {
+  readonly ready: boolean;
+  readonly sentence: string;
+  /** Nobody could say: the start goes on and decides for itself. */
+  readonly unknown?: true;
+}
+
 export interface StartAnswer {
   readonly id: string;
   readonly notice?: string;
@@ -108,6 +115,12 @@ export interface ISessionApi {
   suggestNames(count: number): Promise<string[]>;
   /** `requestId` is the caller's idempotency key (`--request-id`); omitted, the start mints its own. */
   start(body: StartBody, requestId?: string): Promise<StartAnswer>;
+  /** What `fy new --auto` would use, said before it starts anything (reads only). Absent on a double or an older daemon. */
+  autoPreview?(body: {
+    readonly model?: string;
+    readonly harness?: string;
+    readonly effort?: string;
+  }): Promise<AutoPreviewAnswer>;
   /** Stops one ferret; `reason` is recorded in its history. */
   stop(
     reference: string,

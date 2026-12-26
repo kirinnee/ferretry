@@ -261,11 +261,15 @@ function parseErrorWarning(snapshot: AgendaListSnapshot): string | undefined {
   return `Warning: ${entries} on this agenda could not be read; the list below may be incomplete.`;
 }
 
+/** The line under an empty list: the items a ferret raised itself are read by fy agenda all, with Topics on or off. */
+const EMPTY_LIST_POINTER = 'Items you raised yourself are listed by fy agenda all.';
+
 /** The open agenda as a human reads it. */
 export function renderAgendaList(snapshot: AgendaListSnapshot, now?: string): string {
   const warning = parseErrorWarning(snapshot);
   const preamble = warning === undefined ? [] : [warning];
-  if (snapshot.items.length === 0) return [...preamble, 'Nothing on the agenda.'].join('\n');
+  // The list is the board's snapshot: an item a ferret raised on its own (on a topic or none) stands in agenda all, not here.
+  if (snapshot.items.length === 0) return [...preamble, 'Nothing on the agenda.', EMPTY_LIST_POINTER].join('\n');
 
   const header = `${pluralItems(snapshot.count)} in ${snapshot.sessionId} — oldest first`;
   const body = [...snapshot.items].sort(oldestFirst).flatMap(item => itemLines(item, now));

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
@@ -317,7 +317,9 @@ describe.skipIf(CODEX === null)('Codex (real)', () => {
     await mkdir(home, { recursive: true });
     await writeFile(
       join(home, 'config.toml'),
-      `approval_policy = "on-request"\nsandbox_mode = "read-only"\ncheck_for_update_on_startup = false\n[projects."${folder}"]\ntrust_level = "trusted"\n`,
+      // `[features] plugins = false`: this Codex otherwise syncs the curated plugin list (a `git fetch` of its plugins
+      // repository into `.tmp/plugins`) and goes on doing it after the test ends, which the sweep then counts as a left-over.
+      `approval_policy = "on-request"\nsandbox_mode = "read-only"\ncheck_for_update_on_startup = false\n[features]\nplugins = false\n[projects."${folder}"]\ntrust_level = "trusted"\n`,
     );
     const model = fakeModel();
     const launch = async (): Promise<void> => {
@@ -345,6 +347,8 @@ describe.skipIf(CODEX === null)('Codex (real)', () => {
       await launch();
       expect(await Bun.file(join(folder, 'ran.txt')).exists()).toBe(true);
       await rm(join(folder, 'ran.txt'));
+      // And it never began the plugin sync: that leaves its working folder in the Codex home.
+      expect(await readdir(home)).not.toContain('.tmp');
 
       const { files } = await service(folder, parent);
       const subject = { id: 'ferret-2', harness: 'codex', folder };

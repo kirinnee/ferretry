@@ -175,4 +175,38 @@ describe('every limited launch starts the scope wrapper with the daemon’s mana
       should(await seen('ferretry-agent-f-runner-n1.scope')).equal(SAW_AUTHORITATIVE);
     },
   );
+
+  it.skipIf(process.platform !== 'linux')(
+    'should record the new scope of a pane the guard moved, and only while the recorded scope is the one it started with',
+    async () => {
+      // Arrange
+      const { root, socket, handle, spawn, tmux, planner } = await world();
+      const recorded: string[] = [];
+      const runner = new TmuxRunner({
+        tmux,
+        spawn,
+        socketPath: socket,
+        instantOf: () => 'then' as never,
+        now: () => 'now' as never,
+        scopes: {
+          scopeOf: async () => undefined,
+          recordScope: async (_session, scope) => void recorded.push(String(scope)),
+        },
+        guardPane: async () => 'ferretry-agent-f-moved-n2.scope',
+      });
+
+      // Act
+      const started = await runner.start({
+        ferret: ferretId('f-moved'),
+        command: [...(await planner.command('f-moved', ['sh', '-c', 'true']))],
+        cwd: fenced(root),
+        env: handle,
+      });
+      await waitFor(async () => recorded.includes('ferretry-agent-f-moved-n2.scope'), 'the moved scope is recorded');
+
+      // Assert: the scope the start asked for, then the one the guard put the pane in
+      should(started.ok).equal(true);
+      should(recorded.at(-1)).equal('ferretry-agent-f-moved-n2.scope');
+    },
+  );
 });

@@ -65,16 +65,15 @@ counted above them, a line under them says so ("6 of 36 shown. The ones that ask
 `home.left` and the top of Insights draw the same answer, from one pure function (`quotaTogether`,
 [`packages/plugins/logins/contract/quota-together.ts`](../packages/plugins/logins/contract/quota-together.ts)) over `GET /v1/logins`
 and nothing else: no route, no field, no timer, nothing stored, no new asking of a provider. The drawing is one part that reads nothing
-(`packages/app/src/ui/quota-together.tsx`). Insights imports the function through its own subpath
-(`@ferretry/plugin-logins/contract/quota-together`).
+(`packages/app/src/ui/quota-together.tsx`). Insights imports it through the Logins contract (`@ferretry/plugin-logins/contract`).
 
 - **One number per kind**, never a mixed one. Kinds: Claude (Claude Code sign-ins and one-year Claude tokens, `provider: anthropic`),
   ChatGPT (Codex), GLM, MiniMax, and any other provider with a measured week under its preset's label. A money login stays money.
 - **The number is the mean of the week's percent left** over the logins that COUNT: signed in, switched on, the week measured, and its
   reset still ahead. A login paused by its own money limit counts and says so. A login that is a key says "needs a key", not "signed out".
-- **What does not count is named with its reason, never read as 0**: signed out, switched off, week not measured, "refilled Sunday
+- **What does not count is named with its reason, never read as 0**: signed out, switched off, not known yet, "refilled Sunday
   10:00 AM, not read since" (its reset passed), and "not read for 9 days" (a week with no reset time, read over 7 days ago). The big
-  number says what it stands on: "4 of 6 logins". No login counting: no number, only the names.
+  number says what it stands on: "4 of 6 logins counted, 1 signed out" (who is missing, by reason). No login counting: no number, only the names.
 - **A reading is believed only as long as it can be true.** A 5-hour window whose reset passed is full again and is not said; a reading
   with no reset time is believed for 5 hours (the 5-hour window) or 7 days (the week), by `usage.at` or the provider's own `at`. No age
   known: it counts. Percent, reset and age come from the SAME window.

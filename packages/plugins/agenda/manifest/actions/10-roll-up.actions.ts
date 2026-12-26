@@ -101,7 +101,8 @@ export default manifestFragment({
       screen('agenda', {
         path: 'agenda',
         layer: 'overlay',
-        nav: { label: 'Agenda', icon: 'clipboard-list', order: 10 },
+        // THE ONE INBOX: the page for what needs the owner. With the Agenda off Asks' page stands in this very entry (`nav.insteadOf`).
+        nav: { label: 'Inbox', icon: 'inbox', order: 11 },
       }),
       screen('agenda-ask', { path: 'agenda/:ferret/:ask', layer: 'overlay' }),
     ],
