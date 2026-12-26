@@ -6,6 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { requestFlag } from '@ferretry/core-asks/contract/v2';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import type { AskFull, AskRow, AskRowsPage, AskTabsPage } from '../../../contract/index.ts';
 import type { AgendaCall } from '../../../app/lib/agenda-call.ts';
@@ -25,6 +26,22 @@ export const row = (n: number, over: Partial<AskRow> = {}): AskRow => ({
   at: `2026-12-09T10:${String(n % 60).padStart(2, '0')}:00.000Z`,
   ...over,
 });
+
+/** A row the machine itself raised under `raiseKey`, marked as a Request (or not) by the machine's own table. */
+export const machineRow = (n: number, raiser: string, raiseKey: string, over: Partial<AskRow> = {}): AskRow => {
+  const plain = row(n, { raisedBy: 'daemon', raiser, ...over });
+  return { ...plain, ...requestFlag({ type: plain.type, raisedBy: plain.raisedBy, raiser, raiseKey }) };
+};
+
+/** The list as the machine serves it: `requests=only` and `requests=none` are two lists of the same rows (for `pagesFor`). */
+export const sortedPages =
+  (rows: () => readonly AskRow[]) =>
+  (query: Record<string, string>): AskRowsPage =>
+    page(
+      rows().filter(each =>
+        query.requests === undefined ? true : (query.requests === 'only') === (each.request !== undefined),
+      ),
+    );
 
 /** The whole ask a row stands for. */
 export const full = (n: number, over: Partial<AskFull> & { raiser?: string } = {}): AskFull =>

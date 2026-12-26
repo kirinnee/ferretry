@@ -120,8 +120,12 @@ nothing to draw and more pages behind it is not an all-clear: the panel walks on
 draws its own line (its `signed-out` panel placed and allowed here), and kept where it cannot. Its reminders (a token or a subscription
 about to end) always stay: nobody else says them.
 
-A code to type or a sign-in to approve is raised with a small agenda beside it, under the same title. The request is the line; its agenda
-is a line only when the request itself is no longer open (the notice was put away while the code still waits).
+**A Request is said once.** The machine keeps Requests in a list of their own, so the panel reads two lists, the items and the Requests, and
+says "nothing" only when both are read. (The small agenda an older build made beside a Request is said only when the Request itself is no
+longer open.) A Request that opens a box on top (a code or password to type, a sign-in to approve, a held setting)
+is Asks' line; every other one is Agenda's: a command to allow, a helper that waits for one, a paid call, a repository's commands, a move the
+Warden proposes, a GitHub account that is signed out. While Asks has not said which have a box, no Request is drawn and the page is "reading".
+`ferrets.needs-you` reads the same two lists and says every ferret that stands at either.
 
 Warden's open notices about ONE ferret (a trust prompt, a ferret left dead at the revive cap) are Warden's own lines, with Agenda on or
 off: its status carries the newest 20 (`ferretNotices`), a flag or not, because a flag that is queued or left alone is not drawn. "Dismiss"
@@ -129,8 +133,7 @@ closes one. A ferret has one line of Warden's, never two. It is headed by the ti
 under it (it starts with "It": the callsign is a second name nothing else on the page says); the list is read only when there is such a line. Agenda draws Warden's notices only where Warden's panel cannot run.
 
 With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts' line (`signed-out`); with Agenda on, Agenda draws its notice
-and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, one of the
-Requests modal when it is off.
+and Git accounts reads nothing. A phone approval or a sign-in code that waits is Asks' line both ways.
 
 Known limit with Agenda off: a notice nobody above draws (a token or a subscription about to end, a budget told once) is not on this
 page. So after a spend limit resets, nothing here says that the ferrets it stopped stay stopped until someone resumes them.
