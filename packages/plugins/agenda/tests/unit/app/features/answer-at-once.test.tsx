@@ -164,14 +164,26 @@ describe('a press while the machine has not answered', () => {
     expect(root.querySelector('[data-ask="A1"] [data-row-refused]')).not.toBeNull();
   });
 
-  it('goes back to the list, or to the chat the first item came from, when nothing else needs the owner', async () => {
+  it('goes back to the chat the first item came from, when that ferret has nothing else, and never on to another ferret', async () => {
     const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
     const root = await open(slow, `${item(1)}?from=chat`);
     await click(root, '[data-answer="choice-0"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2?from=chat&chat=ferret-1`);
-    await click(root, '[data-ask-close]');
-    // Without a chat plugin a chat is the Agenda page: the way back never is the last item.
+    // Kirin, 2026-12-26: from a ferret's chat the next item is of THAT ferret only. Without a chat plugin a chat is the Agenda page.
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('goes on to the next item of the same ferret from its chat, and keeps that chat for the one after', async () => {
+    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' }), choice(3)]);
+    const root = await open(slow, `${item(1)}?from=chat`);
+    await click(root, '[data-answer="choice-0"]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat&chat=ferret-1`);
+  });
+
+  it('goes on across every ferret when the item was not opened from a chat', async () => {
+    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-0"]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2`);
   });
 
   it('goes to the Inbox after a Request, never on to an item of the Agenda', async () => {

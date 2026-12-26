@@ -7,9 +7,13 @@
  *   ?cut=1                             the open read has more behind it (the group counts say "n+")
  *   ?notices=1                         notices that wait for a Got it, that only tell, and older ones; what the page sends is in `window.noticesSent`
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
+ *   ?item=1&wide=readable|balanced     one open item instead of the list, at this conversation width (none: full)
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
 import { createRoot } from 'react-dom/client';
+import { deviceControls } from '@ferretry/app';
+import { RouterProvider } from '@ferretry/app/testing/router';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import type { AgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
@@ -149,7 +153,47 @@ const pageOf = (rows: readonly unknown[]) => ({
   indexedAt: ago(0),
 });
 
+/** `?item=1`: an item with every part, whose about part is long and whose "Where we are" only repeats its title, cut. */
+const ITEM_TITLE = 'Where the long table of the garden party stands';
+const ITEM_ACTION = {
+  type: 'choice',
+  options: [
+    { id: 'north', label: 'On the north side', detail: 'It has shade until four.' },
+    { id: 'middle', label: 'In the middle', detail: 'Everybody passes it.' },
+    { id: 'wall', label: 'Along the wall', detail: 'It is out of the wind.' },
+  ],
+};
+const ITEM = {
+  id: 'A60',
+  etag: 'A60.v1',
+  state: 'open',
+  waiting: 'owner',
+  topic: 'A40',
+  action: ITEM_ACTION,
+  agenda: {
+    title: ITEM_TITLE,
+    topic: 'A40',
+    premise: 'The party is on the first Saturday of May, and forty neighbours said they will come. '.repeat(12),
+    whereWeAre: `${ITEM_TITLE.slice(0, 30)}...`,
+    context: 'Last year the table stood in the sun, and nobody sat there before five.',
+    links: {
+      tasks: [],
+      artifacts: [{ kind: 'plan', title: 'The plan of the garden', ref: 'https://example.com/plan' }],
+    },
+    rounds: [{ action: ITEM_ACTION, after: 'I draw it on the plan.' }],
+  },
+};
+
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
+  if (route === 'GET /v1/agenda/asks/:ask')
+    return {
+      ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
+      why: ITEM_TITLE,
+      howToResolve: 'Where shall it stand this year?',
+      version: 1,
+    };
+  if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
+  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return ITEM;
   if (route === 'GET /v1/ferrets')
     return answered || notices
       ? [
@@ -250,6 +294,19 @@ const runtime = {
   refresh: () => void store.refresh('fy_daemon_scene' as never, client as never),
 } as unknown as AgendaRuntime;
 
+const wide = params.get('wide');
+if (wide === 'readable' || wide === 'balanced') deviceControls().setDeviceControls({ chatWidth: wide });
+
 const root = document.getElementById('root');
 if (root !== null)
-  createRoot(root).render(<PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />);
+  createRoot(root).render(
+    params.get('item') === '1' ? (
+      <RouterProvider>
+        <div className="fy-main" style={{ height: '100vh' }}>
+          <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
+        </div>
+      </RouterProvider>
+    ) : (
+      <PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />
+    ),
+  );

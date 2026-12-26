@@ -163,7 +163,8 @@ describe('a notice that only tells', () => {
     expect(titles(root)).toEqual([]);
     await show(root, 'done');
     expect(titles(root)).toEqual(['Notice 1']);
-    expect(root.querySelector('[data-ask="A1"]')?.textContent).toContain('Seen');
+    expect(root.querySelector('[data-ask="A1"] [data-row-over]')?.textContent, 'open, but over').toBe('seen');
+    expect(root.querySelector('[data-ask="A1"] [data-row-state]'), 'no badge under Done').toBeNull();
   });
 });
 

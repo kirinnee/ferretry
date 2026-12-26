@@ -156,6 +156,9 @@ describe('the Inbox filters', () => {
     expect(ids(inboxRows(rows, 'later'))).toEqual(['A4']);
     // Needs you counts the items under it AND the Requests above it, which come from their own list.
     expect(inboxCounts(rows, requestsOf(rows))).toEqual({ needs: 4, updates: 2, later: 1 });
+    // A Request put off stands under Later only, so Later's number counts it and Needs you does not.
+    const parked = row(21, { type: 'notice', request: 'own', waiting: 'snoozed' });
+    expect(inboxCounts(rows, requestsOf(rows), [parked])).toEqual({ needs: 4, updates: 2, later: 2 });
     // The chip on the Inbox and the chip above the message box count one mix alike.
     expect(inboxCounts(rows, requestsOf(rows)).needs).toBe(needsYouCount(rows));
     // An ended login is a notice, and a Request: it waits on him and counts.
