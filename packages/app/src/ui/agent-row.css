@@ -1,0 +1,98 @@
+/* THE ONE ROW OF A CODING AGENT (agent-row.tsx). Tokens only; no text under 12 px; a full 44 px target for the action. */
+.fy-agent-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control, 6px);
+  background: var(--surface-2);
+  color: var(--accent);
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+.fy-agent-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 12px 10px 16px;
+}
+.fy-agent-head__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.fy-agent-head__name {
+  font-size: max(16px, var(--text-md));
+  font-weight: var(--weight-strong);
+}
+.fy-agent-head__about {
+  color: var(--muted);
+  font-size: max(12px, var(--text-sm));
+  overflow-wrap: anywhere;
+}
+.fy-agent-head__action,
+.fy-agent-row__action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 44px;
+}
+/* Two lines, not three: the CLI name and the model on the first, the agent and the account on the second. */
+.fy-agent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 16px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border-soft);
+}
+.fy-agent-row--nested {
+  padding-left: 64px;
+}
+@media (max-width: 480px) {
+  .fy-agent-row--nested {
+    padding-left: 32px;
+  }
+}
+.fy-agent-row__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.fy-agent-row__first {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.fy-agent-row__cli {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-strong);
+}
+.fy-agent-row__model {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-size: max(12px, var(--text-sm));
+  white-space: nowrap;
+}
+.fy-agent-row__second {
+  min-width: 0;
+  color: var(--muted);
+  font-size: max(12px, var(--text-sm));
+  overflow-wrap: anywhere;
+}
+.fy-agent-row__problem {
+  margin-left: 8px;
+  color: var(--warn);
+}

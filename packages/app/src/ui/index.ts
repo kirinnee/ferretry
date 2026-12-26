@@ -75,6 +75,7 @@ export * from './hooks/use-together-check.ts';
 export * from './change-apply-panel.tsx';
 export * from './change-authority.ts';
 export * from './login-usage.tsx';
+export * from './agent-row.tsx';
 export * from './quota-together.tsx';
 export * from './metric-chart.tsx';
 export * from './dialog.tsx';

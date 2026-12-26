@@ -115,3 +115,14 @@
     margin: 0;
   }
 }
+
+/* THE CODING AGENTS LIST (agents-list.tsx): one panel, a hairline between two agents; the rows' own look is the shared AgentRow's. */
+.fy-agents-list {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+.fy-agent-group + .fy-agent-group {
+  border-top: 1px solid var(--border-soft);
+}

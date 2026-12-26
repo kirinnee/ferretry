@@ -233,7 +233,7 @@ export const machineSignInLogins = (machine: MachineView | null): readonly Picka
       machine: {
         label: tool.label,
         // Ferretry cannot read whether the tool is signed in, so these words never say it is.
-        signedIn: `Signs in on this machine through ${(tool.command ?? tool.harness).split('/').at(-1)}`,
+        signedIn: 'Uses the sign-in this computer already has',
       },
     }));
 

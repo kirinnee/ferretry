@@ -13,14 +13,13 @@
 import { type RuntimeWords, nameIn, runtimeWords } from '../../../../contract/index.ts';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
 import { Fold, Loading, LoginUsage } from '@ferretry/app/ui';
-import { daemonHomeHref } from '@ferretry/app';
 import {
   type MachineView,
   type RuntimeView,
   profileDisplayName,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
-import { ChevronLeft, ChevronRight, Lock, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useUsageRows } from '../../../hooks/use-usage-rows.ts';
 import { Badge, Button, cn, useNow } from '../../../ui.ts';
@@ -43,7 +42,9 @@ import { addRuntimeOf, type MachineData, useMachineData, useMachineDetail } from
 import { RenameInPlace } from './rename-in-place.tsx';
 import { RemoveRuntimeDialog, RuntimeActionButtons } from './runtime-actions.tsx';
 import { runtimeActionRefusal } from './runtime-actions-model.ts';
-import { type InstallHere, type RuntimeAct, RuntimeList } from './runtime-list.tsx';
+import { AgentsList } from './agents-list.tsx';
+import { launchHref } from './launch-href.ts';
+import type { InstallHere, RuntimeAct } from './runtime-list.tsx';
 import { runtimeRows } from './runtime-rows.ts';
 import {
   harnessInstalled,
@@ -70,13 +71,7 @@ const loginLine = (runtime: RuntimeView, data: MachineData): string | undefined 
   return email === undefined || label === undefined ? (email ?? label) : `${email} (${label})`;
 };
 
-/**
- * The link to the New session form with this runtime picked, by its wrapper. A hint only: the form decides.
- *
- * The address is Ferrets' `new-ferret` screen (`new`, per daemon), which reads `?agent=`.
- */
-export const launchHref = (daemon: string | null, wrapper: string): string =>
-  `${daemon === null ? '' : daemonHomeHref(daemon)}/new?agent=${encodeURIComponent(wrapper)}`;
+export { launchHref } from './launch-href.ts';
 
 function Section({ title, children }: { readonly title: React.ReactNode; readonly children: React.ReactNode }) {
   return (
@@ -184,7 +179,7 @@ function RuntimePage({
           onClick={onBack}
         >
           <ChevronLeft size={16} aria-hidden="true" />
-          Runtimes
+          Coding agents
         </Button>
         {renaming ? (
           <div className="mt-2">
@@ -514,13 +509,13 @@ export function RuntimesTab({
   if (machine !== null && !machine.setUp && !adding && addFor === undefined)
     return (
       <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-not-set-up="">
-        <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
+        <h3 className="m-0 text-row font-semibold text-fg">No coding agents on {machineName} yet</h3>
         <p className="m-0 text-cell leading-base text-muted">
-          Finish setting it up above to bring in your Claude Code and Codex setup. Every ready login gets a runtime by
-          itself.
+          Finish setting it up above to bring in your Claude Code and Codex setup. Every account that is ready gets a
+          coding agent by itself.
         </p>
         <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-          Add runtime
+          Add a coding agent
         </Button>
       </div>
     );
@@ -531,7 +526,7 @@ export function RuntimesTab({
         {state.sentence}
       </p>
     ) : (
-      <Loading kind="page" label={`Reading the runtimes on ${machineName}…`} />
+      <Loading kind="page" label={`Reading the coding agents on ${machineName}…`} />
     );
 
   if (adding || addFor !== undefined)
@@ -628,74 +623,63 @@ export function RuntimesTab({
       ) : null}
       {detail === null ? null : (
         <p role="status" className="m-0 text-cell text-warn" data-runtime-missing="">
-          That runtime is not on {machineName} any more.
+          That coding agent is not on {machineName} any more.
         </p>
       )}
-      {runtimes.length === 0 ? (
-        <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-empty="">
-          <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
-          <p className="m-0 text-cell leading-base text-muted">A runtime is a login and the harness it runs in.</p>
-          <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-            Add runtime
-          </Button>
-        </div>
-      ) : (
-        <>
-          {machine === null || !asksDefault(machine, pickedDefault) ? null : (
-            <div ref={bringIntoView} className="scroll-mt-4">
-              <DefaultRuntimeControl
-                machine={machine}
-                machineName={machineName}
-                runtimes={offered}
-                logins={data.credentials.logins}
-                words={words}
-                changes={changes}
-                picked={pickedDefault}
-                onPick={setPickedDefault}
-                onSaved={() => {
-                  (onRefresh ?? onRetry)();
-                  void reload();
-                }}
-              />
-            </div>
-          )}
-          <div className="flex min-w-0 justify-end">
-            <Button type="button" variant="primary" className="min-h-[44px]" data-add-runtime="" onClick={start}>
-              <Plus size={16} aria-hidden="true" />
-              Add runtime
-            </Button>
-          </div>
-          <RuntimeList
-            rows={rows}
-            words={words}
+      <p className="m-0 text-ui text-muted" data-agents-about="">
+        What your ferrets run on, on {machineName}. You can add each one more than once, with the same account or
+        another.{' '}
+        <a
+          className="inline-flex min-h-[44px] items-center font-semibold text-accent underline"
+          href={tabHref(currentDaemon(), machineName, 'sign-ins')}
+          onClick={followInApp}
+          data-agents-accounts-link=""
+        >
+          Accounts and keys
+        </a>
+      </p>
+      {machine === null || !asksDefault(machine, pickedDefault) ? null : (
+        <div ref={bringIntoView} className="scroll-mt-4">
+          <DefaultRuntimeControl
+            machine={machine}
             machineName={machineName}
-            online={online}
-            usage={usage.rows}
-            now={now}
-            refusal={refusal}
-            renaming={renaming}
-            onAct={open}
-            {...(machine === null ? {} : { onMakeDefault: makeDefault })}
+            runtimes={offered}
+            logins={data.credentials.logins}
+            words={words}
             changes={changes}
-            reload={reload}
-            install={install}
+            picked={pickedDefault}
+            onPick={setPickedDefault}
+            onSaved={() => {
+              (onRefresh ?? onRetry)();
+              void reload();
+            }}
           />
-          <div>
-            <a
-              className="inline-flex min-h-[44px] items-center text-cell font-semibold text-accent underline"
-              href={conversationsHref(currentDaemon())}
-              data-import-conversations-link=""
-              onClick={followInApp}
-            >
-              Import conversations
-            </a>
-          </div>
-          {refusal === null ? null : (
-            <p className="m-0 text-meta leading-base text-warn" data-runtime-actions-refused="">
-              Rename and Remove are off here: {refusal}
-            </p>
-          )}
-        </>
+        </div>
+      )}
+      <AgentsList
+        machine={machine}
+        rows={rows}
+        machineName={machineName}
+        takes={data.takes}
+        accountOf={row =>
+          data.credentials.logins.find(item => item.id === row.runtime.credential.id)?.email ?? row.words.login
+        }
+        onAdd={harness => openDetail(`add:${harness}`)}
+      />
+      <div>
+        <a
+          className="inline-flex min-h-[44px] items-center text-cell font-semibold text-accent underline"
+          href={conversationsHref(currentDaemon())}
+          data-import-conversations-link=""
+          onClick={followInApp}
+        >
+          Import conversations
+        </a>
+      </div>
+      {refusal === null ? null : (
+        <p className="m-0 text-meta leading-base text-warn" data-runtime-actions-refused="">
+          Rename and Remove are off here: {refusal}
+        </p>
       )}
       {dialog}
     </section>
