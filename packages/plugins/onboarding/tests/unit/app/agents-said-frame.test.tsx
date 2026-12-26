@@ -91,7 +91,7 @@ function Drawn({
       readHarnesses={async () => world.harnesses}
       readProviders={async () => PROVIDERS}
       hosts={world.hosts}
-      recheckMs={600_000}
+      recheckMs={100}
       lookMs={800}
       {...(planMs === undefined ? {} : { planMs })}
       install={async targets => void installs.push(targets)}
@@ -171,8 +171,11 @@ describe('Which AI tools, under the real frame', () => {
   describe('a ticked tool the registry says is missing, a moment before the scan brings its plan', () => {
     it('Next waits for the plan and installs once, and the page does not turn before the install ends', async () => {
       const installs: (readonly InstallTarget[])[] = [];
-      const moves = await open({ installs, harnesses: [CLAUDE, MISSING] });
+      const moves = await open({ installs });
+      // Ticked while the tool is still Checking (a row without a plan cannot be ticked); then the registry says it is missing.
       await tick('codex');
+      await change({ harnesses: [CLAUDE, MISSING] });
+      await settle(600);
       await pressNext();
       await settle(300);
       expect(text()).toContain('Looking at how to install Codex');
@@ -191,7 +194,7 @@ describe('Which AI tools, under the real frame', () => {
       const moves = await open({ installs });
       await tick('codex');
       await pressNext();
-      await settle(500);
+      await settle(200);
       expect(text()).toContain('Looking at whether Codex is on this computer');
       await change({ harnesses: [CLAUDE, MISSING] });
       await settle(400);
@@ -203,8 +206,10 @@ describe('Which AI tools, under the real frame', () => {
 
     it('a tool with no plan at all (by hand): words, then on after planMs, and no request', async () => {
       const installs: (readonly InstallTarget[])[] = [];
-      const moves = await open({ installs, planMs: 1500, harnesses: [CLAUDE, MISSING] });
+      const moves = await open({ installs, planMs: 1500 });
       await tick('codex');
+      await change({ harnesses: [CLAUDE, MISSING] });
+      await settle(600);
       await pressNext();
       await settle(600);
       expect(text()).toContain('Looking at how to install Codex');
