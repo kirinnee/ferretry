@@ -88,7 +88,7 @@ export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('updat
 export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
 
 /** The commit of `scripts/release/update.sh` that {@link UPDATE_LINE} runs, as {@link NIX_UPDATE_SCRIPT_COMMIT} is for the Nix script. */
-export const UPDATE_SCRIPT_COMMIT = 'bcc065bdd897c1fc723454e099af87feff900639';
+export const UPDATE_SCRIPT_COMMIT = 'eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7';
 
 /**
  * THE ONE LINE that updates a Ferretry 5 on Linux, whichever way it was installed: the script finds the way itself, keeps a copy of the
