@@ -145,6 +145,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
         items={hidden.map(tab => ({
           key: tab.key,
           label: tab.title,
+          icon: tab.mark,
           detail: tab.badge,
           onSelect: () => onPick(tab.key),
         }))}

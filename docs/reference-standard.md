@@ -143,6 +143,7 @@ something, a topic never does, and one sign for both made every topic read as a 
   stored or sent differently, and `^A12` in an old text still opens the same topic, for ever. The helpers are `topicReference` and
   `askIdOfTopicReference` beside `askReference`.
 - **Proved by a topic only.** `#T3` where `A3` is an item stays text.
+- **No picker.** `#` is not in `DIRECT_REFERENCE_SIGILS` yet: a ferret's topics are not in the composer's catalog. A typed `#T12` links.
 - **`#` is a mark with a history here**: `#F12` became `&F12`, and projects chose `+` because `#` needs quoting. It comes back because every
   better sign is taken (`^ + ~ % @ : & / $`), `!` and `?` mean something to the composers, and `=` breaks in zsh. The `T` keeps it apart
   from a Markdown heading (which needs a space), a colour and a GitHub number, and `#F12` is still no reference. What it costs is paid
