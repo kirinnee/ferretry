@@ -34,7 +34,7 @@ export interface AskDb {
 
 /** The columns a LIST needs: never the body (`why`, `context`, `options`, tabs). */
 export const ROW_COLUMNS =
-  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raise_key, raised_at, summary';
+  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raise_key, raised_at, summary, answered_by';
 
 export type AskListDb = Pick<
   AskDb,
@@ -53,6 +53,7 @@ export type AskListDb = Pick<
   | 'raise_key'
   | 'raised_at'
   | 'summary'
+  | 'answered_by'
 >;
 
 /** How many rounds an agenda item whose round is a Got it has; null for every other ask. One lookup by primary key a row. */
@@ -115,6 +116,7 @@ export function toRow(row: AskListDb & { readonly got_it_rounds?: number | null 
     ...(row.kind !== 'agenda' || row.got_it_rounds == null
       ? {}
       : { gotIt: row.got_it_rounds > 1 ? ('again' as const) : ('first' as const) }),
+    ...(row.state === 'open' || row.answered_by === null ? {} : { answeredBy: row.answered_by }),
   });
 }
 
