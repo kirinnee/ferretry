@@ -146,7 +146,7 @@ update_programs() {
   echo "📝 1. It downloads the newest version while Ferretry goes on running."
   echo "📝 2. It stops Ferretry for a moment and copies ${home} to ${copy}."
   echo "📝 3. It installs the new version and starts Ferretry again. Your ferrets go on running."
-  echo "📝 4. It deletes nothing of yours, and keeps the version from before beside the copy. To go back later: ${how_back}"
+  echo "📝 4. ${FY_UPDATE_OLD_COPIES:-It deletes nothing of yours.} It keeps the version from before beside the copy. To go back later: ${how_back}"
   start_if_off
   need_space "${home}"
   get_names
@@ -176,12 +176,24 @@ update_programs() {
   copy_folder "${home}" "${copy}.part"
   still_stopped
   mv -T "${copy}.part" "${copy}"
+  mark_copy
   keep_programs
   said="The installer did not finish. Your data is not lost: a copy of it from before is at ${copy}. Run this line again"
   # Every switch is named, whatever this terminal has set. No pairing: a browser that was paired stays paired.
   VERSION=v5-preview CHANNEL=preview FY_INSTALL_RELEASES_URL="file://${work}" TMPDIR="${work}" BIN_DIR="${bin}" FY_HOME="${named}" \
     FY_INSTALL_SERVICE=1 FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
   said="Ferretry is updated. The copy from before is at ${copy}. Now press Reload in the app"
+}
+
+# What tells this copy from any other folder, for old-copies.sh: a running number, which no clock can turn back, the folder itself and
+# the time. A mark that cannot be written costs nothing: that copy is then never deleted.
+mark_copy() {
+  last=0
+  for mark in "${home}"-before-*.update-copy; do
+    number="$(head -n 1 "${mark}" 2>/dev/null | grep -E '^[1-9][0-9]{0,17}$' || true)"
+    [ "${number:-0}" -le "${last}" ] || last="${number}"
+  done
+  printf '%s\n%s\n%s\n' "$((last + 1))" "$(stat -c %i "${copy}")" "$(date +%s)" >"${copy}.update-copy" || true
 }
 
 # The release has only the newest programs, so these are the last ones of the build that runs here. They get their name when all are there.
