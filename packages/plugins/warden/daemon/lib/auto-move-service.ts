@@ -1213,21 +1213,9 @@ export class WardenAutoMoveService {
             ? pickSpread(untried, facts, wave?.placed ?? this.lookPlaced)
             : untriedFirst(ready, failed)[0];
       if (first === undefined) {
-        // A login that took another ferret in this sweep is a wait for the next sweep's fresh reading, not "no room".
+        // (A marked login that took another ferret in this sweep, or whose number is only too old for the minute, is a wait for the
+        // next look, not "no room": that is decided above, before any login is picked.)
         if (subject.near !== undefined) {
-          if (nearTargets(askable(ranked.ready, facts), facts, subject, config, new Set()).length > 0)
-            return { memory, moved: false };
-          // The number of a marked login is only too old because the ask is paused for a minute: say nothing, the next look asks.
-          if (
-            asked.paused === 'minute' &&
-            ranked.ready.some(
-              runtime =>
-                !isTerminalLogin(runtime, facts) &&
-                facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true &&
-                nearNumberOld(runtime, facts) === true,
-            )
-          )
-            return { memory, moved: false };
           // The terminal's own sign-in is never read before a move, so without a number that is there it is no target: no move, and
           // ONE line to the lead (no question to the owner) that says why.
           const terminal = ranked.ready.find(runtime => isTerminalLogin(runtime, facts));
