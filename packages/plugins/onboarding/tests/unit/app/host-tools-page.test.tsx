@@ -585,6 +585,89 @@ describe('ToolsList in the first run', () => {
       expect(text()).not.toContain('Too many wrong passwords');
     });
 
+    it("the page's clock runs ahead: the first read after the moment still says paused, the next one does not: the field is back", async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 60_000).toISOString();
+      let reads = 0;
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => {
+            reads += 1;
+            return asks(undefined, reads <= 2 ? until : undefined);
+          }}
+          install={async () => job('running', [])}
+        />,
+      );
+      expect(field()).toBeNull();
+      await interact(() => {
+        pageClock?.advance(61_000);
+      });
+      await wait(40);
+      expect(field()).toBeNull();
+      await interact(() => {
+        pageClock?.advance(5_100);
+      });
+      await wait(40);
+      expect(field()?.value).toBe('');
+      expect(text()).not.toContain('Too many wrong passwords');
+    });
+
+    it('the read after the moment FAILS: the page asks again a few seconds later, and the field is back', async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 60_000).toISOString();
+      let reads = 0;
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => {
+            reads += 1;
+            if (reads === 2) throw new Error('offline');
+            return asks(undefined, reads === 1 ? until : undefined);
+          }}
+          install={async () => job('running', [])}
+        />,
+      );
+      await interact(() => {
+        pageClock?.advance(61_000);
+      });
+      await wait(40);
+      expect(field()).toBeNull();
+      await interact(() => {
+        pageClock?.advance(5_100);
+      });
+      await wait(40);
+      expect(field()?.value).toBe('');
+    });
+
+    it('opened fresh DURING the pause: the frame button is dead and nothing can be sent', async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 15 * 60_000).toISOString();
+      const sent: ToolId[][] = [];
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => asks(undefined, until)}
+          install={async ids => {
+            sent.push([...ids]);
+            return job('running', []);
+          }}
+        />,
+      );
+      expect(lastAct(harness.calls)?.disabled).toBe(true);
+      expect(sent).toEqual([]);
+    });
+
+    it('opened fresh DURING the pause, in Settings (no frame): the page button is dead', async () => {
+      const until = new Date(Date.now() + 15 * 60_000).toISOString();
+      view = await mount(
+        <ToolsList read={async () => asks(undefined, until)} install={async () => job('running', [])} />,
+      );
+      const press = view.container.querySelector<HTMLButtonElement>('[data-tools-press]');
+      expect(press).not.toBeNull();
+      expect(press?.disabled).toBe(true);
+    });
+
     it('the third wrong password: the answer carries no pause yet, so the page reads once more and then shows the clock time', async () => {
       const harness = stepHarness();
       const until = new Date(Date.now() + 15 * 60_000).toISOString();

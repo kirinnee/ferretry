@@ -117,6 +117,9 @@ function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
   );
 }
 
+/** While the machine says a pause stands (or a read failed), the page asks again this often until it says the pause is over. */
+const PAUSE_RETRY_MS = 5000;
+
 export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsListProps): ReactNode {
   const [result, setResult] = useState<ToolsRead | undefined>();
   const [ticked, setTicked] = useState<readonly ToolId[]>([]);
@@ -318,40 +321,65 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       clear();
     };
   }, []);
-  // A pause the page was told of by a job but not yet by the machine: read once more (once per job). A pause with its end time: read again
-  // when that moment comes, and the field is back.
+  // A pause the page was told of by a job but not yet by the machine, or a pause with its end time: the PAGE never decides when it ends
+  // (its clock may differ from the machine's by seconds, and a read can fail). Read, and read again every few seconds, until the machine
+  // says there is no pause; stop when the page goes away.
   const pauseRead = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!pauseSaid || pausedUntil !== undefined || finished === undefined || pauseRead.current === finished.id) return;
     pauseRead.current = finished.id;
-    read().then(
-      next => setResult({ kind: 'view', view: next }),
-      () => undefined,
-    );
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = (): void => {
+      read().then(
+        next => {
+          if (!live) return;
+          setResult({ kind: 'view', view: next });
+        },
+        () => {
+          if (live) timer = setTimeout(look, PAUSE_RETRY_MS);
+        },
+      );
+    };
+    look();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [pauseSaid, pausedUntil, finished, read]);
   useEffect(() => {
     if (pausedUntil === undefined) return;
-    const timer = setTimeout(
-      () => {
-        read().then(
-          next => {
-            setResult({ kind: 'view', view: next });
-            // the pause is over: the job's old "paused" no longer hides the field
-            if (next.password?.pausedUntil === undefined)
-              setJob(old => {
-                if (old === undefined) return old;
-                const cleaned = { ...old };
-                delete cleaned.refused;
-                delete cleaned.triesLeft;
-                return cleaned;
-              });
-          },
-          () => undefined,
-        );
-      },
-      Math.max(0, Date.parse(pausedUntil) - Date.now()) + 300,
-    );
-    return () => clearTimeout(timer);
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = (): void => {
+      read().then(
+        next => {
+          if (!live) return;
+          setResult({ kind: 'view', view: next });
+          if (next.password?.pausedUntil !== undefined) {
+            // the machine still says paused (this page's clock ran ahead): ask again soon
+            timer = setTimeout(look, PAUSE_RETRY_MS);
+            return;
+          }
+          // the pause is over: the job's old "paused" no longer hides the field
+          setJob(old => {
+            if (old === undefined) return old;
+            const cleaned = { ...old };
+            delete cleaned.refused;
+            delete cleaned.triesLeft;
+            return cleaned;
+          });
+        },
+        () => {
+          if (live) timer = setTimeout(look, PAUSE_RETRY_MS);
+        },
+      );
+    };
+    timer = setTimeout(look, Math.max(0, Date.parse(pausedUntil) - Date.now()) + 300);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [pausedUntil, read]);
 
   const restartIdle = useCallback((): void => {
@@ -389,7 +417,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
     else if (phase === 'failed' && finished !== undefined)
       step.act({ label: 'Try again', onClick: () => press(failedIds(finished)), disabled: needsSecret || paused });
     else if (pick.length > 0)
-      step.act({ label: mainLabel(pick.length), onClick: () => press(pick), disabled: needsSecret });
+      step.act({ label: mainLabel(pick.length), onClick: () => press(pick), disabled: needsSecret || paused });
     else if (handOnly)
       step.act({ label: 'Check again', onClick: check, busy: checking, disabled: checking, busyLabel: 'Checking…' });
     else step.act(null);
@@ -488,7 +516,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
             Try again
           </Button>
         ) : pick.length > 0 && job === undefined ? (
-          <Button variant="primary" onClick={() => press(pick)} disabled={needsSecret} data-tools-press="">
+          <Button variant="primary" onClick={() => press(pick)} disabled={needsSecret || paused} data-tools-press="">
             {mainLabel(pick.length)}
           </Button>
         ) : null}
