@@ -146,7 +146,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 The app's page of such a computer shows one line, for Linux. It finds out itself whether Ferretry came by Nix or by the install line, and then does what the press does:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/update.sh)
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/92103ae660cfbb150d037b351842d034ee3e36df/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
 ```
 
 `GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
@@ -221,7 +221,7 @@ Without a copy there is no safe way back. Keep your folder as it is and install 
 **Installed by Nix.** To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) update v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/3ce647bce6cb2c4c6f814645813f440f893e400f/scripts/release/nix-update.sh) update v5
 ```
 
 It asks nothing. Ferrets go on running. It first gets the new version, then stops Ferretry, copies and starts it again. Nothing new = nothing stopped.
@@ -231,7 +231,7 @@ Ferretry is away while the copy is made: some seconds with a small folder, 1 to 
 To go back to the copy the update made, the same script with `back`:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) back v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/3ce647bce6cb2c4c6f814645813f440f893e400f/scripts/release/nix-update.sh) back v5
 ```
 
 It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them. All these folders hold your logins and secrets, so Ferretry's file views refuse them like the Ferretry folder itself.
