@@ -402,7 +402,7 @@ describe('Runtimes tab: the agents', () => {
     });
     expect(text(view.container, '[data-add-agent="claude-code"]')).toBe('Sign in');
     expect(view.container.querySelector('[data-add-agent="claude-code"]')?.getAttribute('aria-label')).toBe(
-      'Sign in Claude Code',
+      'Sign in to Claude Code',
     );
     expect(text(view.container, '[data-add-agent="opencode"]')).toBe('Add key');
     // The agent that signs in on the machine has an account already (the machine's own): it is a plain Add.

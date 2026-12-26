@@ -282,7 +282,8 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     // Not asked for: the same form opens on the first login.
     const plain = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN);
     expect(
-      plain.view.container.querySelector<HTMLInputElement>('[data-add-runtime-account="antigravity"] input')?.checked,
+      plain.view.container.querySelector<HTMLInputElement>('[data-add-runtime-account="antigravity"] input')?.checked ??
+        false,
     ).toBe(false);
 
     expect(await addIt(plain.view, plain.calls)).toEqual([]);

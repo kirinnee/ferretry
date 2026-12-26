@@ -295,11 +295,12 @@ describe('Add runtime: the page', () => {
 });
 
 describe('Add runtime: plain names (Q8a)', () => {
-  it('no stored login or runtime id reads as a name, and no id is drawn at all', async () => {
+  it('no stored login id or internal id reads as a name, a runtime is named by its CLI name, and no id is drawn at all', async () => {
     const view = await mountHost();
     const words = view.container.textContent ?? '';
-    for (const id of ['claude-personal', 'claude-default', 'claude-work', 'rt-claude-default'])
-      expect(words, id).not.toContain(id);
+    // Owner decision (1:28 PM, 26 Dec): each runtime shows its CLI name, so the shared-account line names runtimes by it.
+    for (const id of ['claude-personal', 'rt-claude-default']) expect(words, id).not.toContain(id);
+    expect(text(view.container, '[data-add-runtime-shared-account]')).toStartWith('claude-default, claude-agent');
     expect(view.container.querySelector('[data-add-runtime-id]')).toBeNull();
   });
 });
@@ -408,7 +409,7 @@ describe('Add runtime: Add a new login', () => {
     expect(view.container.querySelector('[data-add-runtime-new-login]')).toBeNull();
     const row = must(view.container.querySelector<HTMLAnchorElement>('[data-add-row="login"]'), 'login row');
     expect(row.getAttribute('href')).toBe(SIGN_INS);
-    expect(row.textContent).toBe('Add a login on the Logins page');
+    expect(row.textContent).toBe('Another account or key, on the Logins page');
   });
 
   it('follows the link inside the app: the path moves to Logins’ tab without a reload', async () => {
@@ -472,10 +473,10 @@ describe('Add runtime: an account added and signed in right here', () => {
     const row = must(view.container.querySelector<HTMLButtonElement>('[data-add-row="login"]'), 'login row');
     expect(row.tagName).toBe('BUTTON');
     expect(row.getAttribute('href')).toBeNull();
-    expect(row.textContent).toBe('Add a new login');
+    expect(row.textContent).toBe('Another account or key');
     expect(view.container.querySelector('[data-slot]')).toBeNull();
     await click(view.container, '[data-add-row="login"]');
-    expect(text(view.container, '[data-add-row="login"]')).toBe('Cancel adding a login');
+    expect(text(view.container, '[data-add-row="login"]')).toBe('Cancel adding an account');
     expect(
       view.container.querySelector(`[data-slot="${ADD_RUNTIME_LOGIN_SLOT}"] [data-fake-add-login="true"]`),
     ).not.toBeNull();
