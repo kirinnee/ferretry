@@ -1,4 +1,4 @@
-import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
+import { nixLine, PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { daemonTitle } from '../daemons/daemon-list.ts';
 import {
   compareVersions,
@@ -121,7 +121,7 @@ const macInstaller = (name: string): StopWay => ({
 const macNix = (name: string): StopWay => ({
   id: 'nix',
   heading: 'On a Mac, installed with Nix',
-  note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
+  note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry of your nix profile (find its name with ${nixLine('profile list')}) with ${nixLine('profile upgrade --refresh <name>')}, then start the daemon again with fy daemon restart.`,
 });
 
 /** The first words under "It did not work". */

@@ -5,7 +5,7 @@
  * update draws: a module install is pinned by somebody's flake, a temporary nix shell is gone at the next garbage
  * collection, and a binary Ferretry did not recognise is not Ferretry's to replace.
  */
-import { nixInstallLine } from '@ferretry/std';
+import { NIX_FEATURE_ARGS, nixInstallLine, shellWord } from '@ferretry/std';
 import type { HarnessInstallMethod } from '../../../contract/index.ts';
 import { nixModuleUpdate, type UpdateStep } from './install-method.ts';
 import type { HarnessUpdatePlan } from './types.ts';
@@ -22,7 +22,7 @@ export interface HarnessCommand {
 
 /** A command as a person types it. */
 export function harnessCommandLine(command: HarnessCommand): string {
-  return [command.program, ...command.args].join(' ');
+  return [command.program, ...command.args.map(shellWord)].join(' ');
 }
 
 /** What updating takes for one install method. */
@@ -80,9 +80,9 @@ export function codexUpdateRecipe(method: HarnessInstallMethod, target: string |
     case 'nix-profile':
       return {
         kind: 'self',
-        run: [{ program: 'nix', args: ['profile', 'upgrade', '--refresh', method.element] }],
+        run: [{ program: 'nix', args: [...NIX_FEATURE_ARGS, 'profile', 'upgrade', '--refresh', method.element] }],
         pinsVersion: false,
-        rollback: () => [{ program: 'nix', args: ['profile', 'rollback'] }],
+        rollback: () => [{ program: 'nix', args: [...NIX_FEATURE_ARGS, 'profile', 'rollback'] }],
       };
     case 'nix-module': {
       const update = nixModuleUpdate(method, {

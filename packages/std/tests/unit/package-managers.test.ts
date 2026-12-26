@@ -3,6 +3,7 @@ import {
   gitAdvice,
   installLine,
   nixInstallLine,
+  nixUnfreeInstallLine,
   PACKAGE_MANAGER_PROGRAMS,
   PACKAGE_MANAGERS,
 } from '../../src/package-managers.ts';
@@ -22,7 +23,7 @@ describe('package managers', () => {
     expect(installLine('git', only('nix', 'brew', 'apt-get'), 'linux')).toBe('sudo apt install git');
     expect(installLine('git', only('nix', 'brew'), 'linux')).toBe('brew install git');
     expect(installLine('git', only('nix'), 'linux')).toBe(
-      'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#git',
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#git"',
     );
     expect(installLine('git', only(), 'linux')).toBeUndefined();
   });
@@ -50,11 +51,17 @@ describe('nixInstallLine', () => {
   const PREFIX = 'nix --extra-experimental-features "nix-command flakes" profile install';
 
   test('names the two features on the command itself, so a Nix with no nix.conf runs it, in double quotes every shell reads', () => {
-    expect(nixInstallLine('tmux')).toBe(`${PREFIX} nixpkgs#tmux`);
+    expect(nixInstallLine('tmux')).toBe(`${PREFIX} "nixpkgs#tmux"`);
   });
 
   test('several packages are one line, each from nixpkgs, in the order given', () => {
-    expect(nixInstallLine('xvfb', 'x11vnc')).toBe(`${PREFIX} nixpkgs#xvfb nixpkgs#x11vnc`);
+    expect(nixInstallLine('xvfb', 'x11vnc')).toBe(`${PREFIX} "nixpkgs#xvfb" "nixpkgs#x11vnc"`);
+  });
+
+  test('an unfree package is the same line with the unfree switch and --impure, which Nix reads it with', () => {
+    expect(nixUnfreeInstallLine('claude-code')).toBe(
+      'NIXPKGS_ALLOW_UNFREE=1 nix --extra-experimental-features "nix-command flakes" profile install --impure "nixpkgs#claude-code"',
+    );
   });
 
   test("is the table's own nix row", () => {

@@ -1,4 +1,4 @@
-import { instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs, nixLine } from '@ferretry/std';
 import {
   serializeUpdateReport,
   classifyInstallMethod,
@@ -644,7 +644,7 @@ export class DaemonUpdater {
           stepObserver(this.progress, intent.target),
         );
         if (outcome.code !== 0) {
-          return failedCommand(`nix profile upgrade ${method.element}`, outcome.stderr, outcome.code);
+          return failedCommand(nixLine(`profile upgrade ${method.element}`), outcome.stderr, outcome.code);
         }
         return {
           kind: 'applied',
@@ -719,7 +719,7 @@ export class DaemonUpdater {
             ? `brew uninstall --cask ${intent.method.cask.split('/').pop() ?? this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@${currentMajor} && ${this.deps.clientName} daemon restart`
             : `brew uninstall --cask ${intent.method.cask.split('/').pop()}, then install ${intent.current} again from https://github.com/${RELEASE_SLUG}/releases/tag/v${intent.current} and run ${this.deps.clientName} daemon restart`
           : intent.method.kind === 'nix-profile' || intent.method.kind === 'nix-shell'
-            ? 'nix profile rollback'
+            ? nixLine('profile rollback')
             : 'restore the previous binaries';
       throw new DaemonUpdateRefusedError(
         `The installed ${this.deps.daemonName} is ${installed}, a newer major than ${intent.current}. No restart ran; ${intent.running ? 'the running daemon was left up' : 'the daemon remains stopped'}. Recover with: ${recovery}. --major allows this move.`,
