@@ -144,9 +144,15 @@ describe('the places while topics are off', () => {
     expect(root.querySelector('[data-asks-reading]')).toBeNull();
     const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
     expect(box.placeholder).toBe('Search agendas and tasks');
-    await typeInto(box, 'ship');
-    expect(root.querySelector('[data-search-filter="kind:ask"]')?.textContent).toBe('Agendas');
-    expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('topic');
+    // The box waits until the typing pauses: on a busy computer that pause would really pass here.
+    const clock = installManualClock();
+    try {
+      await typeInto(box, 'ship');
+      expect(root.querySelector('[data-search-filter="kind:ask"]')?.textContent).toBe('Agendas');
+      expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('topic');
+    } finally {
+      clock.restore();
+    }
   });
 
   for (const says of ['on', 'never heard of it'] as const)

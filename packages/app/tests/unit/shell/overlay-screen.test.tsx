@@ -1,0 +1,243 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { implementApp } from '@ferretry/kernel/manifest';
+import { provideToShell } from '../../../src/connect/provides.ts';
+import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
+import { usePageCovered } from '../../../src/index.ts';
+import { useOverlayDaemon } from '../../../src/shell/overlay-layers.tsx';
+import { useOwnOverlayHead } from '../../../src/shell/overlay-layers.tsx';
+import { interact, type Mounted, must, pressKey } from '../../support/dom.ts';
+import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
+
+/** What a part of a page reads about its own place. */
+/** The computer an overlay over this part is about (what the passkey prompt and the unlock line ask for). */
+const OverFor = () => <i data-testid="over-for">{useOverlayDaemon() ?? 'none'}</i>;
+const Covered = ({ id }: { readonly id: string }) => <i data-testid={id}>{usePageCovered() ? 'covered' : 'seen'}</i>;
+
+/**
+ * AN OVERLAY SCREEN (`ScreenDecl.layer: 'overlay'`): the address is the only truth, and the page the person was on stays MOUNTED under
+ * it — the same element, with what was typed in it — until the overlay closes by its X, Escape or the browser's Back, each of which
+ * leaves the address where it was. A link opened cold stands over the machine's home page.
+ */
+
+const manifest = manifestOf('notes', {
+  ui: {
+    screens: [
+      { id: 'page', path: 'page' },
+      { id: 'list', path: 'agenda', layer: 'overlay', nav: { label: 'Agenda', order: 5 } },
+      { id: 'item', path: 'agenda/:ferret/:ask', layer: 'overlay' },
+    ],
+  },
+});
+const half = provideToShell(
+  implementApp(manifest, {
+    build: () => ({
+      screens: {
+        page: () => {
+          useReportUnsaved(true);
+          return (
+            <div data-testid="page">
+              <textarea data-testid="draft" />
+              <Covered id="page-covered" />
+              <OverFor />
+              <a data-testid="open-other" href="/d/d2/agenda/f9/A7">
+                other
+              </a>
+              <a data-testid="open-list" href="/d/d1/agenda">
+                open
+              </a>
+            </div>
+          );
+        },
+        list: () => (
+          <div data-testid="list">
+            <Covered id="list-covered" />
+            <a data-testid="open-item" href="/d/d1/agenda/f1/A3">
+              A3
+            </a>
+          </div>
+        ),
+        item: ({ params }: { readonly params: Readonly<Record<string, string>> }) => {
+          useOwnOverlayHead();
+          return (
+            <div>
+              <p data-testid="item">item {params.ask}</p>
+              {/* A suggestion list that answers Escape by shutting itself, and only that. */}
+              <textarea
+                data-testid="box"
+                onKeyDown={event => {
+                  if (event.key === 'Escape' && event.currentTarget.value === '/') event.preventDefault();
+                }}
+              />
+            </div>
+          );
+        },
+      },
+    }),
+  }),
+  {},
+);
+const surfaces = [entryOf(manifest, half)];
+
+let view: Mounted | undefined;
+afterEach(async () => {
+  await view?.unmount();
+  view = undefined;
+});
+
+const q = (id: string): HTMLElement | null => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const overlay = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-overlay-screen]');
+const boot = async (path: string, machines = ['d1']) => {
+  const app = await bootApp({ surfaces, machines, path });
+  view = app.view;
+  await settle();
+  return app;
+};
+
+describe('an overlay screen', () => {
+  test('opens OVER the page, which stays the same element with its draft, and X closes it back to the address', async () => {
+    await boot('/d/d1/page');
+    const draft = must(q('draft'), 'the draft') as HTMLTextAreaElement;
+    draft.value = 'half a thought';
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/agenda');
+    expect(overlay()?.getAttribute('data-overlay-screen')).toBe('notes.list');
+    expect(q('list')).not.toBeNull();
+    expect(q('draft'), 'the same element, not a new one').toBe(draft);
+    expect((q('draft') as HTMLTextAreaElement).value).toBe('half a thought');
+    await interact(() => must(document.querySelector<HTMLElement>('[data-overlay-close]'), 'X').click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/page');
+    expect(overlay()).toBeNull();
+    expect(q('draft')).toBe(draft);
+  });
+
+  test('an item opens inside it, and each Back or Escape is exactly one step: item, list, then closed', async () => {
+    await boot('/d/d1/page');
+    const draft = must(q('draft'), 'the draft');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    await interact(() => must(q('open-item'), 'the item link').click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/agenda/f1/A3');
+    expect(q('item')?.textContent).toBe('item A3');
+    await interact(() => window.history.back());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/agenda');
+    expect(q('list')).not.toBeNull();
+    await interact(() => window.history.back());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/page');
+    expect(overlay()).toBeNull();
+    expect(q('draft')).toBe(draft);
+  });
+
+  test("Escape closes it by taking its steps out, so the next Back is the page's own", async () => {
+    await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    await interact(() => must(q('open-item'), 'the item link').click());
+    await settle();
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/page');
+    expect(overlay()).toBeNull();
+  });
+
+  test('the page under it knows it is covered, the overlay itself is not, and closing gives the page back', async () => {
+    await boot('/d/d1/page');
+    expect(q('page-covered')?.textContent).toBe('seen');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(q('page-covered')?.textContent).toBe('covered');
+    expect(q('list-covered')?.textContent).toBe('seen');
+    await interact(() => must(document.querySelector<HTMLElement>('[data-overlay-close]'), 'X').click());
+    await settle();
+    expect(q('page-covered')?.textContent).toBe('seen');
+  });
+
+  test('on a phone the title bar is not drawn while it is open, and come back after (the status strip above stays)', async () => {
+    const app = await bootApp({ surfaces, machines: ['d1'], path: '/d/d1/page', viewport: 'phone' });
+    view = app.view;
+    await settle();
+    expect(document.querySelector('[data-slot="phone-title"]')).not.toBeNull();
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(document.querySelector('[data-slot="phone-title"]')).toBeNull();
+    expect(document.querySelector('[data-slot="status"]')).not.toBeNull();
+    await interact(() => must(document.querySelector<HTMLElement>('[data-overlay-close]'), 'X').click());
+    await settle();
+    expect(document.querySelector('[data-slot="phone-title"]')).not.toBeNull();
+  });
+
+  test('Escape that only shuts a suggestion list does not close the Agenda, and the words stay; the next Escape closes it', async () => {
+    await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await interact(() => must(q('open-item'), 'the item link').click());
+    await settle();
+    const box = must(q('box'), 'the box') as HTMLTextAreaElement;
+    box.focus();
+    box.value = '/';
+    await interact(() => pressKey(box, 'Escape'));
+    await settle();
+    expect(overlay(), 'the suggestions shut, the Agenda stays').not.toBeNull();
+    expect(box.value).toBe('/');
+    box.value = 'words';
+    await interact(() => pressKey(box, 'Escape'));
+    await settle();
+    expect(overlay()).toBeNull();
+  });
+
+  test("an item that carries its own head and X leaves the frame none: one head, one X; the list keeps the frame's", async () => {
+    await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(document.querySelectorAll('[data-overlay-close]')).toHaveLength(1);
+    await interact(() => must(q('open-item'), 'the item link').click());
+    await settle();
+    expect(document.querySelectorAll('[data-overlay-close]')).toHaveLength(0);
+  });
+
+  test('opening it over a page with unsaved words asks nothing, and nothing is lost', async () => {
+    await boot('/d/d1/page');
+    const draft = must(q('draft'), 'the draft') as HTMLTextAreaElement;
+    draft.value = 'unsaved';
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(document.body.textContent).not.toContain('Leave without saving?');
+    expect(overlay()).not.toBeNull();
+    await interact(() => window.history.back());
+    await settle();
+    expect(document.body.textContent).not.toContain('Leave without saving?');
+    expect(window.location.pathname).toBe('/d/d1/page');
+    expect(q('draft')).toBe(draft);
+    expect(draft.value).toBe('unsaved');
+  });
+
+  test("an item of ANOTHER computer stands over this computer's page, and X returns to it", async () => {
+    await boot('/d/d1/page', ['d1', 'd2']);
+    const draft = must(q('draft'), 'the draft');
+    await interact(() => must(q('open-other'), 'the other link').click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d2/agenda/f9/A7');
+    expect(q('item')?.textContent).toBe('item A7');
+    expect(q('draft'), 'the page of the first computer stays').toBe(draft);
+    // What asks on behalf of "the computer on screen" (passkey prompt, unlock line) asks for the item's computer while it is open...
+    expect(q('over-for')?.textContent).toBe('d2');
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/page');
+    // ...and for this computer again after it.
+    expect(q('over-for')?.textContent).toBe('none');
+  });
+
+  test("a link opened cold stands over the machine's home page, and Escape goes there", async () => {
+    await boot('/d/d1/agenda/f1/A3');
+    expect(q('item')?.textContent).toBe('item A3');
+    expect(q('page')).toBeNull();
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1');
+    expect(overlay()).toBeNull();
+  });
+});
