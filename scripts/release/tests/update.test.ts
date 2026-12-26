@@ -205,7 +205,9 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
     const said = `${ran.stdout.toString()}${ran.stderr.toString()}`;
     const calls = readFileSync(log, 'utf8')
       .split('\n')
-      .filter(call => /^fy daemon (stop|restart)|^installer|^tar -C \S+ --warning|kill-server$/u.test(call))
+      .filter(call =>
+        /^fy daemon (stop|restart)|^installer|^tar -C \S+ (?:--anchored|--warning)|kill-server$/u.test(call),
+      )
       .map(call => call.replace(/^tar .*/u, 'copy').replace(/^tmux .*/u, 'end the ferrets'));
     return { code: ran.exitCode, said, last: said.trim().split('\n').at(-1) ?? '', calls };
   };

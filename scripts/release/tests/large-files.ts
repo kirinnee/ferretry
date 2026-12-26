@@ -52,8 +52,8 @@ const put = (path: string, text: string): void => {
   writeFileSync(path, text);
 };
 
-/** Ferret F1: two large files (1 MB and 3 MB), an unfinished upload, a small file, and a folder of the same name in its own work. */
-export const seed = (home: string, ferret = 'F1'): void => {
+/** Ferret f1: two large files (1 MB and 3 MB), an unfinished upload, a small file, and a folder of the same name in its own work. */
+export const seed = (home: string, ferret = 'f1'): void => {
   put(join(large(home, ferret), 'idA/clip.bin'), ONE);
   put(join(large(home, ferret), 'idB/film.bin'), TWO);
   put(join(sessions(home), ferret, 'uploads/half.bin'), 'half of a file');
@@ -107,29 +107,29 @@ export const largeFileRows = (
       seed(it.home);
       ok(it.update());
       ok(it.back());
-      const file = join(large(it.home, 'F1'), 'idA/clip.bin');
+      const file = join(large(it.home, 'f1'), 'idA/clip.bin');
       expect(readFileSync(file, 'utf8')).toBe(ONE);
       expect(statSync(file).nlink).toBe(1);
-      expect(statSync(join(large(it.home, 'F1'), 'idB/film.bin')).nlink).toBe(1);
-      expect(await readByRoot(it.home, 'F1', 'attachments/large/idA/clip.bin')).toBe(ONE);
-      expect(await readByRoot(it.home, 'F1', 'attachments/large/idB/film.bin')).toBe(TWO);
+      expect(statSync(join(large(it.home, 'f1'), 'idB/film.bin')).nlink).toBe(1);
+      expect(await readByRoot(it.home, 'f1', 'attachments/large/idA/clip.bin')).toBe(ONE);
+      expect(await readByRoot(it.home, 'f1', 'attachments/large/idB/film.bin')).toBe(TWO);
       // Nothing was copied, so nothing of it lies in the copy, and nothing is left in the folder put aside.
-      expect(existsSync(large(copyOf(it.home), 'F1'))).toBe(false);
-      expect(existsSync(join(newerOf(it.home)[0] ?? '', 'state/ferrets/sessions/F1/attachments/large'))).toBe(false);
+      expect(existsSync(large(copyOf(it.home), 'f1'))).toBe(false);
+      expect(existsSync(join(newerOf(it.home)[0] ?? '', 'state/ferrets/sessions/f1/attachments/large'))).toBe(false);
     });
 
     test('a large file and an unfinished upload are not in the copy; a small file and a folder of the same name deeper in the work are', () => {
       const it = make();
       seed(it.home);
       ok(it.update());
-      const session = join(sessions(copyOf(it.home)), 'F1');
+      const session = join(sessions(copyOf(it.home)), 'f1');
       expect(existsSync(join(session, 'attachments/large'))).toBe(false);
       expect(existsSync(join(session, 'uploads'))).toBe(false);
       expect(readFileSync(join(session, 'notes.txt'), 'utf8')).toBe('small file');
       expect(readFileSync(join(session, 'work/attachments/large/x/own.txt'), 'utf8')).toBe("a person's own work");
       // They stay where they were.
-      expect(readFileSync(join(large(it.home, 'F1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
-      expect(existsSync(join(sessions(it.home), 'F1/uploads/half.bin'))).toBe(true);
+      expect(readFileSync(join(large(it.home, 'f1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
+      expect(existsSync(join(sessions(it.home), 'f1/uploads/half.bin'))).toBe(true);
     });
 
     test('the room asked for does not count them: what would not fit twice does not stop the update', () => {
@@ -140,7 +140,7 @@ export const largeFileRows = (
       expect(ok(tight.update()).last).toStartWith('✅');
       // The same room, with the large files counted as files of the work: the update is refused.
       const counted = make({ freeKb: it.roomBase + 1500 });
-      put(join(sessions(counted.home), 'F1/work/big.bin'), ONE + TWO);
+      put(join(sessions(counted.home), 'f1/work/big.bin'), ONE + TWO);
       const ran = counted.update();
       expect(ran.code).toBe(1);
       expect(ran.text).toContain('not enough free disk space');
@@ -154,12 +154,12 @@ export const largeFileRows = (
       );
       const one = make();
       seed(one.home);
-      rmSync(join(large(one.home, 'F1'), 'idB'), { recursive: true });
+      rmSync(join(large(one.home, 'f1'), 'idB'), { recursive: true });
       expect(ok(one.update()).text).toContain(
         '1 large file (1.0 MB) is not in the copy. It stays in your Ferretry folder.',
       );
       const none = make();
-      put(join(sessions(none.home), 'F1/notes.txt'), 'small file');
+      put(join(sessions(none.home), 'f1/notes.txt'), 'small file');
       expect(ok(none.update()).text).not.toContain('not in the copy');
     });
 
@@ -167,70 +167,70 @@ export const largeFileRows = (
       const it = make();
       seed(it.home);
       ok(it.update());
-      put(join(large(copyOf(it.home), 'F1'), 'idA/clip.bin'), 'the older one');
+      put(join(large(copyOf(it.home), 'f1'), 'idA/clip.bin'), 'the older one');
       ok(it.back());
-      expect(readFileSync(join(large(it.home, 'F1'), 'idA/clip.bin'), 'utf8')).toBe('the older one');
-      expect(readFileSync(join(large(it.home, 'F1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
-      expect(readFileSync(join(large(newerOf(it.home)[0] ?? '', 'F1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
+      expect(readFileSync(join(large(it.home, 'f1'), 'idA/clip.bin'), 'utf8')).toBe('the older one');
+      expect(readFileSync(join(large(it.home, 'f1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
+      expect(readFileSync(join(large(newerOf(it.home)[0] ?? '', 'f1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
     });
 
     test('a ferret made since the copy stays whole in the folder put aside', () => {
       const it = make();
       seed(it.home);
       ok(it.update());
-      seed(it.home, 'F3');
+      seed(it.home, 'f3');
       ok(it.back());
-      expect(existsSync(join(sessions(it.home), 'F3'))).toBe(false);
+      expect(existsSync(join(sessions(it.home), 'f3'))).toBe(false);
       const aside = newerOf(it.home)[0] ?? '';
-      expect(readFileSync(join(large(aside, 'F3'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
-      expect(readFileSync(join(large(aside, 'F3'), 'idB/film.bin'), 'utf8')).toBe(TWO);
-      expect(readFileSync(join(large(it.home, 'F1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
+      expect(readFileSync(join(large(aside, 'f3'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
+      expect(readFileSync(join(large(aside, 'f3'), 'idB/film.bin'), 'utf8')).toBe(TWO);
+      expect(readFileSync(join(large(it.home, 'f1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
     });
 
     test('a link in the place of large, or of a session folder, is not followed', () => {
       const it = make();
       seed(it.home);
-      seed(it.home, 'F2');
+      seed(it.home, 'f2');
       ok(it.update());
       const copy = copyOf(it.home);
       const elsewhere = join(dirname(it.home), 'elsewhere');
       const other = join(dirname(it.home), 'other');
       mkdirSync(elsewhere);
       mkdirSync(other);
-      mkdirSync(join(sessions(copy), 'F1/attachments'), { recursive: true });
-      symlinkSync(elsewhere, large(copy, 'F1'));
-      rmSync(join(sessions(copy), 'F2'), { recursive: true });
-      symlinkSync(other, join(sessions(copy), 'F2'));
+      mkdirSync(join(sessions(copy), 'f1/attachments'), { recursive: true });
+      symlinkSync(elsewhere, large(copy, 'f1'));
+      rmSync(join(sessions(copy), 'f2'), { recursive: true });
+      symlinkSync(other, join(sessions(copy), 'f2'));
       ok(it.back());
       expect(readdirSync(elsewhere)).toEqual([]);
       expect(readdirSync(other)).toEqual([]);
-      expect(lstatSync(large(it.home, 'F1')).isSymbolicLink()).toBe(true);
-      expect(readlinkSync(large(it.home, 'F1'))).toBe(elsewhere);
+      expect(lstatSync(large(it.home, 'f1')).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(large(it.home, 'f1'))).toBe(elsewhere);
       const aside = newerOf(it.home)[0] ?? '';
-      expect(readFileSync(join(large(aside, 'F1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
-      expect(readFileSync(join(large(aside, 'F2'), 'idB/film.bin'), 'utf8')).toBe(TWO);
+      expect(readFileSync(join(large(aside, 'f1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
+      expect(readFileSync(join(large(aside, 'f2'), 'idB/film.bin'), 'utf8')).toBe(TWO);
     });
 
     test('a move that fails does not stop the way back: the last line names the folder and how many files still lie there', () => {
       const it = make();
       seed(it.home);
       ok(it.update());
-      mkdirSync(large(copyOf(it.home), 'F1'), { recursive: true });
+      mkdirSync(large(copyOf(it.home), 'f1'), { recursive: true });
       it.failMove('idB');
       const ran = ok(it.back());
       const aside = newerOf(it.home)[0] ?? '';
       expect(ran.last).toStartWith('✅ You are back.');
       expect(ran.last).toContain(`1 large file still lies in ${aside}`);
-      expect(readFileSync(join(large(it.home, 'F1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
-      expect(existsSync(join(large(it.home, 'F1'), 'idB'))).toBe(false);
-      expect(readFileSync(join(large(aside, 'F1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
+      expect(readFileSync(join(large(it.home, 'f1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
+      expect(existsSync(join(large(it.home, 'f1'), 'idB'))).toBe(false);
+      expect(readFileSync(join(large(aside, 'f1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
     });
 
     test('cut off in the middle and run again: the rest comes from the first folder put aside', () => {
       const it = make();
       seed(it.home);
       ok(it.update());
-      mkdirSync(large(copyOf(it.home), 'F1'), { recursive: true });
+      mkdirSync(large(copyOf(it.home), 'f1'), { recursive: true });
       it.failMove('idB');
       ok(it.back());
       const first = newerOf(it.home)[0] ?? '';
@@ -239,9 +239,9 @@ export const largeFileRows = (
       Bun.sleepSync(1100);
       const again = ok(it.back());
       expect(newerOf(it.home)).toHaveLength(2);
-      expect(readFileSync(join(large(it.home, 'F1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
-      expect(readFileSync(join(large(it.home, 'F1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
-      expect(existsSync(join(large(first, 'F1'), 'idB'))).toBe(false);
+      expect(readFileSync(join(large(it.home, 'f1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
+      expect(readFileSync(join(large(it.home, 'f1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
+      expect(existsSync(join(large(first, 'f1'), 'idB'))).toBe(false);
       expect(again.last).not.toContain('still lie');
     });
 
@@ -249,19 +249,19 @@ export const largeFileRows = (
       const it = make();
       seed(it.home);
       ok(it.update());
-      mkdirSync(large(copyOf(it.home), 'F1'), { recursive: true });
+      mkdirSync(large(copyOf(it.home), 'f1'), { recursive: true });
       it.failMove('idB');
-      const locked = join(large(it.home, 'F1'), 'idB');
+      const locked = join(large(it.home, 'f1'), 'idB');
       chmodSync(locked, 0o000);
       try {
         const ran = ok(it.back());
         const aside = newerOf(it.home)[0] ?? '';
         expect(ran.last).toStartWith('✅ You are back.');
         expect(ran.last).toContain(`1 large file still lies in ${aside}`);
-        expect(readFileSync(join(large(it.home, 'F1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
+        expect(readFileSync(join(large(it.home, 'f1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
       } finally {
         for (const aside of newerOf(it.home))
-          if (existsSync(join(large(aside, 'F1'), 'idB'))) chmodSync(join(large(aside, 'F1'), 'idB'), 0o755);
+          if (existsSync(join(large(aside, 'f1'), 'idB'))) chmodSync(join(large(aside, 'f1'), 'idB'), 0o755);
         if (existsSync(locked)) chmodSync(locked, 0o755);
       }
     });
@@ -270,11 +270,11 @@ export const largeFileRows = (
       const it = make();
       seed(it.home);
       ok(it.update());
-      put(join(large(copyOf(it.home), 'F1'), 'idOld/old.bin'), 'in the copy');
+      put(join(large(copyOf(it.home), 'f1'), 'idOld/old.bin'), 'in the copy');
       ok(it.back());
-      expect(readFileSync(join(large(it.home, 'F1'), 'idOld/old.bin'), 'utf8')).toBe('in the copy');
-      expect(readFileSync(join(large(it.home, 'F1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
-      expect(statSync(join(large(it.home, 'F1'), 'idOld/old.bin')).nlink).toBe(1);
+      expect(readFileSync(join(large(it.home, 'f1'), 'idOld/old.bin'), 'utf8')).toBe('in the copy');
+      expect(readFileSync(join(large(it.home, 'f1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
+      expect(statSync(join(large(it.home, 'f1'), 'idOld/old.bin')).nlink).toBe(1);
     });
   });
 };

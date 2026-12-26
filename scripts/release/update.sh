@@ -511,7 +511,7 @@ count_files() {
 }
 
 # After the older data stands in place, and before anything starts: the large files go over to it by rename, also from the folder of an
-# earlier way back that was cut off (every folder ${home}-newer-*, the newest first). Only for a ferret the older data knows, never through
+# earlier way back that was cut off (every folder beside the home that is called -newer- and a date, the newest first). Only for a ferret the older data knows, never through
 # a link, never over a name that is there (that one stays). A move that fails ends nothing: `large_note` then says where files still lie.
 take_large_over() {
   local folders=() from session there one left
