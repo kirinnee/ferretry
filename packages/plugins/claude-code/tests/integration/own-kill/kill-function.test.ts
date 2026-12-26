@@ -55,7 +55,7 @@ const sleeper = (): number => {
  */
 const trapper = (mark: string): number => {
   const child = Bun.spawn(
-    ['setsid', 'sh', '-c', `trap 'echo T > "${mark}"; exit 0' TERM; while :; do sleep 1 & wait $!; done`],
+    ['setsid', 'sh', '-c', `sleep 0.5; trap 'echo T > "${mark}"; exit 0' TERM; while :; do sleep 1 & wait $!; done`],
     {
       stdio: ['ignore', 'ignore', 'ignore'],
     },
