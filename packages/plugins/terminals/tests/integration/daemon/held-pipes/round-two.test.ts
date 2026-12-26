@@ -6,7 +6,7 @@ import type { HeldPipe } from '../../../../contract/held-pipes.ts';
 import { Follower } from '../../../../daemon/adapters/held-pipes/follower.ts';
 import { HELD_TOOLS, type HeldTools, runScript } from '../../../../daemon/lib/held-pipes/launch-line.ts';
 import type { TmuxCommandPort } from '../../../../daemon/lib/tmux/contracts.ts';
-import { err, ok } from '@ferretry/std';
+import { err } from '@ferretry/std';
 import { HELD_PIPE_LIMITS } from '../../../../contract/held-pipes.ts';
 import { heldWorld, hostProof, realClock, type Held } from '../support/held-fixture.ts';
 import { BunTmuxProcess } from '../support/host-spawn.ts';
