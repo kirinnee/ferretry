@@ -198,6 +198,24 @@ describe('the agenda chip above the composer', () => {
     expect(sheet(root)).toBeNull();
   });
 
+  it('has a menu on every row, and a press in that menu leaves the list open', async () => {
+    const { root } = await chipOf([...MIXED]);
+    await click(root, '[data-agenda-line]');
+    expect(sheet(root)?.querySelectorAll('[data-row-more]').length).toBe(
+      sheet(root)?.querySelectorAll('[data-ask]').length,
+    );
+    await click(root, '[data-agenda-drawer] [data-ask="A2"] [data-row-more]');
+    const choice = document.querySelector('[data-menu-key="own"]') as Element;
+    await interact(() => {
+      const press = new Event('pointerdown', { bubbles: true });
+      Object.assign(press, { clientY: -1 });
+      choice.dispatchEvent(press);
+    });
+    expect(sheet(root)).not.toBeNull();
+    await click(document, '[data-menu-key="own"]');
+    expect(sheet(root)?.querySelector('[data-ask="A2"] [data-row-below]')).not.toBeNull();
+  });
+
   it('says so in the list when nothing in it needs the owner', async () => {
     const { root } = await chipOf([MIXED[2] as never]);
     await click(root, '[data-agenda-line]');

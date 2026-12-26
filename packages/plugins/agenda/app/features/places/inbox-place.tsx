@@ -26,6 +26,7 @@ import {
   requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
+import { useRowMenu } from '../agenda/row-menu.tsx';
 import { InboxRow } from './inbox-row.tsx';
 import { PlaceStatus } from './place-status.tsx';
 import { SortButton } from './sort-button.tsx';
@@ -86,6 +87,8 @@ export function InboxPlace({
   // A row leaves the list the moment it is answered, so what the machine refused lives here, by the row's id.
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(new Map());
   const sending = useRef(new Set<string>());
+  // No answer in the menu: an Inbox row has its one-tap answer on its face.
+  const { doorOf, menu } = useRowMenu({ runtime, held: showing.list.held, onOpen });
 
   /** What a row says instead of an answer it must not give; it then opens the item. */
   const insteadOf = (row: AskRow): ReturnType<typeof opensInstead> => {
@@ -181,6 +184,7 @@ export function InboxPlace({
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}
+            menu={doorOf(row)}
             onAnswer={insteadOf(row) === undefined ? answer : onOpen}
             reserve={filter !== 'done' && row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner'}
             onOpen={onOpen}
@@ -191,6 +195,7 @@ export function InboxPlace({
           />
         ))}
       </ul>
+      {menu}
       {typeof showing.list.next === 'string' && !showing.list.held ? (
         <button
           className="fy-asks__more"
