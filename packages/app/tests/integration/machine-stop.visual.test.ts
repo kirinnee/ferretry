@@ -77,14 +77,14 @@ const STATES = [
   {
     state: 'refused',
     kind: 'refused',
-    headline: "This browser isn't connected to pebox any more",
+    headline: "This browser isn't connected to garden any more",
     main: 'Pair again',
     other: true,
   },
   {
     state: 'ferretry-4',
     kind: 'ferretry-4',
-    headline: 'pebox runs Ferretry 4',
+    headline: 'garden runs Ferretry 4',
     main: 'See how to install 5.0',
     other: false,
   },
@@ -92,7 +92,7 @@ const STATES = [
     // The machine reports the same version and no build stamp: it is the older one, and the page gives the nix line with the copy.
     state: 'needs-update-same',
     kind: 'needs-update',
-    headline: 'Update pebox to keep using it',
+    headline: 'Update garden to keep using it',
     main: 'Reload',
     other: false,
   },

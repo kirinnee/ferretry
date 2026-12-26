@@ -443,7 +443,7 @@ describe('the words of each page', () => {
     for (const entry of ['-x', '', 'a b', 'v5; rm -rf ~', 'v5\n']) {
       const way = nixWay('laptop', entry);
       expect(way.command, entry).toBeUndefined();
-      expect(way.heading).toBe('Installed with Nix?');
+      expect(way.heading).toBe('Use this if you installed with Nix');
       expect(way.note).toContain('fy daemon stop');
       expect(way.note).toContain('copy the folder');
       expect(way.note).toContain('fy daemon restart');
@@ -460,7 +460,10 @@ describe('the words of each page', () => {
       expect(stop.check).toBe(
         'Not sure which? Run command -v fy on laptop. A path with .nix-profile means Nix. A path with .local/bin means the install line.',
       );
-      expect(stop.ways?.map(way => way.heading)).toEqual(['Installed with the install line?', 'Installed with Nix?']);
+      expect(stop.ways?.map(way => way.heading)).toEqual([
+        'Use this if you installed with the install line',
+        'Use this if you installed with Nix',
+      ]);
       const installer = wayOf(stop, 'installer');
       expect(installer.command).toBe(PREVIEW_INSTALLER);
       expect(installer.note).toBe(
