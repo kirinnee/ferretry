@@ -1,0 +1,160 @@
+import { describe, expect, test } from 'bun:test';
+import type { StoredFile } from '../../../../contract/index.ts';
+import { DaemonCallError } from '../../../../app/composer/seam.ts';
+import { attachmentProof } from '../../../../app/files/attachment-proof.ts';
+import { matchingFiles } from '../../../../app/files/chat-files-menu.tsx';
+import { READ_PIECE_BYTES, readStoredFile } from '../../../../app/files/file-reader.ts';
+import {
+  announceFilesChanged,
+  displayType,
+  fileKey,
+  fileKindOf,
+  fileToken,
+} from '../../../../app/files/stored-files.ts';
+import { fakeClient, refusal } from '../../../support/app/fake-client.ts';
+
+const ID = `att_${'ab'.repeat(32)}`;
+const OTHER = `att_${'cd'.repeat(32)}`;
+const file = (over: Partial<StoredFile> = {}): StoredFile => ({
+  id: ID,
+  filename: 'My clip (1).mov',
+  mime: 'video/quicktime',
+  size: 5_000_000_000,
+  createdAt: '2026-12-26T00:00:00.000Z' as StoredFile['createdAt'],
+  large: true,
+  present: true,
+  ...over,
+});
+
+const flush = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+};
+
+describe('what a stored file is to look at', () => {
+  test('a picture, a clip, a song, a PDF and a text are shown; a page, a vector picture and an unknown kind are bytes', () => {
+    expect(fileKindOf('image/png')).toBe('image');
+    expect(fileKindOf('video/quicktime')).toBe('video');
+    expect(fileKindOf('audio/mpeg')).toBe('audio');
+    expect(fileKindOf('application/pdf')).toBe('pdf');
+    expect(fileKindOf('text/markdown')).toBe('text');
+    expect(fileKindOf('application/json')).toBe('text');
+    // An HTML file must not run; an SVG is active content; a kind nobody knows is just bytes.
+    expect(fileKindOf('text/html')).toBe('other');
+    expect(fileKindOf('image/svg+xml')).toBe('other');
+    expect(fileKindOf('application/x-nobody-knows')).toBe('other');
+    expect(displayType('text/html')).toBe('application/octet-stream');
+    expect(displayType('text/markdown; charset=utf-8')).toBe('text/plain');
+    expect(displayType('video/mp4')).toBe('video/mp4');
+  });
+
+  test('the key and the token are the id and the name the agent was handed it under', () => {
+    expect(fileKey(file())).toBe(`${ID}/My-clip-1-.mov`);
+    expect(fileToken(file({ filename: 'clip.mov' }))).toBe(`%attachment:${ID}/clip.mov`);
+  });
+
+  test('"Files in this chat" finds a file by part of its name, every word of it', () => {
+    const list = [file({ filename: 'Holiday film.mov' }), file({ id: OTHER, filename: 'budget 2026.pdf' })];
+    expect(matchingFiles(list, '').length).toBe(2);
+    expect(matchingFiles(list, 'FILM').map(entry => entry.filename)).toEqual(['Holiday film.mov']);
+    expect(matchingFiles(list, 'budget pdf').map(entry => entry.filename)).toEqual(['budget 2026.pdf']);
+    expect(matchingFiles(list, 'nothing')).toEqual([]);
+  });
+});
+
+describe('loading a stored file whole, in ranges', () => {
+  const bytesOf = (size: number): Uint8Array => Uint8Array.from({ length: size }, (_, at) => at & 255);
+
+  test('asks for the next 4 MiB each time and tells the progress', async () => {
+    const size = READ_PIECE_BYTES * 2 + 10;
+    const whole = bytesOf(size);
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes': call => {
+        const [from, to] = (call.headers.range ?? '').replace('bytes=', '').split('-').map(Number) as [number, number];
+        return whole.slice(from, to + 1);
+      },
+    });
+    const progress: number[] = [];
+    const parts = await readStoredFile(client, 'F1', ID, size, { progress: loaded => progress.push(loaded) });
+    expect(client.calls.map(call => call.headers.range)).toEqual([
+      `bytes=0-${READ_PIECE_BYTES - 1}`,
+      `bytes=${READ_PIECE_BYTES}-${2 * READ_PIECE_BYTES - 1}`,
+      `bytes=${2 * READ_PIECE_BYTES}-${size - 1}`,
+    ]);
+    expect(progress).toEqual([0, READ_PIECE_BYTES, 2 * READ_PIECE_BYTES, size]);
+    expect(parts.reduce((sum, part) => sum + part.byteLength, 0)).toBe(size);
+  });
+
+  test('a piece the daemon says is too fast is asked for again after a wait; a full day ends it in the daemon’s sentence', async () => {
+    let tries = 0;
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes': () => {
+        tries += 1;
+        if (tries === 1) throw refusal(429, 'pace', 'Slow down.');
+        return new Uint8Array(10);
+      },
+    });
+    const waits: number[] = [];
+    await readStoredFile(client, 'F1', ID, 10, { wait: async ms => void waits.push(ms) });
+    expect(waits).toEqual([1500]);
+    const full = fakeClient({
+      'GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes': () => {
+        throw refusal(429, 'upload_paused', 'The relay is nearly full for today.');
+      },
+    });
+    await expect(readStoredFile(full, 'F1', ID, 10)).rejects.toMatchObject({
+      message: 'The relay is nearly full for today.',
+    });
+  });
+
+  test('a short, empty or wrong answer is never shown as the whole file', async () => {
+    const client = fakeClient({ 'GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes': () => new Uint8Array(0) });
+    await expect(readStoredFile(client, 'F1', ID, 10)).rejects.toBeInstanceOf(DaemonCallError);
+  });
+});
+
+describe('Conversation proves its own %attachment: tokens from the list of stored files', () => {
+  const list = [file(), file({ id: OTHER, filename: 'gone.bin', mime: 'application/octet-stream', present: false })];
+  const route = 'GET /v1/ferrets/:ferretId/attachments';
+
+  test('a listed file is open and named; one that is not on this computer, or not listed, is a tombstone; before a read it is undefined', async () => {
+    const client = fakeClient({ [route]: () => ({ files: list }) });
+    const shown: unknown[] = [];
+    const proof = attachmentProof(client, 'd1', target => void shown.push(target));
+    const scope = { ferret: 'F1' };
+    expect(proof.prove(fileKey(list[0] as StoredFile), scope)).toBeUndefined();
+    const stop = proof.watch(scope);
+    proof.want([fileKey(list[0] as StoredFile), fileKey(list[1] as StoredFile), `att_${'ee'.repeat(32)}/x.bin`], scope);
+    await flush();
+    expect(proof.prove(fileKey(list[0] as StoredFile), scope)).toEqual({
+      key: fileKey(list[0] as StoredFile),
+      state: 'open',
+      title: 'My clip (1).mov',
+    });
+    expect(proof.prove(fileKey(list[1] as StoredFile), scope)?.state).toBe('closed');
+    expect(proof.prove(`att_${'ee'.repeat(32)}/x.bin`, scope)?.state).toBe('closed');
+    // A press shows the file beside the chat; a file that is not there opens nothing.
+    proof.open?.(fileKey(list[0] as StoredFile), scope);
+    proof.open?.(fileKey(list[1] as StoredFile), scope);
+    await flush();
+    expect(shown).toEqual([{ daemon: 'd1', ferret: 'F1', file: list[0] }]);
+    stop();
+  });
+
+  test('a file added on this device is read again at once', async () => {
+    let current: readonly StoredFile[] = [];
+    const client = fakeClient({ [route]: () => ({ files: current }) });
+    const proof = attachmentProof(client, 'd1');
+    const scope = { ferret: 'F1' };
+    const stop = proof.watch(scope);
+    await flush();
+    const key = fileKey(file());
+    proof.want([key], scope);
+    await flush();
+    expect(proof.prove(key, scope)?.state).toBe('closed');
+    current = [file()];
+    announceFilesChanged();
+    await flush();
+    expect(proof.prove(key, scope)?.state).toBe('open');
+    stop();
+  });
+});

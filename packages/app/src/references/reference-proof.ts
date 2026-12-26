@@ -32,7 +32,15 @@ import { useAppHook } from '../shell/app-hooks.ts';
 import type { ReferenceSurface } from './reference-surface.tsx';
 
 /** The kinds a proof may be offered for. The reference grammar owns what each token looks like. */
-export const REFERENCE_PROOF_KINDS = ['project', 'task', 'attention', 'skill', 'terminal', 'browser'] as const;
+export const REFERENCE_PROOF_KINDS = [
+  'project',
+  'task',
+  'attention',
+  'skill',
+  'terminal',
+  'browser',
+  'attachment',
+] as const;
 export type ReferenceProofKind = (typeof REFERENCE_PROOF_KINDS)[number];
 
 /** The app-hook name of a kind's proof (Conversation offers it; the owner of the kind provides it). */

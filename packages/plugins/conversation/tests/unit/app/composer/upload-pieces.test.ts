@@ -35,7 +35,7 @@ function cuttableFile(size: number, name = 'clip.mov'): PieceFile & { readonly s
 }
 
 const view = {
-  id: 'att_1',
+  id: `att_${'a'.repeat(64)}`,
   filename: 'clip.mov',
   mime: 'video/quicktime',
   size: 3 * MIB,
@@ -43,7 +43,7 @@ const view = {
   createdAt: '2026-12-26T00:00:00.000Z',
 };
 const progress = (over: Record<string, unknown> = {}) => ({
-  uploadId: 'up_1',
+  uploadId: `up_${'1'.repeat(32)}`,
   state: 'receiving',
   next: 0,
   size: 3 * MIB,

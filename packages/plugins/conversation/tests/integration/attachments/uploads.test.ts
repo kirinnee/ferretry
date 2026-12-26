@@ -441,20 +441,29 @@ describe('the upload door', () => {
     const first = w.uploads();
     const started = await begin(first, bytes);
     await send(first, started.uploadId, bytes);
-    const view = await finishAll(first, started.uploadId);
-    // The daemon died after the move: no note, the temp is gone, the record says checking and which file it was moving.
-    const note = `attachment-large/F1~${view.id}`;
-    w.state.files.delete(note);
-    const key = `attachment-upload/F1~${started.uploadId}`;
-    const { done: _done, ...rest } = w.state.files.get(key) as Record<string, unknown>;
-    w.state.files.set(key, { ...rest, phase: 'checking', landed: view.id });
+    // The daemon dies after the file was moved onto its name and before the note was written.
+    const write = w.state.write;
+    let armed = true;
+    w.state.write = (async (def: { name: string }, value: unknown, name?: string) => {
+      if (def.name === 'attachment-large' && armed) {
+        armed = false;
+        throw new Error('the daemon stopped');
+      }
+      return await write(def, value, name);
+    }) as typeof write;
+    await first.finish('F1', started.uploadId);
+    await first.settled(started.uploadId);
+    expect([...w.state.files.keys()].some(key => key.startsWith('attachment-large/'))).toBe(false);
+    expect((await readdir(`${w.folder}/attachments/large`)).length).toBe(1);
+    expect(await readdir(`${w.folder}/uploads`)).toEqual([]);
+    // The daemon restarts: the part is gone, the file stands at its place with the right size, so the note is written and it is done.
     const second = w.uploads();
     await second.resume();
     await second.settled(started.uploadId);
     const answer = await second.how('F1', started.uploadId);
     expect(answer.state).toBe('done');
-    expect(w.state.files.has(note)).toBe(true);
-    expect((await second.list('F1')).map(file => file.id)).toEqual([view.id]);
+    expect(answer.attachment?.id).toBe(`att_${sha(bytes)}`);
+    expect((await second.list('F1')).map(file => file.id)).toEqual([`att_${sha(bytes)}`]);
   });
 
   test('after a restart a running upload counts only what it still has to write, not its full size', async () => {

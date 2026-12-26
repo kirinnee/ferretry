@@ -16,12 +16,14 @@ import {
   CONVERSATION_FOLLOW_FERRET_HOOK,
   CONVERSATION_INTERRUPT_TURN_HOOK,
 } from '../contract/app-hooks.ts';
+import { CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK } from '../contract/reference-proof.ts';
 import { addToChatFor } from './composer/add-to-chat.ts';
 import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
 import { enqueueSendFor } from './composer/enqueue-send-hook.ts';
 import { followFerretFor } from './composer/follow-ferret-hook.ts';
 import { doingFor } from './doing/ferret-doing-hook.ts';
+import { attachmentProof } from './files/attachment-proof.ts';
 import { interruptTurnFor } from './composer/interrupt-turn-hook.ts';
 import { documentDraftStore, documentRestoreStore } from './composer/drafts.ts';
 import { forgetOutbox } from './composer/send-outbox-wiring.ts';
@@ -124,6 +126,8 @@ export default provideToShell(
     // S15: the shared "Add to chat" any surface calls (Board's cards today), over this plugin's own daemon.
     hooks: {
       [CONVERSATION_ADD_TO_CHAT_HOOK]: ({ daemon }) => addToChatFor(daemon),
+      // `%attachment:<id>/<name>`: proved by the list of the ferret's stored files, shown by the file's own name, opened beside the chat.
+      [CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK]: ({ client, daemon }) => attachmentProof(client, daemon),
       // This device's unsent words for a ferret, read only (Agenda's History draws "Saved on this device" from it).
       [CONVERSATION_DEVICE_OUTBOX_HOOK]: ({ daemon }) => deviceOutboxFor(daemon),
       // A message into this device's durable outbox, by the caller's own send id (Voice's phone fallback). Not built yet: it refuses.
@@ -150,6 +154,10 @@ export default provideToShell(
     background: {
       outbox: lazyComponent<BackgroundViewProps>(
         async () => (await import('./composer/outbox-host.ts')).OutboxHost,
+      ) as NonNullable<ShellProvides['background']>[string],
+      // The panel that shows a stored file beside the chat (a press on a file chip): drawn on the page's side, nothing else.
+      'file-viewer': lazyComponent<BackgroundViewProps>(
+        async () => (await import('./files/file-viewer-host.tsx')).FileViewerHost,
       ) as NonNullable<ShellProvides['background']>[string],
       // The Durian worker that reads Work text too, started at idle so the first Work view waits for no load (r12 H11: no parser on the page).
       'durian-warmup': lazyComponent<BackgroundViewProps>(

@@ -33,6 +33,7 @@ import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } fro
 import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { useAppDraftNote } from './app-draft-note.tsx';
+import { useChatFiles } from '../files/chat-files-menu.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
@@ -1333,14 +1334,12 @@ export function Composer({
   // A detached composer has no session readouts: its status row is drawn only when it holds a control, so the box
   // ends at the field instead of keeping an empty band under it.
   const hasStatusRow = !isDetached || vimMode || newLineChip;
-
-  // ONE attach control, placed by layout: before the field on a desktop, at the top of the phone's
-  // left-hand column.
-  // Pictures and other files are two rows, so a phone opens its photo picker and not a file browser.
-  // The camera row exists only where a camera hand-off does: a touch device.
+  // ONE attach control, placed by layout; pictures and files are two rows, the camera row only on a touch device.
+  const chatFiles = useChatFiles(daemon, ferretId);
   const addActions = addMenuActions({
     photos: () => photoInput.current?.click(),
     files: () => fileInput.current?.click(),
+    chatFiles: canAttach && !isDetached ? chatFiles.open : undefined,
     camera: (offerCamera ?? inputModality.touchAffected) ? () => cameraInput.current?.click() : undefined,
     location: locationHost === null || isDetached ? undefined : shareLocation,
   });
@@ -1722,6 +1721,7 @@ export function Composer({
         open={plusOpen}
         variant={compact ? 'sheet' : 'popover'}
       />
+      {chatFiles.sheet}
       {unconfirmed === null ? null : (
         <UnconfirmedSendNotice
           actions={unconfirmedActions}
