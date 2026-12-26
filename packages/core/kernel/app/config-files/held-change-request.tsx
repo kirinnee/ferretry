@@ -38,6 +38,7 @@ import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
+import { type AskSetPasskey, heldSetCard, type Mark } from './held-set-request.tsx';
 
 /** What the card did last. */
 type Doing =
@@ -276,6 +277,56 @@ const seen = seenEdits();
 /** When each held edit was first seen here (per machine), so the host orders cards newest first and a re-read does not reshuffle them. */
 const firstSeen = new Map<string, string>();
 
+/** The files first drawn together for each machine's maker: a file that comes later has JOINED while the owner was reading. */
+const setSeen = new Map<string, Set<string>>();
+
+/** One maker's held files as one card: every file open, one passkey touch for the ticked ones. */
+function heldSetCardOf(
+  client: KernelClient,
+  daemon: string,
+  set: string,
+  files: readonly ConfigPending[],
+  reviewTo: string | undefined,
+  askSetPasskey: AskSetPasskey | undefined,
+  warnings: readonly ConfigIssue[],
+): RequestCard {
+  const memory = `${daemon}\u0000config-held-set:${set}`;
+  const raisedAt = firstSeen.get(memory) ?? new Date().toISOString();
+  firstSeen.delete(memory);
+  firstSeen.set(memory, raisedAt);
+  const seenHere = setSeen.get(memory) ?? new Set(files.map(file => file.path));
+  setSeen.delete(memory);
+  setSeen.set(memory, seenHere);
+  for (const old of setSeen.keys()) {
+    if (setSeen.size <= MAX_REMEMBERED) break;
+    setSeen.delete(old);
+  }
+  const nowOf = (file: ConfigPending) => ({ etag: file.etag, changes: file.changes });
+  const markOf = (file: ConfigPending): Mark => {
+    if (movedSince(seen.first(daemon, file.path, nowOf(file)), nowOf(file))) return 'edited';
+    return seenHere.has(file.path) ? undefined : 'joined';
+  };
+  return heldSetCard({
+    client,
+    set,
+    files,
+    raisedAt,
+    markOf,
+    warnings,
+    ...(reviewTo === undefined ? {} : { reviewTo }),
+    ...(askSetPasskey === undefined ? {} : { askSetPasskey }),
+    onLooked: file => {
+      seen.looked(daemon, file.path, nowOf(file));
+      seenHere.add(file.path);
+    },
+    onForgotten: () => {
+      for (const file of files) seen.forget(daemon, file.path);
+      setSeen.delete(memory);
+      firstSeen.delete(memory);
+    },
+  });
+}
+
 /** One held edit as a card of the Requests modal. `reviewTo` is Settings › Files on this machine. */
 export function heldChangeCard(
   client: KernelClient,
@@ -326,21 +377,41 @@ export function heldChangeCard(
 }
 
 /** The kind over one machine's client. */
-export function heldChangeKind(client: KernelClient, daemon?: string, askPasskey?: AskPasskey): RequestKind {
+export function heldChangeKind(
+  client: KernelClient,
+  daemon?: string,
+  askPasskey?: AskPasskey,
+  askSetPasskey?: AskSetPasskey,
+): RequestKind {
   const reviewTo = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'kernel', 'files');
   return {
     list: async () => {
       const status = await readConfigStatus(client);
-      return status.pending.map(pending =>
-        heldChangeCard(
-          client,
-          pending,
-          reviewTo,
-          daemon,
-          askPasskey,
-          status.issues.filter(issue => issue.severity === 'warning' && issue.path === pending.path),
-        ),
-      );
+      const bySet = new Map<string, ConfigPending[]>();
+      for (const pending of status.pending)
+        if (pending.set !== undefined) bySet.set(pending.set, [...(bySet.get(pending.set) ?? []), pending]);
+      const warningsOf = (path: string) =>
+        status.issues.filter(issue => issue.severity === 'warning' && issue.path === path);
+      // A maker's files are ONE card when there are two or more; one file stands as it always did.
+      const together = (pending: ConfigPending): boolean =>
+        pending.set !== undefined && (bySet.get(pending.set)?.length ?? 0) > 1;
+      const single = status.pending
+        .filter(pending => !together(pending))
+        .map(pending => heldChangeCard(client, pending, reviewTo, daemon, askPasskey, warningsOf(pending.path)));
+      const sets = [...bySet]
+        .filter(([, files]) => files.length > 1)
+        .map(([set, files]) =>
+          heldSetCardOf(
+            client,
+            daemon ?? '',
+            set,
+            files,
+            reviewTo,
+            askSetPasskey,
+            files.flatMap(file => warningsOf(file.path)),
+          ),
+        );
+      return [...sets, ...single];
     },
     subscribe: changed => client.subscribe?.(ConfigChanged, changed) ?? (() => undefined),
   };
@@ -360,7 +431,22 @@ export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
             ),
     [ask, daemon],
   );
-  const kind = useMemo(() => heldChangeKind(client, daemon, askPasskey), [client, daemon, askPasskey]);
+  const askSetPasskey = useMemo<AskSetPasskey | undefined>(
+    () =>
+      ask === undefined
+        ? undefined
+        : async (subject, files) =>
+            await ask(daemon, {
+              actId: 'loosen-config',
+              act: `put ${String(files)} changes into effect together`,
+              subject,
+            }).catch(() => false),
+    [ask, daemon],
+  );
+  const kind = useMemo(
+    () => heldChangeKind(client, daemon, askPasskey, askSetPasskey),
+    [client, daemon, askPasskey, askSetPasskey],
+  );
   useRegisterRequestKind(daemon, 'config-held', kind);
   return null;
 }

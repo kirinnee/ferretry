@@ -516,8 +516,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   const groupsNow = (): { readonly groups: Map<string, HeldConfigEdit[]>; readonly solo: HeldConfigEdit[] } => {
     const groups = new Map<string, HeldConfigEdit[]>();
     const solo: HeldConfigEdit[] = [];
-    const held = [...options.held()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    for (const edit of held) {
+    for (const edit of options.held()) {
       const maker = options.sets === undefined ? undefined : makerOf(edit, claimedAuthor(edit));
       const list = maker === undefined ? undefined : (groups.get(maker) ?? []);
       if (maker === undefined || list === undefined || list.length >= SET_MAX) solo.push(edit);
@@ -526,6 +525,8 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
         groups.set(maker, list);
       }
     }
+    // A set lists its files in path order, whatever order they were held in; the singles keep the held order.
+    for (const list of groups.values()) list.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     return { groups, solo };
   };
 
@@ -875,8 +876,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     cancelRetry?.();
     cancelRetry = undefined;
     tail = tail
-      .then(loadMakers)
-      .then(reconcile)
+      .then(options.makers === undefined ? reconcile : () => loadMakers().then(reconcile))
       .catch(() => {
         trouble = true;
         options.log.warn('held-change requests could not be reconciled');

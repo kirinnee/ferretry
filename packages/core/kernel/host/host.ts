@@ -52,7 +52,7 @@ import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
-import { heldMakersFile, heldMakersStore } from './config/held-makers.ts';
+import type { heldMakersStore } from './config/held-makers.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
 import { SET_MAX_WAIT_MS, SET_QUIET_MS } from './config/held-sets.ts';
 import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
@@ -168,7 +168,7 @@ import {
   restrictWebSocket,
   workersFor,
 } from './permissions.ts';
-import { createStatePort, type HostStatePort, type PrivatePin } from './state/state-port.ts';
+import type { HostStatePort, PrivatePin } from './state/state-port.ts';
 import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
 import { openPrivateSaves, type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
@@ -241,6 +241,8 @@ export interface HostConfig {
   secretReferences?(plugin: string): ReadonlySet<string>;
   /** The same names, from the plugin's credential-record defs alone (what a provider counts as its own). Absent: none. */
   credentialRecordReferences?(plugin: string): ReadonlySet<string>;
+  /** Who made each held file, kept across a restart (`state/kernel/held-makers.json`). Absent: kept nowhere, each file is asked about alone after a restart. */
+  heldMakers?(): ReturnType<typeof heldMakersStore>;
 }
 
 /**
@@ -896,7 +898,7 @@ async function bootLocked(
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
     // What one ferret made is ONE item and ONE touch; who made which file survives a restart.
     sets: { quietMs: SET_QUIET_MS, maxWaitMs: SET_MAX_WAIT_MS, now: () => clock.nowMs() },
-    makers: heldMakersStore(createStatePort({ home, pluginId: 'kernel', files: [heldMakersFile], fs: adapters.fs })),
+    ...(config.heldMakers === undefined ? {} : { makers: config.heldMakers() }),
     log,
   });
   // A renamed machine: every open app re-reads the inventory, which carries the name.
