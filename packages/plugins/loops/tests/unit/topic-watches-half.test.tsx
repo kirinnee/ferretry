@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 describe('the app half', () => {
-  it('names its four panels and draws the first, lazily, from the client it was built with', async () => {
+  it('names its five panels and draws the first, lazily, from the client it was built with', async () => {
     const client = {
       call: async () => ({
         topic: { id: 'A7', title: 'A', state: 'open' },
@@ -30,7 +30,14 @@ describe('the app half', () => {
     } as never;
     const half = app.build?.({ manifest, client });
     expect(Object.keys(half?.screens ?? {})).toEqual([]);
-    expect(Object.keys(half?.panels ?? {})).toEqual(['topic-watches', 'topic-checks', 'rounds', 'ask-to-merged']);
+    expect(Object.keys(half?.panels ?? {})).toEqual([
+      'topic-watches',
+      'topic-checks',
+      'rounds',
+      // The Loop part of the rebuild loop sits beside the review rounds on the task page: five panels, not four.
+      'loop',
+      'ask-to-merged',
+    ]);
     const Panel = half?.panels['topic-watches'] as AppComponent<PanelProps>;
     view = await mount(
       createElement(

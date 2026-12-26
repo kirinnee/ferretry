@@ -65,8 +65,32 @@ describe('a task whose rounds run stands under Doing', () => {
     should(world.roundRuns.has('F12' as TaskId)).be.true();
 
     // a run that ended any way at all (a pass, a trip, a money stop, a drop, a restart) is simply no longer in the set
+    await world.rounds.running(['F12' as TaskId]);
     await world.rounds.running([]);
     should(lane(world)).equal('ready');
+    // A running loop is said at each look (its line is written once: `markLoop`), so a first write that failed is made up for. Its end is said once.
+    should(world.marked).eql([
+      { task: 'F12', runs: true },
+      { task: 'F12', runs: true },
+      { task: 'F12', runs: false },
+    ]);
+  });
+
+  it('should look at every task at work with the first set after a start: a loop may have ended untold', async () => {
+    const world = workWorld([atWork()]);
+    await world.rounds.running([]);
+    should(world.marked).eql([{ task: 'F12', runs: false }]);
+    await world.rounds.running([]);
+    should(world.marked).have.length(1);
+  });
+
+  it('should say that the loop has ended when it passed: the task stands at built by then', async () => {
+    const world = workWorld([atWork()]);
+    await world.rounds.running(['F12' as TaskId]);
+    world.store.cards.set('F12' as TaskId, atWork({}, { stage: 'built' }));
+    await world.rounds.running([]);
+    should(world.marked.at(-1)).eql({ task: 'F12', runs: false });
+    should(world.marked).have.length(2);
   });
 
   it('should leave a task that is not at work, and a task nobody ran, as it was', async () => {

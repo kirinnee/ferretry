@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import { buildRoundVerbs } from '../../cli/lib/round-commands.ts';
-import type { DesignAnswer, Finding, FindingsAnswer, RoundsAnswer, VerdictAnswer } from '../../contract/index.ts';
+import type { Finding, FindingsAnswer, RoundsAnswer, VerdictAnswer } from '../../contract/index.ts';
 
 const HEAD = 'a'.repeat(40);
 const NONE = { findings: null, rulings: null };
@@ -559,28 +559,5 @@ describe('fy round show follows the cursors to the end (review round 2)', () => 
     const same = page([1], [], { findings: '1', rulings: null });
     const r = rigPages([same, same, same]);
     await expect(r.show()).rejects.toThrow('same page');
-  });
-});
-
-describe('fy round design', () => {
-  const answer: DesignAnswer = { task: 'F12', round: 3, decision: 'redesign', invariant: 'one owner per row' };
-  const words = { decision: 'redesign', invariant: 'one owner per row', why: 'three rounds, three doors' };
-
-  test('sends the one answer and prints what was recorded', async () => {
-    const r = rig(answer);
-    expect(await r.run('round design', ['F12'], words)).toBe(0);
-    expect(r.sent[0]?.route).toBe('POST /v1/rounds/:task/design');
-    expect(r.sent[0]?.init.params).toEqual({ task: 'F12' });
-    expect(r.sent[0]?.init.body).toEqual(words);
-    expect(r.out[0]).toBe('redesign recorded for F12 round 3: invariant: one owner per row\n');
-  });
-
-  test('a missing task, a missing word or a decision that is neither is usage and sends nothing', async () => {
-    const r = rig(answer);
-    expect(await r.run('round design', [], words)).toBe(2);
-    expect(await r.run('round design', ['F12'], { decision: 'patch' })).toBe(2);
-    expect(await r.run('round design', ['F12'], { ...words, decision: 'maybe' })).toBe(2);
-    expect(r.sent).toEqual([]);
-    expect(r.err.join('')).toContain('--decision patch|redesign, --invariant and --why are all required');
   });
 });

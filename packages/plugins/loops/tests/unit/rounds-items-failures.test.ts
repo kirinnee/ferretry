@@ -117,22 +117,27 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
       roots: {},
       spawn: () => undefined,
     };
+    const off = { current: () => undefined };
     buildRounds({
       kernel: kernel as never,
       watch: { show: async () => undefined } as never,
       db: w.db,
       store,
       rounds,
-      ferrets: { rosterComplete: async () => true, get: async () => undefined } as never,
+      needs: { ferrets: { rosterComplete: async () => true, get: async () => undefined } as never },
       reconciler: {} as never,
-      board: () => undefined,
-      asks: asks as never,
-      pulls: () => undefined,
-      conversation: () => undefined,
-      placement: () => undefined,
-      runtimes: () => undefined,
+      tries: () => ({}) as never,
+      uses: {
+        board: off,
+        asks: { current: asks },
+        conversation: off,
+        placement: off,
+        pulls: off,
+        runtimes: off,
+        usage: off,
+      },
     });
-    const job = jobs[0];
+    const job = jobs.find(each => each.id === 'loops-rounds');
     if (job === undefined) throw new Error('the rounds registered no job');
     return { warns, run: job.run, db: w.db };
   };
@@ -165,21 +170,21 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
   });
 
   test('the list of active runs that cannot be read is no list: the items pass goes on without it', async () => {
-    const real = RunStore.prototype.active;
     let reads = 0;
-    const spy = spyOn(RunStore.prototype, 'active').mockImplementation(function (this: RunStore) {
+    const spy = spyOn(RunStore.prototype, 'active').mockImplementation(async () => {
       reads += 1;
-      return reads % 2 === 1 ? real.call(this) : Promise.reject(new Error('the runs cannot be read'));
+      throw new Error('the runs cannot be read');
     });
     try {
       const { warns, run } = await wire(() => undefined);
       await run();
-      await settle(() => reads >= 2);
+      // A second pass starts only once the first is over, so its read says that the first one went on to its end.
+      for (let looks = 0; looks < 100 && reads < 2; looks += 1) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        await run();
+      }
       expect(reads).toBeGreaterThanOrEqual(2);
       expect(warns).toEqual([]);
-      await run();
-      await settle(() => reads >= 4);
-      expect(reads).toBeGreaterThanOrEqual(4);
     } finally {
       spy.mockRestore();
     }

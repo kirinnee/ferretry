@@ -42,6 +42,12 @@ export interface RealDaemon {
   readonly home: string;
   /** Stops the daemon and removes its home. */
   dispose(): Promise<void>;
+  /**
+   * Stops the daemon and keeps its home, as it stands. Only for a daemon booted `restartable`: until `resume`, nothing answers.
+   */
+  halt(): Promise<void>;
+  /** Starts the daemon again on the same home (what the configuration files then say is what starts), and waits until it is ready. */
+  resume(): Promise<void>;
   /** One owner request to the daemon's HTTP API (the admin bearer from the home's own token file), for what the CLI does not say. */
   call(
     method: string,
@@ -246,6 +252,10 @@ export async function bootRealDaemon(
   return {
     home,
     dispose,
+    halt: async () => await stop(child),
+    async resume() {
+      ({ child, url, admin } = await start());
+    },
     async call(method, path, body, headers = {}) {
       if (options.restartable === true) url = (await runRecord()).url;
       const response = await fetch(`${url}${path}`, {

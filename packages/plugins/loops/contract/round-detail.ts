@@ -1,8 +1,8 @@
-/** The task detail's Loops-owned read. These are current runner facts, never an app reclassification of history. */
+/** The task detail's Loops-owned read. These are the loop's recorded facts, never an app reclassification of history. */
 import { z } from 'zod';
 import { FindingSchema } from './round/finding.ts';
 import { BreakerTripSchema, OWNER_CHOICES } from './round/breaker.ts';
-import { ShaSchema } from './round/judge.ts';
+import { ShaSchema } from './round/sha.ts';
 import { RoundStateSchema, RoundTaskSchema, VerdictAtSchema } from './rounds.ts';
 import { RoundRunStateSchema } from './round-run.ts';
 import { STEP_BACK_DECISIONS } from './round/step-back.ts';
@@ -39,7 +39,6 @@ export const RoundDetailSchema = z.strictObject({
     .nullable(),
   verdicts: z.array(VerdictAtSchema),
   needs: z.array(FindingSchema),
-  verify: z.array(FindingSchema),
   notes: z.array(FindingSchema),
   rulings: z.number().int().min(0),
   judge: JudgeSchema.nullable(),
@@ -53,7 +52,7 @@ export const RoundDetailSchema = z.strictObject({
       hold: z.string().nullable().default(null),
     })
     .nullable(),
-  /** The run's one design review (step back after round 3), once its reviewer answered: what the card shows beside the rounds. */
+  /** What the design review of a run of the loop before this one said. */
   stepBack: z
     .strictObject({
       afterRound: z.number().int().positive(),

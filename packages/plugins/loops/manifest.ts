@@ -2,17 +2,18 @@ import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
-import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { AgendaPort } from '@ferretry/plugin-agenda/contract';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
+import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { definePlugin } from '@ferretry/kernel/manifest';
 import {
   DecisionPort,
   LOOP_CEILING_CONFIG,
   LOOP_PROJECTS_CONFIG,
   LOOPS_CONFIG,
-  LOOPS_STORE,
+  LOOPS_STATE,
   LoopsPort,
   WATCH_CONFIG,
 } from './contract/index.ts';
@@ -36,24 +37,22 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  // A loop starts many ferrets, so the owner turns it on; until then nothing speaks of it.
-  startsOff: true,
+  startsOff: true, // a loop starts many ferrets, so the owner turns it on
   kinds: ['command', 'view'],
 
-  needs: { ferrets: FerretsPort },
-  // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
-  // commands inside the lead's limits (Placement), and names who MAKES each reviewer runtime (Runtimes), so two reviewers of one maker
-  // are refused at the start. Each is optional: a plugin that is off leaves a run waiting, never failing.
+  needs: { ferrets: FerretsPort, board: BoardPort }, // a loop builds a task, a watch looks at one
+  // The loop types to ferrets (Conversation), runs a plan's check commands inside the lead's limits (Placement) and asks which runtimes this
+  // machine has (Runtimes). Each is optional: a plugin that is off leaves a run waiting, never failing.
   /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe; Decisions (E13): the Warden's decision API and cheap model, asked only when a watch's rules leave a doubt. */
   uses: {
-    board: BoardPort,
     asks: AsksPortV2,
     agenda: AgendaPort,
-    pulls: PullsPort,
     conversation: ConversationPort,
     placement: PlacementPort,
+    pulls: PullsPort,
     runtimes: RuntimesPort,
     decisions: DecisionPort,
+    usage: UsagePort,
   },
   provides: { loops: LoopsPort },
 
@@ -65,7 +64,7 @@ export default definePlugin({
   instructions: [{ id: 'loops', text: 'instructions/loops.md', when: { role: 'lead' } }],
 
   data: {
-    state: [LOOPS_STORE],
+    state: [...LOOPS_STATE],
     config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
     ...data,
   },
@@ -82,6 +81,6 @@ export default definePlugin({
     spawn: ['git', 'sh', 'curl', 'env', 'systemd-run', 'ionice', 'taskpolicy', 'nice'],
     network: [],
     secrets: [],
-    roots: ['work'],
+    roots: ['work', 'worktrees'],
   },
 });

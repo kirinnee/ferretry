@@ -404,6 +404,8 @@ export type SessionSpend =
       readonly cacheWriteInputTokens?: number;
       readonly outputTokens: number;
       readonly cost: ContextCost;
+      /** The fullest its context got, from the same fold as the Context view's peak; absent while no request has been read. */
+      readonly peak?: { readonly tokens: number; readonly window: number | null };
     }
   | { readonly status: 'pending' | 'unreadable'; readonly note: string };
 

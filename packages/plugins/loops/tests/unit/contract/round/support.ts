@@ -16,6 +16,3 @@ export const finding = (over: Partial<Finding> & { id: string }): Finding =>
   });
 
 export const ev = (kind: Evidence['kind'], detail: string): Evidence => ({ kind, detail });
-
-/** Real-looking full commit ids: the judge refuses anything else. */
-export const sha = (c: string): string => c.repeat(40);

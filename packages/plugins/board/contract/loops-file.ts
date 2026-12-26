@@ -6,15 +6,6 @@ import { BoardInstantSchema, TASK_ID_PATTERN } from './refs.ts';
 const WHY_MAX = 300;
 const WORDS_MAX = 500;
 
-/** What a ferret says at triage: loop or no loop, why, and (when the owner said it) his own words. */
-export const LoopAnswerSchema = z.strictObject({
-  answer: z.enum(['yes', 'no']),
-  why: z.string().trim().min(1).max(WHY_MAX),
-  /** The owner's own words when he said it: from then on no ferret can turn the answer round without new words of his. */
-  said: z.string().trim().min(1).max(WORDS_MAX).optional(),
-});
-export type LoopAnswer = z.infer<typeof LoopAnswerSchema>;
-
 /** One task's decision: loop or no loop, who decided it and why. */
 const LoopDecisionSchema = z.strictObject({
   loop: z.enum(['yes', 'no']),
@@ -27,9 +18,8 @@ const LoopDecisionSchema = z.strictObject({
 export type LoopDecision = z.infer<typeof LoopDecisionSchema>;
 
 /**
- * `state/board/loops.json`: whether a task is built by a LOOP (rounds) or by its ferret's own checks, kept apart from the task so the
- * task's own shape does not move. Written only at triage, read by the one question "does this task need rounds" (`review-gate.ts`).
- * A task with no row is as it was before: a make task that is not quick needs a passed review.
+ * `state/board/loops.json`: what an older build decided for a task at its triage, a LOOP (rounds) or its ferret's own checks. Nothing asks for it and
+ * nothing writes it any more; it is read for the tasks that still carry an answer (`loop-stands.ts`), and the file stays as it is.
  */
 const LoopsFileSchema = z.strictObject({
   format: z.literal(1),

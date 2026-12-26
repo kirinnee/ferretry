@@ -59,10 +59,10 @@ export const renderShow = (row: LoopRow, runs: readonly RunRow[]): string =>
 export const renderSettings = (answer: LoopSettingsAnswer): string => {
   const head = `${answer.scope === 'machine' ? 'machine ceiling' : `project ${answer.scope}`} (${answer.file === 'absent' ? 'no file: the defaults' : `file ${answer.file}`})`;
   const body = Object.entries(answer.settings).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`);
-  // A project whose file names no `run.minutes` bounds no round role: say so, instead of a number that does not hold.
+  // A key the file does not name shows no number, or a default would look like a choice.
   const unset =
     answer.scope !== 'machine' && (answer.settings.run as { minutes?: unknown } | undefined)?.minutes === undefined
-      ? ['  run.minutes: not set (a builder has 90 minutes, a reviewer 45, a repeating loop 30)']
+      ? ['  run.minutes: not set (how long a ferret of a round may take is build.minutes)']
       : [];
   const verdict =
     answer.outcome === undefined

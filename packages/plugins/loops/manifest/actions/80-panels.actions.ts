@@ -8,6 +8,7 @@ export default manifestFragment({
       panel(TOPIC_WATCHES_SLOT, { id: 'topic-watches', order: 10 }),
       panel(TOPIC_CHECKS_SLOT, { id: 'topic-checks', order: 10 }),
       panel('card.detail', { id: 'rounds', order: 20 }),
+      panel('card.detail', { id: 'loop', order: 25 }),
       panel('card.detail', { id: 'ask-to-merged', order: 30 }),
     ],
     renderers: [renderer('ask', { source: 'loops' })],
