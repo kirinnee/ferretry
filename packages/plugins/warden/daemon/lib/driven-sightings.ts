@@ -118,7 +118,7 @@ export function drivenSightings(
         kind,
         ...(wait?.since === undefined ? {} : { since: wait.since }),
         ...(wait?.until === undefined ? {} : { until: wait.until }),
-        ...(wait?.condition === undefined || wait.condition === '' ? {} : { condition: shortened(wait.condition) }),
+        ...(wait?.condition === undefined || wait.condition === '' ? {} : { condition: squeezed(wait.condition) }),
         ...(kind === 'peer_wait_unanswerable'
           ? {
               peer: wait?.peerName ?? wait?.peer ?? 'another ferret',
@@ -148,7 +148,13 @@ function lastSignOfLife(view: WardenSessionView | undefined): string | undefined
 /** How long after a helper crashed the revive may still be about to start it (its backoff, the brake): it is not told as "ended" before. */
 const REVIVE_STILL_TRYING_MS = 10 * 60_000;
 
-/** The ferret's own words for what it waits for, kept to a line. */
+/** The most of the ferret's own words kept before they are masked: far past what is shown, so a cut here never reaches the shown part. */
+const KEPT_BEFORE_MASK = 4000;
+
+/** The ferret's own words for what it waits for, on one line and bounded. They are masked next, and only then cut for the notice. */
+const squeezed = (text: string): string => text.replace(/\s+/gu, ' ').trim().slice(0, KEPT_BEFORE_MASK);
+
+/** The words kept to a line, cut AFTER they are masked: a secret is masked whole, never cut first with its first part left standing. */
 const shortened = (text: string): string => {
   const line = text.replace(/\s+/gu, ' ').trim();
   return line.length > 120 ? `${line.slice(0, 117)}…` : line;
@@ -258,6 +264,19 @@ export interface DrivenTellPorts {
   readonly open: () => Promise<readonly { readonly id: string; readonly key: string }[]>;
   readonly close: (ids: readonly string[]) => Promise<void>;
   readonly nameOf: (sessionId: string) => Promise<string | undefined>;
+  /** The vault's mask over one text. The ferret's own words pass through it BEFORE they are cut; a mask that fails drops those words. */
+  readonly mask: (text: string) => Promise<string>;
+}
+
+/** The sighting with the ferret's own words masked, THEN cut to a line. A mask that fails leaves those words out: nothing unmasked is told. */
+async function masked(ports: Pick<DrivenTellPorts, 'mask'>, sighting: DrivenSighting): Promise<DrivenSighting> {
+  if (sighting.condition === undefined) return sighting;
+  const { condition, ...rest } = sighting;
+  const words = await ports.mask(condition).then(
+    text => shortened(text),
+    () => undefined,
+  );
+  return words === undefined || words === '' ? rest : { ...rest, condition: words };
 }
 
 /**
@@ -269,9 +288,10 @@ export async function tellDriven(
   sightings: readonly DrivenSighting[],
 ): Promise<{ readonly raised: number; readonly closed: number }> {
   let raised = 0;
-  for (const sighting of sightings) {
-    const sourceRef = drivenRef(sighting);
-    if ((await ports.standing(sighting.sessionId, sourceRef)) === 'dismissed') continue;
+  for (const told of sightings) {
+    const sourceRef = drivenRef(told);
+    if ((await ports.standing(told.sessionId, sourceRef)) === 'dismissed') continue;
+    const sighting = await masked(ports, told);
     const words = drivenWords(sighting, await ports.nameOf(sighting.sessionId));
     if (await ports.raise(sighting.sessionId, { sourceRef, ...words })) raised += 1;
   }
