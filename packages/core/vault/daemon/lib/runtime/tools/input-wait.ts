@@ -121,7 +121,7 @@ export function inputTools(
         const secrets = parsed.data.rows.filter(row => row.kind === 'secret').length;
         const others = parsed.data.rows.length - secrets;
         return {
-          text: `${ASK_REFERENCE_SIGIL}${view.id} asks the owner for ${secrets} secret${secrets === 1 ? '' : 's'}${others === 0 ? '' : ` and ${others} question${others === 1 ? '' : 's'}`} on ONE card. Wait with input_wait; you never see a value. A saved name is used as \${secret:NAME}.`,
+          text: `${ASK_REFERENCE_SIGIL}${view.id} asks the owner for ${secrets} secret${secrets === 1 ? '' : 's'}${others === 0 ? '' : ` and ${others} question${others === 1 ? '' : 's'}`} on ONE request. Wait with input_wait; you never see a value. A saved name is used as \${secret:NAME}.`,
           data: view,
         };
       } catch (error) {

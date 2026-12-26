@@ -35,7 +35,7 @@ describe('the cards InputRequestService makes are understandable when raised thr
 
   it('should say a request of many secrets within the rules, with the longest prompt (raiseSet makes it)', async () => {
     expect(typeof raiseSet).toBe('function');
-    const w = world();
+    const w = world({ facts: target => ({ kind: 'secret', name: target.key, exists: false }) as never });
     await w.service.raise(
       SESSION,
       InputRaiseSchema.parse({

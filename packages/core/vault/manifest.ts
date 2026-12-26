@@ -239,7 +239,7 @@ export default definePlugin({
         audit: { skip: 'it only raises a request for the owner; the request, its answer and every write are audited' },
         guard: 'secrets',
         summary:
-          'ask the owner for several secrets (and a few ordinary answers) on ONE request: they type each, it goes straight to the Vault, you never see a value',
+          'ask the owner for several secrets (and a few ordinary answers) in ONE go: they type each, it goes straight to the Vault, you never see a value',
       }),
       tool('input_wait', {
         minimum: 'authenticated',
