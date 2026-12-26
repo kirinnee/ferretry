@@ -57,24 +57,20 @@ const answeredLabel = (round: Pick<AgendaRound, 'agenda'>): string => {
 
 /**
  * The page's words when the round was answered before this press: the option's LABEL, never an id; without a label, just "Already answered.".
- * It says "on another device" only when this page has no send of its own whose arrival is unknown (a broken line can hide a send that arrived).
+ * "On another device" is safe to say: this device's own answer, sent again over a broken line, is taken as the same one and never refused.
  */
-export const alreadyAnswered = (round: Pick<AgendaRound, 'agenda'>, thisDevice = false): string => {
+export const alreadyAnswered = (round: Pick<AgendaRound, 'agenda'>): string => {
   const label = answeredLabel(round);
-  if (label === '') return 'Already answered.';
-  return thisDevice ? `Already answered: ${label}.` : `Already answered on another device: ${label}.`;
+  return label === '' ? 'Already answered.' : `Already answered on another device: ${label}.`;
 };
 
 /** The words for a refusal with code `closed`, from the round read again: answered, or closed without an answer (withdrawn, replaced), or not read. */
 export const closedSentence = (
   round: (Pick<AgendaRound, 'agenda'> & { readonly state?: string }) | undefined,
-  thisDevice: boolean,
 ): string => {
   // No round read (a bad line again): nothing is known about whose answer closed it, so nothing is said about the owner's.
   if (round === undefined) return 'This question is already closed.';
-  return round.state === 'answered'
-    ? alreadyAnswered(round, thisDevice)
-    : 'This question was closed before your answer arrived.';
+  return round.state === 'answered' ? alreadyAnswered(round) : 'This question was closed before your answer arrived.';
 };
 
 /** The question asked when a pick is pressed while the box under Change still holds words. */

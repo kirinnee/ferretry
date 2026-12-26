@@ -16,10 +16,12 @@ describe('the agenda inbox (phone)', () => {
         await page.textContent('[data-place="inbox"] [data-place-count]'),
         'a cut read never shows an exact-looking number',
       ).toMatch(/^\d+\+$/u);
-      // The writer rewrote A7's round after it was drawn: the tap sends nothing and says so.
+      // The writer rewrote A7's round after it was drawn: the machine refuses the tap, and the row is back with the reason.
       await page.click('[data-ask="A7"] [data-row-answer]');
       await page.waitForSelector('[data-ask="A7"] [data-row-refused]');
-      expect(await page.textContent('[data-ask="A7"] [data-row-refused]')).toBe('This changed. Open it to answer.');
+      expect(await page.textContent('[data-ask="A7"] [data-row-refused]')).toBe(
+        'This changed after you answered. Look at it again.',
+      );
       await settled(page);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),

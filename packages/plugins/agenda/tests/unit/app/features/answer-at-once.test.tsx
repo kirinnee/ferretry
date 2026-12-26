@@ -1,0 +1,234 @@
+/**
+ * A PRESS GOES ON AT ONCE (the owner, 2026-12-25: "when replying, it should be instant ... it should close on move on to the next agenda
+ * immediately"): the machine has not answered in any of these rows when the next item stands there. What the machine refuses comes back
+ * into the list with the owner's words and the reason, also after a reload.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, installManualClock, interact, type Mounted } from '@ferretry/app/testing';
+import type { ScreenProps } from '@ferretry/kernel/manifest';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
+import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
+import { AskStore } from '../../../../app/lib/ask-store.ts';
+import { useRouter } from '../../../../app/shell.ts';
+import { createAgendaAskScreen } from '../../../../app/views/agenda-ask-screen.tsx';
+import { createAgendaScreen } from '../../../../app/views/agenda-screen.tsx';
+import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
+import {
+  AGENDA_SCREENS,
+  type AgendaTable,
+  click,
+  goTo,
+  here,
+  mountShell,
+  spin,
+  tableOf,
+} from '../../../support/app/agenda-mount.tsx';
+
+ensureDom();
+
+const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+let mounted: Mounted | null = null;
+beforeEach(() => {
+  if (typeof globalThis.localStorage !== 'undefined') localStorage.clear();
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const choice = (n: number, over: Parameters<typeof full>[1] = {}) =>
+  full(n, { type: 'choice', options: [{ label: 'Blue' }, { label: 'Red' }], ...over });
+
+/** A machine whose answer to a POST waits until the test gives it. */
+interface Slow {
+  readonly table: AgendaTable;
+  readonly sent: { readonly route: string; readonly body: unknown; readonly id: string | undefined }[];
+  /** The answers in the order they went out. */
+  readonly say: (index: number, refusal?: { status: number; code: string; message: string }) => Promise<void>;
+}
+
+const slowWorld = (asks: readonly ReturnType<typeof full>[]): Slow => {
+  const world = askWorld({
+    '': page(asks.map(({ id, type, title, from }) => row(Number(id.slice(1)), { type, title, from }))),
+  });
+  for (const each of asks) world.daemon.asks[each.id] = each;
+  const table = tableOf(world, DAEMON);
+  const waits: ((refusal?: { status: number; code: string; message: string }) => void)[] = [];
+  const sent: { route: string; body: unknown; id: string | undefined }[] = [];
+  const call = table.runtime.client.call;
+  table.runtime.client.call = (async (
+    route: string,
+    init: { body?: unknown; headers?: Record<string, string> } = {},
+  ) => {
+    if (!route.startsWith('POST ')) return await call.call(table.runtime.client, route as never, init as never);
+    sent.push({ route, body: init.body, id: Object.values(init.headers ?? {})[0] });
+    return await new Promise((resolve, reject) =>
+      waits.push(refusal =>
+        refusal === undefined ? resolve({ ok: true }) : reject(Object.assign(new Error(refusal.message), refusal)),
+      ),
+    );
+  }) as never;
+  return {
+    table,
+    sent,
+    say: async (index, refusal) => {
+      await interact(() => waits[index]?.(refusal));
+      await spin();
+    },
+  };
+};
+
+/** The two screens behind the shell's own address, as the app draws them. */
+const open = async ({ table }: Slow, path: string): Promise<HTMLElement> => {
+  const AskScreen = createAgendaAskScreen(table.runtime);
+  const ListScreen = createAgendaScreen(table.runtime);
+  const Pages = () => {
+    useRouter();
+    const [, ferret, ask] = /\/agenda\/([^/]+)\/([^/]+)$/u.exec(window.location.pathname) ?? [];
+    return ask === undefined ? (
+      window.location.pathname.endsWith('/agenda') ? (
+        <ListScreen {...({ params: {} } as unknown as ScreenProps)} />
+      ) : (
+        <p data-elsewhere="" />
+      )
+    ) : (
+      <AskScreen {...({ params: { ferret, ask } } as unknown as ScreenProps)} />
+    );
+  };
+  goTo(path);
+  mounted = await mountShell(<Pages />, AGENDA_SCREENS);
+  return mounted.container;
+};
+const item = (n: number) => `/d/${DAEMON}/agenda/ferret-1/A${n}`;
+const shown = (root: ParentNode) => root.querySelector('[data-ask-page]')?.getAttribute('data-ask');
+const REFUSED = { status: 409, code: 'closed', message: 'No.' };
+const CHANGED = { status: 409, code: 'ask_changed', message: 'It changed.' };
+
+describe('a press while the machine has not answered', () => {
+  it('stands on the next item, whole, says what was pressed, and sends one answer', async () => {
+    const clock = installManualClock();
+    try {
+      const slow = slowWorld([choice(1), choice(2, { title: 'The second question' }), choice(3)]);
+      const root = await open(slow, item(1));
+      // Only the frame of the press: no read of the next item is waited for.
+      await interact(() => root.querySelector<HTMLElement>('[data-answer="choice-0"]')?.click());
+      await spin(3);
+      expect(shown(root)).toBe('A2');
+      expect(here()).toBe(item(2));
+      expect(root.textContent).toContain('The second question');
+      expect(root.querySelector('[data-answer="choice-0"]')).not.toBeNull();
+      expect(root.textContent).not.toContain('Reading');
+      // It can be answered in that same frame: its notes were read ahead too.
+      expect(root.querySelector<HTMLButtonElement>('[data-answer="choice-0"]')?.disabled).toBe(false);
+      expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
+      expect(slow.sent).toHaveLength(1);
+      // The second tap of a double tap does not answer it: it takes no touch for half a second.
+      expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(true);
+      await interact(() => clock.advance(550));
+      expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(false);
+      await slow.say(0);
+      expect(shown(root)).toBe('A2');
+      expect(slow.sent).toHaveLength(1);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it('goes back to the list, or to the chat the first item came from, when nothing else needs the owner', async () => {
+    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
+    const root = await open(slow, `${item(1)}?from=chat`);
+    await click(root, '[data-answer="choice-0"]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2?from=chat&chat=ferret-1`);
+    await click(root, '[data-ask-close]');
+    // Without a chat plugin a chat is the Agenda page: the way back never is the last item.
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('is the list with the line, and no answered row in it, after the last one', async () => {
+    const slow = slowWorld([choice(1)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-1"]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+    expect(root.querySelector('[data-ask="A1"]')).toBeNull();
+    expect(answeredNotice.snapshot()).toBe('Answered “Ask 1”: Red');
+  });
+
+  it('Later goes on too, and the line says when it is back', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-ask-later]');
+    expect(shown(root)).toBe('A2');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toMatch(/^Later: Ask 1\. Back at 9:00 AM/u);
+    const acts = () => slow.sent.map(each => (each.body as { action: string }).action);
+    expect(acts()).toEqual(['snooze']);
+    // Its Undo is in that line; it goes out only after the Later has arrived.
+    await click(root, '[data-answered-undo]');
+    expect(acts()).toEqual(['snooze']);
+    await slow.say(0);
+    expect(acts()).toEqual(['snooze', 'unsnooze']);
+    await slow.say(1);
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Undone. It is back in your list.');
+    expect(shown(root)).toBe('A2');
+  });
+
+  it('opened again meanwhile, the item says its answer is on its way and takes no second one', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-0"]');
+    await mounted?.unmount();
+    const again = await open(slow, item(1));
+    expect(again.querySelector('[data-ask-away]')?.textContent).toBe('Your answer is on its way.');
+    expect(again.querySelector<HTMLButtonElement>('[data-answer="choice-1"]')?.disabled).toBe(true);
+    await slow.say(0);
+    expect(again.querySelector('[data-ask-away]')).toBeNull();
+    expect(slow.sent).toHaveLength(1);
+  });
+});
+
+describe('an answer the machine does not take', () => {
+  it('two in two seconds, the first refused: only the first comes back, first in the list, with the reason; seen once opened', async () => {
+    const slow = slowWorld([choice(1), choice(2), choice(3)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-0"]');
+    await click(root, '[data-answer="choice-1"]');
+    expect(shown(root)).toBe('A3');
+    await slow.say(0, CHANGED);
+    // The page he is on by then stays his.
+    expect(shown(root)).toBe('A3');
+    // The machine took the second: its next list is without it.
+    slow.table.world.daemon.pages[''] = page([row(1, { type: 'choice' }), row(3, { type: 'choice' })]);
+    await slow.say(1);
+    expect(slow.sent).toHaveLength(2);
+    await click(root, '[data-ask-close]');
+    const rows = [...root.querySelectorAll('[data-ask]')].map(each => each.getAttribute('data-ask'));
+    expect(rows).toEqual(['A1', 'A3']);
+    expect(root.textContent).toContain('This changed after you answered. Look at it again.');
+    await click(root, '[data-ask="A1"] button');
+    expect(shown(root)).toBe('A1');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain(
+      'This changed after you answered. Look at it again.',
+    );
+    expect(slow.table.runtime.answers.outbox.refusals()).toEqual([]);
+    // It can be answered again, and that is a new press with a new id.
+    await click(root, '[data-answer="choice-0"]');
+    expect(slow.sent).toHaveLength(3);
+    expect(slow.sent[2]?.id).not.toBe(slow.sent[0]?.id);
+  });
+
+  it('is still there after a reload, with its reason, until it is seen', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-0"]');
+    await slow.say(0, REFUSED);
+    // The next page over the same device store.
+    const next = new AgendaAnswers(
+      new AskStore(),
+      () => slow.table.runtime.client,
+      () => undefined,
+      { backend: slow.table.backend },
+    );
+    await next.start();
+    expect(next.refusalOf(DAEMON as never, 'A1')?.itemId).toBe('A1');
+    expect(slow.sent).toHaveLength(1);
+  });
+});

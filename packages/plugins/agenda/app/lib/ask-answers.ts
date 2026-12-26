@@ -3,6 +3,10 @@
  * optimistic part), kept on this device under its request id, sent through the daemon's existing answer route, and shown as
  * "Sent" when the daemon has it. A refusal puts the ask back where it was, with the daemon's own words.
  *
+ * A PRESS NEVER WAITS FOR THE MACHINE (Kirin, 2026-12-25: "it should be instant"): {@link AgendaAnswers.post} is done as soon as the
+ * answer is on this device, so the screen goes on to the next item. What follows needs no screen and outlives a reload: a yes forgets the
+ * words that were kept for it, a no puts the item back into the lists with those words and the machine's sentence.
+ *
  * Exactly once is the outbox's and the daemon's: the request id is minted ONCE per answer, every resend carries it, and the
  * daemon answers a repeat from its first result.
  */
@@ -13,23 +17,48 @@ import {
   type AgendaOutboxBackend,
   type AgendaOutboxEntry,
   type AgendaOutboxOptions,
+  type AgendaOutboxRefusal,
+  type AgendaOutboxRequest,
   MAY_HAVE_APPLIED,
   MemoryAgendaOutboxBackend,
   SETTLED_ELSEWHERE,
 } from '../features/outbox/agenda-outbox.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import type { AskRow } from '../../contract/index.ts';
-import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
+import { forgetKept, peekKept, putKept } from '../hooks/use-kept.ts';
+import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
+import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from './agenda-round.ts';
+import { closedSentence } from './change-words.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
-import { MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
+import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
 
 /** How an answer ended for the screen that gave it. */
 export type AnswerOutcome = 'sent' | 'maybe';
 
+/** An answer that is on this device: the screen that gave it may go on. */
+export interface PostedAnswer {
+  /** `false`: this browser keeps nothing, so the answer goes out only while the page stays, and the screen waits for `outcome`. */
+  readonly kept: boolean;
+  /** How it ended. A refusal rejects with the machine's words; nobody has to listen, for the item is put back by itself. */
+  readonly outcome: Promise<AnswerOutcome>;
+}
+
+/** What the owner answers: the item, as its row says it. */
+type Answered = Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>;
+
+/** The words for an answer to an item that was rewritten after the owner read it. */
+export const CHANGED_SINCE = 'This changed after you answered. Look at it again.';
+
+/** Whether an answer takes its item out of the lists: every one but the Undo of a Later. */
+const hides = (request: AgendaOutboxRequest): boolean =>
+  request.route === 'round' || (request.body as { readonly action?: unknown }).action !== 'unsnooze';
+
 export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
+  /** The rows hidden by a posted answer: what goes back into the lists when the machine says no. */
+  readonly #rows = new Map<string, AskRow>();
 
   constructor(
     private readonly store: AskStore,
@@ -47,21 +76,127 @@ export class AgendaAnswers {
         send: (entry, signal) => this.#send(entry, signal),
       }),
       // An answer queued before a reload reaches the daemon with nobody waiting: the lists are read again.
-      onAcknowledged: entry => this.answered(entry.daemonId as DaemonId),
+      onAcknowledged: entry => this.#taken(entry.daemonId as DaemonId, entry.itemId, entry.drafts),
+      onRefused: entry => this.#putBack(entry),
     });
   }
 
-  #send(entry: AgendaOutboxEntry, signal?: AbortSignal): Promise<unknown> {
+  /**
+   * Reads what a page before this one left behind and tries it now. An item whose answer is still on its way stays out of the lists: a
+   * reload changes nothing for the owner.
+   */
+  async start(): Promise<void> {
+    await this.outbox.load();
+    for (const entry of this.outbox.snapshot())
+      if (entry.itemId !== undefined && hides(entry.request))
+        this.store.settle(entry.daemonId as DaemonId, entry.itemId as AskRow['id']);
+    await this.outbox.drainAll();
+  }
+
+  /** Why the machine did not take the last answer to this item, until the owner has seen it. */
+  refusalOf(daemon: DaemonId, item: string): AgendaOutboxRefusal | undefined {
+    return this.outbox.refusals().findLast(each => each.daemonId === daemon && each.itemId === item);
+  }
+
+  /** Whether an answer to this item is on its way from this device: another one would answer it twice. */
+  onItsWay(daemon: DaemonId, item: string): boolean {
+    return this.outbox.snapshot().some(each => each.daemonId === daemon && each.itemId === item && hides(each.request));
+  }
+
+  /** The owner has seen why (the item is open in front of him, or answered again): the line and its row leave this device. */
+  seen(daemon: DaemonId, item: string): void {
+    for (const each of this.outbox.refusals())
+      if (each.daemonId === daemon && each.itemId === item) this.outbox.dismissRefusal(each.id);
+  }
+
+  /** The machine has it: the item stays hidden until the next read says so, and the words kept for it leave this device. */
+  #taken(daemon: DaemonId, item: string | undefined, drafts: AgendaOutboxEntry['drafts']): void {
+    if (item !== undefined) {
+      this.#rows.delete(`${daemon}/${item}`);
+      this.store.confirm(daemon, item);
+    }
+    // Words written since (another tab, the same item asked again) are not the ones that went.
+    for (const [key, words] of Object.entries(drafts ?? {}))
+      if (peekKept(this.store, key) === words) forgetKept(this.store, key);
+    this.answered(daemon);
+  }
+
+  /** The machine said no: the words are back where they are kept, and the item is back in its lists. */
+  #putBack(entry: AgendaOutboxEntry): void {
+    const daemon = entry.daemonId as DaemonId;
+    for (const [key, words] of Object.entries(entry.drafts ?? {}))
+      if (peekKept(this.store, key) === '') putKept(this.store, key, words);
+    if (entry.itemId !== undefined) {
+      const key = `${daemon}/${entry.itemId}`;
+      const row = this.#rows.get(key);
+      this.#rows.delete(key);
+      this.store.confirm(daemon, entry.itemId);
+      if (row !== undefined) this.store.restore(daemon, entry.itemId, row);
+    }
+    this.answered(daemon);
+  }
+
+  async #send(entry: AgendaOutboxEntry, signal?: AbortSignal): Promise<unknown> {
     const client = this.clientFor(entry.daemonId as DaemonId);
     const headers = requestIdHeaders(entry.id);
-    return entry.ferretId === MACHINE_AGENDA_ID
-      ? agendaCall(client, MACHINE_AGENDA_ACT, { body: entry.request.body, headers, signal })
-      : agendaCall(client, SESSION_AGENDA_ACT, {
-          params: { ferretId: entry.ferretId },
-          body: entry.request.body,
-          headers,
-          signal,
-        });
+    const { request, itemId: id = '', ferretId } = entry;
+    const { body } = request;
+    try {
+      if (request.route === 'round')
+        return await agendaCall(client, AGENDA_ANSWER, { params: { id }, body, headers, signal });
+      return ferretId === MACHINE_AGENDA_ID
+        ? await agendaCall(client, MACHINE_AGENDA_ACT, { body, headers, signal })
+        : await agendaCall(client, SESSION_AGENDA_ACT, { params: { ferretId }, body, headers, signal });
+    } catch (failure) {
+      throw await inWords(client, request.route === 'round' ? id : undefined, failure);
+    }
+  }
+
+  /** The owner's reply to the round that was on screen, under its etag. Done when it is on this device ({@link PostedAnswer}). */
+  reply(
+    daemon: DaemonId,
+    ask: Answered,
+    round: Pick<AgendaRound, 'etag'>,
+    reply: AgendaRoundReply,
+    drafts?: AgendaOutboxEntry['drafts'],
+  ): Promise<PostedAnswer> {
+    return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts);
+  }
+
+  /**
+   * Keeps one answer on this device and hides its item. It resolves THEN, not when the machine has answered; `drafts` are the owner's
+   * words and picks by the key they are kept under, so a refusal can put them back.
+   */
+  async post(
+    daemon: DaemonId,
+    ask: Answered,
+    request: AgendaOutboxRequest,
+    drafts?: AgendaOutboxEntry['drafts'],
+  ): Promise<PostedAnswer> {
+    // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
+    if (ask.type === 'input' && (request.route === 'round' || carriesWords(request.body as AnswerBody)))
+      throw new Error('Answer this in its input form: a value is never sent as an ordinary answer.');
+    // The last answer was refused and this one takes its place: its line goes now, its words went into this one.
+    this.seen(daemon, ask.id);
+    if (isRow(ask)) this.#rows.set(`${daemon}/${ask.id}`, ask);
+    if (hides(request)) this.store.settle(daemon, ask.id);
+    const sent = await this.outbox.submit({
+      daemonId: daemon,
+      // An item of no ferret goes to the machine's own agenda, and is ordered with its other answers.
+      ferretId: boardOf(ask),
+      itemId: ask.id,
+      ...(ask.title === undefined ? {} : { title: ask.title }),
+      ...(drafts === undefined ? {} : { drafts }),
+      request,
+      leaves: true,
+    });
+    const outcome = sent.settled.then((answer): AnswerOutcome => {
+      this.#taken(daemon, ask.id, drafts);
+      return answer === MAY_HAVE_APPLIED || answer === SETTLED_ELSEWHERE ? 'maybe' : 'sent';
+    });
+    // The screen may be gone: a refusal is the outbox's to keep, never an error nobody catches.
+    outcome.catch(() => undefined);
+    return { kept: sent.kept, outcome };
   }
 
   /**
@@ -70,7 +205,7 @@ export class AgendaAnswers {
    */
   async give(
     daemon: DaemonId,
-    ask: Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>,
+    ask: Answered,
     body: AnswerBody,
     /** Through the machine's own owner route: the owner's act on an item the ferret's own route may not touch (an agenda object's Undo). */
     viaMachine = false,
@@ -78,8 +213,8 @@ export class AgendaAnswers {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
     if (ask.type === 'input' && carriesWords(body))
       throw new Error('Answer this in its input form: a value is never sent as an ordinary answer.');
-    const hides = body.action !== 'unsnooze';
-    if (hides) this.store.settle(daemon, ask.id);
+    const hidden = body.action !== 'unsnooze';
+    if (hidden) this.store.settle(daemon, ask.id);
     try {
       const sent = await this.outbox.submit({
         daemonId: daemon,
@@ -93,11 +228,21 @@ export class AgendaAnswers {
       return answer === MAY_HAVE_APPLIED || answer === SETTLED_ELSEWHERE ? 'maybe' : 'sent';
     } catch (failure) {
       this.store.confirm(daemon, ask.id);
-      if (hides && isRow(ask)) this.store.restore(daemon, ask.id, ask);
+      if (hidden && isRow(ask)) this.store.restore(daemon, ask.id, ask);
       else this.answered(daemon);
       throw failure;
     }
   }
 }
+
+/** A refused reply in words of the owner's: who answered it first, or that it was rewritten. Every other failure as it came. */
+const inWords = async (client: AgendaCall, round: string | undefined, failure: unknown): Promise<unknown> => {
+  if (!(failure instanceof DaemonResponseError)) return failure;
+  if (failure.code === 'ask_changed') return new DaemonResponseError(failure.status, CHANGED_SINCE, failure.code);
+  if (failure.code !== 'closed' || round === undefined) return failure;
+  // This very answer cannot be the one that closed it: the machine answers a repeat of it from its first result.
+  const now = await readAgendaRound(client, round).catch(() => undefined);
+  return new DaemonResponseError(failure.status, closedSentence(now), failure.code);
+};
 
 const isRow = (ask: Partial<AskRow>): ask is AskRow => ask.title !== undefined && ask.type !== undefined;
