@@ -57,7 +57,7 @@ export function passwordFromLine(rows: readonly ToolRow[], way: ToolWay): string
     const source = row.from?.[way] ?? row.from?.system;
     if (source === undefined) continue;
     const name = row.label.startsWith('Google ')
-      ? row.label
+      ? row.label.slice('Google '.length)
       : `${row.label.charAt(0).toLowerCase()}${row.label.slice(1)}`;
     groups.set(SOURCE_WORDS[source], [...(groups.get(SOURCE_WORDS[source]) ?? []), name]);
   }

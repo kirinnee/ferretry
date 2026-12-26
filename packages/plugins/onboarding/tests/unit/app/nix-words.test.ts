@@ -116,7 +116,7 @@ describe('nix words, a row that is only offered', () => {
     const git = row('git', { from: { nix: 'nix', system: 'apt' } });
     const tmux = row('tmux', { from: { nix: 'nix', system: 'apt' } });
     expect(passwordFromLine([tmux, git, row('chrome', { from: { nix: 'google', system: 'google' } })], 'nix')).toBe(
-      'From Nix: tmux, git. From Google: Google Chrome.',
+      'From Nix: tmux, git. From Google: Chrome.',
     );
     expect(passwordFromLine([row('git')], 'nix')).toBeUndefined();
     expect(nixRow('left-out', undefined).words).toBe('Nix was left out');
