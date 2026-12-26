@@ -250,6 +250,13 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
         last: at([...document.querySelectorAll('[data-deck] .fy-ask-choice')].at(-1)),
       };
     });
+  const tell = (name: string) => page.evaluate(n => {
+    const last = [...document.querySelectorAll('[data-deck] .fy-ask-choice')].at(-1)!;
+    const chain: string[] = []; for (let e: Element | null = last; e && e !== document.documentElement; e = e.parentElement) { const s = getComputedStyle(e); const b = e.getBoundingClientRect(); if (s.overflowY !== 'visible' || e.scrollHeight > e.clientHeight + 1 || /deck|sheet|page/u.test(e.className)) chain.push(e.className.toString().slice(0, 40) + ' oy=' + s.overflowY + ' ta=' + s.touchAction + ' ' + Math.round(b.top) + '-' + Math.round(b.bottom) + ' sh=' + e.scrollHeight + ' ch=' + e.clientHeight + ' st=' + Math.round(e.scrollTop)); }
+    const at = document.elementFromPoint(150, 178); return 'TELL ' + n + ' at178=' + at?.className + '\nTELL ' + chain.join('\nTELL ');
+  }, name).then(x => console.log(x));
+  await tell('320');
+  await page.setViewportSize({ width: 360, height: 400 }); await sleep(600); await tell('400'); await page.setViewportSize({ width: 360, height: 320 }); await sleep(600);
   const before = await places();
   if (before.box === null || before.last === null || before.head === null) throw new Error('the item is not drawn');
   expect(before.head.bottom - before.head.top, 'one line of head').toBeLessThanOrEqual(56);
@@ -264,6 +271,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
     await touch('touchEnd');
     await sleep(500);
   }
+  await tell('after');
   const after = await places();
   expect(after.last?.bottom, 'the last answer is above the message box').toBeLessThanOrEqual(after.box?.top ?? 0);
   expect({ head: after.head, box: after.box }, 'the head and the box did not move').toEqual({
