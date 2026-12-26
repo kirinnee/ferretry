@@ -278,6 +278,13 @@ describe('a second item beside the one they answered', () => {
     await ok(add(pick('Move the bird house to the oak?'), { newItem: { reason: 'a second bird house' } }));
   });
 
+  test('lets the next one of its kind through: the next pull request after a yes to the one before', async () => {
+    const id = await raise(pick('Merge PR 5143?'));
+    await answer(id, { type: 'choice', choice: 'yes' });
+    expect((await refusal(pick('Merge PR 5143?')))[0]).toBe(400);
+    await ok(add(pick('Merge PR 5144?')));
+  });
+
   test('is a new question once they pressed Got it on the result', async () => {
     const id = await raise(pick('Feed the hedgehog tonight?'));
     await answer(id, { type: 'choice', choice: 'yes' });
