@@ -22,7 +22,7 @@ describe('package managers', () => {
     expect(installLine('git', only('nix', 'brew', 'apt-get'), 'linux')).toBe('sudo apt install git');
     expect(installLine('git', only('nix', 'brew'), 'linux')).toBe('brew install git');
     expect(installLine('git', only('nix'), 'linux')).toBe(
-      'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#git',
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#git"',
     );
     expect(installLine('git', only(), 'linux')).toBeUndefined();
   });
@@ -50,11 +50,11 @@ describe('nixInstallLine', () => {
   const PREFIX = 'nix --extra-experimental-features "nix-command flakes" profile install';
 
   test('names the two features on the command itself, so a Nix with no nix.conf runs it, in double quotes every shell reads', () => {
-    expect(nixInstallLine('tmux')).toBe(`${PREFIX} nixpkgs#tmux`);
+    expect(nixInstallLine('tmux')).toBe(`${PREFIX} "nixpkgs#tmux"`);
   });
 
   test('several packages are one line, each from nixpkgs, in the order given', () => {
-    expect(nixInstallLine('xvfb', 'x11vnc')).toBe(`${PREFIX} nixpkgs#xvfb nixpkgs#x11vnc`);
+    expect(nixInstallLine('xvfb', 'x11vnc')).toBe(`${PREFIX} "nixpkgs#xvfb" "nixpkgs#x11vnc"`);
   });
 
   test("is the table's own nix row", () => {

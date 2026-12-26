@@ -61,7 +61,7 @@ package_line() {
     if command -v brew >/dev/null 2>&1; then
       echo "brew install $1"
     elif command -v nix >/dev/null 2>&1; then
-      echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
+      echo "nix --extra-experimental-features \"nix-command flakes\" profile install \"nixpkgs#$1\""
     else
       echo "brew install $1   (Homebrew itself is at https://brew.sh)"
     fi
@@ -80,7 +80,7 @@ package_line() {
   elif command -v brew >/dev/null 2>&1; then
     echo "brew install $1"
   elif command -v nix >/dev/null 2>&1; then
-    echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
+    echo "nix --extra-experimental-features \"nix-command flakes\" profile install \"nixpkgs#$1\""
   else
     echo "install $1 with your package manager"
   fi
@@ -251,7 +251,7 @@ has_nix() {
 # work behind its configuration's back); package_line itself keeps its order, pinned to packages/std/src/package-managers.ts.
 tool_line() {
   if has_nix; then
-    echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
+    echo "nix --extra-experimental-features \"nix-command flakes\" profile install \"nixpkgs#$1\""
   else
     package_line "$1"
   fi

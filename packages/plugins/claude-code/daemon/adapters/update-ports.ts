@@ -1,5 +1,5 @@
 import type { FetchPort, SpawnPort } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
+import { milliseconds, NIX_FEATURE_ARGS } from '@ferretry/std';
 import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
@@ -206,7 +206,7 @@ export function factsSource(spawn: SpawnPort, host: ReturnType<typeof hostFacts>
       const candidates = [resolvedPath, ...nixStorePaths(hops)];
       let profile: ReturnType<typeof parseNixProfileList> = { homeManager: false };
       if (candidates[0]?.startsWith('/nix/store/') === true) {
-        const listed = await fact(spawn, 'nix', ['profile', 'list', '--json']);
+        const listed = await fact(spawn, 'nix', [...NIX_FEATURE_ARGS, 'profile', 'list', '--json']);
         if (listed !== undefined) {
           try {
             profile = parseNixProfileList(JSON.parse(listed), candidates);

@@ -192,9 +192,13 @@ describe('updateRecipe', () => {
   it('upgrades a nix profile element, refreshing it, and rolls the profile back', () => {
     const recipe = updateRecipe({ kind: 'nix-profile', element: 'claude-code' }, undefined);
     if (recipe.kind !== 'self') throw new Error('expected self');
-    should(recipe.run.map(commandLine)).eql(['nix profile upgrade --refresh claude-code']);
+    should(recipe.run.map(commandLine)).eql([
+      'nix --extra-experimental-features nix-command flakes profile upgrade --refresh claude-code',
+    ]);
     should(recipe.pinsVersion).be.false();
-    should(recipe.rollback?.('2.1.200').map(commandLine)).eql(['nix profile rollback']);
+    should(recipe.rollback?.('2.1.200').map(commandLine)).eql([
+      'nix --extra-experimental-features nix-command flakes profile rollback',
+    ]);
   });
 
   it('installs the named version with the native installer, and rolls back to the previous one', () => {

@@ -269,9 +269,11 @@ describe('planUpdate', () => {
       'fy daemon restart',
     ]);
     should(plan({ kind: 'homebrew', cask: 'ferretry' })).have.property('rollback', 'none');
-    should(commands({ kind: 'nix-profile', element: 'ferretry' })[0]).equal('nix profile upgrade ferretry');
+    should(commands({ kind: 'nix-profile', element: 'ferretry' })[0]).equal(
+      'nix --extra-experimental-features "nix-command flakes" profile upgrade ferretry',
+    );
     should(commands({ kind: 'nix-shell', storePath: STORE })).deepEqual([
-      'nix profile install github:kirinnee/ferretry',
+      'nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry',
       'fy daemon install',
     ]);
     should(commands({ kind: 'nix-module', manager: 'home-manager' })[1]).equal('home-manager switch --flake .');

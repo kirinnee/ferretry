@@ -8,7 +8,7 @@
  * this plugin needs no other. The contract and its reasons are `docs/updating.md` › "Updating Claude Code
  * and Codex".
  */
-import { nixInstallLine } from '@ferretry/std';
+import { NIX_FEATURE_ARGS, nixInstallLine } from '@ferretry/std';
 import type { z } from 'zod';
 import {
   type HarnessInstallMethod,
@@ -393,9 +393,9 @@ export function updateRecipe(method: HarnessInstallMethod, target: string | unde
     case 'nix-profile':
       return {
         kind: 'self',
-        run: [{ program: 'nix', args: ['profile', 'upgrade', '--refresh', method.element] }],
+        run: [{ program: 'nix', args: [...NIX_FEATURE_ARGS, 'profile', 'upgrade', '--refresh', method.element] }],
         pinsVersion: false,
-        rollback: () => [{ program: 'nix', args: ['profile', 'rollback'] }],
+        rollback: () => [{ program: 'nix', args: [...NIX_FEATURE_ARGS, 'profile', 'rollback'] }],
       };
     case 'native-installer':
       return {
