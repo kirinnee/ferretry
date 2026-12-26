@@ -67,6 +67,31 @@ const addLogin = async (id: string): Promise<void> => {
     throw new Error(`applying ${id} answered ${applied.status}: ${applied.text.slice(0, 300)}`);
 };
 
+/** Adds a runtime of that login the way `fy runtime add` does (a login alone makes none): a staged change, then its apply. */
+const addRuntime = async (loginId: string, name: string): Promise<void> => {
+  const profiles = JSON.parse((await world.adminCall('GET', '/v1/runtimes/profiles')).text) as {
+    profiles?: { name: string; harness?: string }[];
+  };
+  const profile = profiles.profiles?.find(item => item.harness === 'claude-code')?.name ?? profiles.profiles?.[0]?.name;
+  if (profile === undefined) throw new Error('the machine has no profile to put a runtime on');
+  const staged = await world.adminCall('POST', '/v1/runtimes/proposals', {
+    change: {
+      kind: 'runtime.put',
+      name,
+      credential: loginId,
+      harness: 'claude-code',
+      profile,
+      create: true,
+      namedByOwner: true,
+    },
+  });
+  if (staged.status !== 200) throw new Error(`staging ${name} answered ${staged.status}: ${staged.text.slice(0, 300)}`);
+  const changeId = (JSON.parse(staged.text) as { id: string }).id;
+  const applied = await world.adminCall('POST', `/v1/runtimes/proposals/${changeId}/apply`, {});
+  if (applied.status !== 200)
+    throw new Error(`applying ${name} answered ${applied.status}: ${applied.text.slice(0, 300)}`);
+};
+
 /** What the daemon was asked to read since the reset, by a carried caller (the page). */
 const reads = (): { runtimes: number; logins: number } => {
   const routes = world.routeEntries().map(entry => entry.route);
@@ -95,6 +120,8 @@ for (const [index, phase] of phases.entries()) {
     world.resetCounters();
 
     await addLogin(id);
+    // A login on its own makes no runtime: the two runtime pages are shown a runtime added on it.
+    if (phase.name !== 'Settings > Logins') await addRuntime(id, id);
 
     await page.waitForSelector(phase.row(id), { timeout: 20_000 }).catch(async (error: unknown) => {
       const held = await page.evaluate(() => ({
