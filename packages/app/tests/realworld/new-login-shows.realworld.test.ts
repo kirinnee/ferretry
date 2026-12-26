@@ -79,7 +79,9 @@ for (const [index, phase] of phases.entries()) {
   test(`${phase.name}: a login added with fy shows with the page open, no reload`, async () => {
     const id = `live-${String.fromCharCode(97 + index)}`;
     await page.goto(at(phase.path));
-    await pageSettled(page);
+    await page.waitForLoadState('load');
+    // The page reads what it shows once, then is still: give that read the time it takes, then count from here.
+    await page.waitForTimeout(6_000);
     await page.evaluate(() => {
       (window as unknown as { __stay: number }).__stay = 1;
     });
