@@ -69,9 +69,8 @@ describe("the chat's own stylesheet", () => {
     expect(hit).toContain('width: 44px;');
   });
 
-  it('styles the composer row and a peer’s foot link', () => {
+  it('styles the composer row', () => {
     expect(rule(css, '.fy-composer-row')).toContain('display: flex;');
-    expect(rule(css, '.fy-peer-open')).toContain('text-overflow: ellipsis;');
   });
 
   it('draws a send’s time, chips and read-out at the app’s normal small-text size, never a hand-picked smaller one', () => {

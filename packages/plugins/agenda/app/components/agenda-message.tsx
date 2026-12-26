@@ -113,7 +113,7 @@ export function OwnerReplyCards({
   // A press on the card opens what was sent, unless it lands on a link or a control, or ends a text selection.
   const press = (event: MouseEvent<HTMLDivElement>): void => {
     if ((event.target as HTMLElement).closest('a, button')) return;
-    if ((window.getSelection()?.toString() ?? '') !== '') return;
+    if ((globalThis.getSelection?.()?.toString() ?? '') !== '') return;
     setRaw(open => !open);
   };
   return (
