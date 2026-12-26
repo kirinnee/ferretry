@@ -115,7 +115,7 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
           return {
             height: own?.height ?? 0,
             right: own?.right ?? 0,
-            tops: [...new Set(kids.map(r => Math.round(r.top)))],
+            tops: [...new Set(kids.map(r => Math.round(r.top + r.height / 2)))],
             maxRight: Math.max(...kids.map(r => r.right)),
             number: document.querySelector('[data-agenda-line]')?.textContent ?? null,
           };
