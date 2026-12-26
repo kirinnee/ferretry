@@ -644,6 +644,34 @@ describe('ToolsList in the first run', () => {
       expect(lastAct(harness.calls)?.disabled).toBe(true);
     });
 
+    it('Back empties the field: what was typed is not kept, and the next view starts with a dark Install', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
+      );
+      await toAsk(harness);
+      await typeInto('MARKER-back');
+      await interact(() => lastAct(harness.calls)?.quiet?.onClick());
+      expect(field()).toBeNull();
+      await toAsk(harness);
+      expect(field()?.value).toBe('');
+      expect(lastAct(harness.calls)?.disabled).toBe(true);
+      expect(view.container.innerHTML).not.toContain('MARKER-back');
+    });
+
+    it('the step is left: the field is emptied when the page goes away', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
+      );
+      await toAsk(harness);
+      await typeInto('MARKER-left');
+      const el = field();
+      await view.unmount();
+      view = undefined;
+      expect(el?.value).toBe('');
+    });
+
     it('the system gave no account name: the words say "your password", never a made-up name', async () => {
       view = await mount(
         <ToolsList

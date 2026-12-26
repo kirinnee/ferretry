@@ -27,6 +27,7 @@ import {
 } from '../../../contract/index.ts';
 import './tools-pick.css';
 import { PasswordAsk, passwordLine } from './password-ask.tsx';
+import { usePasswordField, usePasswordPause } from './password-field.ts';
 import {
   byHandPlan,
   COULD_NOT_READ,
@@ -37,7 +38,6 @@ import {
   FAILED_WORDS,
   JOB_WORDS,
   OWN_TERMINAL_WORDS,
-  PASSWORD_IDLE_MS,
   PAUSED_WORDS,
   pausedWords,
   TIMED_OUT_WORDS,
@@ -157,7 +157,6 @@ function ToolRows({ rows, again }: { readonly rows: readonly ToolRow[]; readonly
 }
 
 /** While the machine says a pause stands (or a read failed), the page asks again this often until it says the pause is over. */
-const PAUSE_RETRY_MS = 5000;
 
 export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck, nix }: ToolsListProps): ReactNode {
   const [result, setResult] = useState<ToolsRead | undefined>();
@@ -172,12 +171,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   /** The daemon was restarted while the job ran: said above the list when something is still missing. */
   const [restarted, setRestarted] = useState(false);
   const [said, setSaid] = useState<string | undefined>();
-  /** The password field: UNCONTROLLED (React never holds what is typed); the page keeps only whether it is filled. */
-  const secret = useRef<HTMLInputElement | null>(null);
-  const [filled, setFilled] = useState(false);
-  /** The two-minute wait for an answer; it starts anew while someone types (the timer knows nothing of what was typed). */
-  const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [timedOut, setTimedOut] = useState(false);
   /** The press asked for the password: the page shows the password view in place of the list until it is sent or Back is pressed. */
   const [asking, setAsking] = useState(false);
   const [reader, setReader] = useState(() => read);
@@ -252,45 +245,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     };
   }, [running, read, pollMs]);
 
-  const press = useCallback(
-    (ids: readonly ToolId[]): void => {
-      if (ids.length === 0 || pressing) return;
-      pressed.current = true;
-      setAsking(false);
-      setPressing(true);
-      setSaid(undefined);
-      // The password leaves the field for the one request and the field is empty again at once.
-      const field = secret.current;
-      const given = field?.value;
-      if (field !== null && field !== undefined) field.value = '';
-      setFilled(false);
-      install(ids, given === undefined || given === '' ? undefined : given).then(
-        started => {
-          setJob(started);
-          setPressing(false);
-          // A job that ended at once (nothing to run, or all there already): read the machine again before saying anything is done.
-          if (started.state === 'finished')
-            read().then(
-              next => {
-                setResult({ kind: 'view', view: next });
-                setSettledJob(started.id);
-              },
-              () => setSettledJob(started.id),
-            );
-        },
-        cause => {
-          setSaid(
-            cause instanceof Error && cause.message.trim() !== ''
-              ? cause.message
-              : 'The machine did not start the install.',
-          );
-          setPressing(false);
-        },
-      );
-    },
-    [install, pressing, read],
-  );
-
   /** Reads the machine again without taking the page away: what the person ran by hand shows, and a complete machine says so. */
   const check = useCallback(() => {
     if (checking) return;
@@ -338,10 +292,9 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     return failedIds(finished).filter(hasCommand);
   }, [finished, pick, view]);
   /** The field (and its words and its two minutes) exist only where there is something to press. */
-  const fieldShown =
+  const fieldPossible =
     view?.password !== undefined &&
     !paused &&
-    !timedOut &&
     sendable.length > 0 &&
     (job === undefined || finished !== undefined) &&
     !running;
@@ -354,14 +307,52 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     sendable.length > 0 &&
     (job === undefined || finished !== undefined) &&
     (asking || wrongPassword);
+  // The rules of the field (read once, emptied five ways, the two minutes) are the shared hook's.
+  const field = usePasswordField({ open: askView && fieldPossible });
+  const fieldShown = fieldPossible && !field.timedOut;
+  const { close: closeField } = field;
   /** Back from the password view to the list, with its ticks. */
   const backToList = useCallback((): void => {
     setAsking(false);
-    setTimedOut(false);
-    if (secret.current !== null) secret.current.value = '';
-    setFilled(false);
+    closeField();
     setJob(old => (old?.state === 'finished' && old.refused === 'wrong-password' ? undefined : old));
-  }, []);
+  }, [closeField]);
+  const { take: takePassword } = field;
+  const press = useCallback(
+    (ids: readonly ToolId[]): void => {
+      if (ids.length === 0 || pressing) return;
+      pressed.current = true;
+      setAsking(false);
+      setPressing(true);
+      setSaid(undefined);
+      // The password leaves the field for the one request and the field is empty again at once.
+      install(ids, takePassword()).then(
+        started => {
+          setJob(started);
+          setPressing(false);
+          // A job that ended at once (nothing to run, or all there already): read the machine again before saying anything is done.
+          if (started.state === 'finished')
+            read().then(
+              next => {
+                setResult({ kind: 'view', view: next });
+                setSettledJob(started.id);
+              },
+              () => setSettledJob(started.id),
+            );
+        },
+        cause => {
+          setSaid(
+            cause instanceof Error && cause.message.trim() !== ''
+              ? cause.message
+              : 'The machine did not start the install.',
+          );
+          setPressing(false);
+        },
+      );
+    },
+    [install, pressing, read, takePassword],
+  );
+
   const phase: Phase =
     view === undefined
       ? 'idle'
@@ -370,81 +361,21 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const machine = step?.appliesTo.length === 1 ? step.appliesTo[0]?.name : undefined;
   const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
 
-  // The field is emptied when the page goes to the background and when it goes away; after two minutes without an answer it closes.
-  useEffect(() => {
-    const clear = (): void => {
-      if (secret.current !== null) secret.current.value = '';
-      setFilled(false);
-    };
-    const hide = (): void => {
-      if (document.visibilityState === 'hidden') clear();
-    };
-    document.addEventListener('visibilitychange', hide);
-    return () => {
-      document.removeEventListener('visibilitychange', hide);
-      clear();
-    };
-  }, []);
-  // A pause the page was told of by a job but not yet by the machine, or a pause with its end time: the PAGE never decides when it ends
-  // (its clock may differ from the machine's by seconds, and a read can fail). Read, and read again every few seconds, until the machine
-  // says there is no pause; stop when the page goes away.
-  const pauseRead = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!pauseSaid || pausedUntil !== undefined || finished === undefined || pauseRead.current === finished.id) return;
-    pauseRead.current = finished.id;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = (): void => {
-      read().then(
-        next => {
-          if (!live) return;
-          setResult({ kind: 'view', view: next });
-        },
-        () => {
-          if (live) timer = setTimeout(look, PAUSE_RETRY_MS);
-        },
-      );
-    };
-    look();
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [pauseSaid, pausedUntil, finished, read]);
-  useEffect(() => {
-    if (pausedUntil === undefined) return;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = (): void => {
-      read().then(
-        next => {
-          if (!live) return;
-          setResult({ kind: 'view', view: next });
-          if (next.password?.pausedUntil !== undefined) {
-            // the machine still says paused (this page's clock ran ahead): ask again soon
-            timer = setTimeout(look, PAUSE_RETRY_MS);
-            return;
-          }
-          // the pause is over: the job's old "paused" no longer hides the field
-          setJob(old => {
-            if (old === undefined) return old;
-            const cleaned = { ...old };
-            delete cleaned.refused;
-            delete cleaned.triesLeft;
-            return cleaned;
-          });
-        },
-        () => {
-          if (live) timer = setTimeout(look, PAUSE_RETRY_MS);
-        },
-      );
-    };
-    timer = setTimeout(look, Math.max(0, Date.parse(pausedUntil) - Date.now()) + 300);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [pausedUntil, read]);
+  usePasswordPause({
+    pausedUntil,
+    toldByJob: pauseSaid && pausedUntil === undefined ? finished?.id : undefined,
+    read,
+    onRead: next => setResult({ kind: 'view', view: next }),
+    onOver: () =>
+      // the pause is over: the job's old "paused" no longer hides the field
+      setJob(old => {
+        if (old === undefined) return old;
+        const cleaned = { ...old };
+        delete cleaned.refused;
+        delete cleaned.triesLeft;
+        return cleaned;
+      }),
+  });
 
   /** The press: where sudo asks, it first shows the password view (the list stays as it was); where it asks nothing, it installs at once. */
   const request = useCallback(
@@ -458,20 +389,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     },
     [view, askView, press],
   );
-  const restartIdle = useCallback((): void => {
-    clearTimeout(idle.current);
-    idle.current = setTimeout(() => {
-      if (secret.current !== null) secret.current.value = '';
-      setFilled(false);
-      setTimedOut(true);
-    }, PASSWORD_IDLE_MS);
-  }, []);
-  useEffect(() => {
-    if (!(askView && fieldShown)) return;
-    restartIdle();
-    return () => clearTimeout(idle.current);
-  }, [askView, fieldShown, restartIdle]);
-
   // The words in the frame's heading (first run only).
   useEffect(() => {
     if (step?.say === undefined || view === undefined) return;
@@ -500,7 +417,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     if (step?.act === undefined || result === undefined) return;
     if (phase === 'running') step.act({ label: 'Installing…', onClick: () => undefined, busy: true, disabled: true });
     else if (phase === 'done') step.act({ label: 'Next', onClick: () => step.next() });
-    else if (askView && timedOut)
+    else if (askView && field.timedOut)
       // "Try again" stands in the sentence of the two minutes; the bottom button only goes on, and it is not lit until the step is done
       step.act({
         label: 'Install',
@@ -512,10 +429,10 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       step.act({
         label: 'Install',
         onClick: () => press(sendable),
-        disabled: !filled || paused,
+        disabled: !field.filled || paused,
         quiet: { label: 'Back', onClick: backToList },
       });
-    else if (timedOut) step.act({ label: 'Next', onClick: () => undefined, disabled: true });
+    else if (field.timedOut) step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else if (phase === 'failed' && finished !== undefined)
       step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else if (pick.length > 0)
@@ -533,10 +450,10 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     request,
     handOnly,
     askView,
-    filled,
+    field.filled,
     sendable,
     backToList,
-    timedOut,
+    field.timedOut,
     paused,
   ]);
 
@@ -628,7 +545,12 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const settingsPress =
     step !== undefined ? undefined : askView ? (
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" onClick={() => press(sendable)} disabled={!filled || paused} data-tools-press="">
+        <Button
+          variant="primary"
+          onClick={() => press(sendable)}
+          disabled={!field.filled || paused}
+          data-tools-press=""
+        >
           Install
         </Button>
         <Button variant="quiet" onClick={backToList} data-tools-back="">
@@ -637,8 +559,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       </div>
     ) : (
       <div className="flex flex-wrap items-center gap-2">
-        {phase === 'running' ? null : timedOut ? (
-          <Button variant="primary" onClick={() => setTimedOut(false)} data-tools-press="">
+        {phase === 'running' ? null : field.timedOut ? (
+          <Button variant="primary" onClick={() => field.again()} data-tools-press="">
             Try again
           </Button>
         ) : phase === 'failed' && finished !== undefined ? (
@@ -703,11 +625,11 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           {pausedUntil === undefined ? PAUSED_WORDS : pausedWords(Date.parse(pausedUntil), zone)}
         </p>
       ) : null}
-      {timedOut ? (
+      {field.timedOut ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2" data-tools-timed-out="">
           <p className="m-0 text-cell text-muted">{TIMED_OUT_WORDS}</p>
           {step === undefined ? null : (
-            <Button variant="secondary" size="sm" onClick={() => setTimedOut(false)} data-tools-again-here="">
+            <Button variant="secondary" size="sm" onClick={() => field.again()} data-tools-again-here="">
               Try again
             </Button>
           )}
@@ -715,12 +637,9 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       ) : null}
       {askView && fieldShown && view.password !== undefined ? (
         <PasswordAsk
-          secret={secret}
+          secret={field.ref}
           user={view.password.user}
-          onInput={isFilled => {
-            setFilled(isFilled);
-            restartIdle();
-          }}
+          onInput={field.onInput}
           onEnter={() => {
             const ids = finished === undefined ? pick : failedIds(finished);
             if (ids.length > 0) press(ids);
