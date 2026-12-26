@@ -1,4 +1,6 @@
 import { RemoteLaunches } from './worker/remote-launches.ts';
+import { chromeIsHere } from './worker/engine.ts';
+import { ChromeQuestion } from './chrome-question/service.ts';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
@@ -589,7 +591,24 @@ export function buildBrowsers(
     pageOf: (ask, control) => changePageOf({ browser: pages, act: kernel.act, adapter: target.adapter })(ask, control),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
   };
+  // The owner's question when a ferret finds no Chrome: the SAME look a launch makes, read when asked and never kept.
+  const chromeQuestion = new ChromeQuestion({
+    asks: () => ctx.uses.asks.current(),
+    chromeHere: () => chromeIsHere(host, host.environment),
+    override: () => host.environment.FY_CHROME_BIN,
+    ferretName: async ferret => (await ctx.uses.ferrets.current()?.get(ferret as FerretId))?.name,
+    computerName: () => kernel.identity.daemonName,
+    clock: kernel.clock,
+    failed: error =>
+      kernel.log.error('the question about a missing Chrome could not be raised or closed', {
+        reason: error instanceof Error ? error.message : 'unknown',
+      }),
+  });
+  // A person's refused launch says so when this computer has no Chrome right now: no program named, and the launch's own look finds none.
+  const noChromeNow = (): boolean =>
+    (host.environment.FY_CHROME_BIN ?? '').trim() === '' && !chromeIsHere(host, host.environment);
   const tools = new BrowserTools({
+    chromeQuestion,
     browser: pages,
     recovery,
     control,
@@ -682,6 +701,7 @@ export function buildBrowsers(
   });
 
   kernel.lifecycle.onStop(async () => {
+    chromeQuestion.stop();
     ended.stop();
     cancelStealthAudit();
     cancelLeavingRemotes();
@@ -694,10 +714,12 @@ export function buildBrowsers(
 
   return {
     beforeListen: async () => {
+      // Asks may bind only after the build: an item still open from before a restart is looked for now, and never awaited here.
+      chromeQuestion.start();
       stopProxyWatch = ctx.uses.proxies.current()?.onWorkerProxyChange?.(() => remoteLaunches.changed());
     },
     routes: {
-      ...pageRoutes(kernel, login, pages, ferretGuard, protection, gate),
+      ...pageRoutes(kernel, login, pages, ferretGuard, protection, gate, noChromeNow),
       ...proxyRoutes({ tester, state: () => pages.overview() }),
       ...identityRoutes({
         config,

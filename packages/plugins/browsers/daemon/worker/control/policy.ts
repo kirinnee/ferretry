@@ -24,6 +24,14 @@ export class BrowserControlError extends Error {
   }
 }
 
+/** A launch refused on ANOTHER computer (a remote identity's worker): a Chrome missing HERE says nothing about it. */
+export class RemoteLaunchFailed extends BrowserControlError {
+  constructor(cause: unknown) {
+    super('launch_failed', cause instanceof Error ? cause.message : 'the remote browser could not be started');
+    this.name = 'RemoteLaunchFailed';
+  }
+}
+
 /**
  * Keeps browser process environments narrow and makes display ownership explicit.
  *
@@ -145,6 +153,19 @@ export function chromeInstallCommand(
   return managers.find(([manager]) => available(manager))?.[1];
 }
 
+/**
+ * The ONE look for a browser program: the first candidate that exists, or nothing. The launch (`selectChromeExecutable`) and the daemon's
+ * "is there a Chrome now" (the owner's question when there is none) both call this, with the same environment, so they cannot disagree.
+ */
+export function findChromeProgram(
+  platform: NodeJS.Platform,
+  override: string | undefined,
+  exists: (candidate: string) => boolean,
+  search: ChromeSearch = {},
+): string | undefined {
+  return chromeExecutableCandidates(platform, override, search).find(exists);
+}
+
 export function selectChromeExecutable(
   platform: NodeJS.Platform,
   override: string | undefined,
@@ -161,7 +182,7 @@ export function selectChromeExecutable(
       );
     }
   }
-  const selected = chromeExecutableCandidates(platform, override, search).find(exists);
+  const selected = findChromeProgram(platform, override, exists, search);
   if (selected) return selected;
   if (override?.trim()) {
     throw new BrowserControlError('launch_failed', `FY_CHROME_BIN points at ${override.trim()}, which does not exist.`);
@@ -170,8 +191,8 @@ export function selectChromeExecutable(
   throw new BrowserControlError(
     'launch_failed',
     command === undefined
-      ? `Chrome is not installed on this machine: install Google Chrome or Chromium, or ${CHROME_OVERRIDE_HINT}.`
-      : `Chrome is not installed on this machine: install it with \`${command}\`, or ${CHROME_OVERRIDE_HINT}.`,
+      ? `Chrome is not installed on this machine: open Settings, Computer tools (it installs Chrome for you, or shows the line to run), or install Google Chrome or Chromium, or ${CHROME_OVERRIDE_HINT}.`
+      : `Chrome is not installed on this machine: open Settings, Computer tools (it installs Chrome for you, or shows the line to run), or run \`${command}\`, or ${CHROME_OVERRIDE_HINT}.`,
   );
 }
 

@@ -49,6 +49,7 @@ import {
   remoteViewportForContainer,
 } from '../../lib/remote-browser.ts';
 import { BrowserChallengeBanner, shownChallenge } from './browser-challenge-banner.tsx';
+import { NoChromeCover } from './no-chrome-cover.tsx';
 import { REMOTE_BROWSER_COVER_BUTTON, RemoteBrowserCover } from './remote-browser-cover.tsx';
 import {
   type RemoteBrowserConnection,
@@ -227,14 +228,15 @@ export function RemoteBrowserPane({
   // The app's one keyboard signal (`<html data-keyboard>`, written from the visual viewport on a phone-like screen only), so
   // a shorter desktop window is never mistaken for a keyboard, and a keyboard already open when this pane mounts is one.
   const keyboardOpen = useKeyboardOpen();
-  const { status, error, busy, needsPasskey, runAction, reloadPicture, reportError, clearError } = useRemoteBrowser({
-    daemon,
-    scope,
-    isActive,
-    pollIntervalMs,
-    transport,
-    schedule,
-  });
+  const { status, error, busy, needsPasskey, noChrome, runAction, reloadPicture, reportError, clearError } =
+    useRemoteBrowser({
+      daemon,
+      scope,
+      isActive,
+      pollIntervalMs,
+      transport,
+      schedule,
+    });
 
   const [displayState, setDisplayState] = useState<RemoteBrowserDisplayState>('idle');
   const [fit, setFit] = useState(true);
@@ -605,7 +607,7 @@ export function RemoteBrowserPane({
               {page.pageError}
             </div>
           )}
-          {error !== null && (
+          {error !== null && !noChrome && (
             <div
               role="alert"
               className="flex shrink-0 items-center gap-xs border-b border-err/30 bg-err-bg px-3 py-2 text-meta text-err"
@@ -654,9 +656,17 @@ export function RemoteBrowserPane({
         {!running && (
           <RemoteBrowserCover
             failed={unavailableReason !== null}
-            pressable={waitingForPasskey}
+            pressable={waitingForPasskey || noChrome}
             data-browser-unavailable={
-              waitingForPasskey ? 'passkey' : unheard ? 'checking' : unavailableReason === null ? 'stopped' : 'error'
+              waitingForPasskey
+                ? 'passkey'
+                : unheard
+                  ? 'checking'
+                  : noChrome
+                    ? 'no-chrome'
+                    : unavailableReason === null
+                      ? 'stopped'
+                      : 'error'
             }
           >
             {waitingForPasskey ? (
@@ -677,6 +687,8 @@ export function RemoteBrowserPane({
               </>
             ) : unheard ? (
               <p className="mb-0 mt-3 text-ui font-medium text-muted">Checking the browser…</p>
+            ) : noChrome ? (
+              <NoChromeCover daemonId={daemon.daemonId} client={daemon.client} />
             ) : unavailableReason === null ? (
               <>
                 <p className="mb-0 mt-3 text-ui font-medium text-fg">Browser is stopped</p>

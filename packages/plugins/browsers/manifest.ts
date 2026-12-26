@@ -1,6 +1,7 @@
 import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb } from '@ferretry/kernel/manifest';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { AgentControlPort, FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { browsersLoosens } from './contract/config-loosens.ts';
 import { InputTargets, VaultPort } from '@ferretry/core-vault/contract';
@@ -92,6 +93,11 @@ export default definePlugin({
     remotes: RemotesPort,
     /** The proxy pool (X3): off or unbound, no identity uses the pool and a launch goes as it did before; one that asked for the pool refuses. */
     proxies: ProxiesPort,
+    /**
+     * The owner's agenda: ONE item when a ferret finds no Chrome ("Install Google Chrome on <computer>?"), closed by the daemon when
+     * Chrome is there. Off or unbound, the ferret keeps today's sentence and no item is raised.
+     */
+    asks: AsksPortV2,
   },
   /**
    * The Vault: input requests raised from a page (`browser_request_input`), and what a ferret did to a page and where

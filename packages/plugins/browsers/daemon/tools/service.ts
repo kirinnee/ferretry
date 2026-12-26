@@ -33,6 +33,7 @@ import {
   browserTargetOf,
 } from '../../contract/wire/target.ts';
 import { BrowserTransportError } from '../worker/protocol.ts';
+import { type ChromeAsked, chromeSentence } from '../chrome-question/service.ts';
 import type { SurfaceControl } from './control.ts';
 import { DEFAULT_BROWSER_IDENTITY, type SurfaceControlRequest } from '../../contract/index.ts';
 import type { AgentSurface, SurfaceControlView, SurfaceController } from '../../contract/wire/control.ts';
@@ -200,6 +201,8 @@ export interface BrowserToolPorts {
   readonly sealed?: SealedGate;
   /** Solves a token check a page shows when stealth is in effect (B5 D7); absent, a check is the owner's alone. */
   readonly captcha?: CheckSolver;
+  /** The owner's question when a ferret finds no Chrome (absent: the ferret keeps its old words). */
+  readonly chromeQuestion?: ChromeAsked;
   /** Told when a person takes a page over, so a secure paste still waiting for it is refused at once (P2-5). */
   readonly takeovers?: {
     landed(sessionId: string, keys: readonly string[]): Promise<void>;
@@ -367,6 +370,12 @@ export class BrowserTools {
     return await this.scope.run(scope, async () => await this.callIn(caller, call));
   }
 
+  /** A failure in this domain's words; a ferret's launch that found no Chrome gets the one sentence of the Chrome question. */
+  private async failure(error: unknown): Promise<BrowserToolError | undefined> {
+    const said = chromeSentence(error, this.scope.getStore(), this.ports.chromeQuestion);
+    return said === undefined ? translate(error) : new BrowserToolError('unavailable', said);
+  }
+
   private async callIn(caller: ToolCaller, call: BrowserToolCall): Promise<BrowserToolAnswer> {
     let note: { placed(page: ActedPage | undefined): void } | undefined;
     const seen: { surface?: ResolvedSurface } = {};
@@ -393,7 +402,7 @@ export class BrowserTools {
       const answer = await this.dispatch(caller, call, seen);
       return await solveCheck(this.ports.captcha, caller, seen.surface, answer);
     } catch (error) {
-      throw await this.withheld(caller, call, translate(error) ?? error);
+      throw await this.withheld(caller, call, (await this.failure(error)) ?? error);
     } finally {
       if (note !== undefined) note.placed(await this.actedPage(caller.sessionId, seen.surface));
     }
@@ -439,7 +448,7 @@ export class BrowserTools {
       if (pageId === undefined) return;
       await this.assertAgentMay(ferret, await this.resolve(ferret, pageId));
     } catch (error) {
-      throw translate(error) ?? error;
+      throw (await this.failure(error)) ?? error;
     }
   }
 
@@ -484,7 +493,7 @@ export class BrowserTools {
     try {
       return await this.alive(sessionId, await this.ports.control.view(sessionId, 'browser'));
     } catch (error) {
-      throw await this.withheld({ kind: 'person', sessionId }, undefined, translate(error) ?? error);
+      throw await this.withheld({ kind: 'person', sessionId }, undefined, (await this.failure(error)) ?? error);
     }
   }
 
@@ -509,7 +518,7 @@ export class BrowserTools {
         asked: mine(view.asked),
       };
     } catch (error) {
-      throw translate(error) ?? error;
+      throw (await this.failure(error)) ?? error;
     }
   }
 
@@ -530,7 +539,7 @@ export class BrowserTools {
       else await this.ports.control.hand(sessionId, surface, by);
       return await this.controlView(sessionId);
     } catch (error) {
-      throw await this.withheld({ kind: 'person', sessionId }, undefined, translate(error) ?? error);
+      throw await this.withheld({ kind: 'person', sessionId }, undefined, (await this.failure(error)) ?? error);
     }
   }
 
@@ -608,7 +617,7 @@ export class BrowserTools {
       if (caller.kind === 'agent') await this.assertAgentMay(caller.sessionId, surface);
       return surface;
     } catch (error) {
-      throw translate(error) ?? error;
+      throw (await this.failure(error)) ?? error;
     }
   }
 
@@ -691,7 +700,7 @@ export class BrowserTools {
           ...(identifierFields === undefined ? {} : { identifierFields }),
         };
       } catch (error) {
-        throw await this.inputFailure(caller, surface, translate(error) ?? error);
+        throw await this.inputFailure(caller, surface, (await this.failure(error)) ?? error);
       }
     });
   }
@@ -733,7 +742,7 @@ export class BrowserTools {
     try {
       await this.announce(caller, surface, message ?? true, true);
     } catch (error) {
-      throw translate(error) ?? error;
+      throw (await this.failure(error)) ?? error;
     }
   }
 
