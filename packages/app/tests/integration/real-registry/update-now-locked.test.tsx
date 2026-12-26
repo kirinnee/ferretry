@@ -16,12 +16,18 @@ import { type AppSession, openApp } from '../two-release/session.ts';
  * "UPDATE NOW" ON A LOCKED BROWSER, in front of a computer whose build is older than the app (the owner, 2026-12-26: "the update process is
  * still pretty broken"). The daemon and its Gate are the real ones, and this device is paired and never unlocked, which is the same branch
  * of the Gate as an unlock that ran out. Only the door's answer "there is a newer version and a press takes it" is written in, because a
- * source run follows no preview; the press itself is refused by the real Gate.
+ * source run follows no preview.
+ *
+ * The Gate of this build lets the press in while locked. An OLDER computer's Gate asked for the unlock there, so for it the press is sent
+ * to a neighbour that still asks: the refusal is the real Gate's.
  */
 let daemon: StartedDaemon;
 let session: AppSession;
 let dom: typeof import('../../support/dom.ts');
 const originalResponse = globalThis.Response;
+const PRESS = '/v1/update-door';
+let older = true;
+let pressed = 0;
 const DOOR = { door: 1, can: 'press', way: 'installer', behind: true, running: false, last: null };
 
 const browser = (): ShellWindow => ({
@@ -52,10 +58,10 @@ beforeAll(async () => {
   const link = session.recording();
   const send = link.request;
   link.request = (async request => {
-    const answer = await send(request);
-    return request.method === 'GET' && request.path === '/v1/update-door'
-      ? { ...answer, status: 200, body: DOOR }
-      : answer;
+    const press = request.method === 'POST' && request.path === PRESS;
+    if (press) pressed += 1;
+    const answer = await send(press && older ? { ...request, path: '/v1/daemon/update' } : request);
+    return request.method === 'GET' && request.path === PRESS ? { ...answer, status: 200, body: DOOR } : answer;
   }) as DaemonTransport['request'];
 }, 90_000);
 
@@ -98,23 +104,18 @@ const button = (): HTMLButtonElement | undefined =>
 const dialog = (): Element | null => document.querySelector('[data-step-up-dialog]');
 const cancel = (): HTMLButtonElement | undefined =>
   [...(dialog()?.querySelectorAll('button') ?? [])].find(item => item.textContent === 'Cancel');
-const presses = (): number =>
-  session
-    .recording()
-    .requests()
-    .filter(line => line === 'POST /v1/update-door').length;
 
 describe('a locked browser in front of an older computer', () => {
   test('one press opens the unlock by itself, and a cancelled one ends the press: the sentence, and the button again', async () => {
     await openPage();
-    const before = presses();
+    const before = pressed;
     await dom.interact(() => button()?.click());
     await until(() => dialog() !== null, 'the unlock');
     expect(dialog()?.textContent).toContain('Unlock');
     await dom.interact(() => cancel()?.click());
     await until(() => button() !== undefined, 'the button again');
     expect(document.body.textContent).toContain('You did not confirm that it is you, so nothing was changed.');
-    expect(presses() - before).toBe(1);
+    expect(pressed - before).toBe(1);
   });
 
   test('a browser that never made a passkey is told what to do on the computer, in the unlock and after it', async () => {
@@ -129,5 +130,17 @@ describe('a locked browser in front of an older computer', () => {
     await dom.interact(() => cancel()?.click());
     await until(() => button() !== undefined, 'the button again');
     expect(document.body.textContent).toContain('On the computer itself, fy update does the same.');
+  });
+});
+
+describe('a locked browser in front of a computer of this build', () => {
+  test('the press asks for nothing: no window opens, and the computer itself answers it', async () => {
+    older = false;
+    await openPage();
+    const before = pressed;
+    await dom.interact(() => button()?.click());
+    // A source run cannot update itself, and says so: the press got past the Gate, with no passkey.
+    await until(() => document.body.textContent?.includes('The update did not start: ') === true, 'the answer');
+    expect([dialog(), pressed - before]).toEqual([null, 1]);
   });
 });

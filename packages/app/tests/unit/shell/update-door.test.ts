@@ -120,7 +120,7 @@ describe('one press on a machine that is behind', () => {
       answer = resolve;
     });
     const pressed = store.press();
-    expect(updateNowWords(store.view())).toBe('Confirm that it is you.');
+    expect(updateNowWords(store.view())).toBe('Starting. If this device asks, confirm that it is you.');
     await look(10_000);
     expect(updateNowWords(store.view())).toBe(
       'Does nothing ask you here? Then run fy update in a terminal on the computer.',

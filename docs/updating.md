@@ -151,8 +151,14 @@ bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/e3ebe48fea3397cc146
 
 `GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
 (`packages/app/src/client/frozen-routes.ts`): an app of a newer build may call those six on a computer that is behind, where everything else is blocked,
-so the page of such a computer has the button too. Fields may be added; none may go. The read is answered while the computer is locked and holds no path;
-the press needs what every update needs, a person with `fleet.configure` and a fresh passkey.
+so the page of such a computer has the button too. Fields may be added; none may go. Both are answered while the computer is locked for this browser, and hold no path.
+
+**The press asks for no passkey** (the owner, 2026-12-26). A person's device that may configure this computer (`fleet.configure`) presses, also one that
+is locked and one that never made a passkey; a device that only reads and chats, a ferret, the Warden, a worker and a connector are refused. That is enough
+because the press carries nothing and can do one thing: put in the newest official build, never an older one, with a copy of the data first. It starts only a
+build that is known to be newer, at most three times an hour for the whole computer, and the count outlives the restart. It unlocks nothing and moves no
+unlock: what was locked before the update is locked after it, and eight hours stay eight hours. The security log keeps every press that reached the door, a
+refused one too, with its device; a caller that is turned away before the door is not in it. A computer of a version before this one still asks one last time.
 
 ## The real 5.0 by Nix
 
