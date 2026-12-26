@@ -18,6 +18,9 @@ import { AddLoginPanel, LocalModelsSurface, LoginSignInPanel, SignInsTab } from 
  * driven from here and the daemon holds no token while it runs; a code or address a person pastes goes to the daemon
  * and is kept nowhere. Every call goes through the half's own client by route key.
  */
+/** A setup page passes `setup`; the slot props are untyped at the shell, so it checks. */
+const setupOf = (props: object): boolean => (props as Readonly<Record<string, unknown>>).setup === true;
+
 export default implementApp(manifest, {
   build: ({ client }) => ({
     settings: { logins: () => createElement(SignInsTab, { client }) },
@@ -33,7 +36,7 @@ export default implementApp(manifest, {
           client,
           ...(harness === undefined ? {} : { harness }),
           ...(keys === undefined ? {} : { keysOnly: true }),
-          ...(props.setup === true ? { setup: true } : {}),
+          ...(setupOf(props) ? { setup: true } : {}),
         });
       },
       'claude-code-login': props => {
@@ -41,7 +44,7 @@ export default implementApp(manifest, {
           client,
           harness: 'claude-code',
           ...(props.subject === undefined ? {} : { subject: props.subject }),
-          ...(props.setup === true ? { setup: true } : {}),
+          ...(setupOf(props) ? { setup: true } : {}),
         });
       },
       'codex-login': props => {
@@ -49,7 +52,7 @@ export default implementApp(manifest, {
           client,
           harness: 'codex',
           ...(props.subject === undefined ? {} : { subject: props.subject }),
-          ...(props.setup === true ? { setup: true } : {}),
+          ...(setupOf(props) ? { setup: true } : {}),
         });
       },
       // Runtimes' Add runtime page offers these two slots: a login is added and signed in right there.

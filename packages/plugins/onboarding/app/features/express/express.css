@@ -294,3 +294,20 @@
 .fy-ex-choices {
   padding-block-end: calc(16px + env(safe-area-inset-bottom, 0px));
 }
+
+/* The button rule: the field and its Check stand in one row (wrapping on a phone), and a press of the page's own stands in its line. */
+.fy-ex-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.fy-ex-key-row > .fy-ex-key {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.fy-ex-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

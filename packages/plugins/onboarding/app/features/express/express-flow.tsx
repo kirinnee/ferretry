@@ -6,6 +6,7 @@
  * reload while it is starting finds the same ferret.
  */
 import { daemonHomeHref, daemonOfClient, daemonSettingsHref, useScreenHref } from '@ferretry/app';
+import { useChangeAuthority } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
@@ -31,6 +32,7 @@ import {
   FirstFerretFailed,
   finishSignIn,
   getTool,
+  hasWorkingLogin,
   isInstalled,
   readPrefixes,
   sayHello,
@@ -60,8 +62,6 @@ import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts'
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
 import './express.css';
 
-/** How long "It works" stands before the next page comes by itself. */
-const WORKS_MS = 1_800;
 /** How long the last page waits for the permission files before it says it could not read them. */
 const STANDING_WAIT_MS = 10_000;
 /** The longest each step may hold the page when the machine goes silent: then it says so, and Back and Try again are there. */
@@ -231,14 +231,16 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
   const have = haveOf(place.have);
   const tool = have?.plan?.tool ?? 'claude-code';
   const installed = useInstalled(client, tool);
+  /** What this device may change here: the sign-in is prepared by itself only where no passkey is asked. */
+  const authority = useChangeAuthority(client);
   const [state, setState] = useState<PlanState>({ kind: 'asked' });
   const [problem, setProblem] = useState<string | undefined>();
   const flow = useRef('');
   /** The login this page signs in to, once it is known. */
   const login = useRef('');
-  /** This try and its work; nothing once it is over. */
+  /** This try and its work; nothing once it is over. It stays through "Signed in" until Next: Back from there takes the try away. */
   const attempt = useRef<{ readonly id: string; readonly run: Run<SignIn> }>(undefined);
-  /** The try is over without a sign-in: it ends on the machine, and a login made only for it goes away. */
+  /** The try is over without a sign-in that goes on: it ends on the machine, and a login made only for it goes away. */
   const leave = useCallback((): void => {
     const left = attempt.current;
     attempt.current = undefined;
@@ -261,22 +263,28 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
     (now: SignIn): void => {
       if (!live.current || attempt.current === undefined) return;
       if (now.kind === 'signed-in') {
-        keepTry(daemon, attempt.current.id);
-        attempt.current = undefined;
-        go({ at: 'ready', have: place.have, tool, login: now.login });
+        // Taken: both lines are ticked and Next is lit. Nothing is kept until Next, and nothing jumps.
+        setProblem(undefined);
+        setState({ kind: 'accepted' });
       } else if (now.kind === 'failed') {
         leave();
         setProblem(now.words);
         setState({ kind: 'asked' });
       } else {
         flow.current = now.flow;
-        setState({ kind: 'open', url: now.url, opened: now.rejected, rejected: now.rejected });
+        setState({
+          kind: 'open',
+          url: now.url,
+          opened: now.rejected,
+          rejected: now.rejected,
+          expiresAt: now.expiresAt,
+        });
       }
     },
-    [daemon, go, leave, place.have, tool],
+    [leave],
   );
   const failed = (cause: unknown): void => show({ kind: 'failed', words: wordsOf(cause) });
-  // The same login may be signed in by another door (a terminal, another device): then this page is over too.
+  // The same login may be signed in by another door (a terminal, another device): then this page is signed in too.
   useEffect(
     () =>
       client.subscribe(LoginChanged, () => {
@@ -289,10 +297,14 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
       }),
     [client, show],
   );
-  if (have === undefined) return null;
   const start = (): void => {
     setProblem(undefined);
-    setState({ kind: 'getting-ready', words: installed === true ? 'Starting…' : `Installing ${toolName(tool)}…` });
+    const installing = installed !== true;
+    setState({
+      kind: 'getting-ready',
+      words: installing ? `Installing ${toolName(tool)}…` : 'Starting…',
+      installing,
+    });
     const id = crypto.randomUUID();
     const cleared = tidy();
     startTry(daemon, { id });
@@ -310,25 +322,74 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
     };
     run.answer.then(mine, (cause: unknown) => mine({ kind: 'failed', words: wordsOf(cause) }));
   };
+  // PREPARED when the page opens: once for a visit, only where no passkey is asked and the tool is here, and not at all where a login
+  // of this tool already works. A press (Install, Sign in) is the other way in, and a failed start waits for one.
+  const prepared = useRef(false);
+  const begin = useRef(start);
+  begin.current = start;
+  useEffect(() => {
+    if (prepared.current || installed !== true || authority === null) return;
+    prepared.current = true;
+    if (authority.kind !== 'open') return;
+    void hasWorkingLogin(client, tool).then(
+      works => {
+        if (!works && live.current) begin.current();
+      },
+      () => undefined,
+    );
+  }, [authority, client, installed, tool]);
+  /** A new link over the one that ran out (or after Start over): the old sign-in ends, and only the new link is given back. */
+  const renew = async (): Promise<string | undefined> => {
+    if (attempt.current === undefined || login.current === '') return undefined;
+    const mine = attempt.current.id;
+    try {
+      const next = await startSignIn(
+        client,
+        tool,
+        login.current,
+        started => noteTry(daemon, { id: mine, flow: started }),
+        true,
+      );
+      if (attempt.current?.id !== mine) return undefined;
+      show(next);
+      return next.kind === 'open' ? next.url : undefined;
+    } catch (cause) {
+      failed(cause);
+      return undefined;
+    }
+  };
+  if (have === undefined) return null;
   return (
     <PlanPage
       have={have}
       installed={installed}
       state={state}
       problem={problem}
-      onBack={back}
-      onSignIn={start}
-      onOpen={() => {
-        if (state.kind !== 'open') return;
-        window.open(state.url, '_blank', 'noopener,noreferrer');
-        setState({ ...state, opened: true });
+      onBack={() => {
+        // Back from a sign-in that was taken: nothing of it stays behind.
+        if (attempt.current !== undefined) leave();
+        back();
       }}
-      onCode={read => {
-        const code = read().trim();
+      onSignIn={start}
+      onOpened={() => setState(now => (now.kind === 'open' ? { ...now, opened: true } : now))}
+      renew={renew}
+      onCode={async code => {
         if (state.kind !== 'open' || code === '') return;
         setProblem(undefined);
-        setState({ kind: 'checking', url: state.url });
-        finishSignIn(client, flow.current, code).then(show, failed);
+        setState({ kind: 'checking', url: state.url, expiresAt: state.expiresAt });
+        try {
+          show(await finishSignIn(client, flow.current, code));
+        } catch (cause) {
+          failed(cause);
+        }
+      }}
+      onNext={() => {
+        // Goes on, sending nothing: the sign-in was taken once.
+        const mine = attempt.current;
+        if (mine === undefined || state.kind !== 'accepted') return;
+        keepTry(daemon, mine.id);
+        attempt.current = undefined;
+        go({ at: 'ready', have: place.have, tool, login: login.current });
       }}
       onKey={() => go({ at: 'key', have: have.id, tool: have.tools[0] })}
     />
@@ -356,7 +417,6 @@ function Key({
   const asking = useRef(false);
   /** The try whose key was accepted, and how the page goes on. */
   const made = useRef<{ readonly login: string; readonly secret: string; readonly go: () => void }>(undefined);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** The key that worked is not wanted any more: what it made goes away. */
   const leave = useCallback((): void => {
     const left = made.current;
@@ -367,7 +427,6 @@ function Key({
     live.current = true;
     return () => {
       live.current = false;
-      clearTimeout(timer.current);
     };
   }, []);
   const take = useCallback(
@@ -412,10 +471,9 @@ function Key({
           return;
         }
         setState({ kind: 'works', left: answer.left });
-        // A reload from here on goes on with this key instead of asking for it again.
+        // A reload from here on goes on with this key instead of asking for it again. Nothing jumps: Next, once lit, only goes on.
         keep(daemon, next);
         made.current = { login: answer.login, secret: answer.secret, go: on };
-        timer.current = setTimeout(on, WORKS_MS);
       };
       void ask();
     },
@@ -441,7 +499,6 @@ function Key({
         else take(read, tool);
       }}
       onKey={take}
-      onHold={() => clearTimeout(timer.current)}
       onContinue={() => made.current?.go()}
     />
   );
