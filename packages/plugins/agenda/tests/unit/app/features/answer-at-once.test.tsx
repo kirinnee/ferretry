@@ -150,7 +150,7 @@ describe('a press while the machine has not answered', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
-  it('goes to the Requests page after a Request, never on to an item of the Agenda', async () => {
+  it('goes to the Inbox after a Request, never on to an item of the Agenda', async () => {
     const request = choice(9, { raisedBy: 'daemon', request: 'own' });
     for (const press of ['[data-answer="choice-0"]', '[data-ask-later]']) {
       // The Agenda's own list holds two items that need the owner; the Request is in none of its lists.
@@ -158,7 +158,7 @@ describe('a press while the machine has not answered', () => {
       const root = await open(slow, item(9));
       await click(root, press);
       expect(slow.sent, press).toHaveLength(1);
-      expect(here(), press).toBe(`/d/${DAEMON}/asks`);
+      expect(here(), press).toBe(`/d/${DAEMON}/agenda`);
       await mounted?.unmount();
       mounted = null;
     }

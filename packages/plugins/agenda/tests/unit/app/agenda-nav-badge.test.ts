@@ -21,7 +21,11 @@ const scripted = (body: (requests: string | undefined) => ReturnType<typeof page
   const listeners = new Set<(payload: unknown) => void>();
   const client = {
     ...askWorld().client(),
-    conditional: async (_route: string, init?: { readonly query?: Readonly<Record<string, string>> }) => ({
+    conditional: async (
+      _route: string,
+      _params: unknown,
+      init?: { readonly query?: Readonly<Record<string, string>> },
+    ) => ({
       status: 200,
       etag: `"${Math.random()}"`,
       body: body(init?.query?.requests),
@@ -125,6 +129,8 @@ describe('the Agenda door’s count', () => {
     const client = {
       ...askWorld().client(),
       conditional: async (_route: string, _params: unknown, init?: { query?: Record<string, string> }) => {
+        // The Requests are a read of their own, and there are none.
+        if (init?.query?.requests === 'only') return { status: 200, etag: '"none"', body: page([], null) };
         asked.push(init?.query?.cursor);
         const cursor = init?.query?.cursor;
         const body =

@@ -93,16 +93,16 @@ describe('the Agenda screen', () => {
     expect(root.querySelector('[data-asks-page]')).not.toBeNull();
   });
 
-  it('a Request read here is no agenda item: its X goes to the Requests page, never to the list', async () => {
+  it('a Request read here from a cold link: its X goes to the Inbox, where the Requests stand first', async () => {
     const w = world();
     w.daemon.asks.A9 = full(9, { type: 'permission', raisedBy: 'daemon', request: 'own' });
     const table = tableOf(w, DAEMON);
     goTo('/d/x/agenda?ask=A9');
     const Screen = createAgendaScreen(table.runtime);
     const root = await draw(<Screen {...screenProps()} />);
-    expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Back to the requests');
+    expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Back to the inbox');
     await click(root, '[data-ask-close]');
-    expect(here()).toBe(`/d/${DAEMON}/asks`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
   it('a Request opened over a page goes back to that page', async () => {

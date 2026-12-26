@@ -15,7 +15,7 @@ import { actsOnAnswer } from './answer-acts.ts';
 import { questionsFirst } from './group-asks.ts';
 import { isHeldChange } from './held-change.ts';
 
-const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
+const PLACES = ['inbox', 'topics', 'log'] as const;
 export type Place = (typeof PLACES)[number];
 
 export const PLACE_LABELS: Readonly<Record<Place, string>> = {
@@ -67,16 +67,20 @@ export const REQUESTS_QUERY: AskQuery = {
   limit: AGENDA_FIRST_PAGE,
 };
 
+/** An open row the machine marked as a Request; a row without the mark is an item, whatever list it came in. */
+const openRequests = (rows: readonly AskRow[], waiting: AskRow['waiting']): readonly AskRow[] =>
+  withoutTwins(rows.filter(row => row.state === 'open' && row.request !== undefined && row.waiting === waiting));
+
 /** The Requests that wait on the owner, each once, most urgent first and, among equals, the one waiting longest (closest to its expiry) first. */
 export const requestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
-  withoutTwins(rows.filter(row => row.state === 'open' && row.waiting === 'owner'))
+  openRequests(rows, 'owner')
     .map((row, index) => ({ row, index }))
     .sort((a, b) => b.row.urgency - a.row.urgency || Date.parse(a.row.at) - Date.parse(b.row.at) || a.index - b.index)
     .map(({ row }) => row);
 
 /** The Requests the owner put off, the one coming back first: they wait on nobody now, but stand where he can take them back. */
 export const parkedRequestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
-  [...withoutTwins(rows.filter(row => row.state === 'open' && row.waiting === 'snoozed'))].sort(
+  [...openRequests(rows, 'snoozed')].sort(
     (a, b) => Date.parse(a.snoozedUntil ?? '') - Date.parse(b.snoozedUntil ?? '') || a.id.localeCompare(b.id),
   );
 

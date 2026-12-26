@@ -11,7 +11,9 @@ import {
   OPEN_QUERY,
   CLOSED_QUERY,
   TOPICS_QUERY,
-  ARCHIVED_QUERY,
+  parkedRequestsOf,
+  REQUESTS_QUERY,
+  requestsOf,
   PLACE_LABELS,
   placeFromSearch,
   placeHref,
@@ -23,7 +25,7 @@ const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(eac
 
 describe('the place an address names', () => {
   it('reads ?place=, and anything else is the Inbox', () => {
-    // An old link to the Requests place is the Inbox here: the Agenda screen sends it on to the Requests page.
+    // An old link to the Requests place is the Inbox: they are its first group.
     expect(placeFromSearch('?place=requests')).toBe('inbox');
     expect(placeFromSearch('?place=topics')).toBe('topics');
     expect(placeFromSearch('?place=log')).toBe('log');
@@ -40,8 +42,33 @@ describe('the place an address names', () => {
 });
 
 describe('A Request is not an agenda item', () => {
-  it('is left out of every read this page makes, whatever the place', () => {
-    for (const query of [OPEN_QUERY, CLOSED_QUERY, TOPICS_QUERY, ARCHIVED_QUERY]) expect(query.requests).toBe('none');
+  it('is left out of every open read of the items, and has a read of its own; one that is over stands in Done', () => {
+    for (const query of [OPEN_QUERY, TOPICS_QUERY]) expect(query.requests).toBe('none');
+    expect(REQUESTS_QUERY.requests).toBe('only');
+    expect(CLOSED_QUERY.requests).toBeUndefined();
+    const over = [
+      row(1, { state: 'answered', request: 'own', requestKey: 'a' }),
+      row(2, { state: 'dismissed', request: 'twin', requestKey: 'a' }),
+    ];
+    expect(ids(doneOf(over)), 'the small agenda of an older build is not a second line').toEqual(['A1']);
+  });
+
+  it('is what the machine marked, each once: the ones that wait most urgent first and then the oldest, the parked ones by when they come back', () => {
+    const at = (hour: number) => `2026-12-09T${String(hour)}:00:00.000Z`;
+    const own = { request: 'own' } as const;
+    const rows = [
+      row(1, { ...own, urgency: 2, at: at(12) }),
+      row(2, { ...own, urgency: 2, at: at(11) }),
+      row(3, { ...own, urgency: 3, at: at(13), requestKey: 'k' }),
+      row(4, { request: 'twin', urgency: 3, at: at(13), requestKey: 'k' }),
+      row(5, { ...own, waiting: 'snoozed', snoozedUntil: at(20) }),
+      row(6, { ...own, waiting: 'snoozed', snoozedUntil: at(18) }),
+      row(7, { ...own, waiting: 'ferret' }),
+      row(8, { ...own, state: 'answered' }),
+      row(9, { type: 'permission', urgency: 3 }),
+    ];
+    expect(ids(requestsOf(rows))).toEqual(['A3', 'A2', 'A1']);
+    expect(ids(parkedRequestsOf(rows))).toEqual(['A6', 'A5']);
   });
 
   it('is never an Inbox row, neither the Request nor its twin, even in a page that was held before the change', () => {

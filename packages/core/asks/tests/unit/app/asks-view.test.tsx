@@ -520,11 +520,15 @@ describe('a standing recovery task', () => {
   });
 });
 
-describe('Open the Inbox', () => {
-  it("moves the browser to the Inbox (the Agenda's page) when Agenda is on", async () => {
+describe('an old link to this address', () => {
+  it("goes on to the Inbox (the Agenda's page) by itself when the Agenda is on, and Back does not lead here again", async () => {
     // Arrange
-    // A Request with no card on top opens in the Agenda, on its own item.
     const w = rowsWorld({ open: [KINDS.allow], ended: [] });
+    const home = daemonHomeHref('alpha');
+    window.history.replaceState(null, '', `${home}/asks`);
+    const steps = window.history.length;
+
+    // Act
     mounted = await mount(
       <RouterProvider>
         <WithAppHooks provided={AGENDA_ON}>
@@ -533,16 +537,10 @@ describe('Open the Inbox', () => {
       </RouterProvider>,
     );
     await settle();
-    const home = daemonHomeHref('alpha');
-
-    // Act
-    const link = must(mounted.container.querySelector('a'), 'the Open the Inbox link');
-    await interact(() => link.click());
-    await settle();
 
     // Assert
-    expect(link.textContent).toBe('Open the Inbox');
     expect(window.location.pathname).toBe(`${home}/agenda`);
-    expect(window.location.search).toBe(`?ask=${KINDS.allow.id}`);
+    expect(window.history.length).toBe(steps);
+    expect(w.calls).toEqual([]);
   });
 });

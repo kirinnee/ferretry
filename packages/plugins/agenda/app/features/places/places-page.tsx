@@ -126,7 +126,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
             </button>
             <ClearAgentsControl
               port={runtime.clearPort}
-              sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? [], 'Inbox') }}
+              sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? []) }}
               targets={[target]}
             />
           </div>
