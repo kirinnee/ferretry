@@ -25,12 +25,23 @@ export interface BoardProjectProps {
   readonly focus?: BoardProjectFocus | undefined;
   /** Whether more than one project is on the board: "Only this project" is offered only then (or to undo it). */
   readonly several: boolean;
+  /** False inside a project, whose own page names it: the section stays (and is spoken as before), its row does not. */
+  readonly headed?: boolean;
   readonly children: ReactNode;
 }
 
 const taskWords = (count: number): string => `${String(count)} ${count === 1 ? 'task' : 'tasks'}`;
 
-export function BoardProject({ name, projectId, machine, count, focus, several, children }: BoardProjectProps) {
+export function BoardProject({
+  name,
+  projectId,
+  machine,
+  count,
+  focus,
+  several,
+  headed = true,
+  children,
+}: BoardProjectProps) {
   const [collapsed, setCollapsed] = useState(false);
   const bodyId = useId();
   const narrowed = focus?.projectId === projectId;
@@ -46,6 +57,7 @@ export function BoardProject({ name, projectId, machine, count, focus, several, 
       </button>
     ) : several ? (
       <button
+        aria-label={`Only ${name}`}
         className="fy-board-project__focus"
         data-project-focus="only"
         onClick={() => focus.onFocus(projectId)}
@@ -55,6 +67,13 @@ export function BoardProject({ name, projectId, machine, count, focus, several, 
         Only this project
       </button>
     ) : null;
+  if (!headed) {
+    return (
+      <section aria-label={`${name}, ${taskWords(count)}`} className="fy-board-project" data-project={projectId}>
+        {children}
+      </section>
+    );
+  }
   return (
     <section aria-label={`${name}, ${taskWords(count)}`} className="fy-board-project" data-project={projectId}>
       <h2 className="fy-board-project__head">
@@ -68,7 +87,11 @@ export function BoardProject({ name, projectId, machine, count, focus, several, 
           {collapsed ? <ChevronRight aria-hidden="true" size={14} /> : <ChevronDown aria-hidden="true" size={14} />}
           <span className="fy-board-project__name">{name}</span>
         </button>
-        <span className="fy-board-project__count">{taskWords(count)}</span>
+        {/* The word goes on a phone ("4"); the section's spoken name above keeps it. */}
+        <span className="fy-board-project__count">
+          {count}
+          <span className="fy-board-project__count-word"> {count === 1 ? 'task' : 'tasks'}</span>
+        </span>
         {machine === null ? null : <span className="fy-board-project__machine">{machine}</span>}
         {control}
       </h2>

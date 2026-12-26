@@ -32,8 +32,6 @@ export interface BoardFiltersProps {
   readonly filters: BoardFilters;
   readonly onChange: (next: BoardFilters) => void;
   readonly choices: BoardFilterChoices;
-  /** Start unfolded. A phone starts folded behind the "Filters" button. */
-  readonly defaultOpen?: boolean;
   /** The Archive reads closed and dropped cards: its State choice is "both", "closed" or "dropped". */
   readonly archive?: boolean;
   /** A ferret that is the page's own default scope: it is not an advanced filter, so it is not counted. */
@@ -331,54 +329,68 @@ function BoardFilterFields({ filters, onChange, choices, archive, pinned }: Fiel
   );
 }
 
-export function BoardFilterBar({
+/** What the big screen's Filters button needs: its own state is the page's, because the fields open under the page's toolbar line, not under the button. */
+export interface BoardFilterToggleProps extends Omit<BoardFiltersProps, 'choices' | 'archive' | 'splitsAgents'> {
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}
+
+/** The button of the big screen's one toolbar line: "Filters", how many are on, and "Clear" while any is. */
+export function BoardFilterToggle({
+  filters,
+  onChange,
+  open,
+  onToggle,
+  quietFerret = null,
+  pinnedProject = null,
+}: BoardFilterToggleProps) {
+  const count = countedFilters(filters, quietFerret, pinnedProject);
+  return (
+    <span className="fy-board-filters__bar">
+      {count > 0 ? (
+        <button
+          className="fy-board-filters__clear"
+          onClick={() => onChange(cleared(filters, pinnedProject))}
+          type="button"
+        >
+          <X aria-hidden="true" size={11} />
+          Clear
+        </button>
+      ) : null}
+      <button
+        aria-controls="board-filter-fields"
+        aria-expanded={open}
+        className="fy-board-filters__toggle"
+        onClick={onToggle}
+        type="button"
+      >
+        <ListFilter aria-hidden="true" size={12} />
+        Filters
+        {count > 0 ? <span className="fy-board-filters__n">{count}</span> : null}
+      </button>
+    </span>
+  );
+}
+
+/** The opened Filters, under the toolbar line: "Show private" first (the daemon says whether it has private tasks), then every field. */
+export function BoardFilterPanel({
   filters,
   onChange,
   choices,
-  defaultOpen = true,
   archive = false,
-  quietFerret = null,
   splitsAgents = false,
   pinnedProject = null,
-}: BoardFiltersProps) {
-  const [open, setOpen] = useState(defaultOpen);
-  const count = countedFilters(filters, quietFerret, pinnedProject);
+}: Omit<BoardFiltersProps, 'quietFerret'>) {
   return (
-    <div className="fy-board-filters" data-open={open ? '' : undefined}>
-      <div className="fy-board-filters__bar">
-        <button
-          aria-expanded={open}
-          className="fy-board-filters__toggle"
-          onClick={() => setOpen(value => !value)}
-          type="button"
-        >
-          <ListFilter aria-hidden="true" size={12} />
-          Filters
-          {count > 0 ? <span className="fy-board-filters__n">{count}</span> : null}
-        </button>
-        {splitsAgents ? <InternalToggle filters={filters} onChange={onChange} /> : null}
-        {count > 0 ? (
-          <button
-            className="fy-board-filters__clear"
-            onClick={() => onChange(cleared(filters, pinnedProject))}
-            type="button"
-          >
-            <X aria-hidden="true" size={11} />
-            Clear
-          </button>
-        ) : null}
-      </div>
-      {open ? (
-        <div className="fy-board-filters__row">
-          <BoardFilterFields
-            archive={archive}
-            choices={choices}
-            filters={filters}
-            onChange={onChange}
-            pinned={pinnedProject}
-          />
-        </div>
-      ) : null}
+    <div className="fy-board-filters__row" id="board-filter-fields">
+      {splitsAgents ? <InternalToggle filters={filters} onChange={onChange} /> : null}
+      <BoardFilterFields
+        archive={archive}
+        choices={choices}
+        filters={filters}
+        onChange={onChange}
+        pinned={pinnedProject}
+      />
     </div>
   );
 }
@@ -396,7 +408,7 @@ export function BoardFilterSheet({
   quietFerret = null,
   splitsAgents = false,
   pinnedProject = null,
-}: Omit<BoardFiltersProps, 'defaultOpen'>) {
+}: BoardFiltersProps) {
   const [open, setOpen] = useState(false);
   const count = countedFilters(filters, quietFerret, pinnedProject);
   const titleId = useId();

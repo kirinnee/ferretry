@@ -104,11 +104,15 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
+/* The right of the one toolbar line: the counts that are not 0, the scope toggle, Filters. */
 .fy-board__tools {
   display: flex;
+  min-width: 0;
   margin-left: auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--gap-sm);
+  justify-content: flex-end;
+  gap: var(--gap-xs) var(--gap-sm);
 }
 
 /* ---- Counts --------------------------------------------------------------------------------------- */
@@ -147,9 +151,6 @@
   background: var(--warn-bg);
   color: var(--warn);
 }
-.fy-board-count[data-empty] {
-  color: var(--faint);
-}
 .fy-board-count[aria-pressed='true'] {
   outline: var(--stroke-heavy, 2px) solid var(--accent);
   outline-offset: -1px;
@@ -164,7 +165,6 @@
   font-weight: var(--weight-medium);
 }
 .fy-board-counts__closed {
-  margin-left: auto;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -330,15 +330,10 @@
   flex-direction: column;
   gap: var(--gap-md);
 }
-.fy-board__hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
 .fy-board-project__head {
   display: flex;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--gap-sm);
   margin: 0 0 var(--gap-xs);
@@ -349,6 +344,7 @@
 }
 .fy-board-project__toggle {
   display: inline-flex;
+  min-width: 0;
   min-height: 28px;
   align-items: center;
   gap: var(--gap-xs);
@@ -359,25 +355,48 @@
   font: inherit;
   cursor: pointer;
 }
+.fy-board-project__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fy-board-project__count {
+  flex: none;
   color: var(--muted);
   font-size: var(--text-xs);
   font-weight: normal;
+  white-space: nowrap;
 }
+/* "Only this project" and "All projects" are a quiet word, quieter than the project's name: no border, no fill, muted;
+   the accent only on hover and focus. */
 .fy-board-project__focus {
+  flex: none;
   min-height: 28px;
   margin-inline-start: auto;
-  padding: 0 var(--gap-md);
-  border: var(--stroke) solid var(--border-soft);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--accent);
+  padding: 0 var(--gap-xs);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
   font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  font-weight: normal;
+  white-space: nowrap;
   cursor: pointer;
 }
-.fy-board-project__focus:hover {
-  background: var(--accent-soft);
+.fy-board-project__focus:hover,
+.fy-board-project__focus:focus-visible {
+  color: var(--accent);
+}
+.fy-board[data-phone] .fy-board-project__focus {
+  min-height: 44px;
+}
+.fy-board[data-phone] .fy-board-project__count-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .fy-board-project__machine {
   color: var(--faint);
@@ -396,8 +415,8 @@
 /* ---- Lane ----------------------------------------------------------------------------------------- */
 .fy-board-lane {
   display: flex;
-  min-width: 10.5rem;
-  flex: 1 1 10.5rem;
+  min-width: 12rem;
+  flex: 1 1 12rem;
   max-width: 22rem;
   flex-direction: column;
   gap: var(--gap-xs);
@@ -408,6 +427,18 @@
 }
 .fy-board-lane__head {
   margin: 0;
+}
+/* AN EMPTY LANE is small: its name and its 0, as wide as those words, no fold, no body. The lanes with tasks share the rest. */
+.fy-board-lane[data-empty] {
+  min-width: 0;
+  flex: 0 0 auto;
+  padding: 0 var(--gap-xs);
+}
+.fy-board-lane[data-empty] .fy-board-lane__toggle {
+  width: auto;
+  gap: var(--gap-sm);
+  color: var(--muted);
+  cursor: default;
 }
 .fy-board-lane__toggle {
   display: flex;
@@ -681,8 +712,8 @@
   gap: var(--gap-xs);
 }
 /* THE ONE STICKY PIECE: everything above it scrolls away with the list, the lane tabs stay under the app bar.
-   Full-bleed (the page's gutter is paid back as negative margin) so no card shows beside it, and opaque so
-   none shows through it. Sideways only: `overflow-y: hidden` keeps it from being a vertical scroller. */
+   It has the cards' own left and right edge (the first chip starts where a card starts), so no card can show beside it,
+   and it is opaque so none shows through it. Sideways only: `overflow-y: hidden` keeps it from being a vertical scroller. */
 .fy-board-phone__strip {
   position: sticky;
   /* Sticky measures from the CONTENT edge, so the page's top padding is paid back: the strip meets the app
@@ -691,12 +722,11 @@
   z-index: 2;
   display: flex;
   min-width: 0;
-  margin-inline: calc(var(--fy-board-gutter, 12px) * -1);
   gap: var(--gap-xs);
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
-  padding: 3px var(--fy-board-gutter, 12px);
+  padding: 3px 0;
   background: var(--bg);
   border-bottom: var(--stroke) solid var(--border-soft);
   scrollbar-width: none;
@@ -1651,4 +1681,20 @@
   .fy-board__phone-bar {
     flex-wrap: wrap;
   }
+}
+
+/* ---- The four pages, part A -------------------------------------------------------------------------------------- */
+/* Inside a project the project's own page has the gutter: the board adds none (the bottom keeps its room to scroll past the bar). */
+:root .fy-board[data-pinned] {
+  padding-inline: 0;
+  padding-top: 0;
+}
+/* The phone's one line: the view choice, the scope, the counts that are not 0, Filters at the right. */
+.fy-board__phone-bar .fy-board__view-select {
+  flex: none;
+  min-height: 44px;
+  width: auto;
+}
+.fy-board__phone-bar .fy-board-filters {
+  margin-inline-start: auto;
 }
