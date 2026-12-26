@@ -149,7 +149,7 @@ describe('when the page is shown', () => {
     expect(calls).toContain('ready');
     expect(calls).not.toContain('notNeeded');
     expect(row('claude-code')).toContain('Ready');
-    expect(row('codex')).toContain('Sign in');
+    expect(row('codex')).toContain('Codex');
   });
 
   it('draws no row for a tool that was not ticked', async () => {
@@ -187,7 +187,19 @@ describe('the open row is prepared (the button rule: nothing to press before the
   it('the open row says only its name; the others are one low line: their name, and Ready where it is', async () => {
     await mountPage({ logins: () => loginList(ready('claude-code')) });
     expect(row('codex')).toBe('Codex');
-    expect(row('claude-code')).toContain('Signed in');
+    expect(row('claude-code')).toContain('Ready');
+  });
+
+  it('a ready row names the account, never the login id', async () => {
+    const named = sampleLogin('claude-login', {
+      harness: 'claude-code',
+      harnesses: ['claude-code'],
+      email: 'anna@example.com',
+      sharedWithTerminal: false,
+    });
+    await mountPage({ logins: () => loginList(named) });
+    expect(row('claude-code')).toContain('Signed in as anna@example.com');
+    expect(row('claude-code')).not.toContain('claude-login');
   });
 
   it('a flow opened on one row never follows the selection on to the next row when the first is done; the next opens prepared, once', async () => {

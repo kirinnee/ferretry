@@ -38,9 +38,11 @@ const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
 
+/** The sign-in states whose page is taller than its window (checked once at the end of the walk, so one case never hides the others). */
+const tooTall: string[] = [];
+
 /** A picture of a sign-in state, kept only when a pictures folder is asked for (fake data only). A desktop picture is taken at 1280x720. */
 const signShot = async (tab: Page, variant: Variant, name: string): Promise<void> => {
-  if (shotsDir === '') return;
   const before = tab.viewportSize();
   if (variant.width >= 600) await tab.setViewportSize({ width: 1280, height: 720 });
   await new Promise(resolve => setTimeout(resolve, 400));
@@ -49,8 +51,12 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
     const box = document.querySelector<HTMLElement>('.fy-main');
     return box === null ? -1 : box.scrollHeight - box.clientHeight;
   });
-  await appendFile(`${shotsDir}/fit.txt`, `${variant.width} ${name} over=${over}\n`);
-  await tab.screenshot({ path: `${shotsDir}/sign-in-${variant.width}-${name}.png` });
+  if (shotsDir !== '') {
+    await appendFile(`${shotsDir}/fit.txt`, `${variant.width} ${name} over=${over}\n`);
+    await tab.screenshot({ path: `${shotsDir}/sign-in-${variant.width}-${name}.png` });
+  }
+  // "Fits" means FITS: the open row and Next are in view without a scroll (at 1280x720 and 390x844).
+  if (over > 0) tooTall.push(`${name} at ${variant.width}: ${over}px`);
   if (before !== null) await tab.setViewportSize(before);
 };
 
@@ -436,8 +442,8 @@ describe('the first run, end to end', () => {
           await tab
             .locator('[data-sign-in-way]')
             .evaluateAll(buttons => buttons.map(button => button.getAttribute('data-sign-in-way'))),
-          'the open row offers Sign in and Use an API key',
-        ).toEqual(['sign-in', 'key']);
+          'the open row has no Sign in press: its lines are prepared, and the one quiet button is Use a key instead',
+        ).toEqual(['key']);
         // THE BUTTON RULE: Next is dark while a ticked tool has no login, and one short line says what is missing; it is never pressed to be refused.
         await pageSettled(tab);
         expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is dark until both tools are signed in').toBe(
@@ -449,7 +455,6 @@ describe('the first run, end to end', () => {
         expect(await keyOf(tab), 'the page stays on the sign-in').toBe('onboarding.sign-in');
         expect((await daemonOf(tab, A)).states['onboarding.sign-in'], 'a refused Next records nothing').toBeUndefined();
         // Claude: Sign in opens Claude's OWN flow (a link, then the code the person pastes) and has it READY as the page opens: Open and Copy link are buttons in its line.
-        await tab.locator('[data-sign-in-way="sign-in"]').click();
         await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
         expect(await tab.locator('[data-sign-in-open]').count(), 'Open is a button in the line').toBe(1);
         expect(await tab.locator('[data-sign-in-copy-link]').count(), 'Copy link is a button beside it').toBe(1);
@@ -489,10 +494,13 @@ describe('the first run, end to end', () => {
         );
         expect((await daemonOf(tab, A)).runtimesMade, 'the sign-in made Claude its one runtime').toHaveLength(1);
         await tab.locator('[data-choice="claude-code"] .fy-cl__pill[data-status="ready"]').waitFor();
+        expect(
+          await tab.locator('[data-choice="claude-code"]').innerText(),
+          'the row names the account, never the login id',
+        ).toContain('Signed in as anna@example.com');
         await signShot(tab, variant, '4-claude-accepted');
         // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
-        await tab.locator('[data-choice="codex"]').click();
-        await tab.locator('[data-sign-in-way="sign-in"]').click();
+        // The next tool opens by itself with its lines prepared, like the first: nothing to choose or press.
         // Codex starts with the link: Open and Copy link in its line, and the address it ends on is pasted back (the page cannot load, that is right).
         await tab.locator('[data-codex-login="awaiting-callback"]').waitFor();
         expect(await tab.locator('[data-sign-in-open]').count(), 'Open is a button in the line').toBe(1);
@@ -523,6 +531,7 @@ describe('the first run, end to end', () => {
         // Both tools end Ready: no row offers a way to sign in any more, Next is open, nothing scrolls sideways.
         expect(await tab.locator('[data-sign-in-way]').count(), 'Ready rows offer no way to sign in').toBe(0);
         expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is open').toBe(false);
+        expect(tooTall.splice(0), 'every sign-in state fits its window: nothing scrolls').toEqual([]);
         expect(
           await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
           'Sign in: no sideways scroll',

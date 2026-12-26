@@ -92,6 +92,19 @@ describe('SignInLine', () => {
     await view.unmount();
   });
 
+  it('puts the words and both buttons in one line; Open is the filled button until it is pressed, then the plain one', async () => {
+    const { props } = stage();
+    const first = await mount(<SignInLine {...props} />);
+    const buttons = must(first.container.querySelector('[data-sign-in-line-buttons]'), 'the buttons');
+    expect(buttons.parentElement?.contains(first.container.querySelector('p'))).toBe(true);
+    expect(named(first.container, 'Open Claude').getAttribute('data-variant')).toBe('primary');
+    expect(named(first.container, 'Copy link').getAttribute('data-variant')).toBe('secondary');
+    await first.unmount();
+    const again = await mount(<SignInLine {...props} opened />);
+    expect(named(again.container, 'Open again').getAttribute('data-variant')).toBe('secondary');
+    await again.unmount();
+  });
+
   it('copies the whole link, says Copied, and counts a copy as opened', async () => {
     const { props, trace } = stage();
     const view = await mount(<SignInLine {...props} />);
