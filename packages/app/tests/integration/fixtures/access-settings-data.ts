@@ -26,7 +26,7 @@ const grantsOf = (held: Record<string, { use?: boolean; configure?: boolean }>) 
 export const devices = [
   {
     id: THIS_DEVICE,
-    name: 'This browser',
+    name: 'Kai’s phone',
     platform: 'browser',
     createdAt: at('2026-11-01T09:00:00.000Z'),
     lastSeenAt: at('2026-11-19T20:00:00.000Z'),
@@ -35,7 +35,7 @@ export const devices = [
   },
   {
     id: `fy_device_id_${'d'.repeat(22)}`,
-    name: state === 'long' ? "Sam's Pixel 8 Pro with a name somebody typed far too long to fit one line" : 'Pixel 8',
+    name: state === 'long' ? "Sam's Pixel 8 Pro with a name somebody typed far too long to fit one line" : "Mika's laptop",
     platform: 'browser',
     createdAt: at('2026-11-05T09:00:00.000Z'),
     lastSeenAt: at('2026-11-19T11:00:00.000Z'),
@@ -44,7 +44,7 @@ export const devices = [
   },
   {
     id: `fy_device_id_${'e'.repeat(22)}`,
-    name: 'Studio iPad',
+    name: 'Nova tablet',
     platform: 'browser',
     createdAt: at('2026-11-10T09:00:00.000Z'),
     lastSeenAt: at('2026-11-18T11:00:00.000Z'),
@@ -85,7 +85,7 @@ export const passkeys = {
       : [{ id: 'QUJD', origin: 'https://ferretry.example.test', createdAt: at('2026-11-02T18:22:00.000Z') }],
   registration: state === 'empty' ? 'first-window' : 'confirm-existing',
   ...(state === 'empty' ? { registrationClosesAt: at('2026-11-19T23:30:00.000Z') } : {}),
-  deviceName: 'This browser',
+  deviceName: 'Kai’s phone',
   clientName: 'fy',
 };
 
@@ -112,27 +112,31 @@ const record = (minutesAgo: number, event: string, actor: unknown, outcome = 'su
 });
 export const audit = {
   kept: [
-    record(12, 'device.paired', { kind: 'host' }),
-    record(190, 'device.revoked', { kind: 'device', deviceId: THIS_DEVICE, deviceName: 'This browser' }),
-    record(2_900, 'grants.changed', { kind: 'host' }),
+    record(12, 'device.paired', { kind: 'host' }, 'succeeded', { subject: 'Nova tablet' }),
+    record(190, 'device.revoked', { kind: 'device', deviceId: THIS_DEVICE, deviceName: 'Kai’s phone' }, 'succeeded', { subject: 'Old laptop' }),
+    record(2_900, 'passkey.registered', { kind: 'device', deviceId: THIS_DEVICE, deviceName: 'Kai’s phone' }),
+    record(4_300, 'grants.changed', { kind: 'host' }),
   ],
-  keptTotal: 5,
+  keptTotal: 4,
   records: [
-    record(3, 'terminal.opened', { kind: 'device', deviceId: THIS_DEVICE, deviceName: 'This browser' }),
+    record(3, 'secrets.used', { kind: 'host' }, 'succeeded', { subject: 'STRIPE_KEY' }),
+    record(9, 'step-up.succeeded', { kind: 'device', deviceId: THIS_DEVICE, deviceName: 'Kai’s phone' }),
+    record(21, 'terminal.opened', { kind: 'device', deviceId: THIS_DEVICE, deviceName: 'Kai’s phone' }),
     record(45, 'pairing.refused', { kind: 'anonymous' }, 'refused'),
+    record(70, 'secrets.used', { kind: 'host' }, 'succeeded', { subject: 'GITHUB_TOKEN' }),
   ],
   unreadable: 0,
 };
 
 export const minted = {
   pairingId: `fy_pair_${'b'.repeat(22)}`,
-  code: '7F3K-Q2ND',
+  code: '1234-5678',
   ttlSeconds: 120,
   expiresAt: new Date(Date.now() + 120_000).toISOString(),
   daemonId: DAEMON,
-  daemonName: 'workshop-host',
+  daemonName: 'nova-desktop',
   grants: 'full',
   daemonUrl: 'https://workshop.example.test',
-  pairUrl: `https://ferretry.example.test/pair#v1;url=https%3A%2F%2Fworkshop.example.test;code=7F3K-Q2ND;fp=${DAEMON}`,
+  pairUrl: `https://ferretry.example.test/pair#v1;url=https%3A%2F%2Fworkshop.example.test;code=1234-5678;fp=${DAEMON}`,
   reach: 'any-device',
 };
