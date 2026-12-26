@@ -621,3 +621,21 @@
   justify-self: start;
   margin: 0 4px;
 }
+
+/* round 3 */
+.u-main .u-win.wide {
+  max-width: min(100%, calc(var(--mw, 500px) * 1.35));
+}
+.logos .tile .nm.tx {
+  font-family: var(--sans, system-ui, sans-serif);
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.u-main.two .u-win.fixh {
+  align-items: flex-start;
+}
+@media (max-width: 760px) {
+  .u-main .u-win.wide {
+    max-width: none;
+  }
+}
