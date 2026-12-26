@@ -6,9 +6,12 @@
   flex-direction: column;
   gap: var(--gap-md);
   width: 100%;
-  max-width: 48rem;
-  margin-inline: auto;
-  padding-top: var(--gap-md);
+  /* The page has all the width there is (the owner, 2026-12-25): tables, pictures, answers and cards use it, running text stops where a line is still read easily. */
+  --ask-measure: 64ch;
+}
+.fy-ask-page :is(.fy-work-prose, .md) :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6):not(table *),
+.fy-ask-page__line {
+  max-width: var(--ask-measure);
 }
 .fy-ask-sheet {
   display: flex;
@@ -20,6 +23,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 4rem 1rem;
+  background: var(--surface);
 }
 /* The topic and the X stay in reach while the words scroll under them, on the sheet's own paper. */
 .fy-ask-head {
@@ -77,6 +81,12 @@
   flex-direction: column;
   gap: var(--gap-md);
   min-width: 0;
+}
+/* Short parts share the width; with less than two readable columns of room they stand one under the other. */
+.fy-ask-parts[data-short-parts] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  gap: var(--gap-md) 2.5rem;
 }
 .fy-ask-sheet > .fy-ask-parts {
   padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
@@ -186,19 +196,30 @@
   height: auto;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 2.75rem;
+  /* As tall as every other button, 44px under a finger; only more words make it taller, and they stand in its middle. */
+  min-height: var(--control-h);
   max-width: 100%;
-  padding-block: var(--gap-sm);
+  padding-block: var(--gap-xs);
   overflow-wrap: anywhere;
   white-space: normal;
-  /* One line of sight: the words of every answer start at the top, whether or not it wears the "My pick" badge. */
-  align-items: flex-start;
+}
+/* Wide, a short answer is a button, not a bar across the page, and its ground ends with it. */
+@media (min-width: 40rem) {
+  .fy-ask-page__answers:not([data-listed]) .kt-btn.fy-ask-choice {
+    flex: 0 1 auto;
+    width: 20rem;
+  }
+  .fy-ask-need:has(> .fy-ask-page__answers:not([data-listed])) {
+    width: fit-content;
+    max-width: 100%;
+  }
 }
 .fy-ask-page__answers[data-listed] .fy-ask-choice {
   flex: none;
   justify-content: flex-start;
   width: 100%;
-  padding: var(--gap-md) var(--ask-inset);
+  max-width: 100%;
+  padding: var(--gap-sm) var(--ask-inset);
   text-align: start;
 }
 /* The word a risky yes needs, right above its button. */
@@ -231,6 +252,11 @@
 }
 [data-listed] .fy-ask-choice__words {
   flex: 1 1 0;
+}
+/* In a row the words stand in the middle, a badge that wraps under them too. */
+.fy-ask-page__answers:not([data-listed]) :is(.fy-ask-choice__words, .fy-ask-choice__top) {
+  align-items: center;
+  justify-content: center;
 }
 .fy-ask-choice__top {
   display: flex;
@@ -363,8 +389,8 @@
 /* On a phone the sheet runs to the window's edges, and its head leaves room for the shell's one menu button, which hangs over its start
    on a ferret's own pages (`.fy-chat-menu`; elsewhere the width is not set and the title starts at the inset). */
 @media (max-width: 767.98px) {
-  .fy-ask-page {
-    padding-top: 0;
+  .fy-overlay__body .fy-ask-reply {
+    padding-inline: var(--gap-sm);
   }
   .kt-panel.fy-ask-sheet {
     border-width: 0 0 var(--stroke-panel);
