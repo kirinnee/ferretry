@@ -8,7 +8,7 @@ import {
   AskRefusedError,
   type AskRef,
   type RequestMeta,
-  TopicReplaceSchema,
+  type TopicReplaceSchema,
   etagOf,
   raiserProblem,
   expiryOf,
@@ -178,6 +178,8 @@ export async function replacedOf(
   decide: (row: AskDb) => Promise<{
     readonly write: ObjectWrite;
     readonly reopen: boolean;
+    /** Whose turn it is after the write (`new-need.ts`). */
+    readonly turn?: 'owner' | 'ferret' | undefined;
     readonly wake?: number | undefined;
     /** The page (without his ticks) differs from the stored one while the words may not: not a no-op. */
     readonly pageChanged?: boolean;
@@ -193,7 +195,7 @@ export async function replacedOf(
       }
       const row = await store.ask(numberOf(ref));
       if (row === undefined || row.kind !== kind) throw new AskNotFoundError(ref);
-      const { write, reopen, wake, pageChanged } = await decide(row);
+      const { write, reopen, turn, wake, pageChanged } = await decide(row);
       const current = etagOf(idText(row.id), row.version);
       if (wordingOfObject(write) === row.wording && !reopen && pageChanged !== true)
         return { etag: current, changed: false };
@@ -207,7 +209,7 @@ export async function replacedOf(
       const result = { etag: next, changed: true };
       const at = clock.now();
       const statements = [
-        ...rewriteObject({ id: row.id, version: row.version, write, reopen, at }),
+        ...rewriteObject({ id: row.id, version: row.version, write, reopen, turn, at }),
         ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
       ];
       const done = await store.commit({

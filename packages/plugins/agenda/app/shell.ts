@@ -21,6 +21,7 @@ export {
   RouteLink,
   SelectBox,
   Textarea,
+  useBackDismiss,
   useDialogFocus,
 } from '@ferretry/app/ui';
 export {

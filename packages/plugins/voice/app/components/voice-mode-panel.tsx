@@ -563,7 +563,7 @@ export function VoiceModeSession({
         ferretId,
         session,
         style: voicePicks.current.pauseStyle,
-        speaker: voicePicks.current.speakerLock ? 'on' : 'off',
+        speaker: voicePicks.current.lockToMyVoice ? 'on' : 'off',
         ...(player === undefined ? {} : { reply: 'machine' as const }),
       },
       mic,

@@ -42,6 +42,7 @@ import {
   answerAgendaRound,
   readAgendaRound,
   roundMatch,
+  takesWords,
 } from '../../lib/agenda-round.ts';
 import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey, closedSentence } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -57,6 +58,7 @@ import {
   askAnswers,
   boardOf,
   descriptionTextTarget,
+  FORM_ANSWER_LIMIT,
   formAnswer,
   isMachineAsk,
   notNeededBody,
@@ -516,7 +518,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       setChangeHeld({ etag: held.etag, reply });
       return;
     }
-    if (words() !== '' && !without) {
+    const said = reply.type === 'words' ? reply.text : undefined;
+    if (words() !== '' && !without && said === undefined) {
       setHint(null);
       setHeldPick({ etag: held.etag, reply });
       return;
@@ -533,8 +536,16 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     try {
       await answerAgendaRound(runtime.client, held, reply);
       // The machine has TAKEN it: what was kept on this device for this round goes now, before the page leaves (an effect of a closing page may never run).
-      forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(held)));
-      forgetKept(runtime.store, `${daemon}/${held.id}/form/${held.agenda.rounds.length}`);
+      // Words answer alone: a half-filled form beside them stays kept, and the closed page shows it as not sent.
+      if (said === undefined) {
+        forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(held)));
+        forgetKept(runtime.store, `${daemon}/${held.id}/form/${held.agenda.rounds.length}`);
+      } else {
+        const box = composer();
+        // Cleared and drawn before the page is gone, so the saved draft goes too and never comes back; anything typed meanwhile stays.
+        if (box?.draft().trim() === said) flushSync(() => box.replaceDraft('', { focus: false }));
+        setText(typed => (typed.trim() === said ? '' : typed));
+      }
       // Only a Change takes the words with it; any other pick leaves them, and the closed page shows them as not sent.
       if (reply.type === 'choice' && asksForWords({ raiser: subject?.raiser }, reply.choice)) {
         forgetKept(runtime.store, changeKey);
@@ -673,6 +684,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   );
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
+  /** Typed words answer this item (the owner, 2026-12-25: a reply lets it sleep); they are its answer, not a message about it. */
+  const wordsAnswer = open && readyRound !== undefined && takesWords(subject.raisedBy, readyRound);
+  /** A ferret's item whose round is not read yet: nobody knows whether Send answers it, so Send waits. */
+  const roundUnread = open && agenda && subject.raisedBy === 'agent' && readyRound === undefined;
   // An item page decides who draws the answers by its TYPE, never by the round's action: a to-do and a long form are answered by their own
   // parts (ticks and Mark all as done, sections and Send), so this page draws no choice and no round form for them.
   const itemPage = readyRound === undefined ? undefined : itemPageOf(readyRound);
@@ -862,7 +877,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           words={changeWords}
         />
       ) : null}
-      {inWords !== undefined && !ownBox && sendable ? (
+      {(inWords !== undefined || wordsAnswer) && !ownBox && sendable ? (
         asking ? (
           <p className="fy-ask-page__line" data-ask-asking="" role="status">
             Send asks your question; this stays open.{' '}
@@ -872,7 +887,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           </p>
         ) : (
           <p className="fy-ask-page__line" data-ask-in-words="">
-            Write your answer in the message box below.
+            {wordsAnswer ? 'Or answer in your own words below.' : 'Write your answer in the message box below.'}
           </p>
         )
       ) : null}
@@ -890,7 +905,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       ) : null}
       {heldPick === null || !open || readyRound?.etag !== heldPick.etag ? null : (
         <p className="fy-ask-page__line" data-ask-held="" role="status">
-          This pick cannot carry the words in the message box. Send them first, or{' '}
+          {wordsAnswer
+            ? 'Your words in the message box do not go with this. Send them as your answer, or'
+            : 'This pick cannot carry the words in the message box. Send them first, or'}{' '}
           <Button
             busy={sending}
             disabled={!sendable || !roundIsOpen(readyRound)}
@@ -977,18 +994,23 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           ...(answerable ? { answersGoTo } : {}),
           topic: plainTitle(subject.title),
           onReplied: () => {
+            const to = `Sent${who === undefined ? '' : ` to ${who}`}.`;
+            // Where only a press counts, words are never taken for the yes: the page says so, or the item seems to have lost its answer.
+            const press = open && readyRound !== undefined && !wordsAnswer;
             setHint(
-              `Sent${who === undefined ? '' : ` to ${who}`}. ${open ? 'This stays open until you answer it.' : ''}`.trim(),
+              press
+                ? `Your words went to ${who ?? 'the ferret'}. The answer needs the button.`
+                : `${to} ${open ? 'This stays open until you answer it.' : ''}`.trim(),
             );
           },
           // Send is the answer until the ask is closed: while one is on its way, or sent, another press is never a second message.
           // Before the whole ask is read nobody knows whether Send answers it: it waits, rather than go out as the wrong one.
-          ...((inWords !== undefined || (open && shown === undefined)) && !asking
+          ...((inWords !== undefined || wordsAnswer || roundUnread || (open && shown === undefined)) && !asking
             ? {
                 answerForm: () => {
-                  if (inWords === undefined)
+                  if (inWords === undefined && !wordsAnswer)
                     throw new Error(
-                      read.kind === 'failed'
+                      read.kind === 'failed' || round.kind === 'failed'
                         ? 'What is asked could not be read. Press Try again above first.'
                         : 'Still reading what is asked. Try again in a moment.',
                     );
@@ -998,7 +1020,12 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                   if (composer()?.holdsMore?.() === true) throw new Error(HOLDS_MORE);
                   const said = words();
                   if (said === '') throw new Error('Write your answer first.');
-                  void give(inWords.key, inWords.body(said), said);
+                  if (said.length > FORM_ANSWER_LIMIT)
+                    throw new Error(
+                      `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter, or take “Reply to” off to send it as a message.`,
+                    );
+                  if (inWords !== undefined) void give(inWords.key, inWords.body(said), said);
+                  else if (readyRound !== undefined) void choose(readyRound, { type: 'words', text: said });
                 },
               }
             : {}),

@@ -22,20 +22,20 @@ import { attachClaimSender } from './claim.ts';
 import { setLockMark } from './lock-mark.tsx';
 import { ASK_ANSWERS, SPEAKER_ASK_SENTENCE, UNAVAILABLE_SENTENCE, speakerView } from './speaker-view.ts';
 
-/** "Speaker lock": this device's choice, kept in this browser. On by default; read when a voice-mode stream starts. */
+/** "Only my voice": this device's choice, kept in this browser. OFF by default (owner 2026-12-25); read when a voice-mode stream starts. */
 function SpeakerLockRow() {
   const { settings, update } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   return (
     <SettingRow
       settingId="voice-mode-speaker-lock"
-      name="Speaker lock"
-      hint="Only your voice is sent. Other voices, like a TV, are ignored."
-      explanation="Voice mode learns your voice from the first seconds you speak after you press Talk, and keeps it in the machine's memory for that call only. It applies the next time you turn voice mode on. This is this device's choice only."
+      name="Only my voice"
+      hint="Only the voice that started the call is sent. It can also drop your own short sentences."
+      explanation="When on, voice mode learns your voice from the first seconds you speak after you press Talk, and keeps it in the machine's memory for that call only. When off, nothing judges whose voice it is. It applies the next time you turn voice mode on. This is this device's choice only."
       control={labelId => (
         <SettingSwitch
-          checked={settings.speakerLock}
+          checked={settings.lockToMyVoice}
           labelledBy={labelId}
-          onChange={speakerLock => update({ speakerLock })}
+          onChange={lockToMyVoice => update({ lockToMyVoice })}
         />
       )}
     />
