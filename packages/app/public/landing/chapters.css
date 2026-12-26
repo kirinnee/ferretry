@@ -1724,7 +1724,7 @@
 }
 .fan .done u,
 .link .ok,
-.pair .ok {
+.pairing .ok {
   text-decoration: none;
   padding: 0.3em 0.9em;
   border-radius: 999px;
@@ -1777,7 +1777,7 @@
 }
 
 /* 4. Pair with a code. */
-.pair {
+.pairing {
   display: grid;
   gap: 16px;
   margin-top: 34px;
@@ -1788,13 +1788,13 @@
     0 0 0 3px #23264f,
     0 14px 30px #23264f2e;
 }
-.pair .eg {
+.pairing .eg {
   position: static;
   margin: 0;
   justify-self: start;
   font-size: 15px;
 }
-.pair .steps {
+.pairing .steps {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1802,29 +1802,29 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
-.pair .steps b {
+.pairing .steps b {
   display: block;
   font-size: 1.2em;
   margin-top: 0.2em;
 }
-.pair .code {
+.pairing .code {
   font-size: 1.7em;
   letter-spacing: 0.12em;
 }
-.pair .steps span,
-.pair .secret span {
+.pairing .steps span,
+.pairing .secret span {
   display: block;
   font-size: 0.95em;
   opacity: 0.85;
 }
-.pair .pipe {
+.pairing .pipe {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 10px;
 }
-.pair .pipe .e {
+.pairing .pipe .e {
   padding: 0.3em 0.9em;
   border-radius: 12px;
   background: #fdfaf2;
@@ -1832,15 +1832,15 @@
   font-weight: 700;
   text-align: center;
 }
-.pair .pipe .e small {
+.pairing .pipe .e small {
   text-transform: none;
   letter-spacing: 0;
   opacity: 0.85;
 }
-.pair .pipe .r {
+.pairing .pipe .r {
   background: #eee9fb;
 }
-.pair .seal {
+.pairing .seal {
   font-style: normal;
   font-size: 0.85em;
   padding: 0.1em 0.7em;
@@ -1848,17 +1848,17 @@
   background: #23264f;
   color: #fdfaf2;
 }
-.pair .bottom {
+.pairing .bottom {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px;
   gap: 16px;
   align-items: end;
 }
-.pair .secret b {
+.pairing .secret b {
   display: block;
   font-family: ui-monospace, Menlo, monospace;
 }
-.pair .fe,
+.pairing .fe,
 .flame .fe,
 .link .fe {
   position: static;
@@ -2045,10 +2045,10 @@
     grid-row: 1 / span 2;
     width: 64px;
   }
-  .pair .steps {
+  .pairing .steps {
     grid-template-columns: minmax(0, 1fr);
   }
-  .pair .bottom {
+  .pairing .bottom {
     grid-template-columns: minmax(0, 1fr) 84px;
   }
   .ch .hub {
@@ -2330,17 +2330,45 @@
   .ch.night {
     padding: 100px 0 80px;
   }
-  .pair .pipe {
+  .pairing .pipe {
     flex-direction: column;
     align-items: stretch;
   }
-  .pair .pipe .e {
+  .pairing .pipe .e {
     text-align: center;
   }
-  .pair .pipe .seal {
+  .pairing .pipe .seal {
     align-self: center;
   }
   .ch .share .eg {
     grid-row: auto !important;
   }
+}
+
+/* Review fixes, round 3 */
+.flame .key span {
+  white-space: nowrap;
+}
+.share .b-h {
+  background: #fdfaf2;
+  color: #23264f;
+  box-shadow: 0 0 0 2px #23264f;
+}
+.share .m-files li {
+  overflow-wrap: normal;
+}
+.share .m-phone .ph {
+  width: 1.9em;
+  height: 3.1em;
+  border-radius: 0.45em;
+  background:
+    linear-gradient(#cfe9ff, #b8b2f0) top / 100% 68% no-repeat,
+    repeating-linear-gradient(#23264f 0 2px, transparent 2px 7px) bottom / 70% 24% no-repeat #fdfaf2;
+  box-shadow: inset 0 0 0 2px #23264f;
+}
+.game {
+  align-items: start;
+}
+.ch.night {
+  padding-top: 110px;
 }

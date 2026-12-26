@@ -52,7 +52,7 @@ describe('the landing page', () => {
 
   it('shows the fan-out as an example, and every scene that is only an example says so', () => {
     expect(page).toContain('class="sc fan"');
-    for (const scene of ['fan', 'pair', 'flame', 'game', 'link', 'flow'])
+    for (const scene of ['fan', 'pairing', 'flame', 'game', 'link', 'flow'])
       expect(page, scene).toMatch(new RegExp(`class="sc ${scene}"[^>]*>\\s*<p class="eg">An example</p>`));
   });
 
