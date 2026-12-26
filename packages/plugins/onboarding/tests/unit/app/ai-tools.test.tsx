@@ -300,7 +300,7 @@ describe('where it stands', () => {
     view = await mount(
       <WithSlotPanels slots={{ 'logins.missing-tool': [card(undefined)] }}>
         <RouterProvider>
-          <Tab {...({} as never)} />
+          <Tab {...({} as Parameters<typeof Tab>[0])} />
         </RouterProvider>
       </WithSlotPanels>,
     );
@@ -323,7 +323,7 @@ describe('where it stands', () => {
     view = await mount(
       <WithSlotPanels slots={{ 'logins.missing-tool': [card(undefined)] }}>
         <RouterProvider>
-          <Panel step={stepHarness().host} {...({} as never)} />
+          <Panel {...({} as Parameters<typeof Panel>[0])} step={stepHarness().host} />
         </RouterProvider>
       </WithSlotPanels>,
     );

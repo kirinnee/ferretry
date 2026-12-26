@@ -13,7 +13,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { Harness } from '../agents/agents-model.ts';
 import { type AiRow, type AiState, aiRowsOf, anyUnchecked, type CardSays } from './ai-tools-model.ts';
 
-export const AI_TOOLS_HEADING = 'AI tools';
+const AI_TOOLS_HEADING = 'AI tools';
 const WORDS: Readonly<Record<AiState, string>> = {
   here: 'Installed',
   missing: 'Not installed',
