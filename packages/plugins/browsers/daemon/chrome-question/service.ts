@@ -13,7 +13,7 @@
  * Raising and closing never fail or slow a browser call: the caller gets its sentence at once, the rest runs behind it, and a failure
  * is logged once.
  */
-import { type AsksApiV2, ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, ferretInTitle, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { milliseconds } from '@ferretry/std';
 import { BrowserSessionError } from '../pages/service.ts';
 import { BrowserTransportError } from '../worker/protocol.ts';
@@ -37,7 +37,8 @@ export const NO_CHROME_HOW = 'Open Settings, Computer tools. It installs Chrome 
 export const NO_CHROME_CLOSED = 'Chrome is installed.';
 
 /** The item's title carries the computer's name, cut so a long name cannot crowd out the question. */
-const COMPUTER_NAME_MAX = 40;
+/** The title is "Install Google Chrome on <name>?": a name that would push it past the checker's title length is left out, never cut in half. */
+const TITLE_HEAD = 'Install Google Chrome on ';
 
 export interface ChromeQuestionDeps {
   /** The Asks port as it is NOW; nothing while Asks is off (then the ferret keeps today's sentence and no item is raised). */
@@ -127,7 +128,9 @@ export class ChromeQuestion {
       if (!Number.isFinite(at) || this.deps.clock.nowMs() - at < NO_CHROME_QUIET_MS) return;
     }
     const name = await this.deps.ferretName(ferret).catch(() => undefined);
-    const computer = this.deps.computerName().slice(0, COMPUTER_NAME_MAX).trim() || 'this computer';
+    const named = this.deps.computerName().replaceAll(/\s+/gu, ' ').trim();
+    const computer =
+      named !== '' && TITLE_HEAD.length + named.length + 1 <= NOTICE_TITLE_LENGTH ? named : 'this computer';
     await asks.raise(
       {
         kind: 'task',

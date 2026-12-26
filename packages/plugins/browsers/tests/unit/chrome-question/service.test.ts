@@ -162,7 +162,8 @@ describe('the owner is asked once when a ferret finds no Chrome', () => {
     longest.question.asked('f1');
     await longest.question.idle();
     expect(longest.state.failures).toEqual([]);
-    expect(await longest.rows()).toHaveLength(1);
+    // a name that would push the title past its length is left out, never cut in half
+    expect((await longest.rows()).map(row => row.title)).toEqual(['Install Google Chrome on this computer?']);
     const unnamed = world({ ferretName: async () => undefined });
     unnamed.question.asked('f1');
     await unnamed.question.idle();
