@@ -36,6 +36,15 @@ describe('the groups', () => {
     expect(groups[0]?.rows.map(each => String(each.id))).toEqual(['A9', 'A2', 'A5']);
   });
 
+  it('has no group for a topic, whoever it waits on: it asks for nothing, so it is in no list and in no number', () => {
+    for (const waiting of ['ferret', 'owner', 'snoozed'] as const) {
+      const topic = row(7, { type: 'topic', waiting });
+      expect(groupAsks([topic]), waiting).toEqual([]);
+      expect(needsYouCount([topic]), waiting).toBe(0);
+    }
+    expect(groupAsks([row(7, { type: 'topic', waiting: 'ferret' }), row(1)]).map(group => group.id)).toEqual(['needs-you']);
+  });
+
   it('counts only what needs the owner', () => {
     expect(
       needsYouCount([
