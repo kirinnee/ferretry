@@ -2140,6 +2140,9 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     await next();
     await next();
     await settle();
+    console.log('DBGTXT', pageKey(), (view?.container.textContent ?? '').slice(0, 400), view?.container.querySelector('[data-step-next]')?.outerHTML?.slice(0, 200));
+    await next();
+    await settle();
     expect(pageKey()).toBe('claude-code.installed');
     await next();
     await settle();
