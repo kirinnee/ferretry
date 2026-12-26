@@ -28,7 +28,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   ```
 - There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. It asks about fields you left as they were: name those that still hold (`--still-true about,need`). Another question: `add --new --reason "<why>"`.
 - The file: `type`, `title`, `about`, `where`, `need`, `tabs: [{id, title, body}]`, `after` (what happens once they reply), and what its type owns:
-  - `got-it`: nothing; it never asks ("shall I?"). `todo`: `steps: [{id, text}]`, only what THEY must do.
+  - `got-it`: nothing; it never asks ("shall I?"), and its `need` is never `not-needed`. `todo`: `steps: [{id, text}]`, only what THEY must do.
   - `choice`: `options: [{label, detail}]` (2 or 3, a label up to 12 characters), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
 - `about`: whose wish, one short line in their own newest words ("You asked: how does the bus go?"), or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.

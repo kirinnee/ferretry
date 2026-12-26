@@ -792,9 +792,13 @@ export function AskPage({
   const where = tabs.tabs.filter(isWhereTab);
   const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
   const given = tabs.tabs.filter(isLinksTab);
-  /** A notice is read, never put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
+  /** A notice is read and a topic only stands there, so neither is put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
   const putOff =
-    open && shown !== undefined && shown.type !== 'notice' && (forms.planForm === undefined || shown.raiser === 'mcp');
+    open &&
+    shown !== undefined &&
+    shown.type !== 'notice' &&
+    shown.type !== 'topic' &&
+    (forms.planForm === undefined || shown.raiser === 'mcp');
   /**
    * LATER from the clock or "…": an answer like any other, never held back by the words in the box: the page goes on to the next item, and
    * the line over that one says when this one is back. A frame with no next item (and a device that keeps nothing) keeps the page, which
@@ -909,6 +913,23 @@ export function AskPage({
     ) : undefined;
   // What the answer brings, above the buttons. Nothing is replied to a held change, so it has no such line.
   const after = heldChange || !open ? undefined : afterLine(readyRound?.agenda.rounds.at(-1)?.after);
+  /**
+   * An empty box "What I need from you" is never drawn (owner, 25 Dec 2026): a topic asks for nothing, and an item whose round is not read yet
+   * (or offers nothing here) has nothing to put in it. An item page's box has no heading of its own, and stands.
+   */
+  const asksSomething =
+    shown !== undefined &&
+    shown.type !== 'topic' &&
+    (itemPage !== undefined ||
+      sure ||
+      owned ||
+      choices.length > 0 ||
+      need !== undefined ||
+      after !== undefined ||
+      recommended.why !== undefined ||
+      shown.type === 'input' ||
+      olderForm.state !== 'none' ||
+      readyRound?.action.type === 'form');
   const changeShown =
     changeOpen &&
     open &&
@@ -1307,11 +1328,11 @@ export function AskPage({
                 </Button>
               </div>
             ) : null}
-            {!open || shown === undefined ? (
+            {!open || shown === undefined || !asksSomething ? (
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {need === undefined || owned || itemPage !== undefined ? null : (
+                {need === undefined || open || owned || itemPage !== undefined ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
                 <div className="fy-ask-page__after">{note}</div>

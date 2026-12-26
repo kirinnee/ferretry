@@ -282,7 +282,8 @@ next launch. With it off the ferret is told only the notify rule and the session
 items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
 of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
 (`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission prompt or a dialog
-the chat itself shows is left out of the chip.
+the chat itself shows is left out of the chip. A topic is no item ([topics.md](topics.md#topic)): it is never counted or listed there.
+The box "What I need from you" is drawn only when something stands in it.
 
 **The machine default** is `agendaMode` in `machine.yaml`, on unless turned off in Settings › Machines, with
 `fy machine set agenda-mode on|off`. It only decides what a ferret records when it starts and has recorded

@@ -9,6 +9,8 @@
  * - **Waiting on a ferret**: an ask of the older kinds resting on its ferret's turn ("Need more info").
  * - **Later**: an ask the owner put off (nobody's turn until it returns).
  * - **For your information**: a notice.
+ *
+ * A TOPIC stands in none (owner, 25 Dec 2026: "topic is not an agenda … it doesn't ask for anything"): it is in no list and in no number.
  */
 
 import type { AskRow } from '../../contract/index.ts';
@@ -34,25 +36,25 @@ export interface AskGroup {
 export const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting'>): boolean =>
   row.type === 'agenda' && row.waiting === 'ferret';
 
-/** The group one open row belongs to. */
-export const groupOf = (row: Pick<AskRow, 'type' | 'waiting'>): GroupId =>
-  row.type === 'notice'
-    ? 'info'
-    : row.waiting === 'owner'
-      ? 'needs-you'
-      : row.waiting === 'snoozed'
-        ? 'later'
-        : hasNewAnswer(row)
-          ? 'answers'
-          : 'waiting';
+/** The group one open row belongs to; none for a topic, which asks for nothing. */
+export const groupOf = (row: Pick<AskRow, 'type' | 'waiting'>): GroupId | undefined => {
+  if (row.type === 'topic') return undefined;
+  if (row.type === 'notice') return 'info';
+  if (row.waiting === 'owner') return 'needs-you';
+  if (row.waiting === 'snoozed') return 'later';
+  return hasNewAnswer(row) ? 'answers' : 'waiting';
+};
 
 /** The groups of a page, in screen order, with the empty ones left out. */
 export const groupAsks = (rows: readonly AskRow[]): readonly AskGroup[] => {
   const by: Record<GroupId, AskRow[]> = { 'needs-you': [], answers: [], waiting: [], later: [], info: [] };
-  for (const row of rows) if (row.state === 'open') by[groupOf(row)].push(row);
+  for (const row of rows) {
+    const group = row.state === 'open' ? groupOf(row) : undefined;
+    if (group !== undefined) by[group].push(row);
+  }
   return GROUP_IDS.filter(id => by[id].length > 0).map(id => ({ id, title: GROUP_TITLES[id], rows: by[id] }));
 };
 
-/** How many rows wait on the owner: the number a badge shows. A notice and a ferret's turn never count. */
+/** How many rows wait on the owner: the number a badge shows. A notice, a topic and a ferret's turn never count. */
 export const needsYouCount = (rows: readonly AskRow[]): number =>
   rows.filter(row => groupOf(row) === 'needs-you' && row.state === 'open').length;

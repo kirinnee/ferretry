@@ -79,7 +79,7 @@ topic: ${topic}
 title: The fence plan is written
 about: The plan is on the topic.
 where: It is done.
-need: not-needed
+need: "Press Got it."
 tabs: not-needed
 after: Nothing; he can close it.
 `;

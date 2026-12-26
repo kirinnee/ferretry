@@ -809,6 +809,19 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-after]')).toBeNull();
   });
 
+  it('says what follows also where nothing but words answers', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', howToResolve: undefined } as never);
+    world.daemon.agendas.A9 = {
+      ...SPEC_ROUND,
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'words' }, after: 'I start the work.' }] },
+      action: { type: 'words' },
+    } as never;
+    const root = await open(tableOf(world), 'A9');
+    expect(labels(root)).toEqual([]);
+    expect(root.querySelector('[data-ask-answer] [data-agenda-after]')?.textContent).toBe('Then: I start the work.');
+  });
+
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
     const root = await open(setup(), 'A9');
 
