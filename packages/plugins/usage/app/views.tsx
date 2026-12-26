@@ -92,13 +92,15 @@ export function ComposerQuotaPanel({
 }) {
   const connection = useDaemonConnection();
   const slice = useUsage(store, connection);
-  // Not answered yet: no read has succeeded or failed. A failed read is an answer ("No usage data" is then true).
-  const pending = slice.feed === null && slice.status !== 'error';
   const quota =
     account === undefined
       ? null
       : store.quotaFor(connection.daemonId, { state: account.usage ?? {}, config: { agent: account.agent } });
-  return createElement(ComposerQuota, { quota, pending });
+  return createElement(ComposerQuota, {
+    quota,
+    ...(account?.agent === undefined ? {} : { login: account.agent }),
+    ...(slice.feed?.at === undefined ? {} : { readAt: slice.feed.at }),
+  });
 }
 
 export function BudgetsTab({ client }: { readonly client: UsageClient }): ReactNode {

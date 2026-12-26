@@ -1,27 +1,25 @@
+import { type RingSpec, RingsGroup, useComposerRings } from '@ferretry/app';
 import type { ResolvedQuota } from '../lib/usage.ts';
 import { quotaMoneyText } from './quota-readout.tsx';
 
 /** The fields a quota readout needs; a resolved feed row and a session's own reading both carry them. */
-type Quota = Pick<ResolvedQuota, 'fiveHourPercent' | 'weeklyPercent' | 'atLimit' | 'authOk' | 'balance' | 'spendUsd'>;
-
-export interface ComposerQuotaProps {
-  /** Account use supplied by this session's paired daemon; it is never global. `null` is unknown. */
-  readonly quota?: Quota | null;
-  /** The feed's first read has not answered yet: with nothing else known, draw nothing rather than "No usage data". */
-  readonly pending?: boolean;
-}
+type Quota = Pick<
+  ResolvedQuota,
+  | 'fiveHourPercent'
+  | 'weeklyPercent'
+  | 'fiveHourResetAt'
+  | 'weeklyResetAt'
+  | 'atLimit'
+  | 'authOk'
+  | 'balance'
+  | 'spendUsd'
+>;
 
 /** Display form for one known quota window. */
 export const composerQuotaPercent = (value: number): string => `${Math.max(0, Math.min(100, Math.round(value)))}%`;
 
 /** A window's value only when the daemon actually reported a finite number for it. */
 const known = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value);
-
-const quotaTone = (value: number, atLimit: boolean): string => {
-  if (atLimit || value >= 90) return ' fy-quota-error';
-  if (value >= 75) return ' fy-quota-warning';
-  return '';
-};
 
 export const composerQuotaSpoken = (quota?: Quota | null): string => {
   if (quota?.authOk === false)
@@ -37,64 +35,83 @@ export const composerQuotaSpoken = (quota?: Quota | null): string => {
   return `Account usage: 5-hour window ${fiveCopy}; weekly window ${weekCopy}.${limit}`;
 };
 
+/** When a window is free again, in words a person reads: `free in 2 h 10 min`; unknown stays unknown. */
+export const ringFreeWords = (resetAt: number | null | undefined, now: number): string | undefined => {
+  if (resetAt === undefined || resetAt === null || !Number.isFinite(resetAt)) return undefined;
+  const minutes = Math.max(0, Math.round((resetAt - now) / 60_000));
+  if (minutes < 1) return 'free now';
+  if (minutes < 60) return `free in ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `free in ${hours} h${minutes % 60 === 0 ? '' : ` ${minutes % 60} min`}`;
+  return `free in ${Math.round(hours / 24)} days`;
+};
+
+/** "read 2 min ago": the age of the reading the numbers come from. */
+export const ringAgeWords = (readAt: string | number | undefined, now: number): string | undefined => {
+  if (readAt === undefined) return undefined;
+  const at = typeof readAt === 'number' ? readAt : Date.parse(readAt);
+  if (!Number.isFinite(at)) return undefined;
+  const minutes = Math.max(0, Math.round((now - at) / 60_000));
+  if (minutes < 1) return 'read just now';
+  if (minutes < 60) return `read ${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `read ${hours} h ago` : `read ${Math.round(hours / 24)} days ago`;
+};
+
+export interface ComposerQuotaProps {
+  /** Account use supplied by this session's paired daemon; it is never global. `null` is unknown. */
+  readonly quota?: Quota | null;
+  /** The login's name, for the one quiet line of the sheet. */
+  readonly login?: string | undefined;
+  /** When the feed was read (an instant), for the age on that line. */
+  readonly readAt?: string | number | undefined;
+  readonly now?: number;
+}
+
 /**
- * The account's quota on the composer's context row.
+ * THE THREE RINGS of the composer's row: 5 hours, week, context (`RingsGroup` draws them and the one sheet).
  *
- * ONLY WHAT IS KNOWN IS DRAWN. A window the daemon has no number for is left out rather than drawn as
- * `—`: a dash beside a label reads as "nothing used", the one confident claim nobody made. With no
- * number for either window (and no money to say) the line says "No usage data" in words: silence cannot be told from a
- * broken readout, and the owner asked to be told (O9-17). While the feed's FIRST read is still loading it says nothing at all:
- * "No usage data" would be a claim nobody has checked yet, and it flashed before the real numbers.
+ * The two windows come from the quota the usage store resolved, the very numbers Settings and Logins show: this
+ * reads nothing. A window with no number is an EMPTY ring and the word "unknown", never 0. A login that needs the
+ * person says so in the row. The context ring is the composer's (`useComposerRings`); this claims its place so the
+ * composer's own is not drawn twice.
  */
-export function ComposerQuota({ quota, pending = false }: ComposerQuotaProps) {
+export function ComposerQuota({ quota, login, readAt, now = Date.now() }: ComposerQuotaProps) {
+  const { context, onOpenContext } = useComposerRings();
   const authFailed = quota?.authOk === false;
-  const atLimit = !authFailed && quota?.atLimit === true;
   const five = authFailed ? undefined : quota?.fiveHourPercent;
   const week = authFailed ? undefined : quota?.weeklyPercent;
-  const spoken = composerQuotaSpoken(quota);
   const money = quotaMoneyText(quota);
-  // NOTHING KNOWN: say so in plain words. A silent status line reads as "not measured" or "broken" and the person cannot tell which.
-  if (!authFailed && !atLimit && money === null && !known(five) && !known(week)) {
-    if (pending) return null;
-    return (
-      <span className="fy-composer-quota" data-quota="none" title={spoken}>
-        <span className="sr-only">{spoken}</span>
-        <span aria-hidden="true" className="text-faint">
-          No usage data
-        </span>
-      </span>
-    );
-  }
-  const windows = [
-    ...(known(five) ? [{ key: '5h', value: five }] : []),
-    ...(known(week) ? [{ key: 'wk', value: week }] : []),
+  const spoken = composerQuotaSpoken(quota);
+  // Nothing read yet is not a reason to wait: the two windows stand there EMPTY at once, so the row never moves.
+  const windows: RingSpec[] = [
+    {
+      key: '5h',
+      word: '5 h',
+      short: '5h',
+      percent: known(five) ? five : undefined,
+      free: ringFreeWords(quota?.fiveHourResetAt, now),
+    },
+    {
+      key: 'week',
+      word: 'week',
+      short: 'wk',
+      percent: known(week) ? week : undefined,
+      free: ringFreeWords(quota?.weeklyResetAt, now),
+    },
   ];
-
+  const alert = authFailed ? 'login needs you' : quota?.atLimit === true ? 'at limit' : undefined;
+  const age = ringAgeWords(readAt, now);
+  const note = [login, money, age].filter((part): part is string => part !== undefined && part !== null).join(' · ');
+  const all = context === undefined ? windows : [...windows, context];
   return (
-    <span className="fy-composer-quota" data-quota={authFailed ? 'auth' : 'known'} title={spoken}>
+    <span
+      className="fy-composer-quota"
+      data-quota={authFailed ? 'auth' : known(five) || known(week) ? 'known' : 'none'}
+      title={spoken}
+    >
       <span className="sr-only">{spoken}</span>
-      {authFailed ? (
-        <span aria-hidden="true" className="fy-quota-warning">
-          login needs you
-        </span>
-      ) : windows.length === 0 ? (
-        atLimit || money !== null ? (
-          <span aria-hidden="true" className={atLimit ? 'fy-quota-error' : 'text-faint'}>
-            {atLimit ? 'at limit' : money}
-          </span>
-        ) : null
-      ) : (
-        <span aria-hidden="true">
-          {windows.map((entry, index) => (
-            <span key={entry.key}>
-              {index === 0 ? null : <span className="fy-quota-divider">·</span>}
-              <span className={quotaTone(entry.value, atLimit)}>
-                {`${entry.key} ${composerQuotaPercent(entry.value)}`}
-              </span>
-            </span>
-          ))}
-        </span>
-      )}
+      <RingsGroup alert={alert} note={note === '' ? undefined : note} onOpenContext={onOpenContext} rings={all} />
     </span>
   );
 }
