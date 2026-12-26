@@ -1,8 +1,6 @@
 /**
- * THE AGENDA PAGE, AS FOUR PLACES (docs/agenda.md "The four places"): Requests, Inbox, Topics and Log, one at a time under one
- * tab strip. Requests and Inbox share ONE read of the open asks (so the counts on the tabs are that read's, never a second
- * counter); Topics and Log read their own lists when they are shown. The place is in the address (`?place=`), so a link and the
- * Back button land where the owner was.
+ * THE ONE INBOX: the Requests as the first group (their own list, `requests-feed.ts`), then the agenda items under their filters, each from ONE
+ * read. Topics and Log are no places here: a topic belongs to its ferret, and what is over stands in Done.
  */
 
 import { type ReactNode, useState } from 'react';
@@ -12,21 +10,14 @@ import { useTopicFacts, useTopicSeen } from '../../hooks/use-places.ts';
 import { useTopicsOff } from '../../hooks/use-topics-off.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
-import {
-  inboxCounts,
-  inboxRows,
-  type InboxFilter,
-  OPEN_QUERY,
-  opensRequestModal,
-  TOPICS_QUERY,
-} from '../../lib/places.ts';
-import { openRequest } from '../../shell.ts';
+import { inboxCounts, inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
+import { openRequest, useRequestCardAsks } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
 import { InboxHead } from './inbox-head.tsx';
 import { InboxPlace } from './inbox-place.tsx';
 import { PlaceSearch, type SearchOpen } from './place-search.tsx';
-import { requestsFeed, requestWaits } from './requests-feed.ts';
+import { useRequestsFeed } from './requests-feed.ts';
 import { RequestsPlace } from './requests-place.tsx';
 import { WaitingAnswers } from './waiting-answers.tsx';
 
@@ -71,28 +62,32 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   /** The card deck, when one is open: the rows it sorts, taken once, and the place it covers. */
   const [deck, setDeck] = useState<{
     readonly rows: readonly AskRow[];
-    readonly place: 'Inbox' | 'Requests';
+    readonly place: 'Inbox';
     /** The Inbox filter it was opened under: its live rows are always the rows of this place and this filter. */
     readonly filter: Exclude<InboxFilter, 'done'>;
   } | null>(null);
   /** What the list still tells after the deck was left (an answer that may not have arrived). */
   const [deckNote, setDeckNote] = useState<string | null>(null);
-  const openDeck = (rows: readonly AskRow[], from: 'Inbox' | 'Requests'): void => {
+  const openDeck = (rows: readonly AskRow[]): void => {
     setDeckNote(null);
-    setDeck({ rows, place: from, filter: filter === 'updates' ? 'updates' : 'needs' });
+    setDeck({ rows, place: 'Inbox', filter: filter === 'updates' ? 'updates' : 'needs' });
   };
   const topicRows = new Map<string, AskRow>(topicList.map(row => [row.id, row]));
   const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
   // The page's one read of the open asks: past its walk (more pages behind it) the counts are floors, and say so.
-  const cut = typeof open.list.next === 'string';
+  const requests = useRequestsFeed(runtime);
+  const cut = typeof open.list.next === 'string' || typeof requests.list.next === 'string';
+
+  /** The Requests with a card on top (a password, an approval on the phone): the press opens that card. Any other opens its own page. */
+  const cards = useRequestCardAsks(daemon);
 
   const openAsk = (row: AskRow): void => onOpen(row, boardOf(row));
+  const openRequestRow = (row: AskRow): void =>
+    row.type === 'input' || cards.has(row.id) ? openRequest({ daemon, ask: row.id }) : openAsk(row);
   const openTopic = (row: AskRow): void => {
     seen.markOpened(row.id, row.at);
     openAsk(row);
   };
-  const openRequestRow = (row: AskRow): void =>
-    opensRequestModal(row) ? openRequest({ daemon, ask: row.id }) : openAsk(row);
   const openHit = (hit: SearchOpen): void =>
     hit.kind === 'ask' ? onOpen({ id: hit.ask }, hit.ferret) : onOpenCard(hit.id);
   const searchable = (body: ReactNode): ReactNode => (
@@ -117,13 +112,13 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
       {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
         <InboxHead
-          counts={inboxCounts(open.list.rows)}
+          counts={inboxCounts(open.list.rows, requests.rows)}
           cut={cut}
           filter={filter}
           menu={
             <ClearAgentsControl
               port={runtime.clearPort}
-              sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? [], 'Inbox') }}
+              sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? []) }}
               targets={[target]}
             />
           }
@@ -146,13 +141,15 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
             setDeckNote(note ?? null);
           }}
           place={deck.place}
-          rows={deck.place === 'Requests' ? requestsFeed(open) : inboxRows(open.list.rows, deck.filter)}
+          rows={inboxRows(open.list.rows, deck.filter)}
           runtime={runtime}
           start={deck.rows}
         />
       ) : null}
-      {deck === null ? <RequestsPlace onRequest={openRequestRow} open={open} /> : null}
-      {deck === null && requestWaits(open) ? <h2 className="fy-places__heading">Agenda</h2> : null}
+      {deck === null ? (
+        <RequestsPlace feed={requests} names={open.names} onRequest={openRequestRow} runtime={runtime} />
+      ) : null}
+      {deck === null && requests.rows.length > 0 ? <h2 className="fy-places__heading">Agenda</h2> : null}
       {deck === null
         ? searchable(
             <InboxPlace
@@ -162,6 +159,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
               onOpenTopic={openTopic}
               onStale={drop}
               open={open}
+              requests={requests}
               runtime={runtime}
               topicRows={topicRows}
               topics={facts}

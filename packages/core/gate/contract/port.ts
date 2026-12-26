@@ -36,6 +36,9 @@ export const GatePolicyChanged = defineEvent('gate.policy-changed', z.strictObje
  */
 export const HostRevoked = defineEvent('gate.host-revoked', z.strictObject({ host: z.string().min(1).max(64) }));
 
+/** What a device that only reads and chats is told at a door that decides something. The Board's own handlers and the app say the same words. */
+export const LIMITED_DEVICE_WORDS = 'This device can read and chat. Answer on another one, or at the computer.';
+
 /** Today's `describeGrantRefusal`: the sentence a refused governed call carries. */
 export function describeGrantRefusal(
   demand: CapabilityDemand,
@@ -58,6 +61,9 @@ export function describeGrantRefusal(
   const noun = core === undefined ? name : CAPABILITY_NOUNS[core];
   if (refusal === 'undetermined')
     return `this daemon cannot say what it is allowed to do with ${noun}, so it is doing nothing with it. Its grant document could not be read as a complete decision — run \`${clientName} config read gate.yaml\` on the host to see and repair it.`;
+  // A door that only a device which may do more than read and chat gets through: say so in the words the person reads. (A machine-wide
+  // "no" is the operator's, not the device's: it keeps its own words below.)
+  if (demand.grantOnly === true && refusal === 'device-not-granted') return LIMITED_DEVICE_WORDS;
   if (refusal === 'not-granted')
     return demand.axis === 'use'
       ? `the operator of this machine has not granted the UI the use of ${noun}. Grant it on the host with \`${clientName} daemon config set ${name} --use\`.`

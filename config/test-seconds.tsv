@@ -7033,7 +7033,6 @@ int	0.0	packages/core/mailbox/tests/integration/daemon/stop-stays-stopped.test.t
 int	0.4	packages/core/vault/tests/integration/app/paste-scope.visual.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/answer-feed.test.ts
 int	0.2	packages/core/vault/tests/integration/daemon/inputs/asks-adapter.test.ts
-int	0.0	packages/core/vault/tests/integration/daemon/inputs/asks-hand-over-failure.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/asks-sweep-race.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/asks.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/audit.test.ts
